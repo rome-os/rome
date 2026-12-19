@@ -2,6 +2,7 @@ package cc.romeos.mobile.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -192,6 +194,8 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     // places, so a window resized across the two keeps the open page and its state.
     ModalNavigationDrawer(
         drawerState = drawer,
+        // The page changes color behind the drawer. A black scrim would hide the edge in dark mode.
+        scrimColor = Color.Transparent,
         gesturesEnabled = !wide && task == null && agentPage == null,
         drawerContent = { if (!wide) chatList() },
     ) {
@@ -225,12 +229,18 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                     entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
                                         val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
                                         val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
+                                        val page by animateColorAsState(
+                                            if (!wide && drawer.targetValue == DrawerValue.Open) drawerColors().page else MaterialTheme.colorScheme.background,
+                                            label = "drawer page",
+                                        )
                                         ChatScreen(
                                             store = current,
+                                            page = page,
                                             workspace = workspace,
                                             drawerState = modalDrawer,
                                             header = { modifier, onCloseThread ->
                                                 FloatingChatHeader(
+                                                    page = page,
                                                     name = agentDisplayName(agentName),
                                                     line = ActivityLine.of(activity[current.sessionId]),
                                                     topic = if (current.blank) stringResource(R.string.new_chat) else chat?.takeIf { !it.main }?.let { chatTitle(it) },
@@ -320,6 +330,7 @@ fun ChatScreen(
     footer: (@Composable () -> Unit)? = null,
     /** A line just above the composer, part of its bar: the "updated" notice. */
     notice: (@Composable () -> Unit)? = null,
+    page: Color = MaterialTheme.colorScheme.background,
 ) {
     val state by store.state.collectAsStateWithLifecycle()
     // Where the transcript stands, kept by this screen's place on the back stack while it is covered.
@@ -368,7 +379,7 @@ fun ChatScreen(
             // The conversation keeps one centered column of the readable width at most; the lists
             // still run the page's full width, so a drag anywhere on it scrolls them.
             val side = Layout.side(maxWidth)
-            Box(Modifier.fillMaxSize().backdropSource(backdrop, MaterialTheme.colorScheme.background)) {
+            Box(Modifier.fillMaxSize().backdropSource(backdrop, page)) {
                 when {
                     // Before its first message a Concierge chat shows its blank page, resting on the composer.
                     BlankChat.shows(state, store.concierge) -> BlankChatGreeting(
@@ -512,7 +523,7 @@ fun ChatScreen(
     }
     // The transcript runs the full height, under the header, which it starts below.
     var headerHeight by remember { mutableStateOf(0.dp) }
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+    Surface(color = page, contentColor = MaterialTheme.colorScheme.onBackground, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
             body(Modifier.fillMaxSize(), headerHeight)
             header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null)

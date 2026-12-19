@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -148,7 +147,7 @@ fun DrawerUpdateRow(updater: InstanceUpdater, state: RowState, agentName: String
                 .fillMaxWidth()
                 .heightIn(min = 42.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(tint.copy(alpha = if (isSystemInDarkTheme()) 0.14f else 0.12f))
+                .background(LocalStatusColors.current.successSoft)
                 .then(if (onClick != null) Modifier.clickable(role = Role.Button, enabled = !status.retrying, onClick = onClick) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) { content() }
@@ -306,7 +305,7 @@ private fun TopBar(model: AppModel, status: UpdateStatus, instanceName: String?)
         Box {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = surfaceColors().fill,
                 modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { menu = true }.semantics(mergeDescendants = true) { contentDescription = label },
             ) {
                 Row(
@@ -342,7 +341,11 @@ private fun TopBar(model: AppModel, status: UpdateStatus, instanceName: String?)
         }
     }
     if (switching) {
-        ModalBottomSheet(onDismissRequest = { switching = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { switching = false },
+            containerColor = MaterialTheme.colorScheme.background,
+            scrimColor = surfaceColors().sheetScrim,
+        ) {
             InstancesSheet(model) { instance ->
                 switching = false
                 model.open(instance)

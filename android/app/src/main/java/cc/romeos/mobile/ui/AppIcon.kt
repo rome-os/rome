@@ -105,7 +105,12 @@ fun AppPicker(workspace: Workspace, onDismiss: () -> Unit, onPick: (InstalledApp
     var search by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { apps = runCatching { workspace.api.apps() }.getOrDefault(emptyList()) }
     val close: () -> Unit = { scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() } }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheet,
+        containerColor = surfaceColors().sheet,
+        scrimColor = surfaceColors().sheetScrim,
+    ) {
         Column(Modifier.fillMaxWidth().fillMaxSize(0.85f)) {
             SheetBar(title = stringResource(R.string.choose_app), onCancel = close)
             SearchField(search, { search = it }, stringResource(R.string.search_apps))

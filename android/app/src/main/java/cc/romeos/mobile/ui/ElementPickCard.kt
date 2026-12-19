@@ -179,7 +179,7 @@ private fun PickPicture(picture: Upload, onOpen: (String) -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .height(height)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .background(surfaceColors().fill)
             .clickable(onClickLabel = openPicture) { onOpen(address) },
     )
 }

@@ -81,9 +81,9 @@ fun RoutineDraftCard(part: RoutineDraftPart, store: ChatStore, api: InstanceApi)
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(36.dp)
-                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)),
+                        .background(surfaceColors().primarySoft, RoundedCornerShape(10.dp)),
                 ) {
-                    Icon(triggerIcon(part.trigger), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
+                    Icon(triggerIcon(part.trigger), contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -104,11 +104,11 @@ fun RoutineDraftCard(part: RoutineDraftPart, store: ChatStore, api: InstanceApi)
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+                        .background(surfaceColors().fill, RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp, vertical = 2.dp),
                 ) {
                     lines.forEachIndexed { index, line ->
-                        if (index > 0) HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        if (index > 0) HorizontalDivider(thickness = 0.5.dp, color = surfaceColors().hair)
                         Row(Modifier.padding(vertical = 9.dp)) {
                             Text(
                                 lineLabel(line.label),

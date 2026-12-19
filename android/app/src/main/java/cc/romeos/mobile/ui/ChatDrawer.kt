@@ -135,7 +135,7 @@ internal fun ChatDrawer(
     }
     val unread = topics.sumOf { (it.unread ?: 0).coerceAtLeast(0) }
 
-    DrawerContainer(drawerState, colors.board) {
+    DrawerContainer(drawerState, colors) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {
             DrawerItem(
                 title = stringResource(R.string.chat),
@@ -224,13 +224,17 @@ internal fun ChatDrawer(
 
 /** The drawer's sheet, or pinned beside the page the same board without the sheet's shape, inside the system bars. */
 @Composable
-internal fun DrawerContainer(drawerState: DrawerState?, color: Color, content: @Composable () -> Unit) {
+internal fun DrawerContainer(drawerState: DrawerState?, colors: DrawerColors, content: @Composable () -> Unit) {
     if (drawerState == null) {
-        Surface(color = color, modifier = Modifier.fillMaxSize()) {
+        Surface(color = colors.board, modifier = Modifier.fillMaxSize().border(0.5.dp, colors.hair)) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets)) { content() }
         }
     } else {
-        ModalDrawerSheet(drawerState = drawerState, drawerContainerColor = color) { content() }
+        ModalDrawerSheet(
+            drawerState = drawerState,
+            drawerContainerColor = colors.board,
+            modifier = Modifier.border(0.5.dp, colors.hair, DrawerDefaults.shape),
+        ) { content() }
     }
 }
 
@@ -469,7 +473,7 @@ private fun AccountRow(name: String, host: String, onClick: () -> Unit) {
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(surfaceColors().primarySoft),
             ) {
                 Text(name.trim().take(1).uppercase(), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
             }

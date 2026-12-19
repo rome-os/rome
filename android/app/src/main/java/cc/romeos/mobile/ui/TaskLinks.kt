@@ -78,7 +78,7 @@ fun rememberTaskLinkMarkdown(content: String): TaskLinkMarkdown? {
     }
     val all by store.info.collectAsStateWithLifecycle()
     val known = ids.mapNotNull { all[it] }.associateBy { it.id }
-    val fill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val fill = surfaceColors().taskChip
     val text = MaterialTheme.colorScheme.onSurface
     val fallback = stringResource(R.string.task_chat)
     val marks = remember(known) {

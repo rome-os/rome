@@ -209,8 +209,8 @@ private fun ConnectorMark(workspace: Workspace, kind: ConnectionKind, size: Dp) 
                 modifier = Modifier
                     .size(size)
                     .clip(shape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                    .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f), shape),
+                    .background(surfaceColors().elevated)
+                    .border(1.dp, surfaceColors().hair, shape),
             ) {
                 Text(kind.name.trim().take(1).uppercase(), fontSize = (size.value * 0.4f).sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -497,7 +497,7 @@ private fun FlowNode(icon: ImageVector, label: String, modifier: Modifier) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(settingsColors().fill),
         ) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
         }

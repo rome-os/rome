@@ -12,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -51,7 +50,7 @@ class DrawerBackTest {
             ModalNavigationDrawer(
                 drawerState = drawer,
                 drawerContent = {
-                    DrawerContainer(drawer, Color.White) {
+                    DrawerContainer(drawer, drawerColors()) {
                         Box(Modifier.fillMaxSize().testTag("list"))
                     }
                 },
@@ -106,7 +105,7 @@ class DrawerBackTest {
 
     @Test fun aPinnedListLeavesBackToTheReplyChain() {
         host.get().setContent {
-            DrawerContainer(null, Color.White) {}
+            DrawerContainer(null, drawerColors()) {}
             ThreadBackHandler(null, threadOpen) { threadOpen = false }
         }
         compose.runOnIdle { back.onBackPressed() }

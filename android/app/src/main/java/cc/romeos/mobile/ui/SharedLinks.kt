@@ -77,7 +77,7 @@ internal fun SharedLinksPage(workspace: Workspace) {
             links.isEmpty() -> Centered {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
                 ) {
                     Icon(RomeIcons.Link, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp))
                 }
@@ -137,7 +137,7 @@ private fun LinkRow(link: ChatShareLink, onShare: () -> Unit, onCopy: () -> Unit
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(surfaceColors().primarySoft),
         ) {
             Icon(RomeIcons.Link, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
         }
