@@ -4,7 +4,6 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
@@ -19,9 +18,8 @@ import androidx.navigation3.ui.NavDisplay
  * How the shell's screens move. Each screen says how it comes in and goes out: the back stack
  * takes the incoming screen's word going forward and the leaving screen's going back. The Agent
  * page grows out of the header's avatar and back into it, as the iOS app zooms it ([AgentZoom]).
- * A task chat slides in from the end edge. The page under it shifts by a quarter of its width
- * so the two pages always cover the pane. A back gesture reverses the slide under the finger.
- * Over the Agent page it reverses the zoom into the avatar.
+ * Task chats and Settings details slide over the page below. A back gesture reverses the
+ * slide under the finger. Over the Agent page it reverses the zoom into the avatar.
  */
 object ScreenMotion {
     /** The Concierge chat: another chat takes its place without moving. */
@@ -36,20 +34,15 @@ object ScreenMotion {
         put(NavDisplay.PredictivePopTransitionKey) { zoom(opening = false) }
     }
 
-    /** A screen a level forward: pushed in, and back, as [push] moves it. */
+    /** A task chat moves the chat below it by a quarter of the pane width. */
     val page = metadata {
         put(NavDisplay.TransitionKey) { push(forward = true) }
         put(NavDisplay.PopTransitionKey) { push(forward = false) }
         put(NavDisplay.PredictivePopTransitionKey) { push(forward = false, gesture = true) }
     }
 
-    // Material 3's emphasized easing, and its medium duration for a page that crosses the screen.
-    private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-
-    private const val PUSH = 400
-
-    /** How far the page underneath slides while the one over it comes or goes: a quarter of its width. */
-    private const val UNDER_SHIFT = 4
+    // Material 3 standard easing for screens moving together along the horizontal axis.
+    private val Standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
     private fun zoom(opening: Boolean): ContentTransform =
         if (opening) {
@@ -61,19 +54,32 @@ object ScreenMotion {
                 .apply { targetContentZIndex = -1f }
         }
 
-    /**
-     * Forward, the new page comes in from the end edge over the old one, which slides a quarter
-     * of its width towards the start; back, the reverse. Both move together on one curve, opaque,
-     * so the top page always covers what the page under it leaves bare. A gesture seeks it
-     * linearly, so the page follows the finger.
-     */
-    fun push(forward: Boolean, gesture: Boolean = false): ContentTransform {
-        val easing: Easing = if (gesture) LinearEasing else Emphasized
-        val spec = tween<IntOffset>(PUSH, easing = easing)
+    /** [direction] points toward the end edge, or away from the edge where Back began. */
+    internal fun settings(forward: Boolean, direction: Int, gesture: Boolean = false): ContentTransform =
+        push(
+            forward = forward,
+            gesture = gesture,
+            direction = direction,
+            durationMillis = if (forward || gesture) 300 else 260,
+            underShift = 6,
+        )
+
+    // Both pages stay opaque so text never overlaps. The page underneath travels only a
+    // fraction of its width. A gesture supplies its own progress, so it needs linear easing.
+    private fun push(
+        forward: Boolean,
+        gesture: Boolean = false,
+        direction: Int = 1,
+        durationMillis: Int = 400,
+        underShift: Int = 4,
+    ): ContentTransform {
+        val spec = tween<IntOffset>(durationMillis, easing = if (gesture) LinearEasing else Standard)
+        val over = { width: Int -> direction * width }
+        val under = { width: Int -> -direction * width / underShift }
         return if (forward) {
-            slideInHorizontally(spec) { it } togetherWith slideOutHorizontally(spec) { -it / UNDER_SHIFT }
+            slideInHorizontally(spec, over) togetherWith slideOutHorizontally(spec, under)
         } else {
-            slideInHorizontally(spec) { -it / UNDER_SHIFT } togetherWith slideOutHorizontally(spec) { it }
+            slideInHorizontally(spec, under) togetherWith slideOutHorizontally(spec, over)
         }
     }
 }
