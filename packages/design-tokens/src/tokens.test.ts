@@ -172,7 +172,8 @@ describe("the apps' marks on a tint", () => {
       it(`${fg} on ${tint} over ${base} clears ${bar}:1 in ${mode} on ${os}`, () => {
         const c = nativeColors(tokens, mode, os);
         const back = over(c[tint] as Rgba, c[base] as Rgba);
-        const ratio = contrast(c[fg] as Rgba, back);
+        const ink = c[fg] as Rgba;
+        const ratio = contrast(ink.a < 1 ? over(ink, back) : ink, back);
         assert.ok(ratio >= bar, `${ratio.toFixed(2)}:1`);
       });
     }
