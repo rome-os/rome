@@ -5,7 +5,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { AREA_PATHS, AREAS, allAreas, areasForFiles, checksForFiles } from "./ci-changed-areas.mjs";
+import {
+  AREA_PATHS,
+  AREAS,
+  allAreas,
+  areasForFiles,
+  changedFiles,
+  checksForFiles,
+} from "./ci-changed-areas.mjs";
 
 /**
  * Repo root, resolved from the module URL. These tests run on whatever node the
@@ -327,11 +334,17 @@ async function workflowJobs() {
   );
 }
 
+test("main pushes run all workspace checks for Docker releases", async () => {
+  const scope = (await workflowJobs()).get("scope");
+  assert.match(scope, /^ +CI_BASE: \$\{\{ github\.event\.pull_request\.base\.sha \}\}$/m);
+  const files = changedFiles({ GITHUB_EVENT_NAME: "push", CI_BASE: "" });
+  assert.deepEqual(checksForFiles(files), { ...allAreas(), lint: true, iosMinimum: false });
+});
+
 test("the workflow checks the map once and gates each job before setup", async () => {
   const jobs = await workflowJobs();
   const scope = jobs.get("scope");
   assert.match(scope, /^      - run: node --test scripts\/ci-changed-areas.test.mjs$/m);
-  assert.match(scope, /github.event.pull_request.base.sha \|\| github.event.before/);
   assert.match(
     scope,
     /if: steps.areas.outputs.iosMinimum != 'false'\n +run: .*ios\/Tools\/bump-minimum.test.mjs/,

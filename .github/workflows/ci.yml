@@ -31,7 +31,9 @@ jobs:
       - run: node --test scripts/ci-changed-areas.test.mjs
       - id: areas
         env:
-          CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # Docker releases trust successful main pushes. Leave the base empty
+          # on push so even a cancelled predecessor's changes get full coverage.
+          CI_BASE: ${{ github.event.pull_request.base.sha }}
         run: node scripts/ci-changed-areas.mjs >> "$GITHUB_OUTPUT"
       # The rest suite normally runs this check. It needs only Node and Git.
       - if: steps.areas.outputs.iosMinimum != 'false'

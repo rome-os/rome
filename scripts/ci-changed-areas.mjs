@@ -132,16 +132,10 @@ function git(args) {
   return execFileSync("git", args, { encoding: "utf8" });
 }
 
-/** Use the event's base SHA for both PR merge commits and pushes to main. */
+/** Diff the PR merge commit against its base. An empty base selects all checks. */
 export function changedFiles(env = process.env) {
   const base = env.CI_BASE;
   if (!base || !/^[0-9a-f]{40}$/.test(base) || /^0+$/.test(base)) return [];
-  // A push can span more commits than the shallow checkout contains.
-  try {
-    git(["cat-file", "-e", base + "^{commit}"]);
-  } catch {
-    git(["fetch", "--no-tags", "--depth=1", "origin", base]);
-  }
 
   // A move across projects affects the old owner as well as the new one.
   return git(["diff", "--no-renames", "--name-only", "-z", base, "HEAD"])
