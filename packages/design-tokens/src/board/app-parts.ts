@@ -168,7 +168,7 @@ export class AppParts {
       ? `background:${this.col("primary")};color:${this.col("on-primary")};margin-left:auto`
       : `background:${this.col("bubble")};color:${this.col("fg")}`;
     const quote = opts.quote
-      ? `<div style="display:flex;align-items:center;gap:6px;font-size:14px;margin-bottom:4px;color:${mine ? this.fade("on-primary", 0.8) : this.col("sub")};white-space:nowrap;overflow:hidden">${this.icon("reply", 16)}<span style="overflow:hidden;text-overflow:ellipsis">${opts.quote}</span></div>`
+      ? `<div style="display:flex;align-items:center;gap:6px;font-size:14px;margin-bottom:4px;color:${mine ? this.col("on-primary") : this.col("sub")};white-space:nowrap;overflow:hidden">${this.icon("reply", 16)}<span style="overflow:hidden;text-overflow:ellipsis">${opts.quote}</span></div>`
       : "";
     return `<div style="max-width:78%;width:fit-content;padding:10px 16px;border-radius:${r}px;font-size:${opts.size ?? 17}px;line-height:1.32;${style}">${quote}${text}</div>`;
   }

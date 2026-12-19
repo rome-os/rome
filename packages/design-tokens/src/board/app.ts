@@ -46,7 +46,7 @@ export class AppScreens extends AppParts {
     const field = (k: string, v: string) =>
       `<div style="display:flex;gap:18px;padding:11px 0;font-size:16px"><span style="width:44px;color:${this.col("sub")}">${k}</span><span>${v}</span></div>`;
     return this.card(
-      `<div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">${this.tile(this.icon("calendar_clock", 20), 40, "fill", "fg", 10)}<span><div style="font-size:13px;color:${this.col("sub")}">Needs approval</div><div style="font-size:18px;font-weight:600">Add to calendar</div></span></div><div style="border-radius:16px;background:${this.col("fill")};padding:2px 16px">${field("Title", "Weekly design review")}<div style="height:0.5px;background:${this.col("hair")}"></div>${field("Time", "Tomorrow 15:00–15:30")}</div><div style="display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-top:14px">${this.pill("Reject", "quiet")}${this.pill("Approve", "primary")}</div>`,
+      `<div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">${this.tile(this.icon("calendar_clock", 20), 40, "fill", "fg", 10)}<span><div style="font-size:13px;color:${this.col(this.ios ? "sub" : "primary-text")}">Needs approval</div><div style="font-size:18px;font-weight:600">Add to calendar</div></span></div><div style="border-radius:16px;background:${this.col("fill")};padding:2px 16px">${field("Title", "Weekly design review")}<div style="height:0.5px;background:${this.col("hair")}"></div>${field("Time", "Tomorrow 15:00–15:30")}</div><div style="display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-top:14px">${this.pill("Reject", "quiet")}${this.pill("Approve", "primary")}</div>`,
     );
   }
 
@@ -324,13 +324,11 @@ ${this.sectionHead("Data and privacy")}<div style="margin:0 16px">${this.group([
       isDefault: boolean,
     ) => {
       const badge = isDefault
-        ? this.ios
-          ? `<span style="font-size:13px;font-weight:600;padding:3px 9px;border-radius:99px;background:${this.col("primary-soft")};color:${this.col("primary-text")}">Default</span>`
-          : `<span style="font-size:14px;font-weight:500;color:${this.col("primary-text")}">Default</span>`
+        ? `<span style="font-size:13px;font-weight:600;padding:3px 9px;border-radius:99px;background:${this.col("primary-soft")};color:${this.col("primary-text")}">Default</span>`
         : "";
       const make = isDefault
         ? ""
-        : `<div style="font-size:15px;font-weight:600;color:${this.col(this.ios ? "sub" : "primary-text")};margin-top:6px">Make default</div>`;
+        : `<div style="font-size:15px;font-weight:600;color:${this.col("sub")};margin-top:6px">Make default</div>`;
       return `<div style="display:flex;align-items:center;gap:14px;padding:14px 16px">${this.tile(this.mark(mark, 20), 34, "secondary-fill", "fg", 9)}<span style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:8px;font-size:18px">${name}${badge}</div><div style="font-size:14px;color:${this.col("sub")};margin-top:3px">${line}</div>${make}</span><span style="padding:9px 16px;border-radius:99px;background:${this.col("fill")};font-size:15px;font-weight:600;white-space:nowrap">Log out</span></div>`;
     };
     const body = `${this.bar("AI tools", "back")}<div style="margin:${this.ios ? 4 : 8}px 16px 0">${this.group(
