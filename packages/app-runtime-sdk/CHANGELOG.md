@@ -1,5 +1,12 @@
 # @rome-os/app-runtime
 
+## [0.11.11](https://github.com/rome-os/rome/compare/app-runtime-v0.11.10...app-runtime-v0.11.11) (2026-12-19)
+
+
+### Features
+
+* **events:** keep each published event once in table events, with repeats and listeners (W16b) ([#3606](https://github.com/rome-os/rome/issues/3606)) ([3eb33df](https://github.com/rome-os/rome/commit/3eb33df739f4c566cf48b4bf8200ecc5e777ee5c))
+
 ## [0.11.10](https://github.com/rome-os/rome/compare/app-runtime-v0.11.9...app-runtime-v0.11.10) (2026-12-05)
 
 

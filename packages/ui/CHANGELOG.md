@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.15](https://github.com/rome-os/rome/compare/ui-v0.3.14...ui-v0.3.15) (2026-12-19)
+
+
+### Features
+
+* **ui:** add primary-text, the primary color for text ([#3378](https://github.com/rome-os/rome/issues/3378)) ([0e70b04](https://github.com/rome-os/rome/commit/0e70b047b4adc2be186f9579ec51aaa7efe0a6e4))
+* **ui:** add ScrollArea on Radix, and use it for the Settings section ([#3155](https://github.com/rome-os/rome/issues/3155)) ([97dc3e4](https://github.com/rome-os/rome/commit/97dc3e42f30145b5df35242e800a0fc3d63ff975))
+* **web:** Ask Rome on text selected in a file preview ([#3571](https://github.com/rome-os/rome/issues/3571)) ([75f621f](https://github.com/rome-os/rome/commit/75f621ff905aef2b548cd3089ca37e99c6e43291))
+* **web:** preview GitHub links in chat on hover ([#3447](https://github.com/rome-os/rome/issues/3447)) ([b76a9f3](https://github.com/rome-os/rome/commit/b76a9f36e349d47f8432c0bfcc8ac54e3beec6a7))
+* **web:** use ScrollArea for the chat and its reply chain ([#3157](https://github.com/rome-os/rome/issues/3157)) ([cef5ce7](https://github.com/rome-os/rome/commit/cef5ce79d55e036f71b591688c37346cf5fc64bb))
+
+
+### Bug Fixes
+
+* **ui:** a tap does not open the ScrollArea's flick window ([#3172](https://github.com/rome-os/rome/issues/3172)) ([cfcdbdd](https://github.com/rome-os/rome/commit/cfcdbdd854c052e7f43b7f9a8fcc97d71188e3b2))
+* **ui:** keep the primary button label readable on hover ([#3326](https://github.com/rome-os/rome/issues/3326)) ([d2b9511](https://github.com/rome-os/rome/commit/d2b9511aac9d196e81c7b5cd57a0e01a690af5ca))
+* **ui:** keep the ScrollArea thumb through a flick's momentum ([#3158](https://github.com/rome-os/rome/issues/3158)) ([96a16f0](https://github.com/rome-os/rome/commit/96a16f0db18972345f0dd54ccea226a56eff0961))
+* **ui:** show the hand cursor on everything clickable ([#3177](https://github.com/rome-os/rome/issues/3177)) ([f137dd4](https://github.com/rome-os/rome/commit/f137dd4bc2850d451d8e5e15f162cc3337e8b174))
+* **ui:** stop long avatar lists from drawing blank in Chromium ([#3162](https://github.com/rome-os/rome/issues/3162)) ([51fae58](https://github.com/rome-os/rome/commit/51fae58f0d2f963b00f467c91c3d8864868f35e2))
+
 ## [0.3.14](https://github.com/rome-os/rome/compare/ui-v0.3.13...ui-v0.3.14) (2026-11-27)
 
 

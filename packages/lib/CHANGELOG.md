@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.6](https://github.com/rome-os/rome/compare/libs-v0.0.5...libs-v0.0.6) (2026-12-19)
+
+
+### Features
+
+* **desktop:** members sign in through the any-account request ([#3428](https://github.com/rome-os/rome/issues/3428)) ([4e2d3a2](https://github.com/rome-os/rome/commit/4e2d3a2584eca7cee51b6b3270a1d1cf64ae7d43))
+
 ## [0.0.5](https://github.com/rome-os/rome/compare/libs-v0.0.4...libs-v0.0.5) (2026-11-27)
 
 

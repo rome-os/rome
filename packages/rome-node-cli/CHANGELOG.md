@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.2.0](https://github.com/rome-os/rome/compare/node-v0.1.19...node-v0.2.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **desktop:** control multiple windows in one app session ([#3357](https://github.com/rome-os/rome/issues/3357))
+* **desktop:** On a Mac, `rome-node connect` stops hosting window control, and `rome-node computer-use setup` is gone. Run the Rome Mac app on that Mac to answer `computer.*` calls. `rome-node device run <mac> computer.*` still reaches a Mac that runs the app.
+* **computer-use:** keep calls running through Stop Sharing ([#3205](https://github.com/rome-os/rome/issues/3205))
+* **computer-use:** drop chat ownership of window sessions ([#3203](https://github.com/rome-os/rome/issues/3203))
+* **computer-use:** bind CLI window sessions to chats ([#3193](https://github.com/rome-os/rome/issues/3193))
+* **computer-use:** agents use the Mac through rome-node only ([#3180](https://github.com/rome-os/rome/issues/3180))
+
+### Features
+
+* **computer-use:** agents use the Mac through rome-node only ([#3180](https://github.com/rome-os/rome/issues/3180)) ([ed082ef](https://github.com/rome-os/rome/commit/ed082eff242a3fff06f48409fbf8c0e6acdbcf39))
+* **computer-use:** bind CLI window sessions to chats ([#3193](https://github.com/rome-os/rome/issues/3193)) ([0539685](https://github.com/rome-os/rome/commit/0539685ef21577761b2ba9590cc551c929ca7f4f))
+* **computer-use:** drop chat ownership of window sessions ([#3203](https://github.com/rome-os/rome/issues/3203)) ([908ec99](https://github.com/rome-os/rome/commit/908ec9908e0664668170cf49025ff23bc48a9164))
+* **computer-use:** keep calls running through Stop Sharing ([#3205](https://github.com/rome-os/rome/issues/3205)) ([b1ffca5](https://github.com/rome-os/rome/commit/b1ffca5795873e321b59ca291d7a63d42f43c4ca))
+* **desktop:** control multiple windows in one app session ([#3357](https://github.com/rome-os/rome/issues/3357)) ([fbd5c2c](https://github.com/rome-os/rome/commit/fbd5c2cf6b92ed82d9cbdb3fe307b394f00439a2))
+* **desktop:** redo the Mac app sign-in guide ([#3235](https://github.com/rome-os/rome/issues/3235)) ([6d98dba](https://github.com/rome-os/rome/commit/6d98dba97056382eb0be3dcca647cbf33f77354c))
+* **desktop:** run Computer Use inside the Mac app ([#3233](https://github.com/rome-os/rome/issues/3233)) ([cca06ca](https://github.com/rome-os/rome/commit/cca06ca2dce6057ac6da11882999daa7981094fb))
+* **rome-node:** describe returns the Computer Use guide ([#3209](https://github.com/rome-os/rome/issues/3209)) ([77ad75c](https://github.com/rome-os/rome/commit/77ad75cf420317c177d96d4535a753501f285f2a))
+* **rome-node:** select and refresh observed windows ([#3459](https://github.com/rome-os/rome/issues/3459)) ([61f242f](https://github.com/rome-os/rome/commit/61f242f5b155ad06554397af0be465c08b559b48))
+
+
+### Bug Fixes
+
+* **computer-use:** fix scroll page size and window refusals ([#3207](https://github.com/rome-os/rome/issues/3207)) ([748eb8c](https://github.com/rome-os/rome/commit/748eb8c1604fb93436bd698f46bcc4158b0ea42f))
+* **computer-use:** harden helper guards and capture stops ([#3216](https://github.com/rome-os/rome/issues/3216)) ([21c6d73](https://github.com/rome-os/rome/commit/21c6d734f15b9242255b45060bd49db701e6b99d))
+* **computer-use:** make the device switch a stop that holds ([#3204](https://github.com/rome-os/rome/issues/3204)) ([b32cd20](https://github.com/rome-os/rome/commit/b32cd200137672c4d4d778d19f31b0c0929ef9bc))
+* **computer-use:** retry empty trees on bind and clarify agent recovery guide ([#3580](https://github.com/rome-os/rome/issues/3580)) ([f4ed7a1](https://github.com/rome-os/rome/commit/f4ed7a1861138aa63084f8ff7c8ac93f73f2ea59))
+* **computer-use:** stop a stuck helper call from blocking the Mac ([#3212](https://github.com/rome-os/rome/issues/3212)) ([fc0292a](https://github.com/rome-os/rome/commit/fc0292a17bd0173a9c90bfa3ab76a4f4bfdba965))
+* **computer-use:** stop clicks from raising background windows ([#3222](https://github.com/rome-os/rome/issues/3222)) ([e48b93b](https://github.com/rome-os/rome/commit/e48b93b47e2687fe370de39f033dd495c4ac060b))
+* **node:** reject missing device IDs before connecting ([#3530](https://github.com/rome-os/rome/issues/3530)) ([07e12e5](https://github.com/rome-os/rome/commit/07e12e584918b1e94d002cbd9c475f625015f66e))
+* **node:** separate remote access controls ([#3234](https://github.com/rome-os/rome/issues/3234)) ([8fdd5ff](https://github.com/rome-os/rome/commit/8fdd5ffae1c6a102f97432116c1e6fd27f5b41e9))
+* **rome-node:** stop remote exec's whole process tree on disconnect ([#3208](https://github.com/rome-os/rome/issues/3208)) ([0cfdf96](https://github.com/rome-os/rome/commit/0cfdf965b635b92cf5c877a228a1b5135cd706d7))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @rome-os/node-core bumped to 0.2.0
+
 ## [0.1.19](https://github.com/rome-os/rome/compare/node-v0.1.18...node-v0.1.19) (2026-12-05)
 
 
