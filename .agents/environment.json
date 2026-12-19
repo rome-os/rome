@@ -1,3 +1,3 @@
 {
-  "install": "sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true; if [ -s /opt/nvm/nvm.sh ]; then export NVM_DIR=/opt/nvm; . /opt/nvm/nvm.sh; if ! node -v 2>/dev/null | grep -q '^v24\\.'; then nvm install 24; fi; nvm use 24 >/dev/null; nvm alias default 24 >/dev/null; ln -sfn \"$(dirname \"$(dirname \"$(nvm which 24)\")\")\" /opt/nvm/current; grep -qxF 'export PATH=\"/opt/nvm/current/bin:$PATH\"' ~/.bashrc || echo 'export PATH=\"/opt/nvm/current/bin:$PATH\"' >> ~/.bashrc; export PATH=\"/opt/nvm/current/bin:$PATH\"; fi; if ! command -v pnpm >/dev/null 2>&1 || [ \"$(pnpm -v)\" != \"11.6.0\" ]; then npm install -g pnpm@11.6.0; fi; pnpm install --frozen-lockfile"
+  "install": "bash scripts/agent-env-setup.sh"
 }
