@@ -909,11 +909,6 @@ class ChatStore(
         }
     }
 
-    /**
-     * Fires a card's event. Every press goes to core, as on the web and iOS: core checks
-     * the card declares the event, calls the app for a card the agent does not wait on, and
-     * answers the agent for one it does.
-     */
     /** One press's round trip, as [pressCard] makes it; tests call it directly. */
     internal suspend fun cardEvent(widgetId: String, name: String, context: JsonObject?): CardReply = cardEventNow(widgetId, name, context)
 
@@ -925,7 +920,11 @@ class ChatStore(
      */
     val cardPresses: StateFlow<Map<String, CardReply?>> = _cardPresses.asStateFlow()
 
-    /** Presses a card's button; one press at a time per card. */
+    /**
+     * Fires a card's event, one press at a time per card. Every press goes to core, as on the web
+     * and iOS: core checks the card declares the event, calls the app for a card the agent does
+     * not wait on, and answers the agent for one it does.
+     */
     fun pressCard(widgetId: String, name: String, context: JsonObject?) {
         if (widgetId in _cardPresses.value) return
         _cardPresses.update { it + (widgetId to null) }
@@ -936,8 +935,8 @@ class ChatStore(
     }
 
     /**
-     * Takes a press's reply for the card to act on, once: a card drawn twice (in the chat and in a
-     * reply chain over it) gets it in one copy only, so a link opens once. The card can be pressed again.
+     * Takes a press's reply, once: a card drawn twice (in the chat and in a reply chain over it)
+     * opens the reply's link in the copy that takes it only. The card can be pressed again.
      */
     fun takeCardReply(widgetId: String): CardReply? {
         var taken: CardReply? = null

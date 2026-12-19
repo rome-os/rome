@@ -80,7 +80,7 @@ fun WidgetCard(
     /** Core's reply to the last press is there, until a card takes it ([takeReply]). */
     reply: CardReply?,
     onEvent: (name: String, context: JsonObject?) -> Unit,
-    /** Takes the reply to act on; null when another copy of the card took it first. */
+    /** Takes the reply; null when another copy of the card took it first. Only the taker opens its link. */
     takeReply: () -> CardReply?,
     read: suspend (path: String) -> JsonElement?,
     modifier: Modifier = Modifier,
@@ -100,16 +100,17 @@ fun WidgetCard(
     }
     val open = openLink()
     val failed = stringResource(R.string.card_press_failed)
-    // A reply is taken once, by the card that shows when it comes: back from under a screen too.
+    // Every copy of the card shows the reply (a refusal, the lock, a fresh read), back from under
+    // a screen too; only the copy that takes it opens its link, so the link opens once.
     LaunchedEffect(reply) {
-        if (reply == null) return@LaunchedEffect
-        val got = takeReply() ?: return@LaunchedEffect
+        val got = reply ?: return@LaunchedEffect
+        val mine = takeReply() != null
         when {
             !got.ok -> error = got.error ?: failed
             // Only an answer ends the card: a link (Connect) leaves it open for its next press.
             got.answered -> locked = true
             else -> {
-                got.open?.let(open)
+                if (mine) got.open?.let(open)
                 if (!waits) reads++
             }
         }
