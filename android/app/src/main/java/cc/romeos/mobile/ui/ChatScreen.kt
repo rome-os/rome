@@ -452,12 +452,14 @@ fun ChatScreen(
                 }
                 if (state.loaded && layer == null) {
                     BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + 8.dp))
-                    TrackUnreadLine(list, store.unreadPill, UnreadLine.index(state), chatTopPx)
+                    // Back from under a screen over the chat, the floating header is measured a frame late:
+                    // before then, a line behind it would read as seen and end the pill.
+                    val measured = header == null || top > 0.dp
+                    if (measured) TrackUnreadLine(list, store.unreadPill, UnreadLine.index(state), chatTopPx)
                     // The pill's jump is kept by the screen until the list has moved: a screen over the chat
                     // (Settings) that cut it short leaves it to finish when the chat shows again, once the
                     // floating header is measured: the line goes below it, where it is at the jump's end.
                     val revealTop by rememberUpdatedState(chatTopPx)
-                    val measured = header == null || top > 0.dp
                     LaunchedEffect(kept.unreadJump, measured) {
                         if (!kept.unreadJump || !measured) return@LaunchedEffect
                         when (store.revealUnread()) {
