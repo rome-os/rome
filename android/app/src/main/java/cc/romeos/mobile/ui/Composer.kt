@@ -302,8 +302,8 @@ fun Composer(
     val voiceAvailable by workspace.voiceInput.collectAsStateWithLifecycle()
     // A picture still being read counts: Send shows, and waits for it.
     val hasDraft = text.isNotBlank() || picked.isNotEmpty() || files.preparing
-    val canSend = composer.canSend
     val listening = dictation != null
+    val canSend = composer.canSend && !listening
     val finishing = dictation?.finishing == true
     val voiceInput = voiceAvailable || listening
     val holds = SendPlace.holds(hasDraft, running, listening)
@@ -336,8 +336,7 @@ fun Composer(
     // more lines, photos or dictation, the text takes the full width and the controls a row below.
     val rows = focused || multiline || '\n' in text || picked.isNotEmpty() || files.preparing || dictation != null
     val send = send@{
-        if (!composer.send()) return@send
-        dictation?.cancel()
+        if (dictation != null || !composer.send()) return@send
         sentAt = SystemClock.uptimeMillis()
         notice = null
         onSent()
@@ -522,7 +521,7 @@ internal object SendPlace {
     const val DOUBLE_TAP_MS = 600L
 
     /**
-     * Send once there is something to send, while listening too; otherwise Stop while a turn
+     * Send shows with a draft and waits for dictation to finish. Otherwise Stop while a turn
      * runs. While listening, the field's stop is voice input's, so an empty field holds nothing.
      */
     fun holds(hasDraft: Boolean, running: Boolean, listening: Boolean): Control? = when {
