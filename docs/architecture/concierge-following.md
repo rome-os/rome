@@ -32,7 +32,7 @@ flowchart TD
         Others["Other consumers<br/><i>Code Review, defer</i>"]
         subgraph Following["Concierge following"]
             Batch["Batch<br/><i>five-minute window</i>"]
-            Triage["Triage<br/><i>small model, no tools</i>"]
+            Triage["Triage<br/><i>medium-tier model, no tools</i>"]
             Important["Important"]
             Store["Follow items store<br/><i>owed to the digest</i>"]
             Ignore["Ignore<br/><i>logged with a reason</i>"]
