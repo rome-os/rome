@@ -136,6 +136,12 @@ function git(args) {
 export function changedFiles(env = process.env) {
   const base = env.CI_BASE;
   if (!base || !/^[0-9a-f]{40}$/.test(base) || /^0+$/.test(base)) return [];
+  // The PR event can name an older base than the merge commit's first parent.
+  try {
+    git(["cat-file", "-e", base + "^{commit}"]);
+  } catch {
+    git(["fetch", "--no-tags", "--depth=1", "origin", base]);
+  }
 
   // A move across projects affects the old owner as well as the new one.
   return git(["diff", "--no-renames", "--name-only", "-z", base, "HEAD"])

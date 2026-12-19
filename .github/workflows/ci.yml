@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          # The PR merge commit includes its base as the first parent.
+          # The PR base is normally the merge commit's first parent.
           fetch-depth: 2
       # Always validate the mapping, including on changes it would skip.
       - run: node --test scripts/ci-changed-areas.test.mjs
