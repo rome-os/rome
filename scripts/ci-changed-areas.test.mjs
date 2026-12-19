@@ -581,6 +581,19 @@ async function shardScriptChain(shard) {
   return bodies;
 }
 
+test("Core runs the Docker bundle tests when native and Core changes skip Rest", async () => {
+  const files = ["ios/Rome/App.swift", "packages/core/src/app-host/worker-bootstrap.ts"];
+  assert.deepEqual(areasForFiles(files), { core: true, web: false, rest: false });
+  const [rest] = await shardScriptChain("rest");
+  assert.ok(rest.split(" && ").includes("pnpm test:docker-runtime"));
+  const core = (await workflowJobs()).get("unit-tests-core");
+  assert.match(core, /shard: \[1, 2\]/);
+  assert.match(
+    core,
+    /- if: matrix\.shard == 2 && needs\.scope\.outputs\.rest == 'false'\n +run: pnpm test:docker-runtime/,
+  );
+});
+
 test("the web matrix runs every suite in the local web command", async () => {
   const [local] = await shardScriptChain("web");
   const web = (await workflowJobs()).get("unit-tests-web").split("\n");

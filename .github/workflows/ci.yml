@@ -186,6 +186,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends ripgrep
           rg --version
       - run: pnpm test:unit:core --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # Rest normally runs the Docker tests, which bundle Core entry points.
+      - if: matrix.shard == 2 && needs.scope.outputs.rest == 'false'
+        run: pnpm test:docker-runtime
       - if: matrix.shard == 1
         name: Verify local Core worker isolation
         # Run the local config so both files share a worker.
