@@ -251,7 +251,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
                                             footer = if (chat?.archived == true) {
-                                                { ArchivedBar { workspace.restoreTopic(chat.id, movingFollowsBack = false) } }
+                                                { ArchivedBar(chat.id, actions) }
                                             } else {
                                                 null
                                             },

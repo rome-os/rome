@@ -18,7 +18,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,6 +59,8 @@ class WorkspaceLifecycleTest {
 
     @Volatile private var firstSendCode = 200
     @Volatile private var topicCode = 200
+    @Volatile private var holdTopic: CountDownLatch? = null
+    @Volatile private var listedChats = """{"chats":[{"id":"concierge","main":true}]}"""
     @Volatile private var tasksCode = 200
 
     @Before fun start() {
@@ -71,16 +75,16 @@ class WorkspaceLifecycleTest {
                 }
                 return when {
                     path.endsWith("/tasks") -> json("""{"groups":[]}""", tasksCode)
-                    topicCode != 200 && path == "/api/concierge/chats" -> {
-                        if (request.url.queryParameter("status") == "archived") json("""{"chats":[{"id":"old","archived":true}]}""")
-                        else json("""{"chats":[{"id":"trip"}]}""")
+                    request.method == "PATCH" || request.method == "DELETE" -> {
+                        holdTopic?.await(10, TimeUnit.SECONDS)
+                        json("{}", topicCode)
                     }
-                    request.method == "PATCH" || request.method == "DELETE" -> json("{}", topicCode)
                     // No live socket: a try to open it is all a test looks for.
                     path == "/ws/events" -> json("{}", 404)
                     path == "/api/concierge/chats" && request.method == "POST" -> json("""{"id":"new"}""")
                     path == "/api/chat/sessions/new/turns" && request.method == "POST" -> json("{}", firstSendCode)
-                    path == "/api/concierge/chats" -> json("""{"chats":[{"id":"concierge","main":true}]}""")
+                    path == "/api/concierge/chats" && request.url.queryParameter("status") == "archived" -> json("""{"chats":[{"id":"old","archived":true}]}""")
+                    path == "/api/concierge/chats" -> json(listedChats)
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
                     path.endsWith("/turns") && request.method == "GET" -> json("[]")
                     path == "/api/chat/sessions" -> json("[]")
@@ -94,6 +98,7 @@ class WorkspaceLifecycleTest {
     @After fun stop() {
         holdChats?.countDown()
         holdMain?.countDown()
+        holdTopic?.countDown()
         scope.cancel()
         server.close()
         dir.deleteRecursively()
@@ -123,6 +128,7 @@ class WorkspaceLifecycleTest {
     @Test fun rejectedTopicActionsLeaveTheDrawerAloneUntilAnExplicitRetry() = runBlocking {
         val space = workspace()
         topicCode = 503
+        listedChats = """{"chats":[{"id":"trip"}]}"""
         space.refreshChats().join()
         space.refreshArchived().join()
         val chats = space.chats.value
@@ -142,9 +148,11 @@ class WorkspaceLifecycleTest {
         actions.delete(trip)
         withTimeout(5_000) { while (actions.asking == null) delay(10) }
         assertTrue(actions.asking is TopicActions.Ask.Delete)
+        assertFalse(actions.enabled)
         assertEquals(0, count("/api/chat/sessions/trip"))
         actions.confirm { space.deleteTopic(trip.id, stoppingWork = true) }
         assertEquals(R.string.delete_chat_failed, failure())
+        assertTrue(actions.enabled)
 
         assertEquals(chats, space.chats.value)
         assertEquals(archived, space.archived.value)
@@ -157,6 +165,50 @@ class WorkspaceLifecycleTest {
         assertTrue(space.restoreTopic("old", movingFollowsBack = false))
         assertEquals(2, count("/api/chat/sessions/old/archive"))
         assertTrue(space.archived.value.isEmpty())
+    }
+
+    @Test fun pendingPinDisablesOtherWritesUntilSuccessOrFailure() = runBlocking {
+        val space = workspace()
+        val failures = mutableListOf<Int>()
+        val actions = TopicActions(space, this) { failures.add(it) }
+        for ((index, code) in listOf(503, 200).withIndex()) {
+            topicCode = code
+            val gate = CountDownLatch(1)
+            holdTopic = gate
+            actions.pin(ConciergeChat("trip"))
+            withTimeout(5_000) { while (count("/api/chat/sessions/trip/pin") != index + 1) delay(10) }
+            assertFalse(actions.enabled)
+            actions.archive(ConciergeChat("other"))
+            gate.countDown()
+            withTimeout(5_000) { while (!actions.enabled) delay(10) }
+            assertEquals(0, count("/api/concierge/chats/other/follows-and-tasks"))
+            assertEquals(0, count("/api/chat/sessions/other/archive"))
+        }
+        assertEquals(listOf(R.string.pin_failed), failures)
+    }
+
+    @Test fun unarchiveFinishesAfterLeavingTheBarForTheAgentPage() = runBlocking {
+        val space = workspace()
+        space.refreshArchived().join()
+        val id = space.archived.value.single().id
+        space.open(id)
+        val actions = TopicActions(space, this) { error("Unexpected drawer failure") }
+        val gate = CountDownLatch(1)
+        holdTopic = gate
+        val bar = launch {
+            actions.restoreFromBar(id) { error("Unarchive failed") }
+            awaitCancellation()
+        }
+        withTimeout(5_000) { while (count("/api/chat/sessions/old/archive") == 0) delay(10) }
+        space.openAgentPage(AgentTab.Tasks)
+        bar.cancelAndJoin()
+        assertFalse(actions.enabled)
+        listedChats = """{"chats":[{"id":"old"}]}"""
+        gate.countDown()
+        withTimeout(5_000) { while (!actions.enabled || space.chats.value.none { it.id == id }) delay(10) }
+        space.closeAgentPage()
+        assertTrue(space.archived.value.isEmpty())
+        assertEquals(1, count("/api/chat/sessions/old/archive"))
     }
 
     @Test fun openingTheAgentPageRetriesFailedTasksOnce() {
