@@ -1,7 +1,16 @@
 package cc.romeos.mobile.auth
 
 import cc.romeos.mobile.net.CloudInstance
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -32,7 +41,8 @@ class CloudAuthTest {
     }
 
     /** Rome Cloud on `localhost`, the instance on `127.0.0.1`: two hosts, as in production. */
-    private fun auth() = CloudAuth("http://localhost:${cloud.port}".toHttpUrl(), store)
+    private fun auth(onExpired: () -> Unit = {}) =
+        CloudAuth("http://localhost:${cloud.port}".toHttpUrl(), store, onExpired = onExpired)
     private val instanceOrigin get() = "http://127.0.0.1:${instance.port}"
 
     @Test fun signInStartsAtTheProviderAndReturnsToTheAuthorizePage() {
@@ -67,6 +77,180 @@ class CloudAuthTest {
         } catch (e: AuthException) {
             assertEquals(AuthError.SessionRejected, e.error)
         }
+    }
+
+    private fun callback(state: String) =
+        mapOf("state" to state, "iss" to "http://localhost:${cloud.port}", "code" to "code")
+
+    @Test fun aStrayLinkCannotStartOrConsumeASignIn() = runTest {
+        val request = auth().beginSignIn(LoginProvider.Google)
+        val auth = auth() // The browser can return after Android restarted the app.
+        val good = callback(request.state)
+        for (bad in listOf(callback("other"), good + ("iss" to "https://other.example"), good - "code")) {
+            assertFalse(auth.completeSignIn(CloudAuth.CALLBACK_SCHEME, "/oauth/callback", bad) { fail() })
+        }
+        assertEquals(0, cloud.requestCount)
+        cloud.enqueue(json("""{"access_token":"t","token_type":"Bearer","device_session_id":"d"}"""))
+        var accepted = 0
+        assertTrue(auth.completeSignIn(CloudAuth.CALLBACK_SCHEME, "/oauth/callback", good) { accepted++ })
+        assertFalse(auth.completeSignIn(CloudAuth.CALLBACK_SCHEME, "/oauth/callback", good) { fail() })
+        assertEquals(1, accepted)
+        assertTrue(auth.hasCredential)
+        assertEquals(1, cloud.requestCount)
+    }
+
+    @Test fun aMatchedDenialEndsOnlyThatSignIn() = runTest {
+        val auth = auth()
+        val query = callback(auth.beginSignIn(LoginProvider.Google).state) + ("error" to "access_denied")
+        try {
+            auth.completeSignIn(CloudAuth.CALLBACK_SCHEME, "/oauth/callback", query) { fail() }
+            fail()
+        } catch (e: AuthException) {
+            assertEquals(AuthError.SessionRejected, e.error)
+        }
+        assertNull(store.get("cloud.pendingSignIn"))
+        assertEquals(0, cloud.requestCount)
+    }
+
+    @Test fun signOutFinishesLocallyBeforeAnOldRevokeCanTouchANewLogin() = runTest {
+        signedIn()
+        val auth = auth()
+        store.set("instance.session.one", "old")
+        val result = auth.endAccount()
+        assertTrue(result.cleared)
+        val old = requireNotNull(result.credential)
+        assertTrue(store.keys().isEmpty())
+        assertFalse(auth().hasCredential)
+        assertEquals(0, cloud.requestCount)
+        store.set("cloud.credential", "new")
+        cloud.enqueue(MockResponse.Builder().code(503).build())
+        auth.revoke(old)
+        val request = cloud.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("Bearer t", request.headers["Authorization"])
+        assertEquals("new", store.get("cloud.credential"))
+    }
+
+    @Test fun aFailedLocalSignOutCanBeRetried() = runTest {
+        signedIn()
+        val disk = object : SecretStore by store {
+            var writable = false
+            override fun clear() = writable && store.clear()
+        }
+        val auth = CloudAuth(cloud.url("/"), disk)
+        val result = auth.endAccount()
+        assertFalse(result.cleared)
+        assertEquals("t", result.credential?.accessToken)
+        assertTrue(auth().hasCredential)
+        disk.writable = true
+        assertTrue(auth.endAccount().cleared)
+        assertFalse(auth().hasCredential)
+    }
+
+    @Test fun cloudExpiryCancelsARenewalBeforeTheNextSignIn() = runBlocking {
+        signedIn()
+        val auth = auth()
+        val target = CloudInstance(id = "a", name = "Mine", origin = instanceOrigin, status = "running")
+        val renewal = async(start = CoroutineStart.UNDISPATCHED) { auth.session(target, forceRefresh = true) }
+        try {
+            requireNotNull(instance.takeRequest(5, TimeUnit.SECONDS))
+            cloud.enqueue(MockResponse.Builder().code(401).build())
+            try {
+                auth.listInstances()
+                fail()
+            } catch (e: AuthException) {
+                assertEquals(AuthError.CloudUnauthorized, e.error)
+            }
+            auth.beginSignIn(LoginProvider.Google)
+        } finally {
+            instance.enqueue(json("""{"authorization_request":{"client_id":"rome-instance","state":"st"},"origin":"$instanceOrigin"}"""))
+        }
+        renewal.join()
+        assertTrue(renewal.isCancelled)
+        assertTrue(store.get("cloud.pendingSignIn") != null)
+        assertEquals(1, cloud.requestCount)
+    }
+
+    @Test fun settingsExpiryEndsTheSessionEvenWhileStartupIsWaiting() = runBlocking {
+        signedIn()
+        var expirations = 0
+        val auth = auth { expirations++ }
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        cloud.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (started.count == 0L) return MockResponse.Builder().code(401).build()
+                started.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                return json("""{"items":[]}""")
+            }
+        }
+        val startup = async(start = CoroutineStart.UNDISPATCHED) { auth.listInstances() }
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            // Settings handles a list failure locally. The account must still close.
+            val failure = runCatching { auth.listInstances() }.exceptionOrNull()
+            assertEquals(AuthError.CloudUnauthorized, (failure as AuthException).error)
+            assertEquals(1, expirations)
+            assertFalse(auth.hasCredential)
+        } finally {
+            release.countDown()
+        }
+        startup.join()
+        assertTrue(startup.isCancelled)
+        assertEquals(1, expirations)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aLate401AndAnOldWorkspaceCannotTouchTheNextSignIn() = runBlocking {
+        signedIn()
+        val auth = auth { fail("Expired a new sign-in") }
+        val target = CloudInstance(id = "a", name = "Mine", origin = instanceOrigin, status = "running")
+        val workspace = auth.instanceSession(target, "old")
+        val release = CountDownLatch(1)
+        cloud.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.url.encodedPath == "/oauth2/token") {
+                    return json("""{"access_token":"new","token_type":"Bearer","device_session_id":"next"}""")
+                }
+                check(release.await(5, TimeUnit.SECONDS))
+                return MockResponse.Builder().code(401).build()
+            }
+        }
+        val old = async(start = CoroutineStart.UNDISPATCHED) { auth.listInstances() }
+        try {
+            requireNotNull(cloud.takeRequest(5, TimeUnit.SECONDS))
+            auth.endAccount()
+            val request = auth.beginSignIn(LoginProvider.Google)
+            assertTrue(auth.completeSignIn(CloudAuth.CALLBACK_SCHEME, "/oauth/callback", callback(request.state)) {})
+        } finally {
+            release.countDown()
+        }
+        old.join()
+        assertTrue(old.isCancelled)
+        assertTrue(auth.hasCredential)
+        assertTrue(store.get("cloud.credential")!!.contains("next"))
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            assertNull(workspace.renewed("old"))
+            assertEquals(0, instance.requestCount)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun accountCheckOnlyExpiresTheSessionOnACloudRefusal() = runTest {
+        signedIn()
+        var expirations = 0
+        val auth = auth { expirations++ }
+        cloud.enqueue(MockResponse.Builder().code(503).build())
+        auth.checkAccount()
+        assertTrue(auth.hasCredential)
+        assertEquals(0, expirations)
+        cloud.enqueue(MockResponse.Builder().code(401).build())
+        auth.checkAccount()
+        assertFalse(auth.hasCredential)
+        assertEquals(1, expirations)
     }
 
     @Test fun tokenAnswerNeedsABearerAndADeviceSession() {
