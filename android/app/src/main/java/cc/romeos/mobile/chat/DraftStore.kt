@@ -38,10 +38,9 @@ class Unsent(val draft: Draft, val slots: List<String>)
  * only draft (`adopt`). Files are kept beside the text, in a folder Android never backs up.
  *
  * All disk work runs on one thread, in the order it was asked for, so a late save can never
- * bring back a draft that was sent or discarded. A slot changes hands by writing the new one
- * first and removing the old one only once that worked: an app killed in between, or a full
- * disk, leaves the text twice rather than nowhere. Once the store is closed it takes no more
- * disk work, so nothing comes back after the sign-out wipe, which is queued behind the rest.
+ * bring back a draft that was sent or discarded. Sending moves the saved directory. When
+ * a move fails the old slot stays until a replacement is written or the server accepts the
+ * message. Closing the store stops new writes. Already submitted uploads can still clean up.
  *
  * The working files live outside the slots. Moving a draft or clearing the field cannot
  * remove a file that an upload, a preview or a retry still needs.
@@ -51,6 +50,7 @@ class DraftStore(
     val instance: String,
     private val scope: CoroutineScope,
     private val shown: File,
+    private val onSaveFailure: () -> Unit = {},
 ) {
     /** Sends of this chat screen still going or failed: their bubble shows, so they do not come back as a draft too. */
     private val unsettled = mutableSetOf<String>()
@@ -70,7 +70,17 @@ class DraftStore(
     /** The chat's draft as the composer left it: the unwritten save, else the live slot. Needs nothing from the server. */
     suspend fun live(chat: String): Draft? {
         pending[chat]?.let { return it }
-        return restore { copies -> read(File(folder(chat), LIVE), copies) }
+        val live = File(folder(chat), LIVE)
+        return restore { copies ->
+            val retained = unwritten[live]?.draft
+            if (retained != null && !persist(live, retained, retry = true)) {
+                // The editor takes the original working files back until storage recovers.
+                retained.files.forEach { deferredDeletes.remove(it.file.content) }
+                retained
+            } else {
+                read(live, copies)
+            }
+        }
     }
 
     /** The caller owns the new files only once the whole read returns, including the hop back to the UI. */
@@ -95,8 +105,9 @@ class DraftStore(
         val stored = sent.map(::safe).toSet()
         val folder = folder(chat)
         return restore { copies ->
+            val adopted = unwritten[File(folder, LIVE)]?.replaced.orEmpty()
             val slots = (folder.listFiles() ?: emptyArray())
-                .filter { it.name.startsWith(SENDING) && it.name.removePrefix(SENDING) !in going }
+                .filter { it.name.startsWith(SENDING) && it.name !in adopted && it.name.removePrefix(SENDING) !in going }
                 .sortedBy { File(it, MANIFEST).lastModified() }
             if (slots.isEmpty()) return@restore null
             val drafts = slots.filter { it.name.removePrefix(SENDING) !in stored }.mapNotNull { read(it, copies) }
@@ -118,8 +129,7 @@ class DraftStore(
         onDisk {
             val live = File(folder, LIVE)
             val restKept = rest.isEmpty() || write(File(folder, SENDING + "kept-" + UUID.randomUUID()), Draft("", rest))
-            val liveKept = if (fitted.isEmpty) live.deleteRecursively() else write(live, fitted)
-            if (restKept && liveKept) for (slot in slots) File(folder, slot).deleteRecursively()
+            if (restKept) persist(live, fitted, slots)
             removeIfEmpty(folder)
         }
         discard(rest)
@@ -163,29 +173,44 @@ class DraftStore(
             pending.remove(chat)
         }
         onDisk {
-            // With the reply it was for, so a relaunch takes it back there. The live slot goes
-            // only once the message is safe in its own.
-            val kept = write(File(folder, SENDING + safe(inputId)), Draft(text, files, replyTo))
-            if (kept && fromComposer) File(folder, LIVE).deleteRecursively()
+            val draft = Draft(text, files, replyTo)
+            val live = File(folder, LIVE)
+            val name = SENDING + safe(inputId)
+            val sending = File(folder, name)
+            val ownsLive = fromComposer || awaitingDelivery[live] == inputId
+            if (ownsLive) {
+                // Include edits still in the debounce window before moving the whole slot.
+                if (!persist(live, draft, sending = sending)) awaitingDelivery[live] = inputId
+            } else {
+                // A new chat inherits the blank page's slot. A retry already has its own.
+                val first = File(folder(Workspace.NEW_CHAT), name)
+                if (chat != Workspace.NEW_CHAT && File(first, MANIFEST).isFile && !sending.exists()) {
+                    folder.mkdirs()
+                    if (first.renameTo(sending)) {
+                        removeIfEmpty(first.parentFile!!)
+                        return@onDisk
+                    }
+                }
+                if (write(sending, draft) && chat != Workspace.NEW_CHAT) retire(Workspace.NEW_CHAT, inputId)
+            }
         }
     }
 
-    /** The server took the message: its slot goes. */
+    /** A POST can finish after its workspace closes. Only remove this send's slots. */
     fun delivered(chat: String, inputId: String) {
         unsettled -= inputId
-        handedOver(chat, inputId)
+        diskScope.launch {
+            retire(chat, inputId)
+            if (chat != Workspace.NEW_CHAT) retire(Workspace.NEW_CHAT, inputId)
+        }
     }
 
-    /**
-     * A blank page's message went on to the chat made for it, which keeps it in a slot of its
-     * own now (written first): the blank page's slot goes, while the message is still going.
-     */
-    fun handedOver(chat: String, inputId: String) {
+    private fun retire(chat: String, inputId: String) {
         val folder = folder(chat)
-        onDisk {
-            File(folder, SENDING + safe(inputId)).deleteRecursively()
-            removeIfEmpty(folder)
-        }
+        val live = File(folder, LIVE)
+        if (awaitingDelivery[live] == inputId) persist(live, Draft("", emptyList()))
+        File(folder, SENDING + safe(inputId)).deleteRecursively()
+        removeIfEmpty(folder)
     }
 
     /**
@@ -200,13 +225,14 @@ class DraftStore(
         val folder = folder(chat)
         onDisk {
             val live = File(folder, LIVE)
-            if (write(live, draft)) for (id in inputIds) File(folder, SENDING + safe(id)).deleteRecursively()
+            persist(live, draft, inputIds.map { SENDING + safe(it) })
         }
     }
 
     /** A failed send's bubble left the screen: the next time the chat opens, it comes back into the composer. */
     fun release(inputId: String) {
         unsettled -= inputId
+        diskScope.launch { awaitingDelivery.values.remove(inputId) }
     }
 
     // A new topic chat's working folders
@@ -252,16 +278,37 @@ class DraftStore(
     private fun commit(chat: String) {
         debounce.remove(chat)?.cancel()
         val draft = pending.remove(chat) ?: return
-        val folder = folder(chat)
-        onDisk {
-            val live = File(folder, LIVE)
-            if (draft.isEmpty) {
-                live.deleteRecursively()
-                removeIfEmpty(folder)
-            } else {
-                write(live, draft)
-            }
+        onDisk { persist(File(folder(chat), LIVE), draft) }
+    }
+
+    /** On a failed write the working files are the only copy. Keep them reachable across workspace changes. */
+    private fun persist(
+        live: File,
+        draft: Draft,
+        replaced: List<String> = emptyList(),
+        retry: Boolean = false,
+        sending: File? = null,
+    ): Boolean {
+        if (!retry) awaitingDelivery.remove(live)
+        val previous = unwritten[live]
+        val retired = previous?.replaced.orEmpty() + replaced
+        val saved = if (draft.isEmpty) live.deleteRecursively() else write(live, draft)
+        // Moving a saved directory needs no extra space for the attachments. A blocked
+        // live slot may still allow writing directly to the sending slot.
+        val handedOff = sending != null && (
+            (saved && !sending.exists() && live.renameTo(sending)) || write(sending, draft)
+        )
+        if (saved || handedOff) {
+            if (handedOff && live.exists()) live.deleteRecursively()
+            forgetUnwritten(live)
+            for (name in retired) File(live.parentFile, name).deleteRecursively()
+            removeIfEmpty(live.parentFile!!)
+        } else {
+            unwritten[live] = Unsaved(draft, retired)
+            if (previous == null) scope.launch { onSaveFailure() }
+            previous?.draft?.files?.forEach { releaseIfUnused(it.file.content) }
         }
+        return if (sending == null) saved else handedOff
     }
 
     private fun folder(chat: String) = File(File(root, safe(instance)), safe(chat))
@@ -292,26 +339,41 @@ class DraftStore(
                 files = draft.files.map { FileEntry(it.id, it.file.name, it.file.mimeType) },
                 reply = draft.replyTo?.let { ReplyEntry(it.messageId, it.author, it.name, it.text) },
             )
-            atomically(File(slot, MANIFEST)) { it.writeText(json.encodeToString(Manifest.serializer(), manifest)) }
+            val metadata = File(slot, MANIFEST)
+            val encoded = json.encodeToString(Manifest.serializer(), manifest)
+            if (!metadata.isFile || metadata.readText() != encoded) atomically(metadata) { it.writeText(encoded) }
             slot.listFiles()?.filter { it.name != MANIFEST && it.name !in wanted }?.forEach { it.delete() }
             true
         } catch (_: Exception) {
             false
         }
 
-    /** Reserve a path before reading a provider or downloading a resend. A late read cannot recreate the directory after sign-out. */
-    suspend fun workingFile(): File? = value(null) {
-        if (closed.get()) return@value null
-        working.mkdirs()
-        File(working, UUID.randomUUID().toString())
+    suspend fun workingFile(): File? = try {
+        reserveFiles(1).single()
+    } catch (_: IOException) {
+        null
     }
 
-    /** Queued after any writes that still need the files. */
-    fun discard(files: List<PickedFile>) {
+    /** Reserve the entire resend before its first download. Close can then remove only empty directories. */
+    internal suspend fun reserveFiles(count: Int): List<File> = restore { targets ->
+        if (closed.get()) return@restore null
+        if (!working.isDirectory && !working.mkdirs()) throw IOException("Cannot prepare attachments")
+        repeat(count) { targets.add(File.createTempFile("attachment-", null, working)) }
+        targets
+    } ?: throw IOException("Workspace closed")
+
+    fun discard(files: List<PickedFile>) = discardFiles(files.map { it.file.content })
+
+    /** Queued after any writes that still need the files. Deletions can outlive this workspace. */
+    internal fun discardFiles(files: List<File>) {
         if (files.isEmpty()) return
-        // Deletion stays safe after close: the directory belongs to this store alone.
         diskScope.launch {
-            for (picked in files) if (picked.file.content.parentFile == working) picked.file.content.delete()
+            for (file in files) {
+                val parent = file.parentFile ?: continue
+                if (parent.parentFile != shown || !parent.name.startsWith(runPrefix)) continue
+                deferredDeletes.add(file)
+                releaseIfUnused(file)
+            }
             if (closed.get()) removeIfEmpty(working)
         }
     }
@@ -379,12 +441,50 @@ class DraftStore(
         private val disk = Executors.newSingleThreadExecutor { Thread(it, "rome-drafts") }.asCoroutineDispatcher()
         private val diskScope = CoroutineScope(SupervisorJob() + disk)
 
+        // Accessed only on disk, keyed by the absolute slot across workspace switches.
+        // The slots merged into a failed save must not be merged a second time on reopening.
+        private class Unsaved(val draft: Draft, val replaced: List<String>)
+        private val unwritten = mutableMapOf<File, Unsaved>()
+        private val awaitingDelivery = mutableMapOf<File, String>()
+
+        private fun forgetUnwritten(live: File) {
+            unwritten.remove(live)?.draft?.files?.forEach { releaseIfUnused(it.file.content) }
+        }
+
+        private fun releaseIfUnused(file: File) {
+            if (file !in deferredDeletes || viewers.values.any { file in it }) return
+            if (unwritten.values.any { entry -> entry.draft.files.any { it.file.content == file } }) return
+            deferredDeletes.remove(file)
+            file.delete()
+            removeIfEmpty(file.parentFile!!)
+        }
+
+        // A viewer can outlive the pending bubble that opened it. All holds and deletes run on disk.
+        private val viewers = mutableMapOf<Any, Set<File>>()
+        private val deferredDeletes = mutableSetOf<File>()
+
+        internal fun holdPictures(pictures: List<Picture>): AutoCloseable {
+            val files = pictures.mapNotNullTo(mutableSetOf()) { it.picked?.content }
+            if (files.isEmpty()) return AutoCloseable {}
+            val viewer = Any()
+            diskScope.launch { viewers[viewer] = files }
+            return AutoCloseable {
+                diskScope.launch {
+                    viewers.remove(viewer)
+                    files.forEach(::releaseIfUnused)
+                }
+            }
+        }
+
         /** The draft instance of a Rome opened past Rome Cloud. */
         fun localInstance(host: String) = LOCAL_PREFIX + host
 
         /** Sign-out: every Rome's drafts, after any disk work already asked for. */
         fun removeAll(root: File, shown: File) {
             diskScope.launch {
+                unwritten.keys.removeAll { it.startsWith(root) }
+                awaitingDelivery.keys.removeAll { it.startsWith(root) }
+                deferredDeletes.removeAll { it.startsWith(shown) }
                 root.deleteRecursively()
                 shown.deleteRecursively()
             }
@@ -395,7 +495,21 @@ class DraftStore(
          * typed while it could not be reached). What the new address already holds stays.
          */
         fun moveInstance(root: File, from: String, to: String) {
-            diskScope.launch { moveFolder(File(root, safe(from)), File(root, safe(to))) }
+            if (from == to) return
+            diskScope.launch {
+                val old = File(root, safe(from))
+                val new = File(root, safe(to))
+                for (slot in (unwritten.keys + awaitingDelivery.keys).filter { it.startsWith(old) }) {
+                    val target = File(new, slot.relativeTo(old).path)
+                    if (!target.exists() && target !in unwritten && target !in awaitingDelivery) {
+                        unwritten[slot]?.let { unwritten[target] = it }
+                        awaitingDelivery[slot]?.let { awaitingDelivery[target] = it }
+                    }
+                    forgetUnwritten(slot)
+                    awaitingDelivery.remove(slot)
+                }
+                moveFolder(old, new)
+            }
         }
 
         /** Moves `from` into `to`, file by file, keeping what `to` already holds. */
@@ -416,7 +530,15 @@ class DraftStore(
         fun removeInstances(root: File, keeping: Set<String>) {
             val kept = keeping.map(::safe).toSet()
             diskScope.launch {
-                root.listFiles()?.filter { it.name !in kept && !it.name.startsWith(safe(LOCAL_PREFIX)) }?.forEach { it.deleteRecursively() }
+                fun removed(dir: File) = dir.name !in kept && !dir.name.startsWith(safe(LOCAL_PREFIX))
+                for (slot in unwritten.keys + awaitingDelivery.keys) {
+                    val instance = slot.parentFile?.parentFile ?: continue
+                    if (instance.parentFile == root && removed(instance)) {
+                        forgetUnwritten(slot)
+                        awaitingDelivery.remove(slot)
+                    }
+                }
+                root.listFiles()?.filter(::removed)?.forEach { it.deleteRecursively() }
             }
         }
 
@@ -454,10 +576,11 @@ class DraftStore(
 
         private fun atomically(file: File, write: (File) -> Unit) {
             val temp = File(file.parentFile, file.name + ".tmp")
-            write(temp)
-            if (!temp.renameTo(file)) {
-                file.delete()
-                if (!temp.renameTo(file)) throw java.io.IOException("cannot write ${file.name}")
+            try {
+                write(temp)
+                if (!temp.renameTo(file)) throw IOException("Cannot replace draft file")
+            } finally {
+                temp.delete()
             }
         }
     }

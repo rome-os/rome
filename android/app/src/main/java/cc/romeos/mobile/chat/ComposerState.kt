@@ -34,7 +34,7 @@ internal class ComposerState(
     val draft get() = Draft(text, files.picked, replyTo)
 
     private var opened = false
-    private var saved = Draft("", emptyList())
+    private var lastSnapshot = Draft("", emptyList())
     /** Edits are safe once the live draft is readable, even while interrupted sends wait for the server. */
     var canEdit by mutableStateOf(drafts == null)
         private set
@@ -68,7 +68,7 @@ internal class ComposerState(
                     canEdit = true
                     if (live != null) {
                         replace(live)
-                        saved = live
+                        lastSnapshot = live
                     }
                     scope.launch { snapshotFlow { draft }.collect(::save) }
                 }
@@ -90,9 +90,9 @@ internal class ComposerState(
     }
 
     private fun save(value: Draft) {
-        if (!canEdit || value == saved) return
+        if (!canEdit || value == lastSnapshot) return
         drafts?.save(chat.sessionId, value)
-        saved = value
+        lastSnapshot = value
     }
 
     fun takeBack(previous: Draft) {
@@ -118,7 +118,7 @@ internal class ComposerState(
         chat.send(text, files.picked, replyTo)
         // DraftStore.sending clears the live slot only after the send is safe on disk.
         replace(Draft("", emptyList()))
-        saved = draft
+        lastSnapshot = draft
         return true
     }
 

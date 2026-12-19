@@ -184,7 +184,9 @@ fun Composer(
     suspend fun load(uri: Uri, photo: Boolean): Picked {
         val target = drafts?.workingFile() ?: return Picked.Refused(R.string.file_unreadable)
         return try {
-            withContext(Dispatchers.IO) { read(app, uri, photo, target) }
+            withContext(Dispatchers.IO) {
+                read(app, uri, photo, target).also { if (it is Picked.Refused) target.delete() }
+            }
         } catch (e: CancellationException) {
             // Cancellation can arrive after the last byte, before the file reaches the editor.
             withContext(NonCancellable + Dispatchers.IO) { target.delete() }

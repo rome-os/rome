@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.upload
 import java.io.File
 import java.io.IOException
@@ -273,6 +274,107 @@ class DraftStoreTest {
         assertEquals(quote, both.replyTo)
     }
 
+    @Test fun aBlockedDraftFollowsItsRomeAndSignOutRemovesTheOnlyCopy() = runBlocking {
+        var warnings = 0
+        val first = DraftStore(root, "rome.example.com", this, shown) { warnings++ }
+        val file = first.workingFile()!!.apply { writeText("camera") }
+        val photo = PickedFile(OutgoingFile("shot.jpg", "image/jpeg", file), "file://$file")
+        val live = File(folder("chat-1"), "live")
+        live.parentFile!!.mkdirs()
+        live.writeText("blocked")
+        first.save("chat-1", Draft("photo", listOf(photo)))
+        first.close()
+        first.discard(listOf(photo))
+        DraftStore.moveInstance(root, "rome.example.com", "new.example.com")
+        val next = store("new.example.com")
+        val restored = next.live("chat-1")!!
+        assertEquals("camera", restored.files.single().file.content.readText())
+        assertEquals(1, warnings)
+        next.discard(restored.files)
+        next.close()
+        DraftStore.removeAll(root, shown)
+        assertNull(store("new.example.com").open("chat-1"))
+        assertFalse(file.exists())
+    }
+
+    @Test fun aNewChatKeepsTheBlankPagesCopyUntilTheSendIsSafe() = runBlocking {
+        val store = store()
+        val file = photo()
+        store.sending(Workspace.NEW_CHAT, "in-1", "photo", listOf(file), null, fromComposer = true)
+        store.flush()
+        folder("chat-1").writeText("blocked")
+        store.sending("chat-1", "in-1", "photo", listOf(file), null, fromComposer = false)
+        store.flush()
+        val first = File(folder(Workspace.NEW_CHAT), "sending-in-1/" + file.id)
+        assertTrue(first.isFile)
+        store.close()
+        store.delivered("chat-1", "in-1")
+        assertNull(store().open(Workspace.NEW_CHAT))
+        assertFalse(first.exists())
+    }
+
+    @Test fun sendingBeforeTheDebounceUsesTheLatestTextAndFiles() = runBlocking {
+        val store = store()
+        val old = photo("old.jpg")
+        val new = photo("new.jpg")
+        store.save("chat-1", Draft("old", listOf(old)))
+        store.flush()
+        store.save("chat-1", Draft("new", listOf(new), quote))
+        store.sending("chat-1", "in-1", "new", listOf(new), quote, fromComposer = true)
+        store.flush()
+        assertFalse(File(folder("chat-1"), "sending-in-1/" + old.id).exists())
+        val draft = store().open("chat-1")!!
+        assertEquals("new", draft.text)
+        assertEquals(listOf(new.id), draft.files.map { it.id })
+        assertEquals(quote, draft.replyTo)
+    }
+
+    @Test fun sendingMovesTheMatchingSlotIncludingItsFiles() = runBlocking {
+        val store = store()
+        val pick = photo()
+        store.save("chat-1", Draft("draft", listOf(pick), quote))
+        store.flush()
+        val live = File(folder("chat-1"), "live")
+        val before = Files.getAttribute(File(live, pick.id).toPath(), "unix:ino")
+        store.sending("chat-1", "in-1", "draft", listOf(pick), quote, fromComposer = true)
+        store.flush()
+        assertFalse(live.exists())
+        val sent = File(folder("chat-1"), "sending-in-1/" + pick.id)
+        assertEquals(before, Files.getAttribute(sent.toPath(), "unix:ino"))
+    }
+
+    @Test fun aBlockedLiveSlotCanStillSendWithoutAFalseSaveWarning() = runBlocking {
+        var warnings = 0
+        val store = DraftStore(root, "rome.example.com", this, shown) { warnings++ }
+        val live = File(folder("chat-1"), "live")
+        live.parentFile!!.mkdirs()
+        live.writeText("blocked")
+        store.sending("chat-1", "in-1", "photo", listOf(photo()), null, fromComposer = true)
+        store.flush()
+        assertEquals(0, warnings)
+        assertFalse(live.exists())
+        assertTrue(File(folder("chat-1"), "sending-in-1/draft.json").isFile)
+    }
+
+    @Test fun deliveryAfterAFailedHandoffOnlyClearsTheOriginalDraft() = runBlocking {
+        for (next in listOf(null, "newer", "draft")) {
+            val chat = "chat-$next"
+            val store = store()
+            val draft = Draft("draft", listOf(photo()), quote)
+            store.save(chat, draft)
+            store.flush()
+            File(folder(chat), "sending-in-1").writeText("blocked")
+            store.sending(chat, "in-1", draft.text, draft.files, quote, fromComposer = true)
+            store.flush()
+            assertTrue(File(folder(chat), "live/draft.json").isFile)
+            if (next != null) store.save(chat, draft.copy(text = next))
+            store.flush()
+            store.delivered(chat, "in-1")
+            store.flush()
+            assertEquals(next, store().live(chat)?.text)
+        }
+    }
+
     @Test fun aSendThatCannotBeWrittenLeavesTheLiveDraft() = runBlocking {
         val store = store()
         store.save("chat-1", Draft("draft", listOf(photo())))
@@ -337,6 +439,10 @@ class DraftStoreTest {
         assertEquals("cut off", next.open("chat-1")?.text)
         next.flush()
         assertTrue(File(folder("chat-1"), "sending-in-1").exists())
+        assertEquals("cut off", store().open("chat-1")?.text)
+        assertTrue(File(folder("chat-1"), "live").delete())
+        assertEquals("cut off", store().open("chat-1")?.text)
+        assertFalse(File(folder("chat-1"), "sending-in-1").exists())
     }
 
     private fun folder(chat: String) = File(root, "rome%2Eexample%2Ecom/$chat")

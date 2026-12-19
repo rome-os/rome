@@ -13,6 +13,7 @@ import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
 import cc.romeos.mobile.net.VaultGrant
 import cc.romeos.mobile.net.RoutineRef
+import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -695,17 +696,17 @@ class ChatStore(
         scope.launch {
             // Keep the original visible while reading its files. A second tap must not create another copy.
             if (messageId in resent || !resending.add(messageId)) return@launch
-            val files = mutableListOf<PickedFile>()
-            try {
+            var targets = emptyList<File>()
+            val files = try {
+                if (uploads.isNotEmpty()) targets = checkNotNull(drafts).reserveFiles(uploads.size)
                 var remaining = OutgoingFile.MESSAGE_LIMIT
-                for (upload in uploads) {
-                    val target = checkNotNull(drafts?.workingFile())
-                    val file = api.downloadForResend(upload.link, target, remaining, upload.name, mimeOf(upload.name))
+                uploads.mapIndexed { index, upload ->
+                    val file = api.downloadForResend(upload.link, targets[index], remaining, upload.name, mimeOf(upload.name))
                     remaining -= file.size
-                    files += PickedFile(file, upload.link)
+                    PickedFile(file, upload.link)
                 }
             } catch (e: Exception) {
-                drafts?.discard(files)
+                drafts?.discardFiles(targets)
                 if (e is CancellationException) throw e
                 say(ChatNotice.ResendFailed)
                 return@launch
@@ -806,8 +807,6 @@ class ChatStore(
             }
             val sends = pending
             for (send in sends) chat.carry(send, pendingFiles[send.id].orEmpty())
-            // The chat keeps each one as its draft now; the blank page's copy goes.
-            for (send in sends) drafts?.handedOver(sessionId, send.id)
         }
     }
 

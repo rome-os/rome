@@ -5,6 +5,7 @@ import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.LiveEvents
+import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
 import cc.romeos.mobile.net.upload
 import cc.romeos.mobile.ui.Picked
@@ -49,6 +50,7 @@ class ChatStoreTest {
     private val requests = CopyOnWriteArrayList<RecordedRequest>()
     /** While set, a read of the newest page waits for it. */
     @Volatile private var holdPage: CountDownLatch? = null
+    @Volatile private var holdAsset: CountDownLatch? = null
     @Volatile private var holdNextSend: CountDownLatch? = null
     private val olderStarted = CountDownLatch(1)
     @Volatile private var holdOlder: CountDownLatch? = null
@@ -60,6 +62,7 @@ class ChatStoreTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requests += request
                 val path = request.url.encodedPath
+                if (path.startsWith("/api/assets/")) holdAsset?.await(10, TimeUnit.SECONDS)
                 if (path.endsWith("/messages")) holdPage?.await(10, TimeUnit.SECONDS)
                 answers[path]?.removeFirstOrNull()?.let {
                     if (request.method == "POST") holdNextSend?.let { gate ->
@@ -810,6 +813,33 @@ class ChatStoreTest {
         assertFalse(store.state.value.running)
     }
 
+    @Test fun closingAfterAFailedSaveKeepsTheOnlyCameraCopyUntilStorageRecovers() = runBlocking {
+        val drafts = drafts()
+        val chat = store(drafts)
+        val editor = chat.composer
+        editor.open()
+        waitFor { editor.ready }
+        val live = File(dir, "Drafts/rome/c1/live")
+        live.parentFile!!.mkdirs()
+        live.writeText("blocked")
+        val file = drafts.workingFile()!!.apply { writeText("only copy") }
+        val photo = PickedFile(OutgoingFile("shot.jpg", "image/jpeg", file), "file://$file")
+        editor.files.picked = listOf(photo)
+        editor.text = "photo"
+        chat.stop()
+        drafts.flush()
+        assertTrue(file.isFile)
+        drafts.close()
+        assertTrue(live.delete())
+        val next = drafts()
+        val restored = next.live("c1")!!
+        assertEquals("photo", restored.text)
+        assertEquals("only copy", restored.files.single().file.content.readText())
+        next.flush()
+        assertTrue(File(live, "draft.json").isFile)
+        assertFalse(file.exists())
+    }
+
     @Test fun aRestoredDraftIsReadOnceEvenAcrossMultipleRecreations() = runBlocking {
         val drafts = drafts()
         val file = PickedFile(dir.upload("photo.jpg", "image/jpeg", byteArrayOf(1)), "")
@@ -918,6 +948,35 @@ class ChatStoreTest {
         val reopened = drafts.live("c1")!!
         assertEquals("changed", reopened.text)
         assertEquals(listOf("a.jpg", "b.jpg"), reopened.files.map { it.file.name })
+    }
+
+    @Test fun anOpenGalleryCanShareAfterTheStoredRowReplacesThePhoto() = runBlocking {
+        val drafts = drafts()
+        val chat = store(drafts)
+        val file = drafts.workingFile()!!.apply { writeText("original bytes") }
+        val pick = PickedFile(OutgoingFile("shot.jpg", "image/jpeg", file), "file://$file")
+        val gate = CountDownLatch(1)
+        holdNextSend = gate
+        answer("/api/chat/sessions/c1/turns", json("{}"))
+        chat.send("photo", listOf(pick))
+        waitFor { holdNextSend == null }
+        val row = chat.state.value.rows.filterIsInstance<Row.UserText>().single()
+        val picture = row.uploads.single().picture(pick.localUri)
+        val viewer = DraftStore.holdPictures(listOf(picture))
+        try {
+            val id = inputIdOf(sends().single())
+            answer(MESSAGES, json("""{"messages":[{"id":"$id","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-15T10:00:00Z","content":"[{\"type\":\"text\",\"content\":\"photo\"}]"}]}"""))
+            gate.countDown()
+            waitFor { chat.state.value.rows.any { it is Row.UserText && it.messageId == id } }
+            drafts.flush()
+            assertEquals("original bytes", picture.picked!!.content.readText())
+        } finally {
+            gate.countDown()
+            viewer.close()
+        }
+        drafts.flush()
+        assertFalse(file.exists())
+        chat.stop()
     }
 
     @Test fun pendingAndFailedPhotosCarryThePickedOriginalForSharing() {
@@ -1034,18 +1093,52 @@ class ChatStoreTest {
         assertEquals(1, sends().size)
     }
 
+    @Test fun switchingRomesDuringTheFirstDownloadStillResendsBothFiles() = runBlocking {
+        val first = "/api/assets/0123456789abcdef0123456789abcdef.png"
+        val second = "/api/assets/0123456789abcdef0123456789abcdef.pdf"
+        val stored = """{"messages":[{"id":"u1","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-15T10:00:00Z","inputState":"failed",
+            "content":"[{\"type\":\"text\",\"content\":\"here\\n\\n- File 1: [map.png](<$first>)\\n- File 2: [notes.pdf](<$second>)\"}]"}]}"""
+        answer(MESSAGES, json(stored))
+        answer(first, MockResponse.Builder().code(200).body("map bytes").build())
+        answer(second, MockResponse.Builder().code(200).body("notes bytes").build())
+        val drafts = drafts()
+        val chat = store(drafts)
+        chat.refresh()
+        waitFor { chat.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        val gate = CountDownLatch(1)
+        holdAsset = gate
+        try {
+            chat.retry(chat.state.value.rows.filterIsInstance<Row.UserText>().single().key)
+            waitFor { requests.any { it.url.encodedPath == first } }
+            chat.stop()
+            drafts.close()
+            drafts().flush()
+            assertEquals(2, File(dir, "shown").walk().count { it.isFile })
+        } finally {
+            gate.countDown()
+        }
+        waitFor { sends().isNotEmpty() }
+        val body = sends().single().body!!.utf8()
+        assertTrue(body.contains("map bytes"))
+        assertTrue(body.contains("notes bytes"))
+        waitFor { File(dir, "shown").walk().none { it.isFile } }
+    }
+
     @Test fun aFailedDownloadLeavesTheOriginalReadyForAnotherTry() {
         val asset = "/api/assets/0123456789abcdef0123456789abcdef.png"
+        val second = "/api/assets/0123456789abcdef0123456789abcdef.pdf"
         val stored = """{"messages":[{"id":"u1","sessionId":"c1","role":"user","createdAt":"2026-12-15T10:00:00Z","inputState":"failed",
-            "content":"[{\"type\":\"text\",\"content\":\"here\\n\\n- File 1: [map.png](<$asset>)\"}]"}]}"""
+            "content":"[{\"type\":\"text\",\"content\":\"here\\n\\n- File 1: [map.png](<$asset>)\\n- File 2: [notes.pdf](<$second>)\"}]"}]}"""
         answer(MESSAGES, json(stored), json(stored))
-        answer(asset, json("{}", 503), MockResponse.Builder().body("PNG").build())
+        answer(asset, MockResponse.Builder().body("PNG").build(), MockResponse.Builder().body("PNG").build())
+        answer(second, json("{}", 503), MockResponse.Builder().body("PDF").build())
         val store = store(drafts())
         store.refresh()
         waitFor { store.state.value.loaded }
         val original = store.state.value.rows.filterIsInstance<Row.UserText>().single()
         store.retry(original.key)
         waitFor { store.state.value.notice == ChatNotice.ResendFailed }
+        waitFor { File(dir, "shown").walk().none { it.isFile } }
         assertTrue(sends().isEmpty())
         assertTrue(original in store.state.value.rows)
         store.retry(original.key)

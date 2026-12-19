@@ -94,6 +94,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
 import cc.romeos.mobile.net.Http
@@ -117,7 +118,9 @@ import okhttp3.Request
 /** Opens pictures full screen: a gallery, and the page to start at. `PictureViewerHost` provides it. */
 val LocalPictureViewer = staticCompositionLocalOf<(List<Picture>, Int) -> Unit> { { _, _ -> } }
 
-private class ViewerOpen(val pictures: List<Picture>, val start: Int)
+private class ViewerOpen(val pictures: List<Picture>, val start: Int) {
+    val hold = DraftStore.holdPictures(pictures)
+}
 
 /** Holds the picture viewer for everything in `content`, which opens it through `LocalPictureViewer`. */
 @Composable
@@ -125,11 +128,22 @@ fun PictureViewerHost(content: @Composable () -> Unit) {
     var open by remember { mutableStateOf<ViewerOpen?>(null) }
     val show = remember {
         { pictures: List<Picture>, start: Int ->
-            if (pictures.isNotEmpty()) open = ViewerOpen(pictures, start.coerceIn(0, pictures.lastIndex))
+            if (pictures.isNotEmpty()) {
+                val previous = open
+                open = ViewerOpen(pictures, start.coerceIn(0, pictures.lastIndex))
+                previous?.hold?.close()
+            }
+            Unit
         }
     }
     CompositionLocalProvider(LocalPictureViewer provides show, content = content)
-    open?.let { PictureViewer(it.pictures, it.start, onClose = { open = null }) }
+    DisposableEffect(Unit) { onDispose { open?.hold?.close() } }
+    open?.let { gallery ->
+        PictureViewer(gallery.pictures, gallery.start, onClose = {
+            gallery.hold.close()
+            open = null
+        })
+    }
 }
 
 /**

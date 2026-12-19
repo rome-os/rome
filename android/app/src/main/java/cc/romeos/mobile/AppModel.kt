@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -539,7 +540,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // no strings of its own, sees as English.
         val app = getApplication<Application>()
         val api = InstanceApi(session, language = { app.getString(R.string.instance_language) })
-        val draftStore = DraftStore(draftRoot, drafts, viewModelScope, workingAttachments)
+        val draftStore = DraftStore(draftRoot, drafts, viewModelScope, workingAttachments) {
+            Toast.makeText(app, R.string.draft_save_failed, Toast.LENGTH_LONG).show()
+        }
         val transcripts = TranscriptCache(transcriptRoot, drafts, viewModelScope)
         // Nothing is marked read until the check says whether the update page covers Chat.
         // It follows the app in and out of the front from now on, before any open picks it.
