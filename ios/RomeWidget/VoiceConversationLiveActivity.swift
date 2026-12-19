@@ -163,7 +163,7 @@ struct ElapsedTime: View {
 /// The activity's colors. They stay the same in light and dark: the Lock
 /// Screen card sits on the wallpaper, and the Dynamic Island is always black.
 private enum ActivityColors {
-    /// Rome's ember (`Palette.primary`).
+    /// Rome's coral (`Palette.brand`).
     static let ember = Color(red: 0xD8 / 255, green: 0x6F / 255, blue: 0x4C / 255)
     /// Behind the Lock Screen card: a deep ember, a little see-through.
     static let background = Color(red: 0x3A / 255, green: 0x20 / 255, blue: 0x18 / 255).opacity(0.88)

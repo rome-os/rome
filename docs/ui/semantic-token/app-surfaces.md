@@ -51,12 +51,14 @@ The component colors:
 | `drawer-selected` | `surface-raised` | `surface-floating` |
 | `sheet` | `canvas` | `surface-floating` |
 | `glass` (Android) | `--neutral-0` at 88% | `--charcoal-500` at 88% |
-| `menu` (Android), `segment-thumb`, `mark-fill` | `surface-raised` or `surface-overlay` | `surface-overlay` |
+| `menu` (Android), `mark-fill` | `surface-raised` or `surface-overlay` | `surface-overlay` |
+| `segment-thumb` | `surface-raised` | `--neutral-650`, so it stands above a `secondary-fill` track inside a card |
 | `drawer-page` | `--neutral-250` | `canvas` |
 | `pressed`, `secondary-fill` | `fill` | `fill` |
 | `drawer-field` | `fill-subtle` | `fill-subtle` |
 | `chart-bar` | `fill-strong` | `fill-strong` |
 | `glass-edge` (Android) | `hair` | `hair` |
+| `outline` (Android) | `--neutral-500` | `faint` |
 
 ## Constraints
 
@@ -66,6 +68,8 @@ The component colors:
 - A floating or overlay layer carries `hair` in dark mode, because its step alone does not part it from a raised surface behind it. `[mech]`
 - Chat and a second-level page share `canvas`, so moving between them never changes the page's lightness. `[mech]`
 - A fill or a surface changes only alongside the text pairs measured on it in `TEXT_PAIRS` (`packages/design-tokens/src/checks.ts`). `[mech]`
+- `primary` is a fill: the sent bubble, the send button, a filled button, a switch track. An accent label, link, checkmark, caret or tint reads `primary-text`, and an accent glyph `primary-icon`, as on the web, because `primary` measures under 4:1 as text on the dark page. Marks, dots and badges read `brand`. `[mech]`
+- A native token is an alias of a step. A literal carries `offScale` with its reason, unless it is black or white at an alpha. `tokens.test.ts` checks it. `[mech]`
 
 ## Examples
 

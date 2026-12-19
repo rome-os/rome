@@ -108,12 +108,12 @@ private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
         // No tint of its own: the item's colors dim it with the label when the item is off.
         leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null) } },
         trailingContent = if (action.checked) {
-            { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+            { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) }
         } else {
             null
         },
         colors = if (action.destructive) {
-            MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error)
+            MenuDefaults.itemColors(textColor = LocalRomeColors.current.destructiveText, leadingIconColor = LocalRomeColors.current.destructiveText)
         } else {
             MenuDefaults.itemColors(leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant)
         },

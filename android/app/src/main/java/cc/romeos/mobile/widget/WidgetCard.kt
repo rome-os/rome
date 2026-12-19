@@ -203,7 +203,7 @@ private class Draw(
                 Text(
                     text,
                     style = style,
-                    color = if (href != null) MaterialTheme.colorScheme.primary else color,
+                    color = if (href != null) MaterialTheme.colorScheme.tertiary else color,
                     fontWeight = if (c.s("variant")?.startsWith("h") == true) FontWeight.SemiBold else null,
                 )
             }

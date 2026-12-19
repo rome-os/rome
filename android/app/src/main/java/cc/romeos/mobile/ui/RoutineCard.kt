@@ -104,7 +104,7 @@ fun RoutineDraftCard(part: RoutineDraftPart, store: ChatStore, api: InstanceApi)
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+                        .background(LocalRomeColors.current.fill, RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp, vertical = 2.dp),
                 ) {
                     lines.forEachIndexed { index, line ->

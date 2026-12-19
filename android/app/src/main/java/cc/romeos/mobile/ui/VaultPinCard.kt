@@ -90,8 +90,8 @@ internal fun VaultPinCard(
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(RomeIcons.Lock, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-            Text(stringResource(R.string.vault_access), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Icon(RomeIcons.Lock, contentDescription = null, modifier = Modifier.size(18.dp), tint = LocalRomeColors.current.primaryIcon)
+            Text(stringResource(R.string.vault_access), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
         }
         Text(request.names.joinToString("\n"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium)
         if (!reason.isNullOrBlank()) Text(reason, style = MaterialTheme.typography.bodyMedium)

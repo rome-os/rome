@@ -158,7 +158,7 @@ fun FloatingChatHeader(
                     if (opening) {
                         androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     } else {
-                        BadgedBox(badge = { if (menuDot) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
+                        BadgedBox(badge = { if (menuDot) Badge(containerColor = LocalRomeColors.current.brand) }) {
                             Icon(RomeIcons.Menu, contentDescription = null)
                         }
                     }
@@ -294,7 +294,7 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
                     if (needsYou) stateDescription = waiting
                 },
             ) {
-                BadgedBox(badge = { if (needsYou) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
+                BadgedBox(badge = { if (needsYou) Badge(containerColor = LocalRomeColors.current.brand) }) {
                     Icon(RomeIcons.Checklist, contentDescription = null, modifier = Modifier.size(22.dp))
                 }
             }

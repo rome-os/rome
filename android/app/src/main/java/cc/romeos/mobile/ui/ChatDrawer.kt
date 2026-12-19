@@ -286,7 +286,7 @@ private fun DrawerItem(title: String, selected: Boolean, unread: Int, onClick: (
             .padding(horizontal = 12.dp),
     ) {
         Box(Modifier.width(ICON_COLUMN), contentAlignment = Alignment.Center) {
-            icon(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            icon(if (selected) LocalRomeColors.current.primaryIcon else MaterialTheme.colorScheme.onSurface)
         }
         Text(
             title,

@@ -87,7 +87,10 @@ class RomeColors(
     val secondaryCard: Color,
     /** Component. An icon tile or a track inside a `secondary-card`. */
     val secondaryFill: Color,
-    /** Component. The picked segment raised out of a `secondary-fill` track. */
+    /**
+     * Component. The picked segment raised out of a `secondary-fill` track. In dark it sits well
+     * above the track, which is a fill over a card.
+     */
     val segmentThumb: Color,
     /** Text. */
     val fg: Color,
@@ -98,6 +101,11 @@ class RomeColors(
      * `subtle-foreground`). Below AA in light by design; never carries a fact the reader needs.
      */
     val faint: Color,
+    /**
+     * Material's `outline`: an outlined field's or button's border, and the composer's placeholder.
+     * In light a step deeper than `faint`, so a border holds 3:1 on the page.
+     */
+    val outline: Color,
     /** Semantic. A hairline: the text color, or white, faint, so it reads on any layer. */
     val hair: Color,
     /**
@@ -148,6 +156,11 @@ class RomeColors(
     val onPrimaryContainer: Color,
     /** A destructive action or an error (web `destructive`). */
     val destructive: Color,
+    /**
+     * A destructive label on a menu or a sheet, such as Delete. In dark a step lighter than
+     * `destructive`, which reads under 4.5:1 on a menu (web `destructive-fg`).
+     */
+    val destructiveText: Color,
     /**
      * The drawer's unread counts: the web sidebar's one red, the same in light and dark, with white
      * numerals.
@@ -227,6 +240,7 @@ internal val LightColors = RomeColors(
     fg = Color(0xFF1A130F),
     sub = Color(0xFF6F5C50),
     faint = Color(0xFFB0A294),
+    outline = Color(0xFF8A7868),
     hair = Color(0x171A130F),
     glass = Color(0xE0FFFFFF),
     glassEdge = Color(0x171A130F),
@@ -246,6 +260,7 @@ internal val LightColors = RomeColors(
     primaryContainer = Color(0xFFF6DED3),
     onPrimaryContainer = Color(0xFF5A2410),
     destructive = Color(0xFFE80010),
+    destructiveText = Color(0xFFE80010),
     unread = Color(0xFFE80010),
     dangerSoft = Color(0x17E80010),
     warning = Color(0xFFE9AB2B),
@@ -293,10 +308,11 @@ internal val DarkColors = RomeColors(
     secondaryPage = Color(0xFF1C1714),
     secondaryCard = Color(0xFF25211E),
     secondaryFill = Color(0x1AF4F3EF),
-    segmentThumb = Color(0xFF393431),
+    segmentThumb = Color(0xFF4C4643),
     fg = Color(0xFFF4F3EF),
     sub = Color(0xFFC0B4A7),
     faint = Color(0xFFB0A294),
+    outline = Color(0xFFB0A294),
     hair = Color(0x1AFFFFFF),
     glass = Color(0xE02F2A27),
     glassEdge = Color(0x1AFFFFFF),
@@ -316,6 +332,7 @@ internal val DarkColors = RomeColors(
     primaryContainer = Color(0xFF4A2618),
     onPrimaryContainer = Color(0xFFF4A268),
     destructive = Color(0xFFFF6056),
+    destructiveText = Color(0xFFFFAC9F),
     unread = Color(0xFFE80010),
     dangerSoft = Color(0x24FF6056),
     warning = Color(0xFFF3B94C),

@@ -57,8 +57,9 @@ extension Palette {
     static let secondaryCard = dynamic(0xFFFFFF, 0x25211E)
     /// Component. An icon tile or a track inside a `secondary-card`.
     static let secondaryFill = dynamic(rgba: (0x1A130F, 0.08), (0xF4F3EF, 0.1))
-    /// Component. The picked segment raised out of a `secondary-fill` track.
-    static let segmentThumb = dynamic(0xFFFFFF, 0x393431)
+    /// Component. The picked segment raised out of a `secondary-fill` track. In dark it sits well
+    /// above the track, which is a fill over a card.
+    static let segmentThumb = dynamic(0xFFFFFF, 0x4C4643)
     /// Text.
     static let fg = dynamic(0x1A130F, 0xF4F3EF)
     /// Secondary text (web `muted-foreground`).
@@ -96,6 +97,9 @@ extension Palette {
     static let primaryText = dynamic(0xB0421A, 0xF4A268)
     /// A destructive action or an error (web `destructive`).
     static let destructive = dynamic(0xE80010, 0xFF6056)
+    /// A destructive label on a menu or a sheet, such as Delete. In dark a step lighter than
+    /// `destructive`, which reads under 4.5:1 on a menu (web `destructive-fg`).
+    static let destructiveText = dynamic(0xE80010, 0xFFAC9F)
     /// The drawer's unread counts: the web sidebar's one red, the same in light and dark, with
     /// white numerals.
     static let unread = dynamic(0xE80010, 0xE80010)

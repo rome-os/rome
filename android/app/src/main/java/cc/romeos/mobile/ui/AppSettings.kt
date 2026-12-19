@@ -535,7 +535,7 @@ internal fun InstanceRow(instance: CloudInstance, current: Boolean, onClick: () 
         // Running is the normal case and says nothing; only a stopped one is named.
         if (!instance.isRunning) Text(stringResource(R.string.rome_stopped), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
-            if (current) Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            if (current) Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
         }
     }
 }

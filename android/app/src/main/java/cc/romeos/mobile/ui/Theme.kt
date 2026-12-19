@@ -41,7 +41,7 @@ private fun scheme(c: RomeColors, dark: Boolean): ColorScheme {
         surfaceContainer = if (dark) c.surfaceRaised else opaque(c.fill),
         surfaceContainerHigh = c.bubble,
         surfaceContainerHighest = if (dark) c.surfaceFloating else opaque(c.fillStrong),
-        outline = c.faint,
+        outline = c.outline,
         outlineVariant = opaque(c.hair),
         error = c.destructive,
     )
@@ -85,9 +85,9 @@ fun RomeTheme(content: @Composable () -> Unit) {
 
 /**
  * The surfaces Rome stacks over the page, which Material's roles do not hold in the same order
- * in both themes. Each sits above the page in both themes; in the dark they climb the shared
- * neutral ramp an even step apart: page (`neutral-950`), a raised layer (`neutral-900`), a glass
- * control (`neutral-750` at 88%), a menu (`neutral-700`). Material's `surfaceContainerLowest` is
+ * in both themes. Each sits above the page in both themes; in the dark they climb the charcoal
+ * ladder (`app-surfaces.md`): page (`canvas`), a raised layer (`surface-raised`), a glass control
+ * (`surface-floating` at 88%), a menu (`surface-overlay`). Material's `surfaceContainerLowest` is
  * white in light but the darkest role in the dark, so a raised surface reads [elevated], never
  * that role.
  *

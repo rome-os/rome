@@ -97,7 +97,7 @@
       },
       "segment-thumb": {
         "$value": "{native.light.surface-raised}",
-        "$description": "Component. The picked segment raised out of a `secondary-fill` track."
+        "$description": "Component. The picked segment raised out of a `secondary-fill` track. In dark it sits well above the track, which is a fill over a card."
       },
       "fg": { "$value": "{ember.neutral.900}", "$description": "Text." },
       "sub": {
@@ -107,6 +107,11 @@
       "faint": {
         "$value": "{ember.neutral.450}",
         "$description": "A step fainter than `sub`: a recessive note, such as a pinned chat's hint (web `subtle-foreground`). Below AA in light by design; never carries a fact the reader needs."
+      },
+      "outline": {
+        "$value": "{ember.neutral.500}",
+        "$description": "Material's `outline`: an outlined field's or button's border, and the composer's placeholder. In light a step deeper than `faint`, so a border holds 3:1 on the page.",
+        "$extensions": { "cc.romeos": { "platforms": ["android"] } }
       },
       "hair": {
         "$value": "{ember.neutral.900}",
@@ -214,6 +219,10 @@
       "destructive": {
         "$value": "{ember.red.400}",
         "$description": "A destructive action or an error (web `destructive`)."
+      },
+      "destructive-text": {
+        "$value": "{ember.red.400}",
+        "$description": "A destructive label on a menu or a sheet, such as Delete. In dark a step lighter than `destructive`, which reads under 4.5:1 on a menu (web `destructive-fg`)."
       },
       "unread": {
         "$value": "{ember.red.400}",
@@ -410,10 +419,14 @@
       "secondary-page": { "$value": "{native.dark.canvas}" },
       "secondary-card": { "$value": "{native.dark.surface-raised}" },
       "secondary-fill": { "$value": "{native.dark.fill}" },
-      "segment-thumb": { "$value": "{native.dark.surface-overlay}" },
+      "segment-thumb": { "$value": "{ember.neutral.650}" },
       "fg": { "$value": "{ember.neutral.50}" },
       "sub": { "$value": "{ember.neutral.400}" },
       "faint": { "$value": "{ember.neutral.450}" },
+      "outline": {
+        "$value": "{native.dark.faint}",
+        "$extensions": { "cc.romeos": { "platforms": ["android"] } }
+      },
       "hair": {
         "$value": "{ember.neutral.0}",
         "$extensions": { "cc.romeos": { "alpha": 0.1 } }
@@ -482,6 +495,7 @@
         "$extensions": { "cc.romeos": { "platforms": ["android"] } }
       },
       "destructive": { "$value": "{ember.red.300}" },
+      "destructive-text": { "$value": "{ember.red.250}" },
       "unread": { "$value": "{ember.red.400}" },
       "danger-soft": {
         "$value": "{ember.red.300}",

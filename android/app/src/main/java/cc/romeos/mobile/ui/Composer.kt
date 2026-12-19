@@ -373,7 +373,7 @@ fun Composer(
                     BasicTextField(
                         state = field,
                         textStyle = textStyle,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.tertiary),
                         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (expanded) EXPANDED_LINES else FOLDED_LINES),
                         decorator = TextFieldDecorator { inner ->
                             Box {

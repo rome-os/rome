@@ -225,7 +225,7 @@ fun StackGameScreen(launch: StackGameLaunch, update: InstanceUpdater, agentName:
     val page = MaterialTheme.colorScheme.background
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val coral = MaterialTheme.colorScheme.tertiary
-    val primary = MaterialTheme.colorScheme.primary
+    val primary = colors.app
     val measurer = rememberTextMeasurer()
     val status by update.status.collectAsStateWithLifecycle()
     val slot = remember { PlaySlot() }

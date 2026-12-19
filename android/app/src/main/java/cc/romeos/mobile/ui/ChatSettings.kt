@@ -175,8 +175,8 @@ private fun FoldersSection(folders: List<WorkingFolder>, onRemove: (WorkingFolde
             FormDivider()
         }
         FormRow(onClick = onAdd) {
-            Icon(RomeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Text(stringResource(R.string.add_working_folder), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+            Icon(RomeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
+            Text(stringResource(R.string.add_working_folder), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.tertiary)
         }
     }
 }
