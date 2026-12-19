@@ -119,7 +119,7 @@ ${[
     const toggle = (on: boolean) =>
       `<span style="width:36px;height:20px;border-radius:10px;background:${on ? this.c("primary") : this.c("input")};position:relative;display:inline-block"><i style="position:absolute;top:2px;${on ? "right" : "left"}:2px;width:16px;height:16px;border-radius:8px;background:${this.c(this.dark ? (on ? "primary-foreground" : "foreground") : "background")}"></i></span>`;
     // The kit's SegmentedControl: a `muted` track, the picked segment on the page, raised in the dark.
-    const seg = `<span style="display:inline-flex;padding:4px;border-radius:10px;background:${this.c("muted")}">${["System", "Light", "Dark"].map((t, i) => `<span style="padding:2px 10px;border-radius:8px;${i === 1 ? `background:${this.c(this.dark ? "surface-elevated" : "background")};box-shadow:${this.shadow(1)}` : `color:${css({ ...(this.t.colors.foreground ?? { r: 0, g: 0, b: 0, a: 1 }), a: 0.6 })}`}">${t}</span>`).join("")}</span>`;
+    const seg = `<span style="display:inline-flex;padding:4px;border-radius:10px;background:${this.c("muted")}">${["System", "Light", "Dark"].map((t, i) => `<span style="padding:2px 10px;border-radius:8px;${i === (this.dark ? 2 : 1) ? `background:${this.c(this.dark ? "surface-elevated" : "background")};box-shadow:${this.shadow(1)}` : `color:${this.dark ? this.c("muted-foreground") : css({ ...(this.t.colors.foreground ?? { r: 0, g: 0, b: 0, a: 1 }), a: 0.6 })}`}">${t}</span>`).join("")}</span>`;
     const alert = (
       family: "info" | "warning" | "success" | "destructive",
       title: string,

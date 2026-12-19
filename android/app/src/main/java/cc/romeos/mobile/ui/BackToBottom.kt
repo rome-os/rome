@@ -195,7 +195,7 @@ fun BackToBottomButton(scroll: TranscriptScroll, list: LazyListState, modifier: 
                         .background(MaterialTheme.colorScheme.background, CircleShape)
                         .padding(2.dp)
                         .size(10.dp)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape),
+                        .background(LocalRomeColors.current.brand, CircleShape),
                 )
             }
         }
