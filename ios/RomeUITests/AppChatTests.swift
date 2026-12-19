@@ -9,26 +9,31 @@ final class AppChatTests: XCTestCase {
     }
 
     @MainActor
-    func testTheChatButtonPushesTheChatOverTheApp() {
+    private func openHabitTracker() -> XCUIApplication {
         let app = XCUIApplication.forUITests()
         app.launchEnvironment["ROME_DEMO"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
 
-        // The hidden pages keep their header buttons in the tree: only the
-        // one on screen is pressed.
-        let menu = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex
-            .first { $0.isHittable && $0.frame.width <= 60 } ?? app.buttons["Open navigation"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 30))
-        menu.tap()
+        XCTAssertTrue(app.buttons["Open navigation"].firstMatch.waitForExistence(timeout: 30))
+        // Open from the left edge, clear of system banners that can intercept
+        // the header tap on a fresh simulator.
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
         let apps = app.buttons["Apps"].firstMatch
-        XCTAssertTrue(apps.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitHittable(apps), "the drawer never opened")
         apps.tap()
         let tile = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Habit tracker'")).firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 15))
         tile.tap()
+        return app
+    }
 
+    @MainActor
+    func testTheChatButtonPushesTheChatOverTheApp() {
+        let app = openHabitTracker()
         let chatButton = app.buttons["app-chat"].firstMatch
         XCTAssertTrue(chatButton.waitForExistence(timeout: 15))
         keep("app")
@@ -57,22 +62,7 @@ final class AppChatTests: XCTestCase {
     /// the chat, whose chat button closes onto the same chat again.
     @MainActor
     func testTheAvatarOpensTheChatsApp() {
-        let app = XCUIApplication.forUITests()
-        app.launchEnvironment["ROME_DEMO"] = "1"
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launch()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
-
-        let menu = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex
-            .first { $0.isHittable && $0.frame.width <= 60 } ?? app.buttons["Open navigation"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 30))
-        menu.tap()
-        let apps = app.buttons["Apps"].firstMatch
-        XCTAssertTrue(apps.waitForExistence(timeout: 10))
-        apps.tap()
-        let tile = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Habit tracker'")).firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 15))
-        tile.tap()
+        let app = openHabitTracker()
         let chatButton = app.buttons["app-chat"].firstMatch
         XCTAssertTrue(chatButton.waitForExistence(timeout: 15))
         chatButton.tap()
