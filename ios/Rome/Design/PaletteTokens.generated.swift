@@ -80,9 +80,9 @@ extension Palette {
     static let softShadow = dynamic(rgba: (0x1A130F, 0.06), (0x000000, 0.3))
     /// Under the chat header's avatar, name tag and status capsule.
     static let avatarShadow = dynamic(rgba: (0x000000, 0.18), (0x000000, 0.35))
-    /// The action fill: the guardian's bubble, the send button, a primary button. A white label
-    /// reads at 5.1:1 (web `primary`).
-    static let primary = dynamic(0xAD5622, 0xAD5622)
+    /// The action fill: the guardian's bubble, the send button, a primary button. The brand coral
+    /// one step deeper, so a white label reads at 4.6:1 (web `primary`).
+    static let primary = dynamic(0xC05433, 0xC05433)
     /// The brand coral, for marks, dots and badges. A white label on it misses AA, so it never
     /// fills a control (web `brand`).
     static let brand = dynamic(0xD86F4C, 0xD86F4C)

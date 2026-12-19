@@ -34,17 +34,17 @@ const BUILTIN_MERMAID_THEMES: Record<
         foreground: "#1a130f",
         surface: "#fdfcf9",
         surfaceMuted: "#efe9e1",
-        primary: "#ad5622",
+        primary: "#c05433",
         line: "#8a7868",
       },
     },
     dark: {
       tokens: {
         foreground: "#f4f3ef",
-        surface: "#14110f",
-        surfaceMuted: "#1c1916",
+        surface: "#25211e",
+        surfaceMuted: "#201c19",
         primary: "#d86f4c",
-        line: "#b0a294",
+        line: "#c0b4a7",
       },
     },
   },
@@ -56,15 +56,15 @@ const BUILTIN_MERMAID_THEMES: Record<
         foreground: "#1a130f",
         surface: "#fefdfb",
         surfaceMuted: "#f5f4f1",
-        primary: "#ad5622",
+        primary: "#c05433",
         line: "#7a6857",
       },
     },
     dark: {
       tokens: {
         foreground: "#f4f3ef",
-        surface: "#14110f",
-        surfaceMuted: "#1c1916",
+        surface: "#25211e",
+        surfaceMuted: "#201c19",
         primary: "#d86f4c",
         line: "#b0a294",
       },
@@ -83,8 +83,8 @@ const BUILTIN_MERMAID_THEMES: Record<
     dark: {
       tokens: {
         foreground: "#fafafa",
-        surface: "#121212",
-        surfaceMuted: "#181818",
+        surface: "#222222",
+        surfaceMuted: "#1d1d1d",
         primary: "#fafafa",
         line: "#a1a1a1",
       },
@@ -106,8 +106,8 @@ const BUILTIN_MERMAID_THEMES: Record<
     dark: {
       tokens: {
         foreground: "#f9fafd",
-        surface: "#111213",
-        surfaceMuted: "#18191b",
+        surface: "#212224",
+        surfaceMuted: "#1c1d1f",
         primary: "#b0dcfe",
         line: "#b7b9bb",
       },
@@ -126,8 +126,8 @@ const BUILTIN_MERMAID_THEMES: Record<
     dark: {
       tokens: {
         foreground: "#f7fbfc",
-        surface: "#101213",
-        surfaceMuted: "#171a1a",
+        surface: "#202223",
+        surfaceMuted: "#1b1d1e",
         primary: "#a2e7d2",
         line: "#b6b9ba",
       },
@@ -146,8 +146,8 @@ const BUILTIN_MERMAID_THEMES: Record<
     dark: {
       tokens: {
         foreground: "#f9fafd",
-        surface: "#111113",
-        surfaceMuted: "#19191b",
+        surface: "#212124",
+        surfaceMuted: "#1c1d1f",
         primary: "#d9d8fe",
         line: "#b8b8bb",
       },
@@ -166,8 +166,8 @@ const BUILTIN_MERMAID_THEMES: Record<
     dark: {
       tokens: {
         foreground: "#f9fafd",
-        surface: "#111113",
-        surfaceMuted: "#19191b",
+        surface: "#212124",
+        surfaceMuted: "#1c1d1f",
         primary: "#fecce1",
         line: "#b8b8bb",
       },

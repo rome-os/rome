@@ -49,19 +49,19 @@ describe("Markdown (dashboard wrapper)", () => {
 
   it.each([
     ["ember", "light", "#fdfcf9", "#1a130f", "#8a7868"],
-    ["ember", "dark", "#14110f", "#f4f3ef", "#b0a294"],
+    ["ember", "dark", "#25211e", "#f4f3ef", "#c0b4a7"],
     ["ash", "light", "#fefdfb", "#1a130f", "#7a6857"],
-    ["ash", "dark", "#14110f", "#f4f3ef", "#b0a294"],
+    ["ash", "dark", "#25211e", "#f4f3ef", "#b0a294"],
     ["slate", "light", "#ffffff", "#0a0a0a", "#737373"],
-    ["slate", "dark", "#121212", "#fafafa", "#a1a1a1"],
+    ["slate", "dark", "#222222", "#fafafa", "#a1a1a1"],
     ["sky", "light", "#fdfdfe", "#131416", "#626366"],
-    ["sky", "dark", "#111213", "#f9fafd", "#b7b9bb"],
+    ["sky", "dark", "#212224", "#f9fafd", "#b7b9bb"],
     ["mint", "light", "#fbfefe", "#121415", "#616464"],
-    ["mint", "dark", "#101213", "#f7fbfc", "#b6b9ba"],
+    ["mint", "dark", "#202223", "#f7fbfc", "#b6b9ba"],
     ["lavender", "light", "#fdfdfe", "#131416", "#636365"],
-    ["lavender", "dark", "#111113", "#f9fafd", "#b8b8bb"],
+    ["lavender", "dark", "#212124", "#f9fafd", "#b8b8bb"],
     ["blossom", "light", "#fdfdfe", "#131416", "#636365"],
-    ["blossom", "dark", "#111113", "#f9fafd", "#b8b8bb"],
+    ["blossom", "dark", "#212124", "#f9fafd", "#b8b8bb"],
   ] as const)("uses an explicit Mermaid palette for %s %s", (theme, resolved, surface, foreground, line) => {
     const mermaidTheme = readMarkdownMermaidTheme(getBuiltinMermaidTheme(theme, resolved));
 

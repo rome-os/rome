@@ -125,8 +125,8 @@ class RomeColors(
     /** Under the chat header's avatar, name tag and status capsule. */
     val avatarShadow: Color,
     /**
-     * The action fill: the guardian's bubble, the send button, a primary button. A white label
-     * reads at 5.1:1 (web `primary`).
+     * The action fill: the guardian's bubble, the send button, a primary button. The brand coral
+     * one step deeper, so a white label reads at 4.6:1 (web `primary`).
      */
     val primary: Color,
     /**
@@ -237,7 +237,7 @@ internal val LightColors = RomeColors(
     cardShadow = Color(0x29000000),
     softShadow = Color(0x0F1A130F),
     avatarShadow = Color(0x2E000000),
-    primary = Color(0xFFAD5622),
+    primary = Color(0xFFC05433),
     brand = Color(0xFFD86F4C),
     onPrimary = Color(0xFFFFFFFF),
     primaryIcon = Color(0xFFD86F4C),
@@ -307,7 +307,7 @@ internal val DarkColors = RomeColors(
     cardShadow = Color(0x80000000),
     softShadow = Color(0x4D000000),
     avatarShadow = Color(0x59000000),
-    primary = Color(0xFFAD5622),
+    primary = Color(0xFFC05433),
     brand = Color(0xFFD86F4C),
     onPrimary = Color(0xFFFFFFFF),
     primaryIcon = Color(0xFFD86F4C),

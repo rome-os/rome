@@ -42,7 +42,7 @@ A bare figure is the lightness of an OKLCH value. Slate's sit at chroma 0. Ember
 | 700 | .32 / .09 | .27 / .06 | .27 / .06 | .3 / .07 | .28 / .06 |
 | 800 | .27 / .07 | — | — | — | — |
 
-`--orange-*` — 13 steps. Every theme holds the same values. Steps 650 and 850 are browner than their neighbours; they carry the light `primary` and its hover:
+`--orange-*` — 13 steps. Every theme holds the same values. Step 550 is the brand coral one step deeper and carries `primary` on every platform, with 700 as its hover. Steps 650 and 850 are browner than their neighbours. No theme reads them; they stay because the palette is part of the app token contract:
 
 | Step | 50 | 100 | 200 | 300 | 400 | 500 | 550 | 600 | 650 | 700 | 800 | 850 | 900 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -91,9 +91,8 @@ Each ratio holds against the named step in the same palette. Moving the value br
 | every theme | `--orange-300` | A white label on it misses AA, so it never fills a control | 3.3:1 on white |
 | every theme | `--orange-400` | Ring clears the 3:1 non-text bar | 3.6:1 on white |
 | every theme | `--orange-500` | Ring and chip clear the 3:1 non-text bar. A white label on it misses AA. | 4.4958:1 on white |
-| every theme | `--orange-550` | White label clears AA | 4.6:1 on white |
-| every theme | `--orange-650` | White label clears AA, and link text clears AA on the canvas | 5.1:1 on white, 4.6:1 on Ember's `--neutral-50` |
-| every theme | `--orange-850` | White label clears AA on the hover fill | 6.8:1 on white |
+| every theme | `--orange-550` | White label clears AA on the `primary` fill | 4.6:1 on white |
+| every theme | `--orange-700` | White label clears AA on the `primary-hover` fill | 5.8:1 on white |
 | every theme | `--orange-700` | Info text clears AA standalone on a card | 5.7:1 on Ash's `--neutral-25` |
 | every theme | `--orange-700` | Info text clears AA on the info fill | 5.0:1 on `--orange-50` |
 | every theme | `--orange-700` | Link text clears AA in a received bubble | 4.8:1 on Ember's `--neutral-100`, 4.6:1 on `--neutral-150` |
