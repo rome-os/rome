@@ -90,8 +90,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import cc.romeos.mobile.R
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.PickedFile
@@ -242,8 +245,9 @@ fun Composer(
         rest
     }
 
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val startDictation = start@{
-        if (!composer.canEdit) return@start
+        if (!composer.canEdit || dictation != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@start
         notice = null
         dictationBase = text
         val session = Dictation(
@@ -263,7 +267,8 @@ fun Composer(
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startDictation() else notice = R.string.voice_mic_blocked
     }
-    // Leaving the chat ends listening; the words heard stay in the field.
+    // Leaving the chat or the app keeps the words already in the field.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { dictation?.cancel() }
     DisposableEffect(store.sessionId) { onDispose { dictation?.cancel() } }
 
     val takePhoto = {
@@ -296,11 +301,12 @@ fun Composer(
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     var fieldWidth by remember { mutableIntStateOf(0) }
-    val voiceInput by workspace.voiceInput.collectAsStateWithLifecycle()
+    val voiceAvailable by workspace.voiceInput.collectAsStateWithLifecycle()
     // A picture still being read counts: Send shows, and waits for it.
     val hasDraft = text.isNotBlank() || picked.isNotEmpty() || files.preparing
     val canSend = composer.canSend
     val listening = dictation != null
+    val voiceInput = voiceAvailable || listening
     val holds = SendPlace.holds(hasDraft, running, listening)
     val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
     LaunchedEffect(running) { if (running) sentAt = null }

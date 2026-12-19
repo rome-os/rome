@@ -196,7 +196,7 @@ data class ApprovalRecord(
 /** `GET /voice-input`. */
 @Serializable
 data class VoiceInputInfo(
-    val available: Boolean = false,
+    val available: Boolean,
     /** Where speech becomes text; null while Rome cannot name it, or from an older instance. */
     val place: Place? = null,
 ) {

@@ -77,6 +77,8 @@ class Workspace(
      */
     private var listChanged = 0
 
+    private var voiceRead: Job? = null
+    private var retryVoiceRead = false
     private val _voiceInput = MutableStateFlow(false)
     /** Whether this Rome takes dictation: the composer shows its microphone. */
     val voiceInput: StateFlow<Boolean> = _voiceInput.asStateFlow()
@@ -212,6 +214,7 @@ class Workspace(
                 LiveEvent.Reconnected -> {
                     readSessions()
                     readAgentName()
+                    readVoiceInput()
                 }
                 else -> Unit
             }
@@ -241,11 +244,22 @@ class Workspace(
     }
 
     private fun readVoiceInput() {
-        scope.launch {
-            runCatching { api.voiceInput().available }.onSuccess {
-                _voiceInput.value = it
-                keepLaunch()
-            }
+        // A reconnect can arrive while an offline request is still failing.
+        if (voiceRead?.isActive == true) {
+            retryVoiceRead = true
+            return
+        }
+        voiceRead = scope.launch {
+            do {
+                retryVoiceRead = false
+                val available = runCatching { api.voiceInput().available }.getOrNull()
+                currentCoroutineContext().ensureActive()
+                if (available != null) {
+                    _voiceInput.value = available
+                    keepLaunch()
+                    return@launch
+                }
+            } while (retryVoiceRead)
         }
     }
 
@@ -611,6 +625,7 @@ class Workspace(
     fun close() {
         closed = true
         watchFront.cancel()
+        voiceRead?.cancel()
         _chatGptLogin.value?.cancel()
         _claudeLogin.value?.stop()
         connections.stop()
