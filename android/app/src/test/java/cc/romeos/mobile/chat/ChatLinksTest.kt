@@ -109,6 +109,28 @@ class ChatLinksTest {
         assertEquals(ChatLink.Other, link("</projects/default/squares.md"))
     }
 
+    @Test fun attachmentsOpenOnlyFromTheServerWithTheStoredType() {
+        val link = "/api/assets/0123456789abcdef0123456789abcdef.pdf"
+        val name = "旅行计划 2026.pdf"
+        assertEquals(LinkedFile(link, name), ChatLinks.attachment(Upload(name, link)))
+        assertEquals(LinkedFile("/api/projects/asset?path=projects/notes", "notes", "projects/notes"),
+            ChatLinks.attachment(Upload("notes", "/projects/notes")))
+        assertEquals(FileOpening.Share, ChatLinks.attachment(Upload("report.pdf", "/projects/report.html"))?.opening)
+        assertEquals(link.substringAfterLast('/'), ChatLinks.attachment(Upload("../report.pdf", link))?.name)
+        for (other in listOf("", "file:///projects/report.pdf", "content://picker/1", "https://example.org/report.pdf")) {
+            assertEquals(null, ChatLinks.attachment(Upload(name, other)))
+        }
+    }
+
+    @Test fun attachmentNamesFitTheCacheInUtf8Bytes() {
+        val asset = "0123456789abcdef0123456789abcdef.pdf"
+        val link = "/api/assets/$asset"
+        val fits = "报".repeat(83) + "01.pdf"
+        val tooLong = "报".repeat(84) + ".pdf"
+        assertEquals(fits, ChatLinks.attachment(Upload(fits, link))?.name)
+        assertEquals(asset, ChatLinks.attachment(Upload(tooLong, link))?.name)
+    }
+
     @Test fun aStoredAssetIsAFile() {
         val stored = "0123456789abcdef0123456789abcdef.png"
         assertEquals(file("/api/assets/$stored", stored), link("/api/assets/$stored"))

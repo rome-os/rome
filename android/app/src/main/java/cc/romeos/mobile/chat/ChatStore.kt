@@ -13,6 +13,7 @@ import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
 import cc.romeos.mobile.net.VaultGrant
 import cc.romeos.mobile.net.RoutineRef
+import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -69,8 +70,6 @@ data class ChatState(
     val thread: ThreadView? = null,
     /** A blank page's chat could not be started: the server's reason, or "" when it gave none. */
     val startFailure: String? = null,
-    /** What a failed start gave back to the blank page's composer, until the composer took it (`tookBack`). */
-    val takenBack: Draft? = null,
     /** The chat as the server shows it, for whether it follows the default. Null until read. */
     val chat: ChatSession? = null,
     /** "Back to default" is on its way. */
@@ -82,7 +81,7 @@ data class ChatState(
 )
 
 /** What the notice over a chat says. */
-enum class ChatNotice { StopFailed, FollowDefaultFailed }
+enum class ChatNotice { StopFailed, FollowDefaultFailed, ResendFailed }
 
 /**
  * A file picked for the next message, with its local address for the bubble while it uploads.
@@ -151,12 +150,15 @@ class ChatStore(
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
 
+    internal val composer = ComposerState(this, drafts, scope)
+
     private var messages: List<ChatMessage> = emptyList()
     private var pending: List<PendingSend> = emptyList()
     /** The files of each pending send, by its id, so a failed send goes again whole. */
     private val pendingFiles = mutableMapOf<String, List<PickedFile>>()
     /** Stored messages the guardian sent again: their copy takes their place, so they draw nothing. */
     private val resent = mutableSetOf<String>()
+    private val resending = mutableSetOf<String>()
     private var cursor: String? = null
     private var subscription: Any? = null
     /** Only one read of the newest page is in flight; a request during it runs once after it. */
@@ -289,8 +291,11 @@ class ChatStore(
         leftView()
         closeThread()
         stopped = true
-        // Their bubbles leave the screen: the chat's draft takes them back.
-        for (send in pending) if (send.failed) drafts?.release(send.id)
+        composer.close(abandon = blank && pending.isEmpty() && _state.value.startFailure == null)
+        for (send in pending) {
+            if (send.state == SendState.Failed) drafts?.release(send.id)
+            if (send.state != SendState.Sending) drafts?.discard(pendingFiles[send.id].orEmpty())
+        }
     }
 
     /**
@@ -555,7 +560,7 @@ class ChatStore(
         val trimmed = text.trim()
         if (trimmed.isEmpty() && files.isEmpty()) return
         val reply = replyTo ?: thread?.reply?.let(::quoteOf)
-        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri) }, replyTo = reply), files, fromComposer = true)
+        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri, picked = it.file) }, replyTo = reply), files, fromComposer = true)
     }
 
     /** A message as a reply quotes it: its first words, by who said them. */
@@ -677,8 +682,8 @@ class ChatStore(
         val failed = pending.firstOrNull { "pending-${it.id}" == rowKey }
         if (failed != null) {
             // A send going out already goes once.
-            if (!failed.failed) return
-            val again = failed.copy(failed = false)
+            if (failed.state != SendState.Failed) return
+            val again = failed.copy(state = SendState.Sending)
             pending = pending.map { if (it.id == again.id) again else it }
             deliver(again, pendingFiles[again.id].orEmpty())
             return
@@ -686,12 +691,27 @@ class ChatStore(
         val messageId = rowKey.substringBefore(':')
         val message = messages.firstOrNull { it.id == messageId && it.isUser } ?: return
         val parts = Part.parse(message.content)
-        val (text, uploads) = Upload.split(parts.filterIsInstance<Part.Text>().joinToString("\n\n") { it.text })
+        val (text, uploads) = Upload.fromParts(parts)
         val quote = parts.firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
         scope.launch {
-            val files = uploads.map { upload ->
-                val bytes = runCatching { api.download(upload.link) }.getOrNull() ?: return@launch
-                PickedFile(OutgoingFile(upload.name, mimeOf(upload.name), bytes), upload.link)
+            // Keep the original visible while reading its files. A second tap must not create another copy.
+            if (messageId in resent || !resending.add(messageId)) return@launch
+            var targets = emptyList<File>()
+            val files = try {
+                if (uploads.isNotEmpty()) targets = checkNotNull(drafts).reserveFiles(uploads.size)
+                var remaining = OutgoingFile.MESSAGE_LIMIT
+                uploads.mapIndexed { index, upload ->
+                    val file = api.downloadForResend(upload.link, targets[index], remaining, upload.name, mimeOf(upload.name))
+                    remaining -= file.size
+                    PickedFile(file, upload.link)
+                }
+            } catch (e: Exception) {
+                drafts?.discardFiles(targets)
+                if (e is CancellationException) throw e
+                say(ChatNotice.ResendFailed)
+                return@launch
+            } finally {
+                resending.remove(messageId)
             }
             resent += messageId
             // The stored message stays in the chat whatever happens to the copy: no draft.
@@ -700,7 +720,7 @@ class ChatStore(
     }
 
     /** Takes a send the blank page made this chat for, and sends it as its own. */
-    internal fun carry(send: PendingSend, files: List<PickedFile>) = go(send.copy(failed = false), files)
+    internal fun carry(send: PendingSend, files: List<PickedFile>) = go(send, files)
 
     /** Sends a new message. `fromComposer`: it left the composer just now, whose draft goes at once. */
     private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
@@ -721,9 +741,9 @@ class ChatStore(
             makeChat()
             return
         }
-        publish { it.copy(running = true) }
+        publish { it }
         scope.launch {
-            try {
+            val receipt = try {
                 api.send(
                     sessionId,
                     send.text,
@@ -734,13 +754,32 @@ class ChatStore(
                 )
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                pending = pending.map { if (it.id == send.id) it.copy(failed = true) else it }
-                if (stopped) drafts?.release(send.id)
-                publish { it }
+                null
+            }
+            val result = if (receipt == null) SendState.Failed else SendState.Sent
+            if (result == SendState.Sent) drafts?.delivered(sessionId, send.id)
+            else if (stopped) drafts?.release(send.id)
+            if (stopped || pending.none { it.id == send.id }) {
+                drafts?.discard(files)
                 return@launch
             }
-            drafts?.delivered(sessionId, send.id)
-            refresh()
+
+            // A repeated send or an older Rome can omit content. In that case the next read supplies the links.
+            val stored = receipt?.content?.takeIf { files.isNotEmpty() }?.let { content ->
+                Upload.fromParts(Part.parse(content)).second.takeIf { it.size == files.size }
+            }
+            if (result == SendState.Sent) {
+                val (previews, done) = files.partition {
+                    stored == null && it.localUri.startsWith("file:") && Upload(it.file.name, it.localUri).isImage
+                }
+                drafts?.discard(done)
+                pendingFiles[send.id] = previews
+            }
+            pending = pending.map {
+                if (it.id == send.id) it.copy(state = result, uploads = stored ?: it.uploads) else it
+            }
+            publish { it }
+            if (result == SendState.Sent) refresh()
         }
     }
 
@@ -764,17 +803,17 @@ class ChatStore(
                 val taken = DraftStore.combined(sends.map { Draft(it.text, pendingFiles.remove(it.id).orEmpty(), it.replyTo) })
                 if (stopped) {
                     for (send in sends) drafts?.release(send.id)
+                    drafts?.discard(taken.files)
                     return@launch
                 }
-                drafts?.takeBack(sessionId, sends.map { it.id }, taken)
+                composer.takeBack(taken)
+                drafts?.takeBack(sessionId, sends.map { it.id }, composer.draft)
                 val reason = (e as? ApiException)?.let { FolderPicking.errorText(it.body) }.orEmpty()
-                publish { it.copy(startFailure = reason, takenBack = taken) }
+                publish { it.copy(startFailure = reason) }
                 return@launch
             }
             val sends = pending
             for (send in sends) chat.carry(send, pendingFiles[send.id].orEmpty())
-            // The chat keeps each one as its draft now; the blank page's copy goes.
-            for (send in sends) drafts?.handedOver(sessionId, send.id)
         }
     }
 
@@ -787,11 +826,6 @@ class ChatStore(
         "pdf" -> "application/pdf"
         "txt", "md" -> "text/plain"
         else -> "application/octet-stream"
-    }
-
-    /** The composer took back what a failed start gave it. */
-    fun tookBack() {
-        publish { it.copy(takenBack = null) }
     }
 
     /**
@@ -1080,6 +1114,9 @@ class ChatStore(
 
     private fun publish(change: (ChatState) -> ChatState) {
         val stored = messages.map { it.id }.toSet()
+        for (send in pending) {
+            if (send.id in stored && send.state != SendState.Sending) drafts?.discard(pendingFiles[send.id].orEmpty())
+        }
         pending = pending.filter { it.id !in stored }
         pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
         val rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge, unreadFrom = unread?.firstId)

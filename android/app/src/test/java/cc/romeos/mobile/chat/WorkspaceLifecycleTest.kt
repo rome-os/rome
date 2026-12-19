@@ -5,11 +5,14 @@ import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.upload
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +29,7 @@ import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -48,6 +52,8 @@ class WorkspaceLifecycleTest {
     /** The main Chat's newest page cannot be read. */
     @Volatile private var mainFails = false
 
+    @Volatile private var firstSendCode = 200
+
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -61,6 +67,8 @@ class WorkspaceLifecycleTest {
                 return when {
                     // No live socket: a try to open it is all a test looks for.
                     path == "/ws/events" -> json("{}", 404)
+                    path == "/api/concierge/chats" && request.method == "POST" -> json("""{"id":"new"}""")
+                    path == "/api/chat/sessions/new/turns" && request.method == "POST" -> json("{}", firstSendCode)
                     path == "/api/concierge/chats" -> json("""{"chats":[{"id":"concierge","main":true}]}""")
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
                     path.endsWith("/turns") && request.method == "GET" -> json("[]")
@@ -100,6 +108,85 @@ class WorkspaceLifecycleTest {
         Workspace("Mine", InstanceApi(session), scope, covered = covered, transcripts = transcripts, front = front)
 
     private fun session(held: Boolean = false) = InstanceSession("http://127.0.0.1:${server.port}", "tok", held = held, renew = { null })
+
+    @Test fun anOutgoingTaskCannotOverwriteItsAttachmentOnlyDraft() = runBlocking {
+        val drafts = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
+        val space = Workspace("Mine", InstanceApi(session()), scope, drafts = drafts)
+        space.openTask("task-1")
+        val task = space.task.value!!
+        val file = drafts.workingFile()!!.apply { writeText("notes") }
+        task.composer.open()
+        waitFor { task.composer.ready }
+        task.composer.files.picked = listOf(PickedFile(OutgoingFile("a.txt", "text/plain", file), ""))
+        space.closeTask()
+        // The outgoing composer is still in the exit animation.
+        task.composer.open()
+        task.composer.files.picked = emptyList()
+        drafts.flush()
+        assertFalse(file.exists())
+        space.openTask("task-1")
+        val reopened = drafts.live(space.task.value!!.sessionId)!!
+        assertEquals("notes", reopened.files.single().file.content.readText())
+        space.close()
+    }
+
+    @Test fun switchingRomesCancelsTheReadButKeepsTheCompletedAttachment() = runBlocking {
+        fun drafts() = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
+        val original = drafts()
+        val space = Workspace("Mine", InstanceApi(session()), scope, drafts = original)
+        space.open("concierge")
+        val editor = space.current.value!!.composer
+        editor.open()
+        waitFor { editor.ready }
+        val file = original.workingFile()!!.apply { writeText("saved") }
+        editor.files.picked = listOf(PickedFile(OutgoingFile("notes.txt", "text/plain", file), ""))
+        val started = CompletableDeferred<Unit>()
+        val read = editor.pick(listOf("slow"), photos = false) {
+            started.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }!!
+        withTimeout(5_000) { started.await() }
+        space.close()
+        withTimeout(5_000) { read.join() }
+        assertTrue(read.isCancelled)
+        val restored = drafts().open("concierge")!!
+        assertEquals("saved", restored.files.single().file.content.readText())
+        assertFalse(file.exists())
+    }
+
+    private fun leaveWhileCreatingChat(code: Int): DraftStore {
+        firstSendCode = code
+        val drafts = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
+        val workspace = Workspace("Mine", InstanceApi(session()), scope, drafts = drafts)
+        val gate = CountDownLatch(1)
+        holdChats = gate
+        workspace.newChat()
+        val photo = PickedFile(dir.upload("a.jpg", "image/jpeg", byteArrayOf(1)), "content://media/1")
+        workspace.current.value!!.send("first", listOf(photo))
+        waitFor { requests.any { it.method == "POST" && it.url.encodedPath == "/api/concierge/chats" } }
+        workspace.open("concierge")
+        gate.countDown()
+        waitFor { requests.any { it.method == "POST" && it.url.encodedPath == "/api/chat/sessions/new/turns" } }
+        assertEquals("concierge", workspace.current.value?.sessionId)
+        return drafts
+    }
+
+    @Test fun theFirstSendThatFailedAfterLeavingReturnsInTheNewChat() = runBlocking {
+        val drafts = leaveWhileCreatingChat(503)
+        withTimeout(5_000) { while (drafts.unsent("new", emptySet()) == null) delay(20) }
+        val draft = drafts.open("new")!!
+        assertEquals("first", draft.text)
+        assertEquals("a.jpg", draft.files.single().file.name)
+        assertNull(drafts.open(Workspace.NEW_CHAT))
+    }
+
+    @Test fun theFirstSendThatSucceededAfterLeavingClearsBothDrafts() = runBlocking {
+        val drafts = leaveWhileCreatingChat(200)
+        drafts.flush()
+        waitFor { !File(dir, "Drafts/rome/new").exists() }
+        assertNull(drafts.open(Workspace.NEW_CHAT))
+        assertNull(drafts.open("new"))
+    }
 
     @Test fun madeInTheBackgroundAndBackBeforeItShowsItGoesLive() = runBlocking {
         mainFails = true

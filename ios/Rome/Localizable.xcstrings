@@ -101,6 +101,16 @@
         }
       }
     },
+    "Could not finish signing out on this phone" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在这台手机上完成退出登录"
+          }
+        }
+      }
+    },
     "Could not confirm vault access. Check the approval before entering your PIN again." : {
       "localizations" : {
         "zh-Hans" : {

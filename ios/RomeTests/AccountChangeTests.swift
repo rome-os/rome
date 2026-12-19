@@ -112,6 +112,39 @@ final class HeldProtocol: URLProtocol, @unchecked Sendable {
         #expect(authorizations.dropFirst().allSatisfy { $0 == "Bearer token-b" })
     }
 
+    @Test func signOutClearsThePhoneBeforeCloudReplies() async throws {
+        let path = "/v1/mobile/session"
+        HeldProtocol.reset([
+            "/api/devices": [.init(status: 503, body: "{}")],
+            path: [.init(status: 503, body: "{}")],
+        ], holding: path)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HeldProtocol.self]
+        let store = MemoryStore()
+        store.set(CloudCredential(accessToken: "old", deviceSessionId: "old-id"), for: "cloud.credential")
+        store.set(Data("old-session".utf8), for: "instance.session.https://me.romeos.cc")
+        let auth = CloudAuth(origin: Self.cloud, configuration: configuration, store: store)
+        let revoke = Task {
+            await auth.signOut(pushToken: "ab") { cleared in
+                #expect(cleared)
+                #expect(store.items.isEmpty)
+                #expect(HeldProtocol.requests("/api/devices").isEmpty)
+            }
+        }
+        defer { HeldProtocol.release() }
+        for _ in 0..<200 where HeldProtocol.heldCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(HeldProtocol.heldCount == 1)
+        #expect(store.items.isEmpty)
+        let removal = try #require(HeldProtocol.requests("/api/devices").first)
+        #expect(removal.httpMethod == "DELETE")
+        #expect(removal.value(forHTTPHeaderField: "Authorization") == "Bearer old")
+        #expect(HeldProtocol.requests(path).first?.value(forHTTPHeaderField: "Authorization") == "Bearer old")
+        store.set(CloudCredential(accessToken: "new", deviceSessionId: "new-id"), for: "cloud.credential")
+        HeldProtocol.release()
+        await revoke.value
+        #expect(auth.deviceCredential?.accessToken == "new")
+    }
+
     /// A late 401 for the old account leaves the new credential alone.
     @Test func anOldAccountsLate401KeepsTheNewCredential() async throws {
         HeldProtocol.reset([

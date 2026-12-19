@@ -45,7 +45,12 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
     func data(for key: String) -> Data? { items[key] }
     func set(_ data: Data, for key: String) { items[key] = data }
     func remove(_ key: String) { items[key] = nil }
-    func removeAll() { items = [:] }
+    var canClear = true
+    func removeAll() -> Bool {
+        guard canClear else { return false }
+        items = [:]
+        return true
+    }
     func keys() -> [String] { Array(items.keys) }
 }
 

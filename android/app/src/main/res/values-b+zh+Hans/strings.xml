@@ -18,6 +18,13 @@
     <string name="setup_failed_hint">请在 Rome Cloud 重试。</string>
     <string name="open_rome_cloud">打开 Rome Cloud</string>
 
+    <string name="error_sign_in_storage">无法访问本机登录信息</string>
+    <string name="sign_in_storage_hint">请重试。如果问题仍然存在，可以重置这台手机上的登录信息。</string>
+    <string name="reset_sign_in">重置并重新登录</string>
+    <string name="reset_sign_in_title">重置本机登录信息？</string>
+    <string name="reset_sign_in_body">这会清除这台手机上的登录信息、未发送的草稿和缓存文件。你的账号和 Rome 中的聊天记录会保留。</string>
+    <string name="error_reset_failed">无法重置本机登录信息</string>
+    <string name="error_sign_out_failed">无法在这台手机上完成退出登录</string>
     <string name="error_cancelled">登录已取消</string>
     <string name="error_cloud_unauthorized">Rome Cloud 登录已过期</string>
     <string name="error_not_ready">这个 Rome 还没准备好</string>
@@ -73,6 +80,7 @@
     <string name="switch_unavailable">%1$s 暂时不可用，已切换到 %2$s</string>
     <string name="switch_quota">%1$s 额度用完，已切换到 %2$s</string>
     <string name="switch_to">已切换到 %1$s</string>
+    <string name="resend_failed">无法发送，请重试</string>
     <string name="stop_failed">无法停止，请重试</string>
     <string name="dismiss">跳过</string>
     <string name="type_own">或者自己写…</string>
@@ -157,7 +165,12 @@
     <string name="collapse_input">收起输入框</string>
     <string name="add_photos">添加照片</string>
     <string name="files">文件</string>
-    <string name="remove">移除</string>
+    <string name="draft_save_failed">草稿未能保存。请在退出 Rome 前释放存储空间并重新打开此聊天。</string>
+    <string name="draft_restore_failed">无法恢复草稿</string>
+    <string name="draft_set_aside">暂时搁置</string>
+    <string name="draft_set_aside_title">要搁置这份草稿吗？</string>
+    <string name="draft_set_aside_body">你可以继续输入。无法恢复的草稿会保留在这台设备上，不再出现在此聊天中。</string>
+    <string name="attachments_too_large">附件总大小不能超过 90 MB，请移除部分附件后再发送。</string>
     <string name="too_large">太大，无法发送</string>
     <string name="image">图片</string>
     <string name="diagram">图表</string>

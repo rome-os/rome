@@ -10,12 +10,12 @@ import kotlinx.serialization.json.JsonObject
 internal fun ChatMessage.keepingMetadata(held: ChatMessage): ChatMessage =
     copy(chatThreadId = chatThreadId ?: held.chatThreadId, reaction = reaction ?: held.reaction, status = status ?: held.status)
 
-/** A message the guardian sent that is not stored yet, or that failed to go out. */
+/** A local bubble. An accepted send stays here as Sent until its stored message arrives. */
 data class PendingSend(
     val id: String,
     val text: String,
-    val failed: Boolean = false,
-    /** The files it carries, by name and local `content://` address, drawn until the stored message replaces it. */
+    val state: SendState = SendState.Sending,
+    /** Local picks until the receipt or stored message supplies the server links. */
     val uploads: List<Upload> = emptyList(),
     val replyTo: Quote? = null,
     /**
@@ -235,7 +235,7 @@ object Transcript {
         val stored = messages.map { it.id }.toSet()
         for (send in pending) {
             if (send.id in stored) continue
-            rows += Row.UserText("pending-${send.id}", null, send.text, send.uploads, if (send.failed) SendState.Failed else SendState.Sending, null, send.replyTo)
+            rows += Row.UserText("pending-${send.id}", null, send.text, send.uploads, send.state, null, send.replyTo)
         }
         return withoutResolvedErrors(withPositions(rows, parsed.withIndex().associate { (i, p) -> messages[i].id to p }))
     }

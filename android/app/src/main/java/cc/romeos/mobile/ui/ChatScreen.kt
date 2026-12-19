@@ -191,13 +191,13 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                     // The screens over each other, as the workspace stands: the chat, the Agent page,
                     // a task chat. Each keeps its saved state and its ViewModel while covered.
                     val screens = Screen.stack(store, agentPage = agentPage != null, task = task)
-                    val density = LocalDensity.current
-                    val taskMotion = remember(density) { ScreenMotion.task(density) }
                     // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
                     if (screens.isNotEmpty()) SharedTransitionLayout {
                         CompositionLocalProvider(LocalAgentZoom provides this) {
                             NavDisplay(
                                 backStack = screens,
+                                // A page pushed in, and the one it covers sliding out, stay in the chat's pane: never over the pinned list.
+                                modifier = Modifier.clipToBounds(),
                                 sharedTransitionScope = this,
                                 onBack = workspace::back,
                                 entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
@@ -252,7 +252,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                         val onGame: (String) -> Unit = { name -> app.openGame(StackGameLaunch(backTo = name)) }
                                         store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab, onGame) } } ?: AgentPage(workspace, tab, onGame)
                                     }
-                                    entry<Screen.Task>(metadata = taskMotion) { (openTask) ->
+                                    entry<Screen.Task>(metadata = ScreenMotion.page) { (openTask) ->
                                         ChatScreen(
                                             store = openTask,
                                             workspace = workspace,
@@ -266,8 +266,9 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                             )
                         }
                     }
-                    chatSettings?.let { session -> ChatSettingsPage(workspace, session, onClose = workspace::closeChatSettings) }
-                    if (appSettings.isNotEmpty()) AppSettings(workspace, app, appSettings)
+                    // Sheets over the chat, which stays under them as it was; each lowers before it leaves.
+                    ChatSettingsSheet(workspace, chatSettings)
+                    AppSettings(workspace, app, appSettings)
                 }
             }
         }
@@ -304,7 +305,6 @@ fun ChatScreen(
     val place = rememberTranscriptPlace()
     val list = place.list
     val scope = rememberCoroutineScope()
-    var replyTo by remember(store) { mutableStateOf<Quote?>(null) }
     val scroll = rememberTranscriptScroll(place)
     // A reply or card that arrives while the guardian reads above the newest rows puts a dot on the button.
     LaunchedEffect(store, scroll) { store.state.map { it.arrivals }.distinctUntilChanged().collect(scroll::arrivals) }
@@ -378,7 +378,7 @@ fun ChatScreen(
                             list = list,
                             store = store,
                             workspace = workspace,
-                            onReply = { replyTo = it },
+                            onReply = { store.composer.replyTo = it },
                             onQuote = onQuote,
                             scroll = scroll,
                             top = chatTop,
@@ -401,7 +401,7 @@ fun ChatScreen(
                                 onLoad = store::loadThread,
                                 onRetry = store::retryThread,
                                 onClose = store::closeThread,
-                            ) { row -> TranscriptRowView(row, store, workspace, onReply = { replyTo = it }, onQuote = null, inLayer = true) }
+                            ) { row -> TranscriptRowView(row, store, workspace, onReply = { store.composer.replyTo = it }, onQuote = null, inLayer = true) }
                         }
                     }
                     // Never read, and the bar above says why: nothing under it, as on iOS.
@@ -459,13 +459,8 @@ fun ChatScreen(
                             workspace = workspace,
                             running = state.running,
                             stopping = state.stopping,
-                            loaded = state.readOnce,
-                            replyTo = replyTo,
                             inThread = layer != null,
-                            onCancelReply = { replyTo = null },
-                            onRestoreReply = { replyTo = it },
                             onSent = {
-                                replyTo = null
                                 // The guardian's own message brings the list to it. Under a reply chain the
                                 // chat stays where it is; the chain shows the send at its end.
                                 if (layer == null) {
@@ -619,14 +614,14 @@ private fun TranscriptRowView(
         is TranscriptRow.Time -> TimeLine(row.at)
         is TranscriptRow.UserText -> UserBubble(
             row = row,
-            canReply = store.concierge,
+            canReply = store.concierge && store.composer.canEdit,
             onReply = onReply,
             onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
             onSendAgain = { store.retry(row.key) },
         )
         is TranscriptRow.AgentText -> AgentBubble(
             row,
-            canReply = store.concierge,
+            canReply = store.concierge && store.composer.canEdit,
             onReply = onReply,
             onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
             onReport = { store.beginReport(row.messageId, row.text) },

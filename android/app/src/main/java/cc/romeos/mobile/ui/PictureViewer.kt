@@ -93,6 +93,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
 import cc.romeos.mobile.net.Http
@@ -116,7 +117,9 @@ import okhttp3.Request
 /** Opens pictures full screen: a gallery, and the page to start at. `PictureViewerHost` provides it. */
 val LocalPictureViewer = staticCompositionLocalOf<(List<Picture>, Int) -> Unit> { { _, _ -> } }
 
-private class ViewerOpen(val pictures: List<Picture>, val start: Int)
+private class ViewerOpen(val pictures: List<Picture>, val start: Int) {
+    val hold = DraftStore.holdPictures(pictures)
+}
 
 /** Holds the picture viewer for everything in `content`, which opens it through `LocalPictureViewer`. */
 @Composable
@@ -124,11 +127,22 @@ fun PictureViewerHost(content: @Composable () -> Unit) {
     var open by remember { mutableStateOf<ViewerOpen?>(null) }
     val show = remember {
         { pictures: List<Picture>, start: Int ->
-            if (pictures.isNotEmpty()) open = ViewerOpen(pictures, start.coerceIn(0, pictures.lastIndex))
+            if (pictures.isNotEmpty()) {
+                val previous = open
+                open = ViewerOpen(pictures, start.coerceIn(0, pictures.lastIndex))
+                previous?.hold?.close()
+            }
+            Unit
         }
     }
     CompositionLocalProvider(LocalPictureViewer provides show, content = content)
-    open?.let { PictureViewer(it.pictures, it.start, onClose = { open = null }) }
+    DisposableEffect(Unit) { onDispose { open?.hold?.close() } }
+    open?.let { gallery ->
+        PictureViewer(gallery.pictures, gallery.start, onClose = {
+            gallery.hold.close()
+            open = null
+        })
+    }
 }
 
 /**
@@ -548,11 +562,15 @@ private object PictureFiles {
         val download = File(dir, "download")
         val address = Pictures.address(picture.link, origin, null)
         val declared: String?
-        // A file on the phone only when it is a diagram the app drew; any other link a reply holds is refused.
-        val ownFile = address.startsWith("file:") && android.net.Uri.parse(address).path?.let { DiagramRenderer.owns(context, File(it)) } == true
-        if (address.startsWith("file:") && !ownFile) throw java.io.IOException("not a diagram")
-        if (address.startsWith("content:") || ownFile) {
+        val picked = picture.picked
+        if (picked != null) {
+            declared = picked.mimeType
+            if (!copy(picked.content.inputStream(), download)) return@withContext null
+        } else if (address.startsWith("content:") || address.startsWith("file:")) {
             val uri = android.net.Uri.parse(address)
+            if (address.startsWith("file:") && uri.path?.let { DiagramRenderer.owns(context, File(it)) } != true) {
+                throw java.io.IOException("not a diagram")
+            }
             declared = context.contentResolver.getType(uri)
             val input = context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("unreadable")
             if (!copy(input, download)) return@withContext null

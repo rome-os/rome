@@ -19,6 +19,13 @@
     <string name="setup_failed_hint">Try again in Rome Cloud.</string>
     <string name="open_rome_cloud">Open Rome Cloud</string>
 
+    <string name="error_sign_in_storage">Could not access saved sign-in information</string>
+    <string name="sign_in_storage_hint">Try again. If the problem continues, reset sign-in on this phone.</string>
+    <string name="reset_sign_in">Reset and sign in again</string>
+    <string name="reset_sign_in_title">Reset sign-in on this phone?</string>
+    <string name="reset_sign_in_body">This removes saved sign-in information, unsent drafts and cached files from this phone. Your account and chats stay on your Rome.</string>
+    <string name="error_reset_failed">Could not reset sign-in on this phone</string>
+    <string name="error_sign_out_failed">Could not finish signing out on this phone</string>
     <string name="error_cancelled">Sign-in canceled</string>
     <string name="error_cloud_unauthorized">Rome Cloud sign-in expired</string>
     <string name="error_not_ready">This Rome is not ready yet</string>
@@ -75,6 +82,7 @@
     <string name="switch_unavailable">%1$s is temporarily unavailable, switched to %2$s</string>
     <string name="switch_quota">%1$s quota ran out, switched to %2$s</string>
     <string name="switch_to">Switched to %1$s</string>
+    <string name="resend_failed">Couldn\'t send. Try again</string>
     <string name="stop_failed">Couldn\'t stop. Try again</string>
     <string name="dismiss">Dismiss</string>
     <string name="type_own">Or type your own…</string>
@@ -159,7 +167,12 @@
     <string name="collapse_input">Collapse input</string>
     <string name="add_photos">Add photos</string>
     <string name="files">Files</string>
-    <string name="remove">Remove</string>
+    <string name="draft_save_failed">Draft not saved. Free up space and reopen this chat before closing Rome.</string>
+    <string name="draft_restore_failed">Unable to restore draft</string>
+    <string name="draft_set_aside">Set aside</string>
+    <string name="draft_set_aside_title">Set this draft aside?</string>
+    <string name="draft_set_aside_body">You can keep writing. The unreadable draft will stay on this device and will no longer appear in this chat.</string>
+    <string name="attachments_too_large">Attachments can total up to 90 MB. Remove a file to send.</string>
     <string name="too_large">Too large to send</string>
     <string name="image">Image</string>
     <string name="diagram">Diagram</string>

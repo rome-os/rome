@@ -131,6 +131,7 @@ fun ChatNoticeBanner(notice: ChatNotice?, modifier: Modifier = Modifier) {
         exit = slideOutVertically(spatial) { -it } + fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
     ) {
         val text = when (shown) {
+            ChatNotice.ResendFailed -> stringResource(R.string.resend_failed)
             ChatNotice.FollowDefaultFailed -> stringResource(R.string.pinned_follow_failed)
             ChatNotice.StopFailed, null -> stringResource(R.string.stop_failed)
         }

@@ -4,6 +4,7 @@ import cc.romeos.mobile.romeupdate.UpgradeBackend
 import cc.romeos.mobile.romeupdate.UpgradeCheck
 import cc.romeos.mobile.romeupdate.UpgradeStarted
 import cc.romeos.mobile.settings.LanguageSync
+import java.io.File
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
@@ -31,6 +32,7 @@ import okhttp3.OkHttpClient
 import okhttp3.MultipartBody
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -255,9 +257,10 @@ class InstanceApi(
         if (files.isEmpty()) {
             return RomeJson.decodeFromString(call(path, "POST", JsonObject(fields.mapValues { JsonPrimitive(it.value) })))
         }
+        require(files.sumOf { it.size } <= OutgoingFile.MESSAGE_LIMIT)
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
         for ((name, value) in fields.toSortedMap()) form.addFormDataPart(name, value)
-        for (file in files) form.addFormDataPart("files", file.name, file.bytes.toRequestBody(file.mimeType.toMediaType()))
+        for (file in files) form.addFormDataPart("files", file.name, file.content.asRequestBody(file.mimeType.toMediaType()))
         return RomeJson.decodeFromString(call(path, "POST", form.build()))
     }
 
@@ -278,18 +281,16 @@ class InstanceApi(
     suspend fun appCall(appId: String, path: String, method: String = "GET", body: JsonElement? = null): String =
         call("/apps/${seg(appId)}/$path", method, body)
 
-    /** The bytes of a file the instance stores, by its `/api/...` link, to send it again. */
-    suspend fun download(link: String): ByteArray {
-        session.ready()
-        return withContext(Dispatchers.IO) {
-            require(link.startsWith("/api/")) { "not an instance file" }
-            val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).build()
-            http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->
-                if (!response.isSuccessful) throw ApiException(response.code, "")
-                response.body.bytes()
+    suspend fun downloadForResend(link: String, target: File, limit: Long, name: String, type: String): OutgoingFile =
+        withContext(Dispatchers.IO) {
+            try {
+                check(downloadTo(link, target, limit))
+                OutgoingFile(name, type, target)
+            } catch (e: Exception) {
+                target.delete()
+                throw e
             }
         }
-    }
 
     suspend fun approval(id: String): ApprovalRecord = RomeJson.decodeFromString(call("/approvals/${seg(id)}"))
 

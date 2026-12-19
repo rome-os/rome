@@ -856,6 +856,7 @@ final class AppModel {
     enum Phase: Equatable {
         case launching
         case signedOut
+        case signOutFailed
         case signingIn
         case connecting(host: String)
         case stopped(instanceName: String)
@@ -886,7 +887,7 @@ final class AppModel {
         /// screen and the browser sign-in are not, even with a credential kept.
         var isSignedIn: Bool {
             switch self {
-            case .signedOut, .signingIn: return false
+            case .signedOut, .signOutFailed, .signingIn: return false
             default: return true
             }
         }
@@ -1684,23 +1685,29 @@ final class AppModel {
     /// The instance open now, as Rome Cloud lists it.
     var currentInstance: CloudInstance? { instances.first { $0.id == currentInstanceID } }
 
+    private var signingOut = false
+
     func signOut() async {
-        // While the session still works: the Rome drops this device id's
-        // connections, which no later report would.
-        await connections.reportNone()
-        // First, so nothing still running for this account writes again.
-        cloud.endAccount()
+        guard !signingOut else { return }
+        signingOut = true
+        let device = connections.device?()
+        let token = push.takeTokenForSignOut()
         node.accountEnded()
-        leaveAccount()
-        pendingPush = nil
-        pendingLink = nil
-        widgetRequest = nil
-        WidgetShelf.shared.clear()
-        await push.signOut { await cloud.signOut() }
-        AppBadge.shared.clear()
-        forgetAccountData()
-        browserSignIn = nil
-        phase = .signedOut
+        await cloud.signOut(pushToken: token) { cleared in
+            // The final report still needs the open workspace and its instance session.
+            await connections.reportNone(for: device)
+            leaveAccount()
+            pendingPush = nil
+            pendingLink = nil
+            widgetRequest = nil
+            WidgetShelf.shared.clear()
+            AppBadge.shared.clear()
+            forgetAccountData()
+            browserSignIn = nil
+            signingOut = false
+            signInError = nil
+            phase = cleared ? .signedOut : .signOutFailed
+        }
     }
 
     /// Rome Cloud's account page closed. An account deleted there is over

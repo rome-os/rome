@@ -22,7 +22,9 @@ import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -180,7 +182,12 @@ class Workspace(
     /** Reads the chats; opens the main Chat when no chat is on screen. Throws when the instance cannot answer. */
     suspend fun load() {
         val changed = listChanged
-        val chats = api.conciergeChats()
+        val chats = try {
+            api.conciergeChats()
+        } finally {
+            // A late HTTP failure can outlive sign-out. It must not send the app to the retry page.
+            currentCoroutineContext().ensureActive()
+        }
         // Closed while it read (another Rome opened, a sign-out): nothing starts.
         if (closed) return
         // A topic made or dropped while it read: the list it brought is old, and is read again.
@@ -292,8 +299,8 @@ class Workspace(
         // The next launch, offline too, lists it.
         keepLaunch()
         val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts)
-        // A closed workspace (another Rome opened, signed out) starts nothing: the store only sends.
-        if (_current.value === blank && !closed) show(store, empty = true)
+        // If the blank page is gone, no bubble can offer Retry. A failed send must return to the draft.
+        if (_current.value === blank && !closed) show(store, empty = true) else store.stop()
         return store
     }
 

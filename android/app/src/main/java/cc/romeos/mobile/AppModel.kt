@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -102,6 +103,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val auth = CloudAuth(
         origin = BuildConfig.CLOUD_ORIGIN.toHttpUrl(),
         store = store,
+        onExpired = { signOut(AuthError.CloudUnauthorized) },
         device = CloudAuth.DeviceInfo(
             name = Settings.Global.getString(application.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL,
             model = Build.MODEL,
@@ -141,9 +143,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Failed opens in a row while a preview shows; the next retry waits longer. */
     private var retries = 0
 
-    /** Each chat's draft, by Rome; never backed up. Restored pictures are copied to `draftPictures` to be drawn. */
+    /** Each chat's draft, by Rome; never backed up. Uploads outlive the field that picked them. */
     private val draftRoot = File(application.noBackupFilesDir, "Drafts")
-    private val draftPictures = File(application.cacheDir, "draft-pictures")
+    private val workingAttachments = File(application.noBackupFilesDir, "Attachments")
     /** The newest messages of each Rome's main Chat and topic chats, beside the drafts; never backed up. */
     private val transcriptRoot = File(application.noBackupFilesDir, "Transcripts")
 
@@ -216,6 +218,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        viewModelScope.launch(Dispatchers.IO) { File(application.cacheDir, "draft-pictures").deleteRecursively() }
         // Before anything draws a picture: the one loader, which signs pictures in with the open Rome.
         SingletonImageLoader.setSafe { ImageAuth.loader(application) }
         // A chat whose read failed says "No network connection" when the phone has none.
@@ -242,7 +245,19 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (phase is Phase.Ready && phase.workspace === held) _preview.value = null else dropPreview()
             }
         }
+        restoreSignIn()
+        update?.checkAtStart()
+    }
+
+    private fun restoreSignIn() {
+        try {
+            auth.restoreCredential()
+        } catch (e: AuthException) {
+            _phase.value = Phase.Failed(e.error)
+            return
+        }
         if (auth.hasCredential) {
+            _phase.value = Phase.Starting
             // The preview first (a disk read), so the open knows it shows one when it fails offline.
             viewModelScope.launch {
                 showPreview()
@@ -252,15 +267,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         } else {
             _phase.value = Phase.SignedOut()
         }
-        update?.checkAtStart()
     }
 
     // Sign-in
 
     /** The page that starts a sign-in at `provider`, for a Custom Tab. */
-    fun beginSignIn(provider: LoginProvider): Uri {
+    fun beginSignIn(provider: LoginProvider): Uri? = try {
+        val request = auth.beginSignIn(provider)
         _phase.value = Phase.SigningIn
-        return Uri.parse(auth.beginSignIn(provider).url)
+        Uri.parse(request.url)
+    } catch (e: AuthException) {
+        _phase.value = Phase.Failed(e.error)
+        null
     }
 
     /** The browser came back without the callback: the sign-in was left. */
@@ -269,29 +287,52 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun completeSignIn(callback: Uri) {
-        _phase.value = Phase.Connecting
-        viewModelScope.launch {
+        if (_phase.value !is Phase.SignedOut && _phase.value != Phase.SigningIn) return
+        if (!callback.isHierarchical || callback.authority != null) return
+        val query = buildMap {
+            for (key in listOf("state", "iss", "code", "error")) {
+                callback.getQueryParameter(key)?.let { put(key, it) }
+            }
+        }
+        opening {
             try {
-                auth.completeSignIn(callback)
-                // A new sign-in may be another account's: nothing of the last one stays. That
-                // includes the AI data consent, as on iOS: a sign-in Rome Cloud ended with a 401
-                // never went through signOut().
+                val accepted = auth.completeSignIn(callback.scheme, callback.path, query) {
+                    _phase.value = Phase.Connecting
+                }
+                if (!accepted) return@opening
+                // A new sign-in may be another account's. No cached files or consent carry over.
                 dropPreview()
                 lastOpened.forget()
                 forgetAccountFiles()
                 aiConsent.forget()
                 loadInstances()
             } catch (e: AuthException) {
-                _phase.value = Phase.SignedOut(e.error)
+                _phase.value = if (e.error == AuthError.StorageUnavailable) Phase.Failed(e.error) else Phase.SignedOut(e.error)
             }
         }
     }
 
     fun retry() {
-        if (local != null) openLocal(local!!) else loadInstances()
+        when ((_phase.value as? Phase.Failed)?.error) {
+            AuthError.SignOutFailed -> signOut()
+            AuthError.ResetFailed -> resetSignIn()
+            AuthError.StorageUnavailable -> restoreSignIn()
+            else -> if (local != null) openLocal(local!!) else loadInstances()
+        }
     }
 
-    fun signOut() {
+    private var signingOut = false
+
+    fun signOut() = signOut(null)
+
+    fun resetSignIn() = signOut(null, resetKey = true)
+
+    private fun signOut(reason: AuthError?, resetKey: Boolean = false) {
+        if (signingOut) return
+        signingOut = true
+        accountPageOpen = false
+        cloudPageOpen = false
+        reopen = null
         closeGame()
         opening?.cancel()
         closeWorkspace()
@@ -301,12 +342,20 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // The consent was this account's: the next one agrees again.
         aiConsent.forget()
         local = null
-        // Its writes land before the wipe; and at once, not with the store's wipe after Rome Cloud answers.
         dropPreview()
         lastOpened.forget()
         forgetAccountFiles()
-        _phase.value = Phase.SignedOut()
-        viewModelScope.launch { auth.signOut() }
+        _phase.value = Phase.Connecting
+        viewModelScope.launch {
+            val result = auth.endAccount(resetKey)
+            signingOut = false
+            _phase.value = when {
+                result.cleared -> Phase.SignedOut(reason)
+                resetKey -> Phase.Failed(AuthError.ResetFailed)
+                else -> Phase.Failed(AuthError.SignOutFailed)
+            }
+            result.credential?.let { auth.revoke(it) }
+        }
     }
 
     /**
@@ -314,7 +363,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * it saw and the files it opened. Queued after the writes of the Rome just closed.
      */
     private fun forgetAccountFiles() {
-        DraftStore.removeAll(draftRoot, draftPictures)
+        DraftStore.removeAll(draftRoot, workingAttachments)
         TranscriptCache.removeAll(transcriptRoot)
         val app = getApplication<Application>()
         val images = SingletonImageLoader.get(app)
@@ -335,14 +384,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun loadInstances() {
         _phase.value = Phase.Connecting
         opening {
-            val instances = try {
-                auth.listInstances()
+            try {
+                take(auth.listInstances())
             } catch (e: AuthException) {
-                if (e.error == AuthError.Network && retryOpen()) return@opening
-                _phase.value = if (e.error == AuthError.CloudUnauthorized) Phase.SignedOut(e.error) else Phase.Failed(e.error)
-                return@opening
+                failedToOpen(e.error)
             }
-            take(instances)
         }
     }
 
@@ -353,8 +399,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     suspend fun checkQuietly() {
         val instances = try {
             auth.listInstances()
-        } catch (e: AuthException) {
-            if (e.error == AuthError.CloudUnauthorized && _phase.value is Phase.NoRome) _phase.value = Phase.SignedOut(e.error)
+        } catch (_: AuthException) {
             return
         }
         // Signed out, or opened another way, meanwhile.
@@ -414,14 +459,20 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 // The next launch shows what was kept of it from this record while it opens.
                 lastOpened.record = instance
                 reopen = { open(instance, keepUpdate = true) }
-                start(instance.name, instanceSession(instance, session.token), drafts = draftsOf(instance), instanceId = instance.id)
+                start(instance.name, auth.instanceSession(instance, session.token), drafts = draftsOf(instance), instanceId = instance.id)
             } catch (e: AuthException) {
                 // Mid-upgrade the Rome is down for a while: wait for it, and open it once it runs.
                 if (e.error == AuthError.InstanceNotReady && waitForUpgrade(instance)) return@opening
-                if (e.error == AuthError.Network && retryOpen()) return@opening
-                _phase.value = if (e.error == AuthError.CloudUnauthorized) Phase.SignedOut(e.error) else Phase.Failed(e.error)
+                failedToOpen(e.error)
             }
         }
+    }
+
+    private fun failedToOpen(error: AuthError) {
+        // Cloud expiry already started sign-out, including its local write and retry.
+        if (error == AuthError.CloudUnauthorized) return
+        if (error == AuthError.Network && retryOpen()) return
+        _phase.value = Phase.Failed(error)
     }
 
     /** Waits for `instance`, down for an upgrade this phone started; false when none is pending. */
@@ -481,19 +532,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     // Workspace
 
-    /**
-     * `instance`'s session from `token`; a 401 asks Rome Cloud for a new one, and one Rome Cloud
-     * refuses signs out. `held`: a preview's, whose requests wait for [InstanceSession.open].
-     */
-    private fun instanceSession(instance: CloudInstance, token: String, held: Boolean = false) = InstanceSession(instance.origin, token, held = held) {
-        try {
-            auth.session(instance, forceRefresh = true).token
-        } catch (e: AuthException) {
-            if (e.error == AuthError.CloudUnauthorized) withContext(Dispatchers.Main) { signOut() }
-            null
-        }
-    }
-
     private fun draftsOf(instance: CloudInstance) = hostOf(instance.origin) ?: instance.id
 
     /** A Rome's workspace, with its drafts and kept chats. `drafts`: the name they are kept under. */
@@ -502,7 +540,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // no strings of its own, sees as English.
         val app = getApplication<Application>()
         val api = InstanceApi(session, language = { app.getString(R.string.instance_language) })
-        val draftStore = DraftStore(draftRoot, drafts, viewModelScope, draftPictures)
+        val draftStore = DraftStore(draftRoot, drafts, viewModelScope, workingAttachments) {
+            Toast.makeText(app, R.string.draft_save_failed, Toast.LENGTH_LONG).show()
+        }
         val transcripts = TranscriptCache(transcriptRoot, drafts, viewModelScope)
         // Nothing is marked read until the check says whether the update page covers Chat.
         // It follows the app in and out of the front from now on, before any open picks it.
@@ -516,7 +556,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      */
     private suspend fun showPreview() {
         val instance = lastOpened.cached() ?: return
-        val session = instanceSession(instance, token = "", held = true)
+        val session = auth.instanceSession(instance, token = "", held = true)
         val workspace = newWorkspace(instance.name, session, draftsOf(instance))
         var published = false
         try {
@@ -630,7 +670,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (accountPageOpen) {
             accountPageOpen = false
             // The account deleted there ends the sign-in here too.
-            viewModelScope.launch { if (auth.accountExists() == false) signOut() }
+            viewModelScope.launch { auth.checkAccount() }
         }
         if (cloudPageOpen) {
             cloudPageOpen = false
