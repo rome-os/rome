@@ -168,6 +168,18 @@ test("Core also checks the dashboard files the server reads", () => {
   }
 });
 
+for (const [file, expected] of [
+  ["packages/web/src/lib/model-options.ts", allAreas()],
+  ["packages/web/src/lib/model-display.ts", allAreas()],
+  ["packages/signer/src/signer.ts", { core: true, web: false, rest: true }],
+]) {
+  test(`Core covers ${file} alone and alongside native changes`, () => {
+    assert.deepEqual(areasForFiles([file]), expected);
+    assert.deepEqual(areasForFiles(["ios/Rome/App.swift", file]), expected);
+    assert.deepEqual(areasForFiles(["android/app/Main.kt", file]), expected);
+  });
+}
+
 test("a change confined to core's own package leaves the other shards idle", () => {
   assert.deepEqual(areasForFiles(["packages/core/src/db/schema.ts"]), {
     core: true,

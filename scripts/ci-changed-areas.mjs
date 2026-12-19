@@ -18,6 +18,11 @@ export const AREA_PATHS = {
     "packages/web/index.html",
     "packages/web/src/lib/page-title.ts",
     "packages/web/src/i18n/locales/",
+    // The model selection catalog test imports both dashboard helpers.
+    "packages/web/src/lib/model-options.ts",
+    "packages/web/src/lib/model-display.ts",
+    // The system app's vault action tests start the signer.
+    "packages/signer/",
     "packages/channel-test-ui/",
     "packages/rome-node-cli/",
     "packages/rome-node-core/",
