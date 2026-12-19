@@ -271,7 +271,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun completeSignIn(callback: Uri) {
         if (_phase.value !is Phase.SignedOut && _phase.value != Phase.SigningIn) return
         if (!callback.isHierarchical || callback.authority != null) return
-        val query = callback.queryParameterNames.associateWith { callback.getQueryParameter(it) ?: "" }
+        val query = buildMap {
+            for (key in listOf("state", "iss", "code", "error")) {
+                callback.getQueryParameter(key)?.let { put(key, it) }
+            }
+        }
         viewModelScope.launch {
             try {
                 val accepted = auth.completeSignIn(callback.scheme, callback.path, query) {
@@ -293,10 +297,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun retry() {
+        if ((_phase.value as? Phase.Failed)?.error == AuthError.SignOutFailed) return signOut()
         if (local != null) openLocal(local!!) else loadInstances()
     }
 
+    private var signingOut = false
+
     fun signOut() {
+        if (signingOut) return
+        signingOut = true
+        reopen = null
         closeGame()
         opening?.cancel()
         closeWorkspace()
@@ -311,9 +321,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         forgetAccountFiles()
         _phase.value = Phase.Connecting
         viewModelScope.launch {
-            val old = auth.endAccount()
-            _phase.value = Phase.SignedOut()
-            if (old != null) auth.revoke(old)
+            val result = auth.endAccount()
+            signingOut = false
+            _phase.value = if (result.cleared) Phase.SignedOut() else Phase.Failed(AuthError.SignOutFailed)
+            result.credential?.let { auth.revoke(it) }
         }
     }
 

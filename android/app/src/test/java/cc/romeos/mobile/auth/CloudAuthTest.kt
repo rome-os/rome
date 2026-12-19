@@ -110,7 +110,9 @@ class CloudAuthTest {
         val auth = auth()
         signedIn()
         store.set("instance.session.one", "old")
-        val old = requireNotNull(auth.endAccount())
+        val result = auth.endAccount()
+        assertTrue(result.cleared)
+        val old = requireNotNull(result.credential)
         assertTrue(store.keys().isEmpty())
         assertFalse(auth().hasCredential)
         assertEquals(0, cloud.requestCount)
@@ -121,6 +123,22 @@ class CloudAuthTest {
         assertEquals("DELETE", request.method)
         assertEquals("Bearer t", request.headers["Authorization"])
         assertEquals("new", store.get("cloud.credential"))
+    }
+
+    @Test fun aFailedLocalSignOutCanBeRetried() = runTest {
+        signedIn()
+        val disk = object : SecretStore by store {
+            var writable = false
+            override fun clear() = writable && store.clear()
+        }
+        val auth = CloudAuth(cloud.url("/"), disk)
+        val result = auth.endAccount()
+        assertFalse(result.cleared)
+        assertEquals("t", result.credential?.accessToken)
+        assertTrue(auth().hasCredential)
+        disk.writable = true
+        assertTrue(auth.endAccount().cleared)
+        assertFalse(auth().hasCredential)
     }
 
     @Test fun aLateUnauthorizedReplyCannotClearTheNewAccount() = runBlocking {

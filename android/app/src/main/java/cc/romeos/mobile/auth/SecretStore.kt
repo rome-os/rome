@@ -16,7 +16,7 @@ interface SecretStore {
     fun get(key: String): String?
     fun set(key: String, value: String?)
     fun keys(): Set<String>
-    fun clear()
+    fun clear(): Boolean
 }
 
 /** Tests: a store in memory. */
@@ -27,7 +27,10 @@ class MemoryStore : SecretStore {
         if (value == null) values.remove(key) else values[key] = value
     }
     override fun keys() = values.keys.toSet()
-    override fun clear() = values.clear()
+    override fun clear(): Boolean {
+        values.clear()
+        return true
+    }
 }
 
 /**
@@ -61,7 +64,7 @@ class KeystoreStore(context: Context) : SecretStore {
 
     override fun keys(): Set<String> = prefs.all.keys
 
-    override fun clear() = prefs.edit(commit = true) { clear() }
+    override fun clear() = prefs.edit().clear().commit()
 
     private fun key(): SecretKey {
         val keystore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

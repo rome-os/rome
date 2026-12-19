@@ -1,5 +1,6 @@
 package cc.romeos.mobile.auth
 
+import androidx.annotation.MainThread
 import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.net.Http
 import cc.romeos.mobile.net.InstanceApi
@@ -11,6 +12,7 @@ import java.time.Instant
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -30,7 +32,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Why a sign-in did not finish. */
-enum class AuthError { Cancelled, CloudUnauthorized, InstanceNotReady, AccessDenied, NotOwner, SessionRejected, Network, InvalidResponse }
+enum class AuthError { Cancelled, SignOutFailed, CloudUnauthorized, InstanceNotReady, AccessDenied, NotOwner, SessionRejected, Network, InvalidResponse }
 
 class AuthException(val error: AuthError) : Exception(error.name)
 
@@ -58,6 +60,7 @@ data class StoredSession(val token: String, val expiresAt: String, val origin: S
  * authorization request, has Cloud authorize it, and trades the code at the
  * instance for a `rome_session`.
  */
+@MainThread
 class CloudAuth(
     val origin: HttpUrl,
     private val store: SecretStore,
@@ -67,7 +70,7 @@ class CloudAuth(
     /** What Rome Cloud is told about this phone. */
     data class DeviceInfo(val name: String, val model: String, val osVersion: String, val appVersion: String)
 
-    // Account changes and response handling run on the main dispatcher. Only HTTP runs on IO.
+    // Account changes and response handling run on the main dispatcher. HTTP and the sign-out write run on IO.
     var generation = 0L
         private set
 
@@ -235,13 +238,15 @@ class CloudAuth(
         for (key in store.keys()) if (key.startsWith(KEY_SESSION_PREFIX)) store.set(key, null)
     }
 
+    data class SignOutResult(val cleared: Boolean, val credential: CloudCredential?)
+
     /** Invalidate outstanding reads before the next account can sign in. */
-    suspend fun endAccount(): CloudCredential? {
+    suspend fun endAccount(): SignOutResult {
         generation++
-        return withContext(Dispatchers.IO) {
+        // Finish the local write even if the activity closes. Revocation stays cancellable.
+        return withContext(NonCancellable + Dispatchers.IO) {
             val old = credential()
-            store.clear()
-            old
+            SignOutResult(store.clear(), old)
         }
     }
 
