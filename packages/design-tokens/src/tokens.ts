@@ -139,6 +139,8 @@ function literal(path: string, value: unknown): { rgba: Rgba; css: string } {
   if (!isGroup(value)) throw new Error(`${path}: a color must be an object or an alias`);
   const v = value as ColorValue;
   const alpha = v.alpha ?? 1;
+  if (typeof alpha !== "number" || !(alpha >= 0 && alpha <= 1))
+    throw new Error(`${path} has alpha ${String(alpha)}; an alpha runs from 0 to 1`);
   if (v.colorSpace === "srgb") {
     if (!/^#[0-9a-f]{6}$/.test(v.hex)) throw new Error(`${path}: hex must be lower-case #rrggbb`);
     const n = Number.parseInt(v.hex.slice(1), 16);

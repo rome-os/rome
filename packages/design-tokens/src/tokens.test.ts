@@ -43,6 +43,13 @@ describe("the token source", () => {
       },
     });
     assert.throws(() => t.color("x.a"), /alpha/);
+    const literal = new Tokens({
+      x: {
+        $type: "color",
+        a: { $value: { colorSpace: "srgb", components: [0, 0, 0], hex: "#000000", alpha: 30 } },
+      },
+    });
+    assert.throws(() => literal.color("x.a"), /alpha/);
   });
 
   it("refuses an alias cycle", () => {

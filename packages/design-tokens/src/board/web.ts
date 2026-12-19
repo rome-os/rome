@@ -73,7 +73,8 @@ ${row("tag", "Trip planning")}${row("tag", "Weekly report", { unread: 3 })}${row
       outline: `background:${this.c("background")};color:${this.c("foreground")};border:1px solid ${this.c("border")}`,
       ghost: `color:${this.c("foreground")};border:1px solid transparent`,
       secondary: `background:${this.c("secondary")};color:${this.c("secondary-foreground")};border:1px solid transparent`,
-      destructive: `background:${css({ ...(this.t.colors.destructive ?? { r: 0, g: 0, b: 0, a: 1 }), a: 0.1 })};color:${this.c("destructive")};border:1px solid transparent`,
+      // The kit's destructive Button: a 10% tint in light, 20% in dark, where its label is `destructive-fg`.
+      destructive: `background:${css({ ...(this.t.colors.destructive ?? { r: 0, g: 0, b: 0, a: 1 }), a: this.dark ? 0.2 : 0.1 })};color:${this.c(this.dark ? "destructive-fg" : "destructive")};border:1px solid transparent`,
     }[kind];
     return `<span style="height:32px;display:inline-flex;align-items:center;padding:0 14px;border-radius:10px;font-weight:500;${style}">${text}</span>`;
   }
