@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import i18n from "@/i18n";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { Spinner } from "@rome-os/ui/spinner";
+import { AuthScreen } from "@/components/auth-screen";
+import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { takeLoginReturn } from "@/lib/login-return";
 import { isTerminalSetup, submitSetupReturn } from "@/lib/setup-api";
@@ -49,20 +53,29 @@ type ReturnOutcome =
    *  from GitHub returns. */
   | { install: string; redirect: string }
   | { error: string }
+  /** A setup this browser owns came back failed while the guardian is signed
+   *  in: a connection failed, not a sign-in, so the page says so and leads
+   *  back to the connection's page instead of to /login. */
+  | { setupFailed: string; redirect: string }
   /** `returnTo` is the connection's page on the origin the connect started
    *  from, when that is not this one. */
   | { delivered: true; returnTo?: string }
   | { cancelled: true }
   /** A setup this browser owns came back failed, and the browser has no
    *  dashboard session — the desktop shell's system browser. The generic error
-   *  view offers "Return to login", which is the wrong instruction for someone
+   *  view offers "Return to sign-in", which is the wrong instruction for someone
    *  who was connecting an account, not signing in. Scoped to a MATCHED setup:
    *  an ambiguous return still cannot tell a connect from a sign-in, so it keeps
    *  the existing handling rather than guessing. */
   | { connectionFailed: string };
 
+const SESSION_PROBE_TIMEOUT_MS = 3000;
+/** How long a return the provider already failed waits on its setup lookup. */
+const SETUP_RETURN_WAIT_MS = 3000;
+
 /**
- * Whether this browser holds a dashboard session.
+ * This browser's identity kind (`guardian`, `visitor`, `anonymous`), or null
+ * when it can't tell.
  *
  * Deliberately a bare fetch and NOT the `useAuthState` query. That key is owned
  * by the auth gate — it is the sole fetcher — and is cached with `staleTime:
@@ -71,22 +84,46 @@ type ReturnOutcome =
  * cookie exists, park `needs-signin` in the cache; the gate would then reuse
  * that stale answer after the redeem and bounce the user back to /login on a
  * successful sign-in.
- *
- * The question is only ever "is this browser anonymous". A `visitor` is as much
- * a dashboard session as a `guardian`, so this reads as a negative rather than
- * an enumeration of the kinds that count.
  */
-async function hasDashboardSession(): Promise<boolean> {
+async function sessionKind(signal?: AbortSignal): Promise<string | null> {
   try {
-    const response = await fetch("/api/auth/me", { credentials: "same-origin" });
-    if (!response.ok) return true;
+    const response = await fetch("/api/auth/me", { credentials: "same-origin", signal });
+    if (!response.ok) return null;
     const identity = (await response.json()) as { kind?: string };
-    return identity.kind !== "anonymous";
+    return identity.kind ?? null;
   } catch {
-    // Can't tell: keep the navigation this flow has always done rather than
-    // stranding a dashboard user on a page that tells them to go back to Rome.
-    return true;
+    return null;
   }
+}
+
+/** An abort after `ms`, on the page's own clock so tests can step it. */
+function timeoutSignal(ms: number): AbortSignal {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+  return controller.signal;
+}
+
+/** Where a matched setup lands. A `visitor` is as much a dashboard session as a
+ *  `guardian`. Can't tell counts as signed in: keep the navigation this flow
+ *  has always done. No time limit: a slow answer that turns out anonymous must
+ *  not navigate a sessionless browser into the dashboard. */
+async function hasDashboardSession(): Promise<boolean> {
+  const kind = await sessionKind();
+  return kind === null || kind !== "anonymous";
+}
+
+/** For a matched setup that failed: the failure is known, so the check is
+ *  time-limited, and can't tell shows it with no link into the dashboard. */
+async function knownDashboardSession(): Promise<boolean> {
+  const kind = await sessionKind(timeoutSignal(SESSION_PROBE_TIMEOUT_MS));
+  return kind !== null && kind !== "anonymous";
+}
+
+/** For a failure no setup claimed: only a guardian connects accounts, so only a
+ *  guardian's failure reads as a connection; a visitor's is a sign-in. Time-
+ *  limited, and can't tell counts as a sign-in. */
+async function hasGuardianSession(): Promise<boolean> {
+  return (await sessionKind(timeoutSignal(SESSION_PROBE_TIMEOUT_MS))) === "guardian";
 }
 
 // Dedup by `(state, handoff, providerError)` so React's double-invoked effects
@@ -96,7 +133,10 @@ async function hasDashboardSession(): Promise<boolean> {
 // single-use and the callback page is short-lived (it navigates away on
 // success), so the map holds at most a handful of entries and never grows
 // unbounded.
-const returnHandlers = new Map<string, Promise<ReturnOutcome>>();
+/** One return leg in flight: `lookup` settles once the setup lookup answers,
+ *  `outcome` once the whole leg is handled. */
+type ReturnRun = { lookup: Promise<unknown>; outcome: Promise<ReturnOutcome> };
+const returnHandlers = new Map<string, ReturnRun>();
 
 /**
  * Handle a single OAuth return leg, deduped per `(state, handoff)` so React's
@@ -121,27 +161,38 @@ function handleOAuthReturnOnce(
   state: string,
   providerError: string | null,
   fallbackError: string,
-): Promise<ReturnOutcome> {
+): ReturnRun {
   const key = `${state}:${handoff}:${providerError ?? ""}`;
   const existing = returnHandlers.get(key);
   if (existing) return existing;
 
-  const run = (async (): Promise<ReturnOutcome> => {
-    // Deliver the leg (or the broker error) to a suspended setup, if any.
-    const returned = await submitSetupReturn({
-      state,
-      ...(handoff ? { handoff } : {}),
-      ...(providerError ? { error: providerError } : {}),
-    });
+  // Deliver the leg (or the broker error) to a suspended setup, if any.
+  const lookup = submitSetupReturn({
+    state,
+    ...(handoff ? { handoff } : {}),
+    ...(providerError ? { error: providerError } : {}),
+  });
+  const outcome = (async (): Promise<ReturnOutcome> => {
+    const returned = await lookup;
     if (returned.matched) {
       // Cancellation still owns its redirect state. Stop here so a late browser
       // return cannot fall through to the sign-in redeem and import a credential
       // after the guardian explicitly cancelled the connection in Rome.
       if (returned.state?.status === "cancelled") return { cancelled: true };
       if (returned.state?.status === "failed") {
-        const reason = returned.state.reason || fallbackError;
-        if (!(await hasDashboardSession())) return { connectionFailed: reason };
-        return { error: reason };
+        // A provider's code is said in the reader's language: a declined
+        // consent as a decision they can undo by connecting again, any other
+        // code as a connection that did not finish (the server only wraps the
+        // raw code). A failure the provider did not report is the server's
+        // sentence and shows as it is.
+        const reason =
+          providerError === "access_denied"
+            ? "consent_declined"
+            : providerError
+              ? "connection_unfinished"
+              : returned.state.reason || fallbackError;
+        if (!(await knownDashboardSession())) return { connectionFailed: reason };
+        return { setupFailed: reason, redirect: connectionPath(returned.connectionKind) };
       }
       // Only a MATCHED setup asks. The sign-in leg below must not probe
       // identity: it runs before its own session exists, so the answer would be
@@ -170,7 +221,8 @@ function handleOAuthReturnOnce(
         if (next && "install" in next) return { install: next.install, redirect };
         // The card lists only setups still running, so a redeem that failed
         // while this page waited is shown here, like one that failed at once.
-        if (next && "failed" in next) return { error: next.failed || fallbackError };
+        if (next && "failed" in next)
+          return { setupFailed: next.failed || fallbackError, redirect };
       }
       return {
         redirect,
@@ -205,6 +257,7 @@ function handleOAuthReturnOnce(
     throw error;
   });
 
+  const run = { lookup, outcome };
   returnHandlers.set(key, run);
   return run;
 }
@@ -235,45 +288,65 @@ export default function CallbackPage() {
   const handoff = searchParams.get("handoff");
   const state = searchParams.get("state");
   const providerError = searchParams.get("error");
-  const [error, setError] = useState<string | null>(providerError);
+  const [error, setError] = useState<string | null>(null);
   const [setupCancelled, setSetupCancelled] = useState(false);
   // A failed connection reported to a browser with no dashboard session: the
   // reason to show, with no login link under it.
   const [connectionFailed, setConnectionFailed] = useState<string | null>(null);
+  // A failed connection for a signed-in guardian: the reason and the
+  // connection's page to go back to.
+  const [setupFailed, setSetupFailed] = useState<{ reason: string; redirect: string } | null>(null);
   // The leg reached its setup from a browser with no dashboard session — the
   // system browser the desktop shell handed off to. There is nowhere to
   // navigate it, so the page has to be the ending.
   const [delivered, setDelivered] = useState(false);
+  // Whether the browser that hit a failure already has a session: then the
+  // failed attempt was a connection, not a sign-in.
+  const [errorSignedIn, setErrorSignedIn] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (error === null) return;
+    let stale = false;
+    void hasGuardianSession().then((signedIn) => {
+      if (!stale) setErrorSignedIn(signedIn);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [error]);
 
   useEffect(() => {
     // The `state` is the return-leg correlation for BOTH features (connect-setup
     // resume and sign-in redeem); a broker error with no state has nothing to
     // correlate.
     if (!state) {
-      setError(providerError ?? t("callback.errorMissingState"));
+      setError(providerError || "missing_state");
       return;
     }
     // A clean (non-error) leg still needs the handoff for the sign-in redeem;
     // a setup resume can proceed on state alone.
     if (!handoff && !providerError) {
-      setError(t("callback.errorMissingHandoff"));
+      setError("missing_handoff");
       return;
     }
 
     const handoffCode = handoff ?? "";
     const oauthState = state;
     const brokerError = providerError;
-    const fallbackError = t("callback.errorRedeemFailed");
+    const fallbackError = "redeem_failed";
     let cancelled = false;
+    // The provider already said it failed. If the setup lookup hangs, say so
+    // rather than wait on it; once the lookup answers, the leg decides.
+    const showProviderError = brokerError
+      ? setTimeout(() => {
+          if (!cancelled) setError(brokerError);
+        }, SETUP_RETURN_WAIT_MS)
+      : undefined;
 
     async function finish() {
       try {
-        const outcome = await handleOAuthReturnOnce(
-          handoffCode,
-          oauthState,
-          brokerError,
-          fallbackError,
-        );
+        const run = handleOAuthReturnOnce(handoffCode, oauthState, brokerError, fallbackError);
+        void run.lookup.then(() => clearTimeout(showProviderError));
+        const outcome = await run.outcome;
         if (cancelled) return;
         if ("error" in outcome) {
           setError(outcome.error);
@@ -301,6 +374,10 @@ export default function CallbackPage() {
           setConnectionFailed(outcome.connectionFailed);
           return;
         }
+        if ("setupFailed" in outcome) {
+          setSetupFailed({ reason: outcome.setupFailed, redirect: outcome.redirect });
+          return;
+        }
         if ("install" in outcome) {
           // Back from GitHub lands on the connection's page, not on this
           // callback, whose single-use return leg is spent.
@@ -319,13 +396,18 @@ export default function CallbackPage() {
         }
         // The detail page cannot re-attach to a finished setup, so the
         // callback tells the guardian a fix ended the connection it fixed.
-        const endedNotice = t("connections.accounts.endedAnother", { ns: "settings" });
+        // The singleton, not the hook's: the hook hands back a new wrapper on
+        // each language change, and a dependency on it would replay this
+        // single-use return leg.
+        const endedNotice = i18n.t("connections.accounts.endedAnother", { ns: "settings" });
         if (outcome.ended) toast(endedNotice);
         navigate(outcome.redirect, { replace: true });
         if (outcome.follow) void followSetupForEnded(outcome.follow, endedNotice);
       } catch (returnError) {
         if (cancelled) return;
         setError(returnError instanceof Error ? returnError.message : fallbackError);
+      } finally {
+        clearTimeout(showProviderError);
       }
     }
 
@@ -333,55 +415,119 @@ export default function CallbackPage() {
 
     return () => {
       cancelled = true;
+      clearTimeout(showProviderError);
     };
-  }, [handoff, state, providerError, navigate, t]);
+  }, [handoff, state, providerError, navigate]);
 
-  // An up-to-date broker attaches a readable error_description that core
-  // relays as-is; a bare RFC 6749 code (deploy skew, older broker) would
-  // otherwise surface verbatim — translate the one users actually hit. A setup
-  // failure can relay the same code, so both readings go through it.
-  const readable = (reason: string | null) =>
-    reason === "invalid_grant" ? t("callback.errorInvalidGrant") : reason;
-  const displayError = readable(error);
-  const displayConnectionFailure = readable(connectionFailed);
+  // A code is said in the reader's language; a server's own sentence shows as
+  // sent. On a "Connection failed" page (`connection`) a code with no sentence
+  // of its own reads as a connection that did not finish, not a sign-in.
+  function readable(reason: string, connection = false) {
+    if (reason === "invalid_grant") return t("callback.errorInvalidGrant");
+    if (reason === "access_denied")
+      return t(connection ? "callback.errorConsentDeclined" : "callback.errorAccessDenied");
+    if (reason === "consent_declined") return t("callback.errorConsentDeclined");
+    if (reason === "connection_unfinished") return t("callback.errorConnectionUnfinished");
+    // Any other code (redeem_failed, server_error, oauth2_error, …) means
+    // nothing to the reader. A code is an ASCII token; a description is not.
+    if (/^[A-Za-z0-9_.-]*$/.test(reason))
+      return t(connection ? "callback.errorConnectionUnfinished" : "callback.errorRedeemFailed");
+    return reason;
+  }
+
+  if (connectionFailed) {
+    return (
+      <AuthScreen title={t("callback.connectionFailedTitle")}>
+        <p
+          role="alert"
+          className="self-stretch break-words text-center text-aux [text-wrap:pretty] text-destructive-fg"
+        >
+          {readable(connectionFailed, true)}
+        </p>
+        <p className="mt-2 self-stretch text-center text-ui [text-wrap:pretty] text-muted-foreground">
+          {t("callback.connectionFailedBody")}
+        </p>
+      </AuthScreen>
+    );
+  }
+
+  if (setupFailed) {
+    return (
+      <AuthScreen title={t("callback.connectionFailedTitle")}>
+        <p
+          role="alert"
+          className="mb-6 self-stretch break-words text-center text-aux [text-wrap:pretty] text-destructive-fg"
+        >
+          {readable(setupFailed.reason, true)}
+        </p>
+        <Button asChild size="lg" className="w-full">
+          <a href={setupFailed.redirect}>{t("callback.backToConnection")}</a>
+        </Button>
+      </AuthScreen>
+    );
+  }
+
+  if (setupCancelled || delivered) {
+    return (
+      <AuthScreen
+        title={setupCancelled ? t("callback.cancelledTitle") : t("callback.deliveredTitle")}
+      >
+        <p
+          role="status"
+          className="self-stretch text-center text-ui [text-wrap:pretty] text-muted-foreground"
+        >
+          {setupCancelled ? t("callback.cancelledBody") : t("callback.deliveredBody")}
+        </p>
+      </AuthScreen>
+    );
+  }
+
+  if (error !== null && errorSignedIn === null) {
+    return (
+      <AuthScreen title={t("callback.title")}>
+        <Spinner label={t("callback.title")} />
+      </AuthScreen>
+    );
+  }
+
+  // A failure no setup claimed: a signed-in guardian was connecting an
+  // account (a chat card, an install prompt), not signing in, so the page
+  // says so and leads back to Rome instead of to /login.
+  if (error !== null && errorSignedIn) {
+    return (
+      <AuthScreen title={t("callback.connectionFailedTitle")}>
+        <p
+          role="alert"
+          className="mb-6 self-stretch break-words text-center text-aux [text-wrap:pretty] text-destructive-fg"
+        >
+          {readable(error || "redeem_failed", true)}
+        </p>
+        <Button asChild size="lg" className="w-full">
+          <a href="/">{t("callback.backToRome")}</a>
+        </Button>
+      </AuthScreen>
+    );
+  }
+
+  if (error !== null) {
+    return (
+      <AuthScreen title={t("callback.failedTitle")}>
+        <p
+          role="alert"
+          className="mb-6 self-stretch break-words text-center text-aux [text-wrap:pretty] text-destructive-fg"
+        >
+          {readable(error || "redeem_failed")}
+        </p>
+        <Button asChild size="lg" className="w-full">
+          <a href="/login">{t("callback.returnToLogin")}</a>
+        </Button>
+      </AuthScreen>
+    );
+  }
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-surface-muted px-4 pb-safe pt-safe">
-      <div className="w-full max-w-md rounded-12 border border-border bg-surface p-6 shadow-1">
-        <h1 className="text-title text-foreground">
-          {displayConnectionFailure
-            ? t("callback.connectionFailedTitle")
-            : setupCancelled
-              ? t("callback.cancelledTitle")
-              : delivered
-                ? t("callback.deliveredTitle")
-                : t("callback.title")}
-        </h1>
-        {displayConnectionFailure ? (
-          // No login link: this browser was connecting an account, not signing
-          // in, and it has no session to return to anyway.
-          <>
-            <p className="mt-3 text-ui text-destructive-fg">{displayConnectionFailure}</p>
-            <p className="mt-3 text-ui text-muted-foreground">
-              {t("callback.connectionFailedBody")}
-            </p>
-          </>
-        ) : displayError ? (
-          <>
-            <p className="mt-3 text-ui text-destructive-fg">{displayError}</p>
-            <a
-              href="/login"
-              className="mt-5 inline-flex rounded-8 bg-primary px-4 py-2 text-ui text-primary-foreground hover:bg-primary-hover"
-            >
-              {t("callback.returnToLogin")}
-            </a>
-          </>
-        ) : setupCancelled ? (
-          <p className="mt-3 text-ui text-muted-foreground">{t("callback.cancelledBody")}</p>
-        ) : delivered ? (
-          <p className="mt-3 text-ui text-muted-foreground">{t("callback.deliveredBody")}</p>
-        ) : null}
-      </div>
-    </main>
+    <AuthScreen title={t("callback.title")}>
+      <Spinner label={t("callback.title")} />
+    </AuthScreen>
   );
 }

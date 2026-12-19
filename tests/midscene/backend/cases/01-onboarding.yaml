@@ -9,7 +9,7 @@ cases:
           waitUntil: onboard
       - aiAct: >-
           Create the local account. Enter "${guardianUser}" in the Username field and
-          "${guardianPassword}" in the Password field, then click Continue. Finish when the chat
+          "${guardianPassword}" in the Password field, then click Create account. Finish when the chat
           home with its message composer is visible.
       - aiAssert: >-
           The chat home is visible with a message composer, and no error message is visible.

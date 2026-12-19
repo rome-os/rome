@@ -5,9 +5,8 @@ import { useTranslation } from "react-i18next";
 import { Eye, EyeOff } from "lucide-react";
 import { z } from "zod";
 
-import { RomeLogo } from "@/components/logo";
-import { Button } from "@/components/ui/button";
-import { Field, FieldError, FieldGroup, FieldLabel, FormError } from "@/components/ui/field";
+import { AuthActionButton, AuthError, AuthScreen } from "@/components/auth-screen";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AUTH_QUERY_KEY, useAuthStateSnapshot } from "@/lib/auth-state";
 
@@ -39,37 +38,41 @@ export default function OnboardPage() {
   if (stranded) return null;
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-surface-muted px-4 pb-[calc(3rem+var(--rome-safe-area-bottom))] pt-[calc(3rem+var(--rome-safe-area-top))]">
-      <div className="w-full max-w-xl">
-        <div className="mb-2 flex items-center justify-center gap-2 text-foreground">
-          <RomeLogo className="h-7 w-7" aria-hidden />
-          <h1 className="text-title">{t("page.title")}</h1>
-        </div>
-        <p className="mb-7 text-center text-ui text-muted-foreground">{t("account.tagline")}</p>
-        <div className="rounded-12 border border-border bg-surface p-6 shadow-1 sm:p-8">
-          <AccountStep />
-        </div>
-      </div>
-    </main>
+    <AuthScreen title={t("page.title")}>
+      <AccountStep />
+    </AuthScreen>
   );
 }
+
+// Messages are translation keys, translated where they show, so an error
+// already on screen follows a change of language.
+const accountSchema = z.object({
+  userId: z.string().trim().min(1, "account.errorUsernameRequired"),
+  password: z.string().min(8, "account.errorPasswordTooShort"),
+});
+
+/** A server's own sentence shows as sent; a local failure is a key. */
+type ServerError = { text: string } | { key: string } | null;
 
 function AccountStep() {
   const { t } = useTranslation("onboard");
   const queryClient = useQueryClient();
-  const [serverError, setServerError] = useState("");
+  const [serverError, setServerError] = useState<ServerError>(null);
   const [showPassword, setShowPassword] = useState(false);
-
-  const schema = z.object({
-    userId: z.string().trim().min(1, t("account.errorUsernameRequired")),
-    password: z.string().min(8, t("account.errorPasswordTooShort")),
-  });
+  const schema = accountSchema;
+  const translated = (errors: ({ message?: string } | undefined)[] | undefined) =>
+    errors?.map((error) => (error?.message ? { message: t(error.message) } : error));
+  const serverMessage = serverError
+    ? "text" in serverError
+      ? serverError.text
+      : t(serverError.key)
+    : null;
 
   const form = useForm({
     defaultValues: { userId: "", password: "" },
     validators: { onChange: schema, onSubmit: schema },
     onSubmit: async ({ value }) => {
-      setServerError("");
+      setServerError(null);
       try {
         const response = await fetch("/api/onboard/create-account", {
           method: "POST",
@@ -80,7 +83,7 @@ function AccountStep() {
 
         if (!response.ok) {
           const data = await response.json().catch(() => ({}));
-          setServerError(data.error || t("account.errorFallback"));
+          setServerError(data.error ? { text: data.error } : { key: "account.errorFallback" });
           return;
         }
 
@@ -89,17 +92,18 @@ function AccountStep() {
         // here too would race that redirect.
         await queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
       } catch {
-        setServerError(t("account.networkError"));
+        setServerError({ key: "account.networkError" });
       }
     },
   });
 
   return (
     <form
+      className="w-full text-left"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void form.handleSubmit();
+        if (!form.state.isSubmitting) void form.handleSubmit();
       }}
     >
       <FieldGroup>
@@ -111,18 +115,22 @@ function AccountStep() {
                 <FieldLabel htmlFor={field.name}>{t("account.username")}</FieldLabel>
                 <Input
                   id={field.name}
+                  className="h-[var(--control-h-lg)] rounded-[var(--control-r-lg)]"
                   name={field.name}
                   type="text"
                   autoComplete="username"
                   value={field.state.value}
-                  onChange={(event) => field.handleChange(event.target.value)}
+                  onChange={(event) => {
+                    setServerError(null);
+                    field.handleChange(event.target.value);
+                  }}
                   onBlur={field.handleBlur}
                   aria-invalid={invalid || undefined}
                   aria-describedby={invalid ? `${field.name}-error` : undefined}
                 />
                 <FieldError
                   id={`${field.name}-error`}
-                  errors={invalid ? field.state.meta.errors : undefined}
+                  errors={invalid ? translated(field.state.meta.errors) : undefined}
                 />
               </Field>
             );
@@ -144,11 +152,14 @@ function AccountStep() {
                     type={showPassword ? "text" : "password"}
                     autoComplete="new-password"
                     value={field.state.value}
-                    onChange={(event) => field.handleChange(event.target.value)}
+                    onChange={(event) => {
+                      setServerError(null);
+                      field.handleChange(event.target.value);
+                    }}
                     onBlur={field.handleBlur}
                     aria-invalid={invalid || undefined}
                     aria-describedby={invalid ? errorId : hintId}
-                    className="pr-10"
+                    className="h-[var(--control-h-lg)] rounded-[var(--control-r-lg)] pr-12"
                   />
                   <button
                     type="button"
@@ -157,7 +168,7 @@ function AccountStep() {
                       showPassword ? t("account.hidePassword") : t("account.showPassword")
                     }
                     aria-pressed={showPassword}
-                    className="absolute inset-y-0 right-0 flex items-center px-3 text-subtle-foreground transition-colors hover:text-foreground focus:outline-none focus:ring-1 focus:ring-ring focus:ring-offset-0 rounded-8"
+                    className="absolute inset-y-0 right-0 flex w-[var(--control-h-lg)] items-center justify-center text-muted-foreground transition-colors hover:text-foreground focus:outline-none focus:ring-1 focus:ring-ring focus:ring-offset-0 rounded-8"
                   >
                     {showPassword ? (
                       <EyeOff className="h-4 w-4" aria-hidden />
@@ -167,9 +178,9 @@ function AccountStep() {
                   </button>
                 </div>
                 {invalid ? (
-                  <FieldError id={errorId} errors={field.state.meta.errors} />
+                  <FieldError id={errorId} errors={translated(field.state.meta.errors)} />
                 ) : (
-                  <p id={hintId} className="text-aux text-subtle-foreground">
+                  <p id={hintId} className="text-ui text-muted-foreground">
                     {t("account.passwordHint")}
                   </p>
                 )}
@@ -178,15 +189,18 @@ function AccountStep() {
           }}
         </form.Field>
 
-        {serverError && <FormError>{serverError}</FormError>}
-
-        <form.Subscribe<boolean> selector={(state) => state.isSubmitting}>
-          {(isSubmitting) => (
-            <Button type="submit" size="md" disabled={isSubmitting} className="w-full touch-target">
-              {isSubmitting ? t("account.submitting") : t("account.submit")}
-            </Button>
-          )}
-        </form.Subscribe>
+        {/* The button and its error stay together, closer than the fields. */}
+        <div className="flex flex-col">
+          <form.Subscribe<boolean> selector={(state) => state.isSubmitting}>
+            {(isSubmitting) => (
+              <AuthActionButton busy={isSubmitting} busyLabel={t("account.submitting")}>
+                {t("account.submit")}
+              </AuthActionButton>
+            )}
+          </form.Subscribe>
+          {/* No server refusal here is about one field, so it sits under the button. */}
+          {serverMessage && <AuthError>{serverMessage}</AuthError>}
+        </div>
       </FieldGroup>
     </form>
   );

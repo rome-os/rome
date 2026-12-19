@@ -1,16 +1,15 @@
 {
   "page": {
-    "title": "Rome"
+    "title": "Create your local account"
   },
   "account": {
-    "tagline": "Set the login that locks this Rome to you. One account, one keeper.",
     "username": "Username",
     "password": "Password",
     "passwordHint": "At least 8 characters.",
     "showPassword": "Show password",
     "hidePassword": "Hide password",
-    "submit": "Continue",
-    "submitting": "Continuing...",
+    "submit": "Create account",
+    "submitting": "Creating account…",
     "errorFallback": "Couldn't set up the account.",
     "errorUsernameRequired": "Username is required.",
     "errorPasswordTooShort": "Password must be at least 8 characters.",

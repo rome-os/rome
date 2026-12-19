@@ -39,5 +39,5 @@ cases:
 
           4. Find and click the "Sign in" button.
       - aiAssert: >-
-          The page stays on the sign-in form and shows a red error saying "Login failed". The filled
-          username is still present so it can be retried.
+          The page stays on the sign-in form and shows a red error under the Password field saying
+          "Wrong username or password.". The filled username is still present so it can be retried.

@@ -5,9 +5,10 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { z } from "zod";
 import { AuthActionButton, AuthError, AuthScreen } from "@/components/auth-screen";
+import { GoogleIcon } from "@/components/brand-icons/google-icon";
 import { Button } from "@/components/ui/button";
 import { CloudLoginButton, cloudErrorReasonKey } from "@/components/cloud-login-button";
-import { Field, FieldError, FieldGroup, FieldLabel, FormError } from "@/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AUTH_QUERY_KEY, useAuthStateSnapshot } from "@/lib/auth-state";
 import { type DesktopAccountBridge, desktopAccount } from "@/lib/electron-shell";
@@ -27,6 +28,17 @@ const showGoogleOAuth = envFlagEnabled(import.meta.env.SHOW_GOOGLE_OAUTH);
 
 // How long an automatic start may show nothing but "Signing in…".
 const QUIET_START_MS = 8_000;
+
+// Messages are translation keys, translated where they show, so an error
+// already on screen follows a change of language.
+const loginSchema = z.object({
+  userId: z.string().min(1, "login.errorUsernameRequired"),
+  password: z.string().min(1, "login.errorPasswordRequired"),
+});
+
+/** A server's own sentence shows as sent; a known refusal is a key. */
+type ServerError = { text: string } | { key: string } | null;
+const INVALID_CREDENTIALS = "login.errorInvalidCredentials";
 
 export default function LoginPage() {
   const [account] = useState(desktopAccount);
@@ -88,7 +100,7 @@ function WebLogin() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { hash } = useLocation();
   const { bootstrap } = useAuthStateSnapshot();
-  const [serverError, setServerError] = useState("");
+  const [serverError, setServerError] = useState<ServerError>(null);
   const [cloudError, setCloudError] = useState("");
   const [visitorError, setVisitorError] = useState("");
   const [visitorStarting, setVisitorStarting] = useState(false);
@@ -182,16 +194,24 @@ function WebLogin() {
   }, [waitingQuietly]);
   const quiet = waitingQuietly && !cloudErrorMessage;
 
-  const schema = z.object({
-    userId: z.string().min(1, t("login.errorUsernameRequired")),
-    password: z.string().min(1, t("login.errorPasswordRequired")),
-  });
+  const schema = loginSchema;
+  const translated = (errors: ({ message?: string } | undefined)[] | undefined) =>
+    errors?.map((error) => (error?.message ? { message: t(error.message) } : error));
+  const serverMessage = serverError
+    ? "text" in serverError
+      ? serverError.text
+      : t(serverError.key)
+    : null;
+  // Only a refused password is about a field; a lockout, an outage or a lost
+  // connection is not, so it sits under the button and leaves the field alone.
+  const passwordRefused =
+    serverError !== null && "key" in serverError && serverError.key === INVALID_CREDENTIALS;
 
   const form = useForm({
     defaultValues: { userId: "", password: "" },
     validators: { onChange: schema, onSubmit: schema },
     onSubmit: async ({ value }) => {
-      setServerError("");
+      setServerError(null);
       try {
         const res = await fetch("/api/auth/login", {
           method: "POST",
@@ -202,7 +222,23 @@ function WebLogin() {
 
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
-          setServerError(data.error || t("login.errorFallback"));
+          // The fields stay editable while the request is out; a refusal of
+          // what was sent says nothing about what the reader has typed since.
+          const current = form.state.values;
+          if (
+            res.status === 401 &&
+            (current.userId !== value.userId || current.password !== value.password)
+          )
+            return;
+          setServerError(
+            res.status === 401
+              ? { key: INVALID_CREDENTIALS }
+              : res.status === 429
+                ? { key: "login.errorTooManyAttempts" }
+                : data.error
+                  ? { text: data.error }
+                  : { key: "login.errorFallback" },
+          );
           return;
         }
 
@@ -210,7 +246,7 @@ function WebLogin() {
         await queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
         navigate(takeLoginReturn());
       } catch {
-        setServerError(t("networkError"));
+        setServerError({ key: "networkError" });
       }
     },
   });
@@ -244,7 +280,7 @@ function WebLogin() {
       className="w-full text-left"
       onSubmit={(event) => {
         event.preventDefault();
-        void form.handleSubmit();
+        if (!form.state.isSubmitting) void form.handleSubmit();
       }}
     >
       <FieldGroup>
@@ -256,18 +292,22 @@ function WebLogin() {
                 <FieldLabel htmlFor={field.name}>{t("login.username")}</FieldLabel>
                 <Input
                   id={field.name}
+                  className="h-[var(--control-h-lg)] rounded-[var(--control-r-lg)]"
                   name={field.name}
                   type="text"
                   autoComplete="username"
                   value={field.state.value}
-                  onChange={(event) => field.handleChange(event.target.value)}
+                  onChange={(event) => {
+                    setServerError(null);
+                    field.handleChange(event.target.value);
+                  }}
                   onBlur={field.handleBlur}
                   aria-invalid={invalid || undefined}
                   aria-describedby={invalid ? `${field.name}-error` : undefined}
                 />
                 <FieldError
                   id={`${field.name}-error`}
-                  errors={invalid ? field.state.meta.errors : undefined}
+                  errors={invalid ? translated(field.state.meta.errors) : undefined}
                 />
               </Field>
             );
@@ -276,39 +316,52 @@ function WebLogin() {
 
         <form.Field name="password">
           {(field) => {
-            const invalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
+            const fieldInvalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
+            const invalid = fieldInvalid || passwordRefused;
             return (
               <Field data-invalid={invalid || undefined}>
                 <FieldLabel htmlFor={field.name}>{t("login.password")}</FieldLabel>
                 <Input
                   id={field.name}
+                  className="h-[var(--control-h-lg)] rounded-[var(--control-r-lg)]"
                   name={field.name}
                   type="password"
                   autoComplete="current-password"
                   value={field.state.value}
-                  onChange={(event) => field.handleChange(event.target.value)}
+                  onChange={(event) => {
+                    setServerError(null);
+                    field.handleChange(event.target.value);
+                  }}
                   onBlur={field.handleBlur}
                   aria-invalid={invalid || undefined}
                   aria-describedby={invalid ? `${field.name}-error` : undefined}
                 />
                 <FieldError
                   id={`${field.name}-error`}
-                  errors={invalid ? field.state.meta.errors : undefined}
+                  errors={
+                    fieldInvalid
+                      ? translated(field.state.meta.errors)
+                      : passwordRefused && serverMessage
+                        ? [{ message: serverMessage }]
+                        : undefined
+                  }
                 />
               </Field>
             );
           }}
         </form.Field>
 
-        {serverError && <FormError>{serverError}</FormError>}
-
-        <form.Subscribe<boolean> selector={(state) => state.isSubmitting}>
-          {(isSubmitting) => (
-            <Button type="submit" size="md" disabled={isSubmitting} className="w-full touch-target">
-              {isSubmitting ? t("login.submitting") : t("login.submit")}
-            </Button>
-          )}
-        </form.Subscribe>
+        {/* The button and its error stay together, closer than the fields. */}
+        <div className="flex flex-col">
+          <form.Subscribe<boolean> selector={(state) => state.isSubmitting}>
+            {(isSubmitting) => (
+              <AuthActionButton busy={isSubmitting} busyLabel={t("login.submitting")}>
+                {t("login.submit")}
+              </AuthActionButton>
+            )}
+          </form.Subscribe>
+          {serverMessage && !passwordRefused && <AuthError>{serverMessage}</AuthError>}
+        </div>
       </FieldGroup>
     </form>
   );
@@ -318,7 +371,7 @@ function WebLogin() {
     <button
       type="button"
       onClick={onClick}
-      className="mt-4 text-ui text-muted-foreground hover:text-foreground focus:outline-none focus-visible:underline"
+      className="mt-2 min-h-[var(--control-h-lg)] text-ui text-primary-text underline-offset-4 hover:underline focus:outline-none focus-visible:underline"
     >
       {label}
     </button>
@@ -344,9 +397,9 @@ function WebLogin() {
             autoStart={autoStartCloud}
             onClickStart={clearSignedOut}
             busy={visitorStarting}
+            error={cloudErrorMessage}
             chooseAccount
           />
-          {cloudErrorMessage && <AuthError>{cloudErrorMessage}</AuthError>}
           {localPasswordAvailable &&
             switchMethod(t("login.useLocalPassword"), () => setShowLocalForm(true))}
         </div>
@@ -388,8 +441,11 @@ function WebLogin() {
       <div hidden={quiet} className="flex w-full flex-col items-center">
         {body}
         {showGoogleOAuth && (
-          <Button asChild variant="outline" size="md" className="mt-3 w-full touch-target">
-            <a href="/api/oauth/google/start?intent=sign-in">{t("login.google")}</a>
+          <Button asChild variant="outline" size="lg" className="mt-3 w-full touch-target">
+            <a href="/api/oauth/google/start?intent=sign-in">
+              <GoogleIcon />
+              {t("login.google")}
+            </a>
           </Button>
         )}
       </div>

@@ -545,3 +545,64 @@ describe("in the Mac app", () => {
     expect(account.renewSession).not.toHaveBeenCalled();
   });
 });
+
+describe("a refused password sign-in", () => {
+  it("says so under the password, in the reader's language", async () => {
+    rs.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ error: "Invalid credentials" }), { status: 401 }),
+    );
+    renderLogin("/login", "local");
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "ray" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    const password = screen.getByLabelText("Password");
+    await waitFor(() => expect(password.getAttribute("aria-invalid")).toBe("true"));
+    const describedBy = password.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(describedBy)?.textContent).toBe("Wrong username or password.");
+    expect(screen.queryByText("Invalid credentials")).toBeNull();
+
+    await act(() => i18n.changeLanguage("zh-CN"));
+    expect(await screen.findByText("用户名或密码不对。")).toBeTruthy();
+
+    fireEvent.change(password, { target: { value: "another-try" } });
+    expect(screen.queryByText("用户名或密码不对。")).toBeNull();
+  });
+
+  it("puts a lockout under the button and leaves the password alone", async () => {
+    rs.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ error: "Too many login attempts" }), { status: 429 }),
+    );
+    renderLogin("/login", "local");
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "ray" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Too many attempts. Try again later.");
+    expect(screen.getByLabelText("Password").getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("ignores a refusal of a password the reader has since changed", async () => {
+    let respond: (response: Response) => void = () => {};
+    const fetchSpy = rs.spyOn(globalThis, "fetch").mockReturnValue(
+      new Promise<Response>((resolve) => {
+        respond = resolve;
+      }),
+    );
+    renderLogin("/login", "local");
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "ray" } });
+    const password = screen.getByLabelText("Password");
+    fireEvent.change(password, { target: { value: "wrong-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+    fireEvent.change(password, { target: { value: "right-pass" } });
+
+    await act(async () => {
+      respond(new Response(JSON.stringify({ error: "Invalid credentials" }), { status: 401 }));
+    });
+
+    expect(screen.queryByText("Wrong username or password.")).toBeNull();
+    expect(password.getAttribute("aria-invalid")).toBeNull();
+  });
+});

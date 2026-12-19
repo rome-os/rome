@@ -1,16 +1,15 @@
 {
   "page": {
-    "title": "Rome"
+    "title": "创建本地账号"
   },
   "account": {
-    "tagline": "设置用于解锁这台 Rome 的账号。一台 Rome，一个守护者。",
     "username": "用户名",
     "password": "密码",
     "passwordHint": "至少 8 个字符。",
     "showPassword": "显示密码",
     "hidePassword": "隐藏密码",
-    "submit": "继续",
-    "submitting": "继续中…",
+    "submit": "创建账号",
+    "submitting": "正在创建账号…",
     "errorFallback": "设置账号失败。",
     "errorUsernameRequired": "请填写用户名。",
     "errorPasswordTooShort": "密码至少 8 个字符。",

@@ -1,6 +1,6 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import * as sonner from "sonner";
 import i18n from "@/i18n";
@@ -19,7 +19,20 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
+/** Step the page's clock; the deadlines under test are its own timers. */
+async function stepClock(ms: number) {
+  await act(() => rs.advanceTimersByTimeAsync(ms));
+}
+
+/** A fetch that answers only when aborted, as a hung request would. */
+function hangUntilAborted(init?: RequestInit) {
+  return new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+  });
+}
+
 afterEach(() => {
+  rs.useRealTimers();
   cleanup();
   rs.restoreAllMocks();
   rs.unstubAllGlobals();
@@ -90,6 +103,8 @@ function stubRedeemFailure(error: string) {
   // ambiguous and route to integrations instead; see the routing suite.)
   return stubFetch({
     setupReturn: () => new Response(JSON.stringify({ matched: false }), { status: 404 }),
+    // Signing in: this browser has no session yet.
+    identity: () => new Response(JSON.stringify({ kind: "anonymous" }), { status: 200 }),
     redeem: () =>
       new Response(JSON.stringify({ error }), {
         status: 502,
@@ -121,7 +136,114 @@ describe("CallbackPage error display", () => {
     renderCallback("?error=invalid_grant");
 
     expect(await screen.findByText(/Rome Cloud rejected this sign-in link/i)).toBeTruthy();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    // Only the session check, never a redeem: there was no state to redeem.
+    expect(fetchSpy.mock.calls.every(([url]) => String(url).includes("/api/auth/me"))).toBe(true);
+  });
+
+  it("turns any other bare provider code into a sentence", async () => {
+    renderCallback("?error=temporarily_unavailable");
+
+    expect(await screen.findByText("Sign-in did not finish. Try again.")).toBeTruthy();
+    expect(screen.queryByText("temporarily_unavailable")).toBeNull();
+  });
+
+  it("turns a provider code with digits into a sentence", async () => {
+    renderCallback("?error=oauth2_error");
+
+    expect(await screen.findByText("Sign-in did not finish. Try again.")).toBeTruthy();
+    expect(screen.queryByText("oauth2_error")).toBeNull();
+  });
+
+  it("shows a description without spaces as sent", async () => {
+    stubRedeemFailure("此登录链接已过期，请重新登录。");
+    renderCallback("?handoff=h-zh&state=s-zh");
+
+    expect(await screen.findByText("此登录链接已过期，请重新登录。")).toBeTruthy();
+  });
+
+  it("calls an unclaimed failure in a signed-in browser a connection, not a sign-in", async () => {
+    stubFetch({
+      setupReturn: () => new Response(JSON.stringify({ matched: false }), { status: 200 }),
+      identity: () => new Response(JSON.stringify({ kind: "guardian" }), { status: 200 }),
+    });
+    renderCallback("?error=access_denied&state=s-direct");
+
+    expect(await screen.findByRole("heading", { name: "Connection failed" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to Rome" }).getAttribute("href")).toBe("/");
+    // The account advice is for a sign-in; a declined connect says so instead.
+    expect(screen.getByText(/You declined access/i)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Return to sign-in" })).toBeNull();
+  });
+
+  it("still shows a known failure when the session check hangs", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    rs.spyOn(globalThis, "fetch").mockImplementation((_input, init) => hangUntilAborted(init));
+    renderCallback("?error=access_denied");
+
+    await stepClock(2900);
+    expect(screen.queryByText(/Access was denied/i)).toBeNull();
+    await stepClock(200);
+    // Can't tell counts as signed out, so the sign-in failure and its way back show.
+    expect(await screen.findByText(/Access was denied/i)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Return to sign-in" })).toBeTruthy();
+  });
+
+  it("shows a provider failure when the setup lookup hangs", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("/api/setups/return")) return new Promise<Response>(() => {});
+      return new Response(JSON.stringify({ kind: "anonymous" }), { status: 200 });
+    });
+    renderCallback("?error=access_denied&state=s-hung-lookup");
+
+    await stepClock(2900);
+    expect(screen.queryByText(/Access was denied/i)).toBeNull();
+    await stepClock(200);
+    expect(await screen.findByText(/Access was denied/i)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Return to sign-in" })).toBeTruthy();
+  });
+
+  it("calls a visitor's unclaimed failure a sign-in, not a connection", async () => {
+    stubFetch({
+      setupReturn: () => new Response(JSON.stringify({ matched: false }), { status: 404 }),
+      identity: () => new Response(JSON.stringify({ kind: "visitor" }), { status: 200 }),
+    });
+    renderCallback("?error=access_denied&state=s-visitor");
+
+    expect(await screen.findByRole("heading", { name: "Sign-in failed" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Return to sign-in" })).toBeTruthy();
+  });
+
+  it("calls a signed-in callback with no handoff an unfinished connection", async () => {
+    stubFetch({
+      identity: () => new Response(JSON.stringify({ kind: "guardian" }), { status: 200 }),
+    });
+    renderCallback("?state=s-no-handoff");
+
+    expect(await screen.findByRole("heading", { name: "Connection failed" })).toBeTruthy();
+    expect(screen.getByText("The connection did not finish. Try again.")).toBeTruthy();
+    expect(screen.queryByText(/Sign-in did not finish/i)).toBeNull();
+  });
+
+  it("keeps sign-in copy for an anonymous callback with no handoff", async () => {
+    stubFetch({
+      identity: () => new Response(JSON.stringify({ kind: "anonymous" }), { status: 200 }),
+    });
+    renderCallback("?state=s-no-handoff-anon");
+
+    expect(await screen.findByRole("heading", { name: "Sign-in failed" })).toBeTruthy();
+    expect(screen.queryByText("The connection did not finish. Try again.")).toBeNull();
+  });
+
+  it("translates a bare access_denied and offers the way back to sign-in", async () => {
+    renderCallback("?error=access_denied");
+
+    expect(await screen.findByText(/Access was denied/i)).toBeTruthy();
+    expect(screen.queryByText("access_denied")).toBeNull();
+    expect(screen.getByRole("link", { name: "Return to sign-in" }).getAttribute("href")).toBe(
+      "/login",
+    );
   });
 });
 
@@ -364,12 +486,90 @@ describe("CallbackPage return-leg routing", () => {
           { status: 200 },
         ),
     });
-    renderCallback("?error=access_denied&state=s-denied");
+    renderCallback("?handoff=h-failed&state=s-denied");
 
     expect(await screen.findByText(/Authorization was declined/i)).toBeTruthy();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/oauth/redeem"))).toBe(
       false,
     );
+  });
+
+  it("says any other provider code on a matched setup as a connection that did not finish", async () => {
+    stubFetch({
+      setupReturn: () =>
+        new Response(
+          JSON.stringify({
+            matched: true,
+            cid: "setup-4",
+            accepted: true,
+            state: { status: "failed", reason: "Authorization failed: server_error" },
+          }),
+          { status: 200 },
+        ),
+    });
+    renderCallback("?error=server_error&state=s-provider");
+
+    expect(await screen.findByText("The connection did not finish. Try again.")).toBeTruthy();
+    expect(screen.queryByText(/server_error/)).toBeNull();
+  });
+
+  it("says a matched setup's bare failure code as a connection, not a sign-in", async () => {
+    stubFetch({
+      setupReturn: () =>
+        new Response(
+          JSON.stringify({
+            matched: true,
+            cid: "setup-5",
+            accepted: true,
+            state: { status: "failed", reason: "server_error" },
+          }),
+          { status: 200 },
+        ),
+    });
+    renderCallback("?handoff=h-bare&state=s-bare");
+
+    expect(await screen.findByText("The connection did not finish. Try again.")).toBeTruthy();
+    expect(screen.queryByText("Sign-in did not finish. Try again.")).toBeNull();
+  });
+
+  it("says a declined consent on a matched setup in the reader's language", async () => {
+    stubFetch({
+      setupReturn: () =>
+        new Response(
+          JSON.stringify({
+            matched: true,
+            cid: "setup-3",
+            accepted: true,
+            state: { status: "failed", reason: "Authorization was declined." },
+          }),
+          { status: 200 },
+        ),
+      identity: () => new Response(null, { status: 401 }),
+    });
+    await i18n.changeLanguage("zh-CN");
+    try {
+      renderCallback("?error=access_denied&state=s-denied-zh");
+      expect(await screen.findByText(/你拒绝了授权/)).toBeTruthy();
+      expect(screen.queryByText(/有权限的账号/)).toBeNull();
+      expect(screen.queryByText(/Authorization was declined/i)).toBeNull();
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  it("does not replay a failed return leg when the language changes", async () => {
+    const fetchMock = stubRedeemFailure("invalid_grant");
+    renderCallback("?handoff=h-lang&state=s-lang");
+    expect(await screen.findByText(/Rome Cloud rejected this sign-in link/i)).toBeTruthy();
+    const callsBefore = fetchMock.mock.calls.length;
+
+    try {
+      await act(() => i18n.changeLanguage("zh-CN"));
+      expect(await screen.findByText(/Rome Cloud 拒绝了此登录链接/)).toBeTruthy();
+      expect(fetchMock.mock.calls.length).toBe(callsBefore);
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
   });
 });
 
@@ -404,6 +604,27 @@ describe("CallbackPage identity routing", () => {
     expect(await screen.findByText("Authorization received")).toBeTruthy();
     expect(screen.queryByText(/Connected/)).toBeNull();
     // Nowhere to send it — the page has to be the ending.
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+  });
+
+  it("waits for a slow session answer before leaving a matched setup", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    let answer: (response: Response) => void = () => {};
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("/api/setups/return")) return matchedGithubSetup();
+      if (url.includes("/api/auth/me")) return new Promise<Response>((r) => (answer = r));
+      return new Response("{}", { status: 200 });
+    });
+    renderCallbackAndTrackLanding("?handoff=h-slow&state=s-slow");
+
+    // Past the failure view's 3 s limit the page still waits: nothing decided.
+    await stepClock(4000);
+    expect(screen.queryByText("Authorization received")).toBeNull();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+    // The answer, when it comes, decides: anonymous, so no dashboard.
+    answer(new Response(JSON.stringify({ kind: "anonymous" }), { status: 200 }));
+    expect(await screen.findByText("Authorization received")).toBeTruthy();
     expect(screen.queryByTestId("landed-on")).toBeNull();
   });
 
@@ -490,22 +711,46 @@ describe("CallbackPage identity routing", () => {
     stubFetch({ setupReturn: failedGithubSetup, identity: identity("anonymous") });
     renderCallbackAndTrackLanding("?handoff=h-denied&state=s-denied-ext");
 
-    // The generic error view offers "Return to login" — the wrong instruction
+    // The generic error view offers "Return to sign-in" — the wrong instruction
     // for someone who was connecting an account, in a browser that has no
     // session to return to.
     expect(await screen.findByText("Connection failed")).toBeTruthy();
     expect(screen.getByText(/Authorization was declined/i)).toBeTruthy();
-    expect(screen.queryByText("Return to login")).toBeNull();
+    expect(screen.queryByText("Return to sign-in")).toBeNull();
     expect(screen.queryByTestId("landed-on")).toBeNull();
   });
 
-  it("keeps the existing error view for a browser that does have a session", async () => {
+  it("keeps a claimed connection failure when the session check hangs", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    rs.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("/api/setups/return")) return Promise.resolve(failedGithubSetup());
+      return hangUntilAborted(init);
+    });
+    renderCallbackAndTrackLanding("?error=access_denied&state=s-claimed-hung");
+
+    // The setup answered at once, so the provider-error fallback never fires;
+    // past the session check's limit the page still says the connection failed.
+    await stepClock(2900);
+    expect(screen.queryByRole("heading", { name: "Connection failed" })).toBeNull();
+    expect(screen.queryByText("Sign-in failed")).toBeNull();
+    await stepClock(200);
+    expect(await screen.findByRole("heading", { name: "Connection failed" })).toBeTruthy();
+    expect(screen.queryByText("Sign-in failed")).toBeNull();
+    expect(screen.queryByText("Return to sign-in")).toBeNull();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+  });
+
+  it("tells a signed-in guardian the connection failed and leads back to it", async () => {
     stubFetch({ setupReturn: failedGithubSetup, identity: identity("guardian") });
     renderCallbackAndTrackLanding("?handoff=h-denied&state=s-denied-web");
 
+    // The guardian is still signed in, so "Sign-in failed" and a link to
+    // /login would both be wrong.
     expect(await screen.findByText(/Authorization was declined/i)).toBeTruthy();
-    expect(screen.getByText("Return to login")).toBeTruthy();
-    expect(screen.queryByText("Connection failed")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Connection failed" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to the connection" })).toBeTruthy();
+    expect(screen.queryByText("Return to sign-in")).toBeNull();
   });
 
   it("never probes identity on the sign-in leg", async () => {
