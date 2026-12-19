@@ -108,7 +108,7 @@ ${[
       `<div style="display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:8px;${n === 1 ? `background:${this.c("accent")};color:${this.c("accent-foreground")}` : ""}">${this.icon(i as Icon)}${t}</div>`,
   )
   .join("")}
-<div style="height:1px;background:${this.c("border")};margin:4px 0"></div><div style="display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:8px;color:${this.c("destructive")}">${this.icon("delete")}Delete chat</div></div>
+<div style="height:1px;background:${this.c("border")};margin:4px 0"></div><div style="display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:8px;color:${this.c(this.dark ? "destructive-fg" : "destructive")}">${this.icon("delete")}Delete chat</div></div>
 <div style="position:absolute;top:56px;left:96px;padding:4px 12px;border-radius:8px;background:${this.c("foreground")};color:${this.c("background")};font-size:13px">Open the task list</div>`;
     return this.frame(this.sidebar("Chat"), main);
   }

@@ -16,10 +16,12 @@ import androidx.compose.ui.graphics.compositeOver
 // Rome's colors (`RomeColors`, generated from `packages/design-tokens`) laid on Material 3's
 // roles. Material's container roles climb from Lowest to Highest in the dark, so they take the
 // surface layers in order there; in light Lowest is white, as Material's is. A translucent fill
-// is laid over the page first, since Material's components draw a container color as opaque.
+// is laid over what it sits on first, since Material's components draw a container color as opaque.
 private fun scheme(c: RomeColors, dark: Boolean): ColorScheme {
     val base = if (dark) darkColorScheme() else lightColorScheme()
-    val opaque = { color: Color -> color.compositeOver(c.canvas) }
+    // A fill made opaque over what it usually sits on: the page in light, a card in the dark,
+    // where the page is black and a fill laid on it would sink below the card.
+    val opaque = { color: Color -> color.compositeOver(if (dark) c.surfaceRaised else c.canvas) }
     return base.copy(
         primary = c.primary,
         // Tonal elevation tints toward Rome's fill, not Material's baseline purple.
