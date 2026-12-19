@@ -16,13 +16,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 
 /**
  * A sheet over the whole app, as iOS presents a page sheet: it rises from the bottom over the
@@ -40,16 +44,19 @@ fun <T : Any> FullScreenSheet(
     canDrag: Boolean = true,
     content: @Composable (T) -> Unit,
 ) {
-    // What it showed, kept while it lowers; each opening after it left is a sheet of its own,
-    // so it rises from the bottom whatever the last one did.
-    var kept by remember { mutableStateOf<Kept<T>?>(null) }
-    if (shown != null) {
-        val now = kept
-        if (now == null) kept = Kept(shown) else now.value = shown
-    }
-    val sheet = kept ?: return
-    key(sheet) {
-        Sheet(shown, sheet, onDismiss, canDrag, content) { if (kept === sheet) kept = null }
+    // What it showed, for it to draw while it lowers.
+    val last = remember { Last<T>() }
+    if (shown != null) last.value = shown
+    val value = shown ?: last.value ?: return
+    // Each opening after the last one left is a sheet of its own, so it rises from the bottom
+    // whatever the last one did. Counted in saved state, so a recreated activity (a new
+    // appearance) restores the open sheet and what its pages hold.
+    var opening by rememberSaveable { mutableIntStateOf(0) }
+    key(opening) {
+        Sheet(shown, value, onDismiss, canDrag, content) {
+            last.value = null
+            opening++
+        }
     }
 }
 
@@ -57,7 +64,7 @@ fun <T : Any> FullScreenSheet(
 @Composable
 private fun <T : Any> Sheet(
     shown: T?,
-    sheet: Kept<T>,
+    value: T,
     onDismiss: () -> Unit,
     canDrag: Boolean,
     content: @Composable (T) -> Unit,
@@ -79,7 +86,17 @@ private fun <T : Any> Sheet(
         }
         closing = true
         try {
-            state.hide()
+            // Lowered to the end: a second dismissal as it goes (a tap on the scrim, Back) starts
+            // a hide of its own that cuts this one short, and the sheet must still leave.
+            while (true) {
+                try {
+                    state.hide()
+                    break
+                } catch (e: CancellationException) {
+                    // Opened again: this effect ends, and the branch above raises the sheet.
+                    ensureActive()
+                }
+            }
         } finally {
             closing = false
         }
@@ -100,14 +117,14 @@ private fun <T : Any> Sheet(
     ) {
         // Back still closes it while a drag may not: as the close button does, it lowers it.
         BackHandler(enabled = !canDrag, onBack = onDismiss)
-        Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.statusBars)) { content(sheet.value) }
+        Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.statusBars)) { content(value) }
     }
 }
 
 /** The room above the sheet, under the status bar. */
 private val SHEET_GAP = 12.dp
 
-/** What one opening of the sheet shows, kept for it to draw while it lowers. */
-private class Kept<T : Any>(first: T) {
-    var value by mutableStateOf(first)
+/** What the sheet showed last, for it to draw while it lowers. */
+private class Last<T : Any> {
+    var value: T? = null
 }
