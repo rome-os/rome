@@ -172,7 +172,7 @@ enum class TaskMarkTone {
             Running -> status.running.copy(alpha = HUE)
             NeedsYou -> status.warning.copy(alpha = HUE)
             Done -> status.success.copy(alpha = HUE)
-            Failed -> MaterialTheme.colorScheme.error.copy(alpha = HUE)
+            Failed -> LocalRomeColors.current.destructiveText.copy(alpha = HUE)
             Quiet -> MaterialTheme.colorScheme.onSurfaceVariant
         }
     }

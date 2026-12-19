@@ -167,6 +167,18 @@ describe("the apps' marks on a tint", () => {
     // Android's progress track: `fill-strong` laid over a card, as Theme.kt makes it opaque.
     ["android", "primary-text", "fill-strong", "surface-raised", 3],
   ];
+  // A failed task's mark: `destructive-text` at 80% on a task chip, the chip on a bubble.
+  for (const mode of ["light", "dark"] as const) {
+    for (const os of ["ios", "android"] as const) {
+      it(`a failed task mark clears 3:1 on a chip in a bubble in ${mode} on ${os}`, () => {
+        const c = nativeColors(tokens, mode, os);
+        const chip = over(c["task-chip"] as Rgba, over(c.bubble as Rgba, c.bg as Rgba));
+        const mark = over({ ...(c["destructive-text"] as Rgba), a: 0.8 }, chip);
+        const ratio = contrast(mark, chip);
+        assert.ok(ratio >= 3, `${ratio.toFixed(2)}:1`);
+      });
+    }
+  }
   for (const mode of ["light", "dark"] as const) {
     for (const [os, fg, tint, base, bar] of layered) {
       it(`${fg} on ${tint} over ${base} clears ${bar}:1 in ${mode} on ${os}`, () => {
