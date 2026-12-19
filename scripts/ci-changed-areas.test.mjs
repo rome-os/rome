@@ -441,9 +441,9 @@ async function collectedTests(root) {
   return found;
 }
 
-test("no test collected from a shard's extra include roots imports a package it does not declare", async () => {
+test("each shard covers package and relative imports from its extra test roots", async () => {
   const { readFileSync, existsSync, statSync } = await import("node:fs");
-  const { dirname, join, resolve } = await import("node:path");
+  const { dirname, join, relative, resolve, sep } = await import("node:path");
   const repoRoot = REPO_ROOT;
   const workspace = await workspacePackages();
 
@@ -478,11 +478,16 @@ test("no test collected from a shard's extra include roots imports a package it 
             if (owner) {
               assert.ok(
                 AREA_PATHS[shard].some((prefix) => owner[1].dir.startsWith(prefix)),
-                `${entry.replace(`${repoRoot}/`, "")} reaches ${owner[0]} (${owner[1].dir}), which no ${shard} prefix covers`,
+                `${relative(repoRoot, entry)} reaches ${owner[0]} (${owner[1].dir}), which no ${shard} prefix covers`,
               );
             }
             const next = resolveLocal(spec, file);
             if (next && !seen.has(next)) {
+              const path = relative(repoRoot, next).split(sep).join("/");
+              assert.ok(
+                AREA_PATHS[shard].some((prefix) => path.startsWith(prefix)),
+                `${relative(repoRoot, entry)} reaches ${path}, which no ${shard} prefix covers`,
+              );
               seen.add(next);
               queue.push(next);
             }
