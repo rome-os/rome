@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.ConciergeChat
@@ -7,6 +8,7 @@ import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.upload
+import cc.romeos.mobile.ui.TopicActions
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
@@ -17,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -53,6 +56,8 @@ class WorkspaceLifecycleTest {
     @Volatile private var mainFails = false
 
     @Volatile private var firstSendCode = 200
+    @Volatile private var topicCode = 200
+    @Volatile private var tasksCode = 200
 
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
@@ -65,6 +70,12 @@ class WorkspaceLifecycleTest {
                     if (mainFails) return json("{}", 503)
                 }
                 return when {
+                    path.endsWith("/tasks") -> json("""{"groups":[]}""", tasksCode)
+                    topicCode != 200 && path == "/api/concierge/chats" -> {
+                        if (request.url.queryParameter("status") == "archived") json("""{"chats":[{"id":"old","archived":true}]}""")
+                        else json("""{"chats":[{"id":"trip"}]}""")
+                    }
+                    request.method == "PATCH" || request.method == "DELETE" -> json("{}", topicCode)
                     // No live socket: a try to open it is all a test looks for.
                     path == "/ws/events" -> json("{}", 404)
                     path == "/api/concierge/chats" && request.method == "POST" -> json("""{"id":"new"}""")
@@ -108,6 +119,56 @@ class WorkspaceLifecycleTest {
         Workspace("Mine", InstanceApi(session), scope, covered = covered, transcripts = transcripts, front = front)
 
     private fun session(held: Boolean = false) = InstanceSession("http://127.0.0.1:${server.port}", "tok", held = held, renew = { null })
+
+    @Test fun rejectedTopicActionsLeaveTheDrawerAloneUntilAnExplicitRetry() = runBlocking {
+        val space = workspace()
+        topicCode = 503
+        space.refreshChats().join()
+        space.refreshArchived().join()
+        val chats = space.chats.value
+        val archived = space.archived.value
+        val failures = Channel<Int>(Channel.UNLIMITED)
+        val actions = TopicActions(space, this) { failures.trySend(it) }
+        suspend fun failure() = withTimeout(5_000) { failures.receive() }
+        val trip = chats.single()
+        actions.pin(trip)
+        assertEquals(R.string.pin_failed, failure())
+        actions.pin(trip.copy(pinnedAt = "2026-12-18T12:00:00Z"))
+        assertEquals(R.string.unpin_failed, failure())
+        actions.archive(trip)
+        assertEquals(R.string.archive_failed, failure())
+        actions.restore(archived.single())
+        assertEquals(R.string.unarchive_failed, failure())
+        actions.delete(trip)
+        withTimeout(5_000) { while (actions.asking == null) delay(10) }
+        assertTrue(actions.asking is TopicActions.Ask.Delete)
+        assertEquals(0, count("/api/chat/sessions/trip"))
+        actions.confirm { space.deleteTopic(trip.id, stoppingWork = true) }
+        assertEquals(R.string.delete_chat_failed, failure())
+
+        assertEquals(chats, space.chats.value)
+        assertEquals(archived, space.archived.value)
+        assertEquals(2, count("/api/chat/sessions/trip/pin"))
+        assertEquals(1, count("/api/chat/sessions/trip/archive"))
+        assertEquals(1, count("/api/chat/sessions/old/archive"))
+        assertEquals(1, count("/api/chat/sessions/trip"))
+
+        topicCode = 200
+        assertTrue(space.restoreTopic("old", movingFollowsBack = false))
+        assertEquals(2, count("/api/chat/sessions/old/archive"))
+        assertTrue(space.archived.value.isEmpty())
+    }
+
+    @Test fun openingTheAgentPageRetriesFailedTasksOnce() {
+        val space = workspace()
+        tasksCode = 503
+        space.open("concierge")
+        waitFor { space.tasks.value?.state?.value?.failed == true }
+        tasksCode = 200
+        space.openAgentPage(AgentTab.Tasks)
+        waitFor { space.tasks.value?.state?.value?.loaded == true }
+        assertEquals(2, count("/api/chats/concierge/tasks"))
+    }
 
     @Test fun anOutgoingTaskCannotOverwriteItsAttachmentOnlyDraft() = runBlocking {
         val drafts = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))

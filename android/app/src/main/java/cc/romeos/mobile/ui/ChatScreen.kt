@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,6 +56,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -92,6 +94,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 /** The open Rome: a drawer of its chats beside the chat on screen, and a task chat over it once opened. */
 @Composable
 fun ChatShell(workspace: Workspace, app: AppModel) {
+    // A drawer action may finish with the drawer still covering the chat or after it closes.
+    val drawerNotices = remember(workspace) { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
+    val actions = remember(workspace, resources) {
+        TopicActions(workspace, scope) { message ->
+            scope.launch { drawerNotices.showSnackbar(resources.getString(message)) }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        ChatPanes(workspace, app, actions)
+        TopicActionDialogs(actions)
+        SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
+    }
+}
+
+@Composable
+private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions) {
     // What this phone kept, shown while the Rome opens: readable, its requests waiting for the open.
     val opening = app.preview.collectAsStateWithLifecycle().value === workspace
     val chats by workspace.chats.collectAsStateWithLifecycle()
@@ -141,6 +161,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     val chatList: @Composable (Boolean) -> Unit = { pinned ->
         ChatDrawer(
             workspace = workspace,
+            actions = actions,
             open = listOpen,
             currentId = store?.sessionId,
             pinned = pinned,
@@ -230,7 +251,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                             },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
                                             footer = if (chat?.archived == true) {
-                                                { ArchivedBar(onUnarchive = { scope.launch { workspace.restoreTopic(chat.id, movingFollowsBack = false) } }) }
+                                                { ArchivedBar { workspace.restoreTopic(chat.id, movingFollowsBack = false) } }
                                             } else {
                                                 null
                                             },

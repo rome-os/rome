@@ -303,6 +303,11 @@
     </plurals>
     <string name="unread_elsewhere">其他对话有未读消息</string>
     <string name="settings">设置</string>
+    <string name="pin_failed">置顶失败</string>
+    <string name="unpin_failed">取消置顶失败</string>
+    <string name="archive_failed">归档失败</string>
+    <string name="unarchive_failed">取消归档失败</string>
+    <string name="delete_chat_failed">删除聊天失败</string>
     <string name="pin">置顶</string>
     <string name="unpin">取消置顶</string>
     <string name="archive">归档</string>

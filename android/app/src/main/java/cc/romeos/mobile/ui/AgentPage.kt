@@ -106,6 +106,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.launch
 
 /**
@@ -190,15 +191,32 @@ fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}
 // Tasks
 
 @Composable
+private fun AgentList(loaded: Boolean, failed: Boolean, error: Int, read: () -> Deferred<Boolean>, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val notices = LocalNotices.current
+    val message = stringResource(error)
+    Refreshable(onRefresh = {
+        scope.launch {
+            if (!read().await() && loaded) scope.launch { notices.showSnackbar(message) }
+        }
+    }) {
+        when {
+            loaded -> content()
+            failed -> Centered { RetryNotice(error) { read() } }
+            else -> Centered { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
+        }
+    }
+}
+
+@Composable
 private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
     val state by store.state.collectAsStateWithLifecycle()
     var endedOpen by rememberSaveable { mutableStateOf(true) }
     var confirm by remember { mutableStateOf<Pair<TaskRow, TaskAction>?>(null) }
-    when {
-        !state.loaded && !state.failed -> Centered { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
-        state.failed -> Centered { Text(stringResource(R.string.tasks_failed), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        state.groups.isEmpty() -> Empty(R.string.no_tasks, R.string.no_tasks_hint)
-        else -> Refreshable(onRefresh = store::read) {
+    AgentList(state.loaded, state.failed, R.string.tasks_failed, store::read) {
+        if (state.groups.isEmpty()) {
+            Empty(R.string.no_tasks, R.string.no_tasks_hint)
+        } else {
             LazyColumn(Modifier.fillMaxSize().nestedScroll(LocalHeaderFold.current)) {
                 for (group in state.groups) {
                     val ended = group.key == "ended"
@@ -555,20 +573,18 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
             }
         }
     }
-    when {
-        !state.loaded && !state.failed -> Centered { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
-        state.failed -> Centered { Text(stringResource(R.string.outputs_failed), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        state.outputs.isEmpty() && state.indexing -> Centered { Text(stringResource(R.string.outputs_indexing), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        state.outputs.isEmpty() -> Empty(R.string.no_outputs, R.string.no_outputs_hint)
-        else -> {
-            val filtering = state.outputs.size > Outputs.FILTER_FROM
-            val shown = state.outputs.filter { output ->
-                val media = OutputType.of(output).media
-                !filtering || filter == OutputsFilter.All || (filter == OutputsFilter.Media) == media
-            }
-            val today = LocalDate.now()
-            val (recent, earlier) = shown.partition { runCatching { Instant.parse(it.at).atZone(ZoneId.systemDefault()).toLocalDate() == today }.getOrDefault(false) }
-            Refreshable(onRefresh = store::read) {
+    AgentList(state.loaded, state.failed, R.string.outputs_failed, store::read) {
+        when {
+            state.outputs.isEmpty() && state.indexing -> Centered { Text(stringResource(R.string.outputs_indexing), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            state.outputs.isEmpty() -> Empty(R.string.no_outputs, R.string.no_outputs_hint)
+            else -> {
+                val filtering = state.outputs.size > Outputs.FILTER_FROM
+                val shown = state.outputs.filter { output ->
+                    val media = OutputType.of(output).media
+                    !filtering || filter == OutputsFilter.All || (filter == OutputsFilter.Media) == media
+                }
+                val today = LocalDate.now()
+                val (recent, earlier) = shown.partition { runCatching { Instant.parse(it.at).atZone(ZoneId.systemDefault()).toLocalDate() == today }.getOrDefault(false) }
                 LazyColumn(Modifier.fillMaxSize().nestedScroll(LocalHeaderFold.current)) {
                     if (filtering) {
                         item(key = "filters") {

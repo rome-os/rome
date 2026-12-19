@@ -47,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -369,8 +370,10 @@ private fun TopBar(model: AppModel, status: UpdateStatus, instanceName: String?)
 @Composable
 private fun InstancesSheet(model: AppModel, onOpen: (CloudInstance) -> Unit) {
     var instances by remember { mutableStateOf<List<CloudInstance>?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(attempt) {
+        failed = false
         try {
             instances = model.instances()
         } catch (e: CancellationException) {
@@ -388,7 +391,7 @@ private fun InstancesSheet(model: AppModel, onOpen: (CloudInstance) -> Unit) {
                     if (instance.isRunning && instance.id != model.currentInstanceId) onOpen(instance)
                 }
             }
-            failed -> Text(stringResource(R.string.instances_load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+            failed -> RetryNotice(R.string.instances_load_failed) { attempt++ }
             else -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp) }
         }
     }
