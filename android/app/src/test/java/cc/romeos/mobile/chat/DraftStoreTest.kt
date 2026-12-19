@@ -1,6 +1,6 @@
 package cc.romeos.mobile.chat
 
-import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.upload
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
@@ -38,20 +38,20 @@ class DraftStoreTest {
     private fun CoroutineScope.store(instance: String = "rome.example.com") = DraftStore(root, instance, this, shown)
 
     private fun photo(name: String = "a.jpg", bytes: ByteArray = byteArrayOf(1, 2, 3)) =
-        PickedFile(OutgoingFile(name, "image/jpeg", bytes), "content://picker/$name")
+        PickedFile(dir.upload(name, "image/jpeg", bytes), "content://picker/$name")
 
     private val quote = Quote("m1", "agent", null, "Which one?")
 
     @Test fun draftComesBackAfterARestart() = runBlocking {
         val first = store()
-        val file = PickedFile(OutgoingFile("notes.pdf", "application/pdf", byteArrayOf(9)), "content://picker/notes")
+        val file = PickedFile(dir.upload("notes.pdf", "application/pdf", byteArrayOf(9)), "content://picker/notes")
         first.save("chat-1", Draft("half a thought", listOf(photo(), file), quote))
         first.flush()
 
         val draft = store().open("chat-1")!!
         assertEquals("half a thought", draft.text)
         assertEquals(listOf("a.jpg", "notes.pdf"), draft.files.map { it.file.name })
-        assertArrayEquals(byteArrayOf(1, 2, 3), draft.files[0].file.bytes)
+        assertArrayEquals(byteArrayOf(1, 2, 3), draft.files[0].file.content.readBytes())
         // A picture is drawn from its copy; the picker's address is gone after a restart.
         assertTrue(draft.files[0].localUri.startsWith("file://" + shown.absolutePath))
         assertTrue(File(draft.files[0].localUri.removePrefix("file://")).exists())
@@ -292,19 +292,34 @@ class DraftStoreTest {
         assertFalse(root.exists())
     }
 
-    @Test fun aPastedPictureIsCopiedWhereTheComposerDrawsIt() = runBlocking {
-        val address = store().keepShown("p1", byteArrayOf(4, 5))!!
-        assertTrue(address.startsWith("file://" + shown.absolutePath))
-        assertArrayEquals(byteArrayOf(4, 5), File(address.removePrefix("file://")).readBytes())
+    @Test fun clearingTheDraftCannotRemoveAFileBeingUploaded() = runBlocking {
+        val store = store()
+        store.save("chat-1", Draft("look", listOf(photo())))
+        store.flush()
+        val picked = store.live("chat-1")!!.files
+        val recreated = store.live("chat-1", setOf(picked.single().id))!!
+        assertTrue(recreated.files.isEmpty())
+        assertEquals("look", recreated.text)
+        store.sending("chat-1", "in-1", "look", picked, null, fromComposer = true)
+        store.flush()
+        assertNull(store.live("chat-1"))
+        val file = picked.single().file.content
+        assertArrayEquals(byteArrayOf(1, 2, 3), file.readBytes())
+        store.discard(picked)
+        store.flush()
+        assertFalse(file.exists())
+        store.release("in-1")
+        assertArrayEquals(byteArrayOf(1, 2, 3), store.open("chat-1")!!.files.single().file.content.readBytes())
     }
 
     @Test fun aPictureReadAfterSignOutLeavesNothingBehind() = runBlocking {
         val store = store()
-        store.flush()
+        val working = store.workingFile()!!
+        working.writeText("photo")
         store.close()
         DraftStore.removeAll(root, shown)
         // A paste still being read when the account signed out ends now.
-        assertNull(store.keepShown("late", byteArrayOf(1)))
+        assertNull(store.workingFile())
         // Past the wipe in the disk queue (a store of its own, which leaves `shown` alone).
         DraftStore(File(dir, "other"), "other", this, File(dir, "other-shown")).flush()
         assertFalse(shown.exists())

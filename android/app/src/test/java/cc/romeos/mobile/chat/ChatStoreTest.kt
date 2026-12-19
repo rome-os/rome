@@ -5,13 +5,15 @@ import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.LiveEvents
-import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
+import cc.romeos.mobile.net.upload
+import cc.romeos.mobile.ui.Picked
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -712,6 +714,36 @@ class ChatStoreTest {
         assertFalse(store.state.value.stopping)
     }
 
+    @Test fun aSlowPickBelongsToTheChatAcrossComposerRecreation() = runBlocking {
+        val store = store(drafts())
+        val gate = CompletableDeferred<Unit>()
+        val job = store.pick(listOf("a.jpg"), photos = true) {
+            gate.await()
+            Picked.Ok(PickedFile(dir.upload(it, "image/jpeg", byteArrayOf(1)), ""))
+        }!!
+        val recreated = store.attachments
+        assertTrue(recreated.preparing)
+        gate.complete(Unit)
+        job.join()
+        assertFalse(recreated.preparing)
+        assertEquals("a.jpg", recreated.picked.single().file.name)
+    }
+
+    @Test fun aPickFinishingAfterLeavingGoesToItsOriginalDraft() = runBlocking {
+        val drafts = drafts()
+        val store = store(drafts)
+        val gate = CompletableDeferred<Unit>()
+        val job = store.pick(listOf("notes.pdf"), photos = false) {
+            gate.await()
+            Picked.Ok(PickedFile(dir.upload(it, "application/pdf", byteArrayOf(9)), ""))
+        }!!
+        store.stop()
+        gate.complete(Unit)
+        job.join()
+        assertNull(drafts.open("other"))
+        assertEquals("notes.pdf", drafts.open("c1")!!.files.single().file.name)
+    }
+
     @Test fun aFailedSendLeavesAnExistingTurnRunning() {
         answer("/api/chat/sessions/c1/turns", json("""[{"turnId":"t1","status":"running"}]"""), json("{}", 503))
         val store = store()
@@ -752,7 +784,7 @@ class ChatStoreTest {
     @Test fun aFailedSendGoesAgainWhole() {
         answer("/api/chat/sessions/c1/turns", json("{}", 500))
         val store = store()
-        val photo = PickedFile(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
+        val photo = PickedFile(dir.upload("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
         store.send("look", listOf(photo), Quote("m0", "agent", null, "Where?"))
         waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         val failed = store.state.value.rows.first { it is Row.UserText } as Row.UserText
@@ -766,6 +798,7 @@ class ChatStoreTest {
         assertTrue(again.contains("name=\"replyToMessageId\""))
         assertTrue(again.contains("m0"))
         assertTrue(again.contains("look"))
+        assertTrue(again.contains(String(byteArrayOf(1, 2, 3))))
         // Under the same id, so the server takes it once.
         assertEquals(inputIdOf(sends()[0]), inputIdOf(sends()[1]))
         // The failed bubble gives way to the one going out.
@@ -797,7 +830,7 @@ class ChatStoreTest {
     @Test fun aSendOfFilesAloneGoesAgainToo() {
         answer("/api/chat/sessions/c1/turns", json("{}", 500))
         val store = store()
-        store.send("", listOf(PickedFile(OutgoingFile("notes.pdf", "application/pdf", byteArrayOf(9)), "content://docs/1")))
+        store.send("", listOf(PickedFile(dir.upload("notes.pdf", "application/pdf", byteArrayOf(9)), "content://docs/1")))
         waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         val failed = store.state.value.rows.first { it is Row.UserText } as Row.UserText
         assertEquals(listOf("notes.pdf"), failed.uploads.map { it.name })
@@ -812,7 +845,7 @@ class ChatStoreTest {
             "content":"[{\"type\":\"reply_to\",\"messageId\":\"m0\",\"author\":\"agent\",\"text\":\"Where?\"},{\"type\":\"text\",\"content\":\"here\\n\\n- File 1: [map.png](<$asset>)\"}]"}]}"""
         answer("/api/chat/sessions/c1/messages", json(stored), json(stored), json(stored))
         answer(asset, MockResponse.Builder().code(200).body("PNG").build())
-        val store = store()
+        val store = store(drafts())
         store.refresh()
         waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         val failed = store.state.value.rows.first { it is Row.UserText } as Row.UserText
@@ -841,7 +874,7 @@ class ChatStoreTest {
             "content":"[{\"type\":\"text\",\"content\":\"here\\n\\n- File 1: [map.png](<$asset>)\"}]"}]}"""
         answer(MESSAGES, json(stored), json(stored))
         answer(asset, json("{}", 503), MockResponse.Builder().body("PNG").build())
-        val store = store()
+        val store = store(drafts())
         store.refresh()
         waitFor { store.state.value.loaded }
         val original = store.state.value.rows.filterIsInstance<Row.UserText>().single()
@@ -999,7 +1032,7 @@ class ChatStoreTest {
         answer("/api/chat/sessions/c1/turns", json("{}", 500))
         val drafts = drafts()
         val store = store(drafts)
-        val photo = PickedFile(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
+        val photo = PickedFile(dir.upload("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
         store.send("look", listOf(photo), Quote("m0", "agent", null, "Where?"))
         waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         // Its bubble shows, with Retry: the composer does not take it back too.
@@ -1103,7 +1136,7 @@ class ChatStoreTest {
         val made = CopyOnWriteArrayList<ChatStore>()
         val page = blank(drafts, made, failures = 1)
         page.start()
-        val photo = PickedFile(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
+        val photo = PickedFile(dir.upload("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
         page.send("first", listOf(photo))
         waitFor { page.state.value.startFailure != null }
         // No failed bubble stays: the page is blank again, with the message and its photo back in the composer.

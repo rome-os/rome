@@ -42,8 +42,8 @@ class Unsent(val draft: Draft, val slots: List<String>)
  * disk, leaves the text twice rather than nowhere. Once the store is closed it takes no more
  * disk work, so nothing comes back after the sign-out wipe, which is queued behind the rest.
  *
- * `shown`: where a restored picture is copied for the composer and the pending bubble to
- * draw, as the picker's own address is gone after a restart.
+ * The working files live outside the slots. Moving a draft or clearing the field cannot
+ * remove a file that an upload, a preview or a retry still needs.
  */
 class DraftStore(
     val root: File,
@@ -57,19 +57,20 @@ class DraftStore(
     private val pending = mutableMapOf<String, Draft>()
     private val debounce = mutableMapOf<String, Job>()
     private val closed = AtomicBoolean(false)
+    private val working = File(shown, runPrefix + UUID.randomUUID())
 
     init {
-        // Nothing on screen draws a copy made for an earlier store.
-        onDisk { shown.deleteRecursively() }
+        // Another workspace may still be uploading. Only clean up after an earlier process here.
+        onDisk { shown.listFiles()?.filterNot { it.name.startsWith(runPrefix) }?.forEach { it.deleteRecursively() } }
     }
 
     // Reading
 
     /** The chat's draft as the composer left it: the unwritten save, else the live slot. Needs nothing from the server. */
-    suspend fun live(chat: String): Draft? {
-        pending[chat]?.let { return it }
+    suspend fun live(chat: String, held: Set<String> = emptySet()): Draft? {
+        pending[chat]?.let { draft -> return draft.copy(files = draft.files.filterNot { it.id in held }) }
         val folder = folder(chat)
-        return value(null) { read(File(folder, LIVE)) }
+        return value(null) { read(File(folder, LIVE), held) }
     }
 
     /**
@@ -87,7 +88,7 @@ class DraftStore(
                 .filter { it.name.startsWith(SENDING) && it.name.removePrefix(SENDING) !in going }
                 .sortedBy { File(it, MANIFEST).lastModified() }
             if (slots.isEmpty()) return@value null
-            val drafts = slots.mapNotNull { slot -> read(slot)?.takeIf { slot.name.removePrefix(SENDING) !in stored } }
+            val drafts = slots.filter { it.name.removePrefix(SENDING) !in stored }.mapNotNull { read(it) }
             Unsent(merged(drafts).copy(replyTo = replyOf(drafts)), slots.map { it.name })
         }
     }
@@ -230,6 +231,7 @@ class DraftStore(
      */
     fun close() {
         writeNow()
+        onDisk { working.deleteRecursively() }
         closed.set(true)
     }
 
@@ -272,7 +274,7 @@ class DraftStore(
             slot.listFiles()?.filter { it.name != MANIFEST && it.name !in wanted }?.forEach { it.delete() }
             for (picked in draft.files) {
                 val file = File(slot, safe(picked.id))
-                if (!file.exists()) atomically(file) { it.writeBytes(picked.file.bytes) }
+                if (!file.exists()) atomically(file) { picked.file.content.copyTo(it, overwrite = true) }
             }
             val manifest = Manifest(
                 text = draft.text,
@@ -285,38 +287,38 @@ class DraftStore(
             false
         }
 
-    /**
-     * Copies a picture whose own address does not last (pasted, or the camera's shot) to where
-     * the composer and the pending bubble draw it, named by its id as a restored copy is. Its
-     * `file://` address, or null when it could not be written. In the disk queue, after the work
-     * before it: once the store is closed it writes nothing, so a read that ends after a
-     * sign-out leaves no picture behind the wipe.
-     */
-    suspend fun keepShown(id: String, bytes: ByteArray): String? = value(null) {
+    /** Reserve a path before reading a provider or downloading a resend. A late read cannot recreate the directory after sign-out. */
+    suspend fun workingFile(): File? = value(null) {
         if (closed.get()) return@value null
-        runCatching {
-            shown.mkdirs()
-            val copy = File(shown, safe(id))
-            copy.writeBytes(bytes)
-            "file://" + copy.absolutePath
-        }.getOrNull()
+        working.mkdirs()
+        File(working, UUID.randomUUID().toString())
     }
 
-    /** A slot's draft; a restored picture is copied where the composer can draw it. */
-    private fun read(slot: File): Draft? {
+    /** A pick finished after leaving the chat. It joins that chat's draft on the next open. */
+    internal fun keepPicked(chat: String, files: List<PickedFile>) {
+        if (files.isEmpty()) return
+        onDisk { write(File(folder(chat), SENDING + "kept-" + UUID.randomUUID()), Draft("", files)) }
+        discard(files)
+    }
+
+    /** Queued after any writes that still need the files. */
+    fun discard(files: List<PickedFile>) {
+        if (files.isEmpty()) return
+        onDisk {
+            for (picked in files) if (picked.file.content.parentFile == working) picked.file.content.delete()
+        }
+    }
+
+    private fun read(slot: File, held: Set<String> = emptySet()): Draft? {
         val manifest = runCatching { json.decodeFromString(Manifest.serializer(), File(slot, MANIFEST).readText()) }.getOrNull() ?: return null
         val files = manifest.files.mapNotNull { entry ->
+            if (entry.id in held) return@mapNotNull null
             val file = File(slot, safe(entry.id))
-            val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@mapNotNull null
-            // Only a picture is drawn from its address; another file shows by its name.
-            val address = if (Upload(entry.name, "").isImage) {
-                val copy = File(shown, safe(entry.id))
-                if (!copy.exists()) runCatching { shown.mkdirs(); copy.writeBytes(bytes) }
-                "file://" + copy.absolutePath
-            } else {
-                ""
-            }
-            PickedFile(OutgoingFile(entry.name, entry.mimeType, bytes), address, id = entry.id)
+            if (!file.isFile) return@mapNotNull null
+            val copy = File(working, UUID.randomUUID().toString())
+            runCatching { file.copyTo(copy) }.onFailure { copy.delete() }.getOrNull() ?: return@mapNotNull null
+            val address = if (Upload(entry.name, "").isImage) "file://" + copy.absolutePath else ""
+            PickedFile(OutgoingFile(entry.name, entry.mimeType, copy), address, id = entry.id)
         }
         val reply = manifest.reply?.let { Quote(it.messageId, it.author, it.name, it.text) }
         return Draft(manifest.text, files, reply)
@@ -343,6 +345,7 @@ class DraftStore(
         /** Where a Rome opened past Rome Cloud (debug builds) keeps its drafts: never swept by Cloud's list. */
         private const val LOCAL_PREFIX = "local-"
 
+        private val runPrefix = UUID.randomUUID().toString() + "-"
         private val json = Json { ignoreUnknownKeys = true }
 
         /** Every draft file of every store, one at a time, in order. */

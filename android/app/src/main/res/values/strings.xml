@@ -168,6 +168,7 @@
     <string name="add_photos">Add photos</string>
     <string name="files">Files</string>
     <string name="remove">Remove</string>
+    <string name="attachments_too_large">Attachments can total up to 90 MB. Remove a file to send.</string>
     <string name="too_large">Too large to send</string>
     <string name="image">Image</string>
     <string name="diagram">Diagram</string>

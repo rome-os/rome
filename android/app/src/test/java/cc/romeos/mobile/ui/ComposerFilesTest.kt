@@ -2,6 +2,9 @@ package cc.romeos.mobile.ui
 
 import cc.romeos.mobile.chat.PickedFile
 import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.upload
+import java.io.InputStream
+import java.io.RandomAccessFile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -9,10 +12,49 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class ComposerFilesTest {
-    private fun photo(name: String) = PickedFile(OutgoingFile(name, "image/jpeg", byteArrayOf(1)), "file:///$name")
+    @get:Rule val temp = TemporaryFolder()
+    @Test fun theMessageLimitIncludesEveryFileAndRemovalFreesRoom() {
+        fun document(bytes: Long): PickedFile {
+            val file = temp.newFile()
+            RandomAccessFile(file, "rw").use { it.setLength(bytes) }
+            return PickedFile(OutgoingFile("file.pdf", "application/pdf", file), "")
+        }
+        val files = ComposerFiles()
+        val half = OutgoingFile.MESSAGE_LIMIT / 2
+        files.picked = listOf(document(half), document(half))
+        assertFalse(files.tooLarge)
+        val extra = document(1)
+        files.picked += extra
+        assertTrue(files.tooLarge)
+        files.remove(extra)
+        assertFalse(files.tooLarge)
+    }
+
+    @Test fun anUnknownLengthStreamStopsOneBytePastTheLimitAndLeavesNoPartialFile() {
+        val target = temp.newFile()
+        val source = object : InputStream() {
+            var total = 0
+            override fun read() = error("one byte at a time")
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                assertTrue(length <= 64 * 1024)
+                total += length
+                return length
+            }
+        }
+        assertEquals(100_001L, copyAttachment(source, target, 100_000))
+        assertEquals(100_001, source.total)
+        assertFalse(target.exists())
+        val bytes = byteArrayOf(4, 5, 6)
+        assertEquals(3L, copyAttachment(bytes.inputStream(), target, 3))
+        assertTrue(bytes.contentEquals(target.readBytes()))
+    }
+
+    private fun photo(name: String) = PickedFile(temp.root.upload(name, "image/jpeg", byteArrayOf(1)), "file:///$name")
 
     /** A reader that hands each name back as a photo once [gate] opens, as a slow paste does. */
     private fun slowReader(gate: CompletableDeferred<Unit>): suspend (String) -> Picked = { name ->

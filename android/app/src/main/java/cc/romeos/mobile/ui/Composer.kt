@@ -157,7 +157,7 @@ fun Composer(
     // takes the cursor to its end.
     val field = remember(store.sessionId) { TextFieldState() }
     var text by FieldText(field)
-    val files = remember(store.sessionId) { ComposerFiles(PHOTO_LIMIT) }
+    val files = store.attachments
     var picked by files::picked
     val restore: (Draft) -> Unit = { draft ->
         text = draft.text
@@ -193,20 +193,20 @@ fun Composer(
     val resources = LocalResources.current
     val tell: (Int) -> Unit = { text -> scope.launch { notices.showSnackbar(resources.getString(text)) } }
     // A read's end: why a file could not go shows in the field, photos past four as a Snackbar.
-    val added: (ComposerFiles.Outcome) -> Unit = { outcome ->
+    LaunchedEffect(files.outcome) {
+        val outcome = files.outcome ?: return@LaunchedEffect
+        files.outcome = null
         outcome.refused?.let { notice = it }
         if (outcome.dropped > 0) tell(R.string.photo_limit)
     }
-    // One file's bytes. `keep`: its address does not last (a paste, the camera's shot), so a
-    // picture is drawn from a copy where the drafts keep theirs.
-    suspend fun load(uri: Uri, photo: Boolean, keep: Boolean): Picked {
-        val got = withContext(Dispatchers.IO) { read(context, uri, photo) }
-        val file = (got as? Picked.Ok)?.file ?: return got
-        val copy = if (keep) workspace.drafts?.keepShown(file.id, file.file.bytes) else null
-        return if (copy != null) Picked.Ok(PickedFile(file.file, copy, file.id)) else got
+    val app = context.applicationContext
+    val drafts = workspace.drafts
+    suspend fun load(uri: Uri, photo: Boolean): Picked {
+        val target = drafts?.workingFile() ?: return Picked.Refused(R.string.file_unreadable)
+        return withContext(Dispatchers.IO) { read(app, uri, photo, target) }
     }
     val add: (List<Uri>, Boolean) -> Unit = { uris, photos ->
-        files.add(scope, uris, photos, read = { load(it, photos, keep = false) }, onDone = added)
+        store.pick(uris, photos) { load(it, photos) }
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PHOTO_LIMIT)) { add(it, true) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it, false) }
@@ -220,19 +220,17 @@ fun Composer(
         val reading = if (!taken) {
             null
         } else {
-            files.add(
-                scope,
+            store.pick(
                 listOf(cameraUri(context, file)),
                 photos = true,
                 read = { uri ->
                     // The original, GPS and all, goes however the read ends.
                     try {
-                        load(uri, photo = true, keep = true)
+                        load(uri, photo = true)
                     } finally {
                         withContext(NonCancellable + Dispatchers.IO) { file.delete() }
                     }
                 },
-                onDone = added,
             )
         }
         if (reading == null) file.delete()
@@ -252,7 +250,7 @@ fun Composer(
             true
         }
         if (texts.isNotEmpty()) field.edit { pasteAtSelection(texts.joinToString("\n")) }
-        files.add(scope, uris, photos = true, read = { load(it, photo = true, keep = true) }, onDone = added)
+        add(uris, true)
         rest
     }
 
@@ -312,6 +310,7 @@ fun Composer(
     val voiceInput by workspace.voiceInput.collectAsStateWithLifecycle()
     // A picture still being read counts: Send shows, and waits for it.
     val hasDraft = text.isNotBlank() || picked.isNotEmpty() || files.preparing
+    val canSend = hasDraft && !files.preparing && !files.tooLarge
     val listening = dictation != null
     val holds = SendPlace.holds(hasDraft, running, listening)
     val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
@@ -343,7 +342,7 @@ fun Composer(
     // more lines, photos or dictation, the text takes the full width and the controls a row below.
     val rows = focused || multiline || '\n' in text || picked.isNotEmpty() || files.preparing || dictation != null
     val send = send@{
-        if (files.preparing) return@send
+        if (files.preparing || files.tooLarge) return@send
         dictation?.cancel()
         store.send(text, picked, replyTo)
         sentAt = SystemClock.uptimeMillis()
@@ -361,11 +360,11 @@ fun Composer(
         // Glass over the chat, which scrolls on under it (Backdrop.kt).
         GlassSurface(shape = RoundedCornerShape(25.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.animateContentSize()) {
-                notice?.let {
+                (if (files.tooLarge) R.string.attachments_too_large else notice)?.let {
                     Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
                 }
                 if (picked.isNotEmpty() || files.preparing) {
-                    Thumbnails(picked, loading = files.preparingPhotos + files.preparingFiles) { file -> picked = picked - file }
+                    Thumbnails(picked, loading = files.preparingPhotos + files.preparingFiles, onRemove = files::remove)
                 }
                 // One field and one set of controls in every shape, so the field keeps its focus.
                 Box(Modifier.onSizeChanged { fieldWidth = it.width }) {
@@ -485,8 +484,8 @@ fun Composer(
                                         onClick = { tapPlace(SendPlace.Control.Send, send) },
                                         label = stringResource(R.string.send),
                                         fill = MaterialTheme.colorScheme.primary,
-                                        enabled = hasDraft && !files.preparing,
-                                        modifier = Modifier.alpha(if (files.preparing) 0.5f else 1f),
+                                        enabled = canSend,
+                                        modifier = Modifier.alpha(if (canSend) 1f else 0.5f),
                                     ) {
                                         Icon(RomeIcons.ArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
                                     }
@@ -680,8 +679,8 @@ private fun ComposerDraft(
     var unsentTaken by remember(chat) { mutableStateOf(false) }
     val composer by rememberUpdatedState(Draft(text, picked, replyTo))
     LaunchedEffect(chat) {
-        val draft = drafts.live(chat)
-        // Typed into while it loaded: both are kept, the draft first.
+        // The ChatStore still holds its picks across activity recreation.
+        val draft = drafts.live(chat, composer.files.map { it.id }.toSet())
         if (draft != null) onRestore(if (composer.isEmpty) draft else DraftStore.combined(listOf(draft, composer)))
         restored = true
     }
@@ -703,7 +702,7 @@ private fun ComposerDraft(
  * it is read, as is one the phone cannot read. A JPEG photo loses its location before it
  * goes, as on iOS.
  */
-private fun read(context: Context, uri: Uri, photo: Boolean): Picked = try {
+private fun read(context: Context, uri: Uri, photo: Boolean, target: File): Picked = try {
     val resolver = context.contentResolver
     val type = resolver.getType(uri) ?: "application/octet-stream"
     val image = photo || type.startsWith("image/")
@@ -722,20 +721,19 @@ private fun read(context: Context, uri: Uri, photo: Boolean): Picked = try {
     } else if (size > limit) {
         Picked.Refused(R.string.too_large)
     } else {
-        // Read no more than the limit, whatever size the provider reported.
-        val bytes = resolver.openInputStream(uri)?.use { readAtMost(it, limit) }
+        val copied = resolver.openInputStream(uri)?.use { copyAttachment(it, target, limit.toLong()) }
         when {
-            bytes == null -> Picked.Refused(R.string.file_unreadable)
-            bytes.size > limit -> Picked.Refused(R.string.too_large)
+            copied == null || copied == 0L -> Picked.Refused(R.string.file_unreadable)
+            copied > limit -> Picked.Refused(R.string.too_large)
             else -> {
-                var out = bytes
-                if (image && type == "image/jpeg") out = withoutLocation(context, out)
+                if (image && type == "image/jpeg") removeLocation(target)
                 if (image && '.' !in name) name += "." + type.substringAfter('/')
-                Picked.Ok(PickedFile(OutgoingFile(name, type, out), uri.toString()))
+                Picked.Ok(PickedFile(OutgoingFile(name, type, target), "file://" + target.absolutePath))
             }
         }
     }
 } catch (_: Exception) {
+    target.delete()
     Picked.Refused(R.string.file_unreadable)
 }
 
@@ -766,31 +764,10 @@ private class FieldText(private val state: TextFieldState) {
     }
 }
 
-/** Up to `limit` bytes and one more, so a stream past the limit shows as too large without being read whole. */
-private fun readAtMost(input: java.io.InputStream, limit: Int): ByteArray {
-    val out = java.io.ByteArrayOutputStream()
-    val buffer = ByteArray(64 * 1024)
-    while (out.size() <= limit) {
-        val n = input.read(buffer)
-        if (n < 0) break
-        out.write(buffer, 0, n)
-    }
-    return out.toByteArray()
-}
-
-private fun withoutLocation(context: Context, bytes: ByteArray): ByteArray {
-    val file = File.createTempFile("photo", ".jpg", context.cacheDir)
-    return try {
-        file.writeBytes(bytes)
-        val exif = ExifInterface(file.absolutePath)
-        for (tag in GPS_TAGS) exif.setAttribute(tag, null)
-        exif.saveAttributes()
-        file.readBytes()
-    } catch (_: Exception) {
-        bytes
-    } finally {
-        file.delete()
-    }
+private fun removeLocation(file: File) {
+    val exif = ExifInterface(file.absolutePath)
+    for (tag in GPS_TAGS) exif.setAttribute(tag, null)
+    exif.saveAttributes()
 }
 
 private val GPS_TAGS = listOf(

@@ -5,7 +5,7 @@ import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
-import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.upload
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
@@ -114,7 +114,7 @@ class WorkspaceLifecycleTest {
         val gate = CountDownLatch(1)
         holdChats = gate
         workspace.newChat()
-        val photo = PickedFile(OutgoingFile("a.jpg", "image/jpeg", byteArrayOf(1)), "content://media/1")
+        val photo = PickedFile(dir.upload("a.jpg", "image/jpeg", byteArrayOf(1)), "content://media/1")
         workspace.current.value!!.send("first", listOf(photo))
         waitFor { requests.any { it.method == "POST" && it.url.encodedPath == "/api/concierge/chats" } }
         workspace.open("concierge")
