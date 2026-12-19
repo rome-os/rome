@@ -52,10 +52,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.CardReply
 import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -100,20 +103,22 @@ fun WidgetCard(
     }
     val open = openLink()
     val failed = stringResource(R.string.card_press_failed)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     // Every copy of the card shows the reply (a refusal, the lock, a fresh read), back from under
     // a screen too; only the copy that takes it opens its link, so the link opens once.
     LaunchedEffect(reply) {
         val got = reply ?: return@LaunchedEffect
-        val mine = takeReply() != null
         when {
             !got.ok -> error = got.error ?: failed
             // Only an answer ends the card: a link (Connect) leaves it open for its next press.
             got.answered -> locked = true
-            else -> {
-                if (mine) got.open?.let(open)
-                if (!waits) reads++
-            }
+            else -> if (!waits) reads++
         }
+        // Taken once the chat has settled in front: a Back gesture's preview of it, still
+        // cancellable, leaves the reply and its link waiting.
+        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+        val mine = takeReply() != null
+        if (mine && got.ok && !got.answered) got.open?.let(open)
     }
     val context = Draw(
         model = model,

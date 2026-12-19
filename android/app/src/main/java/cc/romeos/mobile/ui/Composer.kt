@@ -199,9 +199,14 @@ fun Composer(
     val resources = LocalResources.current
     // A read's end: why a file could not go shows in the field, photos past four as a Snackbar.
     // Both wait in the model, so a read that ends while a screen covers the chat still says so.
+    val drafts = workspace.drafts
+    val replying by rememberUpdatedState(replyTo)
     val added: (ComposerFiles.Outcome) -> Unit = { outcome ->
         outcome.refused?.let { kept.notice = it }
         if (outcome.dropped > 0) kept.told = R.string.photo_limit
+        // The draft takes the file here too: under a screen over the chat, the composer that
+        // saves it is out of composition, and the app may end before it shows again.
+        if (kept.restored) drafts?.save(store.sessionId, Draft(kept.field.text.toString(), files.picked, replying))
     }
     LaunchedEffect(kept.told) {
         val text = kept.told ?: return@LaunchedEffect

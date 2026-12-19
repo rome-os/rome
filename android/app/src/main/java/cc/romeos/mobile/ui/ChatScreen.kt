@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -447,13 +448,16 @@ fun ChatScreen(
                     BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + 8.dp))
                     TrackUnreadLine(list, store.unreadPill, UnreadLine.index(state), chatTopPx)
                     // The pill's jump is kept by the screen until the list has moved: a screen over the chat
-                    // (Settings) that cut it short leaves it to finish when the chat shows again.
-                    LaunchedEffect(kept.unreadJump) {
-                        if (!kept.unreadJump) return@LaunchedEffect
+                    // (Settings) that cut it short leaves it to finish when the chat shows again, once the
+                    // floating header is measured: the line goes below it, where it is at the jump's end.
+                    val revealTop by rememberUpdatedState(chatTopPx)
+                    val measured = header == null || top > 0.dp
+                    LaunchedEffect(kept.unreadJump, measured) {
+                        if (!kept.unreadJump || !measured) return@LaunchedEffect
                         when (store.revealUnread()) {
                             true -> {
                                 scroll.follow(false)
-                                UnreadLine.reveal(list, UnreadLine.index(store.state.value), chatTopPx, with(density) { 8.dp.roundToPx() })
+                                UnreadLine.reveal(list, UnreadLine.index(store.state.value), revealTop, with(density) { 8.dp.roundToPx() })
                                 kept.unreadJump = false
                             }
                             false -> {
