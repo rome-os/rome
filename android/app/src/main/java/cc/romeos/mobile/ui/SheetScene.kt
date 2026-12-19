@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -144,9 +145,9 @@ private fun <T : Any> SheetCard(pages: List<NavEntry<T>>, onBack: () -> Unit, on
  */
 val LocalInSheetCard = compositionLocalOf { false }
 
-/** The system bars a sheet's page leaves room for: the app window's, or none in the card. */
+/** What a sheet's page leaves room for: the app window's system bars and cutout, as a scaffold does, or nothing in the card. */
 @Composable
-fun sheetInsets(): WindowInsets = if (LocalInSheetCard.current) WindowInsets(0) else WindowInsets.systemBars
+fun sheetInsets(): WindowInsets = if (LocalInSheetCard.current) WindowInsets(0) else ScaffoldDefaults.contentWindowInsets
 
 /** Material's widest dialog. */
 private val DIALOG_WIDTH = 560.dp
