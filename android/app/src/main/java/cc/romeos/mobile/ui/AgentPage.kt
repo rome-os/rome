@@ -690,7 +690,7 @@ private fun OutputThumb(output: ChatOutput, type: OutputType) {
         )
         return
     }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(40.dp)) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(40.dp)) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 when (type) {

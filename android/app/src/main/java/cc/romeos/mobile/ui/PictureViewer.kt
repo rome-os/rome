@@ -36,7 +36,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -164,7 +163,7 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         val onFill = pictures.getOrNull(start)?.onFill == true
-        val backdrop = if (onFill) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Black
+        val backdrop = if (onFill) surfaceColors().fill else Color.Black
         HideStatusBar(lightNavigation = onFill && backdrop.luminance() > 0.5f)
         val context = LocalContext.current
         val density = LocalDensity.current

@@ -29,7 +29,6 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,7 +96,7 @@ fun LoadBarView(bar: LoadBar?, retryFailures: Int, onRetry: () -> Unit, modifier
                 Spacer(Modifier.width(10.dp))
             }
             is LoadBar.Failed -> BarSurface(
-                tint = MaterialTheme.colorScheme.error.copy(alpha = if (isSystemInDarkTheme()) 0.14f else 0.09f),
+                tint = surfaceColors().dangerSoft,
                 content = MaterialTheme.colorScheme.error,
                 modifier = Modifier.offset { IntOffset(shake.value.dp.roundToPx(), 0) }.testTag("load-bar-failed"),
             ) {

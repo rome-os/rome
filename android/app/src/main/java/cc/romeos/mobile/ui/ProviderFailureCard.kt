@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -135,10 +134,7 @@ fun ProviderFailureCard(part: ProviderFailurePart, messageId: String, store: Cha
     val statusColor = if (accented) LocalStatusColors.current.warningText else MaterialTheme.colorScheme.onSurfaceVariant
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = surfaceColors().elevated,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
+        colors = chatCardColors(),
     ) {
         // The amber edge is drawn behind the card's content: measuring the content's height first
         // (an intrinsic row) would cut off a second line of buttons.

@@ -178,6 +178,6 @@ internal fun UpdatePill() {
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
         color = success,
-        modifier = Modifier.clip(CircleShape).background(success.copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 4.dp),
+        modifier = Modifier.clip(CircleShape).background(LocalStatusColors.current.successSoft).padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }

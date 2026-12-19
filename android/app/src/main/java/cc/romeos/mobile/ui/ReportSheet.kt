@@ -140,10 +140,10 @@ fun ReportSheet(target: ReportTarget, send: suspend (String) -> Unit, onDismiss:
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(FieldShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .background(surfaceColors().elevated)
                                     .padding(14.dp),
                             )
-                            Box(Modifier.fillMaxWidth().clip(FieldShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                            Box(Modifier.fillMaxWidth().clip(FieldShape).background(surfaceColors().elevated)) {
                                 FormField(
                                     value = note,
                                     onValueChange = { note = it },

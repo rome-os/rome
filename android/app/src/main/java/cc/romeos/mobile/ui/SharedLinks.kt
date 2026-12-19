@@ -77,7 +77,7 @@ internal fun SharedLinksPage(workspace: Workspace) {
             links.isEmpty() -> Centered {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
                 ) {
                     Icon(RomeIcons.Link, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp))
                 }

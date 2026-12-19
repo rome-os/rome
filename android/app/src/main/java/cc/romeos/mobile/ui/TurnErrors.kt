@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
@@ -51,10 +50,7 @@ fun TurnErrorCard(error: TurnError, onSeeUsage: () -> Unit) {
     val hint = turnErrorHint(error)
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = surfaceColors().elevated,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
+        colors = chatCardColors(),
     ) {
         Row(Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = if (error.offersUsage) 4.dp else 14.dp)) {
             Icon(

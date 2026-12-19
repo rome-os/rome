@@ -71,6 +71,7 @@ internal class SurfaceColors(
     val markFill: Color,
     val taskChip: Color,
     val primarySoft: Color,
+    val dangerSoft: Color,
     val sheet: Color,
     val sheetScrim: Color,
     val chartBar: Color,
@@ -84,6 +85,7 @@ internal val LightSurfaces = SurfaceColors(
     markFill = Color.White,
     taskChip = Light.onSurface.copy(alpha = 0.09f),
     primarySoft = Light.primary.copy(alpha = 0.14f),
+    dangerSoft = Light.error.copy(alpha = 0.09f),
     sheet = Light.background,
     sheetScrim = Color.Black.copy(alpha = 0.20f),
     chartBar = Color(0xFFE3DBCF),
@@ -97,6 +99,7 @@ internal val DarkSurfaces = SurfaceColors(
     markFill = Color(0xFF4B433C),
     taskChip = Color.White.copy(alpha = 0.12f),
     primarySoft = Dark.primary.copy(alpha = 0.20f),
+    dangerSoft = Dark.error.copy(alpha = 0.14f),
     sheet = Dark.surfaceContainerLow,
     sheetScrim = Color.Black.copy(alpha = 0.45f),
     chartBar = Color(0xFF45403B),
@@ -195,10 +198,10 @@ fun drawerColors(): DrawerColors = if (isSystemInDarkTheme()) DarkDrawer else Li
  * The app's Settings and the pages it opens, as iOS draws a second-level page: its board
  * (`secondaryPage`) and the cards on it (`secondaryCard`), a step above the board in both themes.
  */
-class SettingsColors(val page: Color, val card: Color)
+class SettingsColors(val page: Color, val card: Color, val fill: Color)
 
-private val LightSettings = SettingsColors(page = Color(0xFFEBE8E2), card = Color(0xFFFFFFFF))
-private val DarkSettings = SettingsColors(page = Color(0xFF1C1916), card = Color(0xFF2A2623))
+private val LightSettings = SettingsColors(page = Color(0xFFEBE8E2), card = Color.White, fill = LightSurfaces.fill)
+private val DarkSettings = SettingsColors(page = Color(0xFF1C1916), card = Color(0xFF2A2623), fill = Color(0xFF3A3430))
 
 @Composable
 fun settingsColors(): SettingsColors = if (isSystemInDarkTheme()) DarkSettings else LightSettings

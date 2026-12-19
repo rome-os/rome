@@ -618,10 +618,10 @@ private fun Thumbnails(files: List<PickedFile>, loading: Int, onRemove: (PickedF
             Box {
                 val tile = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))
                 if (Upload(file.file.name, file.localUri).isImage) {
-                    AsyncImage(model = file.localUri, contentDescription = file.file.name, contentScale = ContentScale.Crop, modifier = tile.background(MaterialTheme.colorScheme.surfaceContainer))
+                    AsyncImage(model = file.localUri, contentDescription = file.file.name, contentScale = ContentScale.Crop, modifier = tile.background(surfaceColors().fill))
                 } else {
                     Column(
-                        tile.background(MaterialTheme.colorScheme.surfaceContainer).padding(6.dp),
+                        tile.background(surfaceColors().fill).padding(6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
@@ -648,7 +648,7 @@ private fun Thumbnails(files: List<PickedFile>, loading: Int, onRemove: (PickedF
         repeat(loading) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(surfaceColors().fill),
             ) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             }

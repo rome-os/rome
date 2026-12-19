@@ -76,7 +76,7 @@ internal fun TeamPage(workspace: Workspace) {
             members.isEmpty() -> Middle {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
                 ) {
                     Icon(RomeIcons.Team, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp))
                 }
@@ -236,7 +236,7 @@ private fun DataRow(icon: ImageVector, title: String, detail: String) {
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(settingsColors().fill),
         ) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
         }

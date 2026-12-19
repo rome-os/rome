@@ -544,7 +544,7 @@ internal fun InstanceRow(instance: CloudInstance, current: Boolean, onClick: () 
 @Composable
 private fun SkeletonRow() {
     val pulse by rememberInfiniteTransition(label = "skeleton").animateFloat(1f, 0.5f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse")
-    val fill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val fill = settingsColors().fill
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxWidth().height(60.dp).alpha(pulse).padding(horizontal = 16.dp, vertical = 14.dp),
