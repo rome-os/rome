@@ -4,6 +4,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { readMarkdownMermaidTheme } from "@rome-os/ui/markdown";
 import { ThemeProvider } from "../hooks/use-theme";
+import { BUILTIN_THEMES } from "../lib/themes";
 import Markdown, { getBuiltinMermaidTheme } from "./markdown";
 
 afterEach(cleanup);
@@ -22,6 +23,15 @@ function renderMd(md: string) {
 // pinned by `@rome-os/ui`'s own suite. What is dashboard-owned, and tested
 // here, is the two things the wrapper adds: react-router navigation for in-app
 // hrefs, and the explicit Mermaid palette per theme × mode.
+/** A built-in theme's `primary`, resolved through its palette to the hex the diagrams take. */
+function themePrimary(id: string, mode: "light" | "dark"): string {
+  const theme = BUILTIN_THEMES.find((t) => t.id === id);
+  if (!theme) throw new Error(`no theme ${id}`);
+  const value = theme[mode].primary ?? "";
+  const step = value.match(/^var\(--([a-z0-9-]+)\)$/)?.[1];
+  return (step ? theme.palette[step] : value) ?? "";
+}
+
 describe("Markdown (dashboard wrapper)", () => {
   it("keeps the rome-markdown root the live-caret CSS hook targets", () => {
     const { container } = renderMd("hello");
@@ -71,6 +81,19 @@ describe("Markdown (dashboard wrapper)", () => {
       primaryBorderColor: line,
       lineColor: line,
     });
+  });
+
+  // Ember and Ash hold their palettes as hex, so the diagram accent is checked
+  // against the `primary` fill themes.ts declares, and a fill change cannot
+  // miss this copy.
+  it.each([
+    ["ember", "light"],
+    ["ember", "dark"],
+    ["ash", "light"],
+    ["ash", "dark"],
+  ] as const)("accents %s %s diagrams with the theme's primary fill", (theme, resolved) => {
+    const mermaidTheme = readMarkdownMermaidTheme(getBuiltinMermaidTheme(theme, resolved));
+    expect(mermaidTheme.themeVariables.activationBkgColor).toBe(themePrimary(theme, resolved));
   });
 
   it("leaves unknown theme names to the computed-style resolver", () => {
