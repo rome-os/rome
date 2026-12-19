@@ -159,8 +159,8 @@
         "$extensions": { "cc.romeos": { "alpha": 0.18 } }
       },
       "primary": {
-        "$value": "{ember.orange.650}",
-        "$description": "The action fill: the guardian's bubble, the send button, a primary button. A white label reads at 5.1:1 (web `primary`)."
+        "$value": "{ember.orange.550}",
+        "$description": "The action fill: the guardian's bubble, the send button, a primary button. The brand coral one step deeper, so a white label reads at 4.6:1 (web `primary`)."
       },
       "brand": {
         "$value": "{ember.orange.300}",
@@ -459,7 +459,7 @@
         "$value": { "colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000" },
         "$extensions": { "cc.romeos": { "alpha": 0.35 } }
       },
-      "primary": { "$value": "{ember.orange.650}" },
+      "primary": { "$value": "{ember.orange.550}" },
       "brand": { "$value": "{ember.orange.300}" },
       "on-primary": { "$value": "{ember.neutral.0}" },
       "primary-icon": { "$value": "{ember.orange.300}" },
