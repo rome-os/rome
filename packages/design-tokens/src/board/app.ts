@@ -172,7 +172,7 @@ ${this.card(`<div style="font-size:12px;color:${this.col("warning-text")};font-w
 ${row("keep", "Trip planning", { hint: "Pinned" })}${row("tag", "Weekly report", { unread: 3 })}${row("tag", "Garden notes")}${row("tag", "Reading list", { unread: 12 })}${row("tag", "Tax documents")}
 <div style="height:36px;padding:8px 12px;color:${this.col("faint")};font-size:13px">Older</div>
 <div style="flex:1"></div>
-<div style="display:flex;align-items:center;gap:12px;height:56px;padding:0 8px"><span style="width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:${this.col("secondary-fill")};font-weight:600">A</span><span style="flex:1">Alex<div style="font-size:12px;color:${this.col("sub")}">home.example</div></span><span style="width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:${this.col("drawer-field")}">${this.icon("settings", 20)}</span></div>
+<div style="display:flex;align-items:center;gap:12px;height:56px;padding:0 8px"><span style="width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:${this.col("primary-soft")};color:${this.col("primary-text")};font-weight:600">A</span><span style="flex:1">Alex<div style="font-size:12px;color:${this.col("sub")}">home.example</div></span><span style="width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:${this.col("drawer-field")}">${this.icon("settings", 20)}</span></div>
 </div>`;
     // iOS pushes the page aside and lifts it to `drawer-page`; Android's drawer covers the page under a scrim.
     const page =
