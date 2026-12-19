@@ -80,9 +80,12 @@ import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.net.ConciergeChat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Row
@@ -460,7 +463,13 @@ fun ChatScreen(
                         when (store.revealUnread()) {
                             true -> {
                                 scroll.follow(false)
-                                UnreadLine.reveal(list, UnreadLine.index(store.state.value), revealTop, with(density) { 8.dp.roundToPx() })
+                                try {
+                                    UnreadLine.reveal(list, UnreadLine.index(store.state.value), revealTop, with(density) { 8.dp.roundToPx() })
+                                } catch (e: CancellationException) {
+                                    // A drag took the list from the jump: the jump is over. Only a screen over
+                                    // the chat, which ends this effect, leaves it to finish later.
+                                    if (!currentCoroutineContext().isActive) throw e
+                                }
                                 kept.unreadJump = false
                             }
                             false -> {
