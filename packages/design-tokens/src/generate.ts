@@ -78,42 +78,58 @@ export async function outputs(tokens: Tokens): Promise<Map<string, string>> {
   return files;
 }
 
-async function main() {
-  const check = process.argv.includes("--check");
-  const tokens = Tokens.read(join(PACKAGE, "tokens"));
+/** Every committed file that differs from the sources, and every board page no source produces. */
+export async function drift(tokens: Tokens): Promise<string[]> {
   const files = await outputs(tokens);
   const stale: string[] = [];
   for (const [path, content] of files) {
     const abs = join(REPO, path);
-    const current = existsSync(abs) ? readFileSync(abs, "utf8") : undefined;
-    if (current === content) continue;
-    if (check) stale.push(path);
-    else {
-      mkdirSync(dirname(abs), { recursive: true });
-      writeFileSync(abs, content);
-      console.log(`wrote ${path}`);
-    }
+    if (!existsSync(abs) || readFileSync(abs, "utf8") !== content) stale.push(path);
   }
-  // A board page no source produces any more.
+  for (const path of orphans(files)) stale.push(`${path} (no longer generated)`);
+  return stale;
+}
+
+/** Board pages on disk that no source produces any more. */
+function orphans(files: Map<string, string>): string[] {
   const pages = join(REPO, BOARD_DIR, "pages");
-  if (existsSync(pages)) {
-    for (const name of readdirSync(pages)) {
-      const path = relative(REPO, join(pages, name));
-      if (files.has(path)) continue;
-      if (check) stale.push(`${path} (no longer generated)`);
-      else {
-        rmSync(join(REPO, path));
-        console.log(`removed ${path}`);
-      }
+  if (!existsSync(pages)) return [];
+  return readdirSync(pages)
+    .map((name) => relative(REPO, join(pages, name)))
+    .filter((path) => !files.has(path));
+}
+
+function write(path: string, content: string) {
+  const abs = join(REPO, path);
+  if (existsSync(abs) && readFileSync(abs, "utf8") === content) return;
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, content);
+  console.log(`wrote ${path}`);
+}
+
+async function main() {
+  const check = process.argv.includes("--check");
+  const tokens = Tokens.read(join(PACKAGE, "tokens"));
+  if (!check) {
+    // themes.ts imports the web palettes, so they are written before it loads:
+    // a checkout without them can still regenerate.
+    write(OUTPUTS.web, webPalettes(tokens));
+    const files = await outputs(tokens);
+    for (const [path, content] of files) write(path, content);
+    for (const path of orphans(files)) {
+      rmSync(join(REPO, path));
+      console.log(`removed ${path}`);
     }
+    return;
   }
+  const stale = await drift(tokens);
   if (stale.length) {
     console.error(
       `Out of date:\n${stale.map((p) => `  ${p}`).join("\n")}\nRun \`pnpm tokens\` and commit the result.`,
     );
     process.exit(1);
   }
-  if (check) console.log("Generated token files are up to date.");
+  console.log("Generated token files are up to date.");
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main();

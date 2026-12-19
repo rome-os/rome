@@ -230,7 +230,7 @@ ${row("keep", "Trip planning", { hint: "Pinned" })}${row("tag", "Weekly report",
   /** The chat under a long-press menu on a reply and a half-height sheet: the floating layers. */
   overlays(): string {
     const item = (icon: Icon, text: string, danger = false) =>
-      `<div style="display:flex;align-items:center;gap:12px;padding:${this.os === "ios" ? "11px 16px" : "12px 16px"};font-size:16px;color:${danger ? this.col("destructive") : this.col("fg")}"><span style="${this.os === "ios" ? "order:2;margin-left:auto" : ""}">${this.icon(icon, 20)}</span><span>${text}</span></div>`;
+      `<div style="display:flex;align-items:center;gap:12px;padding:${this.os === "ios" ? "11px 16px" : "12px 16px"};font-size:16px;color:${danger ? this.col(this.os === "android" ? "destructive-text" : "destructive") : this.col("fg")}"><span style="${this.os === "ios" ? "order:2;margin-left:auto" : ""}">${this.icon(icon, 20)}</span><span>${text}</span></div>`;
     const menu =
       this.os === "ios"
         ? `<div style="position:absolute;top:${this.top() + 250}px;left:40px;width:250px;z-index:5;${this.glass(14)};overflow:hidden">${[item("reply", "Reply"), item("content_copy", "Copy"), item("keep", "Pin")].join(`<div style="height:0.5px;background:${this.col("hair")}"></div>`)}<div style="height:8px;background:${this.col("hair")}"></div>${item("delete", "Delete", true)}</div>`

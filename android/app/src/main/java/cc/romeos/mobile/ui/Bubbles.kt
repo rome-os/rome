@@ -195,7 +195,7 @@ internal fun hasUserBubble(text: String, quoted: Boolean, files: Boolean): Boole
 private fun MarkBadge(mark: String, modifier: Modifier) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
+        color = LocalRomeColors.current.markFill,
         shadowElevation = 2.dp,
         modifier = modifier.offset(x = (-12).dp, y = (-10).dp).size(28.dp),
     ) {

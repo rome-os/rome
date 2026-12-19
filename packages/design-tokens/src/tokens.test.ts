@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { nativeColors, pairContrast, TEXT_PAIRS } from "./checks.ts";
 import { lstar, over, type Rgba } from "./color.ts";
-import { outputs, PACKAGE, REPO } from "./generate.ts";
+import { drift, outputs, PACKAGE } from "./generate.ts";
 import { native, palette, THEME_IDS, Tokens } from "./tokens.ts";
 
 const tokens = Tokens.read(join(PACKAGE, "tokens"));
@@ -174,11 +173,6 @@ describe("the generated files", () => {
   });
 
   it("match the token source", async () => {
-    const stale: string[] = [];
-    for (const [path, content] of await outputs(tokens)) {
-      const abs = join(REPO, path);
-      if (!existsSync(abs) || readFileSync(abs, "utf8") !== content) stale.push(path);
-    }
-    assert.deepEqual(stale, [], "Run `pnpm tokens` and commit the result.");
+    assert.deepEqual(await drift(tokens), [], "Run `pnpm tokens` and commit the result.");
   });
 });
