@@ -157,6 +157,8 @@ describe("the apps' marks on a tint", () => {
     ["ios", "destructive-text", "danger-soft", "elevated", 4.5],
     ["ios", "destructive-text", "danger-soft", "sheet", 4.5],
     ["ios", "primary-text", "fill", "elevated", 3],
+    // Android's progress track: `fill-strong` laid over a card, as Theme.kt makes it opaque.
+    ["android", "primary-text", "fill-strong", "surface-raised", 3],
   ];
   for (const mode of ["light", "dark"] as const) {
     for (const [os, fg, tint, base, bar] of layered) {

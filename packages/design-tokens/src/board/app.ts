@@ -129,7 +129,7 @@ export class AppScreens {
 
   private composer() {
     return `<div style="position:absolute;left:12px;right:12px;bottom:30px;display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;${this.glass(25)}">
-${this.icon("add")}<span style="flex:1;color:${this.col("faint")};font-size:16px">Message Rome</span><span style="padding:8px;color:${this.col("sub")}">${this.icon("mic", 20)}</span><span style="width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:${this.col("primary")};color:${this.col("on-primary")}">${this.icon("arrow_upward", 20)}</span></div>`;
+${this.icon("add")}<span style="flex:1;color:${this.col(this.os === "android" ? "outline" : "faint")};font-size:16px">Message Rome</span><span style="padding:8px;color:${this.col("sub")}">${this.icon("mic", 20)}</span><span style="width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:${this.col("primary")};color:${this.col("on-primary")}">${this.icon("arrow_upward", 20)}</span></div>`;
   }
 
   private transcript() {

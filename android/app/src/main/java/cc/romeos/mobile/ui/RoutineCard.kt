@@ -107,7 +107,7 @@ fun RoutineDraftCard(part: RoutineDraftPart, store: ChatStore, api: InstanceApi)
                         .padding(horizontal = 14.dp, vertical = 2.dp),
                 ) {
                     lines.forEachIndexed { index, line ->
-                        if (index > 0) HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        if (index > 0) HorizontalDivider(thickness = 0.5.dp, color = LocalRomeColors.current.hair)
                         Row(Modifier.padding(vertical = 9.dp)) {
                             Text(
                                 lineLabel(line.label),
