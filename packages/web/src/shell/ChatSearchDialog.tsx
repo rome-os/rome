@@ -246,7 +246,10 @@ function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
   for (const range of ranges) {
     if (range.start > cursor) parts.push(text.slice(cursor, range.start));
     parts.push(
-      <mark key={`${range.start}-${range.end}`} className="rounded-4 bg-primary/15 text-inherit">
+      <mark
+        key={`${range.start}-${range.end}`}
+        className="rounded-4 bg-primary/15 text-inherit dark:text-foreground"
+      >
         {text.slice(range.start, range.end)}
       </mark>,
     );

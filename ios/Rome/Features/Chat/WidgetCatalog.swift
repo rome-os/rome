@@ -739,7 +739,7 @@ private struct WidgetChoicePicker: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: option.label)
                             .romeFont(CardScale.body, .medium)
-                            .foregroundStyle(selected ? Color.white : Palette.fg)
+                            .foregroundStyle(selected ? Palette.onPrimary : Palette.fg)
                         if let description = option.description {
                             Text(verbatim: description)
                                 .romeFont(CardScale.caption)
