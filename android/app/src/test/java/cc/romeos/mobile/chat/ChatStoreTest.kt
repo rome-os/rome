@@ -900,6 +900,34 @@ class ChatStoreTest {
         chat.stop()
     }
 
+    @Test fun delayedDictationCannotReplaceAnInterruptedSendRecoveredAfterTheFirstPage() = runBlocking {
+        val drafts = drafts()
+        drafts.sending("c1", "one", "recover me", emptyList(), null, fromComposer = true)
+        drafts.release("one")
+        drafts.save("c1", Draft("editing", emptyList()))
+        drafts.flush()
+        val page = CountDownLatch(1)
+        holdPage = page
+        val chat = store(drafts)
+        chat.start()
+        val composer = chat.composer
+        composer.open()
+        try {
+            waitFor { composer.ready && composer.text == "editing" }
+            val write = composer.dictationWriter()
+            assertTrue(write("first"))
+            assertTrue(write("first words"))
+            page.countDown()
+            waitFor { composer.text.contains("recover me") }
+            assertFalse(write("late transcript"))
+            assertEquals("editing first words\n\nrecover me", composer.text)
+        } finally {
+            page.countDown()
+            chat.stop()
+        }
+        assertEquals("editing first words\n\nrecover me", drafts.open("c1")!!.text)
+    }
+
     @Test fun settingAsideOneBrokenSendKeepsTheLiveDraftAndTheOtherSend() = runBlocking {
         val drafts = drafts()
         drafts.sending("c1", "one", "one", emptyList(), null, fromComposer = true)

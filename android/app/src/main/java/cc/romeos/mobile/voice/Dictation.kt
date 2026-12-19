@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import cc.romeos.mobile.net.InstanceApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +42,8 @@ internal class Dictation(
     private var watchdog: Job? = null
     private var settled = ""
     private enum class Capture { Recording, Draining, Stopped }
-    private var capture = Capture.Recording
+    private var capture by mutableStateOf(Capture.Recording)
+    val finishing get() = capture != Capture.Recording
     private var done = false
 
     fun start() {

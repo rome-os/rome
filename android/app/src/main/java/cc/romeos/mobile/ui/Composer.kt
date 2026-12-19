@@ -104,7 +104,6 @@ import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.voice.Dictation
 import cc.romeos.mobile.voice.VoiceStop
-import cc.romeos.mobile.voice.VoiceWire
 import coil3.compose.AsyncImage
 import java.io.File
 import java.text.SimpleDateFormat
@@ -158,7 +157,6 @@ fun Composer(
     var notice by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
     var dictation by remember { mutableStateOf<Dictation?>(null) }
-    var dictationBase by remember { mutableStateOf("") }
     // Send's place (SendPlace): whether it took room as listening began, the last send until its
     // turn's Stop shows, and the last tap on it.
     var roomAtListen by remember { mutableStateOf(false) }
@@ -249,11 +247,11 @@ fun Composer(
     val startDictation = start@{
         if (!composer.canEdit || dictation != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@start
         notice = null
-        dictationBase = text
+        val write = composer.dictationWriter()
         val session = Dictation(
             api = workspace.api,
             scope = scope,
-            onWords = { words -> text = VoiceWire.join(dictationBase, words) },
+            onWords = { words -> if (!write(words)) dictation?.cancel() },
             onEnd = { stop ->
                 dictation = null
                 notice = stop?.let(::voiceNotice)
@@ -306,6 +304,7 @@ fun Composer(
     val hasDraft = text.isNotBlank() || picked.isNotEmpty() || files.preparing
     val canSend = composer.canSend
     val listening = dictation != null
+    val finishing = dictation?.finishing == true
     val voiceInput = voiceAvailable || listening
     val holds = SendPlace.holds(hasDraft, running, listening)
     val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
@@ -377,7 +376,8 @@ fun Composer(
                                     Text(
                                         stringResource(
                                             when {
-                                                dictation != null -> R.string.listening
+                                                finishing -> R.string.transcribing
+                                                listening -> R.string.listening
                                                 inThread -> R.string.message_in_thread
                                                 else -> R.string.message
                                             },
@@ -446,11 +446,17 @@ fun Composer(
                                 // Folded, Send's place can have just left from under the finger:
                                 // the second tap of a double tap on it lands here.
                                 onClick = { if (placeRoom) press() else tapPlace(SendPlace.Control.Listen, press) },
-                                enabled = canEdit,
-                                label = stringResource(if (listening) R.string.stop_voice_input else R.string.start_voice_input),
+                                enabled = canEdit && !finishing,
+                                label = stringResource(when {
+                                    finishing -> R.string.transcribing
+                                    listening -> R.string.stop_voice_input
+                                    else -> R.string.start_voice_input
+                                }),
                                 fill = if (listening) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                             ) {
-                                if (listening) {
+                                if (finishing) {
+                                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                                } else if (listening) {
                                     Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
                                 } else {
                                     Icon(RomeIcons.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))

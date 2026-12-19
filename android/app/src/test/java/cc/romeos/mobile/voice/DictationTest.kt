@@ -78,6 +78,7 @@ class DictationTest {
         session.dictation.start()
         session.audio(chunk(1))
         session.dictation.stop()
+        assertTrue(session.dictation.finishing)
         session.dictation.stop()
         session.audio(chunk(2))
         assertEquals(1, session.releases)

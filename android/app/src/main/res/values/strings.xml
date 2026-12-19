@@ -182,6 +182,7 @@
 
     <string name="start_voice_input">Start voice input</string>
     <string name="stop_voice_input">Stop voice input</string>
+    <string name="transcribing">Transcribing</string>
     <string name="listening">Listening</string>
     <string name="voice_error">Listening stopped after an error</string>
     <string name="voice_time_limit">Listening stopped after 10 minutes</string>
