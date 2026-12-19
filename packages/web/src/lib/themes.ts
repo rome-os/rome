@@ -84,9 +84,11 @@ const SHADOWS_DARK = {
  *  sits between the page and a card, darker than the card it is inside. The
  *  apps read the same steps (`docs/ui/semantic-token/app-surfaces.md`). */
 const DARK_SURFACES = {
-  background: "var(--charcoal-900)",
-  "chat-canvas": "var(--charcoal-900)",
-  "app-canvas": "var(--charcoal-900)",
+  // The page is true black, so an OLED screen switches those pixels off; the
+  // layers above it climb the even charcoal ladder.
+  background: "var(--charcoal-950)",
+  "chat-canvas": "var(--charcoal-950)",
+  "app-canvas": "var(--charcoal-950)",
   "surface-muted": "var(--charcoal-800)",
   muted: "var(--charcoal-800)",
   surface: "var(--charcoal-700)",
@@ -262,8 +264,8 @@ const ember: ThemeDefinition = {
     "surface-foreground": "var(--neutral-50)",
     "surface-muted-foreground": "var(--neutral-400)",
 
-    // The charcoal page is lighter than the old near-black one, so the text
-    // tiers sit a step lighter too: subtle text reads at 4.5:1 on a card.
+    // Text sits on charcoal cards and popovers as well as the black page, so
+    // the tiers sit a step lighter: subtle text reads at 4.5:1 on a card.
     "muted-foreground": "var(--neutral-400)",
     "subtle-foreground": "var(--neutral-450)",
 
@@ -273,8 +275,8 @@ const ember: ThemeDefinition = {
     ring: "var(--orange-400)",
 
     // The fill is the light half's Deep Coral, so a sent message and a button
-    // keep a white label (4.6:1). As text the fill reads under 4:1 on the
-    // charcoal page, and the coral at 4.2:1 on a popover, so links and
+    // keep a white label (4.6:1). As text the fill reads under 4:1 on a
+    // charcoal card, and the coral at 4.2:1 on a popover, so links and
     // highlighted labels take the lighter peach step.
     primary: "var(--orange-550)",
     "primary-foreground": "var(--neutral-0)",

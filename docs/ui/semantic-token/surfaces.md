@@ -33,9 +33,9 @@ Every dark half, the pastel themes' included, maps the surfaces to the same step
 
 | Token | Ember light | Ember dark | Ash light | Slate light | Slate dark |
 |---|---|---|---|---|---|
-| `--background` | `--neutral-50` | `--charcoal-900` | `--neutral-50` | `--neutral-50` | `--charcoal-900` |
-| `--chat-canvas` | `--neutral-50` | `--charcoal-900` | `--neutral-50` | `--neutral-50` | `--charcoal-900` |
-| `--app-canvas` | `--neutral-25` | `--charcoal-900` | `--neutral-25` | `--neutral-0` | `--charcoal-900` |
+| `--background` | `--neutral-50` | `--charcoal-950` | `--neutral-50` | `--neutral-50` | `--charcoal-950` |
+| `--chat-canvas` | `--neutral-50` | `--charcoal-950` | `--neutral-50` | `--neutral-50` | `--charcoal-950` |
+| `--app-canvas` | `--neutral-25` | `--charcoal-950` | `--neutral-25` | `--neutral-0` | `--charcoal-950` |
 | `--surface` | `--neutral-25` | `--charcoal-700` | `--neutral-25` | `--neutral-0` | `--charcoal-700` |
 | `--surface-muted` | `--neutral-100` | `--charcoal-800` | `--neutral-150` | `--neutral-100` | `--charcoal-800` |
 | `--surface-elevated` | `--neutral-0` | `--charcoal-500` | `--neutral-0` | `--neutral-0` | `--charcoal-500` |

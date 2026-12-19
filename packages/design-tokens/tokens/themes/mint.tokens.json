@@ -191,7 +191,13 @@
           "components": [0.21, 0.004, 210]
         }
       },
-      "$description": "The dark surface ladder: page, recessed, raised, floating and overlay steps, .02 OKLab L apart at the theme's dark hue and chroma."
+      "$description": "The dark surfaces: 950 is the true-black page, where OLED pixels switch off; 900 to 100 are the recessed, raised, floating and overlay steps, .02 OKLab L apart at the theme's dark hue and chroma.",
+      "950": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0, 0, 0]
+        }
+      }
     },
     "red": {
       "$extends": "{ramp.red}"

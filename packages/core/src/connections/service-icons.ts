@@ -28,7 +28,7 @@ export const SERVICE_ICON_MANIFEST = fileURLToPath(
  */
 const DARK_OF_LIGHT: Readonly<Record<string, string>> = {
   "#1a130f": "#f4f3ef",
-  "#f4f3ef": "#1c1714",
+  "#f4f3ef": "#000000",
   "#fdfcf9": "#25211e",
   "#ece6de": "#393431",
 };

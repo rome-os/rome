@@ -383,7 +383,7 @@ Selection controls keep their glyph geometry inside accessible labels or their c
 
 ## Elevation & Depth
 
-Rome is flat at rest. Two context canvases sit beneath three content depths: a raised card (`surface`), a recessed region inside a card (`surface-muted`), and a floating layer (`surface-elevated`). Chat uses `chat-canvas`; compact app UI uses the brighter `app-canvas`; dashboard pages without a dedicated context use `background`. A canvas and card may share a fill, so the card's hairline border must still carry its boundary. In dark mode every theme reads the same charcoal ladder: a warm charcoal page (`#1c1714` under Ember), and each layer one even step lighter, so a card, a popover and a menu stand apart where a shadow does not show. That is why depth names describe position rather than lightness.
+Rome is flat at rest. Two context canvases sit beneath three content depths: a raised card (`surface`), a recessed region inside a card (`surface-muted`), and a floating layer (`surface-elevated`). Chat uses `chat-canvas`; compact app UI uses the brighter `app-canvas`; dashboard pages without a dedicated context use `background`. A canvas and card may share a fill, so the card's hairline border must still carry its boundary. In dark mode every theme reads the same ladder: a true-black page, so an OLED screen switches those pixels off, and warm charcoal layers above it, each one even step lighter, so a card, a popover and a menu stand apart where a shadow does not show. That is why depth names describe position rather than lightness.
 
 Shadows appear as a response to state or to floating. A card takes `shadow-4` on hover. A checked segment takes `shadow-1`, and the active sidebar row takes `shadow-4` with one outer edge. Menus, popovers, and selects take `shadow-4` with a 10% ink ring, and a submenu that opens beside a menu takes `shadow-10`. Dialogs and sheets take `shadow-25` over their backdrop. Nothing else in the kit casts. A dashboard page that paints `shadow-1` on a resting card is unfinished migration, not a pattern.
 
@@ -400,7 +400,7 @@ Dark mode deepens the ink (alpha 0.4 to 0.7) and widens the blur, because a 10% 
 
 **The Achromatic Ink Rule.** Every shadow is black at an alpha. A tinted shadow would fork per theme.
 
-**The Nothing Below the Page Rule.** In dark mode no surface sits below the page it rests on, on any platform. A raised layer, a floating control, a menu and a drawer each lighten a step, and a floating one carries a hairline, because a shadow does not show on a near-black page. The apps' ladder is in [`docs/ui/semantic-token/app-surfaces.md`](docs/ui/semantic-token/app-surfaces.md).
+**The Nothing Below the Page Rule.** In dark mode no surface sits below the page it rests on, on any platform. A raised layer, a floating control, a menu and a drawer each lighten a step, and a floating one carries a hairline, because a shadow does not show on a black page. The page itself is true black, the bottom of the scale, so the rule holds by construction. The apps' ladder is in [`docs/ui/semantic-token/app-surfaces.md`](docs/ui/semantic-token/app-surfaces.md).
 
 ## Shapes
 

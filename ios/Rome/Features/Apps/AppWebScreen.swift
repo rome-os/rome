@@ -562,7 +562,7 @@ enum DemoApp {
     <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>
     :root { color-scheme: light dark; --bg:#F4F3EF; --card:#fff; --fg:#1A130F; --sub:#6F5C50; --accent:#D86F4C; }
-    @media (prefers-color-scheme: dark) { :root { --bg:#1C1714; --card:#25211E; --fg:#F4F3EF; --sub:#C0B4A7; } }
+    @media (prefers-color-scheme: dark) { :root { --bg:#000000; --card:#25211E; --fg:#F4F3EF; --sub:#C0B4A7; } }
     body { margin:0; padding:20px; background:var(--bg); color:var(--fg); font:16px -apple-system, system-ui; }
     h1 { font-size:24px; margin:8px 0 4px; } p { color:var(--sub); margin:0 0 18px; }
     .row { display:flex; align-items:center; gap:12px; background:var(--card); border-radius:14px; padding:14px 16px; margin-bottom:10px; }
@@ -581,7 +581,7 @@ enum DemoApp {
     <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>
     :root { color-scheme: light dark; --bg:#F4F3EF; --card:#fff; --fg:#1A130F; --sub:#6F5C50; }
-    @media (prefers-color-scheme: dark) { :root { --bg:#1C1714; --card:#25211E; --fg:#F4F3EF; --sub:#C0B4A7; } }
+    @media (prefers-color-scheme: dark) { :root { --bg:#000000; --card:#25211E; --fg:#F4F3EF; --sub:#C0B4A7; } }
     body { margin:0; padding:20px; background:var(--bg); color:var(--fg); font:16px -apple-system, system-ui; }
     h1 { font-size:24px; margin:8px 0 4px; } p { color:var(--sub); margin:0 0 18px; }
     .card { background:var(--card); border-radius:14px; padding:14px 16px; margin-bottom:10px; }

@@ -31,7 +31,7 @@ The surfaces alias Ember's `--neutral-*` steps in light and its `--charcoal-*` l
 
 | Token | Light | Dark | Web token on the same step |
 |---|---|---|---|
-| `canvas` | `--neutral-50` | `--charcoal-900` | `chat-canvas` |
+| `canvas` | `--neutral-50` | `--charcoal-950` (true black) | `chat-canvas` |
 | `surface-sunken` | `--neutral-100` | `--charcoal-800` | `surface-muted` |
 | `surface-raised` | `--neutral-0` | `--charcoal-700` | `surface` |
 | `surface-floating` | `--neutral-0` | `--charcoal-500` | `surface-elevated` |
@@ -50,7 +50,7 @@ The component colors:
 | `elevated`, `secondary-card` | `surface-raised` | `surface-raised` |
 | `drawer-selected` | `surface-raised` | `surface-floating` |
 | `sheet` | `canvas` | `surface-floating` |
-| `glass` (Android) | `--neutral-0` at 88% | `--charcoal-500` at 88% |
+| `glass` (Android) | `--neutral-0` at 88% | `--charcoal-500` at 94%, so it stays above a bubble over the black page |
 | `menu` (Android), `mark-fill` | `surface-raised` or `surface-overlay` | `surface-overlay` |
 | `segment-thumb` | `surface-raised` | `--neutral-650`, so it stands above a `secondary-fill` track inside a card |
 | `drawer-page` | `--neutral-250` | `canvas` |
@@ -62,7 +62,7 @@ The component colors:
 
 ## Constraints
 
-- In dark mode no surface sits below `canvas`. A step below the page reads as a hole, and a shadow does not show on it. `[mech]`
+- In dark mode `canvas` is true black, so an OLED screen switches the page's pixels off, as Apple's dark base layer does. Every other surface sits above it; a shadow does not show on it, so a floating layer carries `hair`. `[mech]`
 - In dark mode `canvas`, `surface-raised`, `surface-floating` and `surface-overlay` stand at least 4 L* apart, and `surface-sunken` sits between the page and a raised surface. `tokens.test.ts` checks both. `[mech]`
 - In light mode every layer above the page is white: a floating or overlay layer is told apart by its shadow and `hair`, not its fill. `[mech]`
 - A floating or overlay layer carries `hair` in dark mode, because its step alone does not part it from a raised surface behind it. `[mech]`

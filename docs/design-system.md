@@ -15,7 +15,7 @@ Within layer 1, tokens are primitive or semantic.
 
 **Primitive** tokens are the raw palette, named for the value: `--neutral-500`, `--red-400`, `--orange-300`. A primitive is never named for a role. It says what color it is, and which role reads it is the theme mapping's job.
 
-The scale is a fixed set of 121 names: `--neutral-*`, the dark surface ladder `--charcoal-*`, and nine hue ramps. Every theme carries all of them with its own values, so Ember's `--neutral-100` is warm linen and Slate's is a cool grey. These are plain custom properties, deliberately not in `@theme`, so Tailwind emits no utilities for the palette steps. See [`ui/primitive-token/color-primitives.md`](ui/primitive-token/color-primitives.md).
+The scale is a fixed set of 122 names: `--neutral-*`, the dark surface ladder `--charcoal-*`, and nine hue ramps. Every theme carries all of them with its own values, so Ember's `--neutral-100` is warm linen and Slate's is a cool grey. These are plain custom properties, deliberately not in `@theme`, so Tailwind emits no utilities for the palette steps. See [`ui/primitive-token/color-primitives.md`](ui/primitive-token/color-primitives.md).
 
 **Semantic** tokens are named by intent: `--chat-canvas`, `--app-canvas`, `--primary`, `--destructive`. Each source mapping points at a primitive step. The mapping is per theme, with a `light` and a `dark` half. That is what lets Ember map `--info` to its orange while Slate maps it to blue, without either primitive name lying.
 

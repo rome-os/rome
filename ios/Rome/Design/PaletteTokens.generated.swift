@@ -3,9 +3,10 @@
 import SwiftUI
 
 extension Palette {
-    /// Semantic. The page: the lowest layer every screen starts from. In dark nothing sits below it
-    /// (web `chat-canvas`).
-    static let canvas = dynamic(0xF4F3EF, 0x1C1714)
+    /// Semantic. The page: the lowest layer every screen starts from. In dark it is true black, so
+    /// an OLED screen switches those pixels off, and every layer above it climbs the charcoal
+    /// ladder (web `chat-canvas`).
+    static let canvas = dynamic(0xF4F3EF, 0x000000)
     /// Semantic. A region recessed into the page or into a raised surface: darker than what holds
     /// it (web `surface-muted`).
     static let surfaceSunken = dynamic(0xEFE9E1, 0x201C19)
@@ -25,7 +26,7 @@ extension Palette {
     /// Semantic. The strongest fill: a selected track, a chart's plain bars.
     static let fillStrong = dynamic(rgba: (0x1A130F, 0.12), (0xF4F3EF, 0.14))
     /// Component. The page of Chat, Apps and the Agent page.
-    static let bg = dynamic(0xF4F3EF, 0x1C1714)
+    static let bg = dynamic(0xF4F3EF, 0x000000)
     /// Component. A half-height sheet over a page.
     static let sheet = dynamic(0xF4F3EF, 0x2F2A27)
     /// Component. A raised layer on the page: the header's avatar disc, a card in a chat.
@@ -49,10 +50,10 @@ extension Palette {
     static let drawerField = dynamic(rgba: (0x1A130F, 0.05), (0xF4F3EF, 0.07))
     /// Component. The page pushed aside by the open drawer: dimmed in light, kept at the page in
     /// dark so the raised board stands a full step above it.
-    static let drawerPage = dynamic(0xE5DFD6, 0x1C1714)
+    static let drawerPage = dynamic(0xE5DFD6, 0x000000)
     /// Component. A second-level page (Settings, an app): the same page as Chat, with its groups on
     /// `secondary-card`.
-    static let secondaryPage = dynamic(0xF4F3EF, 0x1C1714)
+    static let secondaryPage = dynamic(0xF4F3EF, 0x000000)
     /// Component. A grouped list's card on a second-level page.
     static let secondaryCard = dynamic(0xFFFFFF, 0x25211E)
     /// Component. An icon tile or a track inside a `secondary-card`.

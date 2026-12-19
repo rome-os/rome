@@ -12,7 +12,8 @@ import androidx.compose.ui.graphics.Color
 @Immutable
 class RomeColors(
     /**
-     * Semantic. The page: the lowest layer every screen starts from. In dark nothing sits below it
+     * Semantic. The page: the lowest layer every screen starts from. In dark it is true black, so
+     * an OLED screen switches those pixels off, and every layer above it climbs the charcoal ladder
      * (web `chat-canvas`).
      */
     val canvas: Color,
@@ -110,7 +111,8 @@ class RomeColors(
     val hair: Color,
     /**
      * Component. A control floating over the page (header buttons, composer, status capsule):
-     * `surface-floating` at 88%. iOS draws system glass instead.
+     * `surface-floating` at 88% in light and 94% in dark, where the black page would pull a thinner
+     * veil down to a bubble's step. iOS draws system glass instead.
      */
     val glass: Color,
     /**
@@ -287,7 +289,7 @@ internal val LightColors = RomeColors(
 )
 
 internal val DarkColors = RomeColors(
-    canvas = Color(0xFF1C1714),
+    canvas = Color(0xFF000000),
     surfaceSunken = Color(0xFF201C19),
     surfaceRaised = Color(0xFF25211E),
     surfaceFloating = Color(0xFF2F2A27),
@@ -295,7 +297,7 @@ internal val DarkColors = RomeColors(
     fillSubtle = Color(0x12F4F3EF),
     fill = Color(0x1AF4F3EF),
     fillStrong = Color(0x24F4F3EF),
-    bg = Color(0xFF1C1714),
+    bg = Color(0xFF000000),
     sheet = Color(0xFF2F2A27),
     elevated = Color(0xFF25211E),
     markFill = Color(0xFF393431),
@@ -305,8 +307,8 @@ internal val DarkColors = RomeColors(
     drawer = Color(0xFF25211E),
     drawerSelected = Color(0xFF2F2A27),
     drawerField = Color(0x12F4F3EF),
-    drawerPage = Color(0xFF1C1714),
-    secondaryPage = Color(0xFF1C1714),
+    drawerPage = Color(0xFF000000),
+    secondaryPage = Color(0xFF000000),
     secondaryCard = Color(0xFF25211E),
     secondaryFill = Color(0x1AF4F3EF),
     segmentThumb = Color(0xFF4C4643),
@@ -315,7 +317,7 @@ internal val DarkColors = RomeColors(
     faint = Color(0xFFB0A294),
     outline = Color(0xFFB0A294),
     hair = Color(0x1AFFFFFF),
-    glass = Color(0xE02F2A27),
+    glass = Color(0xF02F2A27),
     glassEdge = Color(0x1AFFFFFF),
     menu = Color(0xFF393431),
     grabber = Color(0x38FFFFFF),

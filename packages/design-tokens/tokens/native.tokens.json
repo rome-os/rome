@@ -5,7 +5,7 @@
     "light": {
       "canvas": {
         "$value": "{ember.neutral.50}",
-        "$description": "Semantic. The page: the lowest layer every screen starts from. In dark nothing sits below it (web `chat-canvas`)."
+        "$description": "Semantic. The page: the lowest layer every screen starts from. In dark it is true black, so an OLED screen switches those pixels off, and every layer above it climbs the charcoal ladder (web `chat-canvas`)."
       },
       "surface-sunken": {
         "$value": "{ember.neutral.100}",
@@ -120,7 +120,7 @@
       },
       "glass": {
         "$value": "{ember.neutral.0}",
-        "$description": "Component. A control floating over the page (header buttons, composer, status capsule): `surface-floating` at 88%. iOS draws system glass instead.",
+        "$description": "Component. A control floating over the page (header buttons, composer, status capsule): `surface-floating` at 88% in light and 94% in dark, where the black page would pull a thinner veil down to a bubble's step. iOS draws system glass instead.",
         "$extensions": { "cc.romeos": { "alpha": 0.88, "platforms": ["android"] } }
       },
       "glass-edge": {
@@ -385,7 +385,7 @@
       }
     },
     "dark": {
-      "canvas": { "$value": "{ember.charcoal.900}" },
+      "canvas": { "$value": "{ember.charcoal.950}" },
       "surface-sunken": { "$value": "{ember.charcoal.800}" },
       "surface-raised": { "$value": "{ember.charcoal.700}" },
       "surface-floating": { "$value": "{ember.charcoal.500}" },
@@ -433,7 +433,7 @@
       },
       "glass": {
         "$value": "{ember.charcoal.500}",
-        "$extensions": { "cc.romeos": { "alpha": 0.88, "platforms": ["android"] } }
+        "$extensions": { "cc.romeos": { "alpha": 0.94, "platforms": ["android"] } }
       },
       "glass-edge": {
         "$value": "{native.dark.hair}",
