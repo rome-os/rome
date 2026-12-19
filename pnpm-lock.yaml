@@ -441,6 +441,9 @@ importers:
       turndown:
         specifier: ^7.2.4
         version: 7.2.4
+      undici:
+        specifier: 7.29.0
+        version: 7.29.0
       uuid:
         specifier: ^13.0.0
         version: 13.0.0
