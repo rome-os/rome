@@ -93,7 +93,7 @@
       "700": { "$value": { "colorSpace": "oklch", "components": [0.27, 0.06, 135] } }
     },
     "orange": {
-      "$description": "The ember family. Steps 500 to 600 span .04 lightness and differ mainly in chroma: the deeper variants Ash needs to clear AA against its lighter surfaces. Step 550 is the brand coral one step deeper and carries `primary` on every platform; 700 is its hover. Steps 650 and 850 are browner; no theme reads them, and they stay because the palette is part of the app token contract.",
+      "$description": "The ember family. Steps 500 to 600 span .04 lightness and differ mainly in chroma: the deeper variants that clear AA where the coral does not. Step 550 is the brand coral one step deeper and carries `primary` on every platform; 700 is its hover. Steps 650 and 850 are browner; no theme reads them, and they stay because the palette is part of the app token contract.",
       "50": {
         "$value": { "colorSpace": "srgb", "components": [1, 0.9176, 0.851], "hex": "#ffead9" }
       },
