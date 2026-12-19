@@ -21,6 +21,9 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.rememberLifecycleOwner
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavMetadataKey
 import androidx.navigation3.runtime.contains
@@ -83,7 +86,11 @@ private class SheetScene<T : Any>(
     override val metadata: Map<String, Any> = Sheet.still
 
     override val content: @Composable () -> Unit = {
-        under.Content()
+        // The page under the card is not in front: it holds at STARTED, as under a page on a phone,
+        // so what waits for it to show (a card's link) waits for the card to close.
+        CompositionLocalProvider(LocalLifecycleOwner provides rememberLifecycleOwner(maxLifecycle = Lifecycle.State.STARTED)) {
+            under.Content()
+        }
         SheetCard(pages, onBack, onDismiss)
     }
 

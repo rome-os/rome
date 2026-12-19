@@ -115,6 +115,8 @@ fun ChatDrawer(
     list: LazyListState,
     /** Which open chat stays out of Older; the shell's, so a screen that covers the chat and leaves does not decide again. */
     hold: OpenHold,
+    /** The archive, delete or unarchive under way; the shell's, so its question still comes when another chat replaces this one. */
+    retire: Retire,
 ) {
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
@@ -124,7 +126,6 @@ fun ChatDrawer(
     var folded by remember(fold) { mutableStateOf(fold.folded) }
     var olderOpen by remember(fold) { mutableStateOf(fold.olderOpen) }
     var archivedOpen by remember(fold) { mutableStateOf(fold.archivedOpen) }
-    val retire = remember(workspace) { Retire(workspace) }
 
     LaunchedEffect(open) { if (open) workspace.refreshArchived() }
     // The chat on screen is read as it shows: its count leaves the list now.
@@ -547,7 +548,7 @@ private fun Modifier.rowCard(selected: Boolean): Modifier {
  * when there is something to move or stop, and an unarchive only when follows its archive
  * moved to Chat are still there. One at a time.
  */
-private class Retire(val workspace: Workspace) {
+class Retire(internal val workspace: Workspace) {
     sealed interface Ask {
         val chat: ConciergeChat
         data class Delete(override val chat: ConciergeChat, val work: ConciergeChatWork?) : Ask

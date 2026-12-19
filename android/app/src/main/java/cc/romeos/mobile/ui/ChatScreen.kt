@@ -117,9 +117,11 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     // closed place from its sheet, which a wide window leaves empty.
     val drawer = remember(wide) { DrawerState(DrawerValue.Closed) }
     // The drawer is drawn inside the chat's screen, which a newly opened chat replaces: where its
-    // list stands lives here, so the next chat's drawer opens where the last one was.
-    val drawerList = remember(workspace) { LazyListState() }
+    // list stands lives here, so the next chat's drawer opens where the last one was, and is saved,
+    // so it stays there when the activity is recreated (an appearance change).
+    val drawerList = rememberSaveable(workspace, saver = LazyListState.Saver) { LazyListState() }
     val drawerHold = remember(workspace) { OpenHold() }
+    val drawerRetire = remember(workspace) { Retire(workspace) }
     val scope = rememberCoroutineScope()
     // A chat's Settings, over the chat while open; the workspace keeps them and their edits.
     val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
@@ -180,6 +182,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
             scope = scope,
             list = drawerList,
             hold = drawerHold,
+            retire = drawerRetire,
         )
     }
     // On a phone the chat list slides out over the page at the foot of the stack (the chat, or the blank page
