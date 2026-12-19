@@ -18,3 +18,9 @@ export {
   isPublicIpv4,
   remoteMcpFetch,
 } from "./mcp/network.js";
+export {
+  compileOutputSchema,
+  createRemoteMcpClient,
+  createRemoteMcpTransport,
+} from "./mcp/protocol.js";
+export { discoverMcpCatalog } from "./mcp/catalog.js";

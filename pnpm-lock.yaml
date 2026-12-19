@@ -291,6 +291,9 @@ importers:
       '@larksuiteoapi/node-sdk':
         specifier: ^1.68.0
         version: 1.68.0(bufferutil@4.1.0)(utf-8-validate@5.0.10)
+      '@modelcontextprotocol/sdk':
+        specifier: 1.29.0
+        version: 1.29.0(zod@4.3.6)
       '@mozilla/readability':
         specifier: ^0.6.0
         version: 0.6.0
