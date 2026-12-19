@@ -192,6 +192,8 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                         CompositionLocalProvider(LocalAgentZoom provides this) {
                             NavDisplay(
                                 backStack = screens,
+                                // A page pushed in, and the one it covers sliding out, stay in the chat's pane: never over the pinned list.
+                                modifier = Modifier.clipToBounds(),
                                 sharedTransitionScope = this,
                                 onBack = workspace::back,
                                 entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
