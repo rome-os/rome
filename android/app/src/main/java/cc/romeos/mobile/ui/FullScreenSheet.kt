@@ -20,7 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -112,7 +114,21 @@ private fun <T : Any> Sheet(
     ) {
         // Back still closes it while a drag may not: as the close button does, it lowers it.
         BackHandler(enabled = !canDrag, onBack = onDismiss)
-        Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.statusBars)) { content(value) }
+        Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.statusBars)) {
+            // Lowering, it is closed: what it shows takes no more taps (a Save after Cancel), nor
+            // offers its controls to accessibility services.
+            val lowering = shown == null
+            Box(if (lowering) Modifier.clearAndSetSemantics {} else Modifier) { content(value) }
+            if (lowering) {
+                Box(
+                    Modifier.matchParentSize().pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    },
+                )
+            }
+        }
     }
 }
 
