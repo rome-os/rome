@@ -4,7 +4,7 @@ status: draft
 
 # Between components
 
-What only several components together can do. An item written as `<component>.<item>` is the contract item of that name in that component's doc. This file holds what involves the [mailbox](mailbox.md), and how an account that belongs to nobody comes to count with a role.
+What only several components together can do. An item written as `<component>.<item>` is the contract item of that name in that component's doc. These sections cover deliveries, access, and remote MCP tools.
 
 ## 1. Whenever: an outside service posts for one part of Rome
 
@@ -68,3 +68,28 @@ True only of the whole:
 - An account stops counting with a role from the next message after someone stops trusting its community.
 - A community that Rome left is not trusted when Rome comes back: the place is bound again as another installation, and nobody trusted that one.
 - A guest and an account of another workspace on Slack, a direct message on Discord, and a bot never count with a role this way.
+
+## 5. Remote MCP
+
+[Product requirements P1–P4](../product/remote-mcp/between-concepts.md) govern these handoffs. Each identifier names one owner and its decision.
+
+| ID | Owner | Decision |
+| --- | --- | --- |
+| C1 | [Connections, item 11](connections.md#behavior-at-the-edges) | Which endpoint, response, schema, and catalog revision are safe to use? |
+| C2 | [Connections, item 12](connections.md#behavior-at-the-edges) | Which authorization mode and grant apply to a request? |
+| C3 | [Connections, item 13](connections.md#behavior-at-the-edges) | Which connection survives restart, renewal, or disconnect? |
+| C4 | [Connections, item 14](connections.md#behavior-at-the-edges) | May a call run once, and how is its outcome classified? |
+| T1 | [Agent turns](agent-mcp.md#behavior-at-the-edges) | How does the model list, inspect, and call remote tools? |
+| S1 | [Settings](settings-mcp.md#behavior-at-the-edges) | Which server is being connected, and what warning shows first? |
+| S2 | [Settings](settings-mcp.md#behavior-at-the-edges) | Which submission owns a pending call or outcome? |
+
+### From a message to a result
+
+1. **Settings explains shared access before connecting.** Connections enforces C1–C3. A ready connection exposes all advertised tools at once. Not yet true.
+2. **The agent harness exposes two core actions.** The model lists tools with non-secret server labels, inspects one input schema, and calls a tool. T1 makes both available to every general agent user. Not yet true.
+3. **Connections enforces C4 before dispatch.** The general agent can call any listed tool. A manual call sends once per submission id, bound to its frozen arguments and selection revision. Not yet true.
+4. **Delivery requires a live connection.** A catalog update invalidates an old form without erasing completed results. Disconnect blocks late replies and marks sent calls unknown. Not yet true.
+
+### Failure during a call
+
+**An interrupted call never triggers an automatic retry.** If the remote service may have acted, C4 reports an unknown outcome and S2 shows it. After restart, C3 restores eligible connections and never replays interrupted calls. Not yet true.

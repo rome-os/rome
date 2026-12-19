@@ -68,18 +68,18 @@ The language is the model. The code holds most of it and owes the rest. A reader
 - The guardian and every dashboard admin each have their own Concierge, with their own follows, tasks, brief schedules, quiet hours and time zone. Memory is shared.
 - Each Concierge chat's task list, labelled Tasks, lists its tasks, checks, follows and the routines that send into it, for every member. The owner's main chat also lists their daily briefs, for the owner alone. The dashboard has no checks strip.
 - Rome's own routines, which watch a follow's events or run someone's daily briefs, are routines no one pauses, renames or deletes as a routine. Core decides which routines they are. The Routines page shows a person their own daily briefs read-only and leaves a follow's routines out. A follow and the daily briefs show in Tasks. Mail is collected by core, not by a routine, for as long as its connection lasts.
-- The grant names the account it reaches, by platform and the platform's own id.
+- For account connections, the grant names the account by platform and the platform's own id. Remote MCP connections identify servers without accounts, including when they use tokens or OAuth (planned).
 - At most one connection reaches an account across every kind of connection on its platform.
-- A fix that reaches another account ends the connection and starts a new one to that account, in one step, for every kind of connection, email, WhatsApp and the sign-ins such as GitHub included. The dashboard says so when the setup finishes.
+- A fix that reaches another account ends the connection and starts a new one to that account, in one step, for every account connection, email, WhatsApp and the sign-ins such as GitHub included. The dashboard says so when the setup finishes.
 - Connecting through a setup flow is one step: the connection exists only once setup succeeds.
 - What a connection lets Rome do is fixed by its kind.
 - Connections answers working, needs setup or broken for each connection, and the dashboard shows it as given.
 - The dashboard chat is Rome's own channel, not a connection.
 - Rome's account record knows its platform and the platform's own id.
 - An account's connection is found by its platform and the platform's own id: the connection whose live grant reaches them.
-- Every kind of connection declares one grant, and everything a connection lets Rome do needs that grant.
-- Rome saves a connection whole, with its one grant.
-- Renewing or fixing replaces a connection's grant whole.
+- Each authenticated connection declares one grant, and everything it lets Rome do needs that grant. An explicitly anonymous MCP server works without a grant across restart (planned). Missing credentials never imply anonymous access.
+- Rome saves each authenticated connection whole, with its one grant.
+- Renewing replaces the credential and preserves grant identity. Giving access again creates a new grant.
 - Connecting through a sign-in such as GitHub is one step, and a sign-in Rome rejects leaves no connection behind.
 - Disconnecting ends every connection, whatever its kind, and connecting again makes a new one.
 - Chats keeps a connected account by its account, the platform and the platform's own id. It is made when a connection first reaches the account, and it outlives the connection.
