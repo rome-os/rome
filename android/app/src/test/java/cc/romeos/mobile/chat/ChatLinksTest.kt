@@ -122,6 +122,15 @@ class ChatLinksTest {
         }
     }
 
+    @Test fun attachmentNamesFitTheCacheInUtf8Bytes() {
+        val asset = "0123456789abcdef0123456789abcdef.pdf"
+        val link = "/api/assets/$asset"
+        val fits = "报".repeat(83) + "01.pdf"
+        val tooLong = "报".repeat(84) + ".pdf"
+        assertEquals(fits, ChatLinks.attachment(Upload(fits, link))?.name)
+        assertEquals(asset, ChatLinks.attachment(Upload(tooLong, link))?.name)
+    }
+
     @Test fun aStoredAssetIsAFile() {
         val stored = "0123456789abcdef0123456789abcdef.png"
         assertEquals(file("/api/assets/$stored", stored), link("/api/assets/$stored"))

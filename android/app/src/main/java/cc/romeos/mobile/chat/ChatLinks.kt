@@ -123,6 +123,7 @@ object ChatLinks {
         // Keep the original name instead of the asset id, without changing the stored file type.
         val name = upload.name
         if (name.isBlank() || name == "." || name == ".." || '/' in name || '\\' in name) return file
+        if (name.encodeToByteArray().size > 255) return file
         if (!name.substringAfterLast('.', "").equals(file.name.substringAfterLast('.', ""), ignoreCase = true)) return file
         return file.copy(name = name)
     }
