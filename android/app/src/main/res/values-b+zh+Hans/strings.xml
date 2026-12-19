@@ -165,7 +165,6 @@
     <string name="collapse_input">收起输入框</string>
     <string name="add_photos">添加照片</string>
     <string name="files">文件</string>
-    <string name="remove">移除</string>
     <string name="draft_save_failed">草稿未能保存。请在退出 Rome 前释放存储空间并重新打开此聊天。</string>
     <string name="draft_restore_failed">无法恢复草稿</string>
     <string name="draft_set_aside">暂时搁置</string>

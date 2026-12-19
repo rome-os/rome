@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import androidx.annotation.VisibleForTesting
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.WorkingFolder
 import java.io.File
@@ -314,7 +315,8 @@ class DraftStore(
     private fun folder(chat: String) = File(File(root, safe(instance)), safe(chat))
 
     /** Queues disk work, unless the store is closed. */
-    private fun onDisk(work: () -> Unit) {
+    @VisibleForTesting
+    internal fun onDisk(work: () -> Unit) {
         if (closed.get()) return
         diskScope.launch { work() }
     }

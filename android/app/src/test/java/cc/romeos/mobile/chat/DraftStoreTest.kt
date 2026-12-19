@@ -5,6 +5,8 @@ import cc.romeos.mobile.net.upload
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -169,12 +171,21 @@ class DraftStoreTest {
         store.save("chat-1", Draft("look", listOf(photo())))
         store.flush()
         val ui = StandardTestDispatcher()
-        val read = launch(ui, start = CoroutineStart.UNDISPATCHED) { store.live("chat-1") }
+        // A fast disk can finish before live suspends, handing the copies to the caller before cancellation.
+        val gate = CountDownLatch(1)
+        store.onDisk { gate.await(10, TimeUnit.SECONDS) }
+        val read = try {
+            launch(ui, start = CoroutineStart.UNDISPATCHED) { store.live("chat-1") }
+        } finally {
+            gate.countDown()
+        }
         store.flush()
+        assertTrue(read.isActive)
         assertEquals(1, shown.walk().count { it.isFile })
         read.cancel()
         ui.scheduler.runCurrent()
         read.join()
+        assertTrue(read.isCancelled)
         store.flush()
         assertEquals(0, shown.walk().count { it.isFile })
         assertEquals(1, store.live("chat-1")!!.files.size)

@@ -15,7 +15,7 @@ data class PendingSend(
     val id: String,
     val text: String,
     val state: SendState = SendState.Sending,
-    /** The files it carries, by name and local `content://` address, drawn until the stored message replaces it. */
+    /** Local picks until the receipt or stored message supplies the server links. */
     val uploads: List<Upload> = emptyList(),
     val replyTo: Quote? = null,
     /**

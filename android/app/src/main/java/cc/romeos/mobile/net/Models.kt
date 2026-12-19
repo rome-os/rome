@@ -137,7 +137,12 @@ data class ThreadPage(val messages: List<ChatMessage> = emptyList(), val hasOlde
 
 /** `POST /chat/sessions/:id/turns`. */
 @Serializable
-data class CreatedTurn(val turnId: String? = null, val inputId: String? = null, val disposition: String? = null)
+data class CreatedTurn(
+    val turnId: String? = null,
+    val inputId: String? = null,
+    val disposition: String? = null,
+    val content: String? = null,
+)
 
 /** One in-flight turn of `GET /chat/sessions/:id/turns`. */
 @Serializable

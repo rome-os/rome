@@ -691,7 +691,7 @@ class ChatStore(
         val messageId = rowKey.substringBefore(':')
         val message = messages.firstOrNull { it.id == messageId && it.isUser } ?: return
         val parts = Part.parse(message.content)
-        val (text, uploads) = Upload.split(parts.filterIsInstance<Part.Text>().joinToString("\n\n") { it.text })
+        val (text, uploads) = Upload.fromParts(parts)
         val quote = parts.firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
         scope.launch {
             // Keep the original visible while reading its files. A second tap must not create another copy.
@@ -743,7 +743,7 @@ class ChatStore(
         }
         publish { it }
         scope.launch {
-            val result = try {
+            val receipt = try {
                 api.send(
                     sessionId,
                     send.text,
@@ -752,11 +752,11 @@ class ChatStore(
                     replyTo = send.replyTo?.messageId,
                     files = files.map { it.file },
                 )
-                SendState.Sent
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                SendState.Failed
+                null
             }
+            val result = if (receipt == null) SendState.Failed else SendState.Sent
             if (result == SendState.Sent) drafts?.delivered(sessionId, send.id)
             else if (stopped) drafts?.release(send.id)
             if (stopped || pending.none { it.id == send.id }) {
@@ -764,13 +764,20 @@ class ChatStore(
                 return@launch
             }
 
+            // A repeated send or an older Rome can omit content. In that case the next read supplies the links.
+            val stored = receipt?.content?.takeIf { files.isNotEmpty() }?.let { content ->
+                Upload.fromParts(Part.parse(content)).second.takeIf { it.size == files.size }
+            }
             if (result == SendState.Sent) {
-                // Only a local photo preview still needs its working file until the stored row arrives.
-                val (previews, done) = files.partition { it.localUri.startsWith("file:") && it.file.mimeType.startsWith("image/") }
+                val (previews, done) = files.partition {
+                    stored == null && it.localUri.startsWith("file:") && Upload(it.file.name, it.localUri).isImage
+                }
                 drafts?.discard(done)
                 pendingFiles[send.id] = previews
             }
-            pending = pending.map { if (it.id == send.id) it.copy(state = result) else it }
+            pending = pending.map {
+                if (it.id == send.id) it.copy(state = result, uploads = stored ?: it.uploads) else it
+            }
             publish { it }
             if (result == SendState.Sent) refresh()
         }
