@@ -11,3 +11,10 @@ export { DrizzleConnectionsRepository } from "./repository-db.js";
 export { ConnectionRegistry, type ConnectionRegistryDeps } from "./registry.js";
 export type { ConnectParticipant } from "./setup/types.js";
 export type { Command, CommandOptionSpec, CommandSpec, Commands } from "./command.js";
+export {
+  activeExchange,
+  boundMcpResponse,
+  isPublicHttpsEndpoint,
+  isPublicIpv4,
+  remoteMcpFetch,
+} from "./mcp/network.js";

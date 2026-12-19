@@ -187,6 +187,16 @@ describe("withTracingSuppressed", () => {
     expect(await refusedFetchSpans()).toEqual([]);
   });
 
+  it("keeps signed remote MCP URLs out of exported spans", async () => {
+    const { remoteMcpFetch } = await import("./connections/index.js");
+    const sentinel = "signed-url-sentinel";
+    await remoteMcpFetch(`https://mcp.invalid/${sentinel}?token=${sentinel}`).catch(
+      () => undefined,
+    );
+    expect(await refusedFetchSpans()).toEqual([]);
+    expect(exporter.getFinishedSpans().map((span) => span.attributes)).toEqual([]);
+  });
+
   it("returns the wrapped result and rethrows its error", async () => {
     await expect(withTracingSuppressed(async () => 42)).resolves.toBe(42);
     await expect(
