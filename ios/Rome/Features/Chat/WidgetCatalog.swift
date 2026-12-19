@@ -743,7 +743,7 @@ private struct WidgetChoicePicker: View {
                         if let description = option.description {
                             Text(verbatim: description)
                                 .romeFont(CardScale.caption)
-                                .foregroundStyle(selected ? Color.white.opacity(0.8) : Palette.sub)
+                                .foregroundStyle(selected ? Palette.onPrimary : Palette.sub)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
