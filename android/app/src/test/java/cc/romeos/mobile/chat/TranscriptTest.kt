@@ -188,7 +188,7 @@ class TranscriptTest {
     }
 
     @Test fun pendingSendsGoLastUntilStored() {
-        val pending = listOf(PendingSend("p1", "on its way"), PendingSend("p2", "lost", failed = true))
+        val pending = listOf(PendingSend("p1", "on its way"), PendingSend("p2", "lost", state = SendState.Failed))
         val out = rows(listOf(msg("p1", "user", text("on its way"))), pending)
         assertEquals(SendState.Sent, (out[0] as Row.UserText).state)
         assertEquals(Row.UserText("pending-p2", null, "lost", emptyList(), SendState.Failed, null, null), out[1])
