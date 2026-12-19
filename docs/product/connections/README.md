@@ -1,12 +1,12 @@
 ---
-status: agreed
+status: draft
 ---
 
 # Connections
 
 ## Purpose
 
-Connections lets the guardian connect Rome to the outside accounts they use, and know at any time whether each connection can be used and what to do when it cannot.
+Connections lets a person connect Rome to outside accounts and remote servers, and know at any time whether each connection can be used and what to do when it cannot.
 
 ## Core
 

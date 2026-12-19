@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Connections holds the access that the guardian gave Rome to external accounts and to their own devices, and it translates between each platform and Rome.
+Connections holds the access that the guardian gave Rome to external accounts and to their own devices. It also manages remote MCP servers and translates between each platform and Rome.
 
 ## Concepts
 
-The guardian **connects** an **account** by picking a **kind** of connection and giving Rome access. The **connection** then reaches that one account, and it ends when the guardian **disconnects**.
+For an account connection, the guardian **connects** an **account** by picking a **kind** of connection and giving Rome access. The **connection** then reaches that one account, and it ends when the guardian **disconnects**.
 
-**Can Rome use the connection, and if not, what does the guardian do?** A connection is in one **state**, and each state names the one step that fixes it. It is **working** when Rome can do everything its kind offers. It **needs setup** when the platform accepts the access but a **setting** on the platform stops some or all of what the connection does, as when LINE's Use webhook is off: the guardian changes the setting there, and the connection is working again with no reconnect. It is **broken** when only **reconnecting** fixes it, as when the platform stops accepting the access, or Rome cannot tell which account the access reaches. An error that passes by itself is not a state: Rome tries again and the connection stays working.
+**Can Rome use the connection, and if not, what does the guardian do?** A connection is in one **state**, and each state names the one step that fixes it. It is **working** when Rome can do everything its kind offers. It **needs setup** when the platform accepts the access but a **setting** on the platform stops some or all of what the connection does, as when LINE's Use webhook is off: the guardian changes the setting there, and the connection is working again with no reconnect. It is **broken** when only **reconnecting** fixes it, as when the platform stops accepting the access, or an account connection cannot identify its account. An error that passes by itself is not a state: Rome tries again and the connection stays working.
 
 **Can the guardian stop Rome using a connection without ending it?** The guardian **disables** a connection and **enables** it again. Today only a device connection can be disabled, through Live access. A disabled connection keeps its access and is not used, and its state does not matter until it is enabled.
 
@@ -20,7 +20,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 | Word | What it is |
 | --- | --- |
-| Connection | Rome's access to one external account, which the guardian gave so that Rome can chat or act as that account. A Telegram bot is one connection, and the guardian's GitHub sign-in is another. |
+| Connection | Rome's access to an account, device capability, or remote MCP server. A remote MCP connection identifies a server even when it needs no account. A Telegram bot is one connection, and the guardian's GitHub sign-in is another. |
 | Account | The external account that a connection reaches, named by its platform and the platform's own id for it. |
 | Platform | The outside service where an account lives, such as Telegram, Slack or Feishu. |
 | Official app | An app that Rome itself publishes on a platform, such as Rome's Slack app or Discord bot. Rome Cloud holds its platform credential. |
@@ -37,7 +37,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Setting | One choice on the platform or the device that a connection needs, such as LINE's Use webhook, the repositories a GitHub App is installed on, or the iOS permission for Health. |
 | Setting to check | A setting the connection needs that Rome cannot read on the platform, such as LINE's greeting message. The connection names it and where it is changed, for the guardian to make sure of, and it never changes the state. |
 | Chat link | A link that opens a chat with the account on its platform, with its QR code, such as a LINE account's add-friend link. |
-| Broken | Only reconnecting fixes the connection, as when the platform stops accepting the access after someone changes a Feishu app's secret, or Rome cannot tell which account the access reaches. Rome can neither hear nor speak. |
+| Broken | Only reconnecting fixes the connection, as when the platform stops accepting the access after someone changes a Feishu app's secret, or an account connection cannot identify its account. Rome can neither hear nor speak. |
 | Enable, disable | The guardian's choice whether Rome uses a connection. A disabled connection keeps its access. Only device connections can be disabled, through Live access. |
 | Connect, reconnect, disconnect | To connect, the guardian picks a kind and gives Rome access to one account. Reconnecting the same account keeps the same connection. Disconnecting ends it. |
 | Message | What a platform delivered through a connection: where it was said, who said it, what it says, whom it mentions and what it replies to, all in the platform's own ids. |
@@ -56,7 +56,8 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 ## Constraints
 
-- **One connection, one account.** A connection never moves to another account, and an account never has two connections. Case: connecting a Telegram bot that Rome already reaches is refused.
+- **One account-backed connection reaches one account.** That connection never moves to another account, and an account never has two connections. Case: connecting a Telegram bot that Rome already reaches is refused.
+- **A remote MCP server has a stable connection id without an account.** Account uniqueness and replacement apply only to account connections. The id survives restart. Removing and adding the same server creates a new id. Not yet true.
 - **A connection does what was asked, or it refuses and says why.** It never does something else instead. Case: a private message that the platform cannot show to that one person is refused, and it is not posted where others can read it.
 - **An installation of a Rome official app answers one Rome, the one that a person who may connect it chose.** An installation is one install of an [official app](official-app-installations.md), such as Rome's Slack app, into one place on its platform, such as a Slack workspace, and Rome Cloud holds which Rome each installation answers. Case: connecting a Slack workspace that another Rome holds is refused, and that Rome keeps it until it disconnects.
 
@@ -72,6 +73,10 @@ A **device connection** is the same idea for one **capability** of one of the gu
 8. **It says how each kind connects: through a sign-in on the platform's own page, or through Rome's setup.** A client picks the page it shows from that answer. Not yet true for services through Composio, which connect through a sign-in on Composio's page while the list does not say so.
 9. **With each message, command and press it reports the installation that the sender belongs to, or none.** It reports what the platform says, and nothing about who may use Rome. On Slack the sender belongs when Slack says that the account is an account of that workspace and not a guest. An account of another workspace that writes in a shared chat does not belong, and a direct message from an account of the workspace does. On Discord the sender belongs when the message was written in a chat of that server, and a direct message belongs to no server. A bot belongs to none. A kind that is not an official app reports none. When the platform has not answered, or its answer failed, the report is none, and never the app's own place.
 10. **Of Rome's parts, only it holds a connection's credential, signing secret, read position and call rules, for Talk, Act and Watch alike.** No app holds any of them, and a follower asks Connections what can be watched. For a service through Composio, Composio keeps the access, and Connections holds the rest. Not yet true: Act for GitHub, Slack, Gmail, Outlook, Notion, Shopify and the services through Composio, and Watch for GitHub, Gmail, Outlook and Composio's triggers, still live in the Connector app (rome-os/rome#3552).
+11. **A remote MCP connection reads a bounded catalog from a public IPv4 HTTPS server.** Check the destination at socket creation. Bound response bytes, stream lines, batches, payload structure, pagination, and tool count, and require unique tool names. Reject stale revisions and unsupported output schemas before dispatch. Not yet true.
+12. **A remote MCP server receives only its own authorization.** Support explicit anonymous access, a bearer token, or issuer-bound OAuth. Never fall back to anonymous access when a credential is missing. Bind each callback to one pending flow, and keep credentials, callback queries, and signed addresses out of telemetry, logs, and model definitions. Not yet true.
+13. **A saved remote MCP server survives restart with its authorization.** Persist configuration and grant together. Renewal keeps grant identity and retries temporary outages. Ask for sign-in again only when renewal fails permanently. Disconnect removes configuration and grant, refuses calls not yet sent, leaves calls already sent with an unknown outcome, and drops late replies. Not yet true.
+14. **Every remote MCP call runs against the current tool definition and classifies its reply explicitly.** Bind each selection to connection id, endpoint lifetime, address, auth mode, grant epoch when authenticated, tool name, and catalog revision. Snapshot the selection and validate plain JSON arguments at entry before discovery. Send at most once per call and at most once per manual submission id, returning the existing state or a refusal on concurrent duplicates. Return a validated success only after validation passes, surface explicit rejections (`isError: true`, `MethodNotFound` before execution, or pre-dispatch mismatches) as errors under [action results](../concepts/actions.md#action-results), and report an unknown outcome when a sent call loses its reply, disconnects, conflicts, or fails output validation. Never retry automatically. Not yet true.
 
 ## What it uses
 
@@ -85,7 +90,8 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 
 ### Chosen
 
-- **A connection has one grant.** The grant is the credential that the connection relies on, such as a bot token, a Feishu app's id and secret, or an OAuth sign-in. Reconnecting replaces that one grant.
+- **Connections owns the remote MCP server lifecycle.** It supplies the live endpoint, a disconnect signal, and a way to get the current token for authenticated servers. Its MCP client opens short protocol sessions to discover or call tools. Closing a session leaves the saved connection intact. The agent receives tool selections and results only.
+- **Each authenticated connection uses one grant.** The grant is the credential that the connection relies on, such as a bot token, a Feishu app's id and secret, or an OAuth sign-in. Reconnecting replaces that one grant. Anonymous MCP access is explicit. A missing or invalid credential never enables anonymous access.
 - **Needs setup is fixed on the platform, and broken by a reconnect.** The two never hold together: a setting is read through the grant, so while only a reconnect helps, Rome cannot read the settings. Each kind reads its settings from the platform when the connection starts and again from time to time, and reports them as the platform says.
 - **A state names one step.** Working needs none, needs setup needs the named settings changed, and broken needs a reconnect. A disabled connection needs enabling, if the guardian wants it.
 - **A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
