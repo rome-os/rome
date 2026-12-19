@@ -82,7 +82,9 @@ private fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession,
         ChatSettingsSession.Notice.Failed -> stringResource(R.string.settings_save_failed)
         is ChatSettingsSession.Notice.Server -> n.message
     }
-    val save = session::save
+    // Only the open Settings save: closed, they may still show as the sheet lowers, and a key
+    // on the focused Save (a hardware keyboard) still reaches it there.
+    val save = { if (workspace.chatSettings.value === session) session.save() }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
