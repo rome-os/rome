@@ -532,13 +532,18 @@ class ChatStoreTest {
     }
 
     @Test fun offScreenNothingIsTriedAgainAndComingBackReadsAtOnce() = runBlocking {
+        // Keep the first page in flight until the chat opens. Otherwise the open can start a second read.
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        answer("/api/chat/sessions/c1", json("""{"id":"c1"}"""))
         answer(MESSAGES, json("{}", 503), json("{}", 503))
         val store = store()
         val seen = MutableStateFlow(true)
         store.autoRetryFirst = 600
         store.start(visibility = seen)
-        waitFor { reads() == 1 }
+        waitFor { reads() == 1 && store.state.value.chat != null }
         seen.value = false
+        pageHeld.countDown()
         delay(800)
         assertEquals(1, reads())
         seen.value = true
@@ -883,7 +888,7 @@ class ChatStoreTest {
         answer("/api/chat/sessions/c1/model/follow-default", json("{}", 500), json("""{"id":"c1","followsDefault":true,"pinnedModel":null}"""))
         val store = store()
         store.start()
-        waitFor { store.state.value.rows.lastOrNull() is Row.PinnedHint }
+        waitFor { store.state.value.loaded && store.state.value.rows.lastOrNull() is Row.PinnedHint }
         // An empty chat still shows its blank page, with the hint under it.
         assertTrue(BlankChat.shows(store.state.value, concierge = true))
 
