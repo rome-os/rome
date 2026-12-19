@@ -350,8 +350,8 @@ const KNOWN_FAILURES: KnownFailure[] = [
   },
   {
     pair: "ring/secondary",
-    why: "Same ring step against Ember's light secondary fill, which sits close enough to the accent to blunt the inner edge. The other five theme/modes clear the bar.",
-    measured: { "ember/light": 2.9 },
+    why: "Same ring step against Ember's light secondary fill, which sits close enough to the accent to blunt the inner edge. Sky's dark 500 ring lands a hair under the bar on the shared dark secondary step, which every dark theme keeps so a secondary button shows on a popover.",
+    measured: { "ember/light": 2.9, "sky/dark": 2.98 },
   },
   {
     pair: "brand/background",

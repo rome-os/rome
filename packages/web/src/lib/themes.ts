@@ -687,11 +687,9 @@ const pastelLight = (accent: PastelAccent) =>
 const pastelDark = (accent: PastelAccent) =>
   ({
     ...DARK_SURFACES,
-    // The ring is the accent's 500, held to 3:1 against the 200 primary fill,
-    // so the secondary fill takes a darker step than the other themes' for the
-    // ring to clear 3:1 on it too. The field edge keeps the shared step, so a
-    // field still shows on a popover; the ring meets it at about 2.8:1.
-    secondary: "var(--charcoal-500)",
+    // The ring is the accent's 500, held to 3:1 against the 200 primary fill.
+    // The field edge and the secondary fill keep the shared steps, so both
+    // show on a popover; the ring meets them at about 2.8:1 and 3:1.
     foreground: "var(--neutral-50)",
     "surface-foreground": "var(--neutral-50)",
     "surface-muted-foreground": "var(--neutral-400)",
