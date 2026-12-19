@@ -33,7 +33,10 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Why a sign-in did not finish. */
-enum class AuthError { Cancelled, SignOutFailed, CloudUnauthorized, InstanceNotReady, AccessDenied, NotOwner, SessionRejected, Network, InvalidResponse }
+enum class AuthError {
+    Cancelled, SignOutFailed, StorageUnavailable, ResetFailed, CloudUnauthorized, InstanceNotReady,
+    AccessDenied, NotOwner, SessionRejected, Network, InvalidResponse,
+}
 
 class AuthException(val error: AuthError) : Exception(error.name)
 
@@ -72,12 +75,25 @@ class CloudAuth(
     /** What Rome Cloud is told about this phone. */
     data class DeviceInfo(val name: String, val model: String, val osVersion: String, val appVersion: String)
 
-    private var credential = store.get(KEY_CREDENTIAL)?.let {
-        runCatching { RomeJson.decodeFromString(CloudCredential.serializer(), it) }.getOrNull()
-    }
+    private var credential: CloudCredential? = null
     val hasCredential: Boolean get() = credential != null
 
+    /** An unreadable credential must not look like an empty phone. Retry reads the same entry. */
+    fun restoreCredential() {
+        if (KEY_CREDENTIAL !in store.keys()) return
+        credential = store.get(KEY_CREDENTIAL)?.let {
+            runCatching { RomeJson.decodeFromString(CloudCredential.serializer(), it) }.getOrNull()
+        } ?: throw AuthException(AuthError.StorageUnavailable)
+    }
+
     // Cloud sign-in
+
+    private fun saveSignIn(key: String, value: String) {
+        if (store.set(key, value)) return
+        // Only an empty phone can replace its key without the guardian choosing to reset.
+        if (store.keys().isEmpty() && store.deleteKey() && store.set(key, value)) return
+        throw AuthException(AuthError.StorageUnavailable)
+    }
 
     /** Starts a sign-in at `provider`. The request is kept, so a callback after the app was killed still finishes. */
     fun beginSignIn(provider: LoginProvider): SignInRequest {
@@ -99,7 +115,7 @@ class CloudAuth(
             .addQueryParameter("returnTo", returnTo)
             .build()
         val request = SignInRequest(start.toString(), verifier, state)
-        store.set(KEY_PENDING, RomeJson.encodeToString(SignInRequest.serializer(), request))
+        saveSignIn(KEY_PENDING, RomeJson.encodeToString(SignInRequest.serializer(), request))
         return request
     }
 
@@ -110,8 +126,10 @@ class CloudAuth(
         query: Map<String, String>,
         onAccepted: () -> Unit,
     ): Boolean {
-        val pending = store.get(KEY_PENDING)?.let { RomeJson.decodeFromString(SignInRequest.serializer(), it) }
-            ?: return false
+        if (KEY_PENDING !in store.keys()) return false
+        val pending = store.get(KEY_PENDING)?.let {
+            runCatching { RomeJson.decodeFromString(SignInRequest.serializer(), it) }.getOrNull()
+        } ?: throw AuthException(AuthError.StorageUnavailable)
         val code = try {
             codeFrom(scheme, path, query, pending.state, origin)
         } catch (e: AuthException) {
@@ -136,7 +154,7 @@ class CloudAuth(
         val next = credentialFrom(body) ?: throw AuthException(AuthError.InvalidResponse)
         // The new credential may be another account's: no session of the last one survives it.
         forgetInstanceSessions()
-        store.set(KEY_CREDENTIAL, RomeJson.encodeToString(CloudCredential.serializer(), next))
+        saveSignIn(KEY_CREDENTIAL, RomeJson.encodeToString(CloudCredential.serializer(), next))
         credential = next
         return true
     }
@@ -254,12 +272,13 @@ class CloudAuth(
     data class SignOutResult(val cleared: Boolean, val credential: CloudCredential?)
 
     /** Invalidate outstanding reads before the next account can sign in. */
-    suspend fun endAccount(): SignOutResult {
+    suspend fun endAccount(resetKey: Boolean = false): SignOutResult {
         val old = credential
         credential = null
         // Finish the local write even if the activity closes. Revocation stays cancellable.
         return withContext(NonCancellable + Dispatchers.IO) {
-            SignOutResult(store.clear(), old)
+            val cleared = store.clear() && (!resetKey || store.deleteKey())
+            SignOutResult(cleared, old)
         }
     }
 

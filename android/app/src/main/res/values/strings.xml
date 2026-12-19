@@ -19,6 +19,12 @@
     <string name="setup_failed_hint">Try again in Rome Cloud.</string>
     <string name="open_rome_cloud">Open Rome Cloud</string>
 
+    <string name="error_sign_in_storage">Could not access saved sign-in information</string>
+    <string name="sign_in_storage_hint">Try again. If the problem continues, reset sign-in on this phone.</string>
+    <string name="reset_sign_in">Reset and sign in again</string>
+    <string name="reset_sign_in_title">Reset sign-in on this phone?</string>
+    <string name="reset_sign_in_body">This removes saved sign-in information, unsent drafts and cached files from this phone. Your account and chats stay on your Rome.</string>
+    <string name="error_reset_failed">Could not reset sign-in on this phone</string>
     <string name="error_sign_out_failed">Could not finish signing out on this phone</string>
     <string name="error_cancelled">Sign-in canceled</string>
     <string name="error_cloud_unauthorized">Rome Cloud sign-in expired</string>

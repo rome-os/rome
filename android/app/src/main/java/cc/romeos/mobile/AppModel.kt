@@ -243,7 +243,19 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (phase is Phase.Ready && phase.workspace === held) _preview.value = null else dropPreview()
             }
         }
+        restoreSignIn()
+        update?.checkAtStart()
+    }
+
+    private fun restoreSignIn() {
+        try {
+            auth.restoreCredential()
+        } catch (e: AuthException) {
+            _phase.value = Phase.Failed(e.error)
+            return
+        }
         if (auth.hasCredential) {
+            _phase.value = Phase.Starting
             // The preview first (a disk read), so the open knows it shows one when it fails offline.
             viewModelScope.launch {
                 showPreview()
@@ -253,15 +265,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         } else {
             _phase.value = Phase.SignedOut()
         }
-        update?.checkAtStart()
     }
 
     // Sign-in
 
     /** The page that starts a sign-in at `provider`, for a Custom Tab. */
-    fun beginSignIn(provider: LoginProvider): Uri {
+    fun beginSignIn(provider: LoginProvider): Uri? = try {
+        val request = auth.beginSignIn(provider)
         _phase.value = Phase.SigningIn
-        return Uri.parse(auth.beginSignIn(provider).url)
+        Uri.parse(request.url)
+    } catch (e: AuthException) {
+        _phase.value = Phase.Failed(e.error)
+        null
     }
 
     /** The browser came back without the callback: the sign-in was left. */
@@ -290,21 +305,27 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 aiConsent.forget()
                 loadInstances()
             } catch (e: AuthException) {
-                _phase.value = Phase.SignedOut(e.error)
+                _phase.value = if (e.error == AuthError.StorageUnavailable) Phase.Failed(e.error) else Phase.SignedOut(e.error)
             }
         }
     }
 
     fun retry() {
-        if ((_phase.value as? Phase.Failed)?.error == AuthError.SignOutFailed) return signOut()
-        if (local != null) openLocal(local!!) else loadInstances()
+        when ((_phase.value as? Phase.Failed)?.error) {
+            AuthError.SignOutFailed -> signOut()
+            AuthError.ResetFailed -> resetSignIn()
+            AuthError.StorageUnavailable -> restoreSignIn()
+            else -> if (local != null) openLocal(local!!) else loadInstances()
+        }
     }
 
     private var signingOut = false
 
     fun signOut() = signOut(null)
 
-    private fun signOut(reason: AuthError?) {
+    fun resetSignIn() = signOut(null, resetKey = true)
+
+    private fun signOut(reason: AuthError?, resetKey: Boolean = false) {
         if (signingOut) return
         signingOut = true
         accountPageOpen = false
@@ -324,9 +345,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         forgetAccountFiles()
         _phase.value = Phase.Connecting
         viewModelScope.launch {
-            val result = auth.endAccount()
+            val result = auth.endAccount(resetKey)
             signingOut = false
-            _phase.value = if (result.cleared) Phase.SignedOut(reason) else Phase.Failed(AuthError.SignOutFailed)
+            _phase.value = when {
+                result.cleared -> Phase.SignedOut(reason)
+                resetKey -> Phase.Failed(AuthError.ResetFailed)
+                else -> Phase.Failed(AuthError.SignOutFailed)
+            }
             result.credential?.let { auth.revoke(it) }
         }
     }

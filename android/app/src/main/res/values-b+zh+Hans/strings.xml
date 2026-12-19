@@ -18,6 +18,12 @@
     <string name="setup_failed_hint">请在 Rome Cloud 重试。</string>
     <string name="open_rome_cloud">打开 Rome Cloud</string>
 
+    <string name="error_sign_in_storage">无法访问本机登录信息</string>
+    <string name="sign_in_storage_hint">请重试。如果问题仍然存在，可以重置这台手机上的登录信息。</string>
+    <string name="reset_sign_in">重置并重新登录</string>
+    <string name="reset_sign_in_title">重置本机登录信息？</string>
+    <string name="reset_sign_in_body">这会清除这台手机上的登录信息、未发送的草稿和缓存文件。你的账号和 Rome 中的聊天记录会保留。</string>
+    <string name="error_reset_failed">无法重置本机登录信息</string>
     <string name="error_sign_out_failed">无法在这台手机上完成退出登录</string>
     <string name="error_cancelled">登录已取消</string>
     <string name="error_cloud_unauthorized">Rome Cloud 登录已过期</string>

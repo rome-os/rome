@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun signIn(provider: LoginProvider) {
-        val page = model.beginSignIn(provider)
+        val page = model.beginSignIn(provider) ?: return
         CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(this, page)
     }
 

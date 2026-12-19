@@ -41,9 +41,112 @@ class CloudAuthTest {
     }
 
     /** Rome Cloud on `localhost`, the instance on `127.0.0.1`: two hosts, as in production. */
-    private fun auth(onExpired: () -> Unit = {}) =
-        CloudAuth("http://localhost:${cloud.port}".toHttpUrl(), store, onExpired = onExpired)
+    private fun auth(store: SecretStore = this.store, onExpired: () -> Unit = {}) =
+        CloudAuth("http://localhost:${cloud.port}".toHttpUrl(), store, onExpired = onExpired).apply { restoreCredential() }
     private val instanceOrigin get() = "http://127.0.0.1:${instance.port}"
+
+    @Test fun unreadableCredentialSurvivesUntilRetry() {
+        signedIn()
+        val disk = object : SecretStore by store {
+            var available = false
+            override fun get(key: String) = if (available) store.get(key) else null
+        }
+        val auth = CloudAuth(cloud.url("/"), disk)
+        storageFailure { auth.restoreCredential() }
+        assertFalse(auth.hasCredential)
+        assertTrue("cloud.credential" in store.keys())
+        disk.available = true
+        auth.restoreCredential()
+        assertTrue(auth.hasCredential)
+    }
+
+    @Test fun onlyAnEmptyStoreCanReplaceItsKeyAndRetryTheSameRequestOnce() {
+        val disk = object : SecretStore by store {
+            var writes = 0
+            var deletions = 0
+            override fun set(key: String, value: String?): Boolean {
+                writes++
+                return deletions > 0 && store.set(key, value)
+            }
+            override fun deleteKey(): Boolean {
+                deletions++
+                return true
+            }
+        }
+        val auth = auth(disk)
+        store.set("lastInstance", "saved")
+        storageFailure { auth.beginSignIn(LoginProvider.Google) }
+        assertEquals("saved", store.get("lastInstance"))
+        assertEquals(0, disk.deletions)
+        assertEquals(1, disk.writes)
+        store.clear()
+        val request = auth.beginSignIn(LoginProvider.Google)
+        assertEquals(1, disk.deletions)
+        assertEquals(3, disk.writes)
+        assertTrue(store.get("cloud.pendingSignIn")!!.contains(request.state))
+    }
+
+    @Test fun anUnreadableBrowserRequestIsPreservedAndNeverExchanged() = runTest {
+        val request = auth().beginSignIn(LoginProvider.Google)
+        val disk = object : SecretStore by store {
+            override fun get(key: String): String? = null
+        }
+        storageFailure {
+            auth(disk).completeSignIn(CloudAuth.CALLBACK_SCHEME, "/oauth/callback", callback(request.state)) { fail() }
+        }
+        assertTrue(store.get("cloud.pendingSignIn")!!.contains(request.state))
+        assertEquals(0, cloud.requestCount)
+    }
+
+    @Test fun failedTokenWriteNeverSignsInEvenIfTheKeyWasReplaced() = runTest {
+        val disk = object : SecretStore by store {
+            var attempts = 0
+            override fun set(key: String, value: String?): Boolean {
+                if (key != "cloud.credential") return store.set(key, value)
+                attempts++
+                return false
+            }
+        }
+        val auth = auth(disk)
+        val request = auth.beginSignIn(LoginProvider.Google)
+        cloud.enqueue(json("""{"access_token":"t","token_type":"Bearer","device_session_id":"d"}"""))
+        storageFailure {
+            auth.completeSignIn(CloudAuth.CALLBACK_SCHEME, "/oauth/callback", callback(request.state)) {}
+        }
+        assertFalse(auth.hasCredential)
+        assertEquals(2, disk.attempts)
+    }
+
+    @Test fun resetEndsTheAccountButOnlyDeletesTheKeyAfterACheckedClear() = runTest {
+        signedIn()
+        val disk = object : SecretStore by store {
+            var writable = false
+            var deletions = 0
+            override fun clear() = writable && store.clear()
+            override fun deleteKey(): Boolean {
+                assertTrue(store.keys().isEmpty())
+                deletions++
+                return deletions > 1
+            }
+        }
+        val auth = auth(disk)
+        assertFalse(auth.endAccount(resetKey = true).cleared)
+        assertFalse(auth.hasCredential)
+        assertEquals(0, disk.deletions)
+        disk.writable = true
+        assertFalse(auth.endAccount(resetKey = true).cleared)
+        assertTrue(auth.endAccount(resetKey = true).cleared)
+        assertEquals(2, disk.deletions)
+    }
+
+    private inline fun storageFailure(block: () -> Unit) {
+        try {
+            block()
+            fail("Expected a storage error")
+        } catch (e: AuthException) {
+            assertEquals(AuthError.StorageUnavailable, e.error)
+        }
+    }
 
     @Test fun signInStartsAtTheProviderAndReturnsToTheAuthorizePage() {
         val request = auth().beginSignIn(LoginProvider.Google)
@@ -137,7 +240,7 @@ class CloudAuthTest {
             var writable = false
             override fun clear() = writable && store.clear()
         }
-        val auth = CloudAuth(cloud.url("/"), disk)
+        val auth = CloudAuth(cloud.url("/"), disk).apply { restoreCredential() }
         val result = auth.endAccount()
         assertFalse(result.cleared)
         assertEquals("t", result.credential?.accessToken)
