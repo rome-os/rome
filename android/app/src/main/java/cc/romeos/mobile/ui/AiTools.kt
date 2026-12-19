@@ -273,7 +273,7 @@ private fun Pill(text: String, primary: Boolean, busy: Boolean = false, onClick:
         modifier = Modifier.height(34.dp),
     ) {
         if (busy) {
-            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+            CircularProgressIndicator(strokeWidth = 2.dp, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(14.dp))
         } else {
             Text(text, fontSize = 14.sp, fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium)
         }
