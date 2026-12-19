@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -103,6 +104,32 @@ class NewTopicStartTest {
         space.close()
     }
 
+    @Test fun leavingABlankPageCancelsThePickAndTheNextPageIsEmpty() = runBlocking {
+        val drafts = drafts()
+        val space = workspace(drafts)
+        space.newChat()
+        val first = space.current.value!!.composer
+        first.open()
+        waitFor { first.ready }
+        first.text = "abandoned"
+        val started = CompletableDeferred<Unit>()
+        val job = first.pick(listOf("slow"), photos = false) {
+            started.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }!!
+        withTimeout(5_000) { started.await() }
+        space.open("concierge")
+        withTimeout(5_000) { job.join() }
+        assertTrue(job.isCancelled)
+        space.newChat()
+        val fresh = space.current.value!!.composer
+        fresh.open()
+        waitFor { fresh.ready }
+        assertTrue(fresh.draft.isEmpty)
+        assertNull(drafts.unsent(Workspace.NEW_CHAT, emptySet()))
+        space.close()
+    }
+
     @Test fun aChatStartedAfterTheWorkspaceClosedOnlySends() = runBlocking {
         holdStart = CountDownLatch(1)
         val space = workspace()
@@ -161,7 +188,7 @@ class NewTopicStartTest {
         assertEquals("Device is offline", page.state.value.startFailure)
         assertTrue(page.state.value.rows.isEmpty())
         assertTrue(BlankChat.shows(page.state.value, page.concierge))
-        assertEquals("Fix the build", page.state.value.takenBack?.text)
+        assertEquals("Fix the build", page.composer.text)
         assertEquals(listOf(website, mac), space.newFolders.value)
         assertEquals("notes", space.newApp.value?.id)
 

@@ -293,7 +293,6 @@ fun ChatScreen(
     val place = rememberTranscriptPlace()
     val list = place.list
     val scope = rememberCoroutineScope()
-    var replyTo by remember(store) { mutableStateOf<Quote?>(null) }
     val scroll = rememberTranscriptScroll(place)
     // A reply or card that arrives while the guardian reads above the newest rows puts a dot on the button.
     LaunchedEffect(store, scroll) { store.state.map { it.arrivals }.distinctUntilChanged().collect(scroll::arrivals) }
@@ -367,7 +366,7 @@ fun ChatScreen(
                             list = list,
                             store = store,
                             workspace = workspace,
-                            onReply = { replyTo = it },
+                            onReply = { store.composer.replyTo = it },
                             onQuote = onQuote,
                             scroll = scroll,
                             top = chatTop,
@@ -390,7 +389,7 @@ fun ChatScreen(
                                 onLoad = store::loadThread,
                                 onRetry = store::retryThread,
                                 onClose = store::closeThread,
-                            ) { row -> TranscriptRowView(row, store, workspace, onReply = { replyTo = it }, onQuote = null, inLayer = true) }
+                            ) { row -> TranscriptRowView(row, store, workspace, onReply = { store.composer.replyTo = it }, onQuote = null, inLayer = true) }
                         }
                     }
                     // Never read, and the bar above says why: nothing under it, as on iOS.
@@ -448,13 +447,8 @@ fun ChatScreen(
                             workspace = workspace,
                             running = state.running,
                             stopping = state.stopping,
-                            loaded = state.readOnce,
-                            replyTo = replyTo,
                             inThread = layer != null,
-                            onCancelReply = { replyTo = null },
-                            onRestoreReply = { replyTo = it },
                             onSent = {
-                                replyTo = null
                                 // The guardian's own message brings the list to it. Under a reply chain the
                                 // chat stays where it is; the chain shows the send at its end.
                                 if (layer == null) {

@@ -168,7 +168,10 @@
     <string name="add_photos">Add photos</string>
     <string name="files">Files</string>
     <string name="remove">Remove</string>
-    <string name="draft_restore_failed">Unable to restore draft. Tap to retry.</string>
+    <string name="draft_restore_failed">Unable to restore draft</string>
+    <string name="draft_set_aside">Set aside</string>
+    <string name="draft_set_aside_title">Set this draft aside?</string>
+    <string name="draft_set_aside_body">You can keep writing. The unreadable draft will stay on this device and will no longer appear in this chat.</string>
     <string name="attachments_too_large">Attachments can total up to 90 MB. Remove a file to send.</string>
     <string name="too_large">Too large to send</string>
     <string name="image">Image</string>

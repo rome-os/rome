@@ -714,37 +714,63 @@ class ChatStoreTest {
         assertFalse(store.state.value.stopping)
     }
 
-    @Test fun aSlowPickBelongsToTheChatAcrossComposerRecreation() = runBlocking {
-        val store = store(drafts())
+    @Test fun recreationDuringTheFirstPickKeepsTheReplyUntilSend() = runBlocking {
+        val drafts = drafts()
+        val store = store(drafts)
+        val composer = store.composer
+        composer.open()
+        waitFor { composer.ready }
+        composer.replyTo = Quote("original-id", "agent", null, "Where?")
         val gate = CompletableDeferred<Unit>()
-        val job = store.pick(listOf("a.jpg"), photos = true) {
+        val job = composer.pick(listOf("photo.jpg"), photos = true) {
             gate.await()
             Picked.Ok(PickedFile(dir.upload(it, "image/jpeg", byteArrayOf(1)), ""))
         }!!
-        val recreated = store.attachments
-        assertTrue(recreated.preparing)
+        repeat(3) { store.composer.open() }
+        assertTrue(store.composer.files.preparing)
+        assertFalse(store.composer.send())
         gate.complete(Unit)
         job.join()
-        assertFalse(recreated.preparing)
-        assertEquals("a.jpg", recreated.picked.single().file.name)
+        assertTrue(store.composer.send())
+        waitFor { sends().isNotEmpty() }
+        val body = sends().single().body!!.utf8()
+        assertTrue(body.contains("name=\"replyToMessageId\""))
+        assertTrue(body.contains("original-id"))
+        assertEquals(1, body.lines().count { it.contains("filename=\"photo.jpg\"") })
+        assertTrue(store.composer.draft.isEmpty)
+        assertNull(store.composer.replyTo)
+        store.stop()
     }
 
-    @Test fun aPickFinishingAfterLeavingGoesToItsOriginalDraft() = runBlocking {
+    @Test fun recreationKeepsTextAndFinishedPicksWhileClosingCancelsOnlyTheRemainingRead() = runBlocking {
         val drafts = drafts()
         val store = store(drafts)
-        val gate = CompletableDeferred<Unit>()
-        val first = PickedFile(dir.upload("first.txt", "text/plain", byteArrayOf(1)), "")
-        store.attachments.picked = listOf(first)
-        store.saveDraft(Draft("", listOf(first)))
-        val job = store.pick(listOf("notes.pdf"), photos = false) {
-            gate.await()
-            Picked.Ok(PickedFile(dir.upload(it, "application/pdf", byteArrayOf(9)), ""))
+        val composer = store.composer
+        composer.open()
+        waitFor { composer.ready }
+        composer.text = "look"
+        composer.replyTo = Quote("original-id", "agent", null, "Where?")
+        val readingSecond = CompletableDeferred<Unit>()
+        val job = composer.pick(listOf("first.txt", "second.txt"), photos = false) {
+            if (it == "second.txt") {
+                readingSecond.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+            Picked.Ok(PickedFile(dir.upload(it, "text/plain", byteArrayOf(1)), ""))
         }!!
+        withTimeout(5_000) { readingSecond.await() }
+        repeat(3) { store.composer.open() }
+        val current = store.composer.draft
+        assertEquals("look", current.text)
+        assertEquals("original-id", current.replyTo?.messageId)
+        assertEquals(listOf("first.txt"), current.files.map { it.file.name })
         store.stop()
-        gate.complete(Unit)
         job.join()
-        assertNull(drafts.open("other"))
-        assertEquals(listOf("first.txt", "notes.pdf"), drafts.open("c1")!!.files.map { it.file.name })
+        assertTrue(job.isCancelled)
+        val reopened = drafts.open("c1")!!
+        assertEquals(current.text, reopened.text)
+        assertEquals(current.replyTo, reopened.replyTo)
+        assertEquals(listOf("first.txt"), reopened.files.map { it.file.name })
     }
 
     @Test fun aFailedSendLeavesAnExistingTurnRunning() {
@@ -784,22 +810,74 @@ class ChatStoreTest {
         assertFalse(store.state.value.running)
     }
 
-    @Test fun aRestoredAttachmentOnlyReplySendsItsTargetOnce() = runBlocking {
+    @Test fun aRestoredDraftIsReadOnceEvenAcrossMultipleRecreations() = runBlocking {
         val drafts = drafts()
-        val store = store(drafts)
-        val photo = PickedFile(dir.upload("photo.jpg", "image/jpeg", byteArrayOf(1)), "")
-        store.attachments.picked = listOf(photo)
-        store.saveDraft(Draft("", store.attachments.picked, Quote("original-id", "agent", null, "Where?")))
+        val file = PickedFile(dir.upload("photo.jpg", "image/jpeg", byteArrayOf(1)), "")
+        val quote = Quote("original-id", "agent", null, "Where?")
+        drafts.save("c1", Draft("look", listOf(file), quote))
         drafts.flush()
+        val chat = store(drafts)
+        chat.composer.open()
+        waitFor { chat.composer.ready }
+        val restored = chat.composer.draft
+        assertEquals(quote, restored.replyTo)
+        assertEquals("look", restored.text)
+        assertEquals(1, restored.files.size)
+        chat.composer.text = "edited"
+        repeat(3) { chat.composer.open() }
+        drafts.flush()
+        assertEquals(restored.copy(text = "edited"), chat.composer.draft)
+        assertEquals(1, File(dir, "shown").walk().count { it.isFile })
+        chat.stop()
+    }
 
-        val held = store.attachments.picked
-        val restored = drafts.live("c1", held)!!.withEdits(Draft("", held))
-        store.send(restored.text, restored.files, restored.replyTo)
+    @Test fun aMissingAttachmentCanBeSetAsideWithoutLosingTheDraftOrBlockingSend() = runBlocking {
+        val drafts = drafts()
+        val file = PickedFile(dir.upload("photo.jpg", "image/jpeg", byteArrayOf(1)), "")
+        drafts.save("c1", Draft("keep me", listOf(file)))
+        drafts.flush()
+        val folder = File(dir, "Drafts/rome/c1")
+        assertTrue(File(folder, "live/" + file.id).delete())
+        val chat = store(drafts)
+        val composer = chat.composer
+        composer.open()
+        waitFor { composer.failed }
+        composer.text = "new message"
+        assertFalse(composer.send())
+        composer.retry()
+        waitFor { composer.failed }
+        assertTrue(File(folder, "live/draft.json").readText().contains("keep me"))
+        composer.retry(setAside = true)
+        waitFor { composer.ready }
+        assertTrue(composer.send())
         waitFor { sends().isNotEmpty() }
-        val body = sends().single().body!!.utf8()
-        assertTrue(body.contains("name=\"replyToMessageId\""))
-        assertTrue(body.contains("original-id"))
-        assertEquals(1, body.lines().count { it.contains("filename=\"photo.jpg\"") })
+        assertTrue(sends().single().body!!.utf8().contains("new message"))
+        drafts.flush()
+        assertTrue(folder.walk().any { it.name == "draft.json" && it.readText().contains("keep me") })
+        assertNull(drafts.live("c1"))
+        chat.stop()
+    }
+
+    @Test fun settingAsideOneBrokenSendKeepsTheLiveDraftAndTheOtherSend() = runBlocking {
+        val drafts = drafts()
+        drafts.sending("c1", "one", "one", emptyList(), null, fromComposer = true)
+        drafts.sending("c1", "two", "two", emptyList(), null, fromComposer = true)
+        drafts.release("one")
+        drafts.release("two")
+        drafts.save("c1", Draft("editing", emptyList()))
+        drafts.flush()
+        File(dir, "Drafts/rome/c1/sending-one/draft.json").writeText("broken")
+        val chat = store(drafts)
+        chat.start()
+        val composer = chat.composer
+        composer.open()
+        waitFor { composer.failed }
+        assertEquals("editing", composer.text)
+        composer.retry(setAside = true)
+        waitFor { composer.ready }
+        assertEquals("editing\n\ntwo", composer.text)
+        chat.stop()
+        assertEquals("editing\n\ntwo", drafts.open("c1")!!.text)
     }
 
     @Test fun aFailedSendGoesAgainWhole() {
@@ -1162,11 +1240,9 @@ class ChatStoreTest {
         waitFor { page.state.value.startFailure != null }
         // No failed bubble stays: the page is blank again, with the message and its photo back in the composer.
         assertTrue(page.state.value.rows.isEmpty())
-        assertEquals("first", page.state.value.takenBack?.text)
-        assertEquals(listOf("photo-1.jpg"), page.state.value.takenBack?.files?.map { it.file.name })
+        assertEquals("first", page.composer.text)
+        assertEquals(listOf("photo-1.jpg"), page.composer.files.picked.map { it.file.name })
         assertTrue(sends().isEmpty())
-        page.tookBack()
-        assertNull(page.state.value.takenBack)
         // Kept as the page's draft, not as a send that would come back a second time.
         drafts.flush()
         val kept = drafts.open(Workspace.NEW_CHAT)!!

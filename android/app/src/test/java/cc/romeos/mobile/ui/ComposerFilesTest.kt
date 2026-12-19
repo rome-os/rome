@@ -6,6 +6,8 @@ import cc.romeos.mobile.net.upload
 import java.io.InputStream
 import java.io.RandomAccessFile
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
@@ -35,7 +37,7 @@ class ComposerFilesTest {
         assertFalse(files.tooLarge)
     }
 
-    @Test fun anUnknownLengthStreamStopsOneBytePastTheLimitAndLeavesNoPartialFile() {
+    @Test fun anUnknownLengthStreamStopsOneBytePastTheLimitAndLeavesNoPartialFile() = runBlocking {
         val target = temp.newFile()
         val source = object : InputStream() {
             var total = 0
@@ -52,6 +54,27 @@ class ComposerFilesTest {
         val bytes = byteArrayOf(4, 5, 6)
         assertEquals(3L, copyAttachment(bytes.inputStream(), target, 3))
         assertTrue(bytes.contentEquals(target.readBytes()))
+    }
+
+    @Test fun cancellingMidCopyStopsAtTheNextChunkAndDeletesThePartialFile() = runBlocking {
+        val target = temp.newFile()
+        var reads = 0
+        val copying = launch {
+            val owner = coroutineContext.job
+            val source = object : InputStream() {
+                override fun read() = error("one byte at a time")
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    reads++
+                    owner.cancel()
+                    return length
+                }
+            }
+            copyAttachment(source, target, 500_000)
+        }
+        copying.join()
+        assertTrue(copying.isCancelled)
+        assertEquals(1, reads)
+        assertFalse(target.exists())
     }
 
     private fun photo(name: String) = PickedFile(temp.root.upload(name, "image/jpeg", byteArrayOf(1)), "file:///$name")

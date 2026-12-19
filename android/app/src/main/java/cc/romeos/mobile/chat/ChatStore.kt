@@ -13,8 +13,6 @@ import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
 import cc.romeos.mobile.net.VaultGrant
 import cc.romeos.mobile.net.RoutineRef
-import cc.romeos.mobile.ui.ComposerFiles
-import cc.romeos.mobile.ui.Picked
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -71,8 +69,6 @@ data class ChatState(
     val thread: ThreadView? = null,
     /** A blank page's chat could not be started: the server's reason, or "" when it gave none. */
     val startFailure: String? = null,
-    /** What a failed start gave back to the blank page's composer, until the composer took it (`tookBack`). */
-    val takenBack: Draft? = null,
     /** The chat as the server shows it, for whether it follows the default. Null until read. */
     val chat: ChatSession? = null,
     /** "Back to default" is on its way. */
@@ -153,22 +149,7 @@ class ChatStore(
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
 
-    internal val attachments = ComposerFiles(discard = { drafts?.discard(it) })
-
-    /** The outgoing composer can still recompose during the task's exit animation. */
-    internal fun saveDraft(draft: Draft) {
-        if (!stopped) drafts?.save(sessionId, draft)
-    }
-
-    /** Reads outlive an activity recreation. A chat left during the read keeps the files in its own draft. */
-    internal fun <T> pick(items: List<T>, photos: Boolean, read: suspend (T) -> Picked): Job? =
-        attachments.add(scope, items, photos, read) { outcome ->
-            if (stopped) {
-                drafts?.keepPicked(sessionId, outcome.added)
-            } else {
-                attachments.outcome = outcome
-            }
-        }
+    internal val composer = ComposerState(this, drafts, scope)
 
     private var messages: List<ChatMessage> = emptyList()
     private var pending: List<PendingSend> = emptyList()
@@ -182,8 +163,7 @@ class ChatStore(
     /** Only one read of the newest page is in flight; a request during it runs once after it. */
     private var refreshing: Job? = null
     private var refreshAgain = false
-    internal var stopped = false
-        private set
+    private var stopped = false
     /** The reply chain in focus. A read for a chain closed since is dropped. */
     private var thread: ThreadFocus? = null
     /** The blank page's chat being made; the sends meanwhile go to it too. */
@@ -310,9 +290,7 @@ class ChatStore(
         leftView()
         closeThread()
         stopped = true
-        // Queue the final draft write before releasing the files it uses.
-        drafts?.writeNow()
-        drafts?.discard(attachments.picked)
+        composer.close(abandon = blank && pending.isEmpty() && _state.value.startFailure == null)
         for (send in pending) {
             if (send.state == SendState.Failed) drafts?.release(send.id)
             if (send.state != SendState.Sending) drafts?.discard(pendingFiles[send.id].orEmpty())
@@ -820,9 +798,10 @@ class ChatStore(
                     drafts?.discard(taken.files)
                     return@launch
                 }
-                drafts?.takeBack(sessionId, sends.map { it.id }, taken)
+                composer.takeBack(taken)
+                drafts?.takeBack(sessionId, sends.map { it.id }, composer.draft)
                 val reason = (e as? ApiException)?.let { FolderPicking.errorText(it.body) }.orEmpty()
-                publish { it.copy(startFailure = reason, takenBack = taken) }
+                publish { it.copy(startFailure = reason) }
                 return@launch
             }
             val sends = pending
@@ -841,11 +820,6 @@ class ChatStore(
         "pdf" -> "application/pdf"
         "txt", "md" -> "text/plain"
         else -> "application/octet-stream"
-    }
-
-    /** The composer took back what a failed start gave it. */
-    fun tookBack() {
-        publish { it.copy(takenBack = null) }
     }
 
     /**

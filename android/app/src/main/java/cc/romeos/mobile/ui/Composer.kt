@@ -47,8 +47,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,7 +63,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,7 +93,6 @@ import androidx.core.content.FileProvider
 import cc.romeos.mobile.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.chat.ChatStore
-import cc.romeos.mobile.chat.Draft
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.PickedFile
 import cc.romeos.mobile.chat.Quote
@@ -107,11 +104,10 @@ import cc.romeos.mobile.voice.VoiceStop
 import cc.romeos.mobile.voice.VoiceWire
 import coil3.compose.AsyncImage
 import java.io.File
-import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.reflect.KProperty
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -142,41 +138,19 @@ fun Composer(
     running: Boolean,
     /** Stop was pressed and the turn has not ended yet: Stop is faded and off. */
     stopping: Boolean = false,
-    /** The server's page of the chat was read: its unsent messages can come back. */
-    loaded: Boolean,
-    replyTo: Quote?,
     /** A reply chain is in focus: a send with no reply picked goes to it. */
     inThread: Boolean = false,
-    onCancelReply: () -> Unit,
-    /** A restored draft says what it replies to, if anything: the reply bar follows it. */
-    onRestoreReply: (Quote?) -> Unit,
     onSent: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // The chat's draft holds what is typed and picked, across chats, rotations and restarts.
-    // The field as typed, with its cursor. Text put in from outside (a restored draft, dictation)
-    // takes the cursor to its end.
-    val field = remember(store.sessionId) { TextFieldState() }
-    var text by FieldText(field)
-    val files = store.attachments
-    var picked by files::picked
-    val restore: (Draft) -> Unit = { draft ->
-        text = draft.text
-        picked = draft.files
-        onRestoreReply(draft.replyTo)
-    }
-    var restoreFailed by remember(store) { mutableStateOf(false) }
-    val draftReady = rememberDraftReady(workspace.drafts, store, loaded, Draft(text, picked, replyTo), restoreFailed, restore) {
-        restoreFailed = true
-    }
-    // A blank page's first message that could not start its chat comes back, before anything typed since.
-    val takenBack = store.state.collectAsStateWithLifecycle().value.takenBack
-    LaunchedEffect(takenBack) {
-        val taken = takenBack ?: return@LaunchedEffect
-        restore(DraftStore.combined(listOf(taken, Draft(text, picked, replyTo))))
-        store.tookBack()
-    }
+    val composer = store.composer
+    LaunchedEffect(composer) { composer.open() }
+    val field = composer.textField
+    var text by composer::text
+    val files = composer.files
+    val picked = files.picked
+    val replyTo = composer.replyTo
     var notice by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
     var dictation by remember { mutableStateOf<Dictation?>(null) }
@@ -208,10 +182,16 @@ fun Composer(
     val drafts = workspace.drafts
     suspend fun load(uri: Uri, photo: Boolean): Picked {
         val target = drafts?.workingFile() ?: return Picked.Refused(R.string.file_unreadable)
-        return withContext(Dispatchers.IO) { read(app, uri, photo, target) }
+        return try {
+            withContext(Dispatchers.IO) { read(app, uri, photo, target) }
+        } catch (e: CancellationException) {
+            // Cancellation can arrive after the last byte, before the file reaches the editor.
+            withContext(NonCancellable + Dispatchers.IO) { target.delete() }
+            throw e
+        }
     }
     val add: (List<Uri>, Boolean) -> Unit = { uris, photos ->
-        store.pick(uris, photos) { load(it, photos) }
+        composer.pick(uris, photos) { load(it, photos) }
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PHOTO_LIMIT)) { add(it, true) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it, false) }
@@ -225,7 +205,7 @@ fun Composer(
         val reading = if (!taken) {
             null
         } else {
-            store.pick(
+            composer.pick(
                 listOf(cameraUri(context, file)),
                 photos = true,
                 read = { uri ->
@@ -315,7 +295,7 @@ fun Composer(
     val voiceInput by workspace.voiceInput.collectAsStateWithLifecycle()
     // A picture still being read counts: Send shows, and waits for it.
     val hasDraft = text.isNotBlank() || picked.isNotEmpty() || files.preparing
-    val canSend = draftReady && hasDraft && !files.preparing && !files.tooLarge
+    val canSend = composer.canSend
     val listening = dictation != null
     val holds = SendPlace.holds(hasDraft, running, listening)
     val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
@@ -347,12 +327,9 @@ fun Composer(
     // more lines, photos or dictation, the text takes the full width and the controls a row below.
     val rows = focused || multiline || '\n' in text || picked.isNotEmpty() || files.preparing || dictation != null
     val send = send@{
-        if (!draftReady || store.stopped || files.preparing || files.tooLarge) return@send
+        if (!composer.send()) return@send
         dictation?.cancel()
-        store.send(text, picked, replyTo)
         sentAt = SystemClock.uptimeMillis()
-        text = ""
-        picked = emptyList()
         notice = null
         onSent()
     }
@@ -361,14 +338,12 @@ fun Composer(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp).navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (replyTo != null) QuoteBar(replyTo, onCancelReply)
+        if (replyTo != null) QuoteBar(replyTo) { composer.replyTo = null }
         // Glass over the chat, which scrolls on under it (Backdrop.kt).
         GlassSurface(shape = RoundedCornerShape(25.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.animateContentSize()) {
-                if (restoreFailed) {
-                    TextButton(onClick = { restoreFailed = false }) {
-                        Text(stringResource(R.string.draft_restore_failed))
-                    }
+                if (composer.failed) {
+                    DraftRecovery(onRetry = { composer.retry() }, onContinue = { composer.retry(setAside = true) })
                 }
                 (if (files.tooLarge) R.string.attachments_too_large else notice)?.let {
                     Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
@@ -665,63 +640,27 @@ private fun Thumbnails(files: List<PickedFile>, loading: Int, onRemove: (PickedF
     }
 }
 
-/**
- * Keeps the composer as the chat's draft. The live draft comes back the moment the chat opens:
- * it never holds a sent message, so it needs nothing from the server. Unsent messages come
- * back once the chat's messages are read, which shows the ones that got through, and join
- * what the composer holds then (iOS reads its transcript from disk at once, so it can wait for
- * both together; Android reads it from the network). Saving waits for the live draft, so an
- * empty composer never writes over it.
- */
 @Composable
-private fun rememberDraftReady(
-    drafts: DraftStore?,
-    store: ChatStore,
-    loaded: Boolean,
-    draft: Draft,
-    failed: Boolean,
-    onRestore: (Draft) -> Unit,
-    onFailure: () -> Unit,
-): Boolean {
-    if (drafts == null) return true
-    val chat = store.sessionId
-    var restored by remember(store) { mutableStateOf(false) }
-    var unsentTaken by remember(store) { mutableStateOf(false) }
-    val composer by rememberUpdatedState(draft)
-    LaunchedEffect(store, restored, restored && loaded, failed) {
-        if (failed || store.stopped) return@LaunchedEffect
-        try {
-            if (!restored) {
-                val held = composer.files
-                val live = drafts.live(chat, held)
-                if (store.stopped) {
-                    drafts.discard(live?.files.orEmpty().filterNot { it in held })
-                    return@LaunchedEffect
-                }
-                if (live != null) onRestore(live.withEdits(composer))
-                restored = true
-            } else if (loaded && !unsentTaken) {
-                val unsent = drafts.unsent(chat, store.sentIds)
-                if (unsent != null) {
-                    if (store.stopped) {
-                        drafts.discard(unsent.draft.files)
-                        return@LaunchedEffect
-                    }
-                    val merged = DraftStore.combined(listOf(composer, unsent.draft))
-                    onRestore(drafts.adopt(chat, merged, unsent.slots))
-                }
-                unsentTaken = true
-            }
-        } catch (_: IOException) {
-            onFailure()
-        }
+private fun DraftRecovery(onRetry: () -> Unit, onContinue: () -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    Text(stringResource(R.string.draft_restore_failed), modifier = Modifier.padding(start = 18.dp, top = 10.dp))
+    Row(Modifier.padding(horizontal = 8.dp)) {
+        TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+        TextButton(onClick = { confirm = true }) { Text(stringResource(R.string.draft_set_aside)) }
     }
-    val ready = restored && !failed && (!loaded || unsentTaken)
-    LaunchedEffect(store, ready, draft) {
-        if (ready) store.saveDraft(draft)
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(stringResource(R.string.draft_set_aside_title)) },
+            text = { Text(stringResource(R.string.draft_set_aside_body)) },
+            confirmButton = {
+                TextButton(onClick = onContinue) { Text(stringResource(R.string.draft_set_aside)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.action_cancel)) }
+            },
+        )
     }
-    DisposableEffect(store) { onDispose { drafts.writeNow() } }
-    return ready
 }
 
 /**
@@ -729,7 +668,7 @@ private fun rememberDraftReady(
  * it is read, as is one the phone cannot read. A JPEG photo loses its location before it
  * goes, as on iOS.
  */
-private fun read(context: Context, uri: Uri, photo: Boolean, target: File): Picked = try {
+private suspend fun read(context: Context, uri: Uri, photo: Boolean, target: File): Picked = try {
     val resolver = context.contentResolver
     val type = resolver.getType(uri) ?: "application/octet-stream"
     val image = photo || type.startsWith("image/")
@@ -759,6 +698,8 @@ private fun read(context: Context, uri: Uri, photo: Boolean, target: File): Pick
             }
         }
     }
+} catch (e: CancellationException) {
+    throw e
 } catch (_: Exception) {
     target.delete()
     Picked.Refused(R.string.file_unreadable)
@@ -780,15 +721,6 @@ private fun TextFieldBuffer.pasteAtSelection(text: String) {
     val start = selection.min
     replace(start, selection.max, text)
     selection = TextRange(start + text.length)
-}
-
-/** The field's text as a plain string. Setting it from outside puts the cursor at its end. */
-private class FieldText(private val state: TextFieldState) {
-    operator fun getValue(thisRef: Any?, property: KProperty<*>): String = state.text.toString()
-
-    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: String) {
-        if (state.text.toString() != value) state.setTextAndPlaceCursorAtEnd(value)
-    }
 }
 
 private fun removeLocation(file: File) {

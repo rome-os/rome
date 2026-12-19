@@ -11,6 +11,9 @@ import java.io.File
 import java.io.InputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** A picked file, or why it cannot go. */
@@ -52,10 +55,10 @@ internal class ComposerFiles(
     val preparing: Boolean get() = preparingPhotos > 0 || preparingFiles > 0
 
     /** How many more photos fit, counting the slots reads hold. */
-    val photoRoom: Int get() = limit - photos(picked) - preparingPhotos
+    val photoRoom: Int get() = (limit - photos(picked) - preparingPhotos).coerceAtLeast(0)
 
     /** How a read ended: the first reason a file could not go, and how many photos did not fit. */
-    class Outcome(val refused: Int?, val dropped: Int, val added: List<PickedFile> = emptyList())
+    class Outcome(val refused: Int?, val dropped: Int)
 
     /**
      * Reads [items] into [picked] on [scope]. Photos go only as many as fit: their slots are held
@@ -69,24 +72,39 @@ internal class ComposerFiles(
         read: suspend (S) -> Picked,
         onDone: (Outcome) -> Unit = {},
     ): Job? {
-        val taken = if (photos) items.take(photoRoom.coerceAtLeast(0)) else items
+        val taken = if (photos) items.take(photoRoom) else items
         val cut = items.size - taken.size
         if (taken.isEmpty()) {
             onDone(Outcome(null, cut))
             return null
         }
         hold(photos, taken.size)
+        var remaining = taken.size
         val job = scope.launch {
-            val got = taken.map { read(it) }
-            val ok = got.mapNotNull { (it as? Picked.Ok)?.file }
-            // A draft restored meanwhile can have filled the slots: fit against what is here now.
-            val fits = if (photos) ok.take((limit - photos(picked) - (preparingPhotos - taken.size)).coerceAtLeast(0)) else ok
-            discard(ok.drop(fits.size))
-            picked = picked + fits
-            onDone(Outcome(got.firstNotNullOfOrNull { (it as? Picked.Refused)?.why }, cut + ok.size - fits.size, fits))
+            var refused: Int? = null
+            var dropped = cut
+            for (item in taken) {
+                val result = read(item)
+                hold(photos, -1)
+                remaining--
+                when (result) {
+                    is Picked.Refused -> if (refused == null) refused = result.why
+                    is Picked.Ok -> {
+                        // A draft restored during the read may have filled the remaining slots.
+                        if (!isActive || (photos && photos(picked) >= limit)) {
+                            discard(listOf(result.file))
+                            dropped++
+                        } else {
+                            picked = picked + result.file
+                        }
+                    }
+                }
+                if (!isActive) return@launch
+            }
+            onDone(Outcome(refused, dropped))
         }
         // However it ends, cancelled before it started too, the slots come back.
-        job.invokeOnCompletion { hold(photos, -taken.size) }
+        job.invokeOnCompletion { hold(photos, -remaining) }
         return job
     }
 
@@ -98,13 +116,14 @@ internal class ComposerFiles(
 }
 
 /** A provider can omit or understate the size. Read at most one byte past the limit. */
-internal fun copyAttachment(input: InputStream, target: File, limit: Long): Long {
+internal suspend fun copyAttachment(input: InputStream, target: File, limit: Long): Long {
     var count = 0L
     var complete = false
     try {
         target.outputStream().use { out ->
             val buffer = ByteArray(64 * 1024)
             while (count <= limit) {
+                currentCoroutineContext().ensureActive()
                 val n = input.read(buffer, 0, minOf(buffer.size.toLong(), limit + 1 - count).toInt())
                 if (n < 0) break
                 count += n

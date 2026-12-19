@@ -22,13 +22,6 @@ import kotlinx.serialization.json.Json
 data class Draft(val text: String, val files: List<PickedFile>, val replyTo: Quote? = null) {
     /** Nothing worth keeping: no text and no file. */
     val isEmpty: Boolean get() = text.isBlank() && files.isEmpty()
-
-    /** Picks retained across recreation belong to this draft, including its reply target. */
-    fun withEdits(composer: Draft): Draft {
-        val ids = files.map { it.id }.toSet()
-        val edits = composer.copy(files = composer.files.filterNot { it.id in ids })
-        return if (edits.isEmpty) this else DraftStore.combined(listOf(this, edits))
-    }
 }
 
 /** A chat's unsent messages, merged oldest first, and the slots they came from (`slots` also names ones that got through). */
@@ -75,9 +68,9 @@ class DraftStore(
     // Reading
 
     /** The chat's draft as the composer left it: the unwritten save, else the live slot. Needs nothing from the server. */
-    suspend fun live(chat: String, held: List<PickedFile> = emptyList()): Draft? {
+    suspend fun live(chat: String): Draft? {
         pending[chat]?.let { return it }
-        return restore { copies -> read(File(folder(chat), LIVE), copies, held.associateBy { it.id }) }
+        return restore { copies -> read(File(folder(chat), LIVE), copies) }
     }
 
     /** The caller owns the new files only once the whole read returns, including the hop back to the UI. */
@@ -203,17 +196,11 @@ class DraftStore(
     fun takeBack(chat: String, inputIds: List<String>, draft: Draft) {
         unsettled -= inputIds.toSet()
         debounce.remove(chat)?.cancel()
-        val typed = pending.remove(chat)
+        pending.remove(chat)
         val folder = folder(chat)
         onDisk {
             val live = File(folder, LIVE)
-            val previous = typed ?: try {
-                read(live)
-            } catch (_: IOException) {
-                return@onDisk
-            }
-            val merged = combined(listOfNotNull(draft, previous))
-            if (write(live, merged)) for (id in inputIds) File(folder, SENDING + safe(id)).deleteRecursively()
+            if (write(live, draft)) for (id in inputIds) File(folder, SENDING + safe(id)).deleteRecursively()
         }
     }
 
@@ -319,13 +306,6 @@ class DraftStore(
         File(working, UUID.randomUUID().toString())
     }
 
-    /** A pick finished after leaving the chat. It joins that chat's draft on the next open. */
-    internal fun keepPicked(chat: String, files: List<PickedFile>) {
-        if (files.isEmpty()) return
-        onDisk { write(File(folder(chat), SENDING + "kept-" + UUID.randomUUID()), Draft("", files)) }
-        discard(files)
-    }
-
     /** Queued after any writes that still need the files. */
     fun discard(files: List<PickedFile>) {
         if (files.isEmpty()) return
@@ -336,7 +316,21 @@ class DraftStore(
         }
     }
 
-    private fun read(slot: File, copies: MutableList<File>? = null, held: Map<String, PickedFile> = emptyMap()): Draft? {
+    internal class ReadFailure(val slot: File, cause: IOException) : IOException(cause)
+
+    /** Keep the unreadable slot beside the chat, outside the live and sending slots. */
+    internal suspend fun setAside(failure: ReadFailure): Boolean = value(false) {
+        val slot = failure.slot
+        !slot.exists() || slot.renameTo(File(slot.parentFile, "unreadable-" + UUID.randomUUID()))
+    }
+
+    private fun read(slot: File, copies: MutableList<File>): Draft? = try {
+        readDraft(slot, copies)
+    } catch (e: IOException) {
+        throw ReadFailure(slot, e)
+    }
+
+    private fun readDraft(slot: File, copies: MutableList<File>): Draft? {
         val metadata = File(slot, MANIFEST)
         if (!metadata.exists()) return null
         val manifest = try {
@@ -345,15 +339,11 @@ class DraftStore(
             throw IOException("Cannot read draft", e)
         }
         val files = manifest.files.map { entry ->
-            held[entry.id]?.let { return@map it }
             val source = File(slot, safe(entry.id))
             if (!source.isFile) throw IOException("Missing draft attachment")
-            // takeBack merges slots on disk and never gives those files to the UI.
-            val file = if (copies == null) source else {
-                val copy = File(working, UUID.randomUUID().toString())
-                copies.add(copy)
-                source.copyTo(copy)
-            }
+            val file = File(working, UUID.randomUUID().toString())
+            copies.add(file)
+            source.copyTo(file)
             val address = if (Upload(entry.name, "").isImage) "file://" + file.absolutePath else ""
             PickedFile(OutgoingFile(entry.name, entry.mimeType, file), address, id = entry.id)
         }

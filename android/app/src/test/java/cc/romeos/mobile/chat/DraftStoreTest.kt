@@ -163,23 +163,6 @@ class DraftStoreTest {
         assertEquals(draft.text, store().open("chat-1")?.text)
     }
 
-    @Test fun retainedAttachmentsKeepTheirReplyWithOrWithoutACaption() = runBlocking {
-        val store = store()
-        for (text in listOf("", "look")) {
-            val saved = Draft(text, listOf(photo()), quote)
-            store.save("chat-1", saved)
-            store.flush()
-            val held = store.live("chat-1")!!.files
-            val live = store.live("chat-1", held)!!
-            assertEquals(Draft(text, held, quote), live.withEdits(Draft("", held)))
-            val extra = photo("new.jpg")
-            val edited = live.withEdits(Draft("added", held + extra))
-            assertEquals(held + extra, edited.files)
-            assertNull(edited.replyTo)
-            store.discard(held)
-        }
-    }
-
     @Test fun cancellingBeforeTheComposerTakesTheFilesRemovesItsCopies() = runBlocking {
         val store = store()
         store.save("chat-1", Draft("look", listOf(photo())))
@@ -207,11 +190,11 @@ class DraftStoreTest {
         val last = File(folder("chat-1"), "live/" + files.last().id)
         val bytes = last.readBytes()
         last.delete()
-        assertTrue(runCatching { store.live("chat-1", held.take(1)) }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { store.live("chat-1") }.exceptionOrNull() is IOException)
         store.flush()
         assertEquals(listOf(held.first().file.content), shown.walk().filter { it.isFile }.toList())
         last.writeBytes(bytes)
-        assertEquals(3, store.live("chat-1", held.take(1))!!.files.size)
+        assertEquals(3, store.live("chat-1")!!.files.size)
     }
 
     @Test fun aFailedWorkingCopyLeavesBothKindsOfDraftRecoverable() = runBlocking {
@@ -373,9 +356,6 @@ class DraftStoreTest {
         store.save("chat-1", Draft("look", listOf(photo())))
         store.flush()
         val picked = store.live("chat-1")!!.files
-        val recreated = store.live("chat-1", picked)!!
-        assertEquals(picked, recreated.files)
-        assertEquals("look", recreated.text)
         store.sending("chat-1", "in-1", "look", picked, null, fromComposer = true)
         store.flush()
         assertNull(store.live("chat-1"))
