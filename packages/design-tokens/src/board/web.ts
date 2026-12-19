@@ -114,8 +114,9 @@ ${[
     const field = (label: string, value: string, hint?: string) =>
       `<div style="display:flex;flex-direction:column;gap:6px"><span>${label}</span><span style="height:32px;display:flex;align-items:center;padding:0 12px;border-radius:10px;border:1px solid ${this.c("input")}">${value}</span>${hint ? `<span style="font-size:13px;color:${this.c("muted-foreground")}">${hint}</span>` : ""}</div>`;
     const toggle = (on: boolean) =>
-      `<span style="width:36px;height:20px;border-radius:10px;background:${on ? this.c("primary") : this.c("input")};position:relative;display:inline-block"><i style="position:absolute;top:2px;${on ? "right" : "left"}:2px;width:16px;height:16px;border-radius:8px;background:${this.c("app-canvas")}"></i></span>`;
-    const seg = `<span style="display:inline-flex;padding:4px;border-radius:10px;background:${this.c("surface-muted")}">${["System", "Light", "Dark"].map((t, i) => `<span style="padding:2px 10px;border-radius:8px;${i === 1 ? `background:${this.c("app-canvas")};box-shadow:${this.shadow(1)}` : `color:${css({ ...(this.t.colors.foreground ?? { r: 0, g: 0, b: 0, a: 1 }), a: 0.6 })}`}">${t}</span>`).join("")}</span>`;
+      `<span style="width:36px;height:20px;border-radius:10px;background:${on ? this.c("primary") : this.c("input")};position:relative;display:inline-block"><i style="position:absolute;top:2px;${on ? "right" : "left"}:2px;width:16px;height:16px;border-radius:8px;background:${this.c(this.dark ? (on ? "primary-foreground" : "foreground") : "background")}"></i></span>`;
+    // The kit's SegmentedControl: a `muted` track, the picked segment on the page, raised in the dark.
+    const seg = `<span style="display:inline-flex;padding:4px;border-radius:10px;background:${this.c("muted")}">${["System", "Light", "Dark"].map((t, i) => `<span style="padding:2px 10px;border-radius:8px;${i === 1 ? `background:${this.c(this.dark ? "surface-elevated" : "background")};box-shadow:${this.shadow(1)}` : `color:${css({ ...(this.t.colors.foreground ?? { r: 0, g: 0, b: 0, a: 1 }), a: 0.6 })}`}">${t}</span>`).join("")}</span>`;
     const alert = (
       family: "info" | "warning" | "success" | "destructive",
       title: string,
