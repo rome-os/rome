@@ -32,6 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DrawerDefaults
+import androidx.compose.material3.DrawerState
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -96,8 +97,8 @@ internal fun ChatDrawer(
     open: Boolean,
     /** The chat on screen. */
     currentId: String?,
-    /** Pinned beside the page on a wide window, rather than in the drawer's sheet. */
-    pinned: Boolean = false,
+    /** Null when the list is pinned beside the page on a wide window. */
+    drawerState: DrawerState?,
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
     /** The account row: the app's Settings. */
@@ -134,7 +135,7 @@ internal fun ChatDrawer(
     }
     val unread = topics.sumOf { (it.unread ?: 0).coerceAtLeast(0) }
 
-    DrawerContainer(pinned, colors.board) {
+    DrawerContainer(drawerState, colors.board) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {
             DrawerItem(
                 title = stringResource(R.string.chat),
@@ -223,13 +224,13 @@ internal fun ChatDrawer(
 
 /** The drawer's sheet, or pinned beside the page the same board without the sheet's shape, inside the system bars. */
 @Composable
-private fun DrawerContainer(pinned: Boolean, color: Color, content: @Composable () -> Unit) {
-    if (pinned) {
+internal fun DrawerContainer(drawerState: DrawerState?, color: Color, content: @Composable () -> Unit) {
+    if (drawerState == null) {
         Surface(color = color, modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets)) { content() }
         }
     } else {
-        ModalDrawerSheet(drawerContainerColor = color) { content() }
+        ModalDrawerSheet(drawerState = drawerState, drawerContainerColor = color) { content() }
     }
 }
 

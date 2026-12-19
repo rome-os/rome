@@ -19,11 +19,9 @@ import androidx.navigation3.ui.NavDisplay
  * How the shell's screens move. Each screen says how it comes in and goes out: the back stack
  * takes the incoming screen's word going forward and the leaving screen's going back. The Agent
  * page grows out of the header's avatar and back into it, as the iOS app zooms it ([AgentZoom]).
- * Every screen a level forward (a task chat, and each page Settings opens in its sheet) is pushed
- * in from the end edge over the one it leaves, which slides a quarter of the way out under it,
- * and back the same way: one page always covers the other, so nothing behind them shows. A back
- * gesture seeks that push back under the finger. Over the Agent page it seeks the zoom back into
- * the avatar instead.
+ * A task chat slides in from the end edge. The page under it shifts by a quarter of its width
+ * so the two pages always cover the pane. A back gesture reverses the slide under the finger.
+ * Over the Agent page it reverses the zoom into the avatar.
  */
 object ScreenMotion {
     /** The Concierge chat: another chat takes its place without moving. */

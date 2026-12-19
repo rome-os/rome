@@ -125,20 +125,7 @@ fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) 
         canDrag = pages.size <= 1,
     ) { shownPages ->
         CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
-            SettingsPages(workspace, app, shownPages)
-        }
-    }
-}
-
-@Composable
-private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
-    NavDisplay(
-        backStack = pages,
-        onBack = workspace::settingsBack,
-        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-        // Every page comes in the same way; one entry for them all, whatever the page's class.
-        entryProvider = { page ->
-            NavEntry(page, metadata = ScreenMotion.page) {
+            SettingsPages(shownPages, onBack = workspace::settingsBack) { page ->
                 when (page) {
                     SettingsPage.Main -> SettingsMain(workspace, app)
                     SettingsPage.Instances -> InstancesPage(workspace, app)
@@ -153,7 +140,19 @@ private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<Setti
                     SettingsPage.SharedLinks -> SharedLinksPage(workspace)
                 }
             }
-        },
+        }
+    }
+}
+
+@Composable
+internal fun SettingsPages(pages: List<SettingsPage>, onBack: () -> Unit, content: @Composable (SettingsPage) -> Unit) {
+    NavDisplay(
+        backStack = pages,
+        // The default fades expose the sheet between pages. Keep the same color under both.
+        modifier = Modifier.background(settingsColors().page),
+        onBack = onBack,
+        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+        entryProvider = { page -> NavEntry(page, content = content) },
     )
 }
 

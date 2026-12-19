@@ -133,6 +133,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     // A new drawer, closed, each time the window crosses the width: the drawer measures its
     // closed place from its sheet, which a wide window leaves empty.
     val drawer = remember(wide) { DrawerState(DrawerValue.Closed) }
+    val modalDrawer = drawer.takeUnless { wide }
     val scope = rememberCoroutineScope()
     // A chat's Settings, over everything while open; the workspace keeps them and their edits.
     val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
@@ -151,7 +152,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     // The keyboard would stay up over the drawer, as iOS has it too.
     val focusManager = LocalFocusManager.current
     LaunchedEffect(drawer.targetValue) { if (drawer.targetValue == DrawerValue.Open) focusManager.clearFocus() }
-    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     val closeDrawer: () -> Unit = { if (!wide) scope.launch { drawer.close() } }
     val onMenu: () -> Unit = {
         if (wide) {
@@ -161,13 +161,13 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
             scope.launch { drawer.open() }
         }
     }
-    val chatList: @Composable (Boolean) -> Unit = { pinned ->
+    val chatList: @Composable () -> Unit = {
         ChatDrawer(
             workspace = workspace,
             actions = actions,
             open = listOpen,
             currentId = store?.sessionId,
-            pinned = pinned,
+            drawerState = modalDrawer,
             onOpen = { id ->
                 workspace.open(id)
                 closeDrawer()
@@ -193,7 +193,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     ModalNavigationDrawer(
         drawerState = drawer,
         gesturesEnabled = !wide && task == null && agentPage == null,
-        drawerContent = { if (!wide) chatList(false) },
+        drawerContent = { if (!wide) chatList() },
     ) {
         Row(Modifier.fillMaxSize()) {
             Box(
@@ -201,7 +201,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 if (wide && reveal > 0f) {
-                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.End, unbounded = true).requiredWidth(Layout.ListWidth)) { chatList(true) }
+                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.End, unbounded = true).requiredWidth(Layout.ListWidth)) { chatList() }
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -228,7 +228,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         ChatScreen(
                                             store = current,
                                             workspace = workspace,
-                                            drawerOpen = drawer.isOpen,
+                                            drawerState = modalDrawer,
                                             header = { modifier, onCloseThread ->
                                                 FloatingChatHeader(
                                                     name = agentDisplayName(agentName),
@@ -297,12 +297,18 @@ private fun chatTitle(chat: ConciergeChat): String = when {
     else -> chat.name
 }
 
+// ModalDrawerSheet takes Back as soon as the drawer targets Open, before isOpen changes.
+@Composable
+internal fun ThreadBackHandler(drawerState: DrawerState?, threadOpen: Boolean, onClose: () -> Unit) {
+    BackHandler(enabled = threadOpen && drawerState?.targetValue != DrawerValue.Open, onBack = onClose)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     store: ChatStore,
     workspace: Workspace,
-    drawerOpen: Boolean = false,
+    drawerState: DrawerState? = null,
     title: @Composable () -> Unit = {},
     navigation: @Composable () -> Unit = {},
     /**
@@ -341,7 +347,7 @@ fun ChatScreen(
     // header's close, the composer's placeholder and the chat's own controls follow it.
     var layer by remember(store) { mutableStateOf<ThreadView?>(null) }
     if (thread != null) layer = thread
-    BackHandler(enabled = thread != null && !drawerOpen) { store.closeThread() }
+    ThreadBackHandler(drawerState, thread != null, store::closeThread)
     var unreadNotFound by remember(store) { mutableStateOf(false) }
     val account by workspace.account.collectAsStateWithLifecycle()
     val chats by workspace.chats.collectAsStateWithLifecycle()
