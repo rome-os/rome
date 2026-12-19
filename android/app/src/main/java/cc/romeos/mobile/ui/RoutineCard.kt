@@ -22,7 +22,6 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,11 +103,11 @@ fun RoutineDraftCard(part: RoutineDraftPart, store: ChatStore, api: InstanceApi)
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+                        .background(LocalRomeColors.current.fill, RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp, vertical = 2.dp),
                 ) {
                     lines.forEachIndexed { index, line ->
-                        if (index > 0) HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        if (index > 0) HorizontalDivider(thickness = 0.5.dp, color = LocalRomeColors.current.hair)
                         Row(Modifier.padding(vertical = 9.dp)) {
                             Text(
                                 lineLabel(line.label),
@@ -157,7 +156,7 @@ fun RoutineDraftCard(part: RoutineDraftPart, store: ChatStore, api: InstanceApi)
                 val routineId = status?.routineId
                 if (routineId != null) {
                     // Pausing or deleting it stays on the dashboard.
-                    TextButton(
+                    RomeTextButton(
                         onClick = { openInTab(context, routinePage(api, routineId)) },
                         contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
                     ) {

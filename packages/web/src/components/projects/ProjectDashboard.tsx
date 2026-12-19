@@ -1127,7 +1127,7 @@ function ChatRow({ chat, q, search }: { chat: ProjectDashboardChat; q: string; s
     return (
       <>
         {text.slice(0, idx)}
-        <mark className="rounded-4 bg-[color-mix(in_oklch,var(--brand)_18%,transparent)] px-1 text-brand">
+        <mark className="rounded-4 bg-[color-mix(in_oklch,var(--brand)_18%,transparent)] px-1 text-brand dark:text-primary-text">
           {text.slice(idx, idx + q.length)}
         </mark>
         {text.slice(idx + q.length)}

@@ -74,6 +74,10 @@ export const AREA_PATHS = {
     // packages' stylesheets into the design system they check.
     "packages/web-content/",
     "packages/rome-node-ui/",
+    // The token package's suite regenerates the web palettes, the apps' color
+    // files and the ArtiDeck board, and fails when a committed one differs.
+    "packages/design-tokens/",
+    ".artideck/",
     "rome_apps/",
     "scripts/",
     "infra/",

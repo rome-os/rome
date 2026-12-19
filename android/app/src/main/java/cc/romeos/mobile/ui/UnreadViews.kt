@@ -157,7 +157,7 @@ fun UnreadPillButton(store: ChatStore, unread: UnreadSummary?, notFound: Boolean
             color = glass(),
             contentColor = MaterialTheme.colorScheme.onSurface,
             shadowElevation = 4.dp,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
             modifier = Modifier.testTag("unread-pill"),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(36.dp).padding(horizontal = 14.dp)) {

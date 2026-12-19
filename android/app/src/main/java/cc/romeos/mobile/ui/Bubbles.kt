@@ -195,7 +195,7 @@ internal fun hasUserBubble(text: String, quoted: Boolean, files: Boolean): Boole
 private fun MarkBadge(mark: String, modifier: Modifier) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
+        color = LocalRomeColors.current.markFill,
         shadowElevation = 2.dp,
         modifier = modifier.offset(x = (-12).dp, y = (-10).dp).size(28.dp),
     ) {
@@ -311,7 +311,7 @@ private fun MessageMenu(
 /** A reply's quote: one line of what it answers; a tap opens the reply chain. Plain text where `onJump` is null. */
 @Composable
 fun QuoteLine(quote: Quote, onPrimary: Boolean, onJump: ((String) -> Unit)?) {
-    val color = if (onPrimary) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val color = if (onPrimary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(6.dp)).then(

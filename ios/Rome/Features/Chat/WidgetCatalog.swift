@@ -515,7 +515,7 @@ private struct WidgetProgress: View {
             Capsule().fill(Palette.fill).frame(height: 6)
                 .overlay(alignment: .leading) {
                     GeometryReader { proxy in
-                        Capsule().fill(Palette.primary).frame(width: proxy.size.width * share)
+                        Capsule().fill(Palette.primaryText).frame(width: proxy.size.width * share)
                     }
                 }
         }
@@ -739,11 +739,11 @@ private struct WidgetChoicePicker: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: option.label)
                             .romeFont(CardScale.body, .medium)
-                            .foregroundStyle(selected ? Color.white : Palette.fg)
+                            .foregroundStyle(selected ? Palette.onPrimary : Palette.fg)
                         if let description = option.description {
                             Text(verbatim: description)
                                 .romeFont(CardScale.caption)
-                                .foregroundStyle(selected ? Color.white.opacity(0.8) : Palette.sub)
+                                .foregroundStyle(selected ? Palette.onPrimary : Palette.sub)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

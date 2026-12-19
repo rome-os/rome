@@ -24,7 +24,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -209,7 +208,7 @@ private fun ConnectorMark(workspace: Workspace, kind: ConnectionKind, size: Dp) 
                 modifier = Modifier
                     .size(size)
                     .clip(shape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                    .background(surfaceColors().elevated)
                     .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f), shape),
             ) {
                 Text(kind.name.trim().take(1).uppercase(), fontSize = (size.value * 0.4f).sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -292,14 +291,14 @@ internal fun ServicePage(workspace: Workspace, key: String) {
             title = { Text(stringResource(R.string.disconnect_question, account.label ?: kind?.name.orEmpty())) },
             text = { Text(stringResource(R.string.disconnect_message)) },
             confirmButton = {
-                TextButton(onClick = {
+                RomeTextButton(onClick = {
                     confirming = null
                     scope.launch {
                         if (store.disconnect(account, key) && store.leavesPage(key)) workspace.settingsBack()
                     }
                 }) { Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirming = null }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { RomeTextButton(onClick = { confirming = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }

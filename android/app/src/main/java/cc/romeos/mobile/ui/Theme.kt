@@ -1,6 +1,7 @@
 package cc.romeos.mobile.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
@@ -10,56 +11,51 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 
-// Rome's colors (ios/Rome/Design/Theme.swift `Palette`) laid on Material 3's roles.
-private val Light = lightColorScheme(
-    primary = Color(0xFFD86F4C),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFF6DED3),
-    onPrimaryContainer = Color(0xFF5A2410),
-    secondaryContainer = Color(0xFFE8E1D7),
-    onSecondaryContainer = Color(0xFF1A130F),
-    // iOS `primaryText`: a link in a message.
-    tertiary = Color(0xFFB4532F),
-    background = Color(0xFFF4F3EF),
-    onBackground = Color(0xFF1A130F),
-    surface = Color(0xFFF4F3EF),
-    onSurface = Color(0xFF1A130F),
-    surfaceVariant = Color(0xFFEBE4DA),
-    onSurfaceVariant = Color(0xFF7A6857),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF1ECE5),
-    surfaceContainer = Color(0xFFEFE9E1),
-    surfaceContainerHigh = Color(0xFFEBE4DA),
-    surfaceContainerHighest = Color(0xFFE8E1D7),
-    outline = Color(0xFFA3968A),
-    outlineVariant = Color(0xFFE3DCD1),
-    error = Color(0xFFE0232B),
-)
+// Rome's colors (`RomeColors`, generated from `packages/design-tokens`) laid on Material 3's
+// roles. Material's container roles climb from Lowest to Highest in the dark, so they take the
+// surface layers in order there; in light Lowest is white, as Material's is. A translucent fill
+// is laid over what it sits on first, since Material's components draw a container color as opaque.
+private fun scheme(c: RomeColors, dark: Boolean): ColorScheme {
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    // A fill made opaque over what it usually sits on: the page in light, a card in the dark,
+    // where the page is black and a fill laid on it would sink below the card.
+    val opaque = { color: Color -> color.compositeOver(if (dark) c.surfaceRaised else c.canvas) }
+    return base.copy(
+        primary = c.primary,
+        // Tonal elevation tints toward Rome's fill, not Material's baseline purple.
+        surfaceTint = c.primary,
+        onPrimary = c.onPrimary,
+        primaryContainer = c.primaryContainer,
+        onPrimaryContainer = c.onPrimaryContainer,
+        secondaryContainer = opaque(c.fillStrong),
+        onSecondaryContainer = c.fg,
+        // A link in a message.
+        tertiary = c.primaryText,
+        background = c.canvas,
+        onBackground = c.fg,
+        surface = c.canvas,
+        onSurface = c.fg,
+        surfaceVariant = c.bubble,
+        onSurfaceVariant = c.sub,
+        // The page, not below it, in the dark: nothing Rome draws sits under the page.
+        surfaceContainerLowest = if (dark) c.canvas else c.surfaceRaised,
+        surfaceContainerLow = c.surfaceSunken,
+        surfaceContainer = if (dark) c.surfaceRaised else opaque(c.fill),
+        surfaceContainerHigh = c.bubble,
+        surfaceContainerHighest = if (dark) c.surfaceFloating else opaque(c.fillStrong),
+        outline = c.outline,
+        outlineVariant = opaque(c.hair),
+        error = c.destructive,
+    )
+}
 
-private val Dark = darkColorScheme(
-    primary = Color(0xFFD86F4C),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF4A2618),
-    onPrimaryContainer = Color(0xFFEE9A7C),
-    secondaryContainer = Color(0xFF2A2523),
-    onSecondaryContainer = Color(0xFFF4F3EF),
-    tertiary = Color(0xFFEE9A7C),
-    background = Color(0xFF0B0907),
-    onBackground = Color(0xFFF4F3EF),
-    surface = Color(0xFF0B0907),
-    onSurface = Color(0xFFF4F3EF),
-    surfaceVariant = Color(0xFF1C1916),
-    onSurfaceVariant = Color(0xFFB0A294),
-    surfaceContainerLowest = Color(0xFF050404),
-    surfaceContainerLow = Color(0xFF120F0D),
-    surfaceContainer = Color(0xFF191513),
-    surfaceContainerHigh = Color(0xFF1C1916),
-    surfaceContainerHighest = Color(0xFF272320),
-    outline = Color(0xFF80756B),
-    outlineVariant = Color(0xFF2A2523),
-    error = Color(0xFFFF6056),
-)
+private val Light = scheme(LightColors, dark = false)
+private val Dark = scheme(DarkColors, dark = true)
+
+/** Rome's colors of the theme on screen, light or dark. */
+val LocalRomeColors = staticCompositionLocalOf { LightColors }
 
 /**
  * Rome's status hues, which Material 3 has no role for (iOS `Palette.running`, `warning`,
@@ -68,18 +64,9 @@ private val Dark = darkColorScheme(
 @Immutable
 class StatusColors(val running: Color, val warning: Color, val warningText: Color, val success: Color)
 
-private val LightStatus = StatusColors(
-    running = Color(0xFF0089ED),
-    warning = Color(0xFFE9AB2B),
-    warningText = Color(0xFF8A5600),
-    success = Color(0xFF5B7A4A),
-)
-private val DarkStatus = StatusColors(
-    running = Color(0xFF39A3FF),
-    warning = Color(0xFFF3B94C),
-    warningText = Color(0xFFF7C15F),
-    success = Color(0xFF4AC06C),
-)
+private fun status(c: RomeColors) = StatusColors(running = c.running, warning = c.warning, warningText = c.warningText, success = c.success)
+private val LightStatus = status(LightColors)
+private val DarkStatus = status(DarkColors)
 
 /** The status hues of the theme on screen, light or dark. */
 val LocalStatusColors = staticCompositionLocalOf { LightStatus }
@@ -88,7 +75,10 @@ val LocalStatusColors = staticCompositionLocalOf { LightStatus }
 @Composable
 fun RomeTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
-    CompositionLocalProvider(LocalStatusColors provides if (dark) DarkStatus else LightStatus) {
+    CompositionLocalProvider(
+        LocalRomeColors provides if (dark) DarkColors else LightColors,
+        LocalStatusColors provides if (dark) DarkStatus else LightStatus,
+    ) {
         MaterialExpressiveTheme(
             colorScheme = if (dark) Dark else Light,
             motionScheme = MotionScheme.expressive(),
@@ -98,9 +88,34 @@ fun RomeTheme(content: @Composable () -> Unit) {
 }
 
 /**
- * The drawer's own colors, which no Material role holds, from the iOS `Palette`: its board
- * (`drawer`), the account row's gear disc (`drawerField`), a selected row's card
- * (`elevated`) with its hairline and soft shadow, and the unread count's red (`unread`).
+ * The surfaces Rome stacks over the page, which Material's roles do not hold in the same order
+ * in both themes. Each sits above the page in both themes; in the dark they climb the charcoal
+ * ladder (`app-surfaces.md`): page (`canvas`), a raised layer (`surface-raised`), a glass control
+ * (`surface-floating` at 88%), a menu (`surface-overlay`). Material's `surfaceContainerLowest` is
+ * white in light but the darkest role in the dark, so a raised surface reads [elevated], never
+ * that role.
+ *
+ * - [elevated]: a layer raised off the page, such as the header's avatar disc and name tag, or a
+ *   card in a chat.
+ * - [glass]: a control floating over the page (the header's buttons, the composer, the status
+ *   capsule), with [glassEdge] around it, since a shadow does not show on a dark page.
+ * - [menu]: a menu's groups.
+ */
+@Immutable
+class SurfaceColors(val elevated: Color, val glass: Color, val glassEdge: Color, val menu: Color)
+
+private fun surfaces(c: RomeColors) = SurfaceColors(elevated = c.elevated, glass = c.glass, glassEdge = c.glassEdge, menu = c.menu)
+private val LightSurfaces = surfaces(LightColors)
+private val DarkSurfaces = surfaces(DarkColors)
+
+@Composable
+fun surfaceColors(): SurfaceColors = if (isSystemInDarkTheme()) DarkSurfaces else LightSurfaces
+
+/**
+ * The drawer's own colors, which no Material role holds: its board, the account row's gear disc
+ * (`field`), a selected row's card with its hairline and soft shadow, and the unread count's red.
+ * In the dark the board is a step above the page and the selected row a step above the board, so
+ * the open drawer and the page behind it stay apart.
  */
 class DrawerColors(
     val board: Color,
@@ -111,23 +126,10 @@ class DrawerColors(
     val unread: Color,
 )
 
-private val LightDrawer = DrawerColors(
-    board = Color(0xFFECE7DF),
-    field = Color(0xFFE3DCD1),
-    selected = Color(0xFFFFFFFF),
-    hair = Color(0x171A130F),
-    shadow = Color(0x0F1A130F),
-    unread = Color(0xFFE80010),
-)
-
-private val DarkDrawer = DrawerColors(
-    board = Color(0xFF050404),
-    field = Color(0xFF1E1A17),
-    selected = Color(0xFF191513),
-    hair = Color(0x14FFFFFF),
-    shadow = Color(0x4D000000),
-    unread = Color(0xFFE80010),
-)
+private fun drawer(c: RomeColors) =
+    DrawerColors(board = c.drawer, field = c.drawerField, selected = c.drawerSelected, hair = c.hair, shadow = c.softShadow, unread = c.unread)
+private val LightDrawer = drawer(LightColors)
+private val DarkDrawer = drawer(DarkColors)
 
 @Composable
 fun drawerColors(): DrawerColors = if (isSystemInDarkTheme()) DarkDrawer else LightDrawer
@@ -138,8 +140,8 @@ fun drawerColors(): DrawerColors = if (isSystemInDarkTheme()) DarkDrawer else Li
  */
 class SettingsColors(val page: Color, val card: Color)
 
-private val LightSettings = SettingsColors(page = Color(0xFFEBE8E2), card = Color(0xFFFFFFFF))
-private val DarkSettings = SettingsColors(page = Color(0xFF1C1916), card = Color(0xFF2A2623))
+private val LightSettings = SettingsColors(page = LightColors.secondaryPage, card = LightColors.secondaryCard)
+private val DarkSettings = SettingsColors(page = DarkColors.secondaryPage, card = DarkColors.secondaryCard)
 
 @Composable
 fun settingsColors(): SettingsColors = if (isSystemInDarkTheme()) DarkSettings else LightSettings

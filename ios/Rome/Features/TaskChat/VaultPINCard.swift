@@ -20,7 +20,7 @@ struct VaultPINCard: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Vault access", systemImage: "lock.fill")
                 .romeFont(CardScale.caption, .medium)
-                .foregroundStyle(Palette.primary)
+                .foregroundStyle(Palette.primaryText)
             Text(verbatim: request.names.joined(separator: "\n"))
                 .romeFont(CardScale.title, .semibold).monospaced()
                 .fixedSize(horizontal: false, vertical: true)
@@ -115,7 +115,7 @@ struct VaultPINCard: View {
                             }
                             .overlay {
                                 RoundedRectangle(cornerRadius: 10)
-                                    .stroke(active ? Palette.primary : Palette.hair, lineWidth: active ? 2 : 1)
+                                    .stroke(active ? Palette.primaryText : Palette.hair, lineWidth: active ? 2 : 1)
                             }
                     }
                 }

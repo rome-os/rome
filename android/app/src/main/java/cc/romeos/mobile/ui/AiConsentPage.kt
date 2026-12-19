@@ -21,7 +21,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -99,7 +98,7 @@ internal fun AiConsentPage(workspace: Workspace, app: AppModel) {
                 ) {
                     Text(stringResource(R.string.ai_consent_agree), style = MaterialTheme.typography.titleMedium)
                 }
-                TextButton(onClick = { confirmSignOut = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                RomeTextButton(onClick = { confirmSignOut = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(stringResource(R.string.sign_out), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -111,13 +110,13 @@ internal fun AiConsentPage(workspace: Workspace, app: AppModel) {
             onDismissRequest = { confirmSignOut = false },
             title = { Text(stringResource(R.string.sign_out_question)) },
             confirmButton = {
-                TextButton(onClick = {
+                RomeTextButton(onClick = {
                     confirmSignOut = false
                     TopicFold.removeAll(context)
                     app.signOut()
                 }) { Text(stringResource(R.string.sign_out), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { RomeTextButton(onClick = { confirmSignOut = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }

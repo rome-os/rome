@@ -194,7 +194,7 @@ struct LoginView: View {
                         AlertGlyph(size: 14)
                         Text(error).romeFont(14)
                     }
-                    .foregroundStyle(Palette.destructive)
+                    .foregroundStyle(Palette.destructiveText)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .background(Palette.dangerSoft, in: Capsule())
@@ -245,7 +245,7 @@ struct LoginView: View {
                         AlertGlyph(size: 14)
                         Text(error).romeFont(14)
                     }
-                    .foregroundStyle(Palette.destructive)
+                    .foregroundStyle(Palette.destructiveText)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .background(Palette.dangerSoft, in: Capsule())

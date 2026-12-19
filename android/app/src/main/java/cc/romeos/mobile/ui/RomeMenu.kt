@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
@@ -68,7 +69,11 @@ fun RomeMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>
     DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position) {
         groups.forEachIndexed { index, group ->
             if (index > 0) Spacer(Modifier.height(MenuAnchorGap))
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index, groups.size)) {
+            DropdownMenuGroup(
+                shapes = MenuDefaults.groupShape(index, groups.size),
+                containerColor = surfaceColors().menu,
+                border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
+            ) {
                 val labelled = index == 0 && label != null
                 if (labelled) {
                     MenuDefaults.DropdownMenuGroupLabel {
@@ -103,12 +108,12 @@ private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
         // No tint of its own: the item's colors dim it with the label when the item is off.
         leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null) } },
         trailingContent = if (action.checked) {
-            { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+            { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) }
         } else {
             null
         },
         colors = if (action.destructive) {
-            MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error)
+            MenuDefaults.itemColors(textColor = LocalRomeColors.current.destructiveText, leadingIconColor = LocalRomeColors.current.destructiveText)
         } else {
             MenuDefaults.itemColors(leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant)
         },

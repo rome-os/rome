@@ -21,7 +21,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,7 +67,7 @@ internal fun TeamPage(workspace: Workspace) {
         when {
             members == null && state.failed -> Middle {
                 Text(stringResource(R.string.team_load_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { scope.launch { store.load() } }) { Text(stringResource(R.string.try_again)) }
+                RomeTextButton(onClick = { scope.launch { store.load() } }) { Text(stringResource(R.string.try_again)) }
             }
             members == null -> Middle {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -105,12 +104,12 @@ internal fun TeamPage(workspace: Workspace) {
             title = { Text(stringResource(R.string.team_remove_question, member.email)) },
             text = { Text(stringResource(R.string.team_remove_message)) },
             confirmButton = {
-                TextButton(onClick = {
+                RomeTextButton(onClick = {
                     confirming = null
                     scope.launch { store.remove(member) }
                 }) { Text(stringResource(R.string.team_remove), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirming = null }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { RomeTextButton(onClick = { confirming = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }
@@ -134,7 +133,7 @@ private fun MemberRow(member: TeamMember, removing: Boolean, busy: Boolean, onRe
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+            modifier = Modifier.size(32.dp).clip(CircleShape).background(LocalRomeColors.current.primarySoft),
         ) {
             Text(member.email.take(1).uppercase(), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
         }

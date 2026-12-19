@@ -173,7 +173,7 @@ fun BackToBottomButton(scroll: TranscriptScroll, list: LazyListState, modifier: 
                 shape = CircleShape,
                 color = glass(),
                 shadowElevation = 4.dp,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(40.dp)
@@ -195,7 +195,7 @@ fun BackToBottomButton(scroll: TranscriptScroll, list: LazyListState, modifier: 
                         .background(MaterialTheme.colorScheme.background, CircleShape)
                         .padding(2.dp)
                         .size(10.dp)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape),
+                        .background(LocalRomeColors.current.brand, CircleShape),
                 )
             }
         }

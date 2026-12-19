@@ -18,6 +18,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { tsImport } from "tsx/esm/api";
 import ts from "typescript";
 import { repoRoot, scanRoots } from "./check-padding-scale.mjs";
 import {
@@ -231,25 +232,12 @@ export async function readRosters(root = repoRoot) {
 
   // Color primitives are theme data, not CSS. Rather than pattern-match the
   // source (which would fail open on an unmatched spelling or a truncated
-  // body), evaluate the module — it is a self-contained data file — and read
+  // body), load the module with its imports (the generated palettes) and read
   // the palette names each built-in theme actually emits.
-  const themesTs = readFileSync(join(root, "packages", "web", "src", "lib", "themes.ts"), "utf8");
-  const { outputText } = ts.transpileModule(themesTs, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-  });
-  // A data: module cannot resolve imports, so this evaluation only works while
-  // themes.ts stays self-contained. Type-only imports are erased by the
-  // transpile; a surviving value import gets a legible error here rather than
-  // an opaque resolution failure from the import below.
-  if (/^\s*import\s/m.test(outputText)) {
-    throw new Error(
-      "themes.ts now carries a value import — the roster evaluates it as a data: module, " +
-        "which cannot resolve dependencies. Inline the dependency or load the module " +
-        "through an import-resolving loader here.",
-    );
-  }
-  const themesUrl = `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`;
-  const { BUILTIN_THEMES } = await import(themesUrl);
+  const { BUILTIN_THEMES } = await tsImport(
+    pathToFileURL(join(root, "packages", "web", "src", "lib", "themes.ts")).href,
+    import.meta.url,
+  );
   for (const theme of BUILTIN_THEMES) {
     const names = Object.keys(theme.palette);
     if (names.length === 0) {

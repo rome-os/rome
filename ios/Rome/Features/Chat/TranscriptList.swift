@@ -268,7 +268,7 @@ private struct BackToBottomGlyph: View {
             .overlay(alignment: .topTrailing) {
                 if dot {
                     Circle()
-                        .fill(Palette.primary)
+                        .fill(Palette.brand)
                         .frame(width: 10, height: 10)
                         .padding(2)
                         .background(pageBackground, in: Circle())

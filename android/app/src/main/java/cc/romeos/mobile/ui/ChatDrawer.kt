@@ -35,7 +35,6 @@ import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -135,7 +134,7 @@ fun ChatDrawer(
     }
     val unread = topics.sumOf { (it.unread ?: 0).coerceAtLeast(0) }
 
-    DrawerContainer(pinned, colors.board) {
+    DrawerContainer(pinned, colors.board, colors.hair) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {
             DrawerItem(
                 title = stringResource(R.string.chat),
@@ -228,13 +227,17 @@ fun ChatDrawer(
 
 /** The drawer's sheet, or pinned beside the page the same board without the sheet's shape, inside the system bars. */
 @Composable
-private fun DrawerContainer(pinned: Boolean, color: Color, content: @Composable () -> Unit) {
+private fun DrawerContainer(pinned: Boolean, color: Color, edge: Color, content: @Composable () -> Unit) {
     if (pinned) {
         Surface(color = color, modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets)) { content() }
         }
     } else {
-        ModalDrawerSheet(drawerContainerColor = color) { content() }
+        // A hairline on the edge over the page: in the dark no shadow shows there.
+        ModalDrawerSheet(
+            drawerContainerColor = color,
+            modifier = Modifier.border(0.5.dp, edge, DrawerDefaults.shape),
+        ) { content() }
     }
 }
 
@@ -282,7 +285,7 @@ private fun DrawerItem(title: String, selected: Boolean, unread: Int, onClick: (
             .padding(horizontal = 12.dp),
     ) {
         Box(Modifier.width(ICON_COLUMN), contentAlignment = Alignment.Center) {
-            icon(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            icon(if (selected) LocalRomeColors.current.primaryIcon else MaterialTheme.colorScheme.onSurface)
         }
         Text(
             title,
@@ -478,7 +481,7 @@ private fun AccountRow(name: String, host: String, onClick: () -> Unit) {
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(LocalRomeColors.current.primarySoft),
             ) {
                 Text(name.trim().take(1).uppercase(), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
             }
@@ -602,10 +605,10 @@ private fun RetireDialogs(retire: Retire, scope: CoroutineScope) {
             }
             RetireDialog(stringResource(R.string.delete_chat_title, name), message, close) {
                 if (work != null && !work.isEmpty) {
-                    TextButton(onClick = act { workspace.deleteTopic(ask.chat.id, stoppingWork = false) }) { Text(stringResource(R.string.move_to_chat), color = error) }
-                    TextButton(onClick = act { workspace.deleteTopic(ask.chat.id, stoppingWork = true) }) { Text(stringResource(R.string.stop_them), color = error) }
+                    RomeTextButton(onClick = act { workspace.deleteTopic(ask.chat.id, stoppingWork = false) }) { Text(stringResource(R.string.move_to_chat), color = error) }
+                    RomeTextButton(onClick = act { workspace.deleteTopic(ask.chat.id, stoppingWork = true) }) { Text(stringResource(R.string.stop_them), color = error) }
                 } else {
-                    TextButton(onClick = act { workspace.deleteTopic(ask.chat.id, stoppingWork = false) }) { Text(stringResource(R.string.delete), color = error) }
+                    RomeTextButton(onClick = act { workspace.deleteTopic(ask.chat.id, stoppingWork = false) }) { Text(stringResource(R.string.delete), color = error) }
                 }
             }
         }
@@ -614,16 +617,16 @@ private fun RetireDialogs(retire: Retire, scope: CoroutineScope) {
             asking(stringResource(R.string.archive_chat_has), workItems(ask.work)),
             close,
         ) {
-            TextButton(onClick = act { workspace.archiveTopic(ask.chat.id, stoppingWork = false) }) { Text(stringResource(R.string.move_to_chat)) }
-            TextButton(onClick = act { workspace.archiveTopic(ask.chat.id, stoppingWork = true) }) { Text(stringResource(R.string.stop_them), color = error) }
+            RomeTextButton(onClick = act { workspace.archiveTopic(ask.chat.id, stoppingWork = false) }) { Text(stringResource(R.string.move_to_chat)) }
+            RomeTextButton(onClick = act { workspace.archiveTopic(ask.chat.id, stoppingWork = true) }) { Text(stringResource(R.string.stop_them), color = error) }
         }
         is Retire.Ask.Restore -> RetireDialog(
             stringResource(R.string.unarchive_chat_title, name),
             asking(stringResource(R.string.unarchive_chat_moved), ask.moved.map { stringResource(R.string.following_item, it.label, it.target) }),
             close,
         ) {
-            TextButton(onClick = act { workspace.restoreTopic(ask.chat.id, movingFollowsBack = false) }) { Text(stringResource(R.string.keep_in_chat)) }
-            TextButton(onClick = act { workspace.restoreTopic(ask.chat.id, movingFollowsBack = true) }) { Text(stringResource(R.string.move_them_back)) }
+            RomeTextButton(onClick = act { workspace.restoreTopic(ask.chat.id, movingFollowsBack = false) }) { Text(stringResource(R.string.keep_in_chat)) }
+            RomeTextButton(onClick = act { workspace.restoreTopic(ask.chat.id, movingFollowsBack = true) }) { Text(stringResource(R.string.move_them_back)) }
         }
     }
 }
@@ -654,7 +657,7 @@ private fun RetireDialog(title: String, message: String, onDismiss: () -> Unit, 
         title = { Text(title) },
         text = { Text(message) },
         confirmButton = { Row { actions() } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        dismissButton = { RomeTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
 
@@ -671,7 +674,7 @@ fun ArchivedBar(onUnarchive: () -> Unit) {
             .padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
     ) {
         Text(stringResource(R.string.chat_archived), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        TextButton(
+        RomeTextButton(
             enabled = !busy,
             onClick = {
                 busy = true

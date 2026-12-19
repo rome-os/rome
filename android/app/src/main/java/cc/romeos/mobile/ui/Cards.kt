@@ -16,7 +16,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,7 +75,7 @@ fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStor
                 } else if (state == R.string.task_needs_you) {
                     // It waits on the guardian: a dot, as an unread mark.
                     Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                        Box(Modifier.size(10.dp).background(LocalRomeColors.current.brand, CircleShape))
                     }
                 } else {
                     Icon(RomeIcons.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
@@ -86,7 +85,7 @@ fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStor
                     Text(
                         label,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (state == R.string.task_needs_you) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (state == R.string.task_needs_you) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(session?.name?.takeIf { it.isNotBlank() } ?: row.title, style = MaterialTheme.typography.titleSmall)
                 }
@@ -202,7 +201,7 @@ private fun ApprovalButtons(part: ApprovalPart, decision: ApprovalDecision, onWe
     val busy = decision == ApprovalDecision.Sending
     val needsWeb = part.needsPin || decision == ApprovalDecision.NeedsPin
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.approval), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Text(stringResource(R.string.approval), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
         Text(part.title, style = MaterialTheme.typography.titleMedium)
         part.summary?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         for ((label, value) in part.fields) {
@@ -223,7 +222,7 @@ private fun ApprovalButtons(part: ApprovalPart, decision: ApprovalDecision, onWe
         }
         if (error != null) Text(stringResource(error), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            OutlinedButton(onClick = { onResolve(false) }, enabled = !busy) { Text(stringResource(R.string.reject)) }
+            RomeOutlinedButton(onClick = { onResolve(false) }, enabled = !busy) { Text(stringResource(R.string.reject)) }
             if (needsWeb) {
                 Button(onClick = onWeb, enabled = !busy) { Text(stringResource(R.string.approval_open_web)) }
             } else {
@@ -264,7 +263,7 @@ private fun Resolved(title: String, outcome: String, mark: Mark) {
                 Mark.Waiting -> RomeIcons.Schedule
             },
             contentDescription = null,
-            tint = if (mark == Mark.Done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (mark == Mark.Done) LocalRomeColors.current.primaryIcon else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.size(10.dp))
@@ -303,7 +302,7 @@ fun SettledLine(title: String, outcome: Outcome) {
 internal fun CardFrame(content: @Composable () -> Unit) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        colors = CardDefaults.outlinedCardColors(containerColor = surfaceColors().elevated, contentColor = MaterialTheme.colorScheme.onSurface),
     ) {
         Column(Modifier.padding(16.dp)) { content() }
     }

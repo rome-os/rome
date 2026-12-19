@@ -12,7 +12,7 @@ extension TaskMarkTone {
         case .running: Palette.running.opacity(Self.hueOpacity)
         case .needsYou: Palette.warning.opacity(Self.hueOpacity)
         case .done: Palette.success.opacity(Self.hueOpacity)
-        case .failed: Palette.destructive.opacity(Self.hueOpacity)
+        case .failed: Palette.destructiveText.opacity(Self.hueOpacity)
         case .quiet: Palette.sub
         }
     }

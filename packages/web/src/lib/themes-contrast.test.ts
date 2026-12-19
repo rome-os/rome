@@ -152,6 +152,12 @@ const PAIRINGS: Pairing[] = [
   { fg: "primary-text", bg: "background", min: AA_TEXT, why: "link ink on the canvas" },
   { fg: "primary-text", bg: "surface", min: AA_TEXT, why: "markdown links in messages" },
   { fg: "primary-text", bg: "surface-elevated", min: AA_TEXT, why: "link ink in popovers" },
+  {
+    fg: "primary-text",
+    bg: "surface-muted",
+    min: AA_TEXT,
+    why: "markdown links in a received bubble",
+  },
 
   // `brand` carrying text rather than a fill. `text-brand` paints the project
   // dashboard's retry action and search matches, the file pane's folder icons,
@@ -249,6 +255,7 @@ const PAIRING_IDS = [
   "primary-text/background",
   "primary-text/surface",
   "primary-text/surface-elevated",
+  "primary-text/surface-muted",
   "brand/background",
   "brand/surface",
   "primary-foreground/primary",
@@ -300,6 +307,11 @@ type KnownFailure = { pair: string; why: string; measured: Record<string, number
 
 const KNOWN_FAILURES: KnownFailure[] = [
   {
+    pair: "primary-text/surface-muted",
+    why: "First measured when links in a received bubble joined the roster. Ember and Ash moved their link to Ember Ink to clear it; the pastel themes' link is their accent's 550 step, and moving it to 600 changes how each accent reads as text.",
+    measured: { "sky/light": 4.36, "mint/light": 4.44 },
+  },
+  {
     pair: "muted-foreground/surface-muted",
     why: "Muted ink clears AA on the canvas and on cards but not on the muted fill, which sits a step darker. Fixing it moves either the ink (darkening the whole tier) or the fill (collapsing it toward the canvas).",
     measured: { "slate/light": 4.34 },
@@ -312,18 +324,15 @@ const KNOWN_FAILURES: KnownFailure[] = [
   {
     pair: "subtle-foreground/background",
     why: "The third text tier was never held to AA. It carries 12px sidebar labels and empty-state prose, and it is the resting state of rows that only reach `foreground` on hover, so no decorative exemption applies. Raising it needs a call on whether three text tiers can coexist above 4.5:1.",
-    measured: { "ember/light": 2.24, "ash/light": 4.05, "slate/light": 2.48, "slate/dark": 4.18 },
+    measured: { "ember/light": 2.24, "ash/light": 4.05, "slate/light": 2.48 },
   },
   {
     pair: "subtle-foreground/surface",
     why: "Same tier as the pairing above, measured on cards and the Stepper.",
     measured: {
       "ember/light": 2.42,
-      "ember/dark": 4.45,
       "ash/light": 4.16,
-      "ash/dark": 4.45,
       "slate/light": 2.59,
-      "slate/dark": 3.97,
     },
   },
 
@@ -331,18 +340,18 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pair: "ring/primary",
     why: "Every theme points `ring` and `primary` at neighbouring steps of one ramp, and Slate points both at the same step, so the focus outline does not separate from a default Button's fill along its inner boundary. The outline sits outside the box, so its outer boundary against the canvas is what marks the control and a focused Button is not unmarked. Fixing it means giving the ring its own step rather than reusing the accent.",
     measured: {
-      "ember/light": 1.41,
-      "ember/dark": 1.41,
-      "ash/light": 1.13,
-      "ash/dark": 1.41,
+      "ember/light": 1.28,
+      "ember/dark": 1.28,
+      "ash/light": 1.02,
+      "ash/dark": 1.28,
       "slate/light": 1,
       "slate/dark": 1,
     },
   },
   {
     pair: "ring/secondary",
-    why: "Same ring step against Ember's light secondary fill, which sits close enough to the accent to blunt the inner edge. The other five theme/modes clear the bar.",
-    measured: { "ember/light": 2.9 },
+    why: "Same ring step against Ember's light secondary fill, which sits close enough to the accent to blunt the inner edge. Sky's dark 500 ring lands a hair under the bar on the shared dark secondary step, which every dark theme keeps so a secondary button shows on a popover.",
+    measured: { "ember/light": 2.9, "sky/dark": 2.98 },
   },
   {
     pair: "brand/background",
@@ -356,8 +365,15 @@ const KNOWN_FAILURES: KnownFailure[] = [
   },
   {
     pair: "ring/input",
-    why: "Same ring step against the unchecked Switch track in the two warm light themes. Slate clears it comfortably because its ring is ink rather than accent.",
-    measured: { "ember/light": 2.91, "ash/light": 2.78 },
+    why: "Same ring step against the unchecked Switch track in the two warm light themes. Slate clears it comfortably because its ring is ink rather than accent. The pastel dark themes keep the shared field edge, so a field still shows on a popover, and their 500 ring meets it a little under the bar.",
+    measured: {
+      "ember/light": 2.91,
+      "ash/light": 2.78,
+      "sky/dark": 2.77,
+      "mint/dark": 2.84,
+      "lavender/dark": 2.88,
+      "blossom/dark": 2.82,
+    },
   },
 ];
 

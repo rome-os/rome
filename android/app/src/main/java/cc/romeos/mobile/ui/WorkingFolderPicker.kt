@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,7 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -100,7 +100,7 @@ fun WorkingFolderPicker(api: InstanceApi, onDismiss: () -> Unit, onPick: (Workin
     }
     val push: (FolderLevel) -> Unit = { levels = levels + it }
     val pop: () -> Unit = { levels = levels.dropLast(1) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = LocalRomeColors.current.sheet, scrimColor = LocalRomeColors.current.sheetScrim) {
         BackHandler(enabled = levels.isNotEmpty(), onBack = pop)
         val level = levels.lastOrNull()
         val search = searches[level].orEmpty()
@@ -310,7 +310,7 @@ internal fun SheetBar(title: String, onBack: (() -> Unit)? = null, onCancel: (()
         Box(Modifier.width(96.dp), contentAlignment = Alignment.CenterStart) {
             when {
                 onBack != null -> IconButton(onClick = onBack) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                onCancel != null -> TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
+                onCancel != null -> RomeTextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
             }
         }
         Text(
@@ -344,7 +344,7 @@ internal fun SearchField(value: String, onChange: (String) -> Unit, placeholder:
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp))
+            .background(LocalRomeColors.current.fill, RoundedCornerShape(12.dp))
             .heightIn(min = 40.dp)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -358,7 +358,7 @@ internal fun SearchField(value: String, onChange: (String) -> Unit, placeholder:
                 onValueChange = onChange,
                 singleLine = true,
                 textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.tertiary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -417,10 +417,11 @@ private fun NameDialog(title: String, label: String, onDismiss: () -> Unit, onCr
                 label = { Text(label) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { create() }),
+                colors = OutlinedTextFieldDefaults.colors(focusedLabelColor = MaterialTheme.colorScheme.tertiary, cursorColor = MaterialTheme.colorScheme.tertiary),
                 modifier = Modifier.focusRequester(focus),
             )
         },
-        confirmButton = { TextButton(onClick = { create() }, enabled = name.isNotBlank()) { Text(stringResource(R.string.action_create)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        confirmButton = { RomeTextButton(onClick = { create() }, enabled = name.isNotBlank()) { Text(stringResource(R.string.action_create)) } },
+        dismissButton = { RomeTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }

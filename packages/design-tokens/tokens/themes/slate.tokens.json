@@ -1,0 +1,230 @@
+{
+  "slate": {
+    "$description": "Slate",
+    "$type": "color",
+    "neutral": {
+      "0": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [1, 0, 0]
+        }
+      },
+      "25": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.992, 0, 0]
+        }
+      },
+      "50": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.985, 0, 0]
+        }
+      },
+      "100": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.97, 0, 0]
+        }
+      },
+      "150": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.945, 0, 0]
+        }
+      },
+      "200": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.92, 0, 0]
+        }
+      },
+      "250": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.9, 0, 0]
+        }
+      },
+      "300": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.83, 0, 0]
+        }
+      },
+      "350": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.769, 0, 0]
+        }
+      },
+      "400": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.708, 0, 0]
+        }
+      },
+      "450": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.632, 0, 0]
+        }
+      },
+      "500": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.556, 0, 0]
+        }
+      },
+      "550": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.493, 0, 0]
+        }
+      },
+      "600": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.43, 0, 0]
+        }
+      },
+      "650": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.4, 0, 0]
+        }
+      },
+      "700": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.3, 0, 0]
+        }
+      },
+      "750": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.265, 0, 0]
+        }
+      },
+      "800": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.24, 0, 0]
+        }
+      },
+      "850": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.21, 0, 0]
+        }
+      },
+      "900": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.18, 0, 0]
+        }
+      },
+      "925": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.163, 0, 0]
+        }
+      },
+      "950": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.145, 0, 0]
+        }
+      }
+    },
+    "charcoal": {
+      "100": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.37, 0, 0]
+        }
+      },
+      "200": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.35, 0, 0]
+        }
+      },
+      "300": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.33, 0, 0]
+        }
+      },
+      "400": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.31, 0, 0]
+        }
+      },
+      "500": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.29, 0, 0]
+        }
+      },
+      "600": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.27, 0, 0]
+        }
+      },
+      "700": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.25, 0, 0]
+        }
+      },
+      "800": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.23, 0, 0]
+        }
+      },
+      "900": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.21, 0, 0]
+        }
+      },
+      "$description": "The dark surfaces: 950 is the true-black page, where OLED pixels switch off; 900 to 100 are the recessed, raised, floating and overlay steps, .02 OKLab L apart at the theme's dark hue and chroma.",
+      "950": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0, 0, 0]
+        }
+      }
+    },
+    "red": {
+      "$extends": "{ramp.red}"
+    },
+    "green": {
+      "$extends": "{ramp.green-cool}"
+    },
+    "amber": {
+      "$extends": "{ramp.amber}"
+    },
+    "blue": {
+      "$extends": "{ramp.blue}"
+    },
+    "orange": {
+      "$extends": "{ramp.orange}"
+    },
+    "sky": {
+      "$extends": "{ramp.sky}"
+    },
+    "teal": {
+      "$extends": "{ramp.teal}"
+    },
+    "violet": {
+      "$extends": "{ramp.violet}"
+    },
+    "pink": {
+      "$extends": "{ramp.pink}"
+    }
+  }
+}

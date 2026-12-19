@@ -34,7 +34,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -165,7 +164,7 @@ private fun ProviderButton(@StringRes title: Int, @DrawableRes mark: Int, enable
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().height(52.dp),
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = surfaceColors().elevated),
     ) {
         Image(painterResource(mark), contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.size(12.dp))
@@ -180,7 +179,7 @@ private fun Instances(phase: Phase.Choosing, onOpen: (cc.romeos.mobile.net.Cloud
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.choose_a_rome)) },
-                actions = { TextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) } },
+                actions = { RomeTextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) } },
             )
         },
     ) { padding ->

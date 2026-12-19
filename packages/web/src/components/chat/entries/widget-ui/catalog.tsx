@@ -750,7 +750,7 @@ const ChoicePicker = createComponentImplementation(
                   <span
                     className={cn(
                       "text-aux",
-                      selected ? "text-primary-foreground/80" : "text-muted-foreground",
+                      selected ? "text-primary-foreground" : "text-muted-foreground",
                     )}
                   >
                     {shown(o.description)}

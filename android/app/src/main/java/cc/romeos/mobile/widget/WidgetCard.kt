@@ -1,6 +1,9 @@
 package cc.romeos.mobile.widget
 
 import android.content.Intent
+import cc.romeos.mobile.ui.RomeOutlinedButton
+import cc.romeos.mobile.ui.LocalRomeColors
+import cc.romeos.mobile.ui.RomeTextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -22,17 +25,19 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -128,6 +133,9 @@ fun WidgetCard(
 }
 
 /** What drawing one card needs: its components, its data, and what a press does. */
+/** True inside a widget button: its label takes the button's content color. */
+private val InButton = compositionLocalOf { false }
+
 private class Draw(
     val model: WidgetModel,
     val data: JsonElement,
@@ -191,7 +199,12 @@ private class Draw(
             "caption" -> MaterialTheme.typography.bodySmall
             else -> MaterialTheme.typography.bodyMedium
         }
-        val color = if (c.s("variant") == "caption") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+        val color = when {
+            // A button's label: white on a filled button, the accent ink on the others.
+            InButton.current -> LocalContentColor.current
+            c.s("variant") == "caption" -> MaterialTheme.colorScheme.onSurfaceVariant
+            else -> MaterialTheme.colorScheme.onSurface
+        }
         val href = c.s("href")?.takeIf(WidgetModel::isHref)
         val open = openLink()
         val line = @Composable {
@@ -203,7 +216,7 @@ private class Draw(
                 Text(
                     text,
                     style = style,
-                    color = if (href != null) MaterialTheme.colorScheme.primary else color,
+                    color = if (href != null) MaterialTheme.colorScheme.tertiary else color,
                     fontWeight = if (c.s("variant")?.startsWith("h") == true) FontWeight.SemiBold else null,
                 )
             }
@@ -269,7 +282,7 @@ private class Draw(
                     val color = when (p.s("highlight")) {
                         "accent" -> MaterialTheme.colorScheme.primary
                         "warning" -> toneColor("warning")
-                        else -> MaterialTheme.colorScheme.outlineVariant
+                        else -> LocalRomeColors.current.chartBar
                     }
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
                         Text(WidgetModel.display(JsonPrimitive(values[i])).orEmpty(), style = MaterialTheme.typography.labelSmall, maxLines = 1)
@@ -296,7 +309,12 @@ private class Draw(
         val max = WidgetModel.number(c["max"], data, scope)?.takeIf { it > 0 } ?: 1.0
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             str(c["label"], scope)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            LinearProgressIndicator(progress = { (value / max).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                progress = { (value / max).toFloat().coerceIn(0f, 1f) },
+                // The fill reads under 3:1 on its track in the dark; the accent ink holds it.
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 
@@ -378,11 +396,11 @@ private class Draw(
         val name = event.s("name") ?: return
         val ok = enabled && WidgetModel.passes(c["checks"], data, scope)
         val press = { fire(name, WidgetModel.context(event["context"], data, scope)) }
-        val label = @Composable { c.s("child")?.let { Component(it, scope) } }
+        val label = @Composable { c.s("child")?.let { CompositionLocalProvider(InButton provides true) { Component(it, scope) } } }
         when (c.s("variant")) {
             "primary" -> Button(onClick = press, enabled = ok) { label() }
-            "borderless" -> TextButton(onClick = press, enabled = ok) { label() }
-            else -> OutlinedButton(onClick = press, enabled = ok) { label() }
+            "borderless" -> RomeTextButton(onClick = press, enabled = ok) { label() }
+            else -> RomeOutlinedButton(onClick = press, enabled = ok) { label() }
         }
     }
 
@@ -438,6 +456,7 @@ private class Draw(
             minLines = if (long) 3 else 1,
             maxLines = if (long) 8 else 1,
             singleLine = !long,
+            colors = OutlinedTextFieldDefaults.colors(focusedLabelColor = MaterialTheme.colorScheme.tertiary, cursorColor = MaterialTheme.colorScheme.tertiary),
             modifier = Modifier.fillMaxWidth(),
         )
     }

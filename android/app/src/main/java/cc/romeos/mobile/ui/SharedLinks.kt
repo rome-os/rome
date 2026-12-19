@@ -22,7 +22,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,7 +68,7 @@ internal fun SharedLinksPage(workspace: Workspace) {
         when {
             links == null && state.failed -> Centered {
                 Text(stringResource(R.string.shared_links_load_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { scope.launch { store.load() } }) { Text(stringResource(R.string.try_again)) }
+                RomeTextButton(onClick = { scope.launch { store.load() } }) { Text(stringResource(R.string.try_again)) }
             }
             links == null -> Centered {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -137,7 +136,7 @@ private fun LinkRow(link: ChatShareLink, onShare: () -> Unit, onCopy: () -> Unit
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(LocalRomeColors.current.primarySoft),
         ) {
             Icon(RomeIcons.Link, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
         }

@@ -70,8 +70,8 @@ fun agentDisplayName(name: String?): String = name ?: stringResource(R.string.ro
 fun MascotAvatar(size: Dp, busy: Boolean, modifier: Modifier = Modifier, pokes: Int = 0) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        modifier = modifier.size(size).border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+        color = surfaceColors().elevated,
+        modifier = modifier.size(size).border(0.5.dp, surfaceColors().glassEdge, CircleShape),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Mascot(Modifier.height(size * 28f / 50f), alive = busy, blinks = true, pokes = pokes)
@@ -158,7 +158,7 @@ fun FloatingChatHeader(
                     if (opening) {
                         androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     } else {
-                        BadgedBox(badge = { if (menuDot) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
+                        BadgedBox(badge = { if (menuDot) Badge(containerColor = LocalRomeColors.current.brand) }) {
                             Icon(RomeIcons.Menu, contentDescription = null)
                         }
                     }
@@ -188,7 +188,7 @@ fun GlassCircleButton(onClick: () -> Unit, label: String, content: @Composable (
         shape = CircleShape,
         color = glass(),
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
         modifier = Modifier.size(44.dp).semantics { contentDescription = label },
     ) {
         Box(contentAlignment = Alignment.Center) { content() }
@@ -196,7 +196,7 @@ fun GlassCircleButton(onClick: () -> Unit, label: String, content: @Composable (
 }
 
 @Composable
-internal fun glass() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.88f)
+internal fun glass() = surfaceColors().glass
 
 /**
  * The Concierge's identity in the middle of the header: a round avatar with the mascot, a
@@ -264,9 +264,11 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
 private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = surfaceColors().elevated,
+        // Named, since the dark card matches `surfaceVariant` and would take its muted ink.
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
         modifier = modifier,
     ) { content() }
 }
@@ -284,7 +286,7 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
         shape = RoundedCornerShape(50),
         color = glass(),
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(
@@ -294,7 +296,7 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
                     if (needsYou) stateDescription = waiting
                 },
             ) {
-                BadgedBox(badge = { if (needsYou) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
+                BadgedBox(badge = { if (needsYou) Badge(containerColor = LocalRomeColors.current.brand) }) {
                     Icon(RomeIcons.Checklist, contentDescription = null, modifier = Modifier.size(22.dp))
                 }
             }

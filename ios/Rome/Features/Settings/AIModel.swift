@@ -582,11 +582,11 @@ private struct DialogStandIn: View {
                     Divider()
                     Text(verbatim: dialog.label(choice))
                         .romeFont(17)
-                        .foregroundStyle(choice == .only(destructive: true) ? Palette.destructive : Palette.primary)
+                        .foregroundStyle(choice == .only(destructive: true) ? Palette.destructive : Palette.primaryText)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 Divider()
-                Text("Cancel").romeFont(17, .semibold).foregroundStyle(Palette.primary).frame(maxWidth: .infinity, minHeight: 44)
+                Text("Cancel").romeFont(17, .semibold).foregroundStyle(Palette.primaryText).frame(maxWidth: .infinity, minHeight: 44)
             }
             .frame(width: 270)
             .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))

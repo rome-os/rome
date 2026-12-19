@@ -15,7 +15,7 @@ struct InAppSafari: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> SFSafariViewController {
         let controller = SFSafariViewController(url: url)
         controller.dismissButtonStyle = .done
-        controller.preferredControlTintColor = UIColor(Palette.primary)
+        controller.preferredControlTintColor = UIColor(Palette.primaryText)
         return controller
     }
 

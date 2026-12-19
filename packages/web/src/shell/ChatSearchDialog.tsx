@@ -246,7 +246,10 @@ function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
   for (const range of ranges) {
     if (range.start > cursor) parts.push(text.slice(cursor, range.start));
     parts.push(
-      <mark key={`${range.start}-${range.end}`} className="rounded-4 bg-primary/15 text-inherit">
+      <mark
+        key={`${range.start}-${range.end}`}
+        className="rounded-4 bg-primary/15 text-inherit dark:text-foreground"
+      >
         {text.slice(range.start, range.end)}
       </mark>,
     );
@@ -409,7 +412,7 @@ const ChatResultRow = memo(function ChatResultRow({
           match && match.matched !== "name" && match.role !== "notification" ? match.id : undefined,
         )
       }
-      className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover data-[selected=true]:text-inherit"
+      className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover dark:data-[selected=true]:bg-accent data-[selected=true]:text-inherit"
     >
       <span
         className={cn(
@@ -923,7 +926,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
             value={`agent:${agent.name}`}
             aria-label={label}
             onSelect={() => pickAgent(group, agent.name)}
-            className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover data-[selected=true]:text-inherit"
+            className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover dark:data-[selected=true]:bg-accent data-[selected=true]:text-inherit"
           >
             <span
               className={cn(
@@ -958,7 +961,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
         value="send-to-agent"
         disabled={sending}
         onSelect={() => void sendToAgent()}
-        className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover data-[selected=true]:text-inherit"
+        className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover dark:data-[selected=true]:bg-accent data-[selected=true]:text-inherit"
       >
         <span
           className={cn(
@@ -989,7 +992,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
       aria-label={newChatLabel}
       onSelect={() => openHref("/chat")}
       data-new-chat-command
-      className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover data-[selected=true]:text-inherit"
+      className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover dark:data-[selected=true]:bg-accent data-[selected=true]:text-inherit"
     >
       <SearchPageIcon Icon={Plus} />
       <span className="min-w-0 flex-1 truncate text-ui text-foreground">
@@ -1004,7 +1007,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
       value={`page:${page.id}`}
       aria-label={label}
       onSelect={() => openHref(page.href)}
-      className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover data-[selected=true]:text-inherit"
+      className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover dark:data-[selected=true]:bg-accent data-[selected=true]:text-inherit"
     >
       <SearchPageIcon Icon={page.Icon} />
       <span className="min-w-0 flex-1">
@@ -1026,7 +1029,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
         value={`app:${entry.app.id}`}
         aria-label={entry.app.displayName}
         onSelect={() => openHref(entry.href)}
-        className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover data-[selected=true]:text-inherit"
+        className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover dark:data-[selected=true]:bg-accent data-[selected=true]:text-inherit"
       >
         {BuiltinIcon ? (
           <SearchPageIcon Icon={BuiltinIcon} />
@@ -1082,7 +1085,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
         value="command:all-tasks"
         aria-label={allTasksLabel}
         onSelect={() => setTab("tasks")}
-        className="group min-h-10 gap-3 rounded-8 px-2 py-2 text-left text-aux text-muted-foreground data-[selected=true]:bg-surface-hover data-[selected=true]:text-foreground"
+        className="group min-h-10 gap-3 rounded-8 px-2 py-2 text-left text-aux text-muted-foreground data-[selected=true]:bg-surface-hover dark:data-[selected=true]:bg-accent data-[selected=true]:text-foreground"
       >
         <span className="inline-flex w-9 shrink-0 justify-center">
           <ChevronRight className="size-4" aria-hidden />

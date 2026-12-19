@@ -76,7 +76,7 @@ internal fun FormSection(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(LocalFormCard.current ?: MaterialTheme.colorScheme.surfaceContainerLowest),
+                .background(LocalFormCard.current ?: surfaceColors().elevated),
             content = content,
         )
     }
@@ -119,9 +119,7 @@ internal fun FormText(text: String, muted: Boolean = false, color: Color? = null
 /** A hairline between two rows of a card, from [start], where the rows' text starts. */
 @Composable
 internal fun FormDivider(start: Dp = 16.dp) {
-    // iOS's `hair`: the ink at 9% in light, white at 8% in dark, so it shows on any card.
-    val hair = if (isSystemInDarkTheme()) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.09f)
-    HorizontalDivider(Modifier.padding(start = start), color = hair)
+    HorizontalDivider(Modifier.padding(start = start), color = LocalRomeColors.current.hair)
 }
 
 /** A text field drawn as a row of the card: no box or underline of its own. */
@@ -158,6 +156,8 @@ internal fun FormField(
             unfocusedIndicatorColor = clear,
             disabledIndicatorColor = clear,
             disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedLabelColor = MaterialTheme.colorScheme.tertiary,
+            cursorColor = MaterialTheme.colorScheme.tertiary,
         ),
         modifier = modifier.fillMaxWidth(),
     )

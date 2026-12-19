@@ -230,10 +230,9 @@ private fun DashedChip(text: String, onClick: () -> Unit) {
     }
 }
 
-/** iOS `Palette.elevated`: white on a light page, a step above the page in the dark. */
 @Composable
-private fun elevated() = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLowest
+private fun elevated() = surfaceColors().elevated
 
 /** iOS `Palette.hair`: a hairline around a quiet surface. */
 @Composable
-private fun hair() = if (isSystemInDarkTheme()) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.09f)
+private fun hair() = LocalRomeColors.current.hair

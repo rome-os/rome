@@ -32,7 +32,7 @@ export function CommentQuotes({
     <div data-quote-skip className={cn("flex min-w-0 flex-col gap-1", className)}>
       {quotes.map((quote, index) => {
         const quoteClass = cn(
-          "min-w-0 border-l-2 border-border pl-2 text-muted-foreground [contain:inline-size] [.rome-bubble-on-primary_&]:border-primary-foreground/40 [.rome-bubble-on-primary_&]:text-primary-foreground/[0.82]",
+          "min-w-0 border-l-2 border-border pl-2 text-muted-foreground [contain:inline-size] [.rome-bubble-on-primary_&]:border-primary-foreground/40 [.rome-bubble-on-primary_&]:text-primary-foreground",
           size === "compact" && "text-aux",
           lines === 2 ? "line-clamp-2" : "line-clamp-3",
         );
