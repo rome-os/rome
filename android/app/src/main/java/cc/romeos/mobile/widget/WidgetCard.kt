@@ -108,11 +108,13 @@ fun WidgetCard(
     // a screen too; only the copy that takes it opens its link, so the link opens once.
     LaunchedEffect(reply) {
         val got = reply ?: return@LaunchedEffect
+        // A refusal shows in every copy, and a later success clears it in every copy, not only the pressed one.
+        error = if (got.ok) null else got.error ?: failed
         when {
-            !got.ok -> error = got.error ?: failed
+            !got.ok -> return@LaunchedEffect
             // Only an answer ends the card: a link (Connect) leaves it open for its next press.
             got.answered -> locked = true
-            else -> if (!waits) reads++
+            !waits -> reads++
         }
     }
     // Taken once the chat has settled in front: a Back gesture's preview of it, still cancellable,
