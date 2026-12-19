@@ -6,11 +6,13 @@ import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.upload
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -107,6 +109,51 @@ class WorkspaceLifecycleTest {
 
     private fun session(held: Boolean = false) = InstanceSession("http://127.0.0.1:${server.port}", "tok", held = held, renew = { null })
 
+    @Test fun anOutgoingTaskCannotOverwriteItsAttachmentOnlyDraft() = runBlocking {
+        val drafts = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
+        val space = Workspace("Mine", InstanceApi(session()), scope, drafts = drafts)
+        space.openTask("task-1")
+        val task = space.task.value!!
+        val file = drafts.workingFile()!!.apply { writeText("notes") }
+        task.composer.open()
+        waitFor { task.composer.ready }
+        task.composer.files.picked = listOf(PickedFile(OutgoingFile("a.txt", "text/plain", file), ""))
+        space.closeTask()
+        // The outgoing composer is still in the exit animation.
+        task.composer.open()
+        task.composer.files.picked = emptyList()
+        drafts.flush()
+        assertFalse(file.exists())
+        space.openTask("task-1")
+        val reopened = drafts.live(space.task.value!!.sessionId)!!
+        assertEquals("notes", reopened.files.single().file.content.readText())
+        space.close()
+    }
+
+    @Test fun switchingRomesCancelsTheReadButKeepsTheCompletedAttachment() = runBlocking {
+        fun drafts() = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
+        val original = drafts()
+        val space = Workspace("Mine", InstanceApi(session()), scope, drafts = original)
+        space.open("concierge")
+        val editor = space.current.value!!.composer
+        editor.open()
+        waitFor { editor.ready }
+        val file = original.workingFile()!!.apply { writeText("saved") }
+        editor.files.picked = listOf(PickedFile(OutgoingFile("notes.txt", "text/plain", file), ""))
+        val started = CompletableDeferred<Unit>()
+        val read = editor.pick(listOf("slow"), photos = false) {
+            started.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }!!
+        withTimeout(5_000) { started.await() }
+        space.close()
+        withTimeout(5_000) { read.join() }
+        assertTrue(read.isCancelled)
+        val restored = drafts().open("concierge")!!
+        assertEquals("saved", restored.files.single().file.content.readText())
+        assertFalse(file.exists())
+    }
+
     private fun leaveWhileCreatingChat(code: Int): DraftStore {
         firstSendCode = code
         val drafts = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
@@ -114,7 +161,7 @@ class WorkspaceLifecycleTest {
         val gate = CountDownLatch(1)
         holdChats = gate
         workspace.newChat()
-        val photo = PickedFile(OutgoingFile("a.jpg", "image/jpeg", byteArrayOf(1)), "content://media/1")
+        val photo = PickedFile(dir.upload("a.jpg", "image/jpeg", byteArrayOf(1)), "content://media/1")
         workspace.current.value!!.send("first", listOf(photo))
         waitFor { requests.any { it.method == "POST" && it.url.encodedPath == "/api/concierge/chats" } }
         workspace.open("concierge")

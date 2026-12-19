@@ -337,7 +337,7 @@ private fun uploadWidth(single: Boolean) = if (single) Pictures.CHAT_WIDTH else 
 
 /** A message's photos, for the viewer: each shows its tile while the original loads. */
 private fun uploadGallery(images: List<Upload>): List<Picture> =
-    images.map { Picture(it.link, imageAddress(it.link, uploadWidth(images.size == 1)), it.name) }
+    images.map { it.picture(imageAddress(it.link, uploadWidth(images.size == 1))) }
 
 /** Where a picture's bytes come from: the instance's `/api/assets/…`, the projects asset route for an older `/projects/…` link, or the phone. */
 fun imageAddress(link: String, width: Int): String = Pictures.address(link, ImageAuth.session?.origin, width)

@@ -1,5 +1,7 @@
 package cc.romeos.mobile.net
 
+import java.io.File
+import java.io.RandomAccessFile
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -10,9 +12,18 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+internal fun File.upload(name: String, type: String, bytes: ByteArray): OutgoingFile {
+    val content = File.createTempFile("upload", null, this)
+    content.writeBytes(bytes)
+    return OutgoingFile(name, type, content)
+}
 
 class InstanceApiTest {
+    @get:Rule val temp = TemporaryFolder()
     private val server = MockWebServer()
 
     @Before fun start() = server.start()
@@ -114,9 +125,18 @@ class InstanceApiTest {
         assertEquals("zh-CN", server.takeRequest().headers["Accept-Language"])
     }
 
+    @Test fun attachmentsOverTheMessageLimitNeverReachTheServer() = runTest {
+        val file = temp.newFile()
+        RandomAccessFile(file, "rw").use { it.setLength(OutgoingFile.MESSAGE_LIMIT / 2 + 1) }
+        val part = OutgoingFile("report.pdf", "application/pdf", file)
+        val result = runCatching { api().send("c1", "", "in-1", files = listOf(part, part)) }
+        assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(0, server.requestCount)
+    }
+
     @Test fun filesGoAsAForm() = runTest {
         server.enqueue(ok())
-        api().send("c1", "look", "in-2", priority = "next", files = listOf(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3))))
+        api().send("c1", "look", "in-2", priority = "next", files = listOf(temp.root.upload("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3))))
         val request = server.takeRequest()
         assertTrue(request.headers["Content-Type"]!!.startsWith("multipart/form-data"))
         val body = request.body!!.utf8()

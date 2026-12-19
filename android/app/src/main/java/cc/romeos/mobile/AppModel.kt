@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -142,9 +143,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Failed opens in a row while a preview shows; the next retry waits longer. */
     private var retries = 0
 
-    /** Each chat's draft, by Rome; never backed up. Restored pictures are copied to `draftPictures` to be drawn. */
+    /** Each chat's draft, by Rome; never backed up. Uploads outlive the field that picked them. */
     private val draftRoot = File(application.noBackupFilesDir, "Drafts")
-    private val draftPictures = File(application.cacheDir, "draft-pictures")
+    private val workingAttachments = File(application.noBackupFilesDir, "Attachments")
     /** The newest messages of each Rome's main Chat and topic chats, beside the drafts; never backed up. */
     private val transcriptRoot = File(application.noBackupFilesDir, "Transcripts")
 
@@ -217,6 +218,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        viewModelScope.launch(Dispatchers.IO) { File(application.cacheDir, "draft-pictures").deleteRecursively() }
         // Before anything draws a picture: the one loader, which signs pictures in with the open Rome.
         SingletonImageLoader.setSafe { ImageAuth.loader(application) }
         // A chat whose read failed says "No network connection" when the phone has none.
@@ -361,7 +363,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * it saw and the files it opened. Queued after the writes of the Rome just closed.
      */
     private fun forgetAccountFiles() {
-        DraftStore.removeAll(draftRoot, draftPictures)
+        DraftStore.removeAll(draftRoot, workingAttachments)
         TranscriptCache.removeAll(transcriptRoot)
         val app = getApplication<Application>()
         val images = SingletonImageLoader.get(app)
@@ -538,7 +540,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // no strings of its own, sees as English.
         val app = getApplication<Application>()
         val api = InstanceApi(session, language = { app.getString(R.string.instance_language) })
-        val draftStore = DraftStore(draftRoot, drafts, viewModelScope, draftPictures)
+        val draftStore = DraftStore(draftRoot, drafts, viewModelScope, workingAttachments) {
+            Toast.makeText(app, R.string.draft_save_failed, Toast.LENGTH_LONG).show()
+        }
         val transcripts = TranscriptCache(transcriptRoot, drafts, viewModelScope)
         // Nothing is marked read until the check says whether the update page covers Chat.
         // It follows the app in and out of the front from now on, before any open picks it.

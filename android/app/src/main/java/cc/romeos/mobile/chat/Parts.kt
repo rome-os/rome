@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
 import cc.romeos.mobile.net.VaultGrant
 import kotlinx.serialization.json.JsonArray
@@ -180,8 +181,10 @@ sealed interface Part {
     }
 }
 
-/** A file the server listed after the guardian's text, `- File 1: [name](</api/assets/…>)`. */
-data class Upload(val name: String, val link: String) {
+/** A file on a message. A local send keeps the picked original until the server row replaces it. */
+data class Upload(val name: String, val link: String, val picked: OutgoingFile? = null) {
+    fun picture(thumb: String) = Picture(link, thumb, name, picked = picked)
+
     val isImage: Boolean get() = name.substringAfterLast('.', "").lowercase() in IMAGE_EXTENSIONS
 
     companion object {

@@ -1,5 +1,6 @@
 package cc.romeos.mobile.net
 
+import java.io.File
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -200,7 +201,14 @@ data class VoiceInputInfo(
 }
 
 /** A file the guardian sends with a message. */
-class OutgoingFile(val name: String, val mimeType: String, val bytes: ByteArray)
+class OutgoingFile(val name: String, val mimeType: String, val content: File) {
+    val size = content.length()
+
+    companion object {
+        /** MAX_MESSAGE_UPLOAD_BYTES in packages/api-types/src/uploads.ts. */
+        const val MESSAGE_LIMIT = 90L * 1024 * 1024
+    }
+}
 
 // The Agent page: a chat's task list (`GET /chats/:chatId/tasks`) and outputs
 // (`GET /chat/sessions/:id/outputs`). Each row is read on its own, so one the app
