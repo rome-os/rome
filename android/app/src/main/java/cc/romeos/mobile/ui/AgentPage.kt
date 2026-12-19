@@ -167,6 +167,7 @@ fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}
                         selected = pager.targetPage == page.ordinal,
                         onClick = { scope.launch { pager.animateScrollToPage(page.ordinal) } },
                         text = { Text(stringResource(if (page == AgentTab.Tasks) R.string.tasks else R.string.outputs)) },
+                        selectedContentColor = MaterialTheme.colorScheme.tertiary,
                         unselectedContentColor = muted,
                     )
                 }

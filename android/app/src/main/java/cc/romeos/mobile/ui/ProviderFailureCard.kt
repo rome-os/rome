@@ -134,7 +134,7 @@ fun ProviderFailureCard(part: ProviderFailurePart, messageId: String, store: Cha
     val statusColor = if (accented) LocalStatusColors.current.warningText else MaterialTheme.colorScheme.onSurfaceVariant
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(containerColor = surfaceColors().elevated),
+        colors = CardDefaults.outlinedCardColors(containerColor = surfaceColors().elevated, contentColor = MaterialTheme.colorScheme.onSurface),
     ) {
         // The amber edge is drawn behind the card's content: measuring the content's height first
         // (an intrinsic row) would cut off a second line of buttons.

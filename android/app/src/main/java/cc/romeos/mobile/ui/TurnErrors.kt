@@ -50,7 +50,7 @@ fun TurnErrorCard(error: TurnError, onSeeUsage: () -> Unit) {
     val hint = turnErrorHint(error)
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(containerColor = surfaceColors().elevated),
+        colors = CardDefaults.outlinedCardColors(containerColor = surfaceColors().elevated, contentColor = MaterialTheme.colorScheme.onSurface),
     ) {
         Row(Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = if (error.offersUsage) 4.dp else 14.dp)) {
             Icon(

@@ -265,6 +265,8 @@ private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Un
     Surface(
         shape = RoundedCornerShape(50),
         color = surfaceColors().elevated,
+        // Named, since the dark card matches `surfaceVariant` and would take its muted ink.
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 2.dp,
         border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
         modifier = modifier,
