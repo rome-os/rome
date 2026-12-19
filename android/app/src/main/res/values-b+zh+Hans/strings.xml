@@ -18,6 +18,8 @@
     <string name="setup_failed_hint">请在 Rome Cloud 重试。</string>
     <string name="open_rome_cloud">打开 Rome Cloud</string>
 
+    <string name="error_storage_unavailable">暂时无法访问安全存储，请重试。</string>
+    <string name="error_credentials_reset">这台手机的登录密钥已失效，请重新登录。</string>
     <string name="error_sign_out_failed">无法在这台手机上完成退出登录</string>
     <string name="error_cancelled">登录已取消</string>
     <string name="error_cloud_unauthorized">Rome Cloud 登录已过期</string>

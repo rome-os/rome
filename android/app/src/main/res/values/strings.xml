@@ -19,6 +19,8 @@
     <string name="setup_failed_hint">Try again in Rome Cloud.</string>
     <string name="open_rome_cloud">Open Rome Cloud</string>
 
+    <string name="error_storage_unavailable">Secure storage is unavailable. Try again.</string>
+    <string name="error_credentials_reset">This phone lost its sign-in key. Sign in again.</string>
     <string name="error_sign_out_failed">Could not finish signing out on this phone</string>
     <string name="error_cancelled">Sign-in canceled</string>
     <string name="error_cloud_unauthorized">Rome Cloud sign-in expired</string>

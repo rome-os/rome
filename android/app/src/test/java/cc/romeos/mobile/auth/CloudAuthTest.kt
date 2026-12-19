@@ -93,6 +93,26 @@ class CloudAuthTest {
         assertEquals(1, cloud.requestCount)
     }
 
+    @Test fun aFailedCredentialWriteDoesNotReportASuccessfulLogin() = runTest {
+        val disk = object : SecretStore by store {
+            override fun set(key: String, value: String?) {
+                if (key == "cloud.credential") throw java.security.ProviderException()
+                store.set(key, value)
+            }
+        }
+        val auth = CloudAuth("http://localhost:${cloud.port}".toHttpUrl(), RecoveringStore(disk) { fail() })
+        val request = auth.beginSignIn(LoginProvider.Google)
+        cloud.enqueue(json("""{"access_token":"t","token_type":"Bearer","device_session_id":"d"}"""))
+        try {
+            auth.completeSignIn(CloudAuth.CALLBACK_SCHEME, "/oauth/callback", callback(request.state)) {}
+            fail()
+        } catch (e: AuthException) {
+            assertEquals(AuthError.StorageUnavailable, e.error)
+        }
+        assertFalse(auth.hasCredential)
+        assertEquals(1, cloud.requestCount)
+    }
+
     @Test fun aMatchedDenialEndsOnlyThatSignIn() = runTest {
         val auth = auth()
         val query = callback(auth.beginSignIn(LoginProvider.Google).state) + ("error" to "access_denied")

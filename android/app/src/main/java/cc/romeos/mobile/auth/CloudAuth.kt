@@ -32,7 +32,12 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Why a sign-in did not finish. */
-enum class AuthError { Cancelled, SignOutFailed, CloudUnauthorized, InstanceNotReady, AccessDenied, NotOwner, SessionRejected, Network, InvalidResponse }
+enum class AuthError {
+    Cancelled, SignOutFailed, StorageUnavailable, CredentialsReset, CloudUnauthorized, InstanceNotReady,
+    AccessDenied, NotOwner, SessionRejected, Network, InvalidResponse;
+
+    val needsSignIn: Boolean get() = this == CloudUnauthorized || this == CredentialsReset
+}
 
 class AuthException(val error: AuthError) : Exception(error.name)
 
@@ -74,7 +79,18 @@ class CloudAuth(
     var generation = 0L
         private set
 
-    val hasCredential: Boolean get() = store.get(KEY_CREDENTIAL) != null
+    val hasCredential: Boolean get() = KEY_CREDENTIAL in store.keys()
+
+    // A reset ends the account just as sign-out does. Ignore any replies still on their way.
+    private fun read(key: String) = access { store.get(key) }
+    private fun write(key: String, value: String?) = access { store.set(key, value) }
+
+    private inline fun <T> access(block: () -> T): T = try {
+        block()
+    } catch (e: AuthException) {
+        if (e.error == AuthError.CredentialsReset) generation++
+        throw e
+    }
 
     // Cloud sign-in
 
@@ -98,7 +114,7 @@ class CloudAuth(
             .addQueryParameter("returnTo", returnTo)
             .build()
         val request = SignInRequest(start.toString(), verifier, state)
-        store.set(KEY_PENDING, RomeJson.encodeToString(SignInRequest.serializer(), request))
+        write(KEY_PENDING, RomeJson.encodeToString(SignInRequest.serializer(), request))
         return request
     }
 
@@ -109,16 +125,16 @@ class CloudAuth(
         query: Map<String, String>,
         onAccepted: () -> Unit,
     ): Boolean {
-        val pending = store.get(KEY_PENDING)?.let { RomeJson.decodeFromString(SignInRequest.serializer(), it) }
+        val pending = read(KEY_PENDING)?.let { RomeJson.decodeFromString(SignInRequest.serializer(), it) }
             ?: return false
         val code = try {
             codeFrom(scheme, path, query, pending.state, origin)
         } catch (e: AuthException) {
             if (e.error != AuthError.SessionRejected) return false
-            store.set(KEY_PENDING, null)
+            write(KEY_PENDING, null)
             throw e
         }
-        store.set(KEY_PENDING, null)
+        write(KEY_PENDING, null)
         onAccepted()
         val form = FormBody.Builder()
             .add("grant_type", "authorization_code")
@@ -136,7 +152,7 @@ class CloudAuth(
         // The new credential may be another account's: no session of the last one survives it.
         generation++
         forgetInstanceSessions()
-        store.set(KEY_CREDENTIAL, RomeJson.encodeToString(CloudCredential.serializer(), credential))
+        write(KEY_CREDENTIAL, RomeJson.encodeToString(CloudCredential.serializer(), credential))
         return true
     }
 
@@ -175,10 +191,10 @@ class CloudAuth(
     suspend fun session(instance: CloudInstance, forceRefresh: Boolean = false): StoredSession {
         val key = KEY_SESSION_PREFIX + instance.origin
         if (!forceRefresh) {
-            store.get(key)?.let { RomeJson.decodeFromString(StoredSession.serializer(), it) }?.takeIf { it.isFresh }?.let { return it }
+            read(key)?.let { RomeJson.decodeFromString(StoredSession.serializer(), it) }?.takeIf { it.isFresh }?.let { return it }
         }
         val session = createSession(instance)
-        store.set(key, RomeJson.encodeToString(StoredSession.serializer(), session))
+        write(key, RomeJson.encodeToString(StoredSession.serializer(), session))
         return session
     }
 
@@ -235,7 +251,7 @@ class CloudAuth(
     }
 
     fun forgetInstanceSessions() {
-        for (key in store.keys()) if (key.startsWith(KEY_SESSION_PREFIX)) store.set(key, null)
+        for (key in store.keys()) if (key.startsWith(KEY_SESSION_PREFIX)) write(key, null)
     }
 
     data class SignOutResult(val cleared: Boolean, val credential: CloudCredential?)
@@ -245,7 +261,12 @@ class CloudAuth(
         generation++
         // Finish the local write even if the activity closes. Revocation stays cancellable.
         return withContext(NonCancellable + Dispatchers.IO) {
-            val old = credential()
+            val old = try {
+                credential(store.get(KEY_CREDENTIAL))
+            } catch (_: AuthException) {
+                // Even without a readable token we can still clear the phone.
+                null
+            }
             SignOutResult(store.clear(), old)
         }
     }
@@ -264,12 +285,12 @@ class CloudAuth(
 
     // Plumbing
 
-    private fun credential(): CloudCredential? =
-        store.get(KEY_CREDENTIAL)?.let { runCatching { RomeJson.decodeFromString(CloudCredential.serializer(), it) }.getOrNull() }
+    private fun credential(value: String?): CloudCredential? =
+        value?.let { runCatching { RomeJson.decodeFromString(CloudCredential.serializer(), it) }.getOrNull() }
 
     /** A call to Rome Cloud with this phone's credential. A 401 drops the credential: the sign-in has ended. */
     private suspend fun cloudRequest(path: String, method: String = "GET", body: JsonObject? = null): String {
-        val credential = credential() ?: throw AuthException(AuthError.CloudUnauthorized)
+        val credential = credential(read(KEY_CREDENTIAL)) ?: throw AuthException(AuthError.CloudUnauthorized)
         val request = Request.Builder().url(origin.newBuilder().addPathSegments(path).build())
             .header("Authorization", "Bearer ${credential.accessToken}")
             .header("Accept", "application/json")
@@ -280,7 +301,7 @@ class CloudAuth(
             in 200..299 -> return text
             401 -> {
                 generation++
-                store.set(KEY_CREDENTIAL, null)
+                write(KEY_CREDENTIAL, null)
                 throw AuthException(AuthError.CloudUnauthorized)
             }
             403 -> throw AuthException(AuthError.AccessDenied)

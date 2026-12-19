@@ -13,6 +13,7 @@ import cc.romeos.mobile.auth.AuthException
 import cc.romeos.mobile.auth.CloudAuth
 import cc.romeos.mobile.auth.KeystoreStore
 import cc.romeos.mobile.auth.LoginProvider
+import cc.romeos.mobile.auth.RecoveringStore
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.TranscriptCache
 import cc.romeos.mobile.chat.Workspace
@@ -98,7 +99,7 @@ sealed interface Phase {
 }
 
 class AppModel(application: Application) : AndroidViewModel(application) {
-    private val store = KeystoreStore(application)
+    private val store = KeystoreStore(application).let { RecoveringStore(it, it::deleteKey) }
     private val auth = CloudAuth(
         origin = BuildConfig.CLOUD_ORIGIN.toHttpUrl(),
         store = store,
@@ -114,7 +115,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val phase: StateFlow<Phase> = _phase.asStateFlow()
 
     /** The last Rome opened; the next start opens it again, and shows what was kept of it meanwhile. */
-    private val lastOpened = LastInstance(store)
+    private val lastOpened = LastInstance(store.optional)
     private var lastInstanceId: String?
         get() = lastOpened.id
         set(value) {
@@ -151,13 +152,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var local: LocalLogin? = null
 
     /** The app's language, as last told to each Rome; kept with the sign-in, so sign-out forgets it. */
-    private val language = LanguageSync(store)
+    private val language = LanguageSync(store.optional)
 
     /**
      * Whether the account agreed to send its data to the AI companies: until it does, the consent
      * page shows instead of Chat, and Chat sends nothing.
      */
-    val aiConsent = AiConsent(store)
+    val aiConsent = AiConsent(store.optional)
 
     /** Rome Cloud's account page is open in a Custom Tab, from a signed-in account: coming back checks it still exists. */
     private var accountPageOpen = false
@@ -258,9 +259,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     // Sign-in
 
     /** The page that starts a sign-in at `provider`, for a Custom Tab. */
-    fun beginSignIn(provider: LoginProvider): Uri {
+    fun beginSignIn(provider: LoginProvider): Uri? = try {
+        val request = auth.beginSignIn(provider)
         _phase.value = Phase.SigningIn
-        return Uri.parse(auth.beginSignIn(provider).url)
+        Uri.parse(request.url)
+    } catch (e: AuthException) {
+        _phase.value = Phase.SignedOut(e.error)
+        null
     }
 
     /** The browser came back without the callback: the sign-in was left. */
@@ -303,7 +308,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private var signingOut = false
 
-    fun signOut() {
+    fun signOut() = signOut(null)
+
+    private fun signOut(reason: AuthError?) {
         if (signingOut) return
         signingOut = true
         reopen = null
@@ -323,7 +330,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val result = auth.endAccount()
             signingOut = false
-            _phase.value = if (result.cleared) Phase.SignedOut() else Phase.Failed(AuthError.SignOutFailed)
+            _phase.value = if (result.cleared) Phase.SignedOut(reason) else Phase.Failed(AuthError.SignOutFailed)
             result.credential?.let { auth.revoke(it) }
         }
     }
@@ -358,7 +365,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 auth.listInstances()
             } catch (e: AuthException) {
                 if (e.error == AuthError.Network && retryOpen()) return@opening
-                _phase.value = if (e.error == AuthError.CloudUnauthorized) Phase.SignedOut(e.error) else Phase.Failed(e.error)
+                _phase.value = if (e.error.needsSignIn) Phase.SignedOut(e.error) else Phase.Failed(e.error)
                 return@opening
             }
             take(instances)
@@ -373,7 +380,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val instances = try {
             auth.listInstances()
         } catch (e: AuthException) {
-            if (e.error == AuthError.CloudUnauthorized && _phase.value is Phase.NoRome) _phase.value = Phase.SignedOut(e.error)
+            if (e.error.needsSignIn && _phase.value is Phase.NoRome) _phase.value = Phase.SignedOut(e.error)
             return
         }
         // Signed out, or opened another way, meanwhile.
@@ -438,7 +445,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 // Mid-upgrade the Rome is down for a while: wait for it, and open it once it runs.
                 if (e.error == AuthError.InstanceNotReady && waitForUpgrade(instance)) return@opening
                 if (e.error == AuthError.Network && retryOpen()) return@opening
-                _phase.value = if (e.error == AuthError.CloudUnauthorized) Phase.SignedOut(e.error) else Phase.Failed(e.error)
+                _phase.value = if (e.error.needsSignIn) Phase.SignedOut(e.error) else Phase.Failed(e.error)
             }
         }
     }
@@ -512,7 +519,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 try {
                     auth.session(instance, forceRefresh = true).token
                 } catch (e: AuthException) {
-                    if (e.error == AuthError.CloudUnauthorized) signOut()
+                    if (e.error.needsSignIn) signOut(e.error)
                     null
                 }
             }

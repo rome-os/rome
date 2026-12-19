@@ -107,6 +107,8 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
 @StringRes
 fun errorText(error: AuthError?): Int = when (error) {
     null -> R.string.error_instance_unreachable
+    AuthError.StorageUnavailable -> R.string.error_storage_unavailable
+    AuthError.CredentialsReset -> R.string.error_credentials_reset
     AuthError.SignOutFailed -> R.string.error_sign_out_failed
     AuthError.Cancelled -> R.string.error_cancelled
     AuthError.CloudUnauthorized -> R.string.error_cloud_unauthorized
