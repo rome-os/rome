@@ -115,7 +115,7 @@ struct VaultPINCard: View {
                             }
                             .overlay {
                                 RoundedRectangle(cornerRadius: 10)
-                                    .stroke(active ? Palette.primary : Palette.hair, lineWidth: active ? 2 : 1)
+                                    .stroke(active ? Palette.primaryText : Palette.hair, lineWidth: active ? 2 : 1)
                             }
                     }
                 }

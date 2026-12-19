@@ -98,7 +98,7 @@ fun LoadBarView(bar: LoadBar?, retryFailures: Int, onRetry: () -> Unit, modifier
             }
             is LoadBar.Failed -> BarSurface(
                 tint = MaterialTheme.colorScheme.error.copy(alpha = if (isSystemInDarkTheme()) 0.14f else 0.09f),
-                content = MaterialTheme.colorScheme.error,
+                content = LocalRomeColors.current.destructiveText,
                 modifier = Modifier.offset { IntOffset(shake.value.dp.roundToPx(), 0) }.testTag("load-bar-failed"),
             ) {
                 Icon(RomeIcons.ErrorFilled, contentDescription = null, modifier = Modifier.size(18.dp))

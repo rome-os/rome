@@ -157,8 +157,9 @@ class RomeColors(
     /** A destructive action or an error (web `destructive`). */
     val destructive: Color,
     /**
-     * A destructive label on a menu or a sheet, such as Delete. In dark a step lighter than
-     * `destructive`, which reads under 4.5:1 on a menu (web `destructive-fg`).
+     * A destructive or failure label on a menu, a sheet or a red tint, such as Delete or a load
+     * failure: a step past `destructive` in each mode, which reads under 4.5:1 there (web
+     * `destructive-fg`).
      */
     val destructiveText: Color,
     /**
@@ -260,7 +261,7 @@ internal val LightColors = RomeColors(
     primaryContainer = Color(0xFFF6DED3),
     onPrimaryContainer = Color(0xFF5A2410),
     destructive = Color(0xFFE80010),
-    destructiveText = Color(0xFFE80010),
+    destructiveText = Color(0xFFA20711),
     unread = Color(0xFFE80010),
     dangerSoft = Color(0x17E80010),
     warning = Color(0xFFE9AB2B),

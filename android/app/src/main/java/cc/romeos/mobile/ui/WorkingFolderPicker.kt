@@ -344,7 +344,7 @@ internal fun SearchField(value: String, onChange: (String) -> Unit, placeholder:
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp))
+            .background(LocalRomeColors.current.fill, RoundedCornerShape(12.dp))
             .heightIn(min = 40.dp)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

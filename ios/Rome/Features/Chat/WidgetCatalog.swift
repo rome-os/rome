@@ -515,7 +515,7 @@ private struct WidgetProgress: View {
             Capsule().fill(Palette.fill).frame(height: 6)
                 .overlay(alignment: .leading) {
                     GeometryReader { proxy in
-                        Capsule().fill(Palette.primary).frame(width: proxy.size.width * share)
+                        Capsule().fill(Palette.primaryText).frame(width: proxy.size.width * share)
                     }
                 }
         }

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { nativeColors, pairContrast, TEXT_PAIRS } from "./checks.ts";
-import { lstar, over, type Rgba } from "./color.ts";
+import { contrast, lstar, over, type Rgba } from "./color.ts";
 import { drift, outputs, PACKAGE } from "./generate.ts";
-import { native, palette, THEME_IDS, Tokens } from "./tokens.ts";
+import { native, type Platform, palette, THEME_IDS, Tokens } from "./tokens.ts";
 
 const tokens = Tokens.read(join(PACKAGE, "tokens"));
 
@@ -124,6 +124,24 @@ describe("the apps' text", () => {
     for (const [fg, bg, bar] of TEXT_PAIRS) {
       it(`${fg} on ${bg} clears ${bar}:1 in ${mode}`, () => {
         const ratio = pairContrast(colors, fg, bg);
+        assert.ok(ratio >= bar, `${ratio.toFixed(2)}:1`);
+      });
+    }
+  }
+});
+
+describe("the apps' marks on a tint", () => {
+  // A foreground on a translucent fill, laid over the surface it sits on, not the page.
+  const layered: [Platform, string, string, string, number][] = [
+    ["android", "destructive-text", "danger-soft", "elevated", 4.5],
+    ["ios", "primary-text", "fill", "elevated", 3],
+  ];
+  for (const mode of ["light", "dark"] as const) {
+    for (const [os, fg, tint, base, bar] of layered) {
+      it(`${fg} on ${tint} over ${base} clears ${bar}:1 in ${mode} on ${os}`, () => {
+        const c = nativeColors(tokens, mode, os);
+        const back = over(c[tint] as Rgba, c[base] as Rgba);
+        const ratio = contrast(c[fg] as Rgba, back);
         assert.ok(ratio >= bar, `${ratio.toFixed(2)}:1`);
       });
     }

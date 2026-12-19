@@ -221,8 +221,8 @@
         "$description": "A destructive action or an error (web `destructive`)."
       },
       "destructive-text": {
-        "$value": "{ember.red.400}",
-        "$description": "A destructive label on a menu or a sheet, such as Delete. In dark a step lighter than `destructive`, which reads under 4.5:1 on a menu (web `destructive-fg`).",
+        "$value": "{ember.red.500}",
+        "$description": "A destructive or failure label on a menu, a sheet or a red tint, such as Delete or a load failure: a step past `destructive` in each mode, which reads under 4.5:1 there (web `destructive-fg`).",
         "$extensions": { "cc.romeos": { "platforms": ["android"] } }
       },
       "unread": {
