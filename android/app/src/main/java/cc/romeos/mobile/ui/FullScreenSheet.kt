@@ -72,6 +72,8 @@ private fun <T : Any> Sheet(
 ) {
     val dragCloses by rememberUpdatedState(canDrag)
     var closing by remember { mutableStateOf(false) }
+    // Whether it began to lower: an opening after that raises it again itself.
+    val lowering = remember { booleanArrayOf(false) }
     val state = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         // Closed from inside, it always lowers; a drag down only when nothing would be lost.
@@ -79,11 +81,15 @@ private fun <T : Any> Sheet(
     )
     LaunchedEffect(shown == null) {
         if (shown != null) {
-            // Opened again while it lowered: it rises from where it stopped. (On the first
-            // opening the sheet rises by itself; asking again changes nothing.)
-            state.show()
+            // Opened again while it lowered: it rises from where it stopped. A first opening is
+            // the sheet's own to raise; a show() asked here too makes it appear without rising.
+            if (lowering[0]) {
+                lowering[0] = false
+                state.show()
+            }
             return@LaunchedEffect
         }
+        lowering[0] = true
         closing = true
         try {
             // Lowered to the end: a second dismissal as it goes (a tap on the scrim, Back) starts
