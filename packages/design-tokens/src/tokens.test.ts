@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { nativeColors, pairContrast, TEXT_PAIRS } from "./checks.ts";
-import { lstar, over } from "./color.ts";
+import { lstar, over, type Rgba } from "./color.ts";
 import { outputs, PACKAGE, REPO } from "./generate.ts";
 import { native, palette, THEME_IDS, Tokens } from "./tokens.ts";
 
@@ -72,6 +72,8 @@ describe("the apps' dark surfaces", () => {
       "elevated",
       "bubble",
       "fill",
+      "fill-strong",
+      "secondary-fill",
       "pressed",
       "drawer",
       "drawer-page",
@@ -104,6 +106,13 @@ describe("the apps' dark surfaces", () => {
     assert.ok(l("menu") - l("glass") >= 3);
   });
 
+  it("raise the picked segment well above its track, a fill over a card", () => {
+    const ios = nativeColors(tokens, "dark", "ios");
+    const card = ios["secondary-card"] as Rgba;
+    const track = over(ios["secondary-fill"] as Rgba, card);
+    assert.ok(lstar(ios["segment-thumb"] as Rgba) - lstar(track) >= 4);
+  });
+
   it("set the drawer a step above the page and its selected row a step above the board", () => {
     assert.ok(l("drawer") - l("bg") >= 3);
     assert.ok(l("drawer-selected") - l("drawer") >= 4);
@@ -122,7 +131,48 @@ describe("the apps' text", () => {
   }
 });
 
+describe("the native source", () => {
+  it("aliases a step unless a literal says why it is off the scale", () => {
+    const loose: string[] = [];
+    for (const mode of ["light", "dark"]) {
+      for (const token of tokens.children(`native.${mode}`)) {
+        if (typeof token.value === "string" || token.ext.offScale) continue;
+        // Black or white at an alpha is ink, not a hue: shadows and scrims.
+        const { r, g, b } = tokens.color(token.path).rgba;
+        if ((r === 0 && g === 0 && b === 0) || (r === 1 && g === 1 && b === 1)) continue;
+        loose.push(token.path);
+      }
+    }
+    assert.deepEqual(loose, []);
+  });
+
+  it("refuses an alpha on a palette primitive, which the web would drop", () => {
+    const t = new Tokens({
+      x: {
+        $type: "color",
+        neutral: {
+          "50": {
+            $value: { colorSpace: "srgb", components: [1, 1, 1], hex: "#ffffff" },
+            $extensions: { "cc.romeos": { alpha: 0.5 } },
+          },
+        },
+      },
+    });
+    assert.throws(() => palette(t, "x"), /alpha/);
+  });
+});
+
 describe("the generated files", () => {
+  it("draw the web board from this run's palette, not the file on disk", async () => {
+    const tree = structuredClone(tokens.tree) as Record<string, any>;
+    tree.ember.neutral["50"].$value = { colorSpace: "srgb", components: [0, 1, 0], hex: "#00ff00" };
+    const files = await outputs(new Tokens(tree));
+    const page = files.get(
+      ".artideck/artifacts/artboard/rome-design-tokens/pages/web-light-chat.html",
+    );
+    assert.ok(page?.includes("#00ff00"), "the web board kept the palette on disk");
+  });
+
   it("match the token source", async () => {
     const stale: string[] = [];
     for (const [path, content] of await outputs(tokens)) {

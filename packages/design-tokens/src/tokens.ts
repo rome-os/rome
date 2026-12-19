@@ -223,7 +223,12 @@ export function palette(tokens: Tokens, theme: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const ramp of tokens.groups(theme)) {
     for (const token of tokens.children(`${theme}.${ramp}`)) {
-      out[`${ramp}-${token.path.split(".").at(-1)}`] = tokens.color(token.path).css;
+      const color = tokens.color(token.path);
+      // The web emits a primitive as its opaque literal, so an alpha would reach
+      // the apps and not the web.
+      if (color.alpha !== 1)
+        throw new Error(`${token.path} carries an alpha; palette primitives are opaque`);
+      out[`${ramp}-${token.path.split(".").at(-1)}`] = color.css;
     }
   }
   return out;
@@ -248,6 +253,15 @@ export function native(
   const names = (xs: NativeColor[]) => xs.map((x) => x.name).join(",");
   if (names(light) !== names(dark))
     throw new Error("native.light and native.dark must list the same tokens in the same order");
+  for (const [i, l] of light.entries()) {
+    const d = dark[i] as NativeColor;
+    for (const key of ["platforms"] as const) {
+      const a = l.token.ext[key];
+      const b = d.token.ext[key];
+      if (b !== undefined && JSON.stringify(a) !== JSON.stringify(b))
+        throw new Error(`native.dark.${d.name} sets ${key} differently from native.light`);
+    }
+  }
   const keep = (_: NativeColor, i: number) => {
     const platforms = light[i]?.token.ext.platforms;
     return !platform || !platforms || platforms.includes(platform);

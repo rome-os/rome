@@ -42,6 +42,9 @@ The images need Chrome or Chromium; set `CHROME` to its binary when it is not in
 
 - a generated file differs from what the sources produce (`pnpm tokens:check` runs the same comparison);
 - a dark app surface sits below the page, or the canvas, raised, floating and overlay layers stand under 4 L* apart;
-- an app text pair in `TEXT_PAIRS` (`src/checks.ts`) misses its WCAG bar in either appearance.
+- an app text pair in `TEXT_PAIRS` (`src/checks.ts`) misses its WCAG bar in either appearance;
+- a native literal carries no `offScale`, unless it is black or white at an alpha;
+- a palette primitive carries an alpha, which the web would drop;
+- `native.light` and `native.dark` give one token different `platforms`.
 
 The web's own pairs are measured in `packages/web/src/lib/themes-contrast.test.ts`.

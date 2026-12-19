@@ -68,6 +68,9 @@ export function assets(repo: string): Assets {
     "utf8",
   );
   const d = [...tsx.matchAll(/d="([^"]+)"/g)].map((m) => m[1] as string);
+  // The figure is three paths, then the screen, then the two eyes, in that order.
+  if (d.length !== 6)
+    throw new Error(`RomeMascot.tsx has ${d.length} paths; the board expects 6. Update assets().`);
   return { icons, mascot: { figure: d.slice(0, 3), screen: d[3] as string, eyes: d.slice(4) } };
 }
 

@@ -33,8 +33,8 @@ export class AppScreens {
 
   private get font() {
     return this.os === "ios"
-      ? `-apple-system, "SF Pro Text", "Helvetica Neue", "PingFang SC", sans-serif`
-      : `Roboto, "Google Sans", "Noto Sans", "Noto Sans SC", sans-serif`;
+      ? `-apple-system, 'SF Pro Text', 'Helvetica Neue', 'PingFang SC', sans-serif`
+      : `Roboto, 'Google Sans', 'Noto Sans', 'Noto Sans SC', sans-serif`;
   }
 
   // ─── Chrome ─────────────────────────────────────────────────────────────────

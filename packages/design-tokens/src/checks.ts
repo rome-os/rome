@@ -24,12 +24,21 @@ export const TEXT_PAIRS: [string, string, number][] = [
   ["sub", "secondary-page", 4.5],
   // Below AA by design, as the web's `subtle-foreground`: it never carries a fact the reader needs.
   ["faint", "bg", 2],
+  // An accent label, link, checkmark or caret. `primary` is the fill only: it
+  // reads under 4:1 as text on the dark page.
   ["primary-text", "bg", 4.5],
   ["primary-text", "bubble", 4.5],
+  ["primary-text", "elevated", 4.5],
+  ["primary-text", "secondary-card", 4.5],
+  ["primary-text", "menu", 4.5],
+  ["primary-icon", "menu", 3],
+  // Material's `outline`: a field's or an outlined button's border.
+  ["outline", "bg", 3],
   ["on-primary", "primary", 4.5],
   ["warning-text", "warn-soft", 4.5],
   ["running-text", "running-soft", 4.5],
   ["destructive", "danger-soft", 3],
+  ["destructive-text", "menu", 4.5],
   ["fg", "glass", 4.5],
   ["fg", "menu", 4.5],
 ];

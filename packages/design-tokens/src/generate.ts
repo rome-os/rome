@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { assets, type Colors, type Mode, tokenBoard, type WebTokens } from "./board.ts";
 import { parseCss } from "./color.ts";
 import { kotlinColors, swiftPalette, webPalettes } from "./emit.ts";
-import { Tokens } from "./tokens.ts";
+import { palette, Tokens } from "./tokens.ts";
 
 export const PACKAGE = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const REPO = join(PACKAGE, "../..");
@@ -61,11 +61,14 @@ export async function outputs(tokens: Tokens): Promise<Map<string, string>> {
     [OUTPUTS.swift, swiftPalette(tokens)],
     [OUTPUTS.kotlin, kotlinColors(tokens)],
   ]);
-  // The web mapping reads the palettes above, so it is imported after they are known.
+  // Only Ember's semantic mapping comes from themes.ts. Its palette is the one
+  // computed here, since themes.ts reads the generated file on disk, which this
+  // run may be about to rewrite.
   const { BUILTIN_THEMES } = (await import("../../web/src/lib/themes.ts")) as {
     BUILTIN_THEMES: ThemeDefinition[];
   };
-  const ember = BUILTIN_THEMES.find((t) => t.id === "ember") as ThemeDefinition;
+  const found = BUILTIN_THEMES.find((t) => t.id === "ember") as ThemeDefinition;
+  const ember = { ...found, palette: palette(tokens, "ember") };
   const board = tokenBoard(
     tokens,
     { light: webTokens(ember, "light"), dark: webTokens(ember, "dark") },
