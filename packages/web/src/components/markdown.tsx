@@ -48,8 +48,8 @@ const BUILTIN_MERMAID_THEMES: Record<
       },
     },
   },
-  // Ash shares Ember's dark half, so only the light tokens differ: neutral
-  // surfaces and the darker muted ink.
+  // Ash's light surfaces are neutral and its muted ink darker; its dark half
+  // takes Ember's surfaces with Ash's own text steps.
   ash: {
     light: {
       tokens: {

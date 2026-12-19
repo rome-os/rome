@@ -49,7 +49,7 @@ describe("service icons", () => {
 
   it("swaps the theme's colors for their dark values and keeps brand colors", () => {
     expect(darkServiceIcon('<rect fill="#1A130F" stroke="#ece6de"/><path fill="#f4f3ef"/>')).toBe(
-      '<rect fill="#f4f3ef" stroke="#37322f"/><path fill="#0b0907"/>',
+      '<rect fill="#f4f3ef" stroke="#393431"/><path fill="#1c1714"/>',
     );
     expect(darkServiceIcon('<rect fill="#229ED9"/><path fill="#ffffff"/>')).toBe(
       '<rect fill="#229ED9"/><path fill="#ffffff"/>',
