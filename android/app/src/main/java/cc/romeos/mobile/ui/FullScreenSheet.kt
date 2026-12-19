@@ -15,6 +15,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -39,50 +40,59 @@ fun <T : Any> FullScreenSheet(
     canDrag: Boolean = true,
     content: @Composable (T) -> Unit,
 ) {
+    // What it showed, kept while it lowers; each opening after it left is a sheet of its own,
+    // so it rises from the bottom whatever the last one did.
+    var kept by remember { mutableStateOf<Kept<T>?>(null) }
+    if (shown != null) {
+        val now = kept
+        if (now == null) kept = Kept(shown) else now.value = shown
+    }
+    val sheet = kept ?: return
+    key(sheet) {
+        Sheet(shown, sheet, onDismiss, canDrag, content) { if (kept === sheet) kept = null }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T : Any> Sheet(
+    shown: T?,
+    sheet: Kept<T>,
+    onDismiss: () -> Unit,
+    canDrag: Boolean,
+    content: @Composable (T) -> Unit,
+    onLowered: () -> Unit,
+) {
     val dragCloses by rememberUpdatedState(canDrag)
-    val last = remember { Last<T>() }
+    var closing by remember { mutableStateOf(false) }
     val state = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         // Closed from inside, it always lowers; a drag down only when nothing would be lost.
-        confirmValueChange = { it != SheetValue.Hidden || dragCloses || last.closing },
+        confirmValueChange = { it != SheetValue.Hidden || dragCloses || closing },
     )
-    if (shown != null) last.value = shown
-    var lowered by remember { mutableStateOf(shown == null) }
-    val latest by rememberUpdatedState(shown)
     LaunchedEffect(shown == null) {
         if (shown != null) {
-            lowered = false
-        } else if (!lowered) {
-            try {
-                last.closing = true
-                state.hide()
-            } finally {
-                last.closing = false
-                // However the lowering ends (a finger that caught it too), the sheet leaves, unless
-                // it was opened again meanwhile: then the branch above raises it.
-                if (latest == null) {
-                    lowered = true
-                    last.value = null
-                } else {
-                    last.reopened = true
-                }
-            }
+            // Opened again while it lowered: it rises from where it stopped. (On the first
+            // opening the sheet rises by itself; asking again changes nothing.)
+            state.show()
+            return@LaunchedEffect
         }
+        closing = true
+        try {
+            state.hide()
+        } finally {
+            closing = false
+        }
+        onLowered()
     }
-    // Opened again before it was down: it rises from where the lowering stopped. Its own effect,
-    // as the cut-short lowering may end after the opening's effect has run.
-    LaunchedEffect(last.reopened) {
-        if (!last.reopened) return@LaunchedEffect
-        state.show()
-        last.reopened = false
-    }
-    val current = shown ?: last.value.takeUnless { lowered } ?: return
     // Below the status bar, with a gap that shows the dimmed chat: plainly a sheet over it.
     val top = with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp() } + SHEET_GAP
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = Modifier.padding(top = top),
         sheetState = state,
+        // Lowering, it is gone already: nothing to catch on its way down.
+        sheetGesturesEnabled = shown != null,
         containerColor = MaterialTheme.colorScheme.background,
         dragHandle = null,
         // The pages inside pad themselves, as full-screen pages do; the sheet is below the status bar already.
@@ -90,16 +100,14 @@ fun <T : Any> FullScreenSheet(
     ) {
         // Back still closes it while a drag may not: as the close button does, it lowers it.
         BackHandler(enabled = !canDrag, onBack = onDismiss)
-        Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.statusBars)) { content(current) }
+        Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.statusBars)) { content(sheet.value) }
     }
 }
 
 /** The room above the sheet, under the status bar. */
 private val SHEET_GAP = 12.dp
 
-/** What the sheet showed last, for it to draw while it lowers. */
-private class Last<T : Any> {
-    var value: T? = null
-    var closing = false
-    var reopened by mutableStateOf(false)
+/** What one opening of the sheet shows, kept for it to draw while it lowers. */
+private class Kept<T : Any>(first: T) {
+    var value by mutableStateOf(first)
 }
