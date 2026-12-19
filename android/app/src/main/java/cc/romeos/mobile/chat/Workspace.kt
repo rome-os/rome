@@ -299,8 +299,8 @@ class Workspace(
         // The next launch, offline too, lists it.
         keepLaunch()
         val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts)
-        // A closed workspace (another Rome opened, signed out) starts nothing: the store only sends.
-        if (_current.value === blank && !closed) show(store, empty = true)
+        // If the blank page is gone, no bubble can offer Retry. A failed send must return to the draft.
+        if (_current.value === blank && !closed) show(store, empty = true) else store.stop()
         return store
     }
 

@@ -82,7 +82,7 @@ data class ChatState(
 )
 
 /** What the notice over a chat says. */
-enum class ChatNotice { StopFailed, FollowDefaultFailed }
+enum class ChatNotice { StopFailed, FollowDefaultFailed, ResendFailed }
 
 /**
  * A file picked for the next message, with its local address for the bubble while it uploads.
@@ -157,6 +157,7 @@ class ChatStore(
     private val pendingFiles = mutableMapOf<String, List<PickedFile>>()
     /** Stored messages the guardian sent again: their copy takes their place, so they draw nothing. */
     private val resent = mutableSetOf<String>()
+    private val resending = mutableSetOf<String>()
     private var cursor: String? = null
     private var subscription: Any? = null
     /** Only one read of the newest page is in flight; a request during it runs once after it. */
@@ -290,7 +291,7 @@ class ChatStore(
         closeThread()
         stopped = true
         // Their bubbles leave the screen: the chat's draft takes them back.
-        for (send in pending) if (send.failed) drafts?.release(send.id)
+        for (send in pending) if (send.state == SendState.Failed) drafts?.release(send.id)
     }
 
     /**
@@ -677,8 +678,8 @@ class ChatStore(
         val failed = pending.firstOrNull { "pending-${it.id}" == rowKey }
         if (failed != null) {
             // A send going out already goes once.
-            if (!failed.failed) return
-            val again = failed.copy(failed = false)
+            if (failed.state != SendState.Failed) return
+            val again = failed.copy(state = SendState.Sending)
             pending = pending.map { if (it.id == again.id) again else it }
             deliver(again, pendingFiles[again.id].orEmpty())
             return
@@ -689,9 +690,19 @@ class ChatStore(
         val (text, uploads) = Upload.split(parts.filterIsInstance<Part.Text>().joinToString("\n\n") { it.text })
         val quote = parts.firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
         scope.launch {
-            val files = uploads.map { upload ->
-                val bytes = runCatching { api.download(upload.link) }.getOrNull() ?: return@launch
-                PickedFile(OutgoingFile(upload.name, mimeOf(upload.name), bytes), upload.link)
+            // Keep the original visible while reading its files. A second tap must not create another copy.
+            if (messageId in resent || !resending.add(messageId)) return@launch
+            val files = try {
+                uploads.map { upload ->
+                    val bytes = api.download(upload.link)
+                    PickedFile(OutgoingFile(upload.name, mimeOf(upload.name), bytes), upload.link)
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                say(ChatNotice.ResendFailed)
+                return@launch
+            } finally {
+                resending.remove(messageId)
             }
             resent += messageId
             // The stored message stays in the chat whatever happens to the copy: no draft.
@@ -700,7 +711,7 @@ class ChatStore(
     }
 
     /** Takes a send the blank page made this chat for, and sends it as its own. */
-    internal fun carry(send: PendingSend, files: List<PickedFile>) = go(send.copy(failed = false), files)
+    internal fun carry(send: PendingSend, files: List<PickedFile>) = go(send, files)
 
     /** Sends a new message. `fromComposer`: it left the composer just now, whose draft goes at once. */
     private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
@@ -721,9 +732,9 @@ class ChatStore(
             makeChat()
             return
         }
-        publish { it.copy(running = true) }
+        publish { it }
         scope.launch {
-            try {
+            val result = try {
                 api.send(
                     sessionId,
                     send.text,
@@ -732,15 +743,18 @@ class ChatStore(
                     replyTo = send.replyTo?.messageId,
                     files = files.map { it.file },
                 )
+                SendState.Sent
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                pending = pending.map { if (it.id == send.id) it.copy(failed = true) else it }
-                if (stopped) drafts?.release(send.id)
-                publish { it }
-                return@launch
+                SendState.Failed
             }
-            drafts?.delivered(sessionId, send.id)
-            refresh()
+            if (result == SendState.Sent) drafts?.delivered(sessionId, send.id)
+            else if (stopped) drafts?.release(send.id)
+            if (stopped) return@launch
+
+            pending = pending.map { if (it.id == send.id) it.copy(state = result) else it }
+            publish { it }
+            if (result == SendState.Sent) refresh()
         }
     }
 

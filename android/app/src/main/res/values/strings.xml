@@ -82,6 +82,7 @@
     <string name="switch_unavailable">%1$s is temporarily unavailable, switched to %2$s</string>
     <string name="switch_quota">%1$s quota ran out, switched to %2$s</string>
     <string name="switch_to">Switched to %1$s</string>
+    <string name="resend_failed">Couldn\'t send. Try again</string>
     <string name="stop_failed">Couldn\'t stop. Try again</string>
     <string name="dismiss">Dismiss</string>
     <string name="type_own">Or type your own…</string>

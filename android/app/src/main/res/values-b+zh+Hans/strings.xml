@@ -80,6 +80,7 @@
     <string name="switch_unavailable">%1$s 暂时不可用，已切换到 %2$s</string>
     <string name="switch_quota">%1$s 额度用完，已切换到 %2$s</string>
     <string name="switch_to">已切换到 %1$s</string>
+    <string name="resend_failed">无法发送，请重试</string>
     <string name="stop_failed">无法停止，请重试</string>
     <string name="dismiss">跳过</string>
     <string name="type_own">或者自己写…</string>

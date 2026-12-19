@@ -47,6 +47,7 @@ class ChatStoreTest {
     private val requests = CopyOnWriteArrayList<RecordedRequest>()
     /** While set, a read of the newest page waits for it. */
     @Volatile private var holdPage: CountDownLatch? = null
+    @Volatile private var holdNextSend: CountDownLatch? = null
     private val olderStarted = CountDownLatch(1)
     @Volatile private var holdOlder: CountDownLatch? = null
     /** What a POST to a path answers; GETs answer an empty page. */
@@ -59,6 +60,10 @@ class ChatStoreTest {
                 val path = request.url.encodedPath
                 if (path.endsWith("/messages")) holdPage?.await(10, TimeUnit.SECONDS)
                 answers[path]?.removeFirstOrNull()?.let {
+                    if (request.method == "POST") holdNextSend?.let { gate ->
+                        holdNextSend = null
+                        gate.await(10, TimeUnit.SECONDS)
+                    }
                     if (request.url.queryParameter("before") != null) {
                         olderStarted.countDown()
                         holdOlder?.await(10, TimeUnit.SECONDS)
@@ -707,6 +712,43 @@ class ChatStoreTest {
         assertFalse(store.state.value.stopping)
     }
 
+    @Test fun aFailedSendLeavesAnExistingTurnRunning() {
+        answer("/api/chat/sessions/c1/turns", json("""[{"turnId":"t1","status":"running"}]"""), json("{}", 503))
+        val store = store()
+        store.refresh()
+        waitFor { store.state.value.running }
+        store.send("one more")
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        assertTrue(store.state.value.running)
+    }
+
+    @Test fun aLateFailureOnlyChangesItsOwnBubble() {
+        val gate = CountDownLatch(1)
+        holdNextSend = gate
+        answer("/api/chat/sessions/c1/turns", json("{}", 503))
+        val store = store()
+        fun states() = store.state.value.rows.filterIsInstance<Row.UserText>().map { it.state }
+        try {
+            store.send("first")
+            waitFor { holdNextSend == null }
+            store.send("second")
+            waitFor { states() == listOf(SendState.Sending, SendState.Sent) }
+        } finally {
+            gate.countDown()
+        }
+        waitFor { states() == listOf(SendState.Failed, SendState.Sent) }
+    }
+
+    @Test fun anAcceptedSendLooksSentEvenIfReadingItBackFails() {
+        answer(MESSAGES, json("{}", 503))
+        val store = store()
+        store.send("hello")
+        waitFor { requests.any { it.url.encodedPath == MESSAGES } }
+        val bubble = store.state.value.rows.filterIsInstance<Row.UserText>().single()
+        assertEquals(SendState.Sent, bubble.state)
+        assertFalse(store.state.value.running)
+    }
+
     @Test fun aFailedSendGoesAgainWhole() {
         answer("/api/chat/sessions/c1/turns", json("{}", 500))
         val store = store()
@@ -715,6 +757,7 @@ class ChatStoreTest {
         waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         val failed = store.state.value.rows.first { it is Row.UserText } as Row.UserText
         assertEquals("m0", failed.quote?.messageId)
+        assertFalse(store.state.value.running)
 
         store.retry(failed.key)
         waitFor { sends().size == 2 }
@@ -763,7 +806,7 @@ class ChatStoreTest {
         assertTrue(sends()[1].body!!.utf8().contains("filename=\"notes.pdf\""))
     }
 
-    @Test fun aStoredFailedMessageGoesAgainWithItsFilesAndGivesWay() {
+    @Test fun aStoredFailedMessageGoesAgainWithItsFilesAndGivesWay() = runBlocking {
         val asset = "/api/assets/0123456789abcdef0123456789abcdef.png"
         val stored = """{"messages":[{"id":"u1","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-15T10:00:00Z","inputState":"failed",
             "content":"[{\"type\":\"reply_to\",\"messageId\":\"m0\",\"author\":\"agent\",\"text\":\"Where?\"},{\"type\":\"text\",\"content\":\"here\\n\\n- File 1: [map.png](<$asset>)\"}]"}]}"""
@@ -775,8 +818,12 @@ class ChatStoreTest {
         val failed = store.state.value.rows.first { it is Row.UserText } as Row.UserText
         assertEquals("u1", failed.messageId)
 
-        store.retry(failed.key)
-        waitFor { sends().size == 1 }
+        // Both taps arrive before the download can finish on the UI dispatcher.
+        scope.launch {
+            store.retry(failed.key)
+            store.retry(failed.key)
+        }.join()
+        waitFor { sends().isNotEmpty() }
         val again = sends()[0].body!!.utf8()
         assertTrue(again.contains("filename=\"map.png\""))
         assertTrue(again.contains("PNG"))
@@ -784,6 +831,27 @@ class ChatStoreTest {
         // The stored message gives way to its copy, so it never shows twice.
         waitFor { store.state.value.rows.none { it is Row.UserText && it.messageId == "u1" } }
         assertFalse(requests.any { it.url.encodedPath.startsWith("/api/apps/") })
+        assertEquals(1, requests.count { it.url.encodedPath == asset })
+        assertEquals(1, sends().size)
+    }
+
+    @Test fun aFailedDownloadLeavesTheOriginalReadyForAnotherTry() {
+        val asset = "/api/assets/0123456789abcdef0123456789abcdef.png"
+        val stored = """{"messages":[{"id":"u1","sessionId":"c1","role":"user","createdAt":"2026-12-15T10:00:00Z","inputState":"failed",
+            "content":"[{\"type\":\"text\",\"content\":\"here\\n\\n- File 1: [map.png](<$asset>)\"}]"}]}"""
+        answer(MESSAGES, json(stored), json(stored))
+        answer(asset, json("{}", 503), MockResponse.Builder().body("PNG").build())
+        val store = store()
+        store.refresh()
+        waitFor { store.state.value.loaded }
+        val original = store.state.value.rows.filterIsInstance<Row.UserText>().single()
+        store.retry(original.key)
+        waitFor { store.state.value.notice == ChatNotice.ResendFailed }
+        assertTrue(sends().isEmpty())
+        assertTrue(original in store.state.value.rows)
+        store.retry(original.key)
+        waitFor { sends().isNotEmpty() }
+        assertEquals(2, requests.count { it.url.encodedPath == asset })
     }
 
     @Test fun aReplyAReadBringsCountsAsArrivedButTheFirstReadAndTheGuardiansOwnDoNot() {

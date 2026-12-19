@@ -5,6 +5,7 @@ import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.net.OutgoingFile
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
@@ -26,6 +27,7 @@ import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -48,6 +50,8 @@ class WorkspaceLifecycleTest {
     /** The main Chat's newest page cannot be read. */
     @Volatile private var mainFails = false
 
+    @Volatile private var firstSendCode = 200
+
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -61,6 +65,8 @@ class WorkspaceLifecycleTest {
                 return when {
                     // No live socket: a try to open it is all a test looks for.
                     path == "/ws/events" -> json("{}", 404)
+                    path == "/api/concierge/chats" && request.method == "POST" -> json("""{"id":"new"}""")
+                    path == "/api/chat/sessions/new/turns" && request.method == "POST" -> json("{}", firstSendCode)
                     path == "/api/concierge/chats" -> json("""{"chats":[{"id":"concierge","main":true}]}""")
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
                     path.endsWith("/turns") && request.method == "GET" -> json("[]")
@@ -100,6 +106,40 @@ class WorkspaceLifecycleTest {
         Workspace("Mine", InstanceApi(session), scope, covered = covered, transcripts = transcripts, front = front)
 
     private fun session(held: Boolean = false) = InstanceSession("http://127.0.0.1:${server.port}", "tok", held = held, renew = { null })
+
+    private fun leaveWhileCreatingChat(code: Int): DraftStore {
+        firstSendCode = code
+        val drafts = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
+        val workspace = Workspace("Mine", InstanceApi(session()), scope, drafts = drafts)
+        val gate = CountDownLatch(1)
+        holdChats = gate
+        workspace.newChat()
+        val photo = PickedFile(OutgoingFile("a.jpg", "image/jpeg", byteArrayOf(1)), "content://media/1")
+        workspace.current.value!!.send("first", listOf(photo))
+        waitFor { requests.any { it.method == "POST" && it.url.encodedPath == "/api/concierge/chats" } }
+        workspace.open("concierge")
+        gate.countDown()
+        waitFor { requests.any { it.method == "POST" && it.url.encodedPath == "/api/chat/sessions/new/turns" } }
+        assertEquals("concierge", workspace.current.value?.sessionId)
+        return drafts
+    }
+
+    @Test fun theFirstSendThatFailedAfterLeavingReturnsInTheNewChat() = runBlocking {
+        val drafts = leaveWhileCreatingChat(503)
+        withTimeout(5_000) { while (drafts.unsent("new", emptySet()) == null) delay(20) }
+        val draft = drafts.open("new")!!
+        assertEquals("first", draft.text)
+        assertEquals("a.jpg", draft.files.single().file.name)
+        assertNull(drafts.open(Workspace.NEW_CHAT))
+    }
+
+    @Test fun theFirstSendThatSucceededAfterLeavingClearsBothDrafts() = runBlocking {
+        val drafts = leaveWhileCreatingChat(200)
+        drafts.flush()
+        waitFor { !File(dir, "Drafts/rome/new").exists() }
+        assertNull(drafts.open(Workspace.NEW_CHAT))
+        assertNull(drafts.open("new"))
+    }
 
     @Test fun madeInTheBackgroundAndBackBeforeItShowsItGoesLive() = runBlocking {
         mainFails = true
