@@ -269,10 +269,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun completeSignIn(callback: Uri) {
-        _phase.value = Phase.Connecting
+        if (_phase.value !is Phase.SignedOut && _phase.value != Phase.SigningIn) return
+        if (!callback.isHierarchical || callback.authority != null) return
+        val query = callback.queryParameterNames.associateWith { callback.getQueryParameter(it) ?: "" }
         viewModelScope.launch {
             try {
-                auth.completeSignIn(callback)
+                val accepted = auth.completeSignIn(callback.scheme, callback.path, query) {
+                    _phase.value = Phase.Connecting
+                }
+                if (!accepted) return@launch
                 // A new sign-in may be another account's: nothing of the last one stays. That
                 // includes the AI data consent, as on iOS: a sign-in Rome Cloud ended with a 401
                 // never went through signOut().
@@ -301,12 +306,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // The consent was this account's: the next one agrees again.
         aiConsent.forget()
         local = null
-        // Its writes land before the wipe; and at once, not with the store's wipe after Rome Cloud answers.
         dropPreview()
         lastOpened.forget()
         forgetAccountFiles()
-        _phase.value = Phase.SignedOut()
-        viewModelScope.launch { auth.signOut() }
+        _phase.value = Phase.Connecting
+        viewModelScope.launch {
+            val old = auth.endAccount()
+            _phase.value = Phase.SignedOut()
+            if (old != null) auth.revoke(old)
+        }
     }
 
     /**
@@ -485,12 +493,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * `instance`'s session from `token`; a 401 asks Rome Cloud for a new one, and one Rome Cloud
      * refuses signs out. `held`: a preview's, whose requests wait for [InstanceSession.open].
      */
-    private fun instanceSession(instance: CloudInstance, token: String, held: Boolean = false) = InstanceSession(instance.origin, token, held = held) {
-        try {
-            auth.session(instance, forceRefresh = true).token
-        } catch (e: AuthException) {
-            if (e.error == AuthError.CloudUnauthorized) withContext(Dispatchers.Main) { signOut() }
-            null
+    private fun instanceSession(instance: CloudInstance, token: String, held: Boolean = false): InstanceSession {
+        val account = auth.generation
+        return InstanceSession(instance.origin, token, held = held) {
+            withContext(Dispatchers.Main.immediate) {
+                if (auth.generation != account) return@withContext null
+                try {
+                    auth.session(instance, forceRefresh = true).token
+                } catch (e: AuthException) {
+                    if (e.error == AuthError.CloudUnauthorized) signOut()
+                    null
+                }
+            }
         }
     }
 

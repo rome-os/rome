@@ -61,7 +61,7 @@ class KeystoreStore(context: Context) : SecretStore {
 
     override fun keys(): Set<String> = prefs.all.keys
 
-    override fun clear() = prefs.edit { clear() }
+    override fun clear() = prefs.edit(commit = true) { clear() }
 
     private fun key(): SecretKey {
         val keystore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
