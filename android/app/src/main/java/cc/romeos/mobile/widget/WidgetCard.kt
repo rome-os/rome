@@ -24,6 +24,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -34,6 +35,8 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -129,6 +132,9 @@ fun WidgetCard(
 }
 
 /** What drawing one card needs: its components, its data, and what a press does. */
+/** True inside a widget button: its label takes the button's content color. */
+private val InButton = compositionLocalOf { false }
+
 private class Draw(
     val model: WidgetModel,
     val data: JsonElement,
@@ -192,7 +198,12 @@ private class Draw(
             "caption" -> MaterialTheme.typography.bodySmall
             else -> MaterialTheme.typography.bodyMedium
         }
-        val color = if (c.s("variant") == "caption") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+        val color = when {
+            // A button's label: white on a filled button, the accent ink on the others.
+            InButton.current -> LocalContentColor.current
+            c.s("variant") == "caption" -> MaterialTheme.colorScheme.onSurfaceVariant
+            else -> MaterialTheme.colorScheme.onSurface
+        }
         val href = c.s("href")?.takeIf(WidgetModel::isHref)
         val open = openLink()
         val line = @Composable {
@@ -384,7 +395,7 @@ private class Draw(
         val name = event.s("name") ?: return
         val ok = enabled && WidgetModel.passes(c["checks"], data, scope)
         val press = { fire(name, WidgetModel.context(event["context"], data, scope)) }
-        val label = @Composable { c.s("child")?.let { Component(it, scope) } }
+        val label = @Composable { c.s("child")?.let { CompositionLocalProvider(InButton provides true) { Component(it, scope) } } }
         when (c.s("variant")) {
             "primary" -> Button(onClick = press, enabled = ok) { label() }
             "borderless" -> RomeTextButton(onClick = press, enabled = ok) { label() }
