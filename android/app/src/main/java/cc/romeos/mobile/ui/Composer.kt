@@ -200,13 +200,15 @@ fun Composer(
     // A read's end: why a file could not go shows in the field, photos past four as a Snackbar.
     // Both wait in the model, so a read that ends while a screen covers the chat still says so.
     val drafts = workspace.drafts
-    val replying by rememberUpdatedState(replyTo)
+    // The model holds the reply target as the composer last drew it: a read's end, run in the
+    // model's scope, can come after this composition left and a later one changed the target.
+    SideEffect { kept.replyTo = replyTo }
     val added: (ComposerFiles.Outcome) -> Unit = { outcome ->
         outcome.refused?.let { kept.notice = it }
         if (outcome.dropped > 0) kept.told = R.string.photo_limit
         // The draft takes the file here too: under a screen over the chat, the composer that
         // saves it is out of composition, and the app may end before it shows again.
-        if (kept.restored) drafts?.save(store.sessionId, Draft(kept.field.text.toString(), files.picked, replying))
+        if (kept.restored) drafts?.save(store.sessionId, Draft(kept.field.text.toString(), files.picked, kept.replyTo))
     }
     LaunchedEffect(kept.told) {
         val text = kept.told ?: return@LaunchedEffect
@@ -739,6 +741,8 @@ class ComposerModel : ViewModel() {
     var notice by mutableStateOf<Int?>(null)
     /** A Snackbar a read left to show. */
     var told by mutableStateOf<Int?>(null)
+    /** What the message replies to, as the composer last drew it; a read's end saves the draft with it. */
+    var replyTo: Quote? = null
 }
 
 /**
