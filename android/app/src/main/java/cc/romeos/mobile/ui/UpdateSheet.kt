@@ -151,7 +151,7 @@ private fun Actions(primary: String, onPrimary: () -> Unit, onLater: () -> Unit)
 @Composable
 private fun Progress(fraction: Float?) {
     val modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)
-    if (fraction == null) LinearWavyProgressIndicator(modifier) else LinearWavyProgressIndicator(progress = { fraction }, modifier = modifier)
+    if (fraction == null) LinearWavyProgressIndicator(modifier, color = MaterialTheme.colorScheme.tertiary) else LinearWavyProgressIndicator(progress = { fraction }, modifier = modifier, color = MaterialTheme.colorScheme.tertiary)
 }
 
 @Composable

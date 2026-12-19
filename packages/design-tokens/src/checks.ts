@@ -32,6 +32,8 @@ export const TEXT_PAIRS: [string, string, number][] = [
   ["primary-text", "secondary-card", 4.5],
   ["primary-text", "menu", 4.5],
   ["primary-icon", "menu", 3],
+  // A progress mark on its track (Material's `secondaryContainer`).
+  ["primary-text", "fill-strong", 3],
   // Material's `outline`: a field's or an outlined button's border.
   ["outline", "bg", 3],
   ["on-primary", "primary", 4.5],

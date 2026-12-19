@@ -235,4 +235,4 @@ private fun elevated() = surfaceColors().elevated
 
 /** iOS `Palette.hair`: a hairline around a quiet surface. */
 @Composable
-private fun hair() = if (isSystemInDarkTheme()) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.09f)
+private fun hair() = LocalRomeColors.current.hair

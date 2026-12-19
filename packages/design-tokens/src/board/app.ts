@@ -110,7 +110,7 @@ export class AppScreens {
     const style = {
       primary: `background:${this.col("primary")};color:${this.col("on-primary")}`,
       fill: `background:${this.col("fill")};color:${this.col("fg")}`,
-      danger: `background:${this.col("danger-soft")};color:${this.col("destructive")}`,
+      danger: `background:${this.col("danger-soft")};color:${this.col("destructive-text")}`,
       brand: `background:${this.col("primary-soft")};color:${this.col("primary-text")}`,
     }[kind];
     return `<span style="flex:1;text-align:center;padding:10px 12px;border-radius:99px;font-size:15px;font-weight:600;${style}">${text}</span>`;
