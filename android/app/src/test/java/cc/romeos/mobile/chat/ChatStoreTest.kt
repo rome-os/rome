@@ -535,17 +535,16 @@ class ChatStoreTest {
         answer(MESSAGES, json("{}", 503), json("{}", 503))
         val store = store()
         val seen = MutableStateFlow(true)
-        store.autoRetryFirst = 600
+        store.autoRetryFirst = 300
         store.start(visibility = seen)
-        waitFor { reads() == 1 }
+        // Only the second failure shows the bar. Leaving now must cancel the retry due in 600 ms.
+        waitFor { store.state.value.loadError == LoadError.Failed }
         seen.value = false
         delay(800)
-        assertEquals(1, reads())
+        assertEquals(2, reads())
         seen.value = true
-        waitFor { reads() == 2 }
-        // The second failure in a row shows the bar; the next try, while open, works.
-        waitFor { store.state.value.loadError == LoadError.Failed }
         waitFor { store.state.value.loaded && store.state.value.loadError == null }
+        assertEquals(3, reads())
         store.stop()
     }
 
@@ -883,7 +882,7 @@ class ChatStoreTest {
         answer("/api/chat/sessions/c1/model/follow-default", json("{}", 500), json("""{"id":"c1","followsDefault":true,"pinnedModel":null}"""))
         val store = store()
         store.start()
-        waitFor { store.state.value.rows.lastOrNull() is Row.PinnedHint }
+        waitFor { store.state.value.loaded && store.state.value.rows.lastOrNull() is Row.PinnedHint }
         // An empty chat still shows its blank page, with the hint under it.
         assertTrue(BlankChat.shows(store.state.value, concierge = true))
 
