@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -34,7 +35,7 @@ class DrawerBackTest {
     @get:Rule val compose = createEmptyComposeRule()
     private lateinit var host: ActivityController<ComponentActivity>
     private val back get() = host.get().onBackPressedDispatcher
-    private val drawer = DrawerState(DrawerValue.Open)
+    private lateinit var drawer: DrawerState
     private var threadOpen by mutableStateOf(true)
 
     @Before fun setUp() {
@@ -45,7 +46,8 @@ class DrawerBackTest {
         host.close()
     }
 
-    private fun showDrawer(chatReady: () -> Boolean = { true }) {
+    private fun showDrawer(opening: Boolean = false, chatReady: () -> Boolean = { true }) {
+        drawer = DrawerState(if (opening) DrawerValue.Closed else DrawerValue.Open)
         host.get().setContent {
             ModalNavigationDrawer(
                 drawerState = drawer,
@@ -55,6 +57,7 @@ class DrawerBackTest {
                     }
                 },
             ) {
+                if (opening) LaunchedEffect(Unit) { drawer.open() }
                 if (chatReady()) ThreadBackHandler(drawer, threadOpen) { threadOpen = false }
             }
         }
@@ -85,6 +88,25 @@ class DrawerBackTest {
         compose.runOnIdle { ready = true }
         startPredictiveBack()
         compose.runOnIdle { back.onBackPressed() }
+        compose.runOnIdle {
+            assertTrue(drawer.isClosed)
+            assertTrue(threadOpen)
+        }
+    }
+
+    @Test fun backDuringOpeningKeepsTheReplyChain() {
+        compose.mainClock.autoAdvance = false
+        var ready by mutableStateOf(false)
+        showDrawer(opening = true) { ready }
+        compose.mainClock.advanceTimeBy(48)
+        compose.runOnIdle { ready = true }
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle {
+            assertEquals(DrawerValue.Open, drawer.targetValue)
+            assertFalse(drawer.isOpen)
+            back.onBackPressed()
+        }
+        compose.mainClock.autoAdvance = true
         compose.runOnIdle {
             assertTrue(drawer.isClosed)
             assertTrue(threadOpen)
