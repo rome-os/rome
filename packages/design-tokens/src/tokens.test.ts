@@ -165,6 +165,18 @@ describe("the native source", () => {
     assert.deepEqual(loose, []);
   });
 
+  it("refuses `platforms` set on one half of a native token only", () => {
+    const red = { colorSpace: "srgb", components: [1, 0, 0], hex: "#ff0000" };
+    const t = new Tokens({
+      native: {
+        $type: "color",
+        light: { x: { $value: red, $extensions: { "cc.romeos": { platforms: ["android"] } } } },
+        dark: { x: { $value: red } },
+      },
+    });
+    assert.throws(() => native(t), /platforms/);
+  });
+
   it("refuses an alpha on a palette primitive, which the web would drop", () => {
     const t = new Tokens({
       x: {

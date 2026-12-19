@@ -258,7 +258,8 @@ export function native(
     for (const key of ["platforms"] as const) {
       const a = l.token.ext[key];
       const b = d.token.ext[key];
-      if (b !== undefined && JSON.stringify(a) !== JSON.stringify(b))
+      // An absent restriction means every app, so a half that drops it differs too.
+      if (JSON.stringify(a) !== JSON.stringify(b))
         throw new Error(`native.dark.${d.name} sets ${key} differently from native.light`);
     }
   }

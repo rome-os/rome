@@ -297,7 +297,12 @@ private class Draw(
         val max = WidgetModel.number(c["max"], data, scope)?.takeIf { it > 0 } ?: 1.0
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             str(c["label"], scope)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            LinearProgressIndicator(progress = { (value / max).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                progress = { (value / max).toFloat().coerceIn(0f, 1f) },
+                // The fill reads under 3:1 on its track in the dark; the accent ink holds it.
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 

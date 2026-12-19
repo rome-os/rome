@@ -140,7 +140,7 @@ ${this.bubble("Can you plan Saturday in Kyoto? Trains in the morning, back by 9.
 ${this.bubble(`The 9:20 train fits; ${link} has a later one too. Then Fushimi Inari before the crowds and lunch near Nishiki Market.`)}
 ${this.bubble(`I put it in <span style="background:${this.col("task-chip")};border-radius:6px;padding:1px 6px">Trip planning</span> and will book once you approve.`)}
 ${this.card(`<div style="font-size:12px;color:${this.col("warning-text")};font-weight:500">Needs approval</div><div style="font-weight:600;font-size:16px;margin:2px 0 4px">Book the 9:20 train to Kyoto</div><div style="font-size:13px;color:${this.col("sub")};margin-bottom:10px">Reserved seat, car 7 · ¥14,170</div><div style="display:flex;gap:8px">${this.button("Approve", "primary")}${this.button("Reject", "fill")}</div>`, true)}
-<div style="display:flex;gap:8px;flex-wrap:wrap">${this.chip("Running", "running-text", "running-soft")}${this.chip("Waiting", "warning-text", "warn-soft")}${this.chip("Done", "success", "success-soft")}${this.chip("Failed", "destructive", "danger-soft")}</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap">${this.chip("Running", "running-text", "running-soft")}${this.chip("Waiting", "warning-text", "warn-soft")}${this.chip("Done", "success", "success-soft")}${this.chip("Failed", "destructive-text", "danger-soft")}</div>
 </div>`;
   }
 
@@ -223,7 +223,7 @@ ${row("keep", "Trip planning", { hint: "Pinned" })}${row("tag", "Weekly report",
 <div style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:4px 0 14px">${this.avatar(96)}<div style="font-size:24px;font-weight:600">Rome</div><div style="color:${this.col("sub")};font-size:14px">12 tasks this week</div></div>
 <div style="margin:0 16px 12px;padding:12px 14px;border-radius:16px;background:${this.col("fill")}"><div style="font-size:12px;color:${this.col("sub")};margin-bottom:8px">Tasks per day</div><div style="display:flex;align-items:flex-end;gap:6px;height:56px">${bars}</div></div>
 <div style="display:flex;justify-content:center;gap:28px;font-weight:500;border-bottom:0.5px solid ${this.col("hair")}"><span style="padding:10px 4px;border-bottom:2px solid ${this.col("fg")}">Tasks</span><span style="padding:10px 4px;color:${this.col("sub")}">Outputs</span></div>
-<div style="padding:4px 16px">${task("Book the train to Kyoto", "warning", "Needs you", "warning-text")}${task("Summarize the weekly report", "running", "Working", "running-text")}${task("Clean up the reading list", "success", "Done 2 h ago")}${task("Water the garden reminder", "destructive", "Failed: the calendar refused", "destructive")}</div></div>`;
+<div style="padding:4px 16px">${task("Book the train to Kyoto", "warning", "Needs you", "warning-text")}${task("Summarize the weekly report", "running", "Working", "running-text")}${task("Clean up the reading list", "success", "Done 2 h ago")}${task("Water the garden reminder", "destructive", "Failed: the calendar refused", "destructive-text")}</div></div>`;
     return this.screen(body, this.col("bg"));
   }
 
