@@ -89,8 +89,9 @@ private val ROW_SHAPE = RoundedCornerShape(14.dp)
  * Delete. The account row is last.
  */
 @Composable
-fun ChatDrawer(
+internal fun ChatDrawer(
     workspace: Workspace,
+    actions: TopicActions,
     /** Whether the drawer is open: opening it reads the archived chats again. */
     open: Boolean,
     /** The chat on screen. */
@@ -115,8 +116,6 @@ fun ChatDrawer(
     var olderOpen by remember(fold) { mutableStateOf(fold.olderOpen) }
     var archivedOpen by remember(fold) { mutableStateOf(fold.archivedOpen) }
     val hold = remember(workspace) { OpenHold() }
-    val retire = remember(workspace) { Retire(workspace) }
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(open) { if (open) workspace.refreshArchived() }
     // The chat on screen is read as it shows: its count leaves the list now.
@@ -179,10 +178,7 @@ fun ChatDrawer(
                                 workspace = workspace,
                                 onOpen = { onOpen(chat.id) },
                                 onSettings = { onSettings(chat) },
-                                onPin = { workspace.pinTopic(chat.id, chat.pinnedAt == null) },
-                                onArchive = { retire.archive(scope, chat) },
-                                onUnarchive = { retire.restore(scope, chat) },
-                                onDelete = { retire.delete(scope, chat) },
+                                actions = actions,
                                 modifier = Modifier.animateItem(),
                             )
                         }
@@ -223,7 +219,6 @@ fun ChatDrawer(
             AccountRow(name = workspace.name.collectAsStateWithLifecycle().value, host = workspace.api.originUrl.host, onClick = onAppSettings)
         }
     }
-    RetireDialogs(retire, scope)
 }
 
 /** The drawer's sheet, or pinned beside the page the same board without the sheet's shape, inside the system bars. */
@@ -350,10 +345,7 @@ private fun TopicRow(
     workspace: Workspace,
     onOpen: () -> Unit,
     onSettings: () -> Unit,
-    onPin: () -> Unit,
-    onArchive: () -> Unit,
-    onUnarchive: () -> Unit,
-    onDelete: () -> Unit,
+    actions: TopicActions,
     modifier: Modifier = Modifier,
 ) {
     val pinned = !archived && chat.pinnedAt != null
@@ -400,7 +392,7 @@ private fun TopicRow(
             )
             if (unread > 0) UnreadBadge(unread)
         }
-        PressMenu(press, menu, { menu = false }, rowActions(chat, archived, pinned, onSettings, onPin, onArchive, onUnarchive, onDelete))
+        PressMenu(press, menu, { menu = false }, rowActions(chat, archived, pinned, onSettings, actions))
     }
 }
 
@@ -411,21 +403,19 @@ private fun rowActions(
     archived: Boolean,
     pinned: Boolean,
     onSettings: () -> Unit,
-    onPin: () -> Unit,
-    onArchive: () -> Unit,
-    onUnarchive: () -> Unit,
-    onDelete: () -> Unit,
+    actions: TopicActions,
 ): List<MenuAction> {
-    val delete = MenuAction(stringResource(R.string.delete), RomeIcons.Delete, destructive = true, onClick = onDelete)
-    if (archived) return listOf(MenuAction(stringResource(R.string.unarchive), RomeIcons.Unarchive, onClick = onUnarchive), delete)
+    val enabled = actions.enabled
+    val delete = MenuAction(stringResource(R.string.delete), RomeIcons.Delete, destructive = true, enabled = enabled) { actions.delete(chat) }
+    if (archived) return listOf(MenuAction(stringResource(R.string.unarchive), RomeIcons.Unarchive, enabled = enabled) { actions.restore(chat) }, delete)
     val pin = if (pinned) {
-        MenuAction(stringResource(R.string.unpin), RomeIcons.PinOff, onClick = onPin)
+        MenuAction(stringResource(R.string.unpin), RomeIcons.PinOff, enabled = enabled) { actions.pin(chat) }
     } else {
-        MenuAction(stringResource(R.string.pin), RomeIcons.Pin, onClick = onPin)
+        MenuAction(stringResource(R.string.pin), RomeIcons.Pin, enabled = enabled) { actions.pin(chat) }
     }
     val settings = MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = onSettings)
     if (chat.appMain) return listOf(settings, pin)
-    return listOf(settings, pin, MenuAction(stringResource(R.string.archive), RomeIcons.Archive, onClick = onArchive), delete)
+    return listOf(settings, pin, MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = enabled) { actions.archive(chat) }, delete)
 }
 
 /** A topic chat's name in the drawer; one with none yet is "New chat". */
@@ -535,12 +525,14 @@ private fun Modifier.rowCard(selected: Boolean): Modifier {
 }
 
 /**
- * Archive, Delete or Unarchive from a row, as the chat's header asks them on iOS and the web:
- * it reads the chat's follows and open tasks first; a delete always asks, an archive only
- * when there is something to move or stop, and an unarchive only when follows its archive
- * moved to Chat are still there. One at a time.
+ * A delete always asks. An archive asks when there is work to move or stop,
+ * and an unarchive when follows moved to Chat are still there.
  */
-private class Retire(val workspace: Workspace) {
+internal class TopicActions(
+    val workspace: Workspace,
+    private val scope: CoroutineScope,
+    private val failed: (Int) -> Unit,
+) {
     sealed interface Ask {
         val chat: ConciergeChat
         data class Delete(override val chat: ConciergeChat, val work: ConciergeChatWork?) : Ask
@@ -549,24 +541,47 @@ private class Retire(val workspace: Workspace) {
     }
 
     var asking by mutableStateOf<Ask?>(null)
-    private var busy = false
+    private var busy by mutableStateOf(false)
+    val enabled: Boolean get() = !busy && asking == null
 
-    fun archive(scope: CoroutineScope, chat: ConciergeChat) = run(scope) {
-        val work = workspace.topicWork(chat.id)
-        if (work != null && !work.isEmpty) asking = Ask.Archive(chat, work) else workspace.archiveTopic(chat.id, stoppingWork = false)
+    fun pin(chat: ConciergeChat) = run {
+        val pinning = chat.pinnedAt == null
+        if (!workspace.pinTopic(chat.id, pinning)) failed(if (pinning) R.string.pin_failed else R.string.unpin_failed)
     }
 
-    fun delete(scope: CoroutineScope, chat: ConciergeChat) = run(scope) {
+    fun archive(chat: ConciergeChat) = run {
+        val work = workspace.topicWork(chat.id)
+        if (work != null && !work.isEmpty) asking = Ask.Archive(chat, work)
+        else if (!workspace.archiveTopic(chat.id, stoppingWork = false)) failed(R.string.archive_failed)
+    }
+
+    fun delete(chat: ConciergeChat) = run {
         asking = Ask.Delete(chat, workspace.topicWork(chat.id))
     }
 
-    fun restore(scope: CoroutineScope, chat: ConciergeChat) = run(scope) {
+    fun restore(chat: ConciergeChat) = run {
         val moved = workspace.topicWork(chat.id)?.movedFollows.orEmpty()
-        if (moved.isEmpty()) workspace.restoreTopic(chat.id, movingFollowsBack = false) else asking = Ask.Restore(chat, moved)
+        if (moved.isNotEmpty()) asking = Ask.Restore(chat, moved)
+        else if (!workspace.restoreTopic(chat.id, movingFollowsBack = false)) failed(R.string.unarchive_failed)
     }
 
-    private fun run(scope: CoroutineScope, work: suspend () -> Unit) {
-        if (busy || asking != null) return
+    fun restoreFromBar(chatId: String, onFailure: () -> Unit) = run {
+        if (!workspace.restoreTopic(chatId, movingFollowsBack = false)) onFailure()
+    }
+
+    fun confirm(action: suspend () -> Boolean) {
+        val message = when (asking) {
+            null -> return
+            is Ask.Delete -> R.string.delete_chat_failed
+            is Ask.Archive -> R.string.archive_failed
+            is Ask.Restore -> R.string.unarchive_failed
+        }
+        asking = null
+        run { if (!action()) failed(message) }
+    }
+
+    private fun run(work: suspend () -> Unit) {
+        if (!enabled) return
         busy = true
         scope.launch {
             try {
@@ -582,18 +597,17 @@ private class Retire(val workspace: Workspace) {
 private const val LISTED = 5
 
 @Composable
-private fun RetireDialogs(retire: Retire, scope: CoroutineScope) {
-    val ask = retire.asking ?: return
-    val workspace = retire.workspace
+internal fun TopicActionDialogs(actions: TopicActions) {
+    val ask = actions.asking ?: return
+    val workspace = actions.workspace
     val name = topicTitle(ask.chat)
-    val close = { retire.asking = null }
-    fun act(block: suspend () -> Unit): () -> Unit = {
-        retire.asking = null
-        scope.launch { block() }
+    val close = { actions.asking = null }
+    fun act(block: suspend () -> Boolean): () -> Unit = {
+        actions.confirm(block)
     }
     val error = MaterialTheme.colorScheme.error
     when (ask) {
-        is Retire.Ask.Delete -> {
+        is TopicActions.Ask.Delete -> {
             val work = ask.work
             val message = when {
                 work == null -> stringResource(R.string.delete_chat_moves)
@@ -609,7 +623,7 @@ private fun RetireDialogs(retire: Retire, scope: CoroutineScope) {
                 }
             }
         }
-        is Retire.Ask.Archive -> RetireDialog(
+        is TopicActions.Ask.Archive -> RetireDialog(
             stringResource(R.string.archive_chat_title, name),
             asking(stringResource(R.string.archive_chat_has), workItems(ask.work)),
             close,
@@ -617,7 +631,7 @@ private fun RetireDialogs(retire: Retire, scope: CoroutineScope) {
             TextButton(onClick = act { workspace.archiveTopic(ask.chat.id, stoppingWork = false) }) { Text(stringResource(R.string.move_to_chat)) }
             TextButton(onClick = act { workspace.archiveTopic(ask.chat.id, stoppingWork = true) }) { Text(stringResource(R.string.stop_them), color = error) }
         }
-        is Retire.Ask.Restore -> RetireDialog(
+        is TopicActions.Ask.Restore -> RetireDialog(
             stringResource(R.string.unarchive_chat_title, name),
             asking(stringResource(R.string.unarchive_chat_moved), ask.moved.map { stringResource(R.string.following_item, it.label, it.target) }),
             close,
@@ -660,8 +674,10 @@ private fun RetireDialog(title: String, message: String, onDismiss: () -> Unit, 
 
 /** An archived chat reads only: this bar, in place of the composer, says so and offers Unarchive. */
 @Composable
-fun ArchivedBar(onUnarchive: () -> Unit) {
-    var busy by remember { mutableStateOf(false) }
+internal fun ArchivedBar(chatId: String, actions: TopicActions) {
+    val scope = rememberCoroutineScope()
+    val notices = LocalNotices.current
+    val failure = stringResource(R.string.unarchive_failed)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -672,10 +688,9 @@ fun ArchivedBar(onUnarchive: () -> Unit) {
     ) {
         Text(stringResource(R.string.chat_archived), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         TextButton(
-            enabled = !busy,
+            enabled = actions.enabled,
             onClick = {
-                busy = true
-                onUnarchive()
+                actions.restoreFromBar(chatId) { scope.launch { notices.showSnackbar(failure) } }
             },
         ) { Text(stringResource(R.string.unarchive)) }
     }

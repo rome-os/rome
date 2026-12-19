@@ -20,6 +20,7 @@ import cc.romeos.mobile.settings.ChatGptLogin
 import cc.romeos.mobile.settings.ClaudeLogin
 import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -347,6 +348,7 @@ class Workspace(
     fun openAgentPage(tab: AgentTab) {
         val current = _current.value ?: return
         val chatId = current.sessionId
+        if (_agentPage.value == null) _tasks.value?.takeIf { it.state.value.failed }?.read()
         if (_outputs.value?.chatId != chatId) {
             _outputs.value?.stop()
             // A blank page has no outputs yet.
@@ -535,15 +537,24 @@ class Workspace(
      * Pins or unpins a topic chat atop the drawer's list. The row moves now; the list is read
      * again once it has settled, for the server's order.
      */
-    fun pinTopic(chatId: String, pinned: Boolean) {
+    suspend fun pinTopic(chatId: String, pinned: Boolean): Boolean {
+        if (!changeTopic { api.pinChat(chatId, pinned) }) return false
+        listChanged += 1
+        _chats.value = TopicList.repinned(_chats.value, chatId, pinned, java.time.Instant.now().toString())
         scope.launch {
-            runCatching { api.pinChat(chatId, pinned) }.onSuccess {
-                listChanged += 1
-                _chats.value = TopicList.repinned(_chats.value, chatId, pinned, java.time.Instant.now().toString())
-                delay(1_000)
-                refreshChats()
-            }
+            delay(1_000)
+            refreshChats()
         }
+        return true
+    }
+
+    private suspend fun changeTopic(request: suspend () -> Unit): Boolean = try {
+        request()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     /** What archiving or deleting a topic chat would move or stop; null when it cannot be read within 3 s, and then it moves. */
@@ -560,7 +571,7 @@ class Workspace(
     /** Archives a topic chat; it leaves the list for Archived. Returns whether the server took it. */
     suspend fun archiveTopic(chatId: String, stoppingWork: Boolean): Boolean {
         val chat = _chats.value.firstOrNull { it.id == chatId }
-        if (runCatching { api.archiveChat(chatId, stoppingWork) }.isFailure) return false
+        if (!changeTopic { api.archiveChat(chatId, stoppingWork) }) return false
         dropTopic(chatId)
         _archived.value = listOf((chat ?: ConciergeChat(chatId)).copy(archived = true, pinnedAt = null, unread = 0)) + _archived.value.filter { it.id != chatId }
         refreshArchived()
@@ -569,7 +580,7 @@ class Workspace(
 
     /** Restores an archived topic chat to the list, pinned again if it was. Returns whether the server took it. */
     suspend fun restoreTopic(chatId: String, movingFollowsBack: Boolean): Boolean {
-        if (runCatching { api.unarchiveChat(chatId, movingFollowsBack) }.isFailure) return false
+        if (!changeTopic { api.unarchiveChat(chatId, movingFollowsBack) }) return false
         listChanged += 1
         _archived.value = _archived.value.filter { it.id != chatId }
         refreshChats()
@@ -578,7 +589,7 @@ class Workspace(
 
     /** Deletes a topic chat for good. Returns whether the server took it. */
     suspend fun deleteTopic(chatId: String, stoppingWork: Boolean): Boolean {
-        if (runCatching { api.deleteChat(chatId, stoppingWork) }.isFailure) return false
+        if (!changeTopic { api.deleteChat(chatId, stoppingWork) }) return false
         dropTopic(chatId)
         // Gone for good: its messages kept on the phone go too. An archived chat keeps them.
         transcripts?.remove(chatId)
