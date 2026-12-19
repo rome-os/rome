@@ -172,21 +172,19 @@ import Testing
         #expect(registry.calls == ["register ab"])
     }
 
-    @Test func signOutRemovesTheDeviceBeforeClearing() async {
+    @Test func signOutTakesTheRegisteredTokenOnce() async {
         let registry = FakeRegistry()
         let push = center(registry)
         await push.didRegister(deviceToken: Data([0xAB]))
-        await push.signOut { registry.calls.append("clear") }
-        #expect(registry.calls == ["register ab", "unregister ab", "clear"])
+        #expect(push.takeTokenForSignOut() == "ab")
+        #expect(push.takeTokenForSignOut() == nil)
     }
 
-    @Test func signOutRemovesATokenFromAnEarlierLaunch() async {
+    @Test func signOutRemovesATokenFromAnEarlierLaunch() {
         let registry = FakeRegistry()
         let store = PushTokenStore.memory("ee")
         let push = center(registry, store: store)
-        registry.fails = true
-        await push.signOut { registry.calls.append("clear") }
-        #expect(registry.calls == ["unregister ee", "clear"])
+        #expect(push.takeTokenForSignOut() == "ee")
         #expect(store.load() == nil)
     }
 }
