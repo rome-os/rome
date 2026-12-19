@@ -532,25 +532,19 @@ class ChatStoreTest {
     }
 
     @Test fun offScreenNothingIsTriedAgainAndComingBackReadsAtOnce() = runBlocking {
-        // Keep the first page in flight until the chat opens. Otherwise the open can start a second read.
-        val pageHeld = CountDownLatch(1)
-        holdPage = pageHeld
-        answer("/api/chat/sessions/c1", json("""{"id":"c1"}"""))
         answer(MESSAGES, json("{}", 503), json("{}", 503))
         val store = store()
         val seen = MutableStateFlow(true)
-        store.autoRetryFirst = 600
+        store.autoRetryFirst = 300
         store.start(visibility = seen)
-        waitFor { reads() == 1 && store.state.value.chat != null }
-        seen.value = false
-        pageHeld.countDown()
-        delay(800)
-        assertEquals(1, reads())
-        seen.value = true
-        waitFor { reads() == 2 }
-        // The second failure in a row shows the bar; the next try, while open, works.
+        // Only the second failure shows the bar. Leaving now must cancel the retry due in 600 ms.
         waitFor { store.state.value.loadError == LoadError.Failed }
+        seen.value = false
+        delay(800)
+        assertEquals(2, reads())
+        seen.value = true
         waitFor { store.state.value.loaded && store.state.value.loadError == null }
+        assertEquals(3, reads())
         store.stop()
     }
 
