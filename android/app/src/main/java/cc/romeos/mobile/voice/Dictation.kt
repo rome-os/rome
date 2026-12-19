@@ -9,7 +9,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -39,7 +38,8 @@ internal class Dictation(
     private var opened = false
     private var watchdog: Job? = null
     private var settled = ""
-    private var stopping = false
+    private enum class Capture { Recording, Draining, Stopped }
+    private var capture = Capture.Recording
     private var done = false
 
     fun start() {
@@ -63,8 +63,13 @@ internal class Dictation(
     }
 
     private fun audio(chunk: ByteString?) {
-        if (done || stopping) return
-        if (chunk == null) return finish(VoiceStop.MicrophoneFailed)
+        if (done || capture == Capture.Stopped) return
+        if (chunk == null) {
+            if (capture == Capture.Recording) return finish(VoiceStop.MicrophoneFailed)
+            capture = Capture.Stopped
+            if (opened) sendStop()
+            return
+        }
         if (opened) {
             if (!socket.send(chunk)) finish(VoiceStop.ConnectionLost)
             return
@@ -82,15 +87,14 @@ internal class Dictation(
         }
         buffered.clear()
         opened = true
-        if (stopping) sendStop()
+        if (capture == Capture.Stopped) sendStop() else watch(VoiceWire.SILENCE_MS)
     }
 
     /** Stops listening immediately. The instance still gets the audio captured while connecting. */
     fun stop() {
-        if (done || stopping) return
-        stopping = true
+        if (done || capture != Capture.Recording) return
+        capture = Capture.Draining
         microphone.stop()
-        if (opened) sendStop()
     }
 
     private fun sendStop() {
@@ -111,7 +115,7 @@ internal class Dictation(
 
     private fun handle(frame: VoiceWire.Frame) {
         if (done) return
-        if (!stopping) watch(VoiceWire.SILENCE_MS)
+        if (capture == Capture.Recording) watch(VoiceWire.SILENCE_MS)
         when (frame) {
             is VoiceWire.Frame.Text -> {
                 settled += frame.settled
@@ -127,7 +131,7 @@ internal class Dictation(
         if (done) return
         done = true
         watchdog?.cancel()
-        if (!stopping) microphone.stop()
+        if (capture == Capture.Recording) microphone.stop()
         buffered.clear()
         if (ended) socket.close(1000, null) else socket.cancel()
         onEnd(stop)
@@ -135,14 +139,13 @@ internal class Dictation(
 }
 
 internal interface Microphone {
-    /** Delivers chunks on the composer's scope, or null if capture fails. */
+    /** Delivers chunks on the composer's scope, then null after the last read or on failure. */
     fun start(onAudio: (ByteString?) -> Unit)
     fun stop()
 }
 
 private class AndroidMicrophone(private val scope: CoroutineScope) : Microphone {
     private var recorder: AudioRecord? = null
-    private var pump: Job? = null
 
     @SuppressLint("MissingPermission") // The composer asks for the microphone before it starts one.
     override fun start(onAudio: (ByteString?) -> Unit) {
@@ -151,23 +154,21 @@ private class AndroidMicrophone(private val scope: CoroutineScope) : Microphone 
         recorder = record
         record.startRecording()
         check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-        pump = scope.launch {
+        scope.launch {
             val buffer = ByteArray(VoiceWire.CHUNK_BYTES)
-            while (isActive) {
+            // Stop releases the recorder immediately. A read already returning can still carry audio.
+            while (recorder != null) {
                 val read = withContext(Dispatchers.IO) {
                     runCatching { record.read(buffer, 0, buffer.size) }.getOrDefault(0)
                 }
-                if (read <= 0) {
-                    onAudio(null)
-                    break
-                }
+                if (read <= 0) break
                 onAudio(buffer.toByteString(0, read))
             }
+            onAudio(null)
         }
     }
 
     override fun stop() {
-        pump?.cancel()
         recorder?.let { runCatching { it.stop() }; it.release() }
         recorder = null
     }

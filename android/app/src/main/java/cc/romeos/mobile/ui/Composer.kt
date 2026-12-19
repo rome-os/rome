@@ -231,7 +231,7 @@ fun Composer(
     // photos, as on iOS; text that comes with them is pasted as usual, the text of a picture's
     // own clip item too.
     val receiver = ReceiveContentListener { content ->
-        if (!canEdit || !content.hasMediaType(MediaType.Image)) return@ReceiveContentListener content
+        if (!canEdit || dictation != null || !content.hasMediaType(MediaType.Image)) return@ReceiveContentListener content
         val uris = mutableListOf<Uri>()
         val texts = mutableListOf<CharSequence>()
         val rest = content.consume { item ->
@@ -367,6 +367,7 @@ fun Composer(
                     BasicTextField(
                         state = field,
                         enabled = canEdit,
+                        readOnly = listening,
                         textStyle = textStyle,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (expanded) EXPANDED_LINES else FOLDED_LINES),

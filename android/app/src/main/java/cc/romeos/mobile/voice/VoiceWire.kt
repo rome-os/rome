@@ -17,7 +17,7 @@ object VoiceWire {
     const val CHUNK_BYTES = SAMPLE_RATE * 2 / 10
     /** Without a word from the instance this long, the link is gone. */
     const val SILENCE_MS = 3_000L
-    /** Allow time to connect and hear back for the first time. */
+    /** How long the microphone may wait for the socket to open. */
     const val STARTUP_MS = 8_000L
     const val MAX_BUFFERED_BYTES = SAMPLE_RATE * 2 * STARTUP_MS / 1000
     /** After a stop, the rest of the text has this long to arrive. */

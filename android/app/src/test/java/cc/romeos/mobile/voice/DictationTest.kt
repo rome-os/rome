@@ -30,7 +30,11 @@ class DictationTest {
         val dictation = Dictation(scope, this, { listener = it; this }, words::add, ends::add)
 
         override fun start(onAudio: (ByteString?) -> Unit) { audio = onAudio }
-        override fun stop() { releases++ }
+        var reading = false
+        override fun stop() {
+            releases++
+            if (!reading) audio(null)
+        }
         override fun request() = Request.Builder().url("https://example.com/ws/voice-input").build()
         override fun queueSize() = 0L
         override fun send(text: String) = sent.add(text)
@@ -88,6 +92,40 @@ class DictationTest {
         runCurrent()
         assertEquals(listOf("last word"), session.words)
         assertEquals(listOf(null), session.ends)
+    }
+
+    @Test fun lateHandshakeAllowsTimeForTheFirstHeartbeat() = runTest {
+        val session = Session(backgroundScope)
+        session.dictation.start()
+        advanceTimeBy(7_500)
+        session.open()
+        advanceTimeBy(1_000)
+        session.message("""{"type":"alive"}""")
+        runCurrent()
+        assertTrue(session.ends.isEmpty())
+        session.dictation.cancel()
+    }
+
+    @Test fun stopDrainsTheLastReadButBackgroundDiscardsIt() = runTest {
+        for (background in listOf(false, true)) {
+            val session = Session(backgroundScope)
+            session.dictation.start()
+            session.reading = true
+            session.dictation.stop()
+            session.open()
+            runCurrent()
+            assertEquals(listOf(VoiceWire.start(0)), session.sent)
+            if (background) session.dictation.cancel()
+            session.audio(chunk(1))
+            session.audio(null)
+            if (background) {
+                assertEquals(listOf(VoiceWire.start(0)), session.sent)
+                assertTrue(session.canceled)
+            } else {
+                assertEquals(listOf(VoiceWire.start(0), chunk(1), VoiceWire.STOP), session.sent)
+            }
+            assertEquals(1, session.releases)
+        }
     }
 
     @Test fun cancelDuringConnectDropsAudioAndIgnoresLateOpen() = runTest {
