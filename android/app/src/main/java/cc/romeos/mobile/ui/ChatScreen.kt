@@ -187,8 +187,6 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                     // The screens over each other, as the workspace stands: the chat, the Agent page,
                     // a task chat. Each keeps its saved state and its ViewModel while covered.
                     val screens = Screen.stack(store, agentPage = agentPage != null, task = task)
-                    val density = LocalDensity.current
-                    val taskMotion = remember(density) { ScreenMotion.task(density) }
                     // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
                     if (screens.isNotEmpty()) SharedTransitionLayout {
                         CompositionLocalProvider(LocalAgentZoom provides this) {
@@ -242,7 +240,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                         val onGame: (String) -> Unit = { name -> app.openGame(StackGameLaunch(backTo = name)) }
                                         store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab, onGame) } } ?: AgentPage(workspace, tab, onGame)
                                     }
-                                    entry<Screen.Task>(metadata = taskMotion) { (openTask) ->
+                                    entry<Screen.Task>(metadata = ScreenMotion.page) { (openTask) ->
                                         ChatScreen(
                                             store = openTask,
                                             workspace = workspace,
@@ -256,8 +254,9 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                             )
                         }
                     }
-                    chatSettings?.let { session -> ChatSettingsPage(workspace, session, onClose = workspace::closeChatSettings) }
-                    if (appSettings.isNotEmpty()) AppSettings(workspace, app, appSettings)
+                    // Sheets over the chat, which stays under them as it was; each lowers before it leaves.
+                    ChatSettingsSheet(workspace, chatSettings)
+                    AppSettings(workspace, app, appSettings)
                 }
             }
         }

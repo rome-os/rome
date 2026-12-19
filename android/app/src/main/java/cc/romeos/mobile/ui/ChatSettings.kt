@@ -52,9 +52,18 @@ import java.time.format.DateTimeFormatter
  * the chat's own person. What it shows and the edits live in [session],
  * which the workspace keeps, so turning the phone keeps them.
  */
+@Composable
+fun ChatSettingsSheet(workspace: Workspace, session: ChatSettingsSession?) {
+    // A drag down would drop edits that wait for Save: only the close button and Back drop them.
+    val edited = session?.let { it.canSave(it.state.collectAsStateWithLifecycle().value) } == true
+    FullScreenSheet(shown = session, onDismiss = workspace::closeChatSettings, canDrag = !edited) { shown ->
+        ChatSettingsPage(workspace, shown, onClose = workspace::closeChatSettings)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose: () -> Unit) {
+private fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose: () -> Unit) {
     val request = session.request
     val main = request.main
     val state by session.state.collectAsStateWithLifecycle()
@@ -75,7 +84,7 @@ fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose
     }
     val save = session::save
 
-    FullScreenDialog(onDismiss = onClose) {
+    Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {

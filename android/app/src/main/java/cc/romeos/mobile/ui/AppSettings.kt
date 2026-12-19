@@ -64,7 +64,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -98,15 +97,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /**
  * The app's Settings, as iOS's `SettingsScreen`: the account, which switches the Rome; General
  * (Appearance, Language); Data & privacy; About; then Sign out and Delete account. It rises over
- * the chat in a window of its own, and the pages it opens come in on its own back stack, which
- * the workspace keeps ([Workspace.settings]), so turning the phone or a new appearance keeps
- * them. › opens a page here; ↗ leaves the app.
+ * the chat in a sheet of its own ([FullScreenSheet]), and the pages it opens come in on its own
+ * back stack, which the workspace keeps ([Workspace.settings]), so turning the phone or a new
+ * appearance keeps them. › opens a page here; ↗ leaves the app.
  */
 @Composable
 fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
     // A connect's sign-in opens in a Custom Tab over the app, which the app takes back once the account is in.
     val activity = LocalActivity.current
-    DisposableEffect(workspace, activity) {
+    if (pages.isNotEmpty()) DisposableEffect(workspace, activity) {
         workspace.connections.browser = activity?.let { host ->
             object : ConnectBrowser {
                 override fun open(url: String) = openInTab(host, url)
@@ -118,24 +117,22 @@ fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) 
         }
         onDispose { workspace.connections.browser = null }
     }
-    FullScreenDialog(onDismiss = workspace::closeSettings) {
+    FullScreenSheet(shown = pages.takeIf { it.isNotEmpty() }, onDismiss = workspace::closeSettings) { shownPages ->
         CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
-            SettingsPages(workspace, app, pages)
+            SettingsPages(workspace, app, shownPages)
         }
     }
 }
 
 @Composable
 private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
-    val density = LocalDensity.current
-    val motion = remember(density) { ScreenMotion.task(density) }
     NavDisplay(
         backStack = pages,
         onBack = workspace::settingsBack,
         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
         // Every page comes in the same way; one entry for them all, whatever the page's class.
         entryProvider = { page ->
-            NavEntry(page, metadata = motion) {
+            NavEntry(page, metadata = ScreenMotion.page) {
                 when (page) {
                     SettingsPage.Main -> SettingsMain(workspace, app)
                     SettingsPage.Instances -> InstancesPage(workspace, app)
