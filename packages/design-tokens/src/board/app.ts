@@ -1,247 +1,393 @@
-// The iOS and Android apps' main screens, drawn from one native color set. The
-// two platforms share the colors and differ in their system chrome: type, bars,
-// lists, switches, menus and sheets. Glyphs are Material Symbols on both; iOS
-// draws SF Symbols. The content is made up.
+// The iOS and Android apps' main screens, one method each, drawn from the
+// native colors with the parts in `app-parts.ts`. Each mirrors a real screen
+// of its app; where the two apps differ (the drawer, Settings, the Agent
+// page's tabs), so do the drawings. The content is made up.
 
-import { css, type Assets, type Colors, type Icon, type Mode, PHONE } from "./kit.ts";
+import { AppParts, type TaskState } from "./app-parts.ts";
+import { type Icon, PHONE } from "./kit.ts";
 
-import type { Platform } from "../tokens.ts";
+export class AppScreens extends AppParts {
+  // ─── Sign-in ────────────────────────────────────────────────────────────────
 
-export class AppScreens {
-  private readonly c: Colors;
-  private readonly mode: Mode;
-  private readonly os: Platform;
-  private readonly a: Assets;
-
-  constructor(colors: Colors, mode: Mode, os: Platform, assets: Assets) {
-    this.c = colors;
-    this.mode = mode;
-    this.os = os;
-    this.a = assets;
+  /** Sign-in: the mascot, the title and the providers' buttons. */
+  login(): string {
+    if (this.ios) {
+      // Google's white button with its outline on a light page (LoginView.swift), not a token.
+      const provider = (mark: string, text: string) =>
+        `<div style="height:44px;border-radius:99px;background:#fff;color:#000;display:flex;align-items:center;justify-content:center;gap:10px;font-size:17px;font-weight:500;${this.mode === "light" ? "border:1px solid #747775" : ""}">${mark}${text}</div>`;
+      const body = `<div style="position:absolute;left:0;right:0;top:370px;display:flex;flex-direction:column;align-items:center">${this.mascot(96)}<div style="font-size:30px;font-weight:600;margin-top:28px">Rome</div><div style="font-size:16px;color:${this.col("sub")};margin-top:6px">Sign in to open your Rome</div></div>
+<div style="position:absolute;left:20px;right:20px;bottom:110px;display:flex;flex-direction:column;gap:14px">${provider(this.mark("google_mark", 18), "Continue with Google")}${provider(this.mark("microsoft_mark", 17), "Continue with Microsoft")}${provider(`<span style="font-size:19px;margin-top:-3px">&#xF8FF;</span>`, "Continue with Apple")}</div>
+<div style="position:absolute;left:0;right:0;bottom:56px;text-align:center;font-size:14px;color:${this.col("sub")}">App Review sign-in</div>`;
+      return this.screen(body, this.col("bg"));
+    }
+    const provider = (mark: string, text: string) =>
+      `<div style="height:52px;border-radius:99px;border:1px solid ${this.col("outline")};background:${this.col("elevated")};display:flex;align-items:center;justify-content:center;gap:12px;font-size:16px;font-weight:500">${mark}${text}</div>`;
+    const body = `<div style="position:absolute;left:24px;right:24px;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center">${this.mascot(96)}<div style="font-size:24px;margin:28px 0 32px;text-align:center">Sign in to open your Rome</div><div style="align-self:stretch;display:flex;flex-direction:column;gap:12px">${provider(this.mark("google_mark", 18), "Continue with Google")}${provider(this.mark("microsoft_mark", 18), "Continue with Microsoft")}</div><div style="height:56px"></div></div>`;
+    return this.screen(body, this.col("bg"));
   }
 
-  /** A color by token name. A draft may supply a part's own name (`avatar`, `drawer-board`), else `fallback`. */
-  private col(name: string, fallback?: string): string {
-    const v = this.c[name] ?? (fallback ? this.c[fallback] : undefined);
-    if (!v) throw new Error(`No native color ${name}`);
-    return css(v);
+  // ─── Chat ───────────────────────────────────────────────────────────────────
+
+  private transcript(inner: string, top = this.top() + 130) {
+    return `<div style="position:absolute;top:${top}px;left:16px;right:16px;display:flex;flex-direction:column;gap:12px">${inner}</div>`;
   }
 
-  private icon(name: Icon, size = 24) {
-    return `<svg class="ic" style="width:${size}px;height:${size}px" viewBox="0 0 960 960" aria-hidden="true">${this.a.icons[name]}</svg>`;
+  /** A question the agent asks, with its choices. */
+  private question() {
+    const option = (t: string) =>
+      `<div style="padding:12px 16px;border-radius:16px;background:${this.col("fill")};font-size:17px">${t}</div>`;
+    return this.card(
+      `<div style="font-size:18px;font-weight:600;line-height:1.3;margin-bottom:14px">Window or aisle for the Kyoto train?</div><div style="display:flex;flex-direction:column;gap:10px">${option("Window")}${option("Aisle")}<div style="padding:12px 16px;border-radius:16px;background:${this.col("fill")};font-size:17px;color:${this.col("faint")}">Or write your own…</div></div><div style="display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-top:14px">${this.pill("Skip", "quiet")}<span style="opacity:.4">${this.pill("Send", "primary")}</span></div>`,
+    );
   }
 
-  private get font() {
-    return this.os === "ios"
-      ? `-apple-system, 'SF Pro Text', 'Helvetica Neue', 'PingFang SC', sans-serif`
-      : `Roboto, 'Google Sans', 'Noto Sans', 'Noto Sans SC', sans-serif`;
+  /** An action waiting for approval: its fields, Reject and Approve. */
+  private approval() {
+    const field = (k: string, v: string) =>
+      `<div style="display:flex;gap:18px;padding:11px 0;font-size:16px"><span style="width:44px;color:${this.col("sub")}">${k}</span><span>${v}</span></div>`;
+    return this.card(
+      `<div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">${this.tile(this.icon("calendar_clock", 20), 40, "fill", "fg", 10)}<span><div style="font-size:13px;color:${this.col("sub")}">Needs approval</div><div style="font-size:18px;font-weight:600">Add to calendar</div></span></div><div style="border-radius:16px;background:${this.col("fill")};padding:2px 16px">${field("Title", "Weekly design review")}<div style="height:0.5px;background:${this.col("hair")}"></div>${field("Time", "Tomorrow 15:00–15:30")}</div><div style="display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-top:14px">${this.pill("Reject", "quiet")}${this.pill("Approve", "primary")}</div>`,
+    );
   }
 
-  // ─── Chrome ─────────────────────────────────────────────────────────────────
-
-  private statusBar() {
-    const ink = this.col("fg");
-    return this.os === "ios"
-      ? `<div style="position:absolute;top:0;left:0;right:0;height:50px;display:flex;align-items:center;justify-content:space-between;padding:0 32px 0 44px;font-weight:600;font-size:16px;z-index:9;color:${ink}"><span>9:41</span><span style="position:absolute;left:50%;top:11px;width:122px;height:36px;margin-left:-61px;border-radius:20px;background:#000"></span><span style="display:flex;gap:5px"><i style="width:18px;height:11px;border-radius:3px;background:${ink};display:block"></i><i style="width:25px;height:12px;border-radius:4px;border:1.5px solid ${ink};display:block"></i></span></div>`
-      : `<div style="position:absolute;top:0;left:0;right:0;height:36px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;font-size:13px;font-weight:500;z-index:9;color:${ink}"><span>9:41</span><span style="display:flex;gap:5px">${'<i style="width:13px;height:11px;border-radius:2px;background:currentColor;opacity:.85;display:block"></i>'.repeat(3)}</span></div>`;
-  }
-
-  private top() {
-    return this.os === "ios" ? 54 : 40;
-  }
-
-  private screen(inner: string, page: string) {
-    const ink = this.col("fg");
-    const home = this.os === "ios" ? 134 : 108;
-    return `<div class="screen" style="background:${page};color:${ink};font-family:${this.font}">${this.statusBar()}${inner}<div style="position:absolute;left:50%;bottom:8px;width:${home}px;margin-left:-${home / 2}px;height:5px;border-radius:3px;background:${ink};opacity:.6;z-index:9"></div></div>`;
-  }
-
-  /** A control floating over the page: Android's glass token, or iOS's system material. */
-  private glass(radius: number) {
-    if (this.os === "android")
-      return `background:${this.col("glass")};border:0.5px solid ${this.col("glass-edge")};box-shadow:0 2px 6px ${this.col("soft-shadow")};border-radius:${radius}px`;
-    const veil = this.c.elevated;
-    const v = veil
-      ? `rgb(${[veil.r, veil.g, veil.b].map((x) => Math.round(x * 255)).join(" ")} / .72)`
-      : "";
-    return `background:${v};backdrop-filter:blur(18px) saturate(1.6);-webkit-backdrop-filter:blur(18px) saturate(1.6);border:0.5px solid ${this.col("hair")};box-shadow:0 4px 14px ${this.col("soft-shadow")};border-radius:${radius}px`;
-  }
-
-  private edge() {
-    return this.os === "android" ? this.col("glass-edge") : this.col("hair");
-  }
-
-  private mascot(size: number) {
-    const { figure, screen, eyes } = this.a.mascot;
-    const fg = this.col("fg");
-    return `<svg width="${size}" height="${(size * 47.53) / 51}" viewBox="0 0 51 47.53" fill="none" aria-hidden="true"><g fill="${fg}">${figure.map((d) => `<path d="${d}"/>`).join("")}<path d="${screen}" fill="${this.col("bg")}" stroke="${fg}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>${eyes.map((d) => `<path d="${d}" stroke="${fg}" stroke-width="2" stroke-linejoin="round"/>`).join("")}</g></svg>`;
-  }
-
-  private avatar(size: number) {
-    return `<div style="width:${size}px;height:${size}px;border-radius:50%;display:grid;place-items:center;background:${this.col("avatar", "elevated")};border:0.5px solid ${this.edge()};box-shadow:0 1px 4px ${this.col("avatar-shadow")}">${this.mascot((size * 28) / 50)}</div>`;
-  }
-
-  private capsule(text: string, color: string) {
-    return `<div style="background:${this.col("avatar", "elevated")};border:0.5px solid ${this.edge()};box-shadow:0 1px 3px ${this.col("soft-shadow")};border-radius:99px;padding:3px 10px;font-size:12px;font-weight:500;color:${color};white-space:nowrap">${text}</div>`;
-  }
-
-  private header() {
-    const page = this.c.bg;
-    const fade = page
-      ? `linear-gradient(${[0.98, 0.93, 0.6, 0].map((a, i) => `${css({ ...page, a })} ${[0, 50, 75, 100][i]}%`).join(", ")})`
-      : "";
-    const button = (icon: Icon) =>
-      `<div style="width:44px;height:44px;display:grid;place-items:center;${this.glass(22)}">${this.icon(icon)}</div>`;
-    return `<div style="position:absolute;top:${this.top()}px;left:0;right:0;padding:4px 12px 20px;background:${fade};display:flex;align-items:flex-start;z-index:2">
-<div style="width:88px;height:66px;display:flex;align-items:center">${button("menu")}</div>
-<div style="flex:1;display:flex;flex-direction:column;align-items:center">${this.avatar(50)}<div style="margin-top:-6px">${this.capsule("Rome", this.col("fg"))}</div><div style="margin-top:4px">${this.capsule("Reading the trip notes", this.col("sub"))}</div></div>
-<div style="width:88px;height:66px;display:flex;align-items:center;justify-content:flex-end"><div style="display:flex;${this.glass(22)}"><span style="width:44px;height:44px;display:grid;place-items:center">${this.icon("checklist", 20)}</span><span style="width:44px;height:44px;display:grid;place-items:center">${this.icon("more_vert", 20)}</span></div></div>
-</div>`;
-  }
-
-  private bubble(text: string, mine = false) {
-    const style = mine
-      ? `background:${this.col("primary")};color:${this.col("on-primary")};margin-left:auto;border-radius:20px 20px 6px 20px`
-      : `background:${this.col("bubble")};border-radius:20px 20px 20px 6px`;
-    return `<div style="max-width:78%;padding:10px 14px;font-size:16px;line-height:1.3;${style}">${text}</div>`;
-  }
-
-  private button(text: string, kind: "primary" | "fill" | "danger" | "brand") {
-    const style = {
-      primary: `background:${this.col("primary")};color:${this.col("on-primary")}`,
-      fill: `background:${this.col("fill")};color:${this.col("fg")}`,
-      danger: `background:${this.col("danger-soft")};color:${this.col("destructive-text")}`,
-      brand: `background:${this.col("primary-soft")};color:${this.col("primary-text")}`,
-    }[kind];
-    return `<span style="flex:1;text-align:center;padding:10px 12px;border-radius:99px;font-size:15px;font-weight:600;${style}">${text}</span>`;
-  }
-
-  private chip(text: string, fg: string, bg: string) {
-    return `<span style="font-size:12px;font-weight:500;padding:3px 10px;border-radius:99px;color:${this.col(fg)};background:${this.col(bg)}">${text}</span>`;
-  }
-
-  private card(inner: string, waits = false) {
-    const ring = waits
-      ? `box-shadow:0 0 0 1.5px ${this.col("warn-ring")},0 4px 12px ${this.col("card-shadow")}`
-      : `box-shadow:0 4px 12px ${this.col("card-shadow")}`;
-    return `<div style="background:${this.col("elevated")};border:0.5px solid ${this.col("hair")};border-radius:18px;padding:12px 14px;${ring}">${inner}</div>`;
-  }
-
-  private composer() {
-    return `<div style="position:absolute;left:12px;right:12px;bottom:30px;display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;${this.glass(25)}">
-${this.icon("add")}<span style="flex:1;color:${this.col(this.os === "android" ? "outline" : "faint")};font-size:16px">Message Rome</span><span style="padding:8px;color:${this.col("sub")}">${this.icon("mic", 20)}</span><span style="width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:${this.col("primary")};color:${this.col("on-primary")}">${this.icon("arrow_upward", 20)}</span></div>`;
-  }
-
-  private transcript() {
-    const link = `<span style="color:${this.col("primary-text")};text-decoration:underline">the timetable</span>`;
-    return `<div style="position:absolute;top:${this.top() + 120}px;left:16px;right:16px;display:flex;flex-direction:column;gap:10px">
-<div style="text-align:center;font-size:12px;color:${this.col("sub")}">Today 08:12</div>
-${this.bubble("Can you plan Saturday in Kyoto? Trains in the morning, back by 9.", true)}
-${this.bubble(`The 9:20 train fits; ${link} has a later one too. Then Fushimi Inari before the crowds and lunch near Nishiki Market.`)}
-${this.bubble(`I put it in <span style="background:${this.col("task-chip")};border-radius:6px;padding:1px 6px">Trip planning</span> and will book once you approve.`)}
-${this.card(`<div style="font-size:12px;color:${this.col("warning-text")};font-weight:500">Needs approval</div><div style="font-weight:600;font-size:16px;margin:2px 0 4px">Book the 9:20 train to Kyoto</div><div style="font-size:13px;color:${this.col("sub")};margin-bottom:10px">Reserved seat, car 7 · ¥14,170</div><div style="display:flex;gap:8px">${this.button("Approve", "primary")}${this.button("Reject", "fill")}</div>`, true)}
-<div style="display:flex;gap:8px;flex-wrap:wrap">${this.chip("Running", "running-text", "running-soft")}${this.chip("Waiting", "warning-text", "warn-soft")}${this.chip("Done", "success", "success-soft")}${this.chip("Failed", "destructive-text", "danger-soft")}</div>
-</div>`;
-  }
-
-  // ─── Screens ────────────────────────────────────────────────────────────────
-
+  /** Chat: on iOS a question and an approval in the transcript; on Android a plain exchange with a reply. */
   chat(): string {
-    return this.screen(`${this.header()}${this.transcript()}${this.composer()}`, this.col("bg"));
+    if (this.ios) {
+      const body = `${this.header("Working")}${this.transcript(`${this.question()}${this.approval()}${this.bubble("Today: two tasks wait for you, one is running.")}${this.caption("Routine · Daily brief")}`, this.top() + 150)}${this.composer()}`;
+      return this.screen(body, this.col("bg"));
+    }
+    const link = `<span style="color:${this.col("primary-text")};text-decoration:underline">the timetable</span>`;
+    const body = `${this.header()}${this.transcript(`${this.bubble("Can you plan Saturday in Kyoto? Trains in the morning, back by nine.", { mine: true })}${this.bubble(`The 9:20 train fits; ${link} has a later one too.`)}${this.bubble("Book the 9:20 then, window seat.", { mine: true, quote: "The 9:20 train fits" })}${this.bubble("Booked. Car 7, seat 12A.")}${this.bubble("And lunch near Nishiki Market, somewhere quiet.", { mine: true })}${this.bubble("Found three; the first takes bookings.")}`, this.top() + 110)}${this.composer()}`;
+    return this.screen(body, this.col("bg"));
   }
 
+  /** A task's settled card in the chat: its question or action, and how it ended. */
+  private settled(label: string, title: string, chevron = false) {
+    return this.card(
+      `<div style="font-size:14px;color:${this.col("sub")}">${label}</div><div style="display:flex;align-items:center;gap:4px;font-size:17px;margin-top:3px">${title}${chevron ? `<span style="color:${this.col("sub")}">${this.icon("chevron_right", 18)}</span>` : ""}</div>`,
+      { pad: "13px 18px" },
+    );
+  }
+
+  /** A chat after work settled: task chats, answered and approved cards, a quoted reply. */
+  thread(): string {
+    const taskChat = (label: string, title: string) =>
+      this.card(
+        `<div style="font-size:14px;color:${this.col("sub")}">${label}</div><div style="font-size:18px;font-weight:600;margin-top:8px">${title}</div>`,
+      );
+    const body = `${this.header()}${this.transcript(
+      `${this.stamp("Wed 09:58")}${this.bubble("The sign-in page buttons sit too close, and they are hard to read in dark mode.", { mine: true })}${taskChat("Task chat", "Fix the sign-in page")}${this.settled("Coral or neutral buttons in dark mode?", "Answered: Coral", true)}${this.settled("Publish the preview", "Approved", true)}${this.bubble("Fixed: 14 pt between the buttons, and lighter text in dark mode.", { quote: "The sign-in page buttons sit too close" })}${this.stamp("Today 09:12")}${this.bubble("Translate the home page into English and Japanese.", { mine: true })}${this.bubble("On it; I opened a task.")}${taskChat(`Task chat · <span style="color:${this.col("running-text")}">Running</span>`, "Home page in two languages")}`,
+      this.top() + 104,
+    )}<div style="position:absolute;left:50%;bottom:92px;margin-left:-23px;z-index:4">${this.roundButton("arrow_downward", 46, { glyph: 22 })}</div>${this.composer()}`;
+    return this.screen(body, this.col("bg"));
+  }
+
+  /** Android's chat menu, open under ⋮: the agent's outputs and the chat's settings. */
+  chatMenu(): string {
+    const item = (icon: Icon, text: string) =>
+      `<div style="display:flex;align-items:center;gap:16px;padding:16px 20px;font-size:17px">${this.icon(icon, 24)}${text}</div>`;
+    const menu = `<div style="position:absolute;top:${this.top() + 92}px;right:12px;width:180px;z-index:5;background:${this.col("menu")};border:0.5px solid ${this.col("glass-edge")};border-radius:18px;padding:6px 0;box-shadow:0 6px 16px ${this.col("card-shadow")}">${item("description", "Outputs")}${item("settings", "Settings")}</div>`;
+    return this.chat().replace(/<\/div>$/, `${menu}</div>`);
+  }
+
+  // ─── Drawer ─────────────────────────────────────────────────────────────────
+
+  /** The drawer: Chat, the topics with their unread counts, and the account. */
   drawer(): string {
     const row = (
-      icon: Icon,
+      lead: string,
       text: string,
-      opts: { selected?: boolean; unread?: number; hint?: string } = {},
+      opts: { selected?: boolean; unread?: number; muted?: boolean } = {},
     ) => {
       const sel = opts.selected
         ? `background:${this.col("drawer-selected")};border:0.5px solid ${this.col("hair")};box-shadow:0 4px 10px ${this.col("soft-shadow")};`
         : "border:0.5px solid transparent;";
+      // The count is white on the unread red on both platforms, as the apps draw it.
       const count = opts.unread
-        ? `<span style="min-width:20px;height:20px;border-radius:10px;padding:0 6px;background:${this.col("unread")};color:#fff;font-size:11px;font-weight:600;display:grid;place-items:center">${opts.unread}</span>`
+        ? `<span style="min-width:22px;height:22px;border-radius:11px;padding:0 7px;background:${this.col("unread")};color:#fff;font-size:13px;font-weight:700;display:grid;place-items:center">${opts.unread}</span>`
         : "";
-      return `<div style="display:flex;align-items:center;gap:12px;height:48px;padding:0 12px;border-radius:14px;${sel}"><span style="color:${opts.selected ? this.col("primary-icon") : this.col("fg")}">${this.icon(icon, 22)}</span><span style="flex:1;font-size:16px">${text}${opts.hint ? `<div style="font-size:12px;color:${this.col("faint")}">${opts.hint}</div>` : ""}</span>${count}</div>`;
+      return `<div style="display:flex;align-items:center;gap:16px;height:${opts.selected ? 54 : 48}px;padding:0 14px;border-radius:${this.ios ? 16 : 18}px;${sel}"><span style="width:24px;display:grid;place-items:center;color:${opts.selected ? this.col("primary-icon") : this.col("sub")}">${lead}</span><span style="flex:1;font-size:${opts.selected ? 19 : 17}px;font-weight:${opts.selected ? 600 : 400};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${opts.muted ? `color:${this.col("sub")}` : ""}">${text}</span>${count}</div>`;
     };
-    const board = `<div style="position:absolute;top:0;bottom:0;left:0;width:320px;background:${this.col("drawer-board", "drawer")};border-right:0.5px solid ${this.col("hair")};padding:${this.top() + 10}px 14px 18px;display:flex;flex-direction:column;z-index:3;${this.os === "android" ? "border-radius:0 18px 18px 0;" : ""}">
-<div style="display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:12px;background:${this.col("drawer-field")};color:${this.col("sub")}">${this.icon("search", 20)}<span>Search</span></div>
-<div style="height:10px"></div>${row("home", "Chat", { selected: true })}
-<div style="height:0.5px;background:${this.col("hair")};margin:12px 12px 6px"></div>
-<div style="display:flex;align-items:center;height:36px;padding:0 12px;color:${this.col("sub")};font-size:13px;font-weight:500"><span style="flex:1">Topics</span>${this.icon("add", 20)}</div>
-${row("keep", "Trip planning", { hint: "Pinned" })}${row("tag", "Weekly report", { unread: 3 })}${row("tag", "Garden notes")}${row("tag", "Reading list", { unread: 12 })}${row("tag", "Tax documents")}
-<div style="height:36px;padding:8px 12px;color:${this.col("faint")};font-size:13px">Older</div>
-<div style="flex:1"></div>
-<div style="display:flex;align-items:center;gap:12px;height:56px;padding:0 8px"><span style="width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:${this.col("primary-soft")};color:${this.col("primary-text")};font-weight:600">A</span><span style="flex:1">Alex<div style="font-size:12px;color:${this.col("sub")}">home.example</div></span><span style="width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:${this.col("drawer-field")}">${this.icon("settings", 20)}</span></div>
+    const hash = `<span style="font-size:20px">#</span>`;
+    const topics = [
+      row(hash, "Trip to Kyoto", { unread: 2 }),
+      row(hash, "What went wrong"),
+      row(hash, "Kitchen renovation"),
+      row(hash, "Reading notes"),
+      row(hash, "Weekly report", { unread: 5 }),
+      row(hash, "Headphone prices"),
+      row(hash, "Coffee nearby"),
+    ].join("");
+    const older = this.ios
+      ? ""
+      : `<div style="display:flex;align-items:center;gap:16px;height:44px;padding:0 14px;color:${this.col("sub")};font-size:17px"><span style="width:24px;display:grid;place-items:center">${this.icon("keyboard_arrow_down", 20)}</span>Older · 13</div>${row(hash, "Garden notes")}${row(hash, "Tax documents")}`;
+    const search = this.ios
+      ? `<div style="display:flex;align-items:center;gap:10px;height:44px;padding:0 16px;margin-bottom:12px;border-radius:99px;background:${this.col("drawer-field")};color:${this.col("sub")};font-size:18px">${this.icon("search", 22)}<span>Search</span></div>`
+      : "";
+    const apps = this.ios ? row(this.appsGlyph(), "Apps") : "";
+    const board = `<div style="position:absolute;top:0;bottom:0;left:0;width:${this.ios ? 318 : 330}px;background:${this.col("drawer-board", "drawer")};padding:${this.top() + (this.ios ? 6 : 16)}px 14px 20px;display:flex;flex-direction:column;gap:2px;z-index:3;${this.ios ? "" : "border-radius:0 24px 24px 0;"}">
+${search}${row(this.icon(this.ios ? "chat_bubble" : "home", 24), "Chat", { selected: true })}${apps}
+<div style="height:0.5px;background:${this.col("hair")};margin:14px 12px 10px"></div>
+<div style="display:flex;align-items:center;height:40px;padding:0 12px;color:${this.col("sub")};font-size:14px;font-weight:600"><span style="flex:1;display:flex;align-items:center;gap:4px">Topics${this.icon("keyboard_arrow_down", 18)}</span>${this.icon("add", 22)}</div>
+${topics}${older}<div style="flex:1"></div>
+<div style="display:flex;align-items:center;gap:14px;height:64px;padding:0 6px">${this.initial("A", 42)}<span style="flex:1"><div style="font-size:18px;font-weight:600">Alex</div><div style="font-size:14px;color:${this.col("sub")}">home.example</div></span><span style="width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:${this.col("drawer-field")}">${this.icon("settings", 22)}</span></div>
 </div>`;
-    // iOS pushes the page aside and lifts it to `drawer-page`; Android's drawer covers the page under a scrim.
-    const page =
-      this.os === "ios"
-        ? `<div style="position:absolute;top:0;height:${PHONE.h}px;left:320px;width:${PHONE.w}px;border-radius:44px;overflow:hidden;box-shadow:-8px 0 30px rgb(0 0 0 / .12)">${new AppScreens({ ...this.c, bg: this.c["drawer-page"] ?? this.c.bg }, this.mode, this.os, this.a).chat()}</div>`
-        : `<div style="position:absolute;inset:0">${this.chat()}</div><div style="position:absolute;inset:0;background:${this.col("scrim")};z-index:2"></div>`;
-    const back = this.os === "ios" ? this.col("drawer-board", "drawer") : this.col("bg");
-    return `<div class="screen" style="background:${back};color:${this.col("fg")};font-family:${this.font}">${page}${board}${this.statusBar()}</div>`;
+    // iOS pushes the page aside and dims it to `drawer-page`; Android's drawer is a sheet over the page under a scrim.
+    const pushed = new AppScreens(
+      { ...this.c, bg: this.c["drawer-page"] ?? this.c.bg },
+      this.mode,
+      this.os,
+      this.a,
+    );
+    pushed.showChrome = false;
+    // Each page is isolated, so its floating header and composer stay under the drawer.
+    const page = this.ios
+      ? `<div style="position:absolute;top:0;height:${PHONE.h}px;left:318px;width:${PHONE.w}px;border-radius:44px;overflow:hidden;isolation:isolate;box-shadow:-8px 0 30px ${this.col("card-shadow")}">${pushed.chat()}</div>`
+      : `<div style="position:absolute;inset:0;isolation:isolate">${this.chat()}</div><div style="position:absolute;inset:0;background:${this.col("scrim")};z-index:2"></div>`;
+    const back = this.ios ? this.col("drawer-board", "drawer") : this.col("bg");
+    return `<div class="screen" style="background:${back};color:${this.col("fg")};font-family:${this.font}">${page}${board}${this.statusBar()}${this.homeBar()}</div>`;
   }
 
-  private switchOn(on: boolean) {
-    return this.os === "ios"
-      ? `<span style="width:51px;height:31px;border-radius:16px;background:${on ? this.col("primary") : this.col("secondary-fill")};position:relative;flex:none"><i style="position:absolute;top:2px;${on ? "right" : "left"}:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 4px rgb(0 0 0 / .2)"></i></span>`
-      : `<span style="width:52px;height:32px;border-radius:16px;background:${on ? this.col("primary") : this.col("secondary-fill")};border:2px solid ${on ? this.col("primary") : this.col("faint")};position:relative;flex:none;box-sizing:border-box"><i style="position:absolute;top:${on ? 4 : 6}px;${on ? "right:4px" : "left:6px"};width:${on ? 20 : 16}px;height:${on ? 20 : 16}px;border-radius:50%;background:${on ? this.col("on-primary") : this.col("faint")}"></i></span>`;
+  /** Apps' four-square glyph, which the drawable set lacks. */
+  private appsGlyph() {
+    const sq = (x: number, y: number) =>
+      `<rect x="${x}" y="${y}" width="7.5" height="7.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>`;
+    return `<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">${sq(3, 3)}${sq(13.5, 3)}${sq(3, 13.5)}${sq(13.5, 13.5)}</svg>`;
   }
 
-  settings(): string {
-    const tile = (icon: Icon, tint = "fg") =>
-      `<span style="width:32px;height:32px;border-radius:9px;display:grid;place-items:center;background:${this.col("secondary-fill")};color:${this.col(tint)}">${this.icon(icon, 20)}</span>`;
-    const group = (rows: string[]) =>
-      `<div style="background:${this.col("secondary-card")};border-radius:${this.os === "ios" ? 12 : 18}px;overflow:hidden">${rows.join(`<div style="height:0.5px;background:${this.col("hair")};margin-left:60px"></div>`)}</div>`;
-    const item = (icon: Icon, text: string, end: string, tint?: string) =>
-      `<div style="display:flex;align-items:center;gap:12px;padding:11px 14px;min-height:52px">${tile(icon, tint)}<span style="flex:1;font-size:16px">${text}</span>${end}</div>`;
-    const value = (v: string) =>
-      `<span style="color:${this.col("sub")}">${v}</span><span style="color:${this.col("faint")}">${this.icon("chevron_right", 20)}</span>`;
-    const picked = this.mode === "dark" ? 2 : 1;
-    const seg = `<div style="display:flex;padding:2px;border-radius:9px;background:${this.col("secondary-fill")};font-size:13px">${["System", "Light", "Dark"].map((t, i) => `<span style="padding:5px 10px;border-radius:7px;${i === picked ? `background:${this.col("segment-thumb")};box-shadow:0 1px 3px ${this.col("soft-shadow")};font-weight:600` : `color:${this.col("sub")}`}">${t}</span>`).join("")}</div>`;
-    const head = (t: string) =>
-      `<div style="color:${this.col("sub")};padding:20px 16px 8px;font-size:13px;${this.os === "ios" ? "text-transform:uppercase" : "font-weight:500"}">${t}</div>`;
-    const title =
-      this.os === "ios"
-        ? `<div style="height:44px;display:flex;align-items:center;padding:0 8px;color:${this.col("primary-icon")}">${this.icon("arrow_back", 22)}<span style="font-size:17px">Chat</span></div><div style="padding:4px 16px 0;font-size:34px;font-weight:700">Settings</div>`
-        : `<div style="height:64px;display:flex;align-items:center;gap:4px;padding:0 4px"><span style="padding:12px">${this.icon("arrow_back")}</span><span style="font-size:22px">Settings</span></div>`;
-    const body = `<div style="padding-top:${this.top()}px">${title}<div style="padding:0 16px">${head("Rome")}${group([item("language", "Instance", value("home.example")), item("notifications", "Notifications", this.switchOn(true), "primary-icon")])}${head("App")}${group([item("contrast", "Appearance", seg), item("mic", "Voice", value("Calm")), item("keep", "Keep chats on this phone", this.switchOn(false))])}${head("Danger zone")}${group([`<div style="padding:15px 16px;font-size:16px;color:${this.col("destructive")}">Sign out</div>`])}</div></div>`;
-    return this.screen(body, this.col("secondary-page"));
+  // ─── Menu and sheet ─────────────────────────────────────────────────────────
+
+  /** The chat under a long-press menu on a message and a half-height sheet: the floating layers. */
+  overlays(): string {
+    const item = (icon: Icon, text: string, danger = false) =>
+      `<div style="display:flex;align-items:center;gap:12px;padding:${this.ios ? "11px 16px" : "13px 18px"};font-size:17px;color:${danger ? this.col("destructive-text") : this.col("fg")}"><span style="${this.ios ? "order:2;margin-left:auto" : ""}">${this.icon(icon, 22)}</span><span>${text}</span></div>`;
+    const menu = this.ios
+      ? `<div style="position:absolute;top:${this.top() + 250}px;left:40px;width:250px;z-index:5;${this.glass(14)};overflow:hidden">${[item("reply", "Reply"), item("content_copy", "Copy"), item("keep", "Pin")].join(`<div style="height:0.5px;background:${this.col("hair")}"></div>`)}<div style="height:8px;background:${this.col("hair")}"></div>${item("delete", "Delete", true)}</div>`
+      : `<div style="position:absolute;top:${this.top() + 250}px;left:40px;width:230px;z-index:5;display:flex;flex-direction:column;gap:4px"><div style="background:${this.col("menu")};border:0.5px solid ${this.col("glass-edge")};border-radius:18px 18px 6px 6px;padding:4px 0;box-shadow:0 6px 16px ${this.col("card-shadow")}">${item("reply", "Reply")}${item("content_copy", "Copy")}${item("keep", "Pin")}</div><div style="background:${this.col("menu")};border:0.5px solid ${this.col("glass-edge")};border-radius:6px 6px 18px 18px;padding:4px 0;box-shadow:0 6px 16px ${this.col("card-shadow")}">${item("delete", "Delete", true)}</div></div>`;
+    const sheet = `<div style="position:absolute;left:0;right:0;bottom:0;height:340px;z-index:6;background:${this.col("sheet")};border-radius:${this.ios ? 38 : 28}px ${this.ios ? 38 : 28}px 0 0;padding:10px 20px 30px;box-shadow:0 -8px 30px ${this.col("card-shadow")}">
+<div style="width:36px;height:5px;border-radius:3px;background:${this.col("grabber")};margin:0 auto 16px"></div>
+<div style="font-size:21px;font-weight:600">Share the trip plan</div><div style="font-size:15px;color:${this.col("sub")};margin:4px 0 16px">Anyone with the link can read it until you turn it off.</div>
+<div style="display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;background:${this.col("fill")};font-size:15px;margin-bottom:16px"><span style="color:${this.col("primary-icon")}">${this.icon("link", 20)}</span><span style="flex:1;font-family:ui-monospace,Menlo,monospace;color:${this.col("sub")}">home.example/s/k3y0t0</span><span style="color:${this.col("primary-text")};font-weight:600">Copy</span></div>
+<div style="display:flex;gap:8px;margin-bottom:10px">${this.pill("Share link", "primary", true)}${this.pill("Preview", "brand", true)}</div>
+<div style="display:flex;gap:8px">${this.pill("Done", "fill", true)}${this.pill("Stop sharing", "danger", true)}</div></div>`;
+    const dim = `<div style="position:absolute;inset:0;background:${this.col("sheet-scrim")};z-index:4"></div>`;
+    return this.chat().replace(/<\/div>$/, `${dim}${menu}${sheet}</div>`);
   }
 
-  agent(): string {
-    const task = (title: string, dot: string, note: string, noteColor = "sub") =>
-      `<div style="display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:0.5px solid ${this.col("hair")}"><span style="width:10px;height:10px;border-radius:50%;background:${this.col(dot)}"></span><span style="flex:1;font-size:16px">${title}<div style="font-size:13px;color:${this.col(noteColor)}">${note}</div></span><span style="color:${this.col("faint")}">${this.icon("chevron_right", 20)}</span></div>`;
-    const bars = [0.4, 0.7, 0.55, 1, 0.8, 0.35, 0.6]
-      .map(
-        (h, i) =>
-          `<span style="flex:1;height:${Math.round(h * 56)}px;border-radius:4px;background:${i === 3 ? this.col("primary") : this.col("chart-bar")}"></span>`,
-      )
-      .join("");
-    const body = `<div style="padding-top:${this.top()}px"><div style="display:flex;justify-content:flex-end;padding:4px 12px"><span style="width:40px;height:40px;display:grid;place-items:center;${this.glass(20)}">${this.icon("close", 20)}</span></div>
-<div style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:4px 0 14px">${this.avatar(96)}<div style="font-size:24px;font-weight:600">Rome</div><div style="color:${this.col("sub")};font-size:14px">12 tasks this week</div></div>
-<div style="margin:0 16px 12px;padding:12px 14px;border-radius:16px;background:${this.col("fill")}"><div style="font-size:12px;color:${this.col("sub")};margin-bottom:8px">Tasks per day</div><div style="display:flex;align-items:flex-end;gap:6px;height:56px">${bars}</div></div>
-<div style="display:flex;justify-content:center;gap:28px;font-weight:500;border-bottom:0.5px solid ${this.col("hair")}"><span style="padding:10px 4px;border-bottom:2px solid ${this.col(this.os === "android" ? "primary" : "fg")};color:${this.col(this.os === "android" ? "primary-text" : "fg")}">Tasks</span><span style="padding:10px 4px;color:${this.col("sub")}">Outputs</span></div>
-<div style="padding:4px 16px">${task("Book the train to Kyoto", "warning", "Needs you", "warning-text")}${task("Summarize the weekly report", "running", "Working", "running-text")}${task("Clean up the reading list", "success", "Done 2 h ago")}${task("Water the garden reminder", "destructive", "Failed: the calendar refused", "destructive-text")}</div></div>`;
+  // ─── Search ─────────────────────────────────────────────────────────────────
+
+  /** iOS's message search with results, the match in the accent. */
+  search(): string {
+    const hit = (chat: string, when: string, before: string, match: string, after: string) =>
+      `<div style="padding:13px 16px"><div style="display:flex;font-size:14px;font-weight:600;color:${this.col("sub")}"><span style="flex:1">${chat}</span><span style="font-weight:400;font-size:13px">${when}</span></div><div style="font-size:17px;line-height:1.35;margin-top:4px">${before}<b style="color:${this.col("primary-text")};font-weight:600">${match}</b>${after}</div></div>`;
+    const field = `<div style="margin:6px 16px 16px;height:50px;display:flex;align-items:center;gap:10px;padding:0 16px;border-radius:99px;background:${this.col("elevated")};box-shadow:0 6px 18px ${this.col("soft-shadow")};font-size:18px"><span style="color:${this.col("sub")}">${this.icon("search", 22)}</span><span style="flex:1">Kyoto</span><span style="color:${this.col("sub")}">${this.icon("cancel", 22)}</span></div>`;
+    const results = `<div style="margin:0 16px">${this.group(
+      [
+        hit(
+          "Chat",
+          "2 h ago",
+          "The 9:20 train to ",
+          "Kyoto",
+          " fits, and there is a later one too.",
+        ),
+        hit(
+          "Trip to Kyoto",
+          "Yesterday",
+          "",
+          "Kyoto",
+          " in November: the maples peak in the third week.",
+        ),
+        hit("Weekly report", "Mon", "Expenses for the ", "Kyoto", " trip are in the second sheet."),
+        hit("Chat", "Sep 2", "Book a quiet hotel in ", "Kyoto", " near the station."),
+      ],
+      16,
+      "elevated",
+    )}</div>`;
+    const body = `<div style="padding-top:${this.top()}px"><div style="height:70px;display:flex;align-items:center;justify-content:space-between;padding:0 14px"><span style="width:46px">${this.roundButton("menu", 46, { dot: true, glyph: 22 })}</span><span style="font-size:18px;font-weight:600">Search</span><span style="width:46px"></span></div>${field}${results}</div>`;
     return this.screen(body, this.col("bg"));
   }
 
-  /** The chat under a long-press menu on a reply and a half-height sheet: the floating layers. */
-  overlays(): string {
-    const item = (icon: Icon, text: string, danger = false) =>
-      `<div style="display:flex;align-items:center;gap:12px;padding:${this.os === "ios" ? "11px 16px" : "12px 16px"};font-size:16px;color:${danger ? this.col(this.os === "android" ? "destructive-text" : "destructive") : this.col("fg")}"><span style="${this.os === "ios" ? "order:2;margin-left:auto" : ""}">${this.icon(icon, 20)}</span><span>${text}</span></div>`;
-    const menu =
-      this.os === "ios"
-        ? `<div style="position:absolute;top:${this.top() + 250}px;left:40px;width:250px;z-index:5;${this.glass(14)};overflow:hidden">${[item("reply", "Reply"), item("content_copy", "Copy"), item("keep", "Pin")].join(`<div style="height:0.5px;background:${this.col("hair")}"></div>`)}<div style="height:8px;background:${this.col("hair")}"></div>${item("delete", "Delete", true)}</div>`
-        : `<div style="position:absolute;top:${this.top() + 250}px;left:40px;width:230px;z-index:5;display:flex;flex-direction:column;gap:4px"><div style="background:${this.col("menu")};border:0.5px solid ${this.col("glass-edge")};border-radius:16px 16px 6px 6px;padding:4px 0;box-shadow:0 6px 16px ${this.col("card-shadow")}">${item("reply", "Reply")}${item("content_copy", "Copy")}${item("keep", "Pin")}</div><div style="background:${this.col("menu")};border:0.5px solid ${this.col("glass-edge")};border-radius:6px 6px 16px 16px;padding:4px 0;box-shadow:0 6px 16px ${this.col("card-shadow")}">${item("delete", "Delete", true)}</div></div>`;
-    const sheet = `<div style="position:absolute;left:0;right:0;bottom:0;height:330px;z-index:6;background:${this.col("sheet")};border-radius:${this.os === "ios" ? 38 : 28}px ${this.os === "ios" ? 38 : 28}px 0 0;padding:10px 20px 30px;box-shadow:0 -8px 30px ${this.col("card-shadow")}">
-<div style="width:36px;height:5px;border-radius:3px;background:${this.col("grabber")};margin:0 auto 14px"></div>
-<div style="font-size:20px;font-weight:600">Share the trip plan</div><div style="font-size:14px;color:${this.col("sub")};margin:4px 0 14px">Anyone with the link can read it until you turn it off.</div>
-<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:${this.col("fill")};font-size:14px;margin-bottom:14px"><span style="color:${this.col("primary-icon")}">${this.icon("link", 20)}</span><span style="flex:1;font-family:ui-monospace,Menlo,monospace;color:${this.col("sub")}">home.example/s/k3y0t0</span><span style="color:${this.col("primary-text")};font-weight:600">Copy</span></div>
-<div style="display:flex;gap:8px;margin-bottom:10px">${this.button("Share link", "primary")}${this.button("Preview", "brand")}</div>
-<div style="display:flex;gap:8px">${this.button("Done", "fill")}${this.button("Stop sharing", "danger")}</div></div>`;
-    const dim = `<div style="position:absolute;inset:0;background:${this.col("sheet-scrim")};z-index:4"></div>`;
-    return this.screen(`${this.header()}${this.transcript()}${dim}${menu}${sheet}`, this.col("bg"));
+  // ─── The Agent page ─────────────────────────────────────────────────────────
+
+  /** The Agent page's Tasks: grouped by what each needs, with its status mark. */
+  tasks(): string {
+    type Task = [TaskState, string, string];
+    const groups: [string, Task[]][] = [
+      [
+        "Needs you",
+        [["needs", "Price tracker: send the alert mail", "Waiting for approval · 10 min ago"]],
+      ],
+      [
+        "Running",
+        [
+          ["running", "Home page in two languages", "Running · 2 min ago"],
+          ["running", "Sort this week's meeting notes", "Running · 8 min ago"],
+        ],
+      ],
+      [
+        "Later",
+        [
+          ["later", "Weekly report every Monday", "Checks tomorrow"],
+          ["later", "Watch for cheaper flights", "Checks in 3 hours"],
+        ],
+      ],
+      [
+        "Ended",
+        [
+          ["done", "Clean up the reading list", "Done · yesterday"],
+          ["failed", "Water the garden reminder", "Failed: the calendar refused"],
+        ],
+      ],
+    ];
+    const lineColor = (s: TaskState) =>
+      ({ needs: "warning-text", failed: "destructive-text" })[s as string] ?? "sub";
+    let body: string;
+    if (this.ios) {
+      const row = ([s, t, l]: Task) =>
+        `<div style="display:flex;align-items:center;gap:14px;padding:12px 16px">${this.taskMark(s, 24)}<span style="flex:1;min-width:0"><div style="font-size:17px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t}</div><div style="font-size:15px;color:${this.col(lineColor(s))};margin-top:2px">${l}</div></span></div>`;
+      body = groups
+        .map(
+          ([h, rows]) =>
+            `${this.sectionHead(h)}<div style="margin:0 16px">${this.group(rows.map(row), 54, "elevated")}</div>`,
+        )
+        .join("");
+    } else {
+      const row = ([s, t, l]: Task) =>
+        `<div style="display:flex;align-items:center;gap:16px;padding:10px 6px 10px 16px;min-height:72px">${this.taskMark(s, 24)}<span style="flex:1;min-width:0"><div style="font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t}</div><div style="font-size:14px;color:${this.col(lineColor(s))};margin-top:2px">${l}</div></span><span style="padding:12px;color:${this.col("sub")}">${this.icon("more_vert", 22)}</span></div>`;
+      body = groups.map(([h, rows]) => `${this.sectionHead(h)}${rows.map(row).join("")}`).join("");
+    }
+    return this.screen(
+      `${this.agentHead()}${this.agentTabs(0)}<div style="${this.ios ? "padding-top:2px" : ""}">${body}</div>`,
+      this.col("bg"),
+    );
+  }
+
+  /** The Agent page's Outputs: the files and media its tasks wrote or showed. */
+  outputs(): string {
+    type Output = [Icon, string, string, string];
+    const today: Output[] = [
+      ["description", "Kyoto itinerary.md", "Document · Written", "12 min ago"],
+      ["image", "Hotel.jpg", "Picture · Shown", "40 min ago"],
+      ["table", "Price history.csv", "Table · From Price tracker", "2 h ago"],
+    ];
+    const earlier: Output[] = [
+      ["description", "Weekly report.pdf", "Document · Written", "3 days ago"],
+      ["code", "Rename photos.py", "Code · Moved or deleted", "5 days ago"],
+      ["graphic_eq", "Voice note.m4a", "Audio · Shown", "6 days ago"],
+    ];
+    const chips = ["All", "Files", "Media"]
+      .map((t, i) =>
+        this.ios
+          ? `<span style="padding:9px 18px;border-radius:99px;font-size:16px;font-weight:${i ? 500 : 600};${i ? `border:1px solid ${this.col("hair")};color:${this.col("sub")}` : `background:${this.col("fill-strong")}`}">${t}</span>`
+          : `<span style="display:flex;align-items:center;gap:6px;height:34px;padding:0 14px;border-radius:9px;font-size:14px;font-weight:500;${i ? `border:1px solid ${this.col("outline")};color:${this.col("sub")}` : `background:${this.col("fill-strong")}`}">${i ? "" : this.icon("check", 18)}${t}</span>`,
+      )
+      .join("");
+    const tileFill = this.ios ? "fill-strong" : "bubble";
+    const row = ([icon, name, line, when]: Output) => {
+      const missing = line.includes("Moved");
+      return `<div style="display:flex;align-items:center;gap:14px;padding:12px ${this.ios ? 16 : 6}px 12px 16px">${this.tile(this.icon(icon, 22), 42, tileFill, "sub", 9)}<span style="flex:1;min-width:0"><div style="font-size:17px;${missing ? `color:${this.col("sub")}` : ""}">${name}</div><div style="font-size:14px;color:${this.col("sub")};margin-top:2px">${line}</div></span><span style="font-size:${this.ios ? 15 : 12}px;color:${this.col("sub")};white-space:nowrap">${when}</span>${this.ios ? "" : `<span style="padding:10px;color:${this.col("sub")}">${this.icon("more_vert", 20)}</span>`}</div>`;
+    };
+    const section = (h: string, rows: Output[]) =>
+      this.ios
+        ? `${this.sectionHead(h)}<div style="margin:0 16px">${this.group(rows.map(row), 72, "elevated")}</div>`
+        : `${this.sectionHead(h)}${rows.map(row).join("")}`;
+    return this.screen(
+      `${this.agentHead()}${this.agentTabs(1)}<div style="display:flex;gap:10px;padding:16px 16px 0">${chips}</div>${section("Today", today)}${section("Earlier", earlier)}`,
+      this.col("bg"),
+    );
+  }
+
+  // ─── Settings ───────────────────────────────────────────────────────────────
+
+  /** Settings: the account, then Rome's, the app's and the data's groups. */
+  settings(): string {
+    const g = (icon: Icon) => this.icon(icon, 24);
+    const outside = this.ios ? "chevron_right" : "arrow_outward";
+    const body = `${this.bar("Settings", "close")}${this.account()}
+${this.sectionHead("Rome")}<div style="margin:0 16px">${this.group([this.row(g("auto_awesome"), "AI tools", this.chevron(), "ChatGPT · 12% of the 5-hour limit used"), this.row(g("hub"), "Connections", this.chevron()), this.row(g("group"), "Team", this.chevron())])}</div>
+${this.sectionHead("General")}<div style="margin:0 16px">${this.group([this.row(g("contrast"), "Appearance", this.value("Automatic", "keyboard_arrow_down")), this.row(g("language"), "Language", this.value("English", "arrow_outward")), ...(this.ios ? [this.row(g("notifications"), "Notifications", this.toggle(false))] : [])])}</div>
+${this.sectionHead("Data and privacy")}<div style="margin:0 16px">${this.group([this.row(g("link"), "Shared links", this.chevron()), this.row(g("verified_user"), "AI and your data", this.chevron()), this.row(g("lock"), "Privacy policy", `<span style="color:${this.col("sub")}">${this.icon(outside, 20)}</span>`)])}</div>`;
+    return this.ios
+      ? this.iosSheet(body)
+      : this.screen(
+          `<div style="padding-top:${this.top()}px">${body}</div>`,
+          this.col("secondary-page"),
+        );
+  }
+
+  /** AI tools: each signed-in provider, its use, and the default. */
+  aiTools(): string {
+    const provider = (
+      mark: "chatgpt_mark" | "claude_mark",
+      name: string,
+      line: string,
+      isDefault: boolean,
+    ) => {
+      const badge = isDefault
+        ? this.ios
+          ? `<span style="font-size:13px;font-weight:600;padding:3px 9px;border-radius:99px;background:${this.col("primary-soft")};color:${this.col("primary-text")}">Default</span>`
+          : `<span style="font-size:14px;font-weight:500;color:${this.col("primary-text")}">Default</span>`
+        : "";
+      const make = isDefault
+        ? ""
+        : `<div style="font-size:15px;font-weight:600;color:${this.col(this.ios ? "sub" : "primary-text")};margin-top:6px">Make default</div>`;
+      return `<div style="display:flex;align-items:center;gap:14px;padding:14px 16px">${this.tile(this.mark(mark, 20), 34, "secondary-fill", "fg", 9)}<span style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:8px;font-size:18px">${name}${badge}</div><div style="font-size:14px;color:${this.col("sub")};margin-top:3px">${line}</div>${make}</span><span style="padding:9px 16px;border-radius:99px;background:${this.col("fill")};font-size:15px;font-weight:600;white-space:nowrap">Log out</span></div>`;
+    };
+    const body = `${this.bar("AI tools", "back")}<div style="margin:${this.ios ? 4 : 8}px 16px 0">${this.group(
+      [
+        provider("chatgpt_mark", "ChatGPT", "Signed in · 12% used", true),
+        provider("claude_mark", "Claude", "Signed in · 62% used", false),
+      ],
+      64,
+    )}</div><div style="font-size:14px;color:${this.col("sub")};padding:10px 32px">New chats, and chats that follow the default, use the default model.</div>`;
+    return this.ios
+      ? this.iosSheet(body)
+      : this.screen(
+          `<div style="padding-top:${this.top()}px">${body}</div>`,
+          this.col("secondary-page"),
+        );
+  }
+
+  /** Connections: this phone's data, then the accounts and services with their state. */
+  connections(): string {
+    const status = (s?: "ok" | "warn" | "web") =>
+      s === "web"
+        ? `<span style="color:${this.col("sub")};font-size:16px">On the web</span>`
+        : s
+          ? `<i style="width:9px;height:9px;border-radius:50%;background:${this.col(s === "ok" ? "success" : "warning")}"></i>`
+          : "";
+    const svc = (lead: string, name: string, s?: "ok" | "warn" | "web") =>
+      `<div style="display:flex;align-items:center;gap:14px;padding:12px 14px 12px 16px">${lead}<span style="flex:1;font-size:17px">${name}</span>${status(s)}${this.chevron()}</div>`;
+    const device = this.ios
+      ? `${this.sectionHead("This iPhone", `<span style="display:flex;align-items:center;gap:6px;font-weight:500"><i style="width:8px;height:8px;border-radius:50%;background:${this.col("faint")}"></i>Offline</span>`)}<div style="margin:0 16px">${this.group(
+          [
+            svc(this.tile(this.icon("notifications", 20), 34), "Notifications", "ok"),
+            svc(this.tile(this.icon("calendar_clock", 20), 34), "Calendar"),
+            svc(this.tile(this.icon("laptop_mac", 20), 34), "Devices"),
+          ],
+          64,
+        )}</div>`
+      : "";
+    const services = this.group(
+      [
+        svc(this.letterTile("G"), "Google", "warn"),
+        svc(this.letterTile("G"), "GitHub", "ok"),
+        svc(this.letterTile("T"), "Telegram", "ok"),
+        svc(this.letterTile("S"), "Slack", "ok"),
+        svc(this.letterTile("D"), "Discord", "ok"),
+        svc(this.letterTile("M"), "Microsoft"),
+        svc(this.letterTile("N"), "Notion", "web"),
+        svc(this.letterTile("L"), "LinkedIn", "web"),
+        svc(this.letterTile("W"), "WhatsApp", "web"),
+      ],
+      64,
+    );
+    const body = `${this.bar("Connections", "back")}${device}${this.sectionHead("Accounts and services")}<div style="margin:0 16px">${services}</div>`;
+    return this.ios
+      ? this.iosSheet(body)
+      : this.screen(
+          `<div style="padding-top:${this.top()}px">${body}</div>`,
+          this.col("secondary-page"),
+        );
   }
 }

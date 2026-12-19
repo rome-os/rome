@@ -1,8 +1,8 @@
 // The ArtiDeck board that shows the tokens at work: the main screens of the
-// web dashboard, the iOS app and the Android app in both modes, built from
-// lists, buttons, cards, menus and sheets; the surface ladders; the contrast of
-// the declared text pairs; and every theme's scale. Every color comes from the
-// tokens. The board is generated; edit this file, not its pages.
+// web dashboard, the iOS app and the Android app in both modes, each drawn after
+// a real screen of its app (the lists below say which); the surface ladders; the
+// contrast of the declared text pairs; and every theme's scale. Every color comes
+// from the tokens. The board is generated; edit this file, not its pages.
 
 import { AppScreens } from "./board/app.ts";
 import type { Platform } from "./tokens.ts";
@@ -173,13 +173,78 @@ export function canvas(
   return files;
 }
 
-const APP_SCREENS = [
-  ["chat", "Chat"],
-  ["drawer", "Drawer"],
-  ["overlays", "Menu and sheet"],
-  ["settings", "Settings"],
-  ["agent", "Agent page"],
-] as const;
+/** An `AppScreens` method that draws one screen. */
+type AppScreen =
+  | "login"
+  | "chat"
+  | "thread"
+  | "chatMenu"
+  | "drawer"
+  | "overlays"
+  | "search"
+  | "tasks"
+  | "outputs"
+  | "settings"
+  | "aiTools"
+  | "connections";
+
+/** Each app's screens: the board id, the method that draws it, and its title. */
+export const APP_SCREENS: Record<Platform, [string, AppScreen, string][]> = {
+  ios: [
+    ["login", "login", "Sign-in"],
+    ["chat", "chat", "Chat with a question and an approval"],
+    ["thread", "thread", "Chat with settled task cards"],
+    ["drawer", "drawer", "Drawer"],
+    ["overlays", "overlays", "Message menu and share sheet"],
+    ["search", "search", "Search"],
+    ["tasks", "tasks", "Agent page · Tasks"],
+    ["outputs", "outputs", "Agent page · Outputs"],
+    ["settings", "settings", "Settings"],
+    ["ai-tools", "aiTools", "Settings · AI tools"],
+    ["connections", "connections", "Settings · Connections"],
+  ],
+  android: [
+    ["login", "login", "Sign-in"],
+    ["chat", "chat", "Chat"],
+    ["chat-menu", "chatMenu", "Chat menu"],
+    ["overlays", "overlays", "Message menu and share sheet"],
+    ["drawer", "drawer", "Drawer"],
+    ["tasks", "tasks", "Agent page · Tasks"],
+    ["outputs", "outputs", "Agent page · Outputs"],
+    ["settings", "settings", "Settings"],
+    ["ai-tools", "aiTools", "Settings · AI tools"],
+    ["connections", "connections", "Settings · Connections"],
+  ],
+};
+
+/** A `WebScreens` method that draws one screen. */
+type WebScreen =
+  | "chat"
+  | "thread"
+  | "search"
+  | "tasks"
+  | "routines"
+  | "projects"
+  | "apps"
+  | "memory"
+  | "settingsGeneral"
+  | "settingsConnections"
+  | "settingsAdvanced";
+
+/** The dashboard's screens: the board id, the method that draws it, and its title. */
+export const WEB_SCREENS: [string, WebScreen, string][] = [
+  ["chat", "chat", "New chat"],
+  ["thread", "thread", "Chat with a menu"],
+  ["search", "search", "Search palette"],
+  ["tasks", "tasks", "Tasks overview"],
+  ["routines", "routines", "Routines"],
+  ["projects", "projects", "Projects"],
+  ["apps", "apps", "Apps"],
+  ["memory", "memory", "Memory"],
+  ["settings-general", "settingsGeneral", "Settings · General"],
+  ["settings-connections", "settingsConnections", "Settings · Connections"],
+  ["settings-advanced", "settingsAdvanced", "Settings · Advanced"],
+];
 
 /** One platform's app screens in both modes, from a color set per mode. */
 export function appBoards(
@@ -193,7 +258,7 @@ export function appBoards(
   const label = os === "ios" ? "iOS" : "Android";
   for (const mode of ["light", "dark"] as Mode[]) {
     const screens = new AppScreens(colors[mode], mode, os, a);
-    for (const [id, name] of APP_SCREENS) {
+    for (const [id, draw, name] of APP_SCREENS[os]) {
       boards.push({
         id: `${prefix}-${mode}-${id}`,
         page: pageId,
@@ -201,7 +266,7 @@ export function appBoards(
         ...PHONE,
         html: page(
           `${label} ${name} ${mode}`,
-          screens[id](),
+          screens[draw](),
           css(colors[mode].bg as Rgba),
           css(colors[mode].fg as Rgba),
           PHONE,
@@ -220,20 +285,14 @@ export function tokenBoard(tokens: Tokens, web: Record<Mode, WebTokens>, a: Asse
     const screens = new WebScreens(web[mode], a, mode);
     const bg = css(web[mode].colors.background as Rgba);
     const fg = css(web[mode].colors.foreground as Rgba);
-    boards.push({
-      id: `web-${mode}-chat`,
-      page: "web",
-      title: `Web · Chat with a menu · ${mode}`,
-      ...DESKTOP,
-      html: page(`Web chat ${mode}`, screens.chat(), bg, fg, DESKTOP),
-    });
-    boards.push({
-      id: `web-${mode}-settings`,
-      page: "web",
-      title: `Web · Settings under a dialog · ${mode}`,
-      ...DESKTOP,
-      html: page(`Web settings ${mode}`, screens.settings(), bg, fg, DESKTOP),
-    });
+    for (const [id, draw, name] of WEB_SCREENS)
+      boards.push({
+        id: `web-${mode}-${id}`,
+        page: "web",
+        title: `Web · ${name} · ${mode}`,
+        ...DESKTOP,
+        html: page(`Web ${name} ${mode}`, screens[draw](), bg, fg, DESKTOP),
+      });
   }
   const app = (os: Platform) => ({
     light: nativeColors(tokens, "light", os),

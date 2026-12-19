@@ -27,7 +27,13 @@ The generated files are committed. Xcode and Gradle build them with no step of t
 
 ## The board
 
-The board draws the main screens of all three platforms in light and dark from the tokens: the dashboard's chat with a menu and its Settings under a dialog; each app's Chat, drawer, a menu with a sheet, Settings and Agent page. Lists, buttons, cards, menus and sheets show how the tokens combine. It also shows both surface ladders, the apps' text contrast and every theme's scale. Open it in ArtiDeck, or render it to PNG files:
+The board draws the main screens of all three platforms in light and dark from the tokens, each after a real screen of its app, so a reviewer sees the tokens combine as the apps combine them:
+
+- Web: a new chat beside the chat list, a chat with the list's menu open, the search palette, Tasks, Routines, Projects, Apps, Memory, and the General, Connections and Advanced tabs of Settings.
+- iOS: sign-in, Chat with a question and an approval, Chat with settled task cards, the drawer, a message menu with a share sheet, Search, the Agent page's Tasks and Outputs, and Settings with its AI tools and Connections pages.
+- Android: sign-in, Chat, the chat menu, a message menu with a share sheet, the drawer, the Agent page's Tasks and Outputs, and Settings with its AI tools and Connections pages.
+
+`board.ts` lists the screens (`WEB_SCREENS`, `APP_SCREENS`); `board/web.ts` and `board/app.ts` draw one screen per method from the parts in `board/web-parts.ts` and `board/app-parts.ts`. The content is made up, and an app's own icon art is drawn as the kit's fallback tile. The board also shows both surface ladders, the apps' text contrast and every theme's scale. Open it in ArtiDeck, or render it to PNG files:
 
 ```sh
 pnpm tokens:images                 # into the board's images/ folder, which Git ignores
