@@ -157,6 +157,7 @@ final class PushCenter {
         guard enabledByUser, let token, token != sentToken || account != sentAccount, registry.canRegisterDevice else { return }
         do {
             try await registry.registerDevice(.current(token: token))
+            guard account == registry.accountGeneration else { return }
             sentToken = token
             sentAccount = account
             store.save(token)
@@ -165,16 +166,13 @@ final class PushCenter {
         }
     }
 
-    /// Removes this phone from Rome Cloud's list, then runs `clear`, which drops
-    /// the credential the removal is sent with.
-    func signOut(then clear: () async -> Void) async {
-        if let registered = sentToken ?? store.load(), registry.canRegisterDevice {
-            try? await registry.unregisterDevice(token: registered)
-        }
+    /// Cloud unregisters this token with the credential of the account that just signed out.
+    func takeTokenForSignOut() -> String? {
+        let registered = sentToken ?? store.load()
         sentToken = nil
         sentAccount = nil
         store.save(nil)
-        await clear()
+        return registered
     }
 
     #if DEBUG

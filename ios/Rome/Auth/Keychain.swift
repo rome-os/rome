@@ -56,12 +56,13 @@ enum Keychain {
         return items.compactMap { $0[kSecAttrAccount as String] as? String }
     }
 
-    static func removeAll() {
+    static func removeAll() -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
         ]
-        SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 
     static func set<T: Encodable>(_ value: T, for key: String) {
@@ -80,7 +81,7 @@ protocol SecretStore: Sendable {
     func data(for key: String) -> Data?
     func set(_ data: Data, for key: String)
     func remove(_ key: String)
-    func removeAll()
+    func removeAll() -> Bool
     func keys() -> [String]
 }
 
@@ -99,6 +100,6 @@ struct KeychainStore: SecretStore {
     func data(for key: String) -> Data? { Keychain.data(for: key) }
     func set(_ data: Data, for key: String) { Keychain.set(data, for: key) }
     func remove(_ key: String) { Keychain.remove(key) }
-    func removeAll() { Keychain.removeAll() }
+    func removeAll() -> Bool { Keychain.removeAll() }
     func keys() -> [String] { Keychain.keys() }
 }
