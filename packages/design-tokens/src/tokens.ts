@@ -138,6 +138,12 @@ const fmt = (n: number) => String(n);
 function literal(path: string, value: unknown): { rgba: Rgba; css: string } {
   if (!isGroup(value)) throw new Error(`${path}: a color must be an object or an alias`);
   const v = value as ColorValue;
+  if (
+    !Array.isArray(v.components) ||
+    v.components.length !== 3 ||
+    !v.components.every((x) => typeof x === "number" && Number.isFinite(x))
+  )
+    throw new Error(`${path}: components must be three numbers`);
   const alpha = v.alpha ?? 1;
   if (typeof alpha !== "number" || !(alpha >= 0 && alpha <= 1))
     throw new Error(`${path} has alpha ${String(alpha)}; an alpha runs from 0 to 1`);

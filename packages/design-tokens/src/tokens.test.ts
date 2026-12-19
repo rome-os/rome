@@ -52,6 +52,13 @@ describe("the token source", () => {
     assert.throws(() => literal.color("x.a"), /alpha/);
   });
 
+  it("refuses a color whose components are not three numbers", () => {
+    const t = new Tokens({
+      x: { $type: "color", a: { $value: { colorSpace: "oklch", components: [0.5, 0.1] } } },
+    });
+    assert.throws(() => t.color("x.a"), /three numbers/);
+  });
+
   it("refuses an alias cycle", () => {
     const t = new Tokens({ x: { $type: "color", a: { $value: "{x.b}" }, b: { $value: "{x.a}" } } });
     assert.throws(() => t.color("x.a"), /cycle/);
