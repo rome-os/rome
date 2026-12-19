@@ -5,7 +5,8 @@ colors:
   # Ember light, the default theme. Ash and Slate remap every role below to
   # their own palettes; the mappings live in packages/web/src/lib/themes.ts.
   coral-ember: "#d86f4c"
-  deep-coral: "#c05433"
+  rust-ember: "#ad5622"
+  burnt-ember: "#8d481a"
   ember-flare: "#e55a22"
   linen-canvas: "#f4f3ef"
   chat-canvas: "#f4f3ef"
@@ -111,7 +112,7 @@ spacing:
   "24": "6rem"
 components:
   button-primary:
-    backgroundColor: "{colors.deep-coral}"
+    backgroundColor: "{colors.rust-ember}"
     textColor: "{colors.paper-white}"
     typography: "{typography.ui}"
     rounded: "{rounded.control-md}"
@@ -296,8 +297,8 @@ The palette is a warm neutral ramp with a coral accent and four status hues held
 Rome has three themes, each with a light and a dark half. The frontmatter records Ember light, the default. Ash keeps Ember's ink and accent but lightens its surfaces. Slate is achromatic: `oklch(0.985 0 0)` canvas, `oklch(1 0 0)` cards, and an ink-colored `oklch(0.18 0 0)` primary that inverts to near-white in dark mode. Components never see these values. They read semantic tokens such as `--primary`, `--surface`, and `--border`, and the theme supplies the value.
 
 ### Primary
-- **Coral Ember** (`#d86f4c`): The brand. The `brand` token under Ember and Ash. A white label on it reads at 3.3:1, so it never fills a control. In dark mode links and highlighted labels take the lighter peach step (`#f4a268`, `--orange-200`), which reads at 6.9:1 or better on every dark layer.
-- **Deep Coral** (`#c05433`): The one interactive fill in both modes, under Ember and Ash, and the iOS and Android apps fill with it too. The coral one step deeper at the same hue, the shallowest step where a white label clears AA (4.6:1). Fills the primary button, the send button, the checked switch, the selected filter chip and the guardian's message bubble. As link text it misses AA in a received bubble and on the dark page, so light mode's `primary-text` is Ember Ink and dark mode's is the peach step. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is Ember Ink (`#b0421a`), the same hue a step deeper (5.8:1 under a white label). The kit's `Button` and toast action hover onto it.
+- **Coral Ember** (`#d86f4c`): The brand. The `brand` token under Ember and Ash, and the `primary-text` token in dark mode, where links and highlighted labels read at 6.0:1 on the canvas. A white label on it reads at 3.3:1, so it never fills a control.
+- **Rust Ember** (`#ad5622`): The one interactive fill in both modes, under Ember and Ash, and the link color in light mode. A browner step than the coral, so a pressable thing reads as warm rather than as an alarm. Fills the primary button, the checked switch, and the selected filter chip, with a white label at 5.1:1, and reads as link text at 4.6:1 on the light canvas. On the dark canvas it reads at only 3.9:1, so dark mode's `primary-text` stays coral. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is **Burnt Ember** (`#8d481a`). The kit's `Button` and toast action hover onto it.
 - **Ember Flare** (`#e55a22`): The focus ring under Ember and the Ember `info` mark. A slightly hotter step than the accent so a focused control stands apart from a resting primary button.
 
 ### Neutral
@@ -319,7 +320,7 @@ Rome has three themes, each with a light and a dark half. The frontmatter record
 - **Signal Red** (`oklch(0.58 0.245 27)`) with Red Tint, Red Ink, and Red Edge: The `destructive` family. Also the `unread` fill, in every theme and mode. The destructive button is a red tint at 10% with red text, not a solid red fill.
 - **Moss** (`#5b7a4a`) with Moss Tint, Moss Ink, and Moss Edge: The `success` family. Ember and Ash use a warm moss whose pale end sits comfortably on linen. Slate uses a cool green at hue 150.
 - **Amber** (`oklch(0.78 0.15 80)`) with Amber Tint, Amber Ink, and Amber Edge: The `warning` family and the "waiting for approval" state.
-- **Ember Tint** (`#ffead9`), **Ember Ink** (`#b0421a`), **Ember Edge** (`#fbcda6`): The `info` family under Ember and Ash, which have no blue in play. Slate maps `info` to blue at hue 250. Ember Ink is also the `primary-hover` fill and the light `primary-text` under Ember and Ash, the link color, at 4.8:1 in a received bubble and 5.2:1 on the canvas.
+- **Ember Tint** (`#ffead9`), **Ember Ink** (`#b0421a`), **Ember Edge** (`#fbcda6`): The `info` family under Ember and Ash, which have no blue in play. Slate maps `info` to blue at hue 250.
 
 ### Named Rules
 **The One Ember Rule.** A screen at rest carries one chromatic accent, `primary`, and it marks what waits on the guardian or what the guardian can press. Status hues live inside tinted chips and alerts. The canvas, the cards, and the type stay neutral.
@@ -383,7 +384,7 @@ Selection controls keep their glyph geometry inside accessible labels or their c
 
 ## Elevation & Depth
 
-Rome is flat at rest. Two context canvases sit beneath three content depths: a raised card (`surface`), a recessed region inside a card (`surface-muted`), and a floating layer (`surface-elevated`). Chat uses `chat-canvas`; compact app UI uses the brighter `app-canvas`; dashboard pages without a dedicated context use `background`. A canvas and card may share a fill, so the card's hairline border must still carry its boundary. In dark mode every theme reads the same ladder: a true-black page, so an OLED screen switches those pixels off, and warm charcoal layers above it, each one even step lighter, so a card, a popover and a menu stand apart where a shadow does not show. That is why depth names describe position rather than lightness.
+Rome is flat at rest. Two context canvases sit beneath three content depths: a raised card (`surface`), a recessed region inside a card (`surface-muted`), and a floating layer (`surface-elevated`). Chat uses `chat-canvas`; compact app UI uses the brighter `app-canvas`; dashboard pages without a dedicated context use `background`. A canvas and card may share a fill, so the card's hairline border must still carry its boundary. In dark mode the distinct steps lighten as they rise, which is why depth names describe position rather than lightness.
 
 Shadows appear as a response to state or to floating. A card takes `shadow-4` on hover. A checked segment takes `shadow-1`, and the active sidebar row takes `shadow-4` with one outer edge. Menus, popovers, and selects take `shadow-4` with a 10% ink ring, and a submenu that opens beside a menu takes `shadow-10`. Dialogs and sheets take `shadow-25` over their backdrop. Nothing else in the kit casts. A dashboard page that paints `shadow-1` on a resting card is unfinished migration, not a pattern.
 
@@ -393,14 +394,12 @@ Shadows appear as a response to state or to floating. A card takes `shadow-4` on
 - **Submenu** (`box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)`): `shadow-10`, on a submenu that opens beside a menu, and on the dashboard's floating composer chrome.
 - **Modal** (`box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.25)`): `shadow-25`, on dialogs and sheets.
 
-Dark mode deepens the ink (alpha 0.4 to 0.7) and widens the blur, because a 10% black cast vanishes on a charcoal canvas. The values are per theme in `themes.ts`, and every theme carries all four steps in both halves.
+Dark mode deepens the ink (alpha 0.4 to 0.7) and widens the blur, because a 10% black cast vanishes on a near-black canvas. The values are per theme in `themes.ts`, and every theme carries all four steps in both halves.
 
 ### Named Rules
 **The State Shadow Rule.** A surface at rest has a border and a tone, never a shadow. A shadow says hover, checked, or floating.
 
 **The Achromatic Ink Rule.** Every shadow is black at an alpha. A tinted shadow would fork per theme.
-
-**The Nothing Below the Page Rule.** In dark mode no surface sits below the page it rests on, on any platform. A raised layer, a floating control, a menu and a drawer each lighten a step, and a floating one carries a hairline, because a shadow does not show on a black page. The page itself is true black, the bottom of the scale, so the rule holds by construction. The apps' ladder is in [`docs/ui/semantic-token/app-surfaces.md`](docs/ui/semantic-token/app-surfaces.md).
 
 ## Shapes
 
@@ -421,7 +420,7 @@ Components are precise and restrained. Each one declares its own typography role
 
 ### Buttons
 - **Shape.** Medium is 32px tall with a 10px radius and horizontal padding of 14px for centered content or 12px for start-aligned content. Small is 28px tall with an 8px radius and 10px padding. Extra-small is 24px tall with the small radius. Large is 44px tall with a 12px radius. Icon-only buttons are square at each height.
-- **Primary:** Deep Coral fill with a white label at weight 500 in both modes. Hover is the solid `primary-hover` step, so the label keeps its contrast; an 80% alpha fill let the canvas through and dropped it under AA. Under Slate it is ink.
+- **Primary:** Rust Ember fill with a white label at weight 500 in both modes. Hover is the solid `primary-hover` step, so the label keeps its contrast; an 80% alpha fill let the canvas through and dropped it under AA. Under Slate it is ink.
 - **Outline:** Canvas fill, hairline border, ink label. Hover switches to the recessed fill. Dark mode uses a 30% input tint.
 - **Ghost:** No fill or border at rest. Hover takes the recessed fill.
 - **Secondary:** Pressed Linen fill, ink label. Hover mixes 5% ink into the fill.
@@ -431,7 +430,7 @@ Components are precise and restrained. Each one declares its own typography role
 
 ### Badges and Chips
 - **Badge:** 22px pill, 9px horizontal padding, `text-badge`. Variants are tinted: default and muted on Recessed Linen, info, success, warning, and destructive on their tint with their ink, brand on 15% coral with coral text, outline on a hairline.
-- **Filter chip:** Pill with 12px by 4px padding on Warm Paper with a strong hairline. Selected fills Deep Coral with a white label. An optional count trails in `tabular-nums`, in Subtle Ink when unselected.
+- **Filter chip:** Pill with 12px by 4px padding on Warm Paper with a strong hairline. Selected fills Coral Ember with a white label. An optional count trails in `tabular-nums`, in Subtle Ink when unselected.
 
 ### Cards and Tiles
 - **Card:** Warm Paper on the canvas, 12px radius, hairline border, 16px padding, 16px gap between header, content, and footer. Title is `text-section`, description is `text-ui` in Muted Ink. No shadow at rest. Interactive cards take `shadow-4` on hover.

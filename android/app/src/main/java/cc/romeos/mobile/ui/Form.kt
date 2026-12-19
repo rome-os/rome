@@ -2,7 +2,6 @@ package cc.romeos.mobile.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -119,7 +118,7 @@ internal fun FormText(text: String, muted: Boolean = false, color: Color? = null
 /** A hairline between two rows of a card, from [start], where the rows' text starts. */
 @Composable
 internal fun FormDivider(start: Dp = 16.dp) {
-    HorizontalDivider(Modifier.padding(start = start), color = LocalRomeColors.current.hair)
+    HorizontalDivider(Modifier.padding(start = start), color = surfaceColors().hair)
 }
 
 /** A text field drawn as a row of the card: no box or underline of its own. */
@@ -156,8 +155,6 @@ internal fun FormField(
             unfocusedIndicatorColor = clear,
             disabledIndicatorColor = clear,
             disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedLabelColor = MaterialTheme.colorScheme.tertiary,
-            cursorColor = MaterialTheme.colorScheme.tertiary,
         ),
         modifier = modifier.fillMaxWidth(),
     )

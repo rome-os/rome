@@ -28,7 +28,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -223,7 +225,7 @@ private fun AccountRow(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(LocalRomeColors.current.primarySoft).padding(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(surfaceColors().primarySoft).padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
             }
@@ -273,7 +275,7 @@ private fun Pill(text: String, primary: Boolean, busy: Boolean = false, onClick:
         modifier = Modifier.height(34.dp),
     ) {
         if (busy) {
-            CircularProgressIndicator(strokeWidth = 2.dp, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(14.dp))
+            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
         } else {
             Text(text, fontSize = 14.sp, fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium)
         }
@@ -298,14 +300,14 @@ private fun DefaultDialog(dialog: AiDefaultDialog, onDismiss: () -> Unit, onChoi
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
                 dialog.choices.forEach { choice ->
-                    RomeTextButton(onClick = { onChoice(choice) }) {
+                    TextButton(onClick = { onChoice(choice) }) {
                         Text(
                             choiceLabel(dialog.subject, choice),
                             color = if (choice == AiDefaultDialog.Choice.OnlyDestructive) MaterialTheme.colorScheme.error else Color.Unspecified,
                         )
                     }
                 }
-                RomeTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
             }
         },
     )
@@ -403,7 +405,7 @@ internal fun ClaudeLoginPage(workspace: Workspace) {
                 Spacer(Modifier.height(8.dp))
                 Step(1, stringResource(R.string.claude_step_open))
                 Spacer(Modifier.height(12.dp))
-                RomeOutlinedButton(
+                OutlinedButton(
                     onClick = { url?.let { openInTab(context, it) } },
                     enabled = url != null,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -436,8 +438,6 @@ internal fun ClaudeLoginPage(workspace: Workspace) {
                             focusedIndicatorColor = Color.Transparent,
                             unfocusedIndicatorColor = Color.Transparent,
                             disabledIndicatorColor = Color.Transparent,
-                            focusedLabelColor = MaterialTheme.colorScheme.tertiary,
-                            cursorColor = MaterialTheme.colorScheme.tertiary,
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -535,7 +535,7 @@ private fun WideButton(text: String, primary: Boolean, enabled: Boolean = true, 
     if (primary) {
         Button(onClick = onClick, enabled = enabled, modifier = modifier) { Text(text) }
     } else {
-        RomeOutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier) { Text(text) }
+        OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier) { Text(text) }
     }
 }
 

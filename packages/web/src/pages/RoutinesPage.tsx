@@ -1735,7 +1735,7 @@ function CreateRoutineModal({
                           const selected = scheduleSubtype === opt;
                           const selectedClass =
                             opt === "recurring"
-                              ? "bg-brand/15 text-brand ring-1 ring-brand/30 hover:bg-brand/15 dark:text-primary-text"
+                              ? "bg-brand/15 text-brand ring-1 ring-brand/30 hover:bg-brand/15"
                               : "bg-info-bg text-info-fg ring-1 ring-info-border hover:bg-info-bg";
                           return (
                             <Button

@@ -3,7 +3,7 @@ WORKDIR /workspace
 RUN npm install --global pnpm@11.6.0
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.json ./
 COPY packages/ui/ packages/ui/
-COPY packages/web/src/lib/theme.ts packages/web/src/lib/themes.ts packages/web/src/lib/palettes.generated.ts packages/web/src/lib/stored-preference.ts packages/web/src/lib/
+COPY packages/web/src/lib/theme.ts packages/web/src/lib/themes.ts packages/web/src/lib/stored-preference.ts packages/web/src/lib/
 COPY packages/rome-node-core/ packages/rome-node-core/
 COPY packages/rome-node-ui/ packages/rome-node-ui/
 COPY packages/rome-node-cli/ packages/rome-node-cli/

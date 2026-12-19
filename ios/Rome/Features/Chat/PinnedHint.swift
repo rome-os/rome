@@ -63,8 +63,7 @@ struct PinnedHintLine: View {
                     store.confirmsFollowDefault = true
                 } label: {
                     Text("Back to default")
-                        .foregroundStyle(Palette.primaryText)
-                        .underline(true, color: Palette.primaryText)
+                        .underline(true, color: Palette.faint)
                         // A 44 pt tap target that takes no more room than the text.
                         .padding(.vertical, 14)
                         .contentShape(Rectangle())
@@ -75,7 +74,7 @@ struct PinnedHintLine: View {
                 .layoutPriority(1)
             }
             .romeFont(12)
-            .foregroundStyle(Palette.sub)
+            .foregroundStyle(Palette.faint)
             .frame(maxWidth: .infinity)
             .padding(.top, 14)
             .padding(.bottom, 4)

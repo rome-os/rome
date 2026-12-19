@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -192,12 +193,12 @@ fun DrawerUpdateRow(updater: InstanceUpdater, state: RowState, agentName: String
             title = { Text(stringResource(R.string.rome_update_confirm_title, name, version)) },
             text = { Text(stringResource(R.string.rome_update_confirm_message, name)) },
             confirmButton = {
-                RomeTextButton(onClick = {
+                TextButton(onClick = {
                     confirming = null
                     updater.perform { updateInBackground() }
                 }) { Text(stringResource(R.string.rome_update_action)) }
             },
-            dismissButton = { RomeTextButton(onClick = { confirming = null }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }
@@ -340,7 +341,11 @@ private fun TopBar(model: AppModel, status: UpdateStatus, instanceName: String?)
         }
     }
     if (switching) {
-        ModalBottomSheet(onDismissRequest = { switching = false }, containerColor = LocalRomeColors.current.sheet, scrimColor = LocalRomeColors.current.sheetScrim) {
+        ModalBottomSheet(
+            onDismissRequest = { switching = false },
+            containerColor = surfaceColors().sheet,
+            scrimColor = surfaceColors().sheetScrim,
+        ) {
             InstancesSheet(model) { instance ->
                 switching = false
                 model.open(instance)
@@ -353,13 +358,13 @@ private fun TopBar(model: AppModel, status: UpdateStatus, instanceName: String?)
             onDismissRequest = { confirmSignOut = false },
             title = { Text(stringResource(R.string.sign_out_question)) },
             confirmButton = {
-                RomeTextButton(onClick = {
+                TextButton(onClick = {
                     confirmSignOut = false
                     TopicFold.removeAll(context)
                     model.signOut()
                 }) { Text(stringResource(R.string.sign_out), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { RomeTextButton(onClick = { confirmSignOut = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }

@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -134,7 +135,10 @@ fun ProviderFailureCard(part: ProviderFailurePart, messageId: String, store: Cha
     val statusColor = if (accented) LocalStatusColors.current.warningText else MaterialTheme.colorScheme.onSurfaceVariant
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(containerColor = surfaceColors().elevated, contentColor = MaterialTheme.colorScheme.onSurface),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = surfaceColors().elevated,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
     ) {
         // The amber edge is drawn behind the card's content: measuring the content's height first
         // (an intrinsic row) would cut off a second line of buttons.
@@ -254,7 +258,7 @@ private fun FailureDetails(detail: String) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 10.dp)
-                        .background(LocalRomeColors.current.fill, RoundedCornerShape(10.dp))
+                        .background(surfaceColors().fill, RoundedCornerShape(10.dp))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 )
             }
@@ -284,12 +288,12 @@ private fun SwitchConfirm(action: FailureAction, onDismiss: () -> Unit, onConfir
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
                 if (credits) {
-                    RomeTextButton(onClick = { onConfirm(action) }) { Text(stringResource(R.string.failure_switch)) }
+                    TextButton(onClick = { onConfirm(action) }) { Text(stringResource(R.string.failure_switch)) }
                 } else {
-                    RomeTextButton(onClick = { onConfirm(action) }) { Text(stringResource(R.string.failure_switch_this_chat)) }
-                    RomeTextButton(onClick = { onConfirm(FailureAction.SwitchAndMakeDefault(provider)) }) { Text(stringResource(R.string.failure_switch_all)) }
+                    TextButton(onClick = { onConfirm(action) }) { Text(stringResource(R.string.failure_switch_this_chat)) }
+                    TextButton(onClick = { onConfirm(FailureAction.SwitchAndMakeDefault(provider)) }) { Text(stringResource(R.string.failure_switch_all)) }
                 }
-                RomeTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
             }
         },
     )
@@ -378,12 +382,12 @@ fun PinnedHintLine(hint: PinnedHint, store: ChatStore, workspace: Workspace) {
             title = { Text(stringResource(R.string.pinned_back_question)) },
             text = { Text(wordsText(PinnedHint.confirm(state.chat, ai.defaultProvider))) },
             confirmButton = {
-                RomeTextButton(onClick = {
+                TextButton(onClick = {
                     asking = false
                     store.followDefault()
                 }) { Text(stringResource(R.string.pinned_back_to_default)) }
             },
-            dismissButton = { RomeTextButton(onClick = { asking = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }

@@ -45,7 +45,7 @@ struct ComposerTextView: UIViewRepresentable {
         let inset = Self.verticalInset(lineHeight: Self.font(for: context.environment.dynamicTypeSize).lineHeight)
         view.textContainerInset = UIEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
         view.isScrollEnabled = false
-        view.tintColor = UIColor(Palette.primaryText)
+        view.tintColor = UIColor(Palette.primary)
         view.textColor = UIColor(Palette.fg)
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // The placeholder is fitted to the width: draw it again when that changes.

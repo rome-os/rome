@@ -174,7 +174,7 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.3), value: model.update.blocking)
         .animation(.easeInOut(duration: 0.35), value: model.phase == .ready)
         .animation(.easeInOut(duration: 0.35), value: consent.given)
-        .tint(Palette.primaryText)
+        .tint(Palette.primary)
         .environment(\.today, today)
         // Also sent when the app comes back after the day turned.
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in

@@ -83,7 +83,7 @@ struct VoiceConversationReturnBanner: View {
                 HStack(spacing: 7) {
                     Image(systemName: call.muted ? "mic.slash.fill" : "waveform")
                         .romeFont(13, .semibold)
-                        .foregroundStyle(Palette.primaryIcon)
+                        .foregroundStyle(Palette.primary)
                     Text("Voice conversation in progress")
                         .romeFont(14, .medium)
                         .foregroundStyle(Palette.fg)
@@ -218,7 +218,7 @@ struct VoiceConversationCapsule: View {
 
     private var barColor: Color {
         switch shown {
-        case .speaking: Palette.brand
+        case .speaking: Palette.primary
         case .muted: Palette.faint
         case .listening, .thinking: Palette.fg
         }

@@ -301,8 +301,8 @@ private fun HideStatusBar(lightNavigation: Boolean) {
  * make on black, but opaque, so a light picture under them (a screenshot fills the
  * screen to its top) cannot wash out their white icons and text.
  */
-private val ButtonFill = DarkColors.viewerButton
-private val PillFill = DarkColors.viewerPill
+private val ButtonFill = Color(0xFF242424)
+private val PillFill = Color(0xFF2E2E2E)
 
 @Composable
 private fun ViewerButton(icon: ImageVector, label: String, onClick: () -> Unit) {

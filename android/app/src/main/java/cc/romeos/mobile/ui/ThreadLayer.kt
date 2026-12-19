@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -310,7 +311,7 @@ fun ThreadLayer(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 4.dp)) {
                     Text(stringResource(R.string.load_failed), style = MaterialTheme.typography.bodyMedium)
-                    RomeTextButton(onClick = onRetry) { Text(stringResource(R.string.try_again)) }
+                    TextButton(onClick = onRetry) { Text(stringResource(R.string.try_again)) }
                 }
             }
         }

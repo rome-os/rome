@@ -338,7 +338,7 @@ enum TaskTone: Sendable {
         switch self {
         case .needsYou: return Palette.warningText
         case .running: return Palette.runningText
-        case .failed: return Palette.destructiveText
+        case .failed: return Palette.destructive
         case .done, .neutral: return Palette.sub
         }
     }
@@ -475,7 +475,7 @@ struct TopBanner: View {
     private var foreground: Color {
         switch kind {
         case .warning: return Palette.warningText
-        case .error: return Palette.destructiveText
+        case .error: return Palette.destructive
         case .info, .archived: return Palette.fg
         }
     }

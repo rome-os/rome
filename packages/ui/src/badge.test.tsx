@@ -26,9 +26,8 @@ const VARIANTS = [
  * a real browser on the style-guide page.
  */
 function boxClasses(node: Element): string[] {
-  // A variant prefix (`dark:`, `hover:`) still marks paint, so it is read past.
   return [...node.classList].filter(
-    (token) => !/^(bg-|border-(?!\d)|text-(?!\[length:))/.test(token.replace(/^(?:[a-z-]+:)+/, "")),
+    (token) => !/^(bg-|border-(?!\d)|text-(?!\[length:))/.test(token),
   );
 }
 

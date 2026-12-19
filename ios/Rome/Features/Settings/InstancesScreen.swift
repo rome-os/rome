@@ -98,7 +98,7 @@ struct InstancesScreen: View {
                     } else if current {
                         Image(systemName: "checkmark")
                             .romeFont(15, .bold)
-                            .foregroundStyle(Palette.primaryText)
+                            .foregroundStyle(Palette.primary)
                     } else {
                         Color.clear
                     }

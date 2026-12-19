@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -71,7 +72,7 @@ fun MascotAvatar(size: Dp, busy: Boolean, modifier: Modifier = Modifier, pokes: 
     Surface(
         shape = CircleShape,
         color = surfaceColors().elevated,
-        modifier = modifier.size(size).border(0.5.dp, surfaceColors().glassEdge, CircleShape),
+        modifier = modifier.size(size).border(0.5.dp, surfaceColors().hair, CircleShape),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Mascot(Modifier.height(size * 28f / 50f), alive = busy, blinks = true, pokes = pokes)
@@ -132,8 +133,8 @@ fun FloatingChatHeader(
     onSettings: (() -> Unit)? = null,
     /** The Rome is still opening (what shows is what this phone kept): the drawer button turns. */
     opening: Boolean = false,
+    page: Color = MaterialTheme.colorScheme.background,
 ) {
-    val page = MaterialTheme.colorScheme.background
     Box(
         modifier
             .fillMaxWidth()
@@ -158,7 +159,7 @@ fun FloatingChatHeader(
                     if (opening) {
                         androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     } else {
-                        BadgedBox(badge = { if (menuDot) Badge(containerColor = LocalRomeColors.current.brand) }) {
+                        BadgedBox(badge = { if (menuDot) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
                             Icon(RomeIcons.Menu, contentDescription = null)
                         }
                     }
@@ -186,17 +187,14 @@ fun GlassCircleButton(onClick: () -> Unit, label: String, content: @Composable (
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = glass(),
+        color = surfaceColors().glass,
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
+        border = BorderStroke(0.5.dp, surfaceColors().hair),
         modifier = Modifier.size(44.dp).semantics { contentDescription = label },
     ) {
         Box(contentAlignment = Alignment.Center) { content() }
     }
 }
-
-@Composable
-internal fun glass() = surfaceColors().glass
 
 /**
  * The Concierge's identity in the middle of the header: a round avatar with the mascot, a
@@ -265,10 +263,8 @@ private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Un
     Surface(
         shape = RoundedCornerShape(50),
         color = surfaceColors().elevated,
-        // Named, since the dark card matches `surfaceVariant` and would take its muted ink.
-        contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
+        border = BorderStroke(0.5.dp, surfaceColors().hair),
         modifier = modifier,
     ) { content() }
 }
@@ -284,9 +280,9 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
     val waiting = stringResource(R.string.task_needs_you)
     Surface(
         shape = RoundedCornerShape(50),
-        color = glass(),
+        color = surfaceColors().glass,
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
+        border = BorderStroke(0.5.dp, surfaceColors().hair),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(
@@ -296,7 +292,7 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
                     if (needsYou) stateDescription = waiting
                 },
             ) {
-                BadgedBox(badge = { if (needsYou) Badge(containerColor = LocalRomeColors.current.brand) }) {
+                BadgedBox(badge = { if (needsYou) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
                     Icon(RomeIcons.Checklist, contentDescription = null, modifier = Modifier.size(22.dp))
                 }
             }

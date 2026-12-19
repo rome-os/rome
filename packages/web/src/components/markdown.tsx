@@ -34,39 +34,39 @@ const BUILTIN_MERMAID_THEMES: Record<
         foreground: "#1a130f",
         surface: "#fdfcf9",
         surfaceMuted: "#efe9e1",
-        primary: "#c05433",
+        primary: "#ad5622",
         line: "#8a7868",
       },
     },
     dark: {
       tokens: {
         foreground: "#f4f3ef",
-        surface: "#25211e",
-        surfaceMuted: "#201c19",
-        primary: "#c05433",
-        line: "#c0b4a7",
+        surface: "#14110f",
+        surfaceMuted: "#1c1916",
+        primary: "#d86f4c",
+        line: "#b0a294",
       },
     },
   },
-  // Ash's light surfaces are neutral and its muted ink darker; its dark half
-  // takes Ember's surfaces with Ash's own text steps.
+  // Ash shares Ember's dark half, so only the light tokens differ: neutral
+  // surfaces and the darker muted ink.
   ash: {
     light: {
       tokens: {
         foreground: "#1a130f",
         surface: "#fefdfb",
         surfaceMuted: "#f5f4f1",
-        primary: "#c05433",
+        primary: "#ad5622",
         line: "#7a6857",
       },
     },
     dark: {
       tokens: {
-        foreground: "#fbfaf7",
-        surface: "#25211e",
-        surfaceMuted: "#201c19",
-        primary: "#c05433",
-        line: "#bcb8b3",
+        foreground: "#f4f3ef",
+        surface: "#14110f",
+        surfaceMuted: "#1c1916",
+        primary: "#d86f4c",
+        line: "#b0a294",
       },
     },
   },
@@ -83,8 +83,8 @@ const BUILTIN_MERMAID_THEMES: Record<
     dark: {
       tokens: {
         foreground: "#fafafa",
-        surface: "#222222",
-        surfaceMuted: "#1d1d1d",
+        surface: "#121212",
+        surfaceMuted: "#181818",
         primary: "#fafafa",
         line: "#a1a1a1",
       },
@@ -106,8 +106,8 @@ const BUILTIN_MERMAID_THEMES: Record<
     dark: {
       tokens: {
         foreground: "#f9fafd",
-        surface: "#212224",
-        surfaceMuted: "#1c1d1f",
+        surface: "#111213",
+        surfaceMuted: "#18191b",
         primary: "#b0dcfe",
         line: "#b7b9bb",
       },
@@ -126,8 +126,8 @@ const BUILTIN_MERMAID_THEMES: Record<
     dark: {
       tokens: {
         foreground: "#f7fbfc",
-        surface: "#202223",
-        surfaceMuted: "#1b1d1e",
+        surface: "#101213",
+        surfaceMuted: "#171a1a",
         primary: "#a2e7d2",
         line: "#b6b9ba",
       },
@@ -146,8 +146,8 @@ const BUILTIN_MERMAID_THEMES: Record<
     dark: {
       tokens: {
         foreground: "#f9fafd",
-        surface: "#212124",
-        surfaceMuted: "#1c1d1f",
+        surface: "#111113",
+        surfaceMuted: "#19191b",
         primary: "#d9d8fe",
         line: "#b8b8bb",
       },
@@ -166,8 +166,8 @@ const BUILTIN_MERMAID_THEMES: Record<
     dark: {
       tokens: {
         foreground: "#f9fafd",
-        surface: "#212124",
-        surfaceMuted: "#1c1d1f",
+        surface: "#111113",
+        surfaceMuted: "#19191b",
         primary: "#fecce1",
         line: "#b8b8bb",
       },

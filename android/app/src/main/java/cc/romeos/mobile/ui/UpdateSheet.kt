@@ -25,6 +25,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,7 +61,12 @@ fun UpdateSheet(updater: AppUpdater) {
     if (!open || offer == null) return
     val context = LocalContext.current
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = updater::dismiss, sheetState = sheet, containerColor = LocalRomeColors.current.sheet, scrimColor = LocalRomeColors.current.sheetScrim) {
+    ModalBottomSheet(
+        onDismissRequest = updater::dismiss,
+        sheetState = sheet,
+        containerColor = surfaceColors().sheet,
+        scrimColor = surfaceColors().sheetScrim,
+    ) {
         // Scrolls when the screen is short (landscape, split screen, large text), so the answers stay reachable.
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
@@ -80,7 +86,7 @@ fun UpdateSheet(updater: AppUpdater) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-            RomeTextButton(onClick = { openInTab(context, updater.page(offer)) }) { Text(stringResource(R.string.update_whats_new)) }
+            TextButton(onClick = { openInTab(context, updater.page(offer)) }) { Text(stringResource(R.string.update_whats_new)) }
             Spacer(Modifier.height(12.dp))
             AnimatedContent(
                 targetState = state,
@@ -103,7 +109,7 @@ fun UpdateSheet(updater: AppUpdater) {
                                 stringResource(R.string.update_downloading)
                             }
                             Status(line)
-                            RomeTextButton(onClick = updater::cancel) { Text(stringResource(R.string.action_cancel)) }
+                            TextButton(onClick = updater::cancel) { Text(stringResource(R.string.action_cancel)) }
                         }
                         is UpdateState.Installing -> {
                             Progress(null)
@@ -143,7 +149,7 @@ private fun Actions(primary: String, onPrimary: () -> Unit, onLater: () -> Unit)
     ) {
         Text(primary, style = MaterialTheme.typography.titleMedium)
     }
-    RomeTextButton(onClick = onLater) { Text(stringResource(R.string.update_later)) }
+    TextButton(onClick = onLater) { Text(stringResource(R.string.update_later)) }
 }
 
 /** `fraction` null while the size or the end is not known. */
@@ -151,7 +157,7 @@ private fun Actions(primary: String, onPrimary: () -> Unit, onLater: () -> Unit)
 @Composable
 private fun Progress(fraction: Float?) {
     val modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)
-    if (fraction == null) LinearWavyProgressIndicator(modifier, color = MaterialTheme.colorScheme.tertiary) else LinearWavyProgressIndicator(progress = { fraction }, modifier = modifier, color = MaterialTheme.colorScheme.tertiary)
+    if (fraction == null) LinearWavyProgressIndicator(modifier) else LinearWavyProgressIndicator(progress = { fraction }, modifier = modifier)
 }
 
 @Composable

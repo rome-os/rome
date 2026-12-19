@@ -334,7 +334,7 @@ struct ApprovalCardView: View {
                     AlertGlyph(size: 15)
                     Text(error).romeFont(14, .medium)
                 }
-                .foregroundStyle(Palette.destructiveText)
+                .foregroundStyle(Palette.destructive)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -475,7 +475,7 @@ struct ApprovalCardView: View {
                 AlertGlyph(size: 15)
                 Text("Approved, but “\(title)” didn't finish").romeFont(14, .medium)
             }
-            .foregroundStyle(Palette.destructiveText)
+            .foregroundStyle(Palette.destructive)
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -127,15 +127,15 @@ object StackGameBest {
 }
 
 /** The game's own colors, as iOS's `Palette.stack*`: its three block tiers from light to deep, the stone base, the ground. */
-private class StackColors(c: RomeColors) {
-    val action = c.stackAction
-    val skill = c.stackSkill
-    val app = c.stackApp
-    val stone = c.stackStone
-    val ground = c.stackGround
-    val dusk = c.stackDusk
-    val wordmark = c.stackWordmark
-    val horizon = c.stackHorizon
+private class StackColors(dark: Boolean, primary: Color) {
+    val action = if (dark) Color(0xFFB39466) else Color(0xFFE2C79C)
+    val skill = if (dark) Color(0xFF95583A) else Color(0xFFB9784F)
+    val app = primary
+    val stone = if (dark) Color(0xFF3B342E) else Color(0xFFCBC2B4)
+    val ground = if (dark) Color(0xFF16120F) else Color(0xFFE7E1D7)
+    val dusk = if (dark) Color(0xFF1C1114) else Color(0xFFF0DCCB)
+    val wordmark = if (dark) Color(0xFF28221E) else Color(0xFFD9D1C4)
+    val horizon = if (dark) Color(0xFFF4F3EF).copy(alpha = 0.055f) else Color(0xFF1A130F).copy(alpha = 0.06f)
 
     fun of(tier: StackGame.Tier) = when (tier) {
         StackGame.Tier.Action -> action
@@ -220,12 +220,12 @@ fun StackGameScreen(launch: StackGameLaunch, update: InstanceUpdater, agentName:
     val haptics = LocalHapticFeedback.current
     val reduceMotion = !ValueAnimator.areAnimatorsEnabled()
     val dark = isSystemInDarkTheme()
-    val colors = StackColors(LocalRomeColors.current)
+    val colors = StackColors(dark, MaterialTheme.colorScheme.primary)
     val ink = MaterialTheme.colorScheme.onBackground
     val page = MaterialTheme.colorScheme.background
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val coral = MaterialTheme.colorScheme.tertiary
-    val primary = colors.app
+    val primary = MaterialTheme.colorScheme.primary
     val measurer = rememberTextMeasurer()
     val status by update.status.collectAsStateWithLifecycle()
     val slot = remember { PlaySlot() }

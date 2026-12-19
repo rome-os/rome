@@ -818,7 +818,7 @@ struct ChatHeaderButtons: View {
                     ChecklistGlyph()
                         .overlay(alignment: .topTrailing) {
                             if needsYou {
-                                Circle().fill(Palette.brand).frame(width: 7, height: 7).offset(x: 2, y: -1)
+                                Circle().fill(Palette.primary).frame(width: 7, height: 7).offset(x: 2, y: -1)
                             }
                         }
                         .frame(width: 44, height: 44)
@@ -937,7 +937,7 @@ struct DrawerButton: View {
             MenuGlyph()
                 .overlay(alignment: .topTrailing) {
                     if dot {
-                        Circle().fill(Palette.brand).frame(width: 7, height: 7).offset(x: 3, y: -3)
+                        Circle().fill(Palette.primary).frame(width: 7, height: 7).offset(x: 3, y: -3)
                     }
                 }
         }

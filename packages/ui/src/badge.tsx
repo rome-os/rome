@@ -32,7 +32,7 @@ const variantClasses: Record<BadgeVariant, string> = {
   info: "bg-info-bg text-info-fg",
   success: "bg-success-bg text-success-fg",
   warning: "bg-warning-bg text-warning-fg",
-  brand: "bg-brand/15 text-brand dark:text-primary-text",
+  brand: "bg-brand/15 text-brand",
   destructive: "bg-destructive-bg text-destructive-fg",
   muted: "bg-surface-muted text-muted-foreground",
   outline: "border-border text-foreground",

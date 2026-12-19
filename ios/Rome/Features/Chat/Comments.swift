@@ -158,7 +158,7 @@ struct CommentQuotes: View {
                 Text(verbatim: CommentCopy.quoteLine(quote))
                     .romeFont(13)
                     .lineLimit(lines)
-                    .foregroundStyle(tone == .sent ? Palette.onPrimary : Palette.sub)
+                    .foregroundStyle(tone == .sent ? Color.white.opacity(0.82) : Palette.sub)
                     .padding(.leading, 8)
                     .overlay(alignment: .leading) {
                         Rectangle()

@@ -16,7 +16,6 @@ on:
       - packages/ui/**
       - packages/web/src/lib/theme.ts
       - packages/web/src/lib/themes.ts
-      - packages/web/src/lib/palettes.generated.ts
       - packages/web/src/lib/stored-preference.ts
       - package.json
       - pnpm-workspace.yaml
@@ -34,7 +33,6 @@ on:
       - packages/ui/**
       - packages/web/src/lib/theme.ts
       - packages/web/src/lib/themes.ts
-      - packages/web/src/lib/palettes.generated.ts
       - packages/web/src/lib/stored-preference.ts
       - package.json
       - pnpm-workspace.yaml

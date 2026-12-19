@@ -37,6 +37,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -167,7 +168,6 @@ fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}
                         selected = pager.targetPage == page.ordinal,
                         onClick = { scope.launch { pager.animateScrollToPage(page.ordinal) } },
                         text = { Text(stringResource(if (page == AgentTab.Tasks) R.string.tasks else R.string.outputs)) },
-                        selectedContentColor = MaterialTheme.colorScheme.tertiary,
                         unselectedContentColor = muted,
                     )
                 }
@@ -219,7 +219,7 @@ private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
                         val more = if (ended) store.moreEnded() else 0
                         if (more > 0) {
                             item(key = "more") {
-                                RomeTextButton(onClick = store::loadMore, enabled = !state.loadingMore, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                TextButton(onClick = store::loadMore, enabled = !state.loadingMore, modifier = Modifier.padding(horizontal = 8.dp)) {
                                     Text(stringResource(R.string.show_more, more))
                                 }
                             }
@@ -243,12 +243,12 @@ private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
             title = { Text(title) },
             text = { Text(body) },
             confirmButton = {
-                RomeTextButton(onClick = {
+                TextButton(onClick = {
                     confirm = null
                     store.act(row, action)
                 }) { Text(stringResource(actionText(action)), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { RomeTextButton(onClick = { confirm = null }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }

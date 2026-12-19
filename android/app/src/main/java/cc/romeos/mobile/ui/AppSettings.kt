@@ -41,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -218,14 +219,14 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
             onDismissRequest = { confirmSignOut = false },
             title = { Text(stringResource(R.string.sign_out_question)) },
             confirmButton = {
-                RomeTextButton(onClick = {
+                TextButton(onClick = {
                     confirmSignOut = false
                     TopicFold.removeAll(context)
                     workspace.closeSettings()
                     app.signOut()
                 }) { Text(stringResource(R.string.sign_out), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { RomeTextButton(onClick = { confirmSignOut = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }
@@ -292,7 +293,7 @@ private fun AccountCard(name: String, line: String, onClick: () -> Unit) {
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(44.dp).clip(CircleShape).background(LocalRomeColors.current.primarySoft),
+            modifier = Modifier.size(44.dp).clip(CircleShape).background(surfaceColors().primarySoft),
         ) {
             Text(name.trim().take(1).uppercase(), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
         }
@@ -504,7 +505,7 @@ private fun InstancesPage(workspace: Workspace, app: AppModel) {
             }
             failed -> {
                 FormFooter(stringResource(R.string.instances_load_failed))
-                RomeTextButton(onClick = { attempt++ }) { Text(stringResource(R.string.try_again)) }
+                TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.try_again)) }
             }
             else -> FormSection { repeat(3) { at -> if (at > 0) FormDivider(); SkeletonRow() } }
         }
@@ -534,7 +535,7 @@ internal fun InstanceRow(instance: CloudInstance, current: Boolean, onClick: () 
         // Running is the normal case and says nothing; only a stopped one is named.
         if (!instance.isRunning) Text(stringResource(R.string.rome_stopped), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
-            if (current) Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
+            if (current) Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
         }
     }
 }

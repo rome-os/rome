@@ -2,15 +2,13 @@
 
 A primitive token doc for the color dimension. [ui-primitive-tokens.md](../../authoring/ui-primitive-tokens.md) is the rulebook.
 
-The scale is a set of names, and a theme supplies the values, one literal per name. The palettes live in `packages/design-tokens/tokens/`, one DTCG file per theme plus the shared hue ramps, and `pnpm tokens` generates them into `packages/web/src/lib/palettes.generated.ts`. The readers are the theme mappings in `packages/web/src/lib/themes.ts` and the apps' semantic names in `packages/design-tokens/tokens/native.tokens.json`, which alias Ember's steps. `[mech]`
+The scale is a set of names, and a theme supplies the values, one literal per name. The palettes live in `packages/web/src/lib/themes.ts`. The theme mappings in that file are the only reader. `[mech]`
 
 ## Tokens
 
-Eleven ramps, 122 names. Every theme carries all of them.
+Ten ramps, 112 names. Every theme carries all of them.
 
-`--neutral-*` — 22 steps spanning both modes, from white at 0 to the deepest step at 950. Light surfaces and every text tier read it; dark surfaces read `--charcoal-*`.
-
-`--charcoal-*` — 10 steps of the dark surfaces: true black at 950, the dark page, then the even ladder from OKLCH lightness .21 at 900 to .37 at 100, .02 apart. Each theme sets them at its own dark hue and chroma, those of its `--neutral-750`: hue 55 at chroma .009 under Ember and Ash, chroma 0 under Slate, chroma .004 at the pastel neutral's hue.
+`--neutral-*` — 22 steps spanning both modes, from white at 0 to the deepest canvas at 950.
 
 | Step | 0 | 25 | 50 | 100 | 150 | 200 | 250 | 300 | 350 | 400 | 450 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -42,7 +40,7 @@ A bare figure is the lightness of an OKLCH value. Slate's sit at chroma 0. Ember
 | 700 | .32 / .09 | .27 / .06 | .27 / .06 | .3 / .07 | .28 / .06 |
 | 800 | .27 / .07 | — | — | — | — |
 
-`--orange-*` — 13 steps. Every theme holds the same values. Step 550 is the brand coral one step deeper and carries `primary` on every platform, with 700 as its hover. Steps 650 and 850 are browner than their neighbours. No theme reads them; they stay because the palette is part of the app token contract:
+`--orange-*` — 13 steps. Every theme holds the same values. Steps 650 and 850 are browner than their neighbours; they carry the light `primary` and its hover:
 
 | Step | 50 | 100 | 200 | 300 | 400 | 500 | 550 | 600 | 650 | 700 | 800 | 850 | 900 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -71,13 +69,12 @@ A bare figure is the lightness of an OKLCH value. Slate's sit at chroma 0. Ember
 - **A name says what the value is, and the theme mapping picks the step.** `--neutral-100` is a pale neutral in every theme, and a different pale neutral in each. Two themes may read different steps for one role. `[mech]`
 - **The scale is the union of what the themes distinguish, and every theme carries all of it.** No Ember mapping reads steps 250, 350 or 400, and no Slate mapping reads six of its own steps. Those steps exist because another theme separates two depths there. A theme with no use for a whole ramp carries it too: Ember reads no `--blue-*`, Slate reads no `--orange-*`, and Ember, Ash and Slate read none of the four accent ramps. `[mech]`
 - **Density follows demand, not a formula.** The lightness gap between neighbors runs from .001 to .33. Reading a ramp as an even scale gives the wrong answer. `[mech]`
-- **Steps bunch at the ends and spread across the middle.** Light surfaces stack at the pale end of `--neutral-*`. Text sits mid-ramp, where each text role clears its own contrast bar, so those gaps run wide.
-- **`--charcoal-*` is an even ladder above a black page.** Step 950 is true black, so an OLED screen switches the page's pixels off, as Apple's dark base layer does; the layers above it start at 900, which sits about 8 L* up. Steps 900 to 100 sit .02 OKLab L apart at one hue and one chroma, so a dark layer one surface up is always two steps (about 4.5 L*) lighter. `--neutral-*`'s deep end could not serve: its steps 900 and 800 are light-mode ink and brown with twice the chroma of their neighbours, and its gaps run from .014 to .08.
+- **Steps bunch at the ends and spread across the middle.** Surfaces stack at the pale end, and in dark mode at the deep end. Text sits mid-ramp, where each text role clears its own contrast bar, so those gaps run wide.
 - **Chroma peaks mid-ramp and drops at both ends.** A status ramp is most saturated near mid lightness. Its pale fills and deep dark-mode fills read as a tinted neutral.
 - **A half step on a status ramp moves chroma, not lightness.** Each carries two steps near L .85: a low-chroma light-mode border and a high-chroma partner beside it. On a neutral ramp the half step means a lightness between two existing steps. `[mech]`
 - **No one step of a hue reads on both ends of its own ramp.** A deep step clears AA on that hue's pale steps and on the neutral canvases. Nothing clears it on the saturated middle, where only a near-white or near-black neutral does. A ramp therefore supports a text role against its pale end or against its mid fill, never one role against both.
 - **Ash desaturates Ember at constant lightness through the pale half, and copies it through the deep half.** Red minus blue stays at or under 9 across Ash's steps 25 to 400, against 19 on Ember's surfaces and 35 on its text steps. Desaturating rather than lightening holds the contrast ratios steady. Steps 450 and deeper are identical in the two palettes, because those steps sit at chroma .009, where there is no yellow to remove.
-- **`--orange-*` bunches at 500 to 600.** Those three span .04 lightness and differ mainly in chroma. They are the deeper variants that clear AA where the coral does not, not three visibly different depths. Step 550 keeps the coral's hue and fills `primary` under Ember and Ash.
+- **`--orange-*` bunches at 500 to 600.** Those three span .04 lightness and differ mainly in chroma. They are the deeper variants Ash needs to clear AA against its lighter surfaces, not three visibly different depths.
 - **The four accent ramps share one lightness ladder.** Steps 50 to 900 sit at the same lightness in each, apart from steps 200 and 500, where it shifts by .02, and Teal's step 550, which sits .01 lower. Their chroma runs lower than a status ramp's: the peak is .114 against the red ramp's .245.
 - **Step 550 is the white-label depth on each accent ramp, and step 800 the depth that holds 3:1 against it.** A white label measures 4.8:1 to 5.1:1 on step 550, and step 800 measures 3.1:1 to 3.2:1 against it.
 
@@ -87,21 +84,19 @@ Each ratio holds against the named step in the same palette. Moving the value br
 
 | Palette | Token | Constraint | Measured |
 |---|---|---|---|
-| every theme | `--orange-200` | Link text clears AA on every dark layer | 10.2:1 on Ember's `--charcoal-950`, 6.9:1 on `--charcoal-500` |
-| every theme | `--orange-300` | A white label on it misses AA, so it never fills a control | 3.3:1 on white |
+| every theme | `--orange-300` | Link text clears AA on the dark canvas. A white label on it misses AA. | 6.0:1 on `--neutral-950` |
 | every theme | `--orange-400` | Ring clears the 3:1 non-text bar | 3.6:1 on white |
 | every theme | `--orange-500` | Ring and chip clear the 3:1 non-text bar. A white label on it misses AA. | 4.4958:1 on white |
-| every theme | `--orange-550` | White label clears AA on the `primary` fill | 4.6:1 on white |
-| every theme | `--orange-700` | White label clears AA on the `primary-hover` fill | 5.8:1 on white |
+| every theme | `--orange-550` | White label clears AA | 4.6:1 on white |
+| every theme | `--orange-650` | White label clears AA, and link text clears AA on the canvas | 5.1:1 on white, 4.6:1 on Ember's `--neutral-50` |
+| every theme | `--orange-850` | White label clears AA on the hover fill | 6.8:1 on white |
 | every theme | `--orange-700` | Info text clears AA standalone on a card | 5.7:1 on Ash's `--neutral-25` |
 | every theme | `--orange-700` | Info text clears AA on the info fill | 5.0:1 on `--orange-50` |
-| every theme | `--orange-700` | Link text clears AA in a received bubble | 4.8:1 on Ember's `--neutral-100`, 4.6:1 on `--neutral-150` |
 | every theme | `--sky-550`, `--teal-550`, `--violet-550`, `--pink-550` | White label clears AA | 4.8:1 to 5.1:1 on white |
 | every theme | `--sky-800`, `--teal-800`, `--violet-800`, `--pink-800` | Deep step clears the 3:1 non-text bar against its own 550 | 3.1:1 to 3.2:1 on `--*-550` |
 | Ash | `--neutral-550` | Muted text clears AA on a card | 5.2:1 on `--neutral-25` |
 | Ember | `--neutral-600` | Muted text clears AA on the muted fill | 5.2:1 on `--neutral-100` |
-| Ember | `--neutral-400` | Muted text clears AA on every dark layer | 10.3:1 on `--charcoal-950`, 7.0:1 on `--charcoal-500` |
-| Ember | `--neutral-450` | Subtle text clears AA on a dark card | 6.4:1 on `--charcoal-700` |
+| Ember | `--neutral-450` | Muted text clears AA on the dark canvas | 8.0:1 on `--neutral-950` |
 
 Brand identity fixes `--orange-300` and `--orange-400`. A contrast failure resolves by pointing the semantic token at the matching deeper step, never by moving the brand value. `[human]`
 

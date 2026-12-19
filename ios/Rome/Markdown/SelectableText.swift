@@ -429,7 +429,7 @@ struct SelectableTextView: UIViewRepresentable {
     /// up; nil opens none.
     var start: SelectionStart? = nil
     /// The selection's colour and its handles'.
-    var tint: UIColor = UIColor(Palette.primaryText)
+    var tint: UIColor = UIColor(Palette.primary)
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 

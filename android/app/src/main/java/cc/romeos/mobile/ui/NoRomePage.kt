@@ -89,7 +89,7 @@ internal fun NoRomePage(phase: Phase.NoRome, model: AppModel) {
     ) {
         when (wait) {
             // It opens by itself: nothing to try again.
-            Wait.SettingUp -> Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) { CircularWavyProgressIndicator(color = MaterialTheme.colorScheme.tertiary) }
+            Wait.SettingUp -> Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) { CircularWavyProgressIndicator() }
             Wait.SetupFailed -> Button(onClick = {
                 // Coming back from the dashboard looks the Rome up again.
                 model.cloudPageOpened()

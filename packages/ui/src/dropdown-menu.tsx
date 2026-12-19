@@ -14,7 +14,7 @@ import { AutoPortal } from "./portal.js";
  * `<button data-variant="destructive">` matches without restating them.
  */
 const dropdownMenuItemVariants = cva(
-  "group/dropdown-menu-item relative flex items-center outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-8 data-[variant=destructive]:text-destructive dark:data-[variant=destructive]:text-destructive-fg dark:data-[variant=destructive]:focus:text-destructive-fg dark:data-[variant=destructive]:hover:text-destructive-fg dark:data-[variant=destructive]:*:[svg]:text-destructive-fg data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 data-[variant=destructive]:*:[svg]:text-destructive",
+  "group/dropdown-menu-item relative flex items-center outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 data-[variant=destructive]:*:[svg]:text-destructive",
   {
     variants: {
       // `touch` carries hover and focus-visible because a Radix item gets both

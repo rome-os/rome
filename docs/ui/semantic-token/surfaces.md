@@ -29,17 +29,17 @@ Each token names where a region sits in the stack, never how light the region is
 
 ## Theme mapping
 
-Every dark half, the pastel themes' included, maps the surfaces to the same steps of the [`--charcoal-*` ladder](../primitive-token/color-primitives.md), against its own palette, so the dark columns below hold for every theme. Every theme gives the `--neutral-*` and `--charcoal-*` scales its own values. Where two columns name the same step, the themes agree on the depth, never on the color.
+Ash's dark half maps the same steps as Ember's, against its own palette. Every theme gives the [`--neutral-*` scale](../primitive-token/color-primitives.md) its own values. Where two columns name the same step, the themes agree on the depth, never on the color.
 
 | Token | Ember light | Ember dark | Ash light | Slate light | Slate dark |
 |---|---|---|---|---|---|
-| `--background` | `--neutral-50` | `--charcoal-950` | `--neutral-50` | `--neutral-50` | `--charcoal-950` |
-| `--chat-canvas` | `--neutral-50` | `--charcoal-950` | `--neutral-50` | `--neutral-50` | `--charcoal-950` |
-| `--app-canvas` | `--neutral-25` | `--charcoal-950` | `--neutral-25` | `--neutral-0` | `--charcoal-950` |
-| `--surface` | `--neutral-25` | `--charcoal-700` | `--neutral-25` | `--neutral-0` | `--charcoal-700` |
-| `--surface-muted` | `--neutral-100` | `--charcoal-800` | `--neutral-150` | `--neutral-100` | `--charcoal-800` |
-| `--surface-elevated` | `--neutral-0` | `--charcoal-500` | `--neutral-0` | `--neutral-0` | `--charcoal-500` |
-| `--surface-hover` | `--neutral-200` | `--charcoal-600` | `--neutral-100` | `--neutral-100` | `--charcoal-600` |
+| `--background` | `--neutral-50` | `--neutral-950` | `--neutral-50` | `--neutral-50` | `--neutral-950` |
+| `--chat-canvas` | `--neutral-50` | `--neutral-950` | `--neutral-50` | `--neutral-50` | `--neutral-950` |
+| `--app-canvas` | `--neutral-25` | `--neutral-950` | `--neutral-25` | `--neutral-0` | `--neutral-950` |
+| `--surface` | `--neutral-25` | `--neutral-925` | `--neutral-25` | `--neutral-0` | `--neutral-900` |
+| `--surface-muted` | `--neutral-100` | `--neutral-850` | `--neutral-150` | `--neutral-100` | `--neutral-850` |
+| `--surface-elevated` | `--neutral-0` | `--neutral-850` | `--neutral-0` | `--neutral-0` | `--neutral-850` |
+| `--surface-hover` | `--neutral-200` | `--neutral-750` | `--neutral-100` | `--neutral-100` | `--neutral-750` |
 
 `--overlay` resolves to a `color-mix` expression rather than to a step. `--card` and `--popover` alias other tokens and carry no mapping of their own. `--color-sidebar` is a kit-level binding onto `--surface` with nothing behind it. `[mech]`
 
@@ -50,14 +50,14 @@ Every dark half, the pastel themes' included, maps the surfaces to the same step
 - The app canvas may resolve to white. Compact UI needs a brighter reading plane than chat prose. `[mech]`
 - A card may share the app canvas fill. Its border and grouping must carry the boundary when the fills collapse. `[mech]`
 - A control painted with `--background` may likewise share its enclosing card's fill inside an app. Its input border or control edge must remain sufficient without fill contrast. `[mech]`
-- The stack reverses between modes where its fills differ. In light a canvas is darker than a card, and a recessed region is darker still. In dark each layer rises one `--charcoal-*` step (.04 OKLab L) from the canvas, and a recessed region sits half a step above the canvas, so it stays darker than the card that holds it. Nothing in dark sits below the canvas. `[mech]`
-- Slate light resolves `--surface` and `--surface-elevated` to the same white. A layer that must read as floating carries a border or a shadow, never fill alone. `[mech]`
+- The stack reverses between modes where its fills differ. In light a canvas is darker than a card, and a recessed region is darker still. In dark every distinct layer rises from the canvas. `[mech]`
+- Two pairs collapse in some themes. Slate light resolves `--surface` and `--surface-elevated` to the same white, and every dark half resolves `--surface-muted` and `--surface-elevated` to the same step. A layer that must read as floating carries a border or a shadow, never fill alone. `[mech]`
 - `--surface-hover` states a transient fill. A row at rest takes `--surface`. `[mech]`
 - A fill changes only alongside its foreground partner. `[mech]`
 
 ## Examples
 
-- Positive: a code block inside a chat card set to `bg-surface-muted`. It reads as recessed in both modes: darker than the card, and in dark still a half step above the canvas.
+- Positive: a code block inside a chat card set to `bg-surface-muted`. It reads as recessed in light, and it stays the recessed role in dark, where the step is lighter than the canvas.
 - Positive: a dense repository list set directly on `bg-app-canvas`, with dividers and spacing carrying its rows.
 - Negative: a dropdown panel set to `bg-surface` with no border. It looks right in Ember light, where the card step sits below the elevated step. In Slate light both resolve to white, so the panel dissolves into the card behind it.
 - Negative: an app page set to `bg-chat-canvas`, which gives 14px UI copy the reading plane intended for 16px chat prose.

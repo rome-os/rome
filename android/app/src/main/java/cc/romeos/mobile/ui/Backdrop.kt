@@ -92,7 +92,7 @@ fun GlassSurface(
         shape = shape,
         color = if (backdrop == null) veil.compositeOver(MaterialTheme.colorScheme.background) else Color.Transparent,
         shadowElevation = shadowElevation,
-        border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
+        border = BorderStroke(0.5.dp, surfaceColors().hair),
         modifier = modifier,
     ) {
         if (backdrop == null) {

@@ -414,14 +414,14 @@ struct StackGameScreen: View {
                 let frame = layout.rect(game.tower[ring.level], level: ring.level, height: h - 2)
                 let p = CGFloat(progress)
                 let grown = frame.insetBy(dx: -14 * p, dy: -10 * p)
-                canvas.stroke(Path(roundedRect: grown, cornerRadius: Self.blockRadius + 6 * p, style: .continuous), with: .color(Palette.stackApp.opacity(1 - Double(p))), lineWidth: 2.5 - 1.5 * p)
+                canvas.stroke(Path(roundedRect: grown, cornerRadius: Self.blockRadius + 6 * p, style: .continuous), with: .color(Palette.primary.opacity(1 - Double(p))), lineWidth: 2.5 - 1.5 * p)
                 // A few sparks off the top edge.
                 for spark in 0..<6 {
                     let share = CGFloat(spark) / 5
                     let x = frame.minX + frame.width * share + (share - 0.5) * 60 * p
                     let y = frame.minY - 70 * p + 120 * p * p
                     let radius = 2.4 * (1 - p)
-                    canvas.fill(Path(ellipseIn: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)), with: .color(Palette.stackApp))
+                    canvas.fill(Path(ellipseIn: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)), with: .color(Palette.primary))
                 }
             }
         }

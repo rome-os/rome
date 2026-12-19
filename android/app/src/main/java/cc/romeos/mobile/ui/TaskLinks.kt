@@ -78,7 +78,7 @@ fun rememberTaskLinkMarkdown(content: String): TaskLinkMarkdown? {
     }
     val all by store.info.collectAsStateWithLifecycle()
     val known = ids.mapNotNull { all[it] }.associateBy { it.id }
-    val fill = LocalRomeColors.current.taskChip
+    val fill = surfaceColors().taskChip
     val text = MaterialTheme.colorScheme.onSurface
     val fallback = stringResource(R.string.task_chat)
     val marks = remember(known) {
@@ -172,7 +172,7 @@ enum class TaskMarkTone {
             Running -> status.running.copy(alpha = HUE)
             NeedsYou -> status.warning.copy(alpha = HUE)
             Done -> status.success.copy(alpha = HUE)
-            Failed -> LocalRomeColors.current.destructiveText.copy(alpha = HUE)
+            Failed -> MaterialTheme.colorScheme.error.copy(alpha = HUE)
             Quiet -> MaterialTheme.colorScheme.onSurfaceVariant
         }
     }

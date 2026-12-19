@@ -1,14 +1,103 @@
 import SwiftUI
 import UIKit
 
-/// The design's color tokens. Each one has a light and a dark value. The
-/// colors are generated from the token source the web and Android apps share
-/// (`packages/design-tokens`) into `PaletteTokens.generated.swift`; change
-/// them there and run `pnpm tokens`.
+/// The design's color tokens. Each one has a light and a dark value, taken
+/// from the design boards (Ember theme). OKLCH values were converted to sRGB.
 enum Palette {
+    static let bg = dynamic(0xF4F3EF, 0x0B0907)
+    static let sheet = dynamic(0xF4F3EF, 0x120F0D)
+    static let elevated = dynamic(0xFFFFFF, 0x191513)
+    /// The status mark's badge: lighter than the page in dark mode, so the emoji reads.
+    static let markFill = dynamic(0xFFFFFF, 0x4B433C)
+    static let bubble = dynamic(0xEBE4DA, 0x1C1916)
+    static let fill = dynamic(0xEFE9E1, 0x272320)
+    /// Behind a task link's name: the text colour, faint, so it reads on any
+    /// bubble, as the web's chip does (foreground at 7%). `fill` is nearly
+    /// the Agent's bubble in light, and the chip vanished on it.
+    static let taskChip = dynamic(rgba: (0x1A130F, 0.09), (0xFFFFFF, 0.12))
+    static let fillStrong = dynamic(0xE8E1D7, 0x2A2523)
+    static let pressed = dynamic(0xF1ECE5, 0x221E1C)
+    static let drawer = dynamic(0xECE7DF, 0x050404)
+    static let drawerField = dynamic(0xE3DCD1, 0x1E1A17)
+    /// A second-level page (Settings, an app, Apple Health): a sheet over
+    /// Chat or Apps. Gray in light, so white cards stand out; a step above
+    /// the black first level in dark, so its top edge reads.
+    static let secondaryPage = dynamic(0xEBE8E2, 0x1C1916)
+    /// A card on a second-level page: a step above `secondaryPage`.
+    static let secondaryCard = dynamic(0xFFFFFF, 0x2A2623)
+    /// An icon tile or a track inside a `secondaryCard`.
+    static let secondaryFill = dynamic(0xEFE9E1, 0x3A3430)
+    /// The picked segment raised out of a `secondaryFill` track.
+    static let segmentThumb = dynamic(0xFFFFFF, 0x5A524B)
+
+    static let fg = dynamic(0x1A130F, 0xF4F3EF)
+    static let sub = dynamic(0x7A6857, 0xB0A294)
+    /// A step fainter than `sub`: a recessive note, such as a pinned chat's hint.
+    static let faint = dynamic(0xA3968A, 0x80756B)
+    static let hair = dynamic(rgba: (0x1A130F, 0.09), (0xFFFFFF, 0.08))
+    static let glass = dynamic(rgba: (0xFFFFFF, 0.78), (0x1E1A17, 0.8))
+    static let grabber = dynamic(rgba: (0x1A130F, 0.18), (0xFFFFFF, 0.22))
+    static let scrim = dynamic(rgba: (0x1A130F, 0.25), (0x000000, 0.55))
+    /// The dim behind a half-height sheet (`SheetDim`, `SheetScrim`): the
+    /// page stays faintly there around the sheet.
+    static let sheetScrim = dynamic(rgba: (0x000000, 0.20), (0x000000, 0.45))
+    /// The page pushed aside by the open drawer: a step above the page,
+    /// below the agent bubble in dark.
+    static let drawerPage = dynamic(0xE4DED4, 0x151210)
+    static let cardShadow = dynamic(rgba: (0x3C2814, 0.16), (0x000000, 0.5))
+    static let softShadow = dynamic(rgba: (0x1A130F, 0.06), (0x000000, 0.3))
+    /// Under the chat header's avatar, name tag and status capsule.
+    static let avatarShadow = dynamic(rgba: (0x3C2814, 0.18), (0x000000, 0.35))
+
+    static let primary = dynamic(0xD86F4C, 0xD86F4C)
+    static let primaryIcon = dynamic(0xD86F4C, 0xE07C5A)
+    static let primarySoft = dynamic(rgba: (0xD86F4C, 0.14), (0xD86F4C, 0.2))
+    static let primaryText = dynamic(0xB4532F, 0xEE9A7C)
+
+    static let destructive = dynamic(0xE0232B, 0xFF6056)
+    /// The drawer's unread counts: the web sidebar's one red, the same in
+    /// light and dark, with white numerals.
+    static let unread = dynamic(0xE80010, 0xE80010)
+    static let dangerSoft = dynamic(rgba: (0xE0232B, 0.09), (0xFF6056, 0.14))
+    static let warning = dynamic(0xE9AB2B, 0xF3B94C)
+    static let warningText = dynamic(0x8A5600, 0xF7C15F)
+    static let warnSoft = dynamic(rgba: (0xE9AB2B, 0.17), (0xF3B94C, 0.14))
+    static let warnRing = dynamic(rgba: (0xE9AB2B, 0.55), (0xF3B94C, 0.45))
+    static let running = dynamic(0x0089ED, 0x39A3FF)
+    static let runningText = dynamic(0x0069CA, 0x58B0FF)
+    static let runningSoft = dynamic(rgba: (0x0089ED, 0.10), (0x39A3FF, 0.16))
+    static let success = dynamic(0x5B7A4A, 0x4AC06C)
+    /// A chart's plain bars, beside the highlighted ones.
+    static let chartBar = dynamic(0xE3DBCF, 0x45403B)
+    static let successSoft = dynamic(rgba: (0x5B7A4A, 0.12), (0x4AC06C, 0.14))
+    /// Under the picture viewer's round buttons (close, share) and its
+    /// pills (View original, Try again): the greys white at 14% and 18% make
+    /// on black, but opaque, so a light picture under them cannot wash out
+    /// their white icons and text. The viewer is dark in both appearances.
+    static let viewerButton = dynamic(0x242424, 0x242424)
+    static let viewerPill = dynamic(0x2E2E2E, 0x2E2E2E)
+    /// Apple's Health pink (system pink): only the heart on the Apple Health page wears it.
+    static let healthPink = dynamic(0xFF2D55, 0xFF375F)
+
     /// Letter tiles of apps with no icon, one per app by its name
     /// (`AppTile.colorIndex`), shared with the widget.
     static let appTiles: [Color] = AppTile.colors
+
+    /// The stacking game: its three block tiers from light to deep, the
+    /// base's stone, the ground under it, and the dusk its page shifts to
+    /// as the tower rises.
+    static let stackAction = dynamic(0xE2C79C, 0xB39466)
+    static let stackSkill = dynamic(0xB9784F, 0x95583A)
+    static let stackApp = primary
+    static let stackStone = dynamic(0xCBC2B4, 0x3B342E)
+    static let stackGround = dynamic(0xE7E1D7, 0x16120F)
+    static let stackDusk = dynamic(0xF0DCCB, 0x1C1114)
+    /// The giant "Rome" on the ground: a quiet neutral that reads clearly
+    /// against the ground.
+    static let stackWordmark = dynamic(0xD9D1C4, 0x28221E)
+    /// The Colosseum on the game's horizon: a few steps off the sky, at
+    /// any height of its dusk.
+    static let stackHorizon = dynamic(rgba: (0x1A130F, 0.06), (0xF4F3EF, 0.055))
 
     /// `from` blended toward `to` by `amount` (0…1), in each appearance.
     static func blend(_ from: Color, _ to: Color, _ amount: CGFloat) -> Color {
@@ -24,11 +113,11 @@ enum Palette {
         })
     }
 
-    static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
+    private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
         dynamic(rgba: (light, 1), (dark, 1))
     }
 
-    static func dynamic(rgba light: (UInt32, Double), _ dark: (UInt32, Double)) -> Color {
+    private static func dynamic(rgba light: (UInt32, Double), _ dark: (UInt32, Double)) -> Color {
         Color(UIColor { traits in
             let (hex, alpha) = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(

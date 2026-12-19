@@ -12,7 +12,6 @@ packages/ui/src/**/*.test.tsx
 packages/ui/src/test/
 !packages/web/src/lib/theme.ts
 !packages/web/src/lib/themes.ts
-!packages/web/src/lib/palettes.generated.ts
 !packages/web/src/lib/stored-preference.ts
 !packages/rome-node-core/package.json
 !packages/rome-node-core/tsconfig*.json

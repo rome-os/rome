@@ -8,9 +8,7 @@ A primitive holds a literal, or an expression over primitives on its own dimensi
 
 Every literal lives in a primitive. No semantic token and no component carries one of its own. `[mech]`
 
-The [aliasing direction](ui-tokens.md#terminology) decides who reads a primitive. On a dimension with no semantic tokens, a component reads the primitive through the utility bound to it. The iOS and Android apps' semantic names alias the color primitives too, so a step the apps read counts as consumed. `[mech]`
-
-A color primitive's value lives in `packages/design-tokens/tokens/` and nowhere else. Every other copy is generated from it. `[mech]`
+The [aliasing direction](ui-tokens.md#terminology) decides who reads a primitive. On a dimension with no semantic tokens, a component reads the primitive through the utility bound to it. `[mech]`
 
 ## Token docs
 
