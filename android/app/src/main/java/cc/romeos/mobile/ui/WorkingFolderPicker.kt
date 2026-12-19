@@ -100,7 +100,7 @@ fun WorkingFolderPicker(api: InstanceApi, onDismiss: () -> Unit, onPick: (Workin
     }
     val push: (FolderLevel) -> Unit = { levels = levels + it }
     val pop: () -> Unit = { levels = levels.dropLast(1) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = LocalRomeColors.current.sheet) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = LocalRomeColors.current.sheet, scrimColor = LocalRomeColors.current.sheetScrim) {
         BackHandler(enabled = levels.isNotEmpty(), onBack = pop)
         val level = levels.lastOrNull()
         val search = searches[level].orEmpty()

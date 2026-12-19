@@ -340,7 +340,7 @@ private fun TopBar(model: AppModel, status: UpdateStatus, instanceName: String?)
         }
     }
     if (switching) {
-        ModalBottomSheet(onDismissRequest = { switching = false }, containerColor = LocalRomeColors.current.sheet) {
+        ModalBottomSheet(onDismissRequest = { switching = false }, containerColor = LocalRomeColors.current.sheet, scrimColor = LocalRomeColors.current.sheetScrim) {
             InstancesSheet(model) { instance ->
                 switching = false
                 model.open(instance)

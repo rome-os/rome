@@ -170,6 +170,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
         drawerState = drawer,
         gesturesEnabled = !wide && task == null && agentPage == null,
         drawerContent = { if (!wide) chatList(false) },
+        scrimColor = LocalRomeColors.current.scrim,
     ) {
         Row(Modifier.fillMaxSize()) {
             Box(
