@@ -172,10 +172,9 @@ fun ChatDrawer(
                 // A row that moves to the top (a pin, a new chat) shows there while the list is at its top:
                 // the list keeps its first row in place otherwise, which would leave the new top row above it.
                 val top = if (folded) null else current.firstOrNull()?.id
-                val lastTop = remember { arrayOfNulls<String>(1) }
-                if (top != lastTop[0]) {
-                    if (lastTop[0] != null && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
-                    lastTop[0] = top
+                if (top != hold.lastTop) {
+                    if (hold.lastTop != null && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
+                    hold.lastTop = top
                 }
                 LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     val row: LazyListScope.(List<ConciergeChat>, Boolean) -> Unit = { list, isArchived ->
@@ -249,9 +248,12 @@ private fun DrawerContainer(pinned: Boolean, color: Color, content: @Composable 
 /**
  * The open chat outside Older when it opened stays out of Older while it is open, so reading it
  * never drops it into Older under the finger, as on iOS. Decided once, when the chat is first
- * found in the list.
+ * found in the list. Kept by the shell, with the list's top row as the drawer last drew it.
  */
 class OpenHold {
+    /** The list's top row as the drawer last drew it, kept with the list's place: a row that took the top since moves the list to it. */
+    var lastTop: String? = null
+
     private var decidedFor: String? = null
     private var held: String? = null
 

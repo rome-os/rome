@@ -114,8 +114,12 @@ fun WidgetCard(
             got.answered -> locked = true
             else -> if (!waits) reads++
         }
-        // Taken once the chat has settled in front: a Back gesture's preview of it, still
-        // cancellable, leaves the reply and its link waiting.
+    }
+    // Taken once the chat has settled in front: a Back gesture's preview of it, still cancellable,
+    // and the chat under the wide Settings card leave the reply and its link waiting. Keyed on the
+    // lifecycle too: the chat changes scenes, and so lifecycles, as the card over it closes.
+    LaunchedEffect(reply, lifecycle) {
+        val got = reply ?: return@LaunchedEffect
         lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
         val mine = takeReply() != null
         if (mine && got.ok && !got.answered) got.open?.let(open)
