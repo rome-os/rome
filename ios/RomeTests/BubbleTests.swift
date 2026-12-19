@@ -19,12 +19,17 @@ import UIKit
         }
     }
 
-    @Test func inDarkItIsNeitherThePageNorTheBubble() {
+    /// The dark drawer board sits a layer above the page, so the pushed page
+    /// keeps the page color and the board stands out against it.
+    @Test func inDarkThePageStaysBelowTheDrawer() {
         let page = rgb(Palette.drawerPage, dark: true)
-        #expect(page != rgb(Palette.bg, dark: true))
-        #expect(page != rgb(Palette.bubble, dark: true))
-        // Between the two.
-        #expect(page[0] > rgb(Palette.bg, dark: true)[0] && page[0] < rgb(Palette.bubble, dark: true)[0])
+        #expect(page == rgb(Palette.bg, dark: true))
+        #expect(page[0] < rgb(Palette.drawer, dark: true)[0])
+    }
+
+    @Test func inLightThePageDimsUnderTheDrawer() {
+        let page = rgb(Palette.drawerPage, dark: false)
+        #expect(page[0] < rgb(Palette.bg, dark: false)[0])
     }
 }
 
