@@ -181,7 +181,7 @@ sealed interface Part {
     }
 }
 
-/** A file on a message. A local send keeps the picked original until the server row replaces it. */
+/** A message attachment. Only a local preview carries the picked original. */
 data class Upload(val name: String, val link: String, val picked: OutgoingFile? = null) {
     fun picture(thumb: String) = Picture(link, thumb, name, picked = picked)
 
@@ -191,6 +191,8 @@ data class Upload(val name: String, val link: String, val picked: OutgoingFile? 
         val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "heic", "gif", "webp")
         private val LINE = Regex("""^- File \d+: \[(.*)]\(<(.+)>\)$""")
         private val ASSET = Regex("""^/api/assets/[0-9a-f]{32}\.[a-z0-9]{1,8}$""")
+
+        fun fromParts(parts: List<Part>) = split(parts.filterIsInstance<Part.Text>().joinToString("\n\n") { it.text })
 
         /**
          * The text the guardian wrote, and the files listed after it. Only the server's own

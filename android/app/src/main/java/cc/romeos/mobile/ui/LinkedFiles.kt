@@ -50,7 +50,7 @@ fun rememberChatLinks(api: InstanceApi, notices: SnackbarHostState, openTask: (S
  * the share sheet. A folder or a file no route serves says it cannot be opened here. A task link
  * opens its task chat over the chat. Any other link opens as the system opens it.
  */
-private class ChatLinkOpener(
+internal class ChatLinkOpener(
     private val context: Context,
     private val api: InstanceApi,
     private val scope: CoroutineScope,
@@ -80,7 +80,7 @@ private class ChatLinkOpener(
         }
     }
 
-    private fun open(file: LinkedFile) {
+    fun open(file: LinkedFile) {
         // A second tap while the first downloads opens nothing more.
         if (opening) return
         opening = true

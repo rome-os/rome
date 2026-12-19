@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -79,6 +78,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -584,7 +584,7 @@ private fun QuoteBar(quote: Quote, onCancel: () -> Unit) {
             )
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClickLabel = cancel, onClick = onCancel).semantics { contentDescription = cancel },
+                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onCancel).semantics { contentDescription = cancel },
             ) {
                 Icon(RomeIcons.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
             }
@@ -592,44 +592,38 @@ private fun QuoteBar(quote: Quote, onCancel: () -> Unit) {
     }
 }
 
-/**
- * The picked files at the top of the field: a 64 dp tile each, with an × in its corner, then a
- * tile with a spinner for each file still being read.
- */
 @Composable
 private fun Thumbnails(files: List<PickedFile>, loading: Int, onRemove: (PickedFile) -> Unit) {
-    val remove = stringResource(R.string.remove)
     Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 18.dp),
+        Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for (file in files) {
-            Box {
-                val tile = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))
-                if (Upload(file.file.name, file.localUri).isImage) {
-                    AsyncImage(model = file.localUri, contentDescription = file.file.name, contentScale = ContentScale.Crop, modifier = tile.background(MaterialTheme.colorScheme.surfaceContainer))
+            val name = file.file.name
+            val photo = Upload(name, file.localUri).isImage
+            val remove = stringResource(R.string.remove_item, name)
+            val tile = Modifier.size(if (photo) 64.dp else 180.dp, 64.dp)
+                .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+            Box(tile) {
+                if (photo) {
+                    AsyncImage(model = file.localUri, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
                 } else {
-                    Column(
-                        tile.background(MaterialTheme.colorScheme.surfaceContainer).padding(6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(RomeIcons.File, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                        Text(file.file.name, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.align(Alignment.CenterStart).padding(start = 10.dp, end = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(RomeIcons.File, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     }
                 }
                 Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 14.dp, y = (-14).dp)
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .clickable { onRemove(file) }
-                        .semantics { contentDescription = remove },
+                    contentAlignment = if (photo) Alignment.TopEnd else Alignment.Center,
+                    modifier = Modifier.align(if (photo) Alignment.TopEnd else Alignment.CenterEnd)
+                        .size(48.dp)
+                        .clickable(role = Role.Button) { onRemove(file) }
+                        .semantics { contentDescription = remove }
+                        .padding(4.dp),
                 ) {
-                    Box(Modifier.size(20.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(RomeIcons.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                    Box(Modifier.size(20.dp).background(MaterialTheme.colorScheme.inverseSurface, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(RomeIcons.Close, contentDescription = null, tint = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.size(14.dp))
                     }
                 }
             }

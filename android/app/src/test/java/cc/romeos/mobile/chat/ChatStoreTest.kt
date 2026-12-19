@@ -950,6 +950,54 @@ class ChatStoreTest {
         assertEquals(listOf("a.jpg", "b.jpg"), reopened.files.map { it.file.name })
     }
 
+    @Test fun receiptReplacesLocalPhotosAndFilesBeforeTheMessageListCatchesUp() {
+        checkUploadedFiles(withReceipt = true)
+    }
+
+    @Test fun withoutReceiptContentOnlyLocalPhotosStayAvailableUntilRefresh() {
+        checkUploadedFiles(withReceipt = false)
+    }
+
+    private fun checkUploadedFiles(withReceipt: Boolean) = runBlocking {
+        val drafts = drafts()
+        val chat = store(drafts)
+        val photo = drafts.workingFile()!!.apply { writeText("photo") }
+        val pdf = drafts.workingFile()!!.apply { writeText("pdf") }
+        val imageLink = "/api/assets/0123456789abcdef0123456789abcdef.png"
+        val pdfLink = "/api/assets/0123456789abcdef0123456789abcdef.pdf"
+        val stored = listOf(Upload("photo.png", imageLink), Upload("report.pdf", pdfLink))
+        val content = """[{"type":"text","content":"here\n\n- File 1: [photo.png](<$imageLink>)\n- File 2: [report.pdf](<$pdfLink>)"}]"""
+        if (withReceipt) {
+            answer("/api/chat/sessions/c1/turns", json(JsonObject(mapOf("content" to JsonPrimitive(content))).toString()))
+        }
+        val page = CountDownLatch(1)
+        holdPage = page
+        try {
+            chat.send("here", listOf(
+                PickedFile(OutgoingFile("photo.png", "application/octet-stream", photo), "file://$photo"),
+                PickedFile(OutgoingFile("report.pdf", "application/pdf", pdf), "file://$pdf"),
+            ))
+            waitFor { requests.any { it.url.encodedPath == MESSAGES } }
+            drafts.flush()
+            val row = chat.state.value.rows.filterIsInstance<Row.UserText>().single()
+            assertEquals(SendState.Sent, row.state)
+            if (withReceipt) assertEquals(stored, row.uploads)
+            else assertNull(ChatLinks.attachment(row.uploads.last()))
+            assertEquals(!withReceipt, photo.isFile)
+            assertFalse(pdf.exists())
+            val id = inputIdOf(sends().single())
+            val encoded = JsonPrimitive(content)
+            answer(MESSAGES, json("""{"messages":[{"id":"$id","sessionId":"c1","role":"user","createdAt":"2026-12-15T10:00:00Z","content":$encoded}]}"""))
+        } finally {
+            page.countDown()
+        }
+        waitFor { chat.state.value.rows.any { it is Row.UserText && it.messageId != null } }
+        drafts.flush()
+        assertEquals(stored, chat.state.value.rows.filterIsInstance<Row.UserText>().single().uploads)
+        assertFalse(photo.exists())
+        chat.stop()
+    }
+
     @Test fun anOpenGalleryCanShareAfterTheStoredRowReplacesThePhoto() = runBlocking {
         val drafts = drafts()
         val chat = store(drafts)

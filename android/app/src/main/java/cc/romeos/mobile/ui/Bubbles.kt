@@ -34,12 +34,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.ChatLinks
 import cc.romeos.mobile.chat.ElementPick
 import cc.romeos.mobile.chat.LinkTargets
 import cc.romeos.mobile.chat.Picture
@@ -143,7 +147,7 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                                     )
                                 }
                             }
-                            for (file in files) FileChip(file.name, onPrimary = true)
+                            for (file in files) FileChip(file, selecting) { menu = true }
                         }
                     }
                     row.mark?.let { MarkBadge(it, Modifier.align(Alignment.TopStart)) }
@@ -343,21 +347,23 @@ private fun uploadGallery(images: List<Upload>): List<Picture> =
 fun imageAddress(link: String, width: Int): String = Pictures.address(link, ImageAuth.session?.origin, width)
 
 @Composable
-private fun FileChip(name: String, onPrimary: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-        Icon(
-            RomeIcons.AttachFile,
-            contentDescription = null,
-            tint = if (onPrimary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp),
-        )
+private fun FileChip(upload: Upload, selecting: Boolean, onLongClick: () -> Unit) {
+    val opener = LocalUriHandler.current as? ChatLinkOpener
+    val file = remember(upload) { ChatLinks.attachment(upload) }
+    val action = if (file != null && opener != null && !selecting) {
+        Modifier.combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = { opener.open(file) })
+    } else Modifier
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = action.padding(vertical = 4.dp)) {
+        val color = MaterialTheme.colorScheme.onPrimary
+        Icon(RomeIcons.AttachFile, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
         Spacer(Modifier.size(6.dp))
         Text(
-            name,
+            upload.name,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (onPrimary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            color = color,
+            textDecoration = if (file != null) TextDecoration.Underline else null,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.MiddleEllipsis,
         )
     }
 }

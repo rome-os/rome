@@ -116,6 +116,17 @@ object TaskLinks {
 }
 
 object ChatLinks {
+    /** Only server files can be opened from a bubble. A picked file can still have a local URI. */
+    fun attachment(upload: Upload): LinkedFile? {
+        if (!upload.link.startsWith("/api/assets/") && !upload.link.startsWith("/projects/")) return null
+        val file = (classify(upload.link, null) as? ChatLink.File)?.file ?: return null
+        // Keep the original name instead of the asset id, without changing the stored file type.
+        val name = upload.name
+        if (name.isBlank() || name == "." || name == ".." || '/' in name || '\\' in name) return file
+        if (!name.substringAfterLast('.', "").equals(file.name.substringAfterLast('.', ""), ignoreCase = true)) return file
+        return file.copy(name = name)
+    }
+
     /**
      * Classifies a link a reply wrote, as the iOS app does (`AppLinks.chatLink`). A relative
      * link, as Markdown gives `/projects/…`, is on the instance, as is a full one to its origin.
