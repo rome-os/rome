@@ -117,7 +117,13 @@ fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) 
         }
         onDispose { workspace.connections.browser = null }
     }
-    FullScreenSheet(shown = pages.takeIf { it.isNotEmpty() }, onDismiss = workspace::closeSettings) { shownPages ->
+    // A drag down closes Settings from its first page only: a page it opened (Send feedback, a
+    // sign-in) can hold what the guardian typed, and Back leaves it a page at a time.
+    FullScreenSheet(
+        shown = pages.takeIf { it.isNotEmpty() },
+        onDismiss = workspace::closeSettings,
+        canDrag = pages.size <= 1,
+    ) { shownPages ->
         CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
             SettingsPages(workspace, app, shownPages)
         }

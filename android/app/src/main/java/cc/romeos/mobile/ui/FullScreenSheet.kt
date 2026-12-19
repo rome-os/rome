@@ -15,12 +15,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -44,20 +41,12 @@ fun <T : Any> FullScreenSheet(
     canDrag: Boolean = true,
     content: @Composable (T) -> Unit,
 ) {
-    // What it showed, for it to draw while it lowers.
-    val last = remember { Last<T>() }
-    if (shown != null) last.value = shown
-    val value = shown ?: last.value ?: return
-    // Each opening after the last one left is a sheet of its own, so it rises from the bottom
-    // whatever the last one did. Counted in saved state, so a recreated activity (a new
-    // appearance) restores the open sheet and what its pages hold.
-    var opening by rememberSaveable { mutableIntStateOf(0) }
-    key(opening) {
-        Sheet(shown, value, onDismiss, canDrag, content) {
-            last.value = null
-            opening++
-        }
-    }
+    // What it showed, for it to draw while it lowers. Once it is down it leaves composition, so
+    // the next opening is a sheet of its own and rises from the bottom whatever this one did.
+    var last by remember { mutableStateOf<T?>(null) }
+    if (shown != null && shown != last) last = shown
+    val value = shown ?: last ?: return
+    Sheet(shown, value, onDismiss, canDrag, content) { last = null }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,8 +118,3 @@ private fun <T : Any> Sheet(
 
 /** The room above the sheet, under the status bar. */
 private val SHEET_GAP = 12.dp
-
-/** What the sheet showed last, for it to draw while it lowers. */
-private class Last<T : Any> {
-    var value: T? = null
-}
