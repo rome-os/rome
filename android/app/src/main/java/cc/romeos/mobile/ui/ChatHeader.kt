@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -70,8 +71,8 @@ fun agentDisplayName(name: String?): String = name ?: stringResource(R.string.ro
 fun MascotAvatar(size: Dp, busy: Boolean, modifier: Modifier = Modifier, pokes: Int = 0) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        modifier = modifier.size(size).border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+        color = surfaceColors().elevated,
+        modifier = modifier.size(size).border(0.5.dp, surfaceColors().hair, CircleShape),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Mascot(Modifier.height(size * 28f / 50f), alive = busy, blinks = true, pokes = pokes)
@@ -132,8 +133,8 @@ fun FloatingChatHeader(
     onSettings: (() -> Unit)? = null,
     /** The Rome is still opening (what shows is what this phone kept): the drawer button turns. */
     opening: Boolean = false,
+    page: Color = MaterialTheme.colorScheme.background,
 ) {
-    val page = MaterialTheme.colorScheme.background
     Box(
         modifier
             .fillMaxWidth()
@@ -186,17 +187,14 @@ fun GlassCircleButton(onClick: () -> Unit, label: String, content: @Composable (
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = glass(),
+        color = surfaceColors().glass,
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.5.dp, surfaceColors().hair),
         modifier = Modifier.size(44.dp).semantics { contentDescription = label },
     ) {
         Box(contentAlignment = Alignment.Center) { content() }
     }
 }
-
-@Composable
-internal fun glass() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.88f)
 
 /**
  * The Concierge's identity in the middle of the header: a round avatar with the mascot, a
@@ -264,9 +262,9 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
 private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = surfaceColors().elevated,
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.5.dp, surfaceColors().hair),
         modifier = modifier,
     ) { content() }
 }
@@ -282,9 +280,9 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
     val waiting = stringResource(R.string.task_needs_you)
     Surface(
         shape = RoundedCornerShape(50),
-        color = glass(),
+        color = surfaceColors().glass,
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.5.dp, surfaceColors().hair),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(

@@ -110,7 +110,12 @@ fun WorkingFolderPicker(api: InstanceApi, onDismiss: () -> Unit, onPick: (Workin
     }
     val push: (FolderLevel) -> Unit = { levels = levels + it }
     val pop: () -> Unit = { levels = levels.dropLast(1) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheet,
+        containerColor = surfaceColors().sheet,
+        scrimColor = surfaceColors().sheetScrim,
+    ) {
         BackHandler(enabled = levels.isNotEmpty(), onBack = pop)
         val level = levels.lastOrNull()
         val search = searches[level].orEmpty()
@@ -354,7 +359,7 @@ internal fun SearchField(value: String, onChange: (String) -> Unit, placeholder:
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp))
+            .background(surfaceColors().fill, RoundedCornerShape(12.dp))
             .heightIn(min = 40.dp)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

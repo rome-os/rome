@@ -95,7 +95,12 @@ fun ReportSheet(target: ReportTarget, send: suspend (String) -> Unit, onDismiss:
             }
         }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheet,
+        containerColor = surfaceColors().sheet,
+        scrimColor = surfaceColors().sheetScrim,
+    ) {
         Column(Modifier.fillMaxSize().imePadding().padding(start = 24.dp, end = 24.dp, bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -135,10 +140,10 @@ fun ReportSheet(target: ReportTarget, send: suspend (String) -> Unit, onDismiss:
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(FieldShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .background(surfaceColors().elevated)
                                     .padding(14.dp),
                             )
-                            Box(Modifier.fillMaxWidth().clip(FieldShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                            Box(Modifier.fillMaxWidth().clip(FieldShape).background(surfaceColors().elevated)) {
                                 FormField(
                                     value = note,
                                     onValueChange = { note = it },

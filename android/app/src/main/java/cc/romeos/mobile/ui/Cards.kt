@@ -300,10 +300,16 @@ fun SettledLine(title: String, outcome: Outcome) {
 }
 
 @Composable
+internal fun chatCardColors() = CardDefaults.outlinedCardColors(
+    containerColor = surfaceColors().elevated,
+    contentColor = MaterialTheme.colorScheme.onSurface,
+)
+
+@Composable
 internal fun CardFrame(content: @Composable () -> Unit) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        colors = chatCardColors(),
     ) {
         Column(Modifier.padding(16.dp)) { content() }
     }

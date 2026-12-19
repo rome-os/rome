@@ -133,12 +133,12 @@ fun chatMarkdownTypography(color: Color = Color.Unspecified): MarkdownTypography
 /** Text in the theme's text color; inline code on the quiet fill code blocks take. */
 @Composable
 fun chatMarkdownColors(): MarkdownColors {
-    val fill = MaterialTheme.colorScheme.surfaceContainerHighest
+    val fill = surfaceColors().fill
     return markdownColor(
         text = MaterialTheme.colorScheme.onSurface,
         codeBackground = fill,
         inlineCodeBackground = fill,
-        dividerColor = hairline(),
+        dividerColor = surfaceColors().hair,
         tableBackground = Color.Transparent,
     )
 }
@@ -155,10 +155,6 @@ fun chatMarkdownPadding(): MarkdownPadding = markdownPadding(
 
 @Composable
 fun chatMarkdownDimens(): MarkdownDimens = markdownDimens(dividerThickness = 1.dp)
-
-/** A hairline: a rule, or the line between a table's rows. */
-@Composable
-private fun hairline() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
 
 /**
  * The message's blocks, one under another, [BlockSpacing] apart. The library's own column puts a
@@ -213,7 +209,7 @@ fun chatMarkdownComponents(): MarkdownComponents = markdownComponents(
     orderedList = { ChatList(it, ordered = true) },
     unorderedList = { ChatList(it, ordered = false) },
     blockQuote = { Quote(it) },
-    horizontalRule = { Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(hairline())) },
+    horizontalRule = { Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(surfaceColors().hair)) },
     table = { Table(it) },
 )
 
@@ -276,7 +272,7 @@ private fun CodePanel(code: String) {
     Box(
         Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(14.dp)),
+            .background(surfaceColors().fill, RoundedCornerShape(14.dp)),
     ) {
         Text(
             code,
@@ -377,7 +373,7 @@ private fun Table(model: MarkdownComponentModel) {
     val columns = rows.first().size
     val aligns = remember(model.node, model.content) { alignments(model.node, model.content) }
     val style = model.typography.table
-    val line = hairline()
+    val line = surfaceColors().hair
     Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
         TableLayout(columns = columns, rows = rows.size, line = line) {
             for ((rowIndex, row) in rows.withIndex()) {
