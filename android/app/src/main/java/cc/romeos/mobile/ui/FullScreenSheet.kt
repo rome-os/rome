@@ -48,16 +48,33 @@ fun <T : Any> FullScreenSheet(
     )
     if (shown != null) last.value = shown
     var lowered by remember { mutableStateOf(shown == null) }
+    val latest by rememberUpdatedState(shown)
     LaunchedEffect(shown == null) {
         if (shown != null) {
             lowered = false
         } else if (!lowered) {
-            last.closing = true
-            state.hide()
-            last.closing = false
-            lowered = true
-            last.value = null
+            try {
+                last.closing = true
+                state.hide()
+            } finally {
+                last.closing = false
+                // However the lowering ends (a finger that caught it too), the sheet leaves, unless
+                // it was opened again meanwhile: then the branch above raises it.
+                if (latest == null) {
+                    lowered = true
+                    last.value = null
+                } else {
+                    last.reopened = true
+                }
+            }
         }
+    }
+    // Opened again before it was down: it rises from where the lowering stopped. Its own effect,
+    // as the cut-short lowering may end after the opening's effect has run.
+    LaunchedEffect(last.reopened) {
+        if (!last.reopened) return@LaunchedEffect
+        state.show()
+        last.reopened = false
     }
     val current = shown ?: last.value.takeUnless { lowered } ?: return
     // Below the status bar, with a gap that shows the dimmed chat: plainly a sheet over it.
@@ -84,4 +101,5 @@ private val SHEET_GAP = 12.dp
 private class Last<T : Any> {
     var value: T? = null
     var closing = false
+    var reopened by mutableStateOf(false)
 }

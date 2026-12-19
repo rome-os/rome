@@ -54,8 +54,8 @@ import java.time.format.DateTimeFormatter
  */
 @Composable
 fun ChatSettingsSheet(workspace: Workspace, session: ChatSettingsSession?) {
-    // A drag down would drop edits that wait for Save: only the close button and Back drop them.
-    val edited = session?.let { it.canSave(it.state.collectAsStateWithLifecycle().value) } == true
+    // A drag down would drop edits, even ones Save cannot send yet: only the close button and Back drop them.
+    val edited = session?.let { it.edited(it.state.collectAsStateWithLifecycle().value) } == true
     FullScreenSheet(shown = session, onDismiss = workspace::closeChatSettings, canDrag = !edited) { shown ->
         ChatSettingsPage(workspace, shown, onClose = workspace::closeChatSettings)
     }
