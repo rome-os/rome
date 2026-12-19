@@ -365,8 +365,15 @@ const KNOWN_FAILURES: KnownFailure[] = [
   },
   {
     pair: "ring/input",
-    why: "Same ring step against the unchecked Switch track in the two warm light themes. Slate clears it comfortably because its ring is ink rather than accent.",
-    measured: { "ember/light": 2.91, "ash/light": 2.78 },
+    why: "Same ring step against the unchecked Switch track in the two warm light themes. Slate clears it comfortably because its ring is ink rather than accent. The pastel dark themes keep the shared field edge, so a field still shows on a popover, and their 500 ring meets it a little under the bar.",
+    measured: {
+      "ember/light": 2.91,
+      "ash/light": 2.78,
+      "sky/dark": 2.77,
+      "mint/dark": 2.84,
+      "lavender/dark": 2.88,
+      "blossom/dark": 2.82,
+    },
   },
 ];
 

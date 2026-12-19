@@ -94,7 +94,9 @@ const DARK_SURFACES = {
   "border-subtle": "var(--charcoal-600)",
   "surface-elevated": "var(--charcoal-500)",
   secondary: "var(--charcoal-400)",
-  accent: "var(--charcoal-400)",
+  // A focused or hovered menu row: two steps above the popover, so keyboard
+  // focus shows where a menu row hides its outline.
+  accent: "var(--charcoal-300)",
   border: "var(--charcoal-300)",
   input: "var(--charcoal-300)",
   "border-strong": "var(--charcoal-100)",
@@ -686,9 +688,9 @@ const pastelDark = (accent: PastelAccent) =>
   ({
     ...DARK_SURFACES,
     // The ring is the accent's 500, held to 3:1 against the 200 primary fill,
-    // so the field edge and the secondary fill take a darker step than the
-    // other themes' for the ring to clear 3:1 on them too.
-    input: "var(--charcoal-500)",
+    // so the secondary fill takes a darker step than the other themes' for the
+    // ring to clear 3:1 on it too. The field edge keeps the shared step, so a
+    // field still shows on a popover; the ring meets it at about 2.8:1.
     secondary: "var(--charcoal-500)",
     foreground: "var(--neutral-50)",
     "surface-foreground": "var(--neutral-50)",
