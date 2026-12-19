@@ -62,11 +62,11 @@ const BUILTIN_MERMAID_THEMES: Record<
     },
     dark: {
       tokens: {
-        foreground: "#f4f3ef",
+        foreground: "#fbfaf7",
         surface: "#25211e",
         surfaceMuted: "#201c19",
         primary: "#c05433",
-        line: "#b0a294",
+        line: "#bcb8b3",
       },
     },
   },

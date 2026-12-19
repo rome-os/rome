@@ -23,11 +23,11 @@ function renderMd(md: string) {
 // pinned by `@rome-os/ui`'s own suite. What is dashboard-owned, and tested
 // here, is the two things the wrapper adds: react-router navigation for in-app
 // hrefs, and the explicit Mermaid palette per theme × mode.
-/** A built-in theme's `primary`, resolved through its palette to the hex the diagrams take. */
-function themePrimary(id: string, mode: "light" | "dark"): string {
+/** A built-in theme's semantic color, resolved through its palette to the hex the diagrams take. */
+function themeColor(id: string, mode: "light" | "dark", token: string): string {
   const theme = BUILTIN_THEMES.find((t) => t.id === id);
   if (!theme) throw new Error(`no theme ${id}`);
-  const value = theme[mode].primary ?? "";
+  const value = theme[mode][token] ?? "";
   const step = value.match(/^var\(--([a-z0-9-]+)\)$/)?.[1];
   return (step ? theme.palette[step] : value) ?? "";
 }
@@ -61,7 +61,7 @@ describe("Markdown (dashboard wrapper)", () => {
     ["ember", "light", "#fdfcf9", "#1a130f", "#8a7868"],
     ["ember", "dark", "#25211e", "#f4f3ef", "#c0b4a7"],
     ["ash", "light", "#fefdfb", "#1a130f", "#7a6857"],
-    ["ash", "dark", "#25211e", "#f4f3ef", "#b0a294"],
+    ["ash", "dark", "#25211e", "#fbfaf7", "#bcb8b3"],
     ["slate", "light", "#ffffff", "#0a0a0a", "#737373"],
     ["slate", "dark", "#222222", "#fafafa", "#a1a1a1"],
     ["sky", "light", "#fdfdfe", "#131416", "#626366"],
@@ -83,9 +83,8 @@ describe("Markdown (dashboard wrapper)", () => {
     });
   });
 
-  // Ember and Ash hold their palettes as hex, so the diagram accent is checked
-  // against the `primary` fill themes.ts declares, and a fill change cannot
-  // miss this copy.
+  // Ember and Ash keep the fill as a hex step, so the diagram accent is checked
+  // against the `primary` themes.ts declares, and a fill change cannot miss it.
   it.each([
     ["ember", "light"],
     ["ember", "dark"],
@@ -93,7 +92,9 @@ describe("Markdown (dashboard wrapper)", () => {
     ["ash", "dark"],
   ] as const)("accents %s %s diagrams with the theme's primary fill", (theme, resolved) => {
     const mermaidTheme = readMarkdownMermaidTheme(getBuiltinMermaidTheme(theme, resolved));
-    expect(mermaidTheme.themeVariables.activationBkgColor).toBe(themePrimary(theme, resolved));
+    expect(mermaidTheme.themeVariables.activationBkgColor).toBe(
+      themeColor(theme, resolved, "primary"),
+    );
   });
 
   it("leaves unknown theme names to the computed-style resolver", () => {
