@@ -33,6 +33,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -284,8 +285,9 @@ fun ThreadLayer(
             }
         }
         // A message that joins the chain's end, such as the guardian's send and its answer,
-        // comes into view above the composer.
-        val margin = with(density) { (bottom + 12.dp).roundToPx() }
+        // comes into view above the composer. The margin is read as each frame comes: back from under
+        // a screen over the chat, the composer is measured a frame after the chain is drawn.
+        val margin by rememberUpdatedState(with(density) { (bottom + 12.dp).roundToPx() })
         val lastRow = view.rows.lastOrNull()?.key
         LaunchedEffect(lastRow) {
             // Only a row that came in moves it: back from under a screen over the chat, the chain stays where it was read.
