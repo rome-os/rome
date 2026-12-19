@@ -216,7 +216,7 @@ ${row("keep", "Trip planning", { hint: "Pinned" })}${row("tag", "Weekly report",
     const bars = [0.4, 0.7, 0.55, 1, 0.8, 0.35, 0.6]
       .map(
         (h, i) =>
-          `<span style="flex:1;height:${Math.round(h * 56)}px;border-radius:4px;background:${i === 3 ? this.col("primary-icon") : this.col("chart-bar")}"></span>`,
+          `<span style="flex:1;height:${Math.round(h * 56)}px;border-radius:4px;background:${i === 3 ? this.col("primary") : this.col("chart-bar")}"></span>`,
       )
       .join("");
     const body = `<div style="padding-top:${this.top()}px"><div style="display:flex;justify-content:flex-end;padding:4px 12px"><span style="width:40px;height:40px;display:grid;place-items:center;${this.glass(20)}">${this.icon("close", 20)}</span></div>
