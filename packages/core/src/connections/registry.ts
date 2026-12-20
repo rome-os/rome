@@ -1,6 +1,6 @@
 // Connection lifecycle registry. Vocabulary: docs/design/connections.md.
 
-import { Effect, Layer, ManagedRuntime, Schedule } from "effect";
+import { Effect, Fiber, Layer, ManagedRuntime, Schedule } from "effect";
 import type { DrizzleTx } from "../db/index.js";
 import { KeyedMutex } from "../lib/keyed-mutex.js";
 import { createLogger, type Logger } from "../logger.js";
@@ -246,6 +246,8 @@ export class ConnectionRegistry {
    *  Stopping waits for both, so no renewal lands after teardown. */
   private readonly renewalsRunning = new Set<Promise<void>>();
   private readonly renewalPasses = new Set<RenewalPass>();
+  /** The renewal timer {@link startRenewal} started, until it is stopped. */
+  private renewalSchedule: Fiber.Fiber<unknown> | null = null;
 
   constructor(deps: ConnectionRegistryDeps) {
     this.store = deps.repository;
@@ -397,6 +399,9 @@ export class ConnectionRegistry {
    *  the long-poll finish) completes before the process moves on to telemetry
    *  flush and exit. */
   async stopAll(): Promise<void> {
+    const schedule = this.renewalSchedule;
+    this.renewalSchedule = null;
+    if (schedule) await this.runtime.runPromise(Fiber.interrupt(schedule));
     const actors = [...this.groups.values()];
     this.groups.clear();
     for (const actor of actors) {
@@ -714,15 +719,19 @@ export class ConnectionRegistry {
   /** Renew expiring credentials every few minutes, ahead of their expiry. The
    *  first pass runs at once, so a credential expiring right after boot (or one
    *  boot couldn't renew) doesn't wait a full interval. Passes never overlap: a
-   *  slow pass delays the next one. Returns a stop function for shutdown. */
+   *  slow pass delays the next one. Returns a stop function for shutdown;
+   *  {@link stopAll} stops it too. */
   startRenewal(opts: { intervalMs?: number; windowMs?: number } = {}): () => void {
     const windowMs = opts.windowMs ?? RENEWAL_WINDOW_MS;
     const pass = Effect.promise(() => this.renewExpiring(windowMs));
+    this.renewalSchedule?.interruptUnsafe();
     const fiber = this.runtime.runFork(
       Effect.repeat(pass, Schedule.spaced(opts.intervalMs ?? RENEWAL_INTERVAL_MS)),
     );
+    this.renewalSchedule = fiber;
     return () => {
       fiber.interruptUnsafe();
+      if (this.renewalSchedule === fiber) this.renewalSchedule = null;
     };
   }
 

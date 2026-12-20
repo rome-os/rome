@@ -1411,6 +1411,73 @@ describe("ConnectionRegistry renewal on a timer", () => {
     }
   });
 
+  it("stops the timer when Connections stop", async () => {
+    const { ledger, close } = makeLedger();
+    const registry = new ConnectionRegistry({ repository: ledger });
+    const renewExpiring = rs.spyOn(registry, "renewExpiring");
+    try {
+      registry.startRenewal({ intervalMs: 10, windowMs: 40 });
+      await rs.waitFor(() => expect(renewExpiring).toHaveBeenCalled());
+      await registry.stopAll();
+      const calls = renewExpiring.mock.calls.length;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(renewExpiring).toHaveBeenCalledTimes(calls);
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("renews again a connection whose renewal in a pass ended while that pass still runs", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    const renewed: string[] = [];
+    let finishSlow: (cred: Credential) => void = () => {};
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      severalAccounts: true,
+      auth: {
+        ...descriptor.auth,
+        renew: (cred: Credential) => {
+          const token = (cred.material as { accessToken: string }).accessToken;
+          renewed.push(token);
+          if (token === "slow") {
+            return new Promise<Credential>((resolve) => {
+              finishSlow = resolve;
+            });
+          }
+          // Still inside the window, so the next pass renews it again.
+          return Promise.resolve({
+            material: { accessToken: token },
+            expiresAt: new Date(Date.now() + 30_000),
+          });
+        },
+      },
+    });
+    try {
+      for (const token of ["slow", "fast"]) {
+        const conn = await registry.connectAnother("fake-oauth-provider");
+        await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+          material: { accessToken: token },
+          expiresAt: new Date(Date.now() + 1_000),
+        });
+      }
+      const first = registry.renewExpiring(60_000);
+      await rs.waitFor(async () => {
+        await registry.renewExpiring(60_000);
+        expect(renewed.filter((token) => token === "fast")).toHaveLength(2);
+      });
+      expect(renewed.filter((token) => token === "slow")).toHaveLength(1);
+      finishSlow({ material: { accessToken: "slow-renewed" }, expiresAt: "never" });
+      await first;
+    } finally {
+      finishSlow({ material: { accessToken: "slow-renewed" }, expiresAt: "never" });
+      await registry.stopAll();
+      close();
+    }
+  });
+
   it("renews a connection whose own renewal ended while another in its group still runs", async () => {
     const { ledger, close } = makeLedger();
     const { descriptor } = makeCustodyGrant();
