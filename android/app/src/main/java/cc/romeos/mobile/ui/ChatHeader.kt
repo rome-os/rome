@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -75,7 +76,7 @@ fun MascotAvatar(size: Dp, busy: Boolean, modifier: Modifier = Modifier, pokes: 
         modifier = modifier.size(size).border(0.5.dp, surfaceColors().hair, CircleShape),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Mascot(Modifier.height(size * 28f / 50f), alive = busy, blinks = true, pokes = pokes)
+            Mascot(Modifier.fillMaxHeight(28f / 50f), alive = busy, blinks = true, pokes = pokes)
         }
     }
 }
@@ -224,12 +225,15 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
                 onClick { onOpen(); true }
             },
     ) {
-        MascotAvatar(
-            50.dp,
-            busy = line?.busy == true,
-            modifier = Modifier.agentZoomSource(zoomSource).shadow(3.dp, CircleShape),
-            pokes = pokes,
-        )
+        Box {
+            Spacer(Modifier.matchParentSize().agentZoomSource(zoomSource))
+            MascotAvatar(
+                AgentZoom.avatarSize,
+                busy = line?.busy == true,
+                modifier = Modifier.agentAvatar(zoomSource).shadow(3.dp, CircleShape),
+                pokes = pokes,
+            )
+        }
         Capsule(Modifier.offset(y = (-6).dp)) {
             Text(
                 name,
