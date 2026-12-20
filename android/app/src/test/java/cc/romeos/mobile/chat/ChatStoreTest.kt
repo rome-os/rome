@@ -4,7 +4,9 @@ import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
+import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
 import cc.romeos.mobile.net.upload
@@ -14,6 +16,7 @@ import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +42,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -117,8 +121,10 @@ class ChatStoreTest {
         const val MESSAGES = "/api/chat/sessions/c1/messages"
     }
 
+    private fun api() = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+
     private fun store(drafts: DraftStore? = null, cache: TranscriptCache? = null): ChatStore {
-        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        val api = api()
         return ChatStore("c1", api, LiveEvents(api, scope), scope, drafts = drafts, cache = cache)
     }
 
@@ -172,15 +178,19 @@ class ChatStoreTest {
         val fixture = RomeJson.decodeFromString<Fixture>(File("../../tests/fixtures/chat-messages.json").readText())
         answer(MESSAGES, page(*fixture.initial.toTypedArray()))
         val cache = cache()
-        val store = store(cache = cache)
-        store.start()
+        val api = api()
+        val live = LiveEvents(api, scope)
+        val store = ChatStore("c1", api, live, scope, cache = cache)
+        val delivered = AtomicInteger()
+        scope.launch {
+            store.start()
+            // A second subscriber sees each insert after the store, even a rewrite it ignored.
+            live.subscribe(LiveTopic.chat("c1")) { if (it is LiveEvent.MessageInsert) delivered.incrementAndGet() }
+        }.join()
         waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } && requests.any { it.url.encodedPath == readPath } }
         for ((i, step) in fixture.steps.withIndex()) {
             insert(step.id, "edit $i", step.rewritten)
-            // A following event tells us the socket delivered even an ignored rewrite.
-            val writing = i % 2 == 0
-            socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"message_writing","data":{"sessionId":"c1","writing":$writing}}""")
-            waitFor { store.state.value.writing == writing }
+            waitFor { delivered.get() == i + 1 }
             assertEquals(step.ids, ids(store))
             assertEquals(step.arrivals, store.state.value.arrivals)
             if (step.id in step.ids) {
@@ -592,12 +602,15 @@ class ChatStoreTest {
         seen.value = false
         delay(100)
         assertEquals(2, reads())
+        val rows = store.state.value.rows
         val started = System.currentTimeMillis()
         store.retryLoad()
+        assertSame(rows, store.state.value.rows)
         assertEquals(LoadBar.Failed(busy = true), LoadBar.of(store.state.value))
         waitFor { !store.state.value.retrying }
         assertTrue(System.currentTimeMillis() - started >= 300)
         assertEquals(1, store.state.value.retryFailures)
+        assertSame(rows, store.state.value.rows)
         assertEquals(LoadBar.Failed(busy = false), LoadBar.of(store.state.value))
         // The next Retry works: the bar goes once its spinner has shown.
         store.retryLoad()
@@ -708,13 +721,26 @@ class ChatStoreTest {
     }
 
     @Test fun aFailedStopSaysSoAndLetsStopGoAgain() {
-        answer("/api/chat/sessions/c1/turns", json("""[{"turnId":"t1","status":"running"}]"""))
+        val running = """[{"turnId":"t1","status":"running"}]"""
+        answer(MESSAGES, page("first"))
+        answer("/api/chat/sessions/c1/turns", json(running), json(running))
         answer("/api/chat/turns/t1/interrupt", json("{}", 500))
         val store = store()
-        store.stopTurn()
-        assertTrue(store.state.value.stopping)
+        store.refresh()
+        waitFor { store.state.value.running }
+        val rows = store.state.value.rows
+        val gate = CountDownLatch(1)
+        holdNextSend = gate
+        try {
+            store.stopTurn()
+            assertTrue(store.state.value.stopping)
+            assertSame(rows, store.state.value.rows)
+        } finally {
+            gate.countDown()
+        }
         waitFor { store.state.value.notice == ChatNotice.StopFailed }
         assertFalse(store.state.value.stopping)
+        assertSame(rows, store.state.value.rows)
     }
 
     @Test fun recreationDuringTheFirstPickKeepsTheReplyUntilSend() = runBlocking {
@@ -1323,8 +1349,10 @@ class ChatStoreTest {
         assertTrue(BlankChat.shows(store.state.value, concierge = true))
 
         // A failed Back to default says so, and the hint stays.
+        val rows = store.state.value.rows
         store.followDefault()
         waitFor { store.state.value.notice == ChatNotice.FollowDefaultFailed }
+        assertSame(rows, store.state.value.rows)
         assertTrue(store.state.value.rows.last() is Row.PinnedHint)
         store.followDefault()
         waitFor { store.state.value.rows.none { it is Row.PinnedHint } }
@@ -1342,16 +1370,19 @@ class ChatStoreTest {
     }
 
     @Test fun aFailureCardsButtonGoesToTheServerByItsMessage() {
+        answer(MESSAGES, page("m1"))
         answer("/api/ai-tools/provider-failures/m1/continue", json("{}", 409))
         answer("/api/ai-tools/provider-failures/m1/switch", json("""{"ok":true}"""))
         val store = store()
         store.failurePendingLimit = 200
         store.start()
-        waitFor { store.state.value.loaded }
+        waitFor { store.state.value.loaded && requests.any { it.url.encodedPath == readPath } }
+        val rows = store.state.value.rows
         // Retry fails: the card says so and its buttons come back.
         store.pressFailure(FailureAction.Retry, "m1")
         waitFor { store.state.value.failureErrors["m1"] == FailureAction.Retry }
         assertFalse("m1" in store.state.value.failurePending)
+        assertSame(rows, store.state.value.rows)
         // A switch goes through: the card waits for the server to settle it, then its buttons come back.
         store.pressFailure(FailureAction.SwitchTo("openai"), "m1")
         assertTrue("m1" in store.state.value.failurePending)
@@ -1433,7 +1464,7 @@ class ChatStoreTest {
 
     /** A new chat's blank page, whose `make` answers the store of chat c1 once it is made (`failures` times it fails first). */
     private fun blank(drafts: DraftStore?, made: MutableList<ChatStore>, failures: Int = 0): ChatStore {
-        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        val api = api()
         var left = failures
         return ChatStore(Workspace.NEW_CHAT, api, LiveEvents(api, scope), scope, drafts = drafts, make = {
             if (left-- > 0) error("no chat")
@@ -1495,7 +1526,7 @@ class ChatStoreTest {
     }
 
     @Test fun aRefusedStartSaysTheServersReason() = runBlocking {
-        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        val api = api()
         val page = ChatStore(Workspace.NEW_CHAT, api, LiveEvents(api, scope), scope, make = {
             throw cc.romeos.mobile.net.ApiException(400, """{"error":"MacBook Pro is offline"}""")
         })
@@ -1572,16 +1603,29 @@ class ChatStoreTest {
         waitFor { store.state.value.thread?.read == null }
     }
 
-    @Test fun aTurnsStartShowsAMessageAnotherDeviceSent() {
+    @Test fun aTurnStartsWithTheSameRowsThenShowsTheOtherDevicesMessage() {
+        answer(MESSAGES, page("first"))
         val store = store()
         store.start()
-        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        waitFor {
+            ids(store) == listOf("first") && subscribed.any { it.contains("chat.session:c1") } &&
+                requests.any { it.url.encodedPath == readPath }
+        }
+        val rows = store.state.value.rows
         // Sent from another device: the server never announces it, only that a turn runs.
         val page = """{"messages":[{"id":"elsewhere","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-16T10:00:00Z",
             "content":"[{\"type\":\"text\",\"content\":\"from the laptop\"}]","inputState":"submitted"}]}"""
         answer("/api/chat/sessions/c1/messages", json(page))
         answer("/api/chat/sessions/c1/turns", json("""[{"turnId":"t1","status":"running"}]"""))
-        socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"session_running","data":{"sessionId":"c1","running":true}}""")
+        val gate = CountDownLatch(1)
+        holdPage = gate
+        try {
+            socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"session_running","data":{"sessionId":"c1","running":true}}""")
+            waitFor { store.state.value.running && reads() == 2 }
+            assertSame(rows, store.state.value.rows)
+        } finally {
+            gate.countDown()
+        }
         waitFor { store.state.value.rows.any { it is Row.UserText && it.messageId == "elsewhere" } }
         assertTrue(store.state.value.running)
         store.stop()
