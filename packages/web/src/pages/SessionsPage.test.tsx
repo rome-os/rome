@@ -501,6 +501,32 @@ describe("SessionsPage live fork details", () => {
     await waitFor(() => expect(listRomeSessionMessages).toHaveBeenCalledTimes(2));
   });
 
+  it("reopens an active turn's stream after the connection drops", async () => {
+    const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+    rs.mocked(openTurnStream).mockImplementation(async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controllers.push(controller);
+        },
+      });
+      return new Response(body);
+    });
+
+    renderDetail();
+    await waitFor(() => expect(controllers).toHaveLength(1));
+    act(() => {
+      controllers[0].enqueue(
+        new TextEncoder().encode('event: assistant_text\ndata: {"text":"Still going"}\n\n'),
+      );
+      controllers[0].close();
+    });
+
+    await waitFor(() => expect(controllers).toHaveLength(2), { timeout: 3000 });
+    expect(screen.getByText("Still going")).toBeTruthy();
+    expect(screen.getByTestId("session-messages").dataset.streaming).toBe("true");
+    expect(listRomeSessionMessages).toHaveBeenCalledTimes(1);
+  });
+
   it("hides a backend turn's saved trace behind its live row once the stream names the turn", async () => {
     // A defer wake-up streams under a synthetic `backend:` turnId but saves
     // its trace under the agent's own turn id.

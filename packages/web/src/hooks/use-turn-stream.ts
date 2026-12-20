@@ -12,6 +12,10 @@ export interface TurnStreamState {
   /** Segments in arrival order; an upsert replaces the segment with the same id. */
   segments: TraceSegment[];
   summary: TraceSummary | null;
+  /** The latest `assistant_text`: the reply's text so far, which each event replaces. */
+  text: string;
+  /** The backend turn id the stream names in `turn_id`, null until it does. */
+  agentTurnId: string | null;
   /**
    * The turn ended: the server sent `done`, the stream was gone (404), or the
    * request was refused (401/403). Then the stored trace is the record. A dropped
@@ -20,7 +24,13 @@ export interface TurnStreamState {
   done: boolean;
 }
 
-const IDLE: TurnStreamState = { segments: [], summary: null, done: false };
+const IDLE: TurnStreamState = {
+  segments: [],
+  summary: null,
+  text: "",
+  agentTurnId: null,
+  done: false,
+};
 
 interface Entry {
   state: TurnStreamState;
@@ -44,7 +54,7 @@ function setState(entry: Entry, next: TurnStreamState) {
 // events from the turn's append-only message list, so the replay repeats the
 // events already applied, in order. Skipping that many resumes exactly.
 function applyEvents(entry: Entry, events: { event: string; data: string }[], seen: number) {
-  let { segments, summary, done } = entry.state;
+  let { segments, summary, text, agentTurnId, done } = entry.state;
   segments = segments.slice();
   for (const { event, data } of events) {
     if (event === "segment_upsert" || event === "summary_update") {
@@ -58,11 +68,15 @@ function applyEvents(entry: Entry, events: { event: string; data: string }[], se
         if (at < 0) segments.push(value as TraceSegment);
         else segments[at] = value as TraceSegment;
       }
+    } else if (event === "assistant_text") {
+      text = (JSON.parse(data) as { text?: string }).text ?? "";
+    } else if (event === "turn_id") {
+      agentTurnId = (JSON.parse(data) as { turnId?: string }).turnId ?? agentTurnId;
     } else if (event === "done" || event === "stream_error") {
       done = true;
     }
   }
-  setState(entry, { segments, summary, done });
+  setState(entry, { segments, summary, text, agentTurnId, done });
   return seen;
 }
 

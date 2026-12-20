@@ -1,6 +1,6 @@
 // A session's messages, read only: what the sessions explorer shows of any session.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { TraceSegment, TraceSnapshot } from "@rome/api-types/trace-segments";
+import type { TraceSnapshot } from "@rome/api-types/trace-segments";
 import {
   TraceDrawer,
   traceDrawerContentInsetClass,
@@ -15,11 +15,16 @@ import {
 } from "@/components/chat/entries/widget-ui/turn-fields";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { staticLiveText } from "@/hooks/live-text";
-import { listSessionTurns, openTurnStream } from "@/lib/chat-api";
-import { parseSSEEvents } from "@/lib/chat-sse";
+import { useTurnStream } from "@/hooks/use-turn-stream";
+import { listSessionTurns } from "@/lib/chat-api";
 import type { ChatMessage } from "@/lib/chat-types";
 
 const NO_OP = () => {};
+const EMPTY_SUMMARY: TraceSnapshot["summary"] = {
+  distinctApps: [],
+  totalSteps: 0,
+  invocationCounts: {},
+};
 
 /** A turn a session runs now, as its stream has told it so far. */
 export interface LiveSessionTurn {
@@ -40,118 +45,54 @@ export function useLiveSessionTurn(
   reloadMessages: () => Promise<void>,
   onError: (message: string) => void,
 ): LiveSessionTurn | null {
-  const [liveTurn, setLiveTurn] = useState<LiveSessionTurn | null>(null);
+  const [running, setRunning] = useState<{ turnId: string; agentTurnId?: string } | null>(null);
   useEffect(() => {
-    if (!active) {
-      setLiveTurn(null);
-      return;
-    }
-    const controller = new AbortController();
+    setRunning(null);
+    if (!active) return;
     let cancelled = false;
     void (async () => {
       const turns = await listSessionTurns(sessionId);
+      if (cancelled) return;
       // A turn is reported `queued` until it becomes the session's current
       // turn. It is already accepted and its stream is already addressable, so
       // skipping it would leave an answer running with nothing rendering it.
-      const active =
+      const turn =
         turns?.find((turn) => turn.status === "running") ??
         turns?.find((turn) => turn.status === "queued");
-      if (!active || cancelled) {
-        // The turn may have completed between the initial message snapshot and
-        // this active-turn lookup. Refresh once to close that race instead of
-        // leaving the detail view stale until a full page reload.
-        if (!cancelled) {
-          await reloadMessages();
-        }
-        return;
-      }
-      const segments: TraceSegment[] = [];
-      const indexById = new Map<string, number>();
-      let summary: TraceSnapshot["summary"] = {
-        distinctApps: [],
-        totalSteps: 0,
-        invocationCounts: {},
-      };
-      let text = "";
-      // The stream is opened under `active.turnId`; the transcript knows a
-      // backend turn by its `agentTurnId`, which the listing may already carry
-      // or the stream may report after attaching.
-      let runningTurnId = active.agentTurnId ?? active.turnId;
-      const publish = () => {
-        if (!cancelled) {
-          setLiveTurn({
-            turnId: runningTurnId,
-            snapshot: { segments: segments.slice(), summary },
-            text,
-          });
-        }
-      };
-      publish();
-      const response = await openTurnStream(active.turnId, controller.signal);
-      if (!response.ok || !response.body) {
-        // The turn is accepted and running; only the attach failed. Refresh so
-        // the reply still lands once the turn finishes.
-        if (!cancelled) {
-          setLiveTurn(null);
-          await reloadMessages();
-        }
-        return;
-      }
-      if (cancelled) return;
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let finished = false;
-      while (!finished && !cancelled) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        buffer += decoder.decode(chunk.value, { stream: true });
-        const boundary = buffer.lastIndexOf("\n\n");
-        if (boundary < 0) continue;
-        const complete = buffer.slice(0, boundary + 2);
-        buffer = buffer.slice(boundary + 2);
-        for (const event of parseSSEEvents(complete)) {
-          if (event.event === "segment_upsert") {
-            const segment = JSON.parse(event.data) as TraceSegment;
-            const existing = indexById.get(segment.id);
-            if (existing === undefined) {
-              indexById.set(segment.id, segments.length);
-              segments.push(segment);
-            } else {
-              segments[existing] = segment;
-            }
-            publish();
-          } else if (event.event === "summary_update") {
-            summary = JSON.parse(event.data) as TraceSnapshot["summary"];
-            publish();
-          } else if (event.event === "assistant_text") {
-            const payload = JSON.parse(event.data) as { text?: string };
-            text = payload.text ?? "";
-            publish();
-          } else if (event.event === "turn_id") {
-            const payload = JSON.parse(event.data) as { turnId?: string };
-            if (payload.turnId) runningTurnId = payload.turnId;
-            publish();
-          } else if (event.event === "done" || event.event === "stream_error") {
-            finished = true;
-          }
-        }
-      }
-      if (!cancelled) {
-        await reloadMessages();
-        setLiveTurn(null);
-      }
+      if (turn) setRunning({ turnId: turn.turnId, agentTurnId: turn.agentTurnId });
+      // The turn may have completed between the initial message snapshot and
+      // this lookup. Refresh once to close that race.
+      else await reloadMessages();
     })().catch((err) => {
-      if (!cancelled && (err as { name?: string }).name !== "AbortError") {
-        onError(err instanceof Error ? err.message : "Failed to attach to live turn");
-      }
+      if (!cancelled) onError(err instanceof Error ? err.message : "Failed to attach to live turn");
     });
     return () => {
       cancelled = true;
-      controller.abort();
     };
   }, [reloadMessages, active, sessionId, onError]);
-  return liveTurn;
+
+  // Followed as a chat follows its own turn: a dropped stream is reopened.
+  const stream = useTurnStream(running?.turnId);
+  const ended = running !== null && stream.done;
+  useEffect(() => {
+    if (!ended) return;
+    void reloadMessages().then(() => setRunning(null));
+  }, [ended, reloadMessages]);
+
+  return useMemo(
+    () =>
+      running && !stream.done
+        ? {
+            // The stream is opened under `turnId`; the transcript knows a
+            // backend turn by its `agentTurnId`, which the listing may already
+            // carry or the stream may report after attaching.
+            turnId: stream.agentTurnId ?? running.agentTurnId ?? running.turnId,
+            snapshot: { segments: stream.segments, summary: stream.summary ?? EMPTY_SUMMARY },
+            text: stream.text,
+          }
+        : null,
+    [running, stream],
+  );
 }
 
 export function ReadOnlySessionChat({
