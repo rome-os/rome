@@ -177,17 +177,10 @@ describe("SettingsPage Advanced autosave", () => {
     await user.click(within(sheet).getByRole("button", { name: "Save mappings" }));
     await user.click(within(sheet).getByRole("button", { name: "Close" }));
 
-    await waitFor(() =>
-      expect(
-        (screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement).disabled,
-      ).toBe(true),
-    );
+    const edit = () => screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement;
+    await waitFor(() => expect(edit().disabled).toBe(true));
     settle();
-    await waitFor(() =>
-      expect(
-        (screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement).disabled,
-      ).toBe(false),
-    );
+    await waitFor(() => expect(edit().disabled).toBe(false));
   });
 
   it("saves trimmed, per-provider tier model mappings", async () => {
