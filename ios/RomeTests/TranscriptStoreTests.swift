@@ -940,6 +940,31 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.jumpTarget == TranscriptRow.unreadDivider.id)
     }
 
+    @Test func thePillsReadKeepsALiveChangeToAHeldRow() async {
+        let backend = FakeBackend()
+        backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
+        backend.unreadValue = UnreadAtOpen(count: 54, firstId: "m6")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        store.start()
+        for _ in 0..<100 where store.unread == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        // A held row changes live while the read is out; the read has the old copy.
+        let content = String(data: try! JSONSerialization.data(withJSONObject: [["type": "text", "content": "edited"]]), encoding: .utf8)!
+        let edited = ChatMessage(id: "m30", sessionId: "task", role: "assistant", content: content, createdAt: chatMessage(30).createdAt)
+        backend.duringThroughFetch = {
+            backend.bus.emit(LiveTopic.chat("task"), .messageInsert(edited, rewritten: true))
+            for _ in 0..<100 where store.messages.first(where: { $0.id == "m30" })?.content != content {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        await store.revealUnread()
+        #expect(store.unreadFrom == "m6")
+        #expect(store.messages.first { $0.id == "m30" }?.content == content)
+        store.stop()
+    }
+
     @Test func thePillFindsAReplyNewerThanTheNewestPage() async {
         let backend = backendWithLongChat()
         // The server counted a reply after the newest page was read.

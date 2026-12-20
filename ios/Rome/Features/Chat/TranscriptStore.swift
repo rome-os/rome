@@ -567,8 +567,12 @@ final class TranscriptStore {
             if let page {
                 let known = Set(messages.map(\.id))
                 let newest = messages.last { !$0.isTrace }?.id
+                // A held row keeps its copy: live events may have changed it,
+                // such as a card settled, since the server read the page.
+                let held = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                let fresh = MessagePage(messages: page.messages.map { held[$0.id] ?? $0 }, nextCursor: page.nextCursor)
                 // From the newest down past the reply, so no gap opens above what is held.
-                mergeLatest(page)
+                mergeLatest(fresh)
                 // Only what follows the held newest is new; the rest is older history.
                 if let at = newest.flatMap({ id in page.messages.firstIndex { $0.id == id } }) {
                     countArrivals(in: page.messages[(at + 1)...], known: known)
