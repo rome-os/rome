@@ -20,6 +20,20 @@ const SAME_MARK_AS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * The URL of a service's logo alone, in one color on nothing, for a client
+ * to tint: `mark-<name>.png` beside its `brand-<name>` tile. Null for a
+ * service with no such file. Only `brand:` ids have one.
+ */
+export function serviceMarkUrl(icon: string | null | undefined): string | null {
+  if (!icon) return null;
+  const brand = (SAME_MARK_AS[icon] ?? icon).replace(":", "-");
+  if (!brand.startsWith("brand-")) return null;
+  const name = `mark-${brand.slice("brand-".length)}`;
+  const files = Object.hasOwn(SERVICE_ICON_FILES, name) ? SERVICE_ICON_FILES[name] : undefined;
+  return files ? `/service-icons/${name}.png?v=${files.light}` : null;
+}
+
+/**
  * The URLs of a service's mark, from the id its connector entry carries
  * (`brand:<connection kind>` or `glyph:<id>`). Each is a public file this
  * instance serves, with its content hash in the query, so a client may keep

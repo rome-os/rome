@@ -277,7 +277,7 @@ describe("Older topic chats", () => {
 describe("Chats on connections", () => {
   const on = { platform: "discord", reachable: true } as const;
 
-  it("go in a collapsed Channels group before Older, counted, with no running state on it", async () => {
+  it("go in a collapsed Channels group before Older, counted, with no running state on it, and the old ones in Older", async () => {
     const user = userEvent.setup();
     topic("pinned-channel", { connection: on, pinnedAt: "2026-12-01T00:00:00.000Z" });
     topic("recent");
@@ -286,9 +286,10 @@ describe("Chats on connections", () => {
       channels: true,
       activity: { kind: "working" },
     });
-    // Old enough for Older too, a mark only clients before Channels read.
-    topic("quiet-channel", { connection: on, channels: true, older: true });
+    topic("quiet-channel", { connection: on, channels: true });
     topic("old", { older: true });
+    // An old one is in the one Older group, with the topic chats.
+    topic("stale-channel", { connection: on, older: true });
     mount();
     // A pinned one stays on top, as any pinned topic chat.
     expect(ids()).toEqual(["pinned-channel", "recent"]);
@@ -296,10 +297,43 @@ describe("Chats on connections", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.textContent).toBe("Channels · 2");
     expect(toggle.querySelector("[data-concierge-unread]")).toBeNull();
-    const older = screen.getByRole("button", { name: "Older · 1" });
+    const older = screen.getByRole("button", { name: "Older · 2" });
     expect(toggle.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(toggle);
     expect(ids()).toEqual(["pinned-channel", "recent", "busy-channel", "quiet-channel"]);
+    await user.click(older);
+    expect(ids()).toEqual([
+      "pinned-channel",
+      "recent",
+      "busy-channel",
+      "quiet-channel",
+      "old",
+      "stale-channel",
+    ]);
+    expect(screen.getAllByRole("button", { name: /Older/ })).toHaveLength(1);
+  });
+
+  it("show their platform's logo in the color of a topic chat's #", async () => {
+    const user = userEvent.setup();
+    topic("plain");
+    topic("marked", {
+      connection: { ...on, iconUrl: "/brand.png", markUrl: "/mark.png" },
+      channels: true,
+    });
+    topic("tile-only", { connection: { ...on, iconUrl: "/brand.png" }, channels: true });
+    mount();
+    await user.click(screen.getByRole("button", { name: "Channels · 2" }));
+    const row = (id: string) =>
+      document.querySelector(`[data-concierge-topic="${id}"]`) as HTMLElement;
+    const mark = row("marked").querySelector("[data-topic-connection-mark]") as HTMLElement;
+    expect(mark).toBeTruthy();
+    // In the same icon slot as a topic chat's `#`, whose color it takes.
+    expect(mark.closest(".rome-sidebar-icon")?.className).toBe(
+      row("plain").querySelector(".rome-sidebar-icon")?.className,
+    );
+    expect(row("marked").querySelector("img")).toBeNull();
+    // A platform with no logo of its own keeps its tile.
+    expect(row("tile-only").querySelector("img")?.getAttribute("src")).toBe("/brand.png");
   });
 
   it("remember the group's state apart from Older's", async () => {
@@ -327,6 +361,33 @@ describe("Chats on connections", () => {
     expect(ids()).toEqual(["recent", "first", "open"]);
     expect(screen.getByRole("button", { name: "Channels · 2" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "open" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("keep an open one in Channels when it turns a week old", () => {
+    topic("recent");
+    topic("open", { connection: on, channels: true });
+    topic("old", { older: true });
+    const view = mount("open");
+    expect(ids()).toEqual(["recent", "open"]);
+    // A week after its last message the server marks it older, not channels.
+    state.chats[1] = {
+      id: "open",
+      name: "open",
+      main: false,
+      unread: 0,
+      pinnedAt: null,
+      connection: on,
+      older: true,
+    };
+    view.update();
+    expect(ids()).toEqual(["recent", "open"]);
+    expect(screen.getByRole("button", { name: "Channels · 1" })).toBeTruthy();
+    const older = screen.getByRole("button", { name: "Older · 1" });
+    expect(older.getAttribute("aria-expanded")).toBe("false");
+    // Once another chat opens, it goes where the server puts it.
+    view.openChat(null);
+    expect(screen.queryByRole("button", { name: /Channels/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Older · 2" })).toBeTruthy();
   });
 
   it("open the group for one opened from a link while it is closed", () => {

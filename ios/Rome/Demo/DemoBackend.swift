@@ -281,7 +281,7 @@ final class DemoBackend: RomeBackend {
     /// pinned ones first, the latest pinned on top, then the rest, latest
     /// activity first, each marked older after seven days with no new
     /// message, unless it is pinned or unread, and a chat on a connection that
-    /// is not pinned marked channels too (docs/domains/chats.md#topic-chat).
+    /// is neither pinned nor older marked channels (docs/domains/chats.md#topic-chat).
     nonisolated static func listedAsInstance(_ topics: [ConciergeChat], now: Date = .now) -> [ConciergeChat] {
         let pin = { (chat: ConciergeChat) in chat.pinnedAt.flatMap(RomeDate.parse) ?? .distantPast }
         let time = { (chat: ConciergeChat) in chat.activityAt.flatMap(RomeDate.parse) ?? .distantFuture }
@@ -294,8 +294,9 @@ final class DemoBackend: RomeBackend {
         return order.map { index in
             var chat = topics[index]
             let at = chat.activityAt.flatMap(RomeDate.parse)
-            let channels = chat.connection != nil && chat.pinnedAt == nil
             let older = at.map { $0 <= cutoff } == true && chat.pinnedAt == nil && (chat.unread ?? 0) == 0
+            // An older chat on a connection is in Older, not Channels.
+            let channels = chat.connection != nil && chat.pinnedAt == nil && !older
             chat.channels = channels ? true : nil
             chat.older = older ? true : nil
             return chat
@@ -1881,7 +1882,7 @@ final class DemoBackend: RomeBackend {
             ConciergeChat(id: "topic-provider", name: demoText("模型出问题", "Model trouble"), main: false, unread: 0),
             ConciergeChat(id: "topic-picks", name: demoText("屏幕上的东西", "Things on my screen"), main: false, unread: 0),
             // A Discord channel the Concierge answers, read here only.
-            ConciergeChat(id: Self.discordChatID, name: "plans", main: false, unread: 0, connection: ChatConnection(platform: "discord", iconUrl: "/service-icons/brand-discord.png", place: "plans", reachable: true)),
+            ConciergeChat(id: Self.discordChatID, name: "plans", main: false, unread: 0, connection: ChatConnection(platform: "discord", iconUrl: "/service-icons/brand-discord.png", markUrl: "/service-icons/mark-discord.png", place: "plans", reachable: true)),
         ]
         // Latest first in the drawer: the trip, then the errors, and so on.
         // The cafés come eighth, past the first five, for the drawer over it.

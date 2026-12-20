@@ -1,7 +1,7 @@
 import { aboutLanguageFromHeader, composioAbout } from "@rome/api-types/connection-about";
 import { readModelSelectionInput } from "@rome/api-types/models";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
-import { serviceIconUrls } from "@rome/api-types/service-icons";
+import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
 import type { Question } from "@rome/api-types/question-card";
@@ -1571,25 +1571,55 @@ const mockConnectionChat: ChatSession = {
   connection: {
     platform: "discord",
     iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+    markUrl: serviceMarkUrl("brand:discord_app") ?? undefined,
     place: "plans",
     reachable: true,
   },
   canChangeSettings: true,
 };
 
+const HOUR = 60 * 60 * 1000;
+
 /**
- * Every chat on a connection mock mode lists: the Discord channel above, a
- * Slack channel and a Discord DM, so the Channels group holds a few.
+ * Every chat on a connection mock mode lists: the Discord channel above, two
+ * Slack channels, a Discord DM and another Discord channel. The two Slack
+ * channels had a message in the last day, so they are in Channels; the rest
+ * are quiet for weeks, so they are in Older with the topic chats.
  */
 const mockConnectionChats: ChatSession[] = [
   mockConnectionChat,
   {
     ...session("channel:slack_app:C42", "eng-oncall", "default", CONCIERGE_AGENT_ID),
-    activityAt: "2026-08-03T16:20:00.000Z",
+    activityAt: new Date(Date.now() - 2 * HOUR).toISOString(),
     connection: {
       platform: "slack",
       iconUrl: serviceIconUrls("brand:slack_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:slack_app") ?? undefined,
       place: "eng-oncall",
+      reachable: true,
+    },
+    canChangeSettings: true,
+  },
+  {
+    ...session("channel:slack_app:C57", "launch-review", "default", CONCIERGE_AGENT_ID),
+    activityAt: new Date(Date.now() - 20 * HOUR).toISOString(),
+    connection: {
+      platform: "slack",
+      iconUrl: serviceIconUrls("brand:slack_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:slack_app") ?? undefined,
+      place: "launch-review",
+      reachable: true,
+    },
+    canChangeSettings: true,
+  },
+  {
+    ...session("channel:discord_app:412", "random", "default", CONCIERGE_AGENT_ID),
+    activityAt: "2026-06-30T12:00:00.000Z",
+    connection: {
+      platform: "discord",
+      iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:discord_app") ?? undefined,
+      place: "random",
       reachable: true,
     },
     canChangeSettings: true,
@@ -1600,6 +1630,7 @@ const mockConnectionChats: ChatSession[] = [
     connection: {
       platform: "discord",
       iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:discord_app") ?? undefined,
       direct: true,
       reachable: true,
     },

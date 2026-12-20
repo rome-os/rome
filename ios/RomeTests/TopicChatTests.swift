@@ -410,7 +410,8 @@ import Testing
             ConciergeChat(id: "pinned-channel", name: "p", main: false, pinnedAt: "2026-12-01T00:00:00.000Z", connection: discord),
             ConciergeChat(id: "topic", name: "t", main: false),
             ConciergeChat(id: "busy", name: "b", main: false, unread: 4, channels: true, connection: discord),
-            // Old enough for Older too: Channels wins.
+            // Marked both, as an instance from before older chats left
+            // Channels marks an old one: Channels wins.
             ConciergeChat(id: "old", name: "o", main: false, older: true),
             ConciergeChat(id: "quiet", name: "q", main: false, older: true, channels: true, connection: discord),
         ]
@@ -421,8 +422,38 @@ import Testing
         #expect(TopicChatsStore.groups(chats, held: "busy").current.map(\.id) == ["pinned-channel", "topic", "busy"])
     }
 
-    /// A stand-in instance marks them as a real one does, however new or
-    /// unread, and still marks an old one older for builds before Channels.
+    /// A chat on a connection opened in Channels stays there while it is
+    /// open, even once it turns a week old and the instance marks it older.
+    /// Once another chat opens, it is in Older.
+    @Test func theOpenChannelChatStaysInChannelsAsItAges() async {
+        let backend = FakeBackend()
+        let now = Date.now
+        let discord = ChatConnection(platform: "discord", reachable: true)
+        backend.topicChats = [ConciergeChat(id: "plans", name: "plans", main: false, connection: discord)]
+        backend.sessionRows = [ChatSession(id: "plans", name: "plans", activityAt: RomeDate.string(now.addingTimeInterval(-6 * 86400)))]
+        let store = TopicChatsStore(backend: backend)
+        store.start()
+        await settle()
+        func groups() -> (channels: [String], older: [String]) {
+            let groups = TopicChatsStore.groups(store.chats, held: store.heldCurrent, heldChannel: store.heldChannel)
+            return (groups.channels.map(\.id), groups.older.map(\.id))
+        }
+        #expect(groups().channels == ["plans"])
+        store.noteOpen("plans")
+        #expect(store.heldChannel == "plans")
+        #expect(store.heldCurrent == nil)
+        backend.sessionRows[0].activityAt = RomeDate.string(now.addingTimeInterval(-8 * 86400))
+        store.refresh()
+        await settle()
+        #expect(groups().channels == ["plans"])
+        #expect(groups().older.isEmpty)
+        store.noteOpen(nil)
+        #expect(store.heldChannel == nil)
+        #expect(groups().older == ["plans"])
+    }
+
+    /// A stand-in instance marks them as a real one does: Channels however
+    /// new or unread, and an old one in Older instead.
     @Test func aStandInInstanceMarksChatsOnConnections() {
         let discord = ChatConnection(platform: "discord", reachable: true)
         let now = Date.now
@@ -435,7 +466,7 @@ import Testing
             ConciergeChat(id: "topic", name: "t", main: false, activityAt: stale),
         ], now: now)
         let marks = Dictionary(uniqueKeysWithValues: listed.map { ($0.id, [$0.channels == true, $0.older == true]) })
-        #expect(marks == ["fresh": [true, false], "stale": [true, true], "pinned": [false, false], "topic": [false, true]])
+        #expect(marks == ["fresh": [true, false], "stale": [false, true], "pinned": [false, false], "topic": [false, true]])
     }
 
     /// A chat on a connection's unread replies show on its own row only: not

@@ -114,7 +114,7 @@ import {
   TASK_CHAT_TRIGGER_KIND,
 } from "../webchat/privacy.js";
 import { OWNERS_BY_ROLE, type ConciergeOwners, type OwnerProfile } from "./owners.js";
-import { serviceIconUrls } from "@rome/api-types/service-icons";
+import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import { guardianNow } from "./alerts.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
 
@@ -251,13 +251,14 @@ export function fixedName(chat: {
 
 /** Where a chat on a connection is, as its list row and its routes say it. */
 export function connectionOf(chat: ConciergeConnectionChat): ConciergeChatConnection {
-  const { iconUrl, iconDarkUrl } = serviceIconUrls(
-    chat.connectionKind ? `brand:${chat.connectionKind}` : null,
-  );
+  const brand = chat.connectionKind ? `brand:${chat.connectionKind}` : null;
+  const { iconUrl, iconDarkUrl } = serviceIconUrls(brand);
+  const markUrl = serviceMarkUrl(brand);
   return {
     ...(chat.platform ? { platform: chat.platform } : {}),
     ...(iconUrl ? { iconUrl } : {}),
     ...(iconDarkUrl ? { iconDarkUrl } : {}),
+    ...(markUrl ? { markUrl } : {}),
     ...(chat.place ? { place: chat.place } : {}),
     ...(chat.direct ? { direct: true as const } : {}),
     reachable: chat.reachable,
