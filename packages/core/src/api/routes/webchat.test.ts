@@ -2746,6 +2746,29 @@ describe("Webchat API", () => {
       });
     });
 
+    it("counts nothing unread on opening an archived chat, and counts again once unarchived", async () => {
+      const app = createWebchatRuntime(deps).routes;
+      const session = await createSession(app, "Archived unread");
+      rs.spyOn(deps.webchatRepo, "unreadAtOpen").mockResolvedValue({ count: 2, firstId: "r1" });
+      const archive = (archived: boolean) =>
+        app.request(`/chat/sessions/${session.id}/archive`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ archived }),
+        });
+      const unreadAtOpen = async () =>
+        (
+          (await (await app.request(`/chat/sessions/${session.id}`)).json()) as {
+            unreadAtOpen: unknown;
+          }
+        ).unreadAtOpen;
+
+      await archive(true);
+      expect(await unreadAtOpen()).toEqual({ count: 0, firstId: null });
+      await archive(false);
+      expect(await unreadAtOpen()).toEqual({ count: 2, firstId: "r1" });
+    });
+
     it("rejects a non-boolean archived body with 400", async () => {
       const app = createWebchatRuntime(deps).routes;
       const session = await createSession(app, "Bad body");
