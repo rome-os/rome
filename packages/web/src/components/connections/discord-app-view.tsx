@@ -231,8 +231,13 @@ export function DiscordAppView({ intro, disconnect, disconnecting }: ConnectedVi
         className="-ml-2 self-start text-muted-foreground"
         onClick={() => setConfirmingDisconnect(true)}
         disabled={disconnecting}
+        aria-label={
+          disconnecting
+            ? undefined
+            : t("connections.accounts.disconnectConfirm", { name: "Discord" })
+        }
       >
-        {disconnecting ? t("common.disconnecting") : t("channels.discordApp.disconnect")}
+        {disconnecting ? t("common.disconnecting") : t("common.disconnect")}
       </Button>
       <RomeConfirmDialog
         open={confirmingDisconnect}

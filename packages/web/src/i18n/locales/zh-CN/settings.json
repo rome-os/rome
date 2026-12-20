@@ -689,11 +689,7 @@
       "botTokenPlaceholder": "来自 @BotFather 的机器人 Token"
     },
     "slackApp": {
-      "remove": "移除",
-      "removing": "正在移除…",
-      "removeNamed": "移除 {{name}}",
-      "removeConfirmTitle": "从 {{name}} 移除 Rome？",
-      "removeConfirmBody": "这会断开 Slack。Rome 不再在这个工作区里回复，私信也一样。把 Rome 再次添加到同一个工作区时，之前的聊天记录都还在。"
+      "disconnectConfirmBody": "Rome 不再在这个工作区里回复，私信也一样。把 Rome 再次添加到同一个工作区时，之前的聊天记录都还在。"
     },
     "discordApp": {
       "link": "链接 Discord",
@@ -711,7 +707,6 @@
       "removeNamed": "移除 {{name}}",
       "removeTitle": "从 {{name}} 移除 Rome？",
       "removeBody": "Rome 将不再在这个服务器里回复，那里的人也无法再 @它。要恢复，需要重新把它添加到服务器。",
-      "disconnect": "断开 Discord",
       "disconnectConfirmTitle": "要断开 Discord 吗？",
       "disconnectConfirmBody": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接同一个机器人时，之前的聊天记录都还在。"
     },
