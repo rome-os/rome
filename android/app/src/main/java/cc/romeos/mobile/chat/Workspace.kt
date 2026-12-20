@@ -52,6 +52,7 @@ class Workspace(
 ) {
     val live = LiveEvents(api, scope)
 
+    private var pendingUpgrade = false
     /** The front state the workspace last acted on (the socket, the drafts); [watchFront] follows the app's. */
     private var inFront = front.value.also { if (!it) live.pause() }
     private val watchFront = scope.launch {
@@ -515,7 +516,8 @@ class Workspace(
      * from the new process, and the live socket starts over. Settings' version is read again.
      */
     fun restarted() {
-        if (front.value) live.resume(afterUpgrade = true)
+        pendingUpgrade = !front.value
+        if (!pendingUpgrade) live.resume(afterUpgrade = true)
         refreshChats()
         refreshArchived()
         scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
@@ -526,8 +528,16 @@ class Workspace(
         if (on) {
             // Back from a connect's page in the browser.
             connections.returned()
-            if (loaded) readVoiceInput()
-            live.resume()
+            if (!pendingUpgrade) {
+                if (loaded) readVoiceInput()
+                if (_task.value == null) when (_agentPage.value) {
+                    AgentTab.Tasks -> _tasks.value?.read()
+                    AgentTab.Outputs -> _outputs.value?.read()
+                    null -> Unit
+                }
+            }
+            live.resume(afterUpgrade = pendingUpgrade)
+            pendingUpgrade = false
             refreshChats()
         } else {
             live.pause()

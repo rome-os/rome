@@ -156,6 +156,42 @@ class WorkspaceLifecycleTest {
         space.close()
     }
 
+    @Test fun foregroundRefreshesOnlyTheVisibleAgentTabWithoutASocket() = runBlocking {
+        val space = workspace()
+        val tasks = "/api/chats/concierge/tasks"
+        val outputs = "/api/chat/sessions/concierge/outputs"
+        scope.launch {
+            space.load()
+            space.openAgentPage(AgentTab.Tasks)
+        }.join()
+        waitFor { space.tasks.value?.state?.value?.loaded == true && space.outputs.value?.state?.value?.loaded == true }
+        returnToForeground()
+        waitFor { count(tasks) == 2 }
+        assertEquals(1, count(outputs))
+        scope.launch { space.openAgentPage(AgentTab.Outputs) }.join()
+        returnToForeground()
+        waitFor { count(outputs) == 2 }
+        assertEquals(2, count(tasks))
+        space.close()
+    }
+
+    @Test fun aBackgroundUpgradeRefreshesHiddenStoresOnTheNextForegroundOnly() = runBlocking {
+        val space = workspace()
+        val tasks = "/api/chats/concierge/tasks"
+        scope.launch { space.load() }.join()
+        waitFor { space.tasks.value?.state?.value?.loaded == true }
+        front.value = false
+        scope.launch { space.restarted() }.join()
+        assertEquals(1, count(tasks))
+        front.value = true
+        waitFor { count(tasks) == 2 }
+        val pages = count(MAIN_PAGE)
+        returnToForeground()
+        waitFor { count(MAIN_PAGE) > pages }
+        assertEquals(2, count(tasks))
+        space.close()
+    }
+
     @Test fun aReadWaitingForTurnsAcrossForegroundQueuesAFreshPageWithoutASocket() = runBlocking {
         val space = workspace()
         holdTurns = CountDownLatch(1)

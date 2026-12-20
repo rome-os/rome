@@ -3,6 +3,7 @@ package cc.romeos.mobile.net
 import kotlin.math.min
 import kotlin.math.pow
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -167,7 +168,7 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
     private fun connect(recovering: Boolean = false) {
         if (paused) return
         disconnect()
-        reconnect = scope.launch {
+        reconnect = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Wait for a cached launch to pick the session before signing the upgrade.
             if (runCatching { api.session.ready() }.isFailure || subscriptions.isEmpty()) return@launch
             val topics = subscriptions.values.map { it.topic }.toSet()

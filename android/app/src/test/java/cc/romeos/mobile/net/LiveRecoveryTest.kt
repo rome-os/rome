@@ -57,7 +57,7 @@ class LiveRecoveryTest {
     private fun cookie() = server.takeRequest(5, TimeUnit.SECONDS)!!.headers["Cookie"]
 
     @After fun stop() {
-        live.close()
+        runBlocking(scope.coroutineContext) { live.close() }
         closed.await(2, TimeUnit.SECONDS)
         scope.cancel()
         server.close()
