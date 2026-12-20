@@ -1,6 +1,9 @@
 package cc.romeos.mobile.agent
 
+import cc.romeos.mobile.chat.FileOpening
 import cc.romeos.mobile.chat.LinkedFile
+import cc.romeos.mobile.chat.Picture
+import cc.romeos.mobile.chat.Pictures
 import cc.romeos.mobile.net.ChatOutput
 import cc.romeos.mobile.net.TaskGroup
 import kotlinx.serialization.json.JsonObject
@@ -125,5 +128,27 @@ object Outputs {
     fun linkedFile(output: ChatOutput): LinkedFile? {
         val link = output.contentUrl?.takeIf { it.startsWith("/api/") && !output.missing } ?: return null
         return LinkedFile(link, output.name, mimeType = output.mimeType, fileKind = output.fileKind)
+    }
+
+    /** A picture the picture viewer shows; an SVG, or one that moved or went, is not one. */
+    fun isPicture(output: ChatOutput): Boolean = linkedFile(output)?.opening == FileOpening.Picture
+
+    /**
+     * The picture viewer's pages for `output`: the pictures of `rows`, the list as it shows
+     * them (its order, its filter), and the page of `output`; null when `output` is not one
+     * of them. Each page loads its own original and shows its row's thumbnail meanwhile:
+     * the viewer does not yet ask for the smaller copy the instance makes of an output's picture.
+     */
+    fun gallery(output: ChatOutput, rows: List<ChatOutput>, origin: String?): Pair<List<Picture>, Int>? {
+        val pictures = rows.filter(::isPicture)
+        val start = pictures.indexOfFirst { it.id == output.id }
+        if (start < 0) return null
+        // A picture always has its file: `isPicture` says so.
+        return pictures.mapNotNull { picture ->
+            val link = picture.contentUrl ?: return@mapNotNull null
+            val thumb = origin?.let { base -> picture.thumbnailUrl?.let { thumbnailAddress(base, it) } }
+                ?: Pictures.address(link, origin, null)
+            Picture(link, thumb, picture.name)
+        } to start
     }
 }

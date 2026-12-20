@@ -100,4 +100,37 @@ class AgentModelTest {
         assertNull(Outputs.linkedFile(row.copy(missing = true)))
         assertNull(Outputs.linkedFile(row.copy(contentUrl = "https://other.example/plan.md")))
     }
+
+    /**
+     * A picture opens among the pictures the list shows, in its order, at the one tapped;
+     * a file that is not a picture the viewer shows (a document, an SVG, one that went) is no page.
+     */
+    @Test fun aPictureOpensAmongTheListsPictures() {
+        val origin = "https://r.example"
+        fun out(id: String, name: String, mime: String, missing: Boolean = false, thumb: Boolean = true) = ChatOutput(
+            id, kind = "shown", name = name, mimeType = mime, missing = missing,
+            contentUrl = if (missing) null else "/api/chat/sessions/c1/outputs/$id/content",
+            thumbnailUrl = if (thumb) "/api/chat/sessions/c1/outputs/$id/thumbnail" else null,
+        )
+        val rows = listOf(
+            out("a", "plan.md", "text/markdown"),
+            out("b", "hotel.jpg", "image/jpeg"),
+            out("c", "logo.svg", "image/svg+xml"),
+            out("d", "gone.png", "image/png", missing = true),
+            out("e", "map.png", "image/png"),
+            out("f", "kitchen.webp", "image/webp", thumb = false),
+        )
+        val (pictures, start) = Outputs.gallery(rows[4], rows, origin)!!
+        assertEquals(1, start)
+        assertEquals(listOf("hotel.jpg", "map.png", "kitchen.webp"), pictures.map { it.name })
+        assertEquals("/api/chat/sessions/c1/outputs/b/content", pictures[0].link)
+        // The row's thumbnail shows while the original loads; without one, the original itself.
+        assertEquals("$origin/api/chat/sessions/c1/outputs/b/thumbnail?w=${Outputs.THUMB_WIDTH}", pictures[0].thumb)
+        assertEquals("$origin/api/chat/sessions/c1/outputs/f/content", pictures[2].thumb)
+        assertNull(Outputs.gallery(rows[0], rows, origin))
+        assertNull(Outputs.gallery(rows[2], rows, origin))
+        assertNull(Outputs.gallery(rows[3], rows, origin))
+        // A picture alone is a gallery of one.
+        assertEquals(1, Outputs.gallery(rows[1], listOf(rows[1]), origin)?.first?.size)
+    }
 }

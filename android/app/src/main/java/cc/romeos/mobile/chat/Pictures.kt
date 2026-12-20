@@ -190,6 +190,14 @@ object Pictures {
         }
     }
 
+    /**
+     * Whether `url` itself serves the viewer a smaller copy: the asset routes do. A file's
+     * own route, such as an output's content, does not, so a page shows its original
+     * whatever its size (the instance's 2048 px copy of an output picture is left for later).
+     */
+    fun makesCopies(url: String, origin: String?): Boolean =
+        origin != null && isInstance(url, origin) && sized(url, origin, VIEWER_WIDTH) != url
+
     /** A picture of the open Rome's own, which answers HEAD with its size and signs in with the session. */
     fun isInstance(url: String, origin: String?): Boolean {
         val base = origin?.trimEnd('/') ?: return false

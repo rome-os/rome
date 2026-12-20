@@ -50,6 +50,15 @@ class PicturesTest {
         assertEquals("https://x.example$asset", Pictures.sized("https://x.example$asset", origin, 2048))
     }
 
+    /** The viewer shows a smaller copy of a large picture only where its own route serves one. */
+    @Test fun onlyAnAssetRouteMakesTheViewerACopy() {
+        assertTrue(Pictures.makesCopies("$origin$asset", origin))
+        assertTrue(Pictures.makesCopies("$origin/api/projects/asset?path=projects%2Fa.jpg", origin))
+        assertFalse(Pictures.makesCopies("$origin/api/chat/sessions/c1/outputs/o2/content", origin))
+        assertFalse(Pictures.makesCopies("https://x.example/a.jpg", origin))
+        assertFalse(Pictures.makesCopies("$origin$asset", null))
+    }
+
     @Test fun theInstancesOwnPictures() {
         assertTrue(Pictures.isInstance("$origin$asset", origin))
         assertFalse(Pictures.isInstance("https://me.romeos.cc.evil.example/a.png", origin))

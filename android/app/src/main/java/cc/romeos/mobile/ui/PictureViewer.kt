@@ -363,8 +363,9 @@ private fun PageDots(current: Int, count: Int) {
 
 /**
  * One page: the picture, fitted, at up to twice the screen. What the chat drew
- * shows while it loads. A picture of the instance's says its size first (HEAD), so
- * a large still one loads its `Pictures.VIEWER_WIDTH` copy until `wantsOriginal`.
+ * shows while it loads. A picture on a route of the instance's that makes copies says
+ * its size first (HEAD), so a large still one loads its `Pictures.VIEWER_WIDTH` copy
+ * until `wantsOriginal`.
  */
 @Composable
 private fun ViewerPage(
@@ -378,11 +379,12 @@ private fun ViewerPage(
 ) {
     val context = LocalContext.current
     val address = remember(picture, origin) { Pictures.address(picture.link, origin, null) }
-    val instance = origin != null && Pictures.isInstance(address, origin)
+    // Only a route that makes a smaller copy can show one, so only it is asked the original's size first.
+    val copies = Pictures.makesCopies(address, origin)
     var head by remember(address) { mutableStateOf<PictureFiles.Head?>(null) }
-    var headRead by remember(address) { mutableStateOf(!instance) }
+    var headRead by remember(address) { mutableStateOf(!copies) }
     LaunchedEffect(address) {
-        if (instance) {
+        if (copies) {
             head = PictureFiles.head(address)
             headRead = true
         }
