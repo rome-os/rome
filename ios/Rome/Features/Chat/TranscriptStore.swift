@@ -560,10 +560,12 @@ final class TranscriptStore {
     func revealUnread() async {
         guard unread != nil, let open = openRead else { return }
         if unreadFrom == nil, let first = openUnread?.firstId {
+            let cursor = cursor
             let page = try? await backend.messages(sessionId: sessionId, through: first, limit: Self.pageSize)
             // The chat closed, or opened again, meanwhile: the answer is for
-            // a line that is gone.
-            guard openRead == open else { return }
+            // a line that is gone. A reload that found a gap started the
+            // history over: the answer is older than what is held.
+            guard openRead == open, self.cursor == cursor else { return }
             if let page {
                 let known = Set(messages.map(\.id))
                 let newest = messages.last { !$0.isTrace }?.id

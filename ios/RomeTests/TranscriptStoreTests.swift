@@ -130,15 +130,19 @@ final class FakeBackend: RomeBackend {
     var duringThroughFetch: (() async -> Void)?
     func messages(sessionId: String, through: String, limit: Int) async throws -> MessagePage {
         throughReads.append(through)
+        let page: MessagePage
+        if servedPages.isEmpty, messagesError == nil, let index = stored.firstIndex(where: { $0.id == through }) {
+            let start = min(index, max(0, stored.count - limit))
+            page = MessagePage(messages: Array(stored[start...]), nextCursor: start > 0 ? stored[start].id : nil)
+        } else {
+            page = try await messages(sessionId: sessionId, before: nil, limit: limit)
+        }
+        // The hook runs after the page was read, as a change on the server would.
         if let hook = duringThroughFetch {
             duringThroughFetch = nil
             await hook()
         }
-        guard servedPages.isEmpty, messagesError == nil, let index = stored.firstIndex(where: { $0.id == through }) else {
-            return try await messages(sessionId: sessionId, before: nil, limit: limit)
-        }
-        let start = min(index, max(0, stored.count - limit))
-        return MessagePage(messages: Array(stored[start...]), nextCursor: start > 0 ? stored[start].id : nil)
+        return page
     }
 
     /// Set, the active turns cannot be read.
@@ -963,6 +967,27 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.unreadFrom == "m6")
         #expect(store.messages.first { $0.id == "m30" }?.content == content)
         store.stop()
+    }
+
+    @Test func thePillsReadIsDroppedWhenAReloadStartsTheHistoryOver() async {
+        let backend = FakeBackend()
+        backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
+        backend.unreadValue = UnreadAtOpen(count: 54, firstId: "m6")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        await store.reload()
+        for _ in 0..<100 where store.unread == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        // While the read is out, the chat moves on past anything held.
+        backend.duringThroughFetch = {
+            backend.stored = (100..<150).map { chatMessage($0) }
+            await store.reload()
+        }
+        let jumps = store.jumps
+        await store.revealUnread()
+        #expect(store.messages.allSatisfy { Int($0.id.dropFirst())! >= 100 })
+        #expect(store.jumps == jumps)
     }
 
     @Test func thePillFindsAReplyNewerThanTheNewestPage() async {
