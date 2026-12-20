@@ -17,6 +17,7 @@ const TURN: TurnFacts = {
   sharedContext: () => undefined,
   pushLevel: () => undefined,
   actor: () => undefined,
+  tier: () => "rome",
   reportedTask: () => undefined,
   inTurn: (fn) => fn(),
 };
@@ -502,5 +503,60 @@ describe("execute_action", () => {
     const unknown = await read("nope");
     expect(unknown).toMatchObject({ isError: true });
     expect(unknown.content[0].text).toBe("Unknown action: nope");
+  });
+});
+
+describe("a turn with limited tools (docs/design/access.md)", () => {
+  const session = (name: string, ran: string[]): RomeTool => ({
+    name,
+    description: name,
+    inputSchema: { type: "object", properties: {} },
+    handler: async () => {
+      ran.push(name);
+      return { content: [{ type: "text", text: "ran" }] };
+    },
+  });
+  const names = [
+    "say",
+    "chat_read",
+    "chat_send",
+    "chat_start",
+    "topic_update",
+    "brief_configure",
+    "brief_publish",
+    "connect_card",
+    "connect_service",
+  ];
+
+  it.each([
+    ["community", ["say", "chat_read", "chat_send"]],
+    ["event", ["say", "chat_read", "brief_publish"]],
+  ] as const)("runs only the %s tier's tools, and refuses the rest before they run, naming nothing", async (tier, allowed) => {
+    const ran: string[] = [];
+    const served = tools({
+      turn: { ...TURN, tier: () => tier },
+      sessionTools: names.map((name) => session(name, ran)),
+      defer: { schedule: rs.fn(), finalText: "deliver" },
+    });
+    for (const name of [...names, "defer"]) {
+      const result = await served.callTool("ask_user", name, {});
+      if ((allowed as readonly string[]).includes(name)) {
+        expect(result.isError).toBeFalsy();
+      } else {
+        expect(result.isError).toBe(true);
+        expect(result.content[0]!.text).toMatch(/^Refused: a turn a community account/);
+      }
+    }
+    expect(ran).toEqual(allowed);
+  });
+
+  it("runs every tool in a team or Rome turn", async () => {
+    const ran: string[] = [];
+    const served = tools({
+      turn: { ...TURN, tier: () => "team" },
+      sessionTools: names.map((name) => session(name, ran)),
+    });
+    for (const name of names) await served.callTool("ask_user", name, {});
+    expect(ran).toEqual(names);
   });
 });

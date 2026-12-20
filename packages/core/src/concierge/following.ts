@@ -994,6 +994,7 @@ export function startConciergeFollowing(
                 name: oneKind(items, kindLabel),
               },
               pushLevel: "active",
+              tierSource: "event",
             }));
       // Items the Concierge never had stay owed, and the delivery tries again.
       if (!ran) throw new Error("the Concierge's important turn did not run to its end");
@@ -1256,6 +1257,7 @@ export function startConciergeFollowing(
               inputSource: { type: "digest", name: null },
               // A digest is expected at its time, so it arrives without an alert.
               pushLevel: "passive",
+              tierSource: "event",
             }),
           ));
       } catch (error) {

@@ -134,6 +134,7 @@ export async function prepareConciergeBriefs(
         quiet: true,
         sharedContext: { conciergeBriefRun: runId },
         pushLevel: context.slot === "now" ? "active" : "passive",
+        tierSource: "event",
         inputLabel:
           context.slot === "now"
             ? "Mail alerts"

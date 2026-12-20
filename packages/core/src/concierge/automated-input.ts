@@ -79,6 +79,7 @@ export interface ConciergeChatGuardDeps {
       inputLabel: string;
       inputSource: SystemInputSource;
       pushLevel: "active";
+      tierSource: "event";
     },
   ) => Promise<boolean>;
 }
@@ -122,6 +123,9 @@ export function conciergeChatGuard(deps: ConciergeChatGuardDeps) {
         inputLabel: automatedInputLabel(source),
         inputSource: source,
         pushLevel: "active",
+        // What an app or another agent sends is information from outside,
+        // so its turn runs with limited tools (docs/design/access.md).
+        tierSource: "event",
       })
       .catch(() => false);
     // Nothing is said in the chat, so the receipt names no message.

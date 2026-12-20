@@ -10540,6 +10540,7 @@ describe("Webchat API", () => {
           inputLabel: "Routine · Daily summary",
           inputSource: { type: "routine", name: "Daily summary" },
           pushLevel: "active",
+          tierSource: "rome",
         },
       );
     });

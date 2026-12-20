@@ -31,7 +31,12 @@ import { shareLocationTools } from "./share-location-tool.js";
 import { showCardTools } from "./show-card-tool.js";
 import { isPerson, withoutSessionActor, type SessionActor } from "../access/session-actor.js";
 import { withTaskInputActor } from "../webchat/task-input-actor.js";
-import { sameActor } from "../agent/index.js";
+import { isLimitedTier, sameActor } from "../agent/index.js";
+import {
+  HISTORY_ACTION,
+  historyReadRefusal,
+  LIMITED_TIER_ACTIONS,
+} from "../access/tier-actions.js";
 
 export interface RomeToolPortsDeps {
   actionRegistry: ActionRegistry;
@@ -86,7 +91,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
   // mid-conversation by `system:app_management` is callable in the same session.
   // An agent of one app's visitors calls that app's own actions instead,
   // less those that need an approval, which a visitor has no way to give.
-  const permittedActions = (turn: TurnFacts): Action[] =>
+  const agentActions = (turn: TurnFacts): Action[] =>
     turn.app === undefined
       ? actionRegistry.getForAgent([...turn.actions])
       : actionRegistry.getForAgent(["*"]).filter((action) => {
@@ -98,6 +103,15 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
             !action.config.requiresApproval
           );
         });
+  // A turn with limited tools calls only its tier's few actions, of those its
+  // agent may call (docs/design/access.md). Read per call, as the tier is
+  // the running turn's.
+  const permittedActions = (turn: TurnFacts): Action[] => {
+    const tier = turn.tier();
+    if (!isLimitedTier(tier)) return agentActions(turn);
+    const limited = LIMITED_TIER_ACTIONS[tier];
+    return agentActions(turn).filter((action) => limited.includes(action.config.name));
+  };
   const findPermittedAction = (turn: TurnFacts, name: string): Action | undefined => {
     const requestedAction = actionRegistry.get(name);
     if (!requestedAction) throw new Error(`Unknown action: ${name}`);
@@ -124,6 +138,13 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
           // scopes `actions: [foo]` must not reach anything else in the registry.
           const action = findPermittedAction(turn, name);
           if (!action) throw new Error(`Unknown action: ${name}`);
+          if (isLimitedTier(turn.tier()) && action.config.name === HISTORY_ACTION) {
+            const refusal = historyReadRefusal(
+              input as Record<string, unknown>,
+              turn.threadContext(),
+            );
+            if (refusal) throw new Error(refusal);
+          }
           return actionEngine.run(action.config.name, input as Record<string, unknown>, {
             initiator: `agent:${turn.agentName}`,
             ...(actor ? { actor } : {}),
@@ -235,6 +256,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
             getTurnPushLevel: turn.pushLevel,
             getTurnReportedTask: turn.reportedTask,
             getTurnActor: () => turn.actor() as SessionActor | undefined,
+            getTurnTier: turn.tier,
             captureTaskInput: () => {
               if (turn.live?.() === false) throw new Error("Task input source is not live");
               const thread = turn.threadContext();

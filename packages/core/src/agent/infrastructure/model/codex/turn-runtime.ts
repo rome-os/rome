@@ -5,6 +5,7 @@ import type {
 } from "./image-trace.js";
 import type { AgentMessageSink } from "./session.js";
 import type { RomeDynamicTools } from "./rome-dynamic-tools.js";
+import type { BuiltinToolGate } from "../../../domain/model-port.js";
 
 /** Per-turn routing state shared by ordinary and borrowed Codex turns. */
 export interface CodexTurnRuntime {
@@ -13,6 +14,9 @@ export interface CodexTurnRuntime {
   imageTraceCtx: ToolTraceState & ImageTraceSessionState;
   imageTracker: GeneratedImageTracker;
   romeTools: RomeDynamicTools;
+  /** The gate of the session whose turn this is: a borrowed fork's own, not
+   *  its source's (docs/design/access.md). Absent, every builtin runs. */
+  builtinGate?: BuiltinToolGate;
   isClosed: () => boolean;
   /**
    * Optional provider operation that must finish after the model turn but

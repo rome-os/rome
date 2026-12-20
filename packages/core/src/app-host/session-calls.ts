@@ -50,12 +50,16 @@ export function sessionWorkerCalls(
       // A wake-up the chat set carries on its own work: a message sent
       // meanwhile is steered into it.
       const continues = context?.callerActionName === RESUME_SESSION_ACTION;
-      await deps.backendTurnRunner.runAndDeliver(
-        turn,
-        actor || continues
-          ? { ...(actor ? { actor } : {}), ...(continues ? { continues: true as const } : {}) }
-          : undefined,
-      );
+      // Its tier (docs/design/access.md): a wake-up the chat set is Rome's
+      // own work; otherwise the person behind it asked, and anything an app
+      // sends with no person behind it, such as mail it read, is information
+      // from outside, with limited tools.
+      const person = actor !== undefined && actor.kind !== "anonymous";
+      await deps.backendTurnRunner.runAndDeliver(turn, {
+        ...(actor ? { actor } : {}),
+        ...(continues ? { continues: true as const } : {}),
+        tierSource: continues ? "rome" : person ? "actor" : "event",
+      });
       return { ok: true };
     },
     "notify.send": async (params, context) => {

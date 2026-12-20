@@ -45,6 +45,7 @@ function turn(overrides: Partial<TurnFacts> = {}): TurnFacts {
     sharedContext: () => undefined,
     pushLevel: () => undefined,
     actor: () => undefined,
+    tier: () => "rome",
     reportedTask: () => undefined,
     inTurn: (fn) => fn(),
     ...overrides,
@@ -104,6 +105,67 @@ describe("romeToolPorts actions", () => {
     );
     await expect(actions.run(turn(), "secret", {})).rejects.toThrow("Unknown action: secret");
     await expect(actions.run(turn(), "missing", {})).rejects.toThrow("Unknown action: missing");
+  });
+});
+
+describe("romeToolPorts actions of a turn with limited tools (docs/design/access.md)", () => {
+  const tierActions = [
+    action("system:fetch_channel_history"),
+    action("core:source_records_query"),
+    action("core:concierge_follow"),
+    action("system:summon"),
+  ];
+  const tierRegistry: ActionRegistry = {
+    register: () => {},
+    get: (name) => tierActions.find((a) => a.config.name === name),
+    has: (name) => tierActions.some((a) => a.config.name === name),
+    list: () => tierActions.map((a) => a.config.name),
+    getForAgent: (names) =>
+      names.includes("*") ? tierActions : tierActions.filter((a) => names.includes(a.config.name)),
+  };
+  const run = rs.fn(async () => ({ status: "ok" as const, data: {} }));
+  const { actions } = romeToolPorts({
+    actionRegistry: tierRegistry,
+    actionEngine: { run } as unknown as ActionEngine,
+  });
+  const at = (tier: "team" | "community" | "event") =>
+    turn({
+      actions: ["*"],
+      tier: () => tier,
+      threadContext: () => ({ channel: "discord_app", threadId: "900", threadType: "group" }),
+    });
+  const names = (tier: "team" | "community" | "event") => actions.list(at(tier)).map((a) => a.name);
+
+  it("calls only its tier's few actions", async () => {
+    expect(names("team")).toEqual(tierActions.map((a) => a.config.name));
+    expect(names("community")).toEqual(["system:fetch_channel_history"]);
+    expect(names("event")).toEqual(["system:fetch_channel_history", "core:source_records_query"]);
+    for (const tier of ["community", "event"] as const) {
+      for (const name of ["core:concierge_follow", "system:summon"]) {
+        await expect(actions.run(at(tier), name, {})).rejects.toThrow(`Unknown action: ${name}`);
+      }
+    }
+  });
+
+  it("reads only its own chat's history", async () => {
+    await actions.run(at("community"), "system:fetch_channel_history", {
+      channel: "discord_app",
+      threadId: "900",
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    for (const other of [
+      { channel: "discord_app", threadId: "901" },
+      { channel: "discord_app" },
+      { platform: "slack", threadId: "900" },
+    ]) {
+      await expect(
+        actions.run(at("community"), "system:fetch_channel_history", other),
+      ).rejects.toThrow(/only this chat's history/);
+    }
+    expect(run).toHaveBeenCalledTimes(1);
+    // A team turn reads any chat it may.
+    await actions.run(at("team"), "system:fetch_channel_history", { channel: "slack" });
+    expect(run).toHaveBeenCalledTimes(2);
   });
 });
 

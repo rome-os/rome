@@ -33,7 +33,7 @@ import {
 } from "../db/repositories/settings.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
-import type { SkillCatalog } from "../agent/index.js";
+import type { SkillCatalog, TierSource } from "../agent/index.js";
 import { resolveWebchatLargeModelSelection } from "../core/model-selector.js";
 import type { AgentTurnFailedBeforeStart } from "../agent/index.js";
 import type { Sessions } from "../agent/index.js";
@@ -606,6 +606,16 @@ export interface SystemTurnOptions {
   taskIds?: readonly string[];
   /** The turn's reasoning effort over the Concierge's own. Absent, the Concierge's. */
   reasoningEffort?: "low" | "high";
+  /** Where the turn's tier comes from (docs/design/access.md): `event` when
+   *  something from outside started it, such as a mail alert or a digest;
+   *  `{ continues }` when it carries on a turn, such as a reminder or a
+   *  recovery. Absent, it is Rome's own work. */
+  tierSource?: TierSource;
+}
+
+/** A system turn's options, at Rome's own tier unless they name another. */
+function systemTurn(options: SystemTurnOptions): SystemTurnOptions {
+  return { ...options, tierSource: options.tierSource ?? "rome" };
 }
 
 /**
@@ -2265,7 +2275,7 @@ export class ConciergeService {
       ...(options.taskIds ? { taskIds: options.taskIds } : {}),
     });
     if (!params.sessionId) return "failed";
-    const outcome = (await this.deps.runBackendTurn(params, options)) ?? "failed";
+    const outcome = (await this.deps.runBackendTurn(params, systemTurn(options))) ?? "failed";
     // A newer input took a report over before the Concierge said it: the
     // turn that took over also carries every task's news it held, one task's
     // or a batch's.
@@ -2306,7 +2316,7 @@ export class ConciergeService {
       ...(options.taskIds ? { taskIds: options.taskIds } : {}),
       ...(reportedTask ? { reportedTask } : {}),
     };
-    const outcome = (await this.deps.runBackendTurn(params, options)) ?? "failed";
+    const outcome = (await this.deps.runBackendTurn(params, systemTurn(options))) ?? "failed";
     if (outcome === "interrupted") {
       const carried = await this.ownTasks(taskIds, chat.id);
       if (carried.length > 0) this.carriedReports.set(chat.id, carried);

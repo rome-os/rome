@@ -4691,21 +4691,18 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // for someone the chat may not belong to is not its owner's request.
       const actorKind = sourceId ? body.automatedActorKind : undefined;
       const anothers = madeForSomeoneElse(actorKind, ownerOf(session));
+      const owners = !anothers && fromOwner(source, automatedSource(saidBy?.id)?.onBehalf === true);
       void concierge
-        .runSystemTurn(
-          sessionId,
-          automatedInputPrompt(
-            source,
-            text,
-            !anothers && fromOwner(source, automatedSource(saidBy?.id)?.onBehalf === true),
-          ),
-          {
-            quiet: true,
-            inputLabel: automatedInputLabel(source),
-            inputSource: source,
-            pushLevel: "active",
-          },
-        )
+        .runSystemTurn(sessionId, automatedInputPrompt(source, text, owners), {
+          quiet: true,
+          inputLabel: automatedInputLabel(source),
+          inputSource: source,
+          pushLevel: "active",
+          // The owner's own setup runs as their standing request; anything
+          // else is information from outside, with limited tools
+          // (docs/design/access.md).
+          tierSource: owners ? "rome" : "event",
+        })
         .catch((error: unknown) =>
           log.warn("automated input into a Concierge chat did not run", {
             sessionId,

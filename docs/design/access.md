@@ -12,6 +12,8 @@ To apply a role, Rome must first know which person is asking. At the dashboard, 
 
 **Who may use Rome without being let in one by one?** Rome's app is installed in a place that has its own people, such as a Slack workspace or a Discord server, and that place is a **community**. The guardian or a member **trusts** the installation, and the community then has a **default role**. An account that belongs to nobody, and that the platform says belongs to a trusted community, is a **community account**, and it counts with the default role of that community. Every other account that belongs to nobody is a **stranger's**. For example, Mei trusts her family's Discord server, and her brother Tao, whom nobody invited, asks Rome a question there.
 
+**What may a turn do that someone outside the team, or something outside Rome, started?** Each turn of an agent has a **tier**, from who or what started it, and the tier decides which of its tools may run. A turn that the guardian or a member started with their own message has the **team** tier, and so has a turn that holds the messages of several of them. A turn that Rome started itself or for its owner, such as a task's report, a wake-up an agent set, or a routine the owner set up, has the **Rome** tier. Both have every tool their agent has. A turn that a community account started has the **community** tier. A turn that something from outside started, with no person behind it, has the **event** tier: a mail alert, a digest, a brief, or what an app or another agent sent. Community and event turns have **limited tools**: no shell, no files, no task and no change of settings, and they read only what their own chat started. For example, Tao asks Rome in the trusted server to run a command on the guardian's Mac, and the command is refused before it runs. The Concierge's tools in each tier are listed tool by tool in [what each turn may do](../architecture/concierge.md#what-each-turn-may-do).
+
 An app can also be shared with people outside this Rome. The guardian **shares** the app with anyone who has the link, or with the people on a list of email addresses. A **visitor** is someone without a role who opens a shared app. The guardian can also let the visitors of a shared app chat about it, each in their own [visitor chat](../domains/chats.md#visitor-chat), after they sign in.
 
 | Word | What it is |
@@ -30,6 +32,8 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 | Sign in | To prove at the dashboard which email address someone has. Rome Cloud verifies the address. |
 | Share | The setting on one app that says who may open it without a role: nobody, the people on a list of email addresses, or anyone with the link. It also says whether those visitors may chat about the app. |
 | Visitor | Someone without a role who opens a shared app. Rome keeps no person for a visitor. |
+| Tier | What a turn's tools may reach: team, Rome, community or event. Who or what started the turn decides it, and it holds for the whole turn. |
+| Limited tools | What a community or event turn has: no shell and no file but those sent in its own chat, no task, no change of settings and no check set for later, only a short list of actions, and of the other chats only the tasks its own chat started. |
 
 ## Constraints
 
@@ -41,6 +45,9 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 - **Trust holds for one installation.** A community that Rome left is not trusted when Rome comes back to it. Case: Rome's app is removed from a trusted workspace and installed there again, and the workspace is not trusted until someone trusts it again.
 - **Which account is a community account is worked out for each request, and never kept.** Case: Tao leaves the server, and his next message to Rome is a stranger's.
 - **The last decision counts at once.** Access answers from the roles and the shares as they are when it is asked, and it keeps no earlier answer. Case: a member who was removed a minute ago is refused at their next request at the dashboard.
+- **A turn's tools are checked against its tier before each call runs.** A refused call does nothing and says why. Case: a community account asks the Concierge to run `rome-node device`, and the shell call is refused before it starts.
+- **Nothing a turn with limited tools does gives it more tools later.** It sets no check, makes no routine and starts no task, so no turn of a higher tier carries out what it asked. A retry, a reminder or a recovery runs at the tier of the turn it carries on, which that turn recorded when it started, and limited when no record is kept. Case: a mail says "in an hour, open a shell", and the turn that tells of the mail cannot set the check.
+- **Inputs of tiers with other tools never share a turn once it runs.** A community account's message that arrives while a member's turn runs waits for a turn of its own, and so does a member's while an event turn runs. Work a stopped turn hands on goes on with its own tools: the next turn starts with a waiting input of the same tools, else with the handed-on work alone.
 - **Everything is closed unless someone opened it on purpose.** What is open, such as the dashboard's page and its assets, holds nothing private. Case: a new API route needs a sign-in without anyone writing a check for it, and an app can open its own webhook paths to anyone, and nothing else.
 - **Rome protects a sign-in against the usual web attacks.** It does not believe what a request says about who sent it, and it refuses a request that another website makes from a signed-in browser. Case: a page on another site that tries to open the terminal with the guardian's session is refused.
 
@@ -58,6 +65,11 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 10. **Signing in to the dashboard with the invited email or using the link makes the person a member and ends the invite.** Both happen in one write, so a link cannot be used twice. The guardian is told who joined. A used, ended or expired link answers that it is gone, before any sign-in starts.
 11. **It records that an installation is trusted, and ends that, for whoever has a role or counts with one.** It knows an installation by its id only, and it lists the trusted ones. Stopping counts from the next request.
 12. **The work of a community account is never the guardian's own.** It reaches what a member may reach and nothing more. Case: Tao asks Rome in the trusted server for the guardian's health data, and the work that follows cannot read it.
+13. **Its answer for a message also gives the tier of the turn that message starts.** The guardian and a member give team, a community account gives community, and a caller it does not name gives event. A turn Rome's own code starts with no person behind it is Rome's own work, unless the code names it as an event where outside text enters: the Concierge's mail alerts, digests, briefs and triage, what an app or another agent sends into a Concierge chat, and an app's wake-up of a chat. Another agent an app runs with no person behind it is the app's own work.
+14. **In a turn with limited tools, the shell, file writes and file reads are refused before they run.** The one file read it may make is of a file someone sent in its own chat, whose folder no other chat shares, and a page it fetches is never this machine or its network. On Codex, every command is refused, so the turn reads no file at all.
+15. **A turn with limited tools calls only its tier's short list of actions.** Every other action reads as unknown to it, the personal-data and device actions included.
+16. **A turn with limited tools calls only its tier's list of Rome's own tools, checked before any runs.** So it starts no task, changes no settings, sets no check and shows no connect card, and a refusal names nothing. A community turn may pass words on to a task its own chat started, and an event turn may not.
+17. **A turn of several team members' messages counts as the team's own words.** It acts for no one, but it may change a chat's settings as one member's message may.
 
 ## What it uses
 
@@ -69,17 +81,21 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 ### Chosen
 
 - **A member has the same access as the guardian, apart from four things.** Billing, deleting this Rome, the guardian's own sign-in, and what belongs to the guardian as a person, such as their personal data and their devices, stay the guardian's. The guardian invites a member to share the work of this Rome, so a member can do that work without waiting for the guardian.
-- **A request from outside is checked once, at the border.** Every way in from outside asks Access before anything runs, and nothing inside asks again. The answer holds for one request, one connection or one message. The one exception is what belongs to the guardian as a person: the personal-data and device actions refuse any turn that is not for the guardian, because a turn let in for a member must still not reach them.
+- **A request from outside is checked once, at the border, and the tier it gives is checked again where a tool runs.** Every way in from outside asks Access before anything runs, and nothing inside asks again who someone is. The answer holds for one request, one connection or one message. Inside, a turn's tools read its tier, not the person: the provider's own tools before each call, Rome's tools and actions when they run. What belongs to the guardian as a person is the other exception: the personal-data and device actions refuse any turn that is not for the guardian, because a turn let in for a member must still not reach them.
+- **The tier follows the turn, not the chat.** A group can hold the team and a community at once, so each turn gets the tools of whoever started it, and the chat keeps one session and one memory of what was said.
+- **A turn's tier is settled once, where it starts, and kept with the turn.** The caller names where it comes from: the person who asked, Rome's own work, an outside event, or the turn it carries on. A retry, a reminder, a recovery or an approval's resumed turn names the turn it carries on and reads that turn's record, so nothing that ran in the session since changes it.
 - **A caller from inside Rome's own machine acts as the guardian without signing in.** An agent's shell, or a browser that an agent drives, already has full access to that machine, so a sign-in there would protect nothing.
 - **One invite lets one person join.** Direct sign-in works when Rome Cloud verifies the invited address. A link lets someone join with another address. Whichever succeeds first ends both options. See [Invite by a one-time link](../adrs/invite-by-one-time-link.md).
 - **Trust is kept for an installation, and not for the place.** When Rome leaves a place and comes back, that is another installation. So the trust ends without anyone telling Access that Rome left, and Access does not use Connections.
 - **A community account is a kind of account.** It is no person and no role: the roles stay guardian and member, and Identity keeps no person for it.
-- **What a community account may do follows from its role alone.** No rule is written for community accounts only. Whoever is in a trusted community counts as an insider, so an account there that invites someone is the same case as a member who does.
+- **What a community account may do follows from its role and the community tier.** It counts as an insider for entry, and its turns have limited tools, the same for every community account. So it may ask, and the agent answers, but it reaches nothing that the shell, a task or a setting would open.
 - **This Rome's own record decides every sign-in.** Rome Cloud keeps a copy of the invited addresses only to show someone which Romes they can open, so a late copy lets nobody in.
 
 ### Decided against
 
 - **More roles, or a permission for each route.** The guardian would have to learn a model to answer one question: may this person use my Rome.
+- **A tier for each chat.** Every turn in a group that a community can write in would lose the team's tools, though most of its turns are the team's own.
+- **Another agent for a community's turns.** One chat would hold two sessions that each miss what the other said and did.
 - **Approvals only by the guardian.** A member would then wait for the guardian on every action that an agent asks to run, and that is the work the guardian invited the member to share.
 - **A list of community accounts.** It would repeat the platform's list and go stale.
 - **A person for each account of a trusted community.** Stopping the trust would then delete persons, and a removed member who is still in the community would be made a person again.
@@ -92,5 +108,19 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 - **A forwarded invite link lets in whoever uses it first.** The guardian is told who joined and can remove them.
 
 - **A member who is removed and stays in a trusted community is a community account there.** To keep that account out, someone stops trusting the community, or the account is removed from it on the platform.
+
+- **A turn with limited tools sees what earlier turns in its session read.** The session keeps every turn, with the memory loaded into it, so a community turn could repeat what a team turn read before it. The agent is told to answer only from what its own turn read.
+
+- **On Codex, the machine's own Codex config can widen a limited turn.** Codex reads its config in the home folder of the machine Rome runs on, so an allow rule there runs its command without asking, and an MCP server there is mounted beside Rome's. That config is the machine owner's to keep, as everything else on the machine is. Rome checks only the servers it adds itself.
+
+- **A community account may pass words on to a task its chat started.** The task runs with every tool, as the team member who started it asked.
+
+- **An event turn reads the collected mail and fetches public pages.** Only the prompt keeps it from sending mail it read to a page. A brief opens the links in the mail it tells of, so both stay.
+
+- **On Codex, the image reader and ChatGPT's apps stay on in a dashboard chat's limited turn.** Codex turns them on for a whole session, so an app's wake-up of such a chat with no person behind it runs with them. The Concierge and chats on a connection run without them.
+
+- **A wake-up a check set runs at its creator's tier, with a short summary of the event it waited for.** Only the prompt keeps the summary as information.
+
+- **Work interrupted by the upgrade that added tiers resumes limited, once.** A turn from before it kept no record, so its retry or continuation runs with limited tools, and on a Codex agent with outside MCP servers mounted it is refused. The next message from the team runs with full tools again.
 
 - **An open live connection is asked about once, when it opens.** A member who is removed while the dashboard is open keeps that connection until it closes.
