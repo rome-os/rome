@@ -49,95 +49,6 @@ const COMPOSIO = (needsLogin: boolean): ConciergeConnectEntry => ({
 });
 
 describe("startConnect", () => {
-  it("opens a Rome Cloud sign-in url in the tab", async () => {
-    const { tab, opened } = fakeTab();
-    await expect(
-      startConnect(
-        {
-          kind: "rome_oauth",
-          url: "https://cloud.test/connect/code",
-          available: true,
-          unavailableReason: null,
-        },
-        tab,
-        signal,
-      ),
-    ).resolves.toEqual({ kind: "waiting" });
-    expect(opened).toEqual(["https://cloud.test/connect/code"]);
-  });
-
-  it("starts Rome's own connect here, naming the card's chat, which Rome then tells itself", async () => {
-    const calls = mockApi({
-      "POST /api/oauth/google/start?chatId=c-1": () =>
-        reply({ redirectUrl: "https://cloud.test/authorize" }),
-    });
-    const { tab, opened } = fakeTab();
-    await expect(
-      startConnect(
-        {
-          kind: "rome_oauth",
-          url: "/api/oauth/google/start",
-          available: true,
-          unavailableReason: null,
-        },
-        tab,
-        signal,
-        "c-1",
-      ),
-    ).resolves.toEqual({ kind: "waiting", romeTells: true });
-    expect(calls.map((call) => call.key)).toEqual(["POST /api/oauth/google/start?chatId=c-1"]);
-    expect(opened).toEqual(["https://cloud.test/authorize"]);
-  });
-
-  it("stops at Rome's own start when it answers no link, and opens nothing", async () => {
-    mockApi({
-      "POST /api/oauth/google/start": () => reply({ error: "Rome Cloud is down" }, 503),
-    });
-    const { tab, opened } = fakeTab();
-    await expect(
-      startConnect(
-        {
-          kind: "rome_oauth",
-          url: "/api/oauth/google/start",
-          available: true,
-          unavailableReason: null,
-        },
-        tab,
-        signal,
-      ),
-    ).rejects.toThrow("Connection did not start");
-    expect(opened).toEqual([]);
-  });
-
-  it("says why a Rome Cloud sign-in is unavailable, and opens nothing", async () => {
-    const { tab, opened } = fakeTab();
-    await expect(
-      startConnect(
-        { kind: "rome_oauth", url: null, available: false, unavailableReason: "Not set up" },
-        tab,
-        signal,
-      ),
-    ).rejects.toThrow("Not set up");
-    expect(opened).toEqual([]);
-  });
-
-  it("refuses a link that is not a web address", async () => {
-    const { tab, opened } = fakeTab();
-    await expect(
-      startConnect(
-        {
-          kind: "rome_oauth",
-          url: "javascript:alert(1)",
-          available: true,
-          unavailableReason: null,
-        },
-        tab,
-        signal,
-      ),
-    ).rejects.toThrow();
-    expect(opened).toEqual([]);
-  });
-
   it("calls the entry's own request and opens the link it answers", async () => {
     const calls = mockApi({
       "POST /api/apps/connector/connectors": () =>
@@ -229,13 +140,11 @@ describe("startConnect", () => {
     expect(calls).toEqual([]);
   });
 
-  it("sends the guardian to Settings for a service only Settings connects", async () => {
+  it("leaves a Rome connection to the card's own setup, opening nothing", async () => {
     const { tab, opened } = fakeTab();
 
-    await expect(startConnect({ kind: "dashboard" }, tab, signal)).resolves.toEqual({
-      kind: "waiting",
-    });
-    expect(opened).toEqual(["/settings/connections"]);
+    await expect(startConnect({ kind: "dashboard" }, tab, signal)).rejects.toThrow();
+    expect(opened).toEqual([]);
   });
 });
 

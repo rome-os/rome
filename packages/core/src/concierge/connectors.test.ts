@@ -157,3 +157,52 @@ describe("mergeConnectors, a watch section and the connections", () => {
     expect(watchOf("github_app")).toEqual({ state: "unsupported" });
   });
 });
+
+describe("mergeConnectors, how a client starts a connection", () => {
+  const view = (fields: Partial<ConnectionView>) =>
+    ({
+      id: null,
+      connectionKind: "github",
+      kindLabel: "GitHub",
+      state: null,
+      display: {},
+      account: null,
+      connect: null,
+      capabilities: {
+        chat: { state: "unsupported" },
+        act: { state: "unsupported" },
+        watch: { state: "unsupported" },
+      },
+      ...fields,
+    }) as unknown as ConnectionView;
+  const connectOf = (fields: Partial<ConnectionView>) =>
+    mergeConnectors({
+      connections: [view(fields)],
+      services: [],
+      watch: [],
+      followsOf: () => [],
+    })[0]?.connect;
+  const hint = { url: "https://cloud.test/connect", available: true, unavailableReason: null };
+
+  it("names where the setup starts: the account to fix it, or the kind to connect one", () => {
+    expect(connectOf({ connect: hint } as never)).toMatchObject({
+      kind: "rome_oauth",
+      start: "/api/connections/github/start",
+    });
+    expect(connectOf({ id: "c-1", state: "broken", connect: hint } as never)).toMatchObject({
+      start: "/api/connections/c-1/start",
+    });
+  });
+
+  it("names no start for a connection this Rome cannot make", () => {
+    const entry = connectOf({
+      connect: { url: null, available: false, unavailableReason: "Not set up" },
+    } as never);
+    expect(entry).toEqual({
+      kind: "rome_oauth",
+      url: null,
+      available: false,
+      unavailableReason: "Not set up",
+    });
+  });
+});

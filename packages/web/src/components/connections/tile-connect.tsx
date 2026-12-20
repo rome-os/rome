@@ -199,13 +199,14 @@ export function TileConnect({
     if (failure) onFlash(failure);
     close();
   }, [ended, failure, onFlash, close]);
-  // The tile goes back to Connect, and the list reads again when the guardian
-  // returns from the page.
+  // The tile goes back to Connect, and the page reads its list again, as it
+  // learns of the connection only from there.
   useEffect(() => {
     if (!handedOff) return;
     setHandedOff(false);
     close();
-  }, [handedOff, close]);
+    onRefresh();
+  }, [handedOff, close, onRefresh]);
   // A setup the server lost (a restart, say) leaves the runner empty.
   const lost = started && !setup.busy && !setup.cid && !setup.state && !setup.error;
   useEffect(() => {

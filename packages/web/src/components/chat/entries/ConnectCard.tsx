@@ -139,14 +139,34 @@ export function ConnectCard({
     }
   }, [service, chatId, t, queryClient]);
 
+  // A start with no setup behind it (Shopify's install page) is watched by the
+  // list, and the card tells the chat, as Rome cannot.
+  const watchHandOff = useCallback(async () => {
+    run.current?.abort();
+    const controller = new AbortController();
+    run.current = controller;
+    setPhase({ kind: "connecting" });
+    const connected = await waitForService(service, controller.signal);
+    if (controller.signal.aborted) return;
+    if (!connected) {
+      setPhase({ kind: "failed", reason: null });
+      return;
+    }
+    setPhase({ kind: "connected" });
+    void refreshConciergeConnectors(queryClient);
+    if (chatId && !told.current) {
+      told.current = true;
+      void notifyServiceConnected(chatId, service);
+    }
+  }, [service, chatId, queryClient]);
+
   // A Rome connection runs its setup here, as Settings does; Rome tells the
   // chat itself once it connects.
   const entry = connectorOf(connectors, service)?.connect ?? connect;
   const setupStart = entry.kind !== "composio" ? entry.start : undefined;
-
   const unavailable =
-    connect.kind === "rome_oauth" && (!connect.available || !connect.url)
-      ? (connect.unavailableReason ?? t("concierge.connect.unavailable"))
+    entry.kind === "rome_oauth" && !entry.available
+      ? (entry.unavailableReason ?? t("concierge.connect.unavailable"))
       : null;
 
   return (
@@ -173,6 +193,15 @@ export function ConnectCard({
         <Button asChild variant="ghost" size="sm" className="shrink-0">
           <Link to={SETTINGS_CONNECTIONS_PATH}>{t("concierge.connect.settings")}</Link>
         </Button>
+      ) : phase.kind === "connecting" ? (
+        <span className="flex h-[var(--control-h-sm)] shrink-0 items-center gap-2 text-ui text-muted-foreground">
+          <Spinner size="sm" />
+          {t("concierge.connect.connecting")}
+        </span>
+      ) : checking ? (
+        <span className="flex h-[var(--control-h-sm)] shrink-0 items-center text-muted-foreground">
+          <Spinner size="sm" />
+        </span>
       ) : setupStart ? (
         <TileConnect
           service={service}
@@ -186,18 +215,9 @@ export function ConnectCard({
             setPhase({ kind: "connected" });
             void refreshConciergeConnectors(queryClient);
           }}
-          onRefresh={() => void refreshConciergeConnectors(queryClient)}
+          onRefresh={() => void watchHandOff()}
           onFlash={(reason) => setPhase({ kind: "failed", reason })}
         />
-      ) : phase.kind === "connecting" ? (
-        <span className="flex h-[var(--control-h-sm)] shrink-0 items-center gap-2 text-ui text-muted-foreground">
-          <Spinner size="sm" />
-          {t("concierge.connect.connecting")}
-        </span>
-      ) : checking ? (
-        <span className="flex h-[var(--control-h-sm)] shrink-0 items-center text-muted-foreground">
-          <Spinner size="sm" />
-        </span>
       ) : (
         <Button size="sm" className="shrink-0" onClick={() => void start()}>
           {phase.kind === "failed" ? t("concierge.connect.retry") : t("concierge.connect.action")}

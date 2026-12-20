@@ -554,7 +554,11 @@ describe("following_list", () => {
     expect(github?.account).toBe("octo-me");
     expect(github?.connect).toBeNull();
     expect(gmail?.connect).toMatchObject({ kind: "composio", body: { provider: "gmail" } });
-    expect(telegram?.connect).toEqual({ kind: "dashboard" });
+    // A Rome connection names where a client starts its setup.
+    expect(telegram?.connect).toEqual({
+      kind: "dashboard",
+      start: "/api/connections/telegram_user/start",
+    });
     // Chat and act come from the connection as `GET /connections` reads it.
     expect(telegram?.capabilities.chat).toEqual({
       state: "needs-auth",
