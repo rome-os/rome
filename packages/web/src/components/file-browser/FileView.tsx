@@ -1,13 +1,14 @@
-import { type ReactNode, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, useEffect, useMemo } from "react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ChevronLeft, ChevronRight, Download } from "lucide-react";
+import { ArrowLeft, Download } from "lucide-react";
 import { describeFile } from "@rome/api-types/file-kinds";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { MonacoFileEditor } from "@/components/monaco-file-editor";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { FilePreview } from "@/components/file-preview";
+import { ImageSteps } from "@/components/image-steps";
 import { type CodeEditor, EditorAskRome, quotedFileOf } from "@/components/file-ask-rome";
 import { useFileBrowserStore, useFileBrowserStoreApi } from "./store/context";
 import { findDirectoryTreeNode } from "./store/utils";
@@ -323,18 +324,15 @@ export function FileViewBody() {
   );
 
   if (selectedFile.kind !== "image" || singleFile) return preview;
-  return <ImageSteps path={selectedFile.path}>{preview}</ImageSteps>;
+  return <FolderImageSteps path={selectedFile.path}>{preview}</FolderImageSteps>;
 }
 
 /**
- * Steps an open picture to the one before or after it in its folder, by the
- * arrow keys and by buttons a phone can tap, in the order the file list shows.
- * It stops at the first and the last picture, as the chat's picture viewer does.
+ * Steps an open picture to the one before or after it in its folder, in the
+ * order the file list shows.
  */
-function ImageSteps({ path, children }: { path: string; children: ReactNode }) {
-  const { t } = useTranslation("files");
+function FolderImageSteps({ path, children }: { path: string; children: ReactNode }) {
   const store = useFileBrowserStoreApi();
-  const frame = useRef<HTMLDivElement>(null);
   const logicalRootPath = useFileBrowserStore((s) => s.config.logicalRootPath);
   const folder = path.slice(0, Math.max(path.lastIndexOf("/"), 0));
   const siblings = useFileBrowserStore((s) =>
@@ -349,7 +347,6 @@ function ImageSteps({ path, children }: { path: string; children: ReactNode }) {
         .map((node) => node.path),
     [siblings],
   );
-  const index = images.indexOf(path);
 
   // A picture opened straight from a link may sit deeper than the tree has
   // loaded, so load every folder down to it; a loaded one answers from cache.
@@ -361,57 +358,17 @@ function ImageSteps({ path, children }: { path: string; children: ReactNode }) {
       .catch(() => {});
   }, [folder, path, siblings, store]);
 
-  const go = (delta: number) => {
-    const next = images[index + delta];
-    if (index >= 0 && next) void store.getState().selection.guardedSelectFile(next);
-  };
-
-  const onKey = useRef<(event: KeyboardEvent) => void>(() => {});
-  onKey.current = (event) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
-      return;
-    // The browser may be one pane among others, so a key aimed at another
-    // pane is left alone. One aimed inside the browser, at what holds it (the
-    // page itself), or anywhere in a sheet around it steps the picture.
-    const target = event.target;
-    const browser = frame.current?.closest("[data-file-browser]");
-    if (!(target instanceof Element && browser)) return;
-    const sheet = browser.closest('[role="dialog"]');
-    if (!target.contains(browser) && !browser.contains(target) && !sheet?.contains(target)) return;
-    if (target.closest("input, textarea, select, [contenteditable]")) return;
-    event.preventDefault();
-    go(event.key === "ArrowLeft" ? -1 : 1);
-  };
-  const paging = images.length > 1 && index >= 0;
-  useEffect(() => {
-    if (!paging) return;
-    const listener = (event: KeyboardEvent) => onKey.current(event);
-    document.addEventListener("keydown", listener);
-    return () => document.removeEventListener("keydown", listener);
-  }, [paging]);
-
   return (
-    <div ref={frame} className="relative h-full">
+    <ImageSteps
+      index={images.indexOf(path)}
+      count={images.length}
+      onStep={(index) => {
+        const next = images[index];
+        if (next) void store.getState().selection.guardedSelectFile(next);
+      }}
+      scope="[data-file-browser]"
+    >
       {children}
-      {paging && (
-        <>
-          <IconButton
-            label={t("view.previousImage")}
-            icon={<ChevronLeft aria-hidden />}
-            onClick={() => go(-1)}
-            disabled={index === 0}
-            className="absolute left-4 top-1/2 -translate-y-1/2 rounded-full border-border bg-surface shadow-sm"
-          />
-          <IconButton
-            label={t("view.nextImage")}
-            icon={<ChevronRight aria-hidden />}
-            onClick={() => go(1)}
-            disabled={index === images.length - 1}
-            className="absolute right-4 top-1/2 -translate-y-1/2 rounded-full border-border bg-surface shadow-sm"
-          />
-        </>
-      )}
-    </div>
+    </ImageSteps>
   );
 }

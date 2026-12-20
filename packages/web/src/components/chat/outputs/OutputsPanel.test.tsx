@@ -822,6 +822,118 @@ describe("OutputsPanel", () => {
   });
 });
 
+describe("stepping through the list's pictures", () => {
+  const YESTERDAY = new Date(Date.now() - 30 * HOUR).toISOString();
+  /** The list as the server gives it, newest first: pictures among other files. */
+  function mixed() {
+    outputs = [
+      output("bay", { name: "bay.png", mimeType: "image/png", kind: "shown" }),
+      output("notes", { name: "notes.md", mimeType: "text/markdown" }),
+      output("logo", { name: "logo.svg", mimeType: "image/svg+xml", kind: "shown" }),
+      output("gone", { name: "gone.png", mimeType: "image/png", missing: true, contentUrl: null }),
+      output("hotel", { name: "hotel.jpg", mimeType: "image/jpeg", kind: "shown" }),
+      output("lake", { name: "lake.webp", mimeType: "image/webp", at: YESTERDAY }),
+    ];
+  }
+  const shown = () => screen.getByTestId("output-preview").querySelector("img")?.alt;
+  const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+
+  it("steps by the arrow keys in the list's order, past other files, and stops at the ends", async () => {
+    mixed();
+    renderPanel({ selectedId: "hotel" });
+    await waitFor(() => expect(shown()).toBe("hotel.jpg"));
+
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    await waitFor(() => expect(shown()).toBe("lake.webp"));
+    // The last picture is the end: no wrapping round to the first.
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(shown()).toBe("lake.webp");
+
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    await waitFor(() => expect(shown()).toBe("hotel.jpg"));
+    // Past the missing picture, the SVG and the note.
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    await waitFor(() => expect(shown()).toBe("bay.png"));
+    expect(screen.getByTitle(outputs[0].path).textContent).toBe("Bay.png");
+  });
+
+  it("offers buttons to tap, turned off at the first and the last picture", async () => {
+    const user = userEvent.setup();
+    mixed();
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Bay.png" }));
+    expect(button("Previous picture").disabled).toBe(true);
+    await user.click(button("Next picture"));
+    await waitFor(() => expect(shown()).toBe("hotel.jpg"));
+    await user.click(button("Next picture"));
+    await waitFor(() => expect(shown()).toBe("lake.webp"));
+    expect(button("Next picture").disabled).toBe(true);
+    expect(button("Previous picture").disabled).toBe(false);
+  });
+
+  it("leaves a key aimed at another pane alone", async () => {
+    mixed();
+    renderPanel({ selectedId: "bay" });
+    await screen.findByRole("button", { name: "Next picture" });
+    // Another pane beside the panel, such as the chat itself.
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    const kept = fireEvent.keyDown(elsewhere, { key: "ArrowRight" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(shown()).toBe("bay.png");
+    expect(kept).toBe(true);
+    elsewhere.remove();
+    // The header's back button sits in the panel, so a key there steps.
+    fireEvent.keyDown(button("Back to outputs"), { key: "ArrowRight" });
+    await waitFor(() => expect(shown()).toBe("hotel.jpg"));
+  });
+
+  it("takes no keys while its tab is hidden, as the side pane keeps it mounted", async () => {
+    mixed();
+    const view = renderPanel({ selectedId: "bay" });
+    await screen.findByRole("button", { name: "Next picture" });
+    // The side pane marks a tab it hides inert, and keeps it.
+    view.container.setAttribute("inert", "");
+    const kept = fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(shown()).toBe("bay.png");
+    expect(kept).toBe(true);
+    view.container.removeAttribute("inert");
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    await waitFor(() => expect(shown()).toBe("hotel.jpg"));
+  });
+
+  it("comes back to the list with the picture last stepped to marked", async () => {
+    const user = userEvent.setup();
+    mixed();
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Bay.png" }));
+    await user.click(button("Next picture"));
+    await waitFor(() => expect(shown()).toBe("hotel.jpg"));
+    await user.click(button("Back to outputs"));
+    const row = await screen.findByRole("button", { name: "Hotel.jpg" });
+    expect(document.activeElement).toBe(row);
+    expect(row.closest("li")?.className).toContain("bg-surface-muted");
+  });
+
+  it("shows no arrows on a picture alone, an SVG or any other file", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("bay", { name: "bay.png", mimeType: "image/png", kind: "shown" }),
+      output("logo", { name: "logo.svg", mimeType: "image/svg+xml", kind: "shown" }),
+      output("notes", { name: "notes.md", mimeType: "text/markdown" }),
+    ];
+    files[outputs[2].contentUrl!] = "# Notes";
+    renderPanel();
+    for (const name of ["Bay.png", "Logo.svg", "Notes.md"]) {
+      await user.click(await screen.findByRole("button", { name }));
+      await screen.findByRole("button", { name: "Back to outputs" });
+      expect(screen.queryByRole("button", { name: "Next picture" })).toBeNull();
+      await user.click(button("Back to outputs"));
+    }
+  });
+});
+
 describe("editing an output in the projects folder", () => {
   /** Whether the header's menu offers Edit now, read by opening it and closing it again. */
   async function editOffered(): Promise<boolean> {
