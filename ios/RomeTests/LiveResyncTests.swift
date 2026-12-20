@@ -435,12 +435,13 @@ private final class TopicSocket: @unchecked Sendable {
         }
     }
 
-    func waitFor(_ count: Int) async throws {
-        for _ in 0..<500 {
-            if sent.count >= count { return }
+    func waitFor(_ count: Int, matching matches: @Sendable (String) -> Bool = { _ in true }) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline {
+            if sent.filter(matches).count >= count { return }
             try await Task.sleep(for: .milliseconds(10))
         }
-        throw CancellationError()
+        try #require(sent.filter(matches).count >= count)
     }
 
     @MainActor func open() async throws -> LiveEventsSocket {
@@ -499,11 +500,14 @@ private final class TopicSocket: @unchecked Sendable {
         defer { events.pause() }
         _ = events.subscribe(LiveTopic.chatStatus) { _ in }
         try await socket.waitFor(1)
+        let first = try #require(socket.sent.first)
         events.handle(.rejected(topic: LiveTopic.chatStatus, temporary: true))
         events.pause()
         events.resume()
+        // pause() can send an unsubscribe before the new connection opens.
+        try await socket.waitFor(2) { $0 == first }
+        // Give the old one-second retry time to send a third subscription.
         try await Task.sleep(for: .milliseconds(1300))
-        let first = socket.sent.first
         #expect(socket.sent.filter { $0 == first }.count == 2)
     }
 
