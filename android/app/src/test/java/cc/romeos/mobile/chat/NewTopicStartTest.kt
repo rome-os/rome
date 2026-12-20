@@ -251,6 +251,23 @@ class NewTopicStartTest {
         visitor.close()
     }
 
+    @Test fun theAccountKeepsHttpsPicturesForGuardiansAndVisitors() = runBlocking {
+        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        val url = "https://images.example.com/portrait.jpg?size=96"
+        me = """{"kind":"guardian","displayName":"Ada","avatarUrl":"$url"}"""
+        assertEquals(AccountIdentity(true, "Ada", url), api.account())
+        me = """{"kind":"visitor","email":"lin@example.com","avatarUrl":"$url"}"""
+        assertEquals(AccountIdentity(false, "lin@example.com", url), api.account())
+    }
+
+    @Test fun anUnusablePictureDoesNotHideTheAccount() = runBlocking {
+        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        for (value in listOf("null", "\" \"", "\"https://\"", "\"http://example.com/a.png\"", "\"file:///photo.jpg\"")) {
+            me = """{"kind":"guardian","displayName":"Ada","avatarUrl":$value}"""
+            assertEquals(value, AccountIdentity(true, "Ada"), api.account())
+        }
+    }
+
     @Test fun aComputersFolderIsReadWithItsHiddenFolders() = runBlocking {
         val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
         runCatching { api.deviceFolder("mac 1", "/Users/a+b") }
