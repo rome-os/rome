@@ -78,10 +78,12 @@ export function ConnectCard({
     ...conciergeConnectorsQuery,
     refetchOnMount: "always",
   });
-  const origin = connect.kind === "composio" ? "composio" : "connection";
+  const drawnFor = connect.kind === "composio" ? "composio" : "connection";
   // The card stays with the provider it was drawn for, unless the list now
-  // offers the service by the other one only.
-  const row = connectorOf(connectors, service, origin) ?? connectorOf(connectors, service);
+  // offers the service by the other one only; a click and its wait go by the
+  // provider shown.
+  const row = connectorOf(connectors, service, drawnFor) ?? connectorOf(connectors, service);
+  const origin = row?.origin ?? drawnFor;
   // A setup runs only from a list read now, never from the stored card.
   const readNow = isFetchedAfterMount && !isError;
   const workingNow = readNow && row?.state === "working";

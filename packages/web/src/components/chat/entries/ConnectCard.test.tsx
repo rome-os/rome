@@ -583,4 +583,15 @@ describe("ConnectCard for a Rome connection", () => {
     await waitFor(() => expect(tab.close).toHaveBeenCalled());
     expect(calls.some((call) => call.key === `POST ${START}`)).toBe(false);
   });
+  it("connects by the provider the list offers now, for a card drawn for the other", async () => {
+    fresh = COMPOSIO(false);
+    poll.result = false;
+    renderCard(OAUTH);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.key === "POST /api/apps/connector/connectors")).toBe(true),
+    );
+  });
 });
