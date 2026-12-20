@@ -221,9 +221,10 @@ class WorkspaceLifecycleTest {
         listedChats = """{"chats":[{"id":"trip","unread":3},{"id":"other"}]}"""
         space.refreshChats().join()
         listedChats = """{"chats":[{"id":"trip","unread":0},{"id":"other"}]}"""
-        space.open("trip")
+        // Publish the current chat before the visibility collector runs, as on the main thread.
+        scope.launch { space.open("trip") }.join()
         waitFor { space.chats.value.first().unread == 0 }
-        space.open("other")
+        scope.launch { space.open("other") }.join()
         assertFalse(TopicList.hasUnread(space.chats.value, besides = "other"))
         assertEquals(1, count("/api/chat/sessions/trip/read"))
         assertEquals(2, count("/api/concierge/chats"))
