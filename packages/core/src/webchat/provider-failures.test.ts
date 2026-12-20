@@ -988,7 +988,7 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     const h = harness(chats, reports);
     await h.fail("chat", quota);
     const [card] = await h.failures.cards();
-    expect(card?.part.alternativeModels).toEqual({ openai: "gpt-6.1-sol" });
+    expect(card?.part.alternativeModels).toEqual({ openai: "gpt-6.2-sol" });
     // The plan serves Astra by the time the guardian clicks.
     reports.openai = reportOf("available");
     expect(
@@ -1018,7 +1018,7 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     const h = harness(chats, reports);
     await h.fail("chat", quota);
     const [card] = await h.failures.cards();
-    expect(card?.part.alternativeModels).toEqual({ openai: "gpt-6.1-sol" });
+    expect(card?.part.alternativeModels).toEqual({ openai: "gpt-6.2-sol" });
     reports.openai = reportOf("available");
     // The chat follows the new default, which the button's name does not decide.
     expect(

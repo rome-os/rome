@@ -1021,6 +1021,10 @@
     },
     "tierModelMappings": {
       "title": "Model ID mappings",
+      "danger": "Danger",
+      "warning": "Changes the model every chat runs on. A wrong ID stops chats from answering.",
+      "edit": "Edit",
+      "close": "Close",
       "description": "Set the model ID each tier uses for a provider. Leave an ID blank to keep its default.",
       "openai": {
         "large": "Codex large model ID",

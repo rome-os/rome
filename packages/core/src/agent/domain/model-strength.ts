@@ -20,17 +20,22 @@ export function codexFastSelection(account: ModelAccountReport["account"]): Mode
     : "openai/gpt-5.6-terra";
 }
 
-/** The first of Codex's strong models that `allows`, else Terra. */
-export function firstStrongSelection(allows: (model: string) => boolean): ModelSelectionId {
+/** The first model of a best-first Codex list that `allows`, else its last, Terra. */
+export function firstAllowedSelection(
+  selections: readonly ModelSelectionId[],
+  allows: (model: string) => boolean,
+): ModelSelectionId {
   return (
-    CODEX_STRONG_SELECTIONS.find((id) => allows(MODEL_SELECTIONS[id].model)) ??
-    CODEX_STRONG_SELECTIONS[CODEX_STRONG_SELECTIONS.length - 1]
+    selections.find((id) => allows(MODEL_SELECTIONS[id].model)) ??
+    (selections[selections.length - 1] as ModelSelectionId)
   );
 }
 
 /** Codex's strongest model the account may use: Astra, else Sol, else Terra. */
 export function codexStrongSelection(account: ModelAccountReport["account"]): ModelSelectionId {
-  return firstStrongSelection((model) => accountAllowsModel(account, model));
+  return firstAllowedSelection(CODEX_STRONG_SELECTIONS, (model) =>
+    accountAllowsModel(account, model),
+  );
 }
 
 /** The model of `strength` on a provider: Sonnet or Opus on Claude, by the account on Codex. */
