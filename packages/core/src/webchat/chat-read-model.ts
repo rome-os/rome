@@ -501,13 +501,16 @@ export class ChatReadModel {
     // A line an agent posted as a turn's prompt reads as the guardian's, not
     // as a reply. Lines are read in batches until `cap` replies are found.
     const unread: string[] = [];
-    let after = { at: mark.at, seq: -1 };
+    let after: { at: number; seq: number } | null = null;
     for (;;) {
-      const lines = await this.db.all<{ key: string; parts: string; at: number; seq: number }>(sql`
+      const from = after
+        ? sql`(m.said_at, m.seq) > (${after.at}, ${after.seq})`
+        : sql`m.said_at > ${mark.at}`;
+      const lines: UnreadLine[] = await this.db.all<UnreadLine>(sql`
         SELECT m.key, m.parts, m.said_at AS at, m.seq FROM ${CHAT_MESSAGES} m
         WHERE m.chat_id = ${place.chat.id} AND m.thread_id IS ${place.threadId ?? null}
-          AND m.sender_agent IS NOT NULL AND m.said_at > ${mark.at}
-          AND (m.said_at, m.seq) > (${after.at}, ${after.seq})
+          AND m.sender_agent IS NOT NULL
+          AND ${from}
           AND NOT EXISTS (SELECT 1 FROM agent_turn_messages l
             WHERE l.message_id = m.id AND l.role = 'prompt')
         ORDER BY m.said_at, m.seq LIMIT ${UNREAD_BATCH}
@@ -557,6 +560,8 @@ function chatLine(
   };
 }
 
+type UnreadLine = { key: string; parts: string; at: number; seq: number };
+
 /** How many lines since the read mark an unread count reads at a time. */
 const UNREAD_BATCH = 500;
 
@@ -564,7 +569,9 @@ const UNREAD_BATCH = 500;
  * Part types that make a line from Rome a reply the guardian has not read:
  * words, a task card, an approval or question, a widget, a routine draft, a
  * connect card. Errors, provider and model notices, reply marks, comments,
- * turn recaps, settled interactions and settled approvals are not. Every client shows this one
+ * turn recaps and the record of an answered question are not. A card counts
+ * by its arrival, whether or not it was settled since, so settling one
+ * elsewhere changes no count. Every client shows this one
  * count, so the sidebar and the chat agree.
  */
 const UNREAD_PART_TYPES: ReadonlySet<string> = new Set([
@@ -585,16 +592,13 @@ export function countsAsUnread(parts: string): boolean {
     return false;
   }
   if (!Array.isArray(parsed)) return false;
-  return parsed.some(
-    (part: { type?: unknown; content?: unknown; text?: unknown; status?: unknown }) => {
-      if (part?.type === "approval_card") return (part.status ?? "pending") === "pending";
-      if (part?.type === "text") {
-        const words = part.content ?? part.text;
-        return typeof words === "string" && words.trim() !== "";
-      }
-      return typeof part?.type === "string" && UNREAD_PART_TYPES.has(part.type);
-    },
-  );
+  return parsed.some((part: { type?: unknown; content?: unknown; text?: unknown }) => {
+    if (part?.type === "text") {
+      const words = part.content ?? part.text;
+      return typeof words === "string" && words.trim() !== "";
+    }
+    return typeof part?.type === "string" && UNREAD_PART_TYPES.has(part.type);
+  });
 }
 
 function escapeLike(value: string): string {

@@ -932,7 +932,7 @@ describe("ChatReadModel", () => {
       expect(await reads.unreadCount("chat-1", 1)).toBe(1);
     });
 
-    it("counts no prompt an agent posted, and only approvals still pending", async () => {
+    it("counts no prompt an agent posted, and a card whether or not it was settled since", async () => {
       const chat = dashboardChat("chat-1");
       await testDb.db
         .update(romeSessions)
@@ -955,7 +955,7 @@ describe("ChatReadModel", () => {
       say("settled", [{ type: "approval_card", approvalId: "a1", status: "executed" }], 2_002);
       say("pending", [{ type: "approval_card", approvalId: "a2", status: "pending" }], 2_003);
 
-      expect(await reads.unread("chat-1", 10)).toEqual({ count: 1, firstId: "pending" });
+      expect(await reads.unread("chat-1", 10)).toEqual({ count: 2, firstId: "settled" });
     });
 
     it("finds a reply behind more notices than one read takes", async () => {
