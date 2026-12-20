@@ -10,8 +10,8 @@
 // active setup, so the next start begins fresh.
 //
 // The manager owns the terminal write: when a coroutine returns its grant,
-// the manager hands it to `registry.giveGrant` inside the registry's per-(connection kind,
-// grant) critical section. `grant` resolves the ADDRESSED connection (never
+// the manager hands it to `registry.giveGrant` inside a turn of the kind's
+// connection group. `grant` resolves the ADDRESSED connection (never
 // blindly `find()[0]`, which could clobber a different connection of the same
 // connection kind), mints the placeholder for the offerable flow, persists the
 // credential + profile, and runs the write a `ConnectParticipant` joins to an
@@ -23,7 +23,7 @@
 import { randomUUID } from "node:crypto";
 import { platformOf } from "@rome/api-types/platform";
 import { KeyedMutex } from "../../lib/keyed-mutex.js";
-import type { GiveGrantOptions } from "../registry.js";
+import type { GiveGrantOptions, GroupTurn } from "../registry.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
 import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from "./types.js";
@@ -32,7 +32,7 @@ import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from 
  *  `ConnectionRegistry` satisfies it structurally, and tests fake it directly. */
 export interface SetupRegistry {
   getDescriptor(connectionKind: string): ConnectionDescriptor | null;
-  withGrantSection<T>(connectionKind: string, grant: string, fn: () => Promise<T>): Promise<T>;
+  inGroupTurn<T>(connectionKind: string, work: (turn: GroupTurn) => Promise<T>): Promise<T>;
   /** The atomic terminal grant: resolve/mint the addressed connection,
    *  persist the credential + profile, and run `opts.inTx` (a joined write)
    *  in ONE transaction, then start the adapter. See `ConnectionRegistry.giveGrant`. */
@@ -347,9 +347,9 @@ export class SetupManager {
    *  the addressed placeholder if needed, persists the credential + profile, and
    *  runs the participant's write — ALL in one transaction, so a failed joined
    *  write rolls the credential (and the mint) back with it rather than leaving a
-   *  credential authorized while the setup reports `failed`. Wrapped in the
-   *  per-(connection kind, grant) critical section so a competing setup or teardown
-   *  cannot interleave; the participant prepares from async reads BEFORE the
+   *  credential authorized while the setup reports `failed`. Runs in one turn
+   *  of the kind's connection group so a competing setup or teardown cannot
+   *  interleave; the participant prepares from async reads BEFORE the
    *  transaction, and its write runs as a synchronous participant inside it. */
   async #commit(
     target: SetupTarget,
@@ -357,8 +357,8 @@ export class SetupManager {
     given: SetupGrant,
     signal: AbortSignal,
   ): Promise<SetupCommitted> {
-    return this.#deps.registry.withGrantSection(target.connectionKind, grant, async () => {
-      // A cancel that landed while the write waited for the section wins, so
+    return this.#deps.registry.inGroupTurn(target.connectionKind, async (turn) => {
+      // A cancel that landed while the write waited for the turn wins, so
       // an abandoned setup leaves nothing behind.
       if (signal.aborted) throw new SetupAbortError();
       const ownAccount = ownAccountOf(
@@ -385,6 +385,7 @@ export class SetupManager {
         given.profile,
         {
           ...opts,
+          turn,
           onEnded: (id) => {
             ended = id;
           },

@@ -381,6 +381,7 @@ describe("checkImports with the Connections state rules", () => {
   );
   put("src/connections/registry.ts", 'import "effect";\nexport const registry = 1;\n');
   put("src/connections/setup/manager.ts", "export const manager = 1;\n");
+  put("src/connections/actor/group-actor.ts", "export type GroupActor = number;\n");
   put("src/connections/index.ts", 'export * from "./registry.js";\n');
   put("src/connections/composio/index.ts", 'import "effect";\n');
   put(
@@ -390,6 +391,7 @@ describe("checkImports with the Connections state rules", () => {
       'import "../connections/registry.js";',
       'import "../connections/setup/manager.js";',
       'import "effect/Effect";',
+      'import type { GroupActor } from "../connections/actor/group-actor.js";',
       "",
     ].join("\n"),
   );
@@ -404,6 +406,7 @@ describe("checkImports with the Connections state rules", () => {
       "chats/probe.ts:2 → ../connections/registry.js [connections-state-through-index]",
       "chats/probe.ts:3 → ../connections/setup/manager.js [connections-state-through-index]",
       "chats/probe.ts:4 → effect/Effect [effect-stays-in-connections]",
+      "chats/probe.ts:5 → ../connections/actor/group-actor.js [connections-state-through-index]",
       "connections/composio/index.ts:1 → effect [effect-stays-in-connections]",
     ]);
   });

@@ -867,6 +867,93 @@ describe("custody follows grant state", () => {
   });
 });
 
+describe("a renewal waiting on the platform holds up nothing", () => {
+  function slowRenewal() {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    let finishRenewal: ((cred: Credential) => void) | undefined;
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      auth: {
+        ...descriptor.auth,
+        renew: () =>
+          new Promise<Credential>((resolve) => {
+            finishRenewal = resolve;
+          }),
+      },
+    });
+    const started = async () => {
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "old-token" },
+        expiresAt: new Date(Date.now() + 1_000),
+      });
+      const renewal = registry.renewExpiring(60_000);
+      await rs.waitFor(() => expect(finishRenewal).toBeDefined());
+      return { conn, renewal };
+    };
+    const finish = () =>
+      finishRenewal?.({ material: { accessToken: "renewed-token" }, expiresAt: "never" });
+    return { registry, ledger, close, started, finish };
+  }
+
+  it("lets a disconnect end the connection while the renewal still waits", async () => {
+    const { registry, close, started, finish } = slowRenewal();
+    try {
+      const { conn, renewal } = await started();
+      await registry.disconnect(conn.id);
+      expect(registry.find("fake-oauth-provider")).toHaveLength(0);
+      finish();
+      await renewal;
+      expect(registry.find("fake-oauth-provider")).toHaveLength(0);
+    } finally {
+      finish();
+      close();
+    }
+  });
+
+  it("drops a renewal that answers after Connections stopped", async () => {
+    const { registry, ledger, close, started, finish } = slowRenewal();
+    try {
+      const { conn, renewal } = await started();
+      await registry.stopAll();
+      finish();
+      await renewal;
+      const held = await ledger.grantOf(conn.id);
+      expect(held?.credential?.material).toEqual({
+        kind: "inline",
+        record: { accessToken: "old-token" },
+      });
+    } finally {
+      finish();
+      close();
+    }
+  });
+
+  it("lets a new grant land while the renewal still waits, and drops the renewal's late answer", async () => {
+    const { registry, ledger, close, started, finish } = slowRenewal();
+    try {
+      const { conn, renewal } = await started();
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "new-grant-token" },
+        expiresAt: "never",
+      });
+      finish();
+      await renewal;
+      const held = await ledger.grantOf(conn.id);
+      expect(held?.credential?.material).toEqual({
+        kind: "inline",
+        record: { accessToken: "new-grant-token" },
+      });
+    } finally {
+      finish();
+      await registry.stopAll();
+      close();
+    }
+  });
+});
+
 describe("disconnect takes back access at the platform", () => {
   async function connected(
     onDisconnect?: (grant: unknown, opts: { signal: AbortSignal }) => Promise<void>,

@@ -149,7 +149,8 @@ const CHANNEL_MESSAGE = "chats/connected-accounts/channel-message.ts";
 /** Rules inside contexts, where one module is the only way through. */
 /**
  * The files of Connections that keep a connection's state: the registry, its
- * setups and grants, and the store behind them. They move to Effect behind
+ * setups and grants, the store behind them, and the group actors in
+ * connections/actor/. They move to Effect behind
  * connections/index.ts (rome-os/rome#3802), so code outside connections/
  * reaches them only through that file.
  */
@@ -169,10 +170,10 @@ export const contextEntryRules: ImportRule[] = [
   {
     name: "connections-state-through-index",
     description:
-      "Connections keeps each connection's state behind connections/index.ts, which offers plain Promises, so code outside connections/ imports none of the files that keep it: registry, connection, grant, repository-db, expiring-renewal, disconnect, setup/manager, setup/session and setup/start. Tests and the test kit in test/ may. Tracked in rome-os/rome#3802.",
+      "Connections keeps each connection's state behind connections/index.ts, which offers plain Promises, so code outside connections/ imports none of the files that keep it: registry, connection, grant, repository-db, expiring-renewal, disconnect, setup/manager, setup/session, setup/start and the group actors in actor/. Tests and the test kit in test/ may. Tracked in rome-os/rome#3802.",
     rejects: (imp) =>
       imp.kind === "file" &&
-      CONNECTIONS_KERNEL.has(imp.to) &&
+      (CONNECTIONS_KERNEL.has(imp.to) || imp.to.startsWith("connections/actor/")) &&
       !imp.from.startsWith("connections/") &&
       !isTest(imp.from) &&
       !imp.from.startsWith("test/"),

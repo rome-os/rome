@@ -34,6 +34,7 @@ import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
 import { z } from "zod";
+import type { GroupTurn } from "../../registry.js";
 import type { SetupFn } from "../../setup/types.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import type {
@@ -204,13 +205,14 @@ export function makeEmailSetup(deps: {
  *  `ConnectionRegistry` satisfies it structurally. */
 export interface EmailAutoConnectRegistry {
   find(connectionKind: string): readonly unknown[];
-  withGrantSection<T>(connectionKind: string, grant: string, fn: () => Promise<T>): Promise<T>;
+  inGroupTurn<T>(connectionKind: string, work: (turn: GroupTurn) => Promise<T>): Promise<T>;
   giveGrant(
     connectionKind: string,
     connectionId: string | undefined,
     grant: string,
     credential: Credential,
     profile: ProfileRecord | undefined,
+    opts: { turn: GroupTurn },
   ): Promise<unknown>;
 }
 
@@ -237,13 +239,13 @@ export async function autoConnectEmail(deps: {
     (await deps.settings.get(EMAIL_SETTINGS_KEY)) !== null;
   if (await hasHadEmail()) return false;
   const inbox = await deps.provision();
-  return deps.registry.withGrantSection("email", "inbox", async () => {
-    // The provision ran outside the section, so the guardian can have
-    // connected, and even removed, email meanwhile. Re-check under the section
-    // the setup commits in.
+  return deps.registry.inGroupTurn("email", async (turn) => {
+    // The provision ran outside the turn, so the guardian can have connected,
+    // and even removed, email meanwhile. Re-check in the turn the grant
+    // commits in.
     if (await hasHadEmail()) return false;
     const { credential, profile } = await emailGrant(deps.settings, inbox);
-    await deps.registry.giveGrant("email", undefined, "inbox", credential, profile);
+    await deps.registry.giveGrant("email", undefined, "inbox", credential, profile, { turn });
     return true;
   });
 }

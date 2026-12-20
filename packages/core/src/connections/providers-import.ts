@@ -132,9 +132,9 @@ export function grantProfileFromBundle(
  * connection and starts one to the other account, and it refuses an account
  * another connection holds (`AccountAlreadyConnectedError`). A redeem that
  * signs in to Rome never disturbs a connection: one for another account grants
- * nothing and leaves the connection as it is. It runs in
- * the grant's section, so it never interleaves with a disconnect or a setup's
- * terminal write.
+ * nothing and leaves the connection as it is. It runs in a turn of the
+ * kind's connection group, so it never interleaves with a disconnect or a
+ * setup's terminal write.
  *
  * A no-op (returns `false`) when the bundle has no usable token, or when the
  * registry doesn't declare the provider's descriptor (a test wiring a subset of
@@ -160,14 +160,13 @@ export async function importProviderBundle(
   const profile =
     account !== undefined ? grantProfileFromBundle(provider, bundle, account) : undefined;
   const grant = OAUTH_PROVIDER_GRANTS[provider];
-  // In the grant's section, like every other grant, so a disconnect
-  // running at the same time finishes before this redeem starts and the redeem
-  // makes a fresh connection, rather than restoring custody to one going away.
-  await registry.withGrantSection(provider, grant, () =>
-    registry.giveGrant(provider, undefined, grant, credential, profile, {
-      ...(opts.signIn ? { signIn: true } : {}),
-      ...(opts.onEnded ? { onEnded: opts.onEnded } : {}),
-    }),
-  );
+  // The grant runs in a turn of its group, like every other grant, so a
+  // disconnect running at the same time finishes before this redeem starts and
+  // the redeem makes a fresh connection, rather than restoring custody to one
+  // going away.
+  await registry.giveGrant(provider, undefined, grant, credential, profile, {
+    ...(opts.signIn ? { signIn: true } : {}),
+    ...(opts.onEnded ? { onEnded: opts.onEnded } : {}),
+  });
   return true;
 }

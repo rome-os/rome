@@ -150,7 +150,7 @@ describe("WhatsApp setup discovery", () => {
     });
     return {
       getDescriptor: (connectionKind) => (connectionKind === "whatsapp" ? descriptor : null),
-      withGrantSection: (_s, _g, fn) => fn(),
+      inGroupTurn: (_kind, work) => work({ group: "test", active: true }),
       // Never reached: the discovery test parks the pairing promise unresolved,
       // so the setup never grants. Present only to satisfy SetupRegistry.
       giveGrant: async () => ({ id: "conn-wa" }) as unknown as Connection,

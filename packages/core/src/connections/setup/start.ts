@@ -88,7 +88,6 @@ export async function startConnectionSetup(
       registry,
       target.connectionKind,
       target.connectionId,
-      grant,
     );
     if (leftover === "gone") {
       return {
@@ -155,14 +154,13 @@ async function removeLeftoverAccount(
   registry: ConnectionRegistry,
   connectionKind: string,
   connectionId: string,
-  grant: string,
 ): Promise<"kept" | "gone" | "stuck"> {
-  return registry.withGrantSection(connectionKind, grant, async () => {
+  return registry.inGroupTurn(connectionKind, async (turn) => {
     const conn = registry.all().find((held) => held.id === connectionId);
     if (!conn) return "gone";
     if (!(await isUnconnectedAccount(registry, conn))) return "kept";
     try {
-      await registry.remove(connectionId);
+      await registry.remove(connectionId, { turn });
     } catch (error) {
       log.warn("could not remove a disconnected account before its setup", { connectionId, error });
       return "stuck";

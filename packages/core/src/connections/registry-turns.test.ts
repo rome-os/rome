@@ -1,0 +1,135 @@
+// Seam under test: ConnectionRegistry.inGroupTurn, the one way a change to a
+// connection group runs. Observed through the order work runs in and what
+// callers get back.
+
+import { describe, expect, it, rs } from "@rstest/core";
+import { createTestDb } from "../test/db.js";
+import { DrizzleConnectionsRepository } from "./repository-db.js";
+import { ConnectionRegistry, type GroupTurn } from "./registry.js";
+import { makePasteTalk } from "./test-fixtures.js";
+import type { Credential } from "./types.js";
+
+const credential: Credential = { material: { token: "t" }, expiresAt: "never" };
+
+function setupRegistry() {
+  const db = createTestDb();
+  const registry = new ConnectionRegistry({
+    repository: new DrizzleConnectionsRepository(db.db),
+  });
+  const { descriptor } = makePasteTalk();
+  registry.register(descriptor);
+  return { ...db, registry, kind: descriptor.connectionKind };
+}
+
+describe("ConnectionRegistry.inGroupTurn", () => {
+  it("runs a grant made inside a turn as part of it, before the next turn", async () => {
+    const { registry, kind, close } = setupRegistry();
+    const order: string[] = [];
+    try {
+      const first = registry.inGroupTurn(kind, async (turn) => {
+        order.push("turn starts");
+        await registry.giveGrant(kind, undefined, "bot", credential, undefined, { turn });
+        order.push("granted in turn");
+      });
+      const next = registry.inGroupTurn(kind, async () => {
+        order.push("next turn");
+      });
+      await Promise.all([first, next]);
+      expect(order).toEqual(["turn starts", "granted in turn", "next turn"]);
+      expect(registry.find(kind)).toHaveLength(1);
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("refuses a turn that has ended", async () => {
+    const { registry, kind, close } = setupRegistry();
+    try {
+      let held: GroupTurn | undefined;
+      await registry.inGroupTurn(kind, async (turn) => {
+        held = turn;
+      });
+      await expect(
+        registry.giveGrant(kind, undefined, "bot", credential, undefined, { turn: held }),
+      ).rejects.toThrow(/not inside a turn/);
+      expect(registry.find(kind)).toHaveLength(0);
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("hands a failed turn's error back and runs the next turn", async () => {
+    const { registry, kind, close } = setupRegistry();
+    try {
+      await expect(
+        registry.inGroupTurn(kind, async () => {
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      await expect(registry.inGroupTurn(kind, async () => "ran")).resolves.toBe("ran");
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("refuses the turns still queued when Connections stop", async () => {
+    const { registry, kind, close } = setupRegistry();
+    let release: (() => void) | undefined;
+    try {
+      const running = registry.inGroupTurn(
+        kind,
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      const queued = registry.inGroupTurn(kind, async () => "ran");
+      await rs.waitFor(() => expect(release).toBeDefined());
+      const stopped = registry.stopAll();
+      await expect(queued).rejects.toThrow("Connections stopped");
+      release?.();
+      await running;
+      await stopped;
+    } finally {
+      release?.();
+      close();
+    }
+  });
+
+  it("puts kinds that exclusions chain together in one group", async () => {
+    const db = createTestDb();
+    const registry = new ConnectionRegistry({
+      repository: new DrizzleConnectionsRepository(db.db),
+    });
+    const { descriptor } = makePasteTalk();
+    const chain: Record<string, string[]> = { a: ["b"], b: ["a", "c"], c: ["b"] };
+    for (const [kind, excludes] of Object.entries(chain)) {
+      registry.register({ ...descriptor, connectionKind: kind, excludes });
+    }
+    const order: string[] = [];
+    let release: (() => void) | undefined;
+    try {
+      const first = registry.inGroupTurn("a", async () => {
+        order.push("a starts");
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        order.push("a ends");
+      });
+      await rs.waitFor(() => expect(release).toBeDefined());
+      const second = registry.inGroupTurn("c", async () => {
+        order.push("c");
+      });
+      release?.();
+      await Promise.all([first, second]);
+      expect(order).toEqual(["a starts", "a ends", "c"]);
+    } finally {
+      release?.();
+      await registry.stopAll();
+      db.close();
+    }
+  });
+});

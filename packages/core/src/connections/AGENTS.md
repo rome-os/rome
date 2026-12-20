@@ -12,4 +12,5 @@ The words come from [`docs/design/connections.md`](../../../../docs/design/conne
 
 ## Playbook
 
+- Before writing Effect code here, read `node_modules/effect/AGENTS.md` in `packages/core`, which matches the installed version, and the group actor design in [`actor/README.md`](actor/README.md).
 - When a change needs something from Connections that the five promises do not name, stop before writing it and ask the person. The answer is one of three: the promise grows, the use is removed, or the thing moves out of Connections.

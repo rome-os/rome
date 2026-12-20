@@ -74,7 +74,7 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
   } as unknown as ConnectionDescriptor;
   const registry: SetupRegistry = {
     getDescriptor: () => descriptor,
-    withGrantSection: (_s, _g, fn) => fn(),
+    inGroupTurn: (_kind, work) => work({ group: "test", active: true }),
     giveGrant: async (service, connectionId, grant, credential, profile, opts) => {
       let conn = connectionId
         ? connected.find((c) => c.id === connectionId)
@@ -219,17 +219,17 @@ describe("SetupManager", () => {
     expect(imports).toEqual([]);
   });
 
-  it("writes nothing when cancelled while the write waits for its section", async () => {
+  it("writes nothing when cancelled while the write waits for its turn", async () => {
     const { registry, imports, connect } = fakeRegistry(discordSetup);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     const entered = rs.fn();
-    registry.withGrantSection = async (_s, _g, fn) => {
+    registry.inGroupTurn = async (_kind, work) => {
       entered();
       await gate;
-      return fn();
+      return work({ group: "test", active: true });
     };
     const mgr = new SetupManager({ registry });
     const started = await mgr.start(PLACEHOLDER, "bot");
