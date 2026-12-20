@@ -4559,6 +4559,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       onTurn?: (turn: Promise<AgentTurnHandle>) => void;
       /** The voice conversation's note for a spoken input, after the spoken note. */
       spokenNote?: string;
+      /** What the agent reads ahead of the message, for this input only, as
+       *  another agent's send gives it. Never shown or stored. */
+      agentNote?: string;
     } = {},
   ): Promise<RouteAnswer> => {
     try {
@@ -4915,10 +4918,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ...(comments ? commentsSection(comments.prompt) : []),
       ...currentMessageSection(turnPrompt, writer),
     ].join("\n");
+    // The sender's note rides this input's prompt, outside the message, so
+    // the chat shows only the message.
+    const notedPrompt = said.agentNote ? `${said.agentNote}\n\n${quotedPrompt}` : quotedPrompt;
     const repliedPrompt =
       body.spoken === true
-        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${quotedPrompt}`
-        : quotedPrompt;
+        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${notedPrompt}`
+        : notedPrompt;
     // A Concierge turn opens with the chat it runs in and the person whose
     // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)
@@ -6173,7 +6179,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         handleChatSend(
           chatId,
           { inputId, text: body.text, skillName: body.skillName },
-          { saidBy: as, taskActor, taskInput: claim },
+          {
+            saidBy: as,
+            taskActor,
+            taskInput: claim,
+            ...(body.agentNote ? { agentNote: body.agentNote } : {}),
+          },
         ),
       );
       if (sent.status >= 400) {
