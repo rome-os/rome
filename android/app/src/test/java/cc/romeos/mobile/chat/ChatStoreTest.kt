@@ -503,10 +503,13 @@ class ChatStoreTest {
         answer(MESSAGES, json("{}", 503), *Array(5) { json("{}", 401) })
         val store = store()
         store.autoRetryFirst = 1_000
-        store.start()
+        val firstPage = CountDownLatch(1)
+        holdPage = firstPage
+        scope.launch { store.start() }.join()
         waitFor { reads() == 1 }
-        // A read under way (a reconnect, Retry) meets the lost session before the timer fires.
-        store.refresh()
+        // Queue the refresh before the 503 starts the retry timer. The queued read gets the 401.
+        scope.launch { store.refresh() }.join()
+        firstPage.countDown()
         waitFor { store.state.value.loadError == LoadError.Failed }
         delay(1_500)
         assertEquals(2, reads())
