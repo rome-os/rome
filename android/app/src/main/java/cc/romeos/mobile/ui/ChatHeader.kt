@@ -42,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -134,8 +133,8 @@ fun FloatingChatHeader(
     onSettings: (() -> Unit)? = null,
     /** The Rome is still opening (what shows is what this phone kept): the drawer button turns. */
     opening: Boolean = false,
-    page: Color = MaterialTheme.colorScheme.background,
 ) {
+    val page = MaterialTheme.colorScheme.background
     Box(
         modifier
             .fillMaxWidth()

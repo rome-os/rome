@@ -2,7 +2,6 @@ package cc.romeos.mobile.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -56,7 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -236,18 +234,12 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                     entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
                                         val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
                                         val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
-                                        val page by animateColorAsState(
-                                            if (drawerVisible) drawerColors().page else MaterialTheme.colorScheme.background,
-                                            label = "drawer page",
-                                        )
                                         ChatScreen(
                                             store = current,
-                                            page = page,
                                             workspace = workspace,
                                             drawerVisible = drawerVisible,
                                             header = { modifier, onCloseThread ->
                                                 FloatingChatHeader(
-                                                    page = page,
                                                     name = agentDisplayName(agentName),
                                                     line = ActivityLine.of(activity[current.sessionId]),
                                                     topic = if (current.blank) stringResource(R.string.new_chat) else chat?.takeIf { !it.main }?.let { chatTitle(it) },
@@ -337,8 +329,8 @@ fun ChatScreen(
     footer: (@Composable () -> Unit)? = null,
     /** A line just above the composer, part of its bar: the "updated" notice. */
     notice: (@Composable () -> Unit)? = null,
-    page: Color = MaterialTheme.colorScheme.background,
 ) {
+    val page = MaterialTheme.colorScheme.background
     val state by store.state.collectAsStateWithLifecycle()
     // Where the transcript stands, kept by this screen's place on the back stack while it is covered.
     val place = rememberTranscriptPlace()
