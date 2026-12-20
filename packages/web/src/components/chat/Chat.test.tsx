@@ -1197,6 +1197,20 @@ describe("Chat unread divider", () => {
     // In, with the first unread reply on an older page: the pill offers the jump.
     await act(async () => page({ messages: transcript.slice(3), nextCursor: "a4" }));
     await waitFor(() => expect(pill()).not.toBeNull());
+
+    // A tap reads the history down to the first unread reply in one page.
+    rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
+      messages: transcript.slice(0, 3),
+      nextCursor: null,
+    });
+    await act(async () => pill()?.click());
+    await waitFor(() =>
+      expect(listSessionMessagePage).toHaveBeenLastCalledWith(
+        "concierge",
+        expect.objectContaining({ before: "a4", through: "a3" }),
+      ),
+    );
+    await waitFor(() => expect(unreadFrom()).toBe("a3"));
   });
 
   it("does no pre-read work, and waits for nothing, without loadUnreadAtOpen", async () => {

@@ -1129,6 +1129,9 @@ export function Chat({
     const scroller = scrollerEl;
     if (!scroller) return;
     const find = () => scroller.querySelector<HTMLElement>("[data-concierge-unread-divider]");
+    // The server named the first unread reply, so one read brings the
+    // history down to it.
+    const through = unreadAtOpen?.firstId ?? undefined;
     void revealWhenLoaded(
       find,
       () => {
@@ -1136,8 +1139,9 @@ export function Chat({
         if (divider) scrollToAnchor(scroller, divider);
       },
       t("concierge.newMessagesMissing"),
+      { through },
     );
-  }, [scrollerEl, revealWhenLoaded, scrollToAnchor, t]);
+  }, [scrollerEl, revealWhenLoaded, scrollToAnchor, t, unreadAtOpen]);
   useEffect(() => {
     if (!concierge) return;
     return onConciergeJump(showSourceMessage);
