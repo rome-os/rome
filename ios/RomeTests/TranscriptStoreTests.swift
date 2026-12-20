@@ -956,6 +956,9 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.jumpTarget == TranscriptRow.unreadDivider.id)
         // No older page was read looking for it.
         #expect(backend.pageLimits.count == olderReads)
+        // The held older rows keep their place in the paging.
+        await store.loadOlder()
+        #expect(store.messages.map(\.id) == backend.stored.map(\.id))
     }
 
     @Test func comingBackFromTheBackgroundOpensTheChatAgain() async {
@@ -1016,7 +1019,7 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.unread == UnreadSummary(firstId: "m50", count: 1))
     }
 
-    @Test func thePillsReadStopsWhenTheChatCloses() async {
+    @Test func thePillsReadIsDroppedWhenTheChatReopens() async {
         let backend = FakeBackend()
         backend.stored = (0..<200).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
         backend.unreadValue = UnreadAtOpen(count: 100, firstId: "m6")
@@ -1027,10 +1030,16 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
             try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(store.unread != nil && store.unreadFrom == nil)
-        backend.duringThroughFetch = { store.endOpen() }
+        // Closed and opened again while the read is out: its answer is dropped.
+        backend.duringThroughFetch = {
+            store.endOpen()
+            store.beginOpen()
+        }
         let jumps = store.jumps
+        let held = store.messages.map(\.id)
         await store.revealUnread()
         #expect(store.jumps == jumps)
+        #expect(store.messages.map(\.id) == held)
         #expect(store.notice == nil)
     }
 

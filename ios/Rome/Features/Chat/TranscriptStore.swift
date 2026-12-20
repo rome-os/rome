@@ -562,18 +562,24 @@ final class TranscriptStore {
     /// the first unread reply, wherever it is, then the transcript brings the
     /// line to the top.
     func revealUnread() async {
-        guard unread != nil else { return }
-        if unreadFrom == nil, let first = openUnread?.firstId,
-           let page = try? await backend.messages(sessionId: sessionId, through: first, limit: Self.pageSize) {
-            // From the newest down past the reply, so no gap opens above what is held.
-            mergeLatest(page)
-            if message(first) != nil {
-                cursor = page.nextCursor
-                hasOlder = page.nextCursor != nil
+        guard unread != nil, let open = openRead else { return }
+        if unreadFrom == nil, let first = openUnread?.firstId {
+            let page = try? await backend.messages(sessionId: sessionId, through: first, limit: Self.pageSize)
+            // The chat closed, or opened again, meanwhile: the answer is for
+            // a line that is gone.
+            guard openRead == open else { return }
+            if let page {
+                // From the newest down past the reply, so no gap opens above what is held.
+                mergeLatest(page)
+                // Rows it left above keep their own cursor.
+                let oldest = messages.first { !$0.isTrace }?.id
+                if oldest != nil, oldest == page.messages.first(where: { !$0.isTrace })?.id {
+                    cursor = page.nextCursor
+                    hasOlder = page.nextCursor != nil
+                }
+                summarizeUnread()
             }
-            summarizeUnread()
         }
-        // The chat closing ends it: `endOpen()` drops `unread`.
         guard unread != nil else { return }
         guard unreadFrom != nil else {
             say(String(localized: "Can't find where the new messages start"))
