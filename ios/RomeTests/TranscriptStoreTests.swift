@@ -138,7 +138,8 @@ final class FakeBackend: RomeBackend {
         }
         let page: MessagePage
         if servedPages.isEmpty, messagesError == nil, let index = stored.firstIndex(where: { $0.id == through }) {
-            let start = min(index, max(0, stored.count - limit))
+            // As the server does: five messages of context above the target.
+            let start = min(max(0, index - 5), max(0, stored.count - limit))
             page = MessagePage(messages: Array(stored[start...]), nextCursor: start > 0 ? stored[start].id : nil)
         } else {
             page = try await messages(sessionId: sessionId, before: nil, limit: limit)
@@ -997,8 +998,10 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(backend.throughReads == ["m6", "m6"])
         #expect(store.unreadFrom == "m6")
         #expect(store.jumps == jumps + 1)
-        #expect(store.messages.first?.id == "m6")
+        #expect(store.messages.first?.id == "m1")
         #expect(store.messages.last?.id == "m109")
+        await store.loadOlder()
+        #expect(store.messages.map(\.id) == backend.stored.map(\.id))
     }
 
     @Test func thePillStillJumpsWhenAnOlderPageComesInDuringItsRead() async {

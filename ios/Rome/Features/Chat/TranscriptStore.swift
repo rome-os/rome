@@ -583,9 +583,13 @@ final class TranscriptStore {
                 let held = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { kept, _ in kept })
                 let fresh = MessagePage(messages: page.messages.map { held[$0.id] ?? $0 }, nextCursor: page.nextCursor)
                 // From the newest down past the reply, so no gap opens above what is held.
+                let starts = historyStarts
                 mergeLatest(fresh)
-                // Only what follows the held newest is new; the rest is older history.
-                if let at = newest.flatMap({ id in page.messages.firstIndex { $0.id == id } }) {
+                if historyStarts != starts {
+                    // It shared nothing with what was held: count it whole, as a reload does.
+                    countArrivals(in: page.messages[...], known: known)
+                } else if let at = newest.flatMap({ id in page.messages.firstIndex { $0.id == id } }) {
+                    // Only what follows the held newest is new; the rest is older history.
                     countArrivals(in: page.messages[(at + 1)...], known: known)
                 }
                 // Rows it left above keep their own cursor.
