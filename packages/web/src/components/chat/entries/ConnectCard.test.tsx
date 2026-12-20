@@ -464,6 +464,40 @@ describe("ConnectCard for a Rome connection", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
+  it("names no other account beside Connected once one is repaired", async () => {
+    broken = true;
+    fresh = { kind: "dashboard", start: START };
+    moreRows = [
+      {
+        service: "mail",
+        origin: "connection",
+        state: "broken",
+        account: "@other_bot",
+        connect: { kind: "dashboard", start: "/api/connections/mail-2/start" },
+      },
+    ];
+    routes[`POST ${START}`] = () => ({ cid: "setup-1", reattached: false, state: asksPhone });
+    routes["GET /api/setups/setup-1"] = () => ({ state: asksPhone });
+    routes["POST /api/setups/setup-1/input"] = () => {
+      broken = false;
+      working = true;
+      return { accepted: true, state: { status: "done", grant: { connectionId: "conn-1" } } };
+    };
+    renderCard({ kind: "dashboard" });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Reconnect Mail" }));
+    await user.type(await screen.findByLabelText("Phone number"), "+1555");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    await waitFor(() =>
+      expect(calls.filter((call) => call.key === "GET /api/concierge/connectors").length).toBe(2),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText("@other_bot")).toBeNull();
+  });
+
   it("opens a sign-in setup's page in a new tab", async () => {
     fresh = OAUTH;
     routes[`POST ${START}`] = () => ({

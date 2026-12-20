@@ -208,7 +208,7 @@ export function ConnectCard({
           </span>
         ) : phase.kind === "connected" && phase.note ? (
           <span className="text-aux text-destructive">{phase.note}</span>
-        ) : again && row?.account ? (
+        ) : again && !connected && row?.account ? (
           <span className="truncate text-aux text-muted-foreground">{row.account}</span>
         ) : null}
       </div>
