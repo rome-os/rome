@@ -122,7 +122,6 @@ import { desktopMacPermissions } from "@/lib/electron-shell";
 
 interface SettingsData {
   "feedback.agentReportsEnabled"?: boolean;
-  enableModelSelector?: boolean;
   showAiToolUsage?: boolean;
   tierModelMappings?: TierModelMappings;
 }
@@ -975,7 +974,6 @@ function DeveloperSettingsSection({
     <>
       <SettingsGroup title={t("advanced.developerSettings.title")}>
         <FormRows>
-          <ModelSelectorAdvancedSection settings={settings} onSave={onSave} saving={saving} />
           <AiToolUsageAdvancedSection settings={settings} onSave={onSave} saving={saving} />
         </FormRows>
       </SettingsGroup>
@@ -1238,34 +1236,6 @@ function CopyValueButton({ value }: { value: string }) {
       label={copied ? t("advanced.relayHealth.copied") : t("advanced.relayHealth.copy")}
       icon={copied ? <Check className="text-success-fg" /> : <Copy />}
       onClick={() => void copy(value)}
-    />
-  );
-}
-
-function ModelSelectorAdvancedSection({
-  settings,
-  onSave,
-  saving,
-}: {
-  settings: SettingsData;
-  onSave: (p: Record<string, unknown>) => Promise<void>;
-  saving: boolean;
-}) {
-  const { t } = useTranslation("settings");
-  const [enabled, setEnabled] = useState(settings.enableModelSelector ?? false);
-
-  function toggle(next: boolean) {
-    setEnabled(next);
-    void onSave({ enableModelSelector: next });
-  }
-
-  return (
-    <SettingsToggleRow
-      title={t("advanced.modelSelector.title")}
-      label={t("advanced.modelSelector.toggleLabel")}
-      checked={enabled}
-      onChange={toggle}
-      disabled={saving}
     />
   );
 }

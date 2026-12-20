@@ -113,7 +113,6 @@ import {
 import type { ApiDeps } from "../deps.js";
 import type { LiveEventEmit } from "../../lib/live-event.js";
 import {
-  ENABLE_MODEL_SELECTOR_SETTING_KEY,
   WEBCHAT_REASONING_EFFORT_SETTING_KEY,
   WEBCHAT_LARGE_MODEL_SETTING_KEY,
   normalizeWebchatReasoningEffort,
@@ -2575,10 +2574,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const resolveRequestedInitialModelSelection = async (
     requested: unknown,
   ): Promise<ModelSelection | null> => {
-    const enabled = await deps.settingsRepo.get<boolean>(ENABLE_MODEL_SELECTOR_SETTING_KEY);
-    if (enabled !== true) {
-      return null;
-    }
     const stored =
       requested ?? (await deps.settingsRepo.get<string>(WEBCHAT_LARGE_MODEL_SETTING_KEY));
     return resolveWebchatLargeModelSelection(stored);
@@ -3693,13 +3688,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return c.json({ error: String(error) }, 400);
     }
     if (requested === undefined) return c.json({ error: "A model selection is required" }, 400);
-    if (
-      !onConnection &&
-      !isConciergeChat(lookup.session) &&
-      (await deps.settingsRepo.get<boolean>(ENABLE_MODEL_SELECTOR_SETTING_KEY)) !== true
-    ) {
-      return c.json({ error: "The model selector is turned off" }, 409);
-    }
     const selection = resolveWebchatLargeModelSelection(requested);
     // One transition with the chat's hold: Auto lets a held conversation go,
     // and a pick on another provider takes the hold there.
