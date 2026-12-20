@@ -153,11 +153,10 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
     fun resume(afterUpgrade: Boolean = false) {
         paused = false
         if (subscriptions.isEmpty()) return
-        owed += subscriptions.values.map { it.topic }
         if (afterUpgrade) {
             for (sub in subscriptions.values.toList()) sub.handler(LiveEvent.Reconnected)
         }
-        connect()
+        connect(recovering = true)
     }
 
     fun close() {
@@ -165,16 +164,21 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
         disconnect()
     }
 
-    private fun connect() {
+    private fun connect(recovering: Boolean = false) {
         if (paused) return
         disconnect()
         reconnect = scope.launch {
             // Wait for a cached launch to pick the session before signing the upgrade.
-            if (runCatching { api.session.ready() }.isSuccess && subscriptions.isNotEmpty()) openSocket()
+            if (runCatching { api.session.ready() }.isFailure || subscriptions.isEmpty()) return@launch
+            val topics = subscriptions.values.map { it.topic }.toSet()
+            // Topics joined during renewal or backoff can already have missed events.
+            owed.clear()
+            if (recovering) owed += topics
+            openSocket(topics)
         }
     }
 
-    private fun openSocket() {
+    private fun openSocket(topics: Set<String>) {
         val current = ++generation
         val token = api.session.token
         val url = api.url("").newBuilder().encodedPath("/ws/events").build()
@@ -190,7 +194,7 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = on(current) { dropped() }
         })
-        for (topic in subscriptions.values.map { it.topic }.toSet()) send("subscribe", topic)
+        for (topic in topics) send("subscribe", topic)
     }
 
     private fun on(current: Int, block: () -> Unit) {
@@ -208,14 +212,13 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
 
     private fun dropped(refused: String? = null) {
         socket = null
-        owed += subscriptions.values.map { it.topic }
         if (paused || subscriptions.isEmpty()) return
         attempt += 1
         val wait = min(30.0, 2.0.pow(min(attempt, 5)) * 0.5)
         reconnect = scope.launch {
             if (refused != null) runCatching { api.session.renewed(refused) }
             delay((wait * 1000).toLong())
-            if (subscriptions.isNotEmpty()) connect()
+            if (subscriptions.isNotEmpty()) connect(recovering = true)
         }
     }
 

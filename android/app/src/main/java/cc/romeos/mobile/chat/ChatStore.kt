@@ -230,23 +230,27 @@ class ChatStore(
         showCached()
         subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
         refresh()
-        watching = scope.launch { visibility.distinctUntilChanged().collect { if (it) cameIntoView() else leftView() } }
+        watching = scope.launch {
+            var first = true
+            visibility.distinctUntilChanged().collect {
+                if (it) cameIntoView(first) else leftView()
+                first = false
+            }
+        }
     }
 
     /**
-     * The chat came into view: a new open (iOS `chatShown`), which the read of the newest page
-     * completes: the one under way, else a new one. A chat whose read failed tries again where it
-     * shows, its bar's spinner running.
+     * Only the first appearance can share the opening read. On return, a page already
+     * fetched can still be waiting for its turns and miss a reply sent while away.
      */
-    private fun cameIntoView() {
+    private fun cameIntoView(first: Boolean) {
         shown = true
         beginOpen()
         // A Concierge chat's open reads the chat with its read mark; a task chat reads it here.
         if (!concierge && !blank) readChat()
         when {
             _state.value.loadError == LoadError.Failed && !_state.value.retrying -> retryLoad()
-            // A read under way (the first, or Retry's) answers for the open; failing now, it waits for a retry.
-            refreshing?.isActive == true -> Unit
+            first && refreshing?.isActive == true -> Unit
             else -> refresh()
         }
     }

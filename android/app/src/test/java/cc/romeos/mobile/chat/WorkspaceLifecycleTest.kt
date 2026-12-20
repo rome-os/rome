@@ -54,6 +54,7 @@ class WorkspaceLifecycleTest {
     @Volatile private var holdChats: CountDownLatch? = null
     /** The main Chat's newest page waits for it. */
     @Volatile private var holdMain: CountDownLatch? = null
+    @Volatile private var holdTurns: CountDownLatch? = null
     /** The main Chat's newest page cannot be read. */
     @Volatile private var mainFails = false
 
@@ -73,6 +74,7 @@ class WorkspaceLifecycleTest {
                 requests += request
                 val path = request.url.encodedPath
                 if (path == "/api/concierge/chats") holdChats?.await(10, TimeUnit.SECONDS)
+                if (path == "/api/chat/sessions/concierge/turns") holdTurns?.await(10, TimeUnit.SECONDS)
                 if (path == MAIN_PAGE) {
                     holdMain?.await(10, TimeUnit.SECONDS)
                     if (mainFails) return json("{}", 503)
@@ -104,6 +106,7 @@ class WorkspaceLifecycleTest {
     }
 
     @After fun stop() {
+        holdTurns?.countDown()
         holdVoice?.countDown()
         holdChats?.countDown()
         holdMain?.countDown()
@@ -150,6 +153,20 @@ class WorkspaceLifecycleTest {
         returnToForeground()
         waitFor { count(MAIN_PAGE) > pages }
         assertEquals(sessions, count("/api/chat/sessions"))
+        space.close()
+    }
+
+    @Test fun aReadWaitingForTurnsAcrossForegroundQueuesAFreshPageWithoutASocket() = runBlocking {
+        val space = workspace()
+        holdTurns = CountDownLatch(1)
+        scope.launch { space.load() }.join()
+        val chat = "/api/chat/sessions/concierge"
+        waitFor { count(MAIN_PAGE) == 1 && count("$chat/turns") == 1 && count(chat) > 0 }
+        val opens = count(chat)
+        returnToForeground()
+        waitFor { count(chat) > opens }
+        holdTurns!!.countDown()
+        waitFor { count(MAIN_PAGE) == 2 }
         space.close()
     }
 

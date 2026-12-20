@@ -77,10 +77,21 @@ class LiveRecoveryTest {
         live.subscribe(LiveTopic.STATUS) {}
         assertEquals("rome_session=old", cookie())
         assertTrue(renewing.await(5, TimeUnit.SECONDS))
-        withContext(scope.coroutineContext) { live.subscribe(LiveTopic.chat("c1")) {} }
+        val reads = AtomicInteger()
+        val delivered = CountDownLatch(1)
+        withContext(scope.coroutineContext) {
+            live.subscribe(LiveTopic.chat("c1")) {
+                if (it == LiveEvent.Reconnected) reads.incrementAndGet()
+                if (it is LiveEvent.Writing) delivered.countDown()
+            }
+        }
         proceed.complete(Unit)
         assertEquals("rome_session=fresh", cookie())
-        repeat(2) { checkNotNull(subscriptions.poll(5, TimeUnit.SECONDS)) }
+        val socket = List(2) { subscriptions.poll(5, TimeUnit.SECONDS)!! }.first()
+        repeat(2) { socket.send("""{"type":"subscribed","topic":"chat.session:c1"}""") }
+        socket.send("""{"type":"event","topic":"chat.session:c1","event":"message_writing","data":{"sessionId":"c1","writing":true}}""")
+        assertTrue(delivered.await(5, TimeUnit.SECONDS))
+        assertEquals(1, reads.get())
         assertEquals(1, renewals.get())
     }
 
