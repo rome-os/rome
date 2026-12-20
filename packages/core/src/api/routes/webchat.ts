@@ -2646,7 +2646,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return null;
     }
 
-    const initialSelection = await resolveRequestedInitialModelSelection(requested);
+    // The saved default for new chats applied when the chat was created. Here
+    // only a pick the first send names applies, so an Auto picked since holds.
+    const initialSelection =
+      requested === undefined || requested === null
+        ? null
+        : resolveWebchatLargeModelSelection(requested);
     if (!initialSelection) {
       return null;
     }

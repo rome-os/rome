@@ -5596,6 +5596,35 @@ describe("Webchat API", () => {
       });
     });
 
+    it("applies the saved default when a chat is created, and keeps Auto picked before its first turn", async () => {
+      await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6-luna");
+      mockScriptedManager();
+      const app = createWebchatRuntime(deps).routes;
+      const sessionId = await newSession(app);
+      expect((await deps.webchatRepo.getSession(sessionId))?.largeModelSelection).toBe(
+        "openai/gpt-6-luna",
+      );
+      const cleared = await app.request(`/chat/sessions/${sessionId}/model`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ largeModelSelection: "auto" }),
+      });
+      expect(cleared.status).toBe(200);
+      await drainTurn(
+        app,
+        await app.request(`/chat/sessions/${sessionId}/turns`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: "first" }),
+        }),
+      );
+      expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ selectionId: null }),
+      );
+      expect((await deps.webchatRepo.getSession(sessionId))?.largeModelSelection).toBeNull();
+    });
+
     it("keeps the same qualified key through JSON creation and multipart validation", async () => {
       const app = createWebchatRuntime(deps).routes;
       const created = await app.request("/chat/sessions", {
