@@ -14,6 +14,7 @@ import type {
 import { AppConnectionError } from "@rome-os/app-runtime";
 import type { ActionEngine, ActionRunContext } from "../apps/actions/engine.js";
 import type { ActionRegistryImpl } from "../apps/actions/registry.js";
+import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { CatalogEvent } from "../apps/state.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
@@ -91,6 +92,28 @@ function brokerUnavailable(): AppConnectionBrokerResult<never> {
   );
 }
 
+/**
+ * Turns down write approvals still pending from before writes ran without
+ * approval. Approving one now would replay a write that recovery already
+ * ended, and the card would show it as done. Answers how many it turned down.
+ */
+export async function retireConnectionWriteApprovals(
+  approvals: Pick<ApprovalsRepository, "findPending" | "resolvePending">,
+): Promise<number> {
+  let retired = 0;
+  for (const approval of await approvals.findPending()) {
+    const actionName = (approval.payload as { actionName?: unknown } | null)?.actionName;
+    if (approval.type !== "action_execution" || actionName !== WRITE_ACTION) continue;
+    const resolved = await approvals.resolvePending(approval.id, "reject", "system");
+    if (resolved.outcome === "resolved") retired += 1;
+  }
+  return retired;
+}
+
+function appInactive(): AppConnectionBrokerResult<never> {
+  return failure("capability_unavailable", "The App is not installed and enabled.");
+}
+
 export function createAppConnectionAccessLifecycle(
   access: Pick<AppConnectionAccessRepository, "revokeApp">,
 ): (event: CatalogEvent) => Promise<void> {
@@ -163,6 +186,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   private readonly rateWindowMs: number;
   private readonly now: () => number;
   private readonly isReady: () => boolean;
+  private readonly isAppActive: (appId: string) => boolean;
 
   constructor(
     private readonly registry: ConnectionRegistry,
@@ -173,12 +197,22 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
       rateWindowMs?: number;
       now?: () => number;
       isReady?: () => boolean;
+      /** Whether the App is still installed and enabled. A context an App kept
+       *  after it was disabled or removed must not reach a connection. */
+      isAppActive?: (appId: string) => boolean;
     } = {},
   ) {
     this.invokeLimit = options.invokeLimit ?? DEFAULT_INVOKE_LIMIT;
     this.rateWindowMs = options.rateWindowMs ?? DEFAULT_RATE_WINDOW_MS;
     this.now = options.now ?? Date.now;
     this.isReady = options.isReady ?? (() => true);
+    this.isAppActive = options.isAppActive ?? (() => true);
+  }
+
+  private refusal(appId: string): AppConnectionBrokerResult<never> | undefined {
+    if (!this.isReady()) return brokerUnavailable();
+    if (!this.isAppActive(appId)) return appInactive();
+    return undefined;
   }
 
   forApp(appId: string): AppConnectionsCapability {
@@ -191,10 +225,11 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   }
 
   async list(
-    _appId: string,
+    appId: string,
     input: { cursor?: string; limit?: number } = {},
   ): Promise<AppConnectionBrokerResult<AppConnectionPage>> {
-    if (!this.isReady()) return brokerUnavailable();
+    const refused = this.refusal(appId);
+    if (refused) return refused;
     const page = parsePage(input);
     if (!page.ok) return page;
     const usable = this.registry
@@ -220,10 +255,11 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   }
 
   async describe(
-    _appId: string,
+    appId: string,
     input: { connectionId: string; identity: string },
   ): Promise<AppConnectionBrokerResult<AppConnectionDescription>> {
-    if (!this.isReady()) return brokerUnavailable();
+    const refused = this.refusal(appId);
+    if (refused) return refused;
     const connection = this.findConnection(input.connectionId);
     const grant = connection ? await this.registry.grantOf(connection.id) : null;
     if (!connection || !grant) {
@@ -247,7 +283,8 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     appId: string,
     input: { connectionId: string; identity: string; cursor?: string; limit?: number },
   ): Promise<AppConnectionBrokerResult<AppConnectionOperationsPage>> {
-    if (!this.isReady()) return brokerUnavailable();
+    const refused = this.refusal(appId);
+    if (refused) return refused;
     const page = parsePage(input);
     if (!page.ok) return page;
     const described = await this.describe(appId, input);
@@ -282,7 +319,8 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     },
     context?: AppConnectionInvocationContext,
   ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult>> {
-    if (!this.isReady()) return brokerUnavailable();
+    const refused = this.refusal(appId);
+    if (refused) return refused;
     if (!this.takeInvokeSlot(appId)) {
       return failure("rate_limited", "The App connection rate limit was reached.", true);
     }
@@ -394,12 +432,24 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult> | "not_runnable"> {
     if (!this.isReady()) return brokerUnavailable();
     const invocation = await this.access.getInvocation(invocationId);
-    if (!invocation || invocation.sideEffects !== expectedEffect) {
+    // Cleanup may already have removed the row of an old approval's invocation.
+    if (!invocation) return "not_runnable";
+    if (invocation.sideEffects !== expectedEffect) {
       return failure("invalid_input", "The connection invocation is invalid.");
     }
     const callerAppId = actionExecutionContext.getStore()?.callerAppId;
     if (callerAppId && callerAppId !== invocation.appId) {
       return failure("invalid_input", "The connection invocation belongs to another App.");
+    }
+    if (!this.isAppActive(invocation.appId)) {
+      await this.access.transitionInvocation(
+        invocation.id,
+        ["ready"],
+        "failed",
+        "capability_unavailable",
+        true,
+      );
+      return appInactive();
     }
     if (!(await this.access.transitionInvocation(invocation.id, ["ready"], "running"))) {
       return "not_runnable";
