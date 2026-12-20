@@ -913,6 +913,109 @@ describe("a renewal waiting on the platform holds up nothing", () => {
     }
   });
 
+  it("breaks the grant when a capability rejects the credential while a timed renewal runs and the platform refuses it", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    let finishRenewal: ((answer: Credential | "needs-fix") => void) | undefined;
+    let talker: ReturnType<typeof makeFakeTalker> | undefined;
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      auth: {
+        ...descriptor.auth,
+        renew: () =>
+          new Promise<Credential | "needs-fix">((resolve) => {
+            finishRenewal = resolve;
+          }),
+      },
+      capabilities: {
+        talker: {
+          build(cred) {
+            talker = makeFakeTalker(cred);
+            return talker;
+          },
+        },
+      },
+    });
+    try {
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "old-token" },
+        expiresAt: new Date(Date.now() + 30_000),
+      });
+      const renewal = registry.renewExpiring(60_000);
+      await rs.waitFor(() => expect(finishRenewal).toBeDefined());
+      talker?.state.fault?.(new CredentialRejected());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      finishRenewal?.("needs-fix");
+      await renewal;
+      await rs.waitFor(() => expect(conn.auth.grants().user).toBe("degraded"));
+    } finally {
+      finishRenewal?.("needs-fix");
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("starts no renewal while a disconnect takes access back", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    let renewals = 0;
+    let releaseTakeBack: (() => void) | undefined;
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      auth: {
+        ...descriptor.auth,
+        renew: async () => {
+          renewals += 1;
+          return { material: { accessToken: "renewed-token" }, expiresAt: "never" };
+        },
+      },
+      onDisconnect: () =>
+        new Promise<void>((resolve) => {
+          releaseTakeBack = resolve;
+        }),
+    });
+    try {
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "old-token" },
+        expiresAt: new Date(Date.now() + 1_000),
+      });
+      const ended = registry.disconnect(conn.id);
+      await rs.waitFor(() => expect(releaseTakeBack).toBeDefined());
+      const renewal = registry.renewExpiring(60_000);
+      releaseTakeBack?.();
+      expect(await ended).toEqual({});
+      await renewal;
+      expect(renewals).toBe(0);
+    } finally {
+      releaseTakeBack?.();
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("refuses to subscribe the watch of a connection removed meanwhile", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor, watcherFactory, userCredential } = makeGatedWatch();
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register(descriptor);
+    try {
+      const conn = await registry.connect("fake-github-watch");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+      const removed = registry.remove(conn.id);
+      const subscribed = registry.setWatchSubscribed(conn.id, true);
+      await removed;
+      await expect(subscribed).rejects.toThrow(/unknown connection/);
+      expect(watcherFactory.instances).toHaveLength(0);
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
   it("drops a renewal that answers after Connections stopped", async () => {
     const { registry, ledger, close, started, finish } = slowRenewal();
     try {

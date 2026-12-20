@@ -132,4 +132,29 @@ describe("ConnectionRegistry.inGroupTurn", () => {
       db.close();
     }
   });
+
+  it("lets a running turn finish before Connections stop, and starts none meanwhile", async () => {
+    const { registry, kind, close } = setupRegistry();
+    let release: (() => void) | undefined;
+    const order: string[] = [];
+    try {
+      const running = registry.inGroupTurn(kind, async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        order.push("turn ends");
+      });
+      await rs.waitFor(() => expect(release).toBeDefined());
+      const stopped = registry.stopAll().then(() => order.push("stopped"));
+      await expect(registry.inGroupTurn(kind, async () => "ran")).rejects.toThrow(
+        "Connections stopped",
+      );
+      release?.();
+      await Promise.all([running, stopped]);
+      expect(order).toEqual(["turn ends", "stopped"]);
+    } finally {
+      release?.();
+      close();
+    }
+  });
 });
