@@ -119,15 +119,21 @@ Solid lines carry something said to the Concierge or by it. Dashed lines are wha
 
 | Tool | Team or Rome turn | Community turn | Event turn |
 | --- | --- | --- | --- |
-| Shell, file writes, other files | yes | no | no |
-| A file sent in its own chat | yes | read only | read only |
-| Web search, a public page | yes | yes | yes |
-| `say`, `react`, `ask_question`, `card_forward` | yes | yes | yes |
+| `say`, `react`, `ask_question`, `show_card`, `card_forward` | yes | yes | yes |
 | `chat_list`, `chat_read` | every chat; on a connection `chat_list` lists this chat's tasks unless asked for all | this chat's tasks | this chat's tasks |
-| `chat_start` | yes | no | no |
 | `chat_send`, `chat_stop` | yes | this chat's tasks | no |
-| `chat_update`, `topic_start`, `topic_update`, `brief_configure`, `defer`, `connect_card`, `connect_service` | yes | no | no |
-| Actions | the agent's list | `system:fetch_channel_history` of this chat | that history read, the collected mail, the following list |
+| `brief_publish` | only in a brief's turn, which is an event turn | no | in a brief's turn |
+| `chat_start` | yes | no | no |
+| `chat_update`, `defer` | yes | no | no |
+| `topic_start`, `topic_update`, `brief_configure` | yes, as each allows: instructions and folders on a team member's own message, briefs in the owner's private chat | no | no |
+| `connect_card`, `connect_service`, `share_location` | yes | no | no |
+| Skills and subagents | yes | no | no |
+| Actions | the agent's list | `system:fetch_channel_history` of this chat | that history read, `core:source_records_query`, `core:source_record_detail`, `core:concierge_following_list` |
+| Follow changes, trusting a community | yes | no | no |
+| Personal data and devices | the guardian's own turn, or Rome's in the guardian's private chat | no | no |
+| Shell (`rome-node` included), `Edit`, `Write`, `Glob`, `Grep` | yes | no | no |
+| `Read` | yes | files sent in this chat only; none on Codex | files sent in this chat only; none on Codex |
+| Web search; `WebFetch` | yes | yes; a public page only | yes; a public page only |
 
 - **Inputs whose tiers have other tools wait for turns of their own.** A community account's message never steers into a member's running turn, nor stops it, and a member's never steers into an event turn nor stops it, a brief included. Work a stopped turn hands on resumes with its own tools.
 - **A reminder or a recovery of a turn with limited tools runs at that turn's tier.** It carries on that turn's work: a community account's for the same account, an outside event's as one.
