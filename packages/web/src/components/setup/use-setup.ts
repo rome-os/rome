@@ -28,6 +28,8 @@ export interface UseSetupOptions {
   startAt?: string;
   /** Connect a new account of the service `idOrKind` names. */
   another?: boolean;
+  /** The chat that asked for the account, told once it connects. */
+  chatId?: string;
   /** Cancel the setup when the card unmounts. Defaults to `another`. */
   cancelOnLeave?: boolean;
   /** A live setup id discovered on the connection response — the hook
@@ -90,7 +92,7 @@ export interface SetupRunner {
 }
 
 export function useSetup(options: UseSetupOptions): SetupRunner {
-  const { idOrKind, grant, startAt, another, activeCid, onDone } = options;
+  const { idOrKind, grant, startAt, another, chatId, activeCid, onDone } = options;
   const cancelOnLeave = options.cancelOnLeave ?? another ?? false;
   const [cid, setCid] = useState<string | null>(activeCid ?? null);
   const [state, setState] = useState<SetupState | null>(null);
@@ -158,7 +160,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       const generation = generationRef.current;
       void (async () => {
         const result = startAt
-          ? await startSetupAt(startAt, { force })
+          ? await startSetupAt(startAt, { force, chatId })
           : await startSetup(idOrKind, grant, { force, another });
         if (unmountedRef.current) {
           // The card that asked went away first, so nothing could finish this
@@ -181,7 +183,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         settle(result.start.state);
       })();
     },
-    [idOrKind, grant, startAt, another, cancelOnLeave, settle],
+    [idOrKind, grant, startAt, another, chatId, cancelOnLeave, settle],
   );
 
   const submit = useCallback(

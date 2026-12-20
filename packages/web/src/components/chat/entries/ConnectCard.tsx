@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, type NavigateFunction, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import type { ConciergeConnectEntry } from "@rome/api-types/concierge";
 import { Spinner } from "@rome-os/ui/spinner";
 import { ConnectorIcon } from "@/components/brand-icons/connector-icon";
@@ -19,23 +19,8 @@ import {
   startConnect,
   waitForService,
 } from "@/lib/connect-card";
-import { isElectronShell } from "@/lib/electron-shell";
-import { type PlatformPage, reservePlatformPage } from "@/lib/external-page";
-
-/**
- * The Mac app's system browser is not signed in to this Rome, so there a page
- * of this Rome's own, such as Settings, opens in the app over the chat.
- */
-function openingOwnPagesHere(page: PlatformPage, navigate: NavigateFunction): PlatformPage {
-  return {
-    go: (url) => {
-      const link = new URL(url, window.location.origin);
-      if (link.origin === window.location.origin) navigate(`${link.pathname}${link.search}`);
-      else page.go(url);
-    },
-    close: () => page.close(),
-  };
-}
+import { reservePlatformPage } from "@/lib/external-page";
+import { TileConnect } from "@/components/connections/tile-connect";
 
 type Phase =
   | { kind: "idle" }
@@ -81,7 +66,6 @@ export function ConnectCard({
   const told = useRef(false);
 
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   // The cached list may be from before a disconnect, so a card reads it again as
   // it opens (cards opening together share the read) and goes by that read only.
   // A failed read keeps the cached list, so it does not count.
@@ -112,13 +96,12 @@ export function ConnectCard({
       setPhase({ kind: "blocked" });
       return;
     }
-    const tab = isElectronShell() ? openingOwnPagesHere(page, navigate) : page;
+    const tab = page;
     setPhase({ kind: "connecting" });
-    // Rome tells the chat itself of a connect its own start link carried the chat on.
-    const connectedNow = (romeTells = false) => {
+    const connectedNow = () => {
       setPhase({ kind: "connected" });
       void refreshConciergeConnectors(queryClient);
-      if (chatId && !romeTells && !told.current) {
+      if (chatId && !told.current) {
         told.current = true;
         void notifyServiceConnected(chatId, service);
       }
@@ -140,7 +123,6 @@ export function ConnectCard({
         fresh.connect ?? { kind: "dashboard" },
         tab,
         controller.signal,
-        chatId,
       );
       const connected =
         started.kind === "connected" || (await waitForService(service, controller.signal));
@@ -149,13 +131,18 @@ export function ConnectCard({
         setPhase({ kind: "failed", reason: null });
         return;
       }
-      connectedNow(started.kind === "waiting" && started.romeTells === true);
+      connectedNow();
     } catch (err) {
       tab.close();
       if (controller.signal.aborted) return;
       setPhase({ kind: "failed", reason: err instanceof Error ? err.message : String(err) });
     }
-  }, [service, chatId, t, queryClient, navigate]);
+  }, [service, chatId, t, queryClient]);
+
+  // A Rome connection runs its setup here, as Settings does; Rome tells the
+  // chat itself once it connects.
+  const entry = connectorOf(connectors, service)?.connect ?? connect;
+  const setupStart = entry.kind !== "composio" ? entry.start : undefined;
 
   const unavailable =
     connect.kind === "rome_oauth" && (!connect.available || !connect.url)
@@ -186,6 +173,22 @@ export function ConnectCard({
         <Button asChild variant="ghost" size="sm" className="shrink-0">
           <Link to={SETTINGS_CONNECTIONS_PATH}>{t("concierge.connect.settings")}</Link>
         </Button>
+      ) : setupStart ? (
+        <TileConnect
+          service={service}
+          name={label}
+          start={setupStart}
+          chatId={chatId}
+          label={
+            phase.kind === "failed" ? t("concierge.connect.retry") : t("concierge.connect.action")
+          }
+          onConnected={() => {
+            setPhase({ kind: "connected" });
+            void refreshConciergeConnectors(queryClient);
+          }}
+          onRefresh={() => void refreshConciergeConnectors(queryClient)}
+          onFlash={(reason) => setPhase({ kind: "failed", reason })}
+        />
       ) : phase.kind === "connecting" ? (
         <span className="flex h-[var(--control-h-sm)] shrink-0 items-center gap-2 text-ui text-muted-foreground">
           <Spinner size="sm" />

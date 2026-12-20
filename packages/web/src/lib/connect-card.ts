@@ -96,48 +96,20 @@ async function signIn(
   throw new Error("Sign-in timed out");
 }
 
-/**
- * `romeTells`: the start named the card's chat, so Rome tells the Concierge
- * there itself once the service connects, and the card does not.
- */
-export type StartResult = { kind: "waiting"; romeTells?: boolean } | { kind: "connected" };
+export type StartResult = { kind: "waiting" } | { kind: "connected" };
 
 /**
- * Starts connecting a service from its entry. `tab` was opened on the click.
- * Resolves once the guardian has been sent where they connect it (`waiting`),
- * or when the service turns out to be connected already. `chatId` is the
- * chat the card is in, which Rome's own start link carries. Throws a short reason.
+ * Starts connecting a Composio service from its entry. `tab` was opened on the
+ * click. Resolves once the guardian has been sent where they connect it
+ * (`waiting`), or when the service turns out to be connected already. Throws a
+ * short reason.
  */
 export async function startConnect(
   connect: ConciergeConnectEntry,
   tab: PlatformPage | null,
   signal: AbortSignal,
-  chatId?: string,
 ): Promise<StartResult> {
   switch (connect.kind) {
-    case "rome_oauth": {
-      const url = webUrl(connect.url);
-      if (!connect.available || !url) throw new Error(connect.unavailableReason ?? "Unavailable");
-      const link = new URL(url);
-      // A link elsewhere, such as Shopify's install page, opens as it is.
-      if (link.origin !== window.location.origin) {
-        tab?.go(url);
-        return { kind: "waiting" };
-      }
-      // The instance's own start runs here, where the guardian is signed in:
-      // the page may be the system browser, which is not, and would sign in
-      // instead of connecting. The start takes the card's chat.
-      if (chatId) link.searchParams.set("chatId", chatId);
-      const path = apiPath(`${link.pathname}${link.search}`);
-      if (!path) throw new Error("This connection cannot start here");
-      const started = await call("POST", path);
-      const next = linkOf(started.body);
-      if (!started.ok || !next) {
-        throw new Error(errorOf(started.body, "Connection did not start"));
-      }
-      tab?.go(next);
-      return chatId !== undefined ? { kind: "waiting", romeTells: true } : { kind: "waiting" };
-    }
     case "composio": {
       if (connect.needsLogin) await signIn(connect.login, tab, signal);
       const path = apiPath(connect.path);
@@ -154,9 +126,10 @@ export async function startConnect(
       tab?.go(url);
       return { kind: "waiting" };
     }
-    case "dashboard":
-      tab?.go(SETTINGS_CONNECTIONS_PATH);
-      return { kind: "waiting" };
+    default:
+      // A Rome connection runs its setup in the card itself.
+      tab?.close();
+      throw new Error("This connection cannot start here");
   }
 }
 

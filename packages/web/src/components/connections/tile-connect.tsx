@@ -40,6 +40,7 @@ export function TileConnect({
   resume,
   onConnected,
   cancelOnLeave = false,
+  chatId,
   onRefresh,
   onFlash,
 }: {
@@ -64,6 +65,8 @@ export function TileConnect({
   /** Cancel the setup when the tile goes away, so a new account cannot
    *  connect after the guardian left the pane that asked for it. */
   cancelOnLeave?: boolean;
+  /** The chat that asked for the account, which Rome tells once it connects. */
+  chatId?: string;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
@@ -92,6 +95,7 @@ export function TileConnect({
     startAt: start,
     activeCid: live,
     cancelOnLeave,
+    chatId,
     onDone: (connectionId) => finished(connectionId),
   });
 
