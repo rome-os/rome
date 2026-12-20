@@ -90,7 +90,6 @@ describe("delegated task approval binding", () => {
       agent as never,
       backend as never,
       undefined,
-      undefined,
       resolve,
     );
     return { handler, run, approvals, ambient, resumed, resolve, payload, journal };
