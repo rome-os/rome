@@ -28,10 +28,18 @@ export function reservePlatformPage(): PlatformPage | null {
   };
 }
 
-/** Opens `url` now, from a click. False when the browser blocked it. */
-export function openPlatformPage(url: string): boolean {
+/**
+ * Opens `url` now, from a click. False when the browser blocked it.
+ * `noReferrer` keeps Rome's address from the page, at the cost of knowing
+ * whether the browser blocked it: then it always answers true.
+ */
+export function openPlatformPage(url: string, { noReferrer = false } = {}): boolean {
   if (isElectronShell()) {
     window.open(url);
+    return true;
+  }
+  if (noReferrer) {
+    window.open(url, "_blank", "noopener,noreferrer");
     return true;
   }
   const tab = window.open(url, "_blank");

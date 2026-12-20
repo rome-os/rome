@@ -79,7 +79,11 @@ describe("ComposioConnectionSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     fireEvent.click(await screen.findByRole("button", { name: "Open tab" }));
     expect(open).toHaveBeenCalledTimes(2);
-    expect(open).toHaveBeenLastCalledWith("https://composio.example/login", "_blank");
+    expect(open).toHaveBeenLastCalledWith(
+      "https://composio.example/login",
+      "_blank",
+      "noopener,noreferrer",
+    );
   });
 
   it("renders + bullets and a Connect control when installed but not logged in", () => {
@@ -273,6 +277,10 @@ describe("ComposioConnectionSection", () => {
       "/api/integrations/composio/login",
       expect.objectContaining({ method: "POST" }),
     );
-    expect(openMock).toHaveBeenCalledWith("https://composio.example/login", "_blank");
+    expect(openMock).toHaveBeenCalledWith(
+      "https://composio.example/login",
+      "_blank",
+      "noopener,noreferrer",
+    );
   });
 });

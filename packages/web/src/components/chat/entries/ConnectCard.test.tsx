@@ -73,6 +73,9 @@ beforeEach(() => {
         }),
       );
     }
+    if (key === "POST /api/oauth/google/start?chatId=concierge") {
+      return new Response(JSON.stringify({ redirectUrl: "https://cloud.test/authorize" }));
+    }
     if (key === "POST /api/apps/connector/connectors") {
       return new Response(JSON.stringify({ authorizationUrl: "https://composio.test/auth" }));
     }
@@ -330,6 +333,23 @@ describe("ConnectCard in the Mac app", () => {
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(screen.queryByText("Pop-up blocked")).toBeNull();
     expect(open).toHaveBeenCalledWith("https://cloud.test/connect/code");
+  });
+
+  it("starts Rome's own connect in the app, where the guardian is signed in", async () => {
+    window.rome = {};
+    const open = rs.spyOn(window, "open").mockReturnValue(null);
+    const own: ConciergeConnectEntry = { ...OAUTH, url: "/api/oauth/google/start" };
+    fresh = own;
+    renderCard(own);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    // The system browser gets the provider's page, not the instance's start,
+    // which would sign it in instead of connecting.
+    await waitFor(() => expect(open).toHaveBeenCalledWith("https://cloud.test/authorize"));
+    expect(calls.map((call) => call.key)).toContain(
+      "POST /api/oauth/google/start?chatId=concierge",
+    );
   });
 });
 

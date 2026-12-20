@@ -55,7 +55,7 @@ export function ComposioConnectionSection({
       const result = await runComposioLogin({
         onLoginUrl: (url) => {
           setLoginUrl(url);
-          openPlatformPage(url);
+          openPlatformPage(url, { noReferrer: true });
         },
       });
       if (!result.ok) {
@@ -151,7 +151,10 @@ export function ComposioConnectionSection({
             {t("common.connect")}
           </Button>
           {loginUrl ? (
-            <Button variant="outline" onClick={() => openPlatformPage(loginUrl)}>
+            <Button
+              variant="outline"
+              onClick={() => openPlatformPage(loginUrl, { noReferrer: true })}
+            >
               {t("connections.composioServices.openTab")}
             </Button>
           ) : null}
