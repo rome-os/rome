@@ -473,11 +473,19 @@ private struct TopicItem: View {
             HStack(spacing: 12) {
                 Group {
                     if let connection = chat.connection {
-                        // A chat on a connection keeps its platform's mark.
-                        ConnectorMark(urls: connection.iconURLs, label: connection.platformName, size: 20)
-                            .overlay(alignment: .topTrailing) {
-                                if pinned { PinCorner(selected: selected).offset(x: 5, y: -5) }
+                        // A chat on a connection keeps its platform's mark:
+                        // its logo alone in the `#`'s color where the
+                        // instance has one, else the platform's tile.
+                        Group {
+                            if let markUrl = connection.markUrl {
+                                ConnectorMark(urls: ConnectorIconURLs(light: markUrl), label: connection.platformName, size: 18, template: true)
+                            } else {
+                                ConnectorMark(urls: connection.iconURLs, label: connection.platformName, size: 20)
                             }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if pinned { PinCorner(selected: selected).offset(x: 5, y: -5) }
+                        }
                     } else if let app, let backend {
                         AppIcon(app: app, backend: backend, size: 20)
                             .overlay(alignment: .topTrailing) {

@@ -376,7 +376,21 @@ function ConciergeTopicEntry({
         <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
           {/* A pinned app chat keeps its app's icon, with a small pin on
               its top right corner. */}
-          {connection ? (
+          {connection?.markUrl ? (
+            // The platform's logo alone, in the color of a topic chat's `#`.
+            <span
+              aria-hidden
+              data-topic-connection-mark
+              className="size-4 shrink-0"
+              style={{
+                backgroundColor: "currentColor",
+                maskImage: `url("${connection.markUrl}")`,
+                maskSize: "contain",
+                maskRepeat: "no-repeat",
+                maskPosition: "center",
+              }}
+            />
+          ) : connection ? (
             <ServiceMark
               iconUrl={connection.iconUrl}
               iconDarkUrl={connection.iconDarkUrl}

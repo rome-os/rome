@@ -42,4 +42,12 @@ export const SERVICE_ICON_FILES: Readonly<
   "glyph-slides": { source: "a0e570646889", light: "73fddb72be3a", dark: "f0a4ce07a69e" },
   "glyph-stripe": { source: "5e131f189b6b", light: "e2f9360f1dc1", dark: "d8a29a4146ba" },
   "glyph-supabase": { source: "63b5106f7573", light: "5e561c641624", dark: "fe1806c04a90" },
+  "mark-agents": { source: "fd3a2eb78de0", light: "3ed1464d0f06" },
+  "mark-discord": { source: "c259e3224bb0", light: "c2be4a59b8b4" },
+  "mark-email": { source: "2be8165ae2d9", light: "e0d6955aa21a" },
+  "mark-feishu": { source: "13643139f2cf", light: "0f82333d1a57" },
+  "mark-line": { source: "3eeeea66af61", light: "71a2327aa954" },
+  "mark-slack": { source: "72e9c3acdd9b", light: "30df259cd00f" },
+  "mark-telegram": { source: "e047415ecbd0", light: "9dd1c82f3883" },
+  "mark-whatsapp": { source: "728069e54b28", light: "5921838b2dfb" },
 };

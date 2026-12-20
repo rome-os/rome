@@ -1882,7 +1882,7 @@ final class DemoBackend: RomeBackend {
             ConciergeChat(id: "topic-provider", name: demoText("模型出问题", "Model trouble"), main: false, unread: 0),
             ConciergeChat(id: "topic-picks", name: demoText("屏幕上的东西", "Things on my screen"), main: false, unread: 0),
             // A Discord channel the Concierge answers, read here only.
-            ConciergeChat(id: Self.discordChatID, name: "plans", main: false, unread: 0, connection: ChatConnection(platform: "discord", iconUrl: "/service-icons/brand-discord.png", place: "plans", reachable: true)),
+            ConciergeChat(id: Self.discordChatID, name: "plans", main: false, unread: 0, connection: ChatConnection(platform: "discord", iconUrl: "/service-icons/brand-discord.png", markUrl: "/service-icons/mark-discord.png", place: "plans", reachable: true)),
         ]
         // Latest first in the drawer: the trip, then the errors, and so on.
         // The cafés come eighth, past the first five, for the drawer over it.

@@ -313,6 +313,29 @@ describe("Chats on connections", () => {
     expect(screen.getAllByRole("button", { name: /Older/ })).toHaveLength(1);
   });
 
+  it("show their platform's logo in the color of a topic chat's #", async () => {
+    const user = userEvent.setup();
+    topic("plain");
+    topic("marked", {
+      connection: { ...on, iconUrl: "/brand.png", markUrl: "/mark.png" },
+      channels: true,
+    });
+    topic("tile-only", { connection: { ...on, iconUrl: "/brand.png" }, channels: true });
+    mount();
+    await user.click(screen.getByRole("button", { name: "Channels · 2" }));
+    const row = (id: string) =>
+      document.querySelector(`[data-concierge-topic="${id}"]`) as HTMLElement;
+    const mark = row("marked").querySelector("[data-topic-connection-mark]") as HTMLElement;
+    expect(mark).toBeTruthy();
+    // In the same icon slot as a topic chat's `#`, whose color it takes.
+    expect(mark.closest(".rome-sidebar-icon")?.className).toBe(
+      row("plain").querySelector(".rome-sidebar-icon")?.className,
+    );
+    expect(row("marked").querySelector("img")).toBeNull();
+    // A platform with no logo of its own keeps its tile.
+    expect(row("tile-only").querySelector("img")?.getAttribute("src")).toBe("/brand.png");
+  });
+
   it("remember the group's state apart from Older's", async () => {
     const user = userEvent.setup();
     topic("channel", { connection: on, channels: true });

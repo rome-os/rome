@@ -1,7 +1,7 @@
 import { aboutLanguageFromHeader, composioAbout } from "@rome/api-types/connection-about";
 import { readModelSelectionInput } from "@rome/api-types/models";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
-import { serviceIconUrls } from "@rome/api-types/service-icons";
+import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
 import type { Question } from "@rome/api-types/question-card";
@@ -1572,6 +1572,7 @@ const mockConnectionChat: ChatSession = {
   connection: {
     platform: "discord",
     iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+    markUrl: serviceMarkUrl("brand:discord_app") ?? undefined,
     place: "plans",
     reachable: true,
   },
@@ -1594,6 +1595,7 @@ const mockConnectionChats: ChatSession[] = [
     connection: {
       platform: "slack",
       iconUrl: serviceIconUrls("brand:slack_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:slack_app") ?? undefined,
       place: "eng-oncall",
       reachable: true,
     },
@@ -1605,6 +1607,7 @@ const mockConnectionChats: ChatSession[] = [
     connection: {
       platform: "slack",
       iconUrl: serviceIconUrls("brand:slack_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:slack_app") ?? undefined,
       place: "launch-review",
       reachable: true,
     },
@@ -1616,6 +1619,7 @@ const mockConnectionChats: ChatSession[] = [
     connection: {
       platform: "discord",
       iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:discord_app") ?? undefined,
       place: "random",
       reachable: true,
     },
@@ -1627,6 +1631,7 @@ const mockConnectionChats: ChatSession[] = [
     connection: {
       platform: "discord",
       iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:discord_app") ?? undefined,
       direct: true,
       reachable: true,
     },

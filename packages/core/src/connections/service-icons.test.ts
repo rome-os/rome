@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
 import { SERVICE_ICON_FILES } from "@rome/api-types/service-icon-files";
-import { serviceIconUrls } from "@rome/api-types/service-icons";
+import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import {
   darkServiceIcon,
   SERVICE_ICON_PNGS,
@@ -81,5 +81,34 @@ describe("serviceIconUrls", () => {
     expect(serviceIconUrls("brand:unknown")).toEqual({ iconUrl: null });
     expect(serviceIconUrls("glyph:toString")).toEqual({ iconUrl: null });
     expect(serviceIconUrls("plain")).toEqual({ iconUrl: null });
+  });
+});
+
+describe("serviceMarkUrl", () => {
+  it("points at the logo alone beside a brand tile, shared as the tile is", () => {
+    const discord = SERVICE_ICON_FILES["mark-discord"];
+    expect(serviceMarkUrl("brand:discord_app")).toBe(
+      `/service-icons/mark-discord.png?v=${discord.light}`,
+    );
+    expect(serviceMarkUrl("brand:slack_app")).toBe(serviceMarkUrl("brand:slack"));
+    expect(serviceMarkUrl("brand:telegram_user")).toBe(serviceMarkUrl("brand:telegram"));
+  });
+
+  it("has none for a service without one, or a glyph", () => {
+    expect(serviceMarkUrl(null)).toBeNull();
+    expect(serviceMarkUrl("brand:github")).toBeNull();
+    expect(serviceMarkUrl("brand:unknown")).toBeNull();
+    expect(serviceMarkUrl("glyph:notion")).toBeNull();
+  });
+
+  it("draws each logo in one color on nothing, so a client can tint it", () => {
+    for (const id of sources.filter((name) => name.startsWith("mark-"))) {
+      const svg = readFileSync(join(SERVICE_ICON_SOURCES, `${id}.svg`), "utf8");
+      expect({ id, colors: [...new Set(svg.match(/#[0-9a-f]{6}\b/gi))] }).toEqual({
+        id,
+        colors: ["#000000"],
+      });
+      expect({ id, tile: /<rect width="36"|<rect x="0.5"/.test(svg) }).toEqual({ id, tile: false });
+    }
   });
 });

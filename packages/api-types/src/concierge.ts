@@ -98,6 +98,12 @@ export interface ConciergeChatConnection {
   iconUrl?: string;
   /** The mark in dark mode, only where it differs from the light one. */
   iconDarkUrl?: string;
+  /**
+   * The platform's logo alone, in one color on nothing, when this instance
+   * has one: a list row tints it with the color of a topic chat's `#`, and
+   * shows `iconUrl` only where there is none.
+   */
+  markUrl?: string;
   /** The platform's name for the chat, such as a channel's name, when it gave one. */
   place?: string;
   /** A DM, rather than a channel or a thread. */
