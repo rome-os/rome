@@ -32,7 +32,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DrawerDefaults
-import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -96,8 +95,6 @@ internal fun ChatDrawer(
     open: Boolean,
     /** The chat on screen. */
     currentId: String?,
-    /** Pinned beside the page on a wide window, rather than in the drawer's sheet. */
-    pinned: Boolean = false,
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
     /** The account row: the app's Settings. */
@@ -134,7 +131,7 @@ internal fun ChatDrawer(
     }
     val unread = topics.sumOf { (it.unread ?: 0).coerceAtLeast(0) }
 
-    DrawerContainer(pinned, colors) {
+    DrawerContainer(colors) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {
             DrawerItem(
                 title = stringResource(R.string.chat),
@@ -221,18 +218,11 @@ internal fun ChatDrawer(
     }
 }
 
-/** The drawer's sheet, or pinned beside the page the same board without the sheet's shape, inside the system bars. */
 @Composable
-private fun DrawerContainer(pinned: Boolean, colors: DrawerColors, content: @Composable () -> Unit) {
-    if (pinned) {
-        Surface(color = colors.board, modifier = Modifier.fillMaxSize().border(0.5.dp, colors.hair)) {
-            Box(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets)) { content() }
-        }
-    } else {
-        ModalDrawerSheet(
-            drawerContainerColor = colors.board,
-            modifier = Modifier.border(0.5.dp, colors.hair, DrawerDefaults.shape),
-        ) { content() }
+private fun DrawerContainer(colors: DrawerColors, content: @Composable () -> Unit) {
+    val border = if (LocalWide.current) Modifier.border(0.5.dp, colors.hair) else Modifier
+    Surface(color = colors.board, modifier = Modifier.fillMaxSize().then(border)) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets)) { content() }
     }
 }
 
