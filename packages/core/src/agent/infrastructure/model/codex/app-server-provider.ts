@@ -209,27 +209,24 @@ export function codexToolOverrides(
 }
 
 /**
- * The approval policy and sandbox one turn starts with, or nothing when it
- * keeps the thread's. A turn with limited tools (docs/design/access.md) runs
- * `untrusted` in a read-only sandbox with no network. Codex then asks before
- * every command it runs, even `pwd`, since it runs each through a login
- * shell, and Rome declines every ask. Codex keeps a turn's choice for the
- * turns after it, so the first full turn after a limited one names the
- * thread's own again.
+ * The approval policy and sandbox one turn starts with. A turn with limited
+ * tools (docs/design/access.md) runs `untrusted` in a read-only sandbox with
+ * no network. Codex then asks before every command it runs, even `pwd`, since
+ * it runs each through a login shell, and Rome declines every ask. Codex keeps
+ * a turn's choice for the turns after it, even across a reopened session on a
+ * loaded thread, so every turn names its own, as it names its model.
  */
 export function turnToolOverrides(
   limited: boolean,
-  afterLimited: boolean,
   builtinTools: readonly string[] | undefined,
   chatgptApps?: false,
-): Pick<TurnStartParams, "approvalPolicy" | "sandboxPolicy"> | undefined {
+): Required<Pick<TurnStartParams, "approvalPolicy" | "sandboxPolicy">> {
   if (limited) {
     return {
       approvalPolicy: "untrusted",
       sandboxPolicy: { type: "readOnly", networkAccess: false },
     };
   }
-  if (!afterLimited) return undefined;
   const { sandbox } = codexToolOverrides(builtinTools, chatgptApps);
   return {
     approvalPolicy: "never",
@@ -787,9 +784,6 @@ export class CodexAppServerProvider implements ModelProvider {
     // be replaced.
     let contaminatedReason: string | null = null;
     let activeTurn: ActiveTurn | null = null;
-    // Whether the last turn started here ran with limited tools, so the next
-    // full turn puts the thread's own policy back.
-    let lastTurnLimited = false;
     let sourceStarted: Promise<void> = Promise.resolve();
     let resolveSourceStarted: (() => void) | undefined;
     let lastCheckpointId: string | undefined;
@@ -1296,7 +1290,6 @@ export class CodexAppServerProvider implements ModelProvider {
         }
         const toolOverrides = turnToolOverrides(
           limited,
-          lastTurnLimited,
           params.config.builtinTools,
           params.config.chatgptApps,
         );
@@ -1317,8 +1310,6 @@ export class CodexAppServerProvider implements ModelProvider {
           },
           { expectedLogin },
         )) as { turn?: { id?: string } } | undefined;
-        // Codex holds the policy once it took the turn: until then a reset owed stays owed.
-        lastTurnLimited = limited;
         nameProviderTurn(turn, started?.turn?.id);
         threadWritten = true;
         // turn/start can acknowledge before the native input becomes steerable.

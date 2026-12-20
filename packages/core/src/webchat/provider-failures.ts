@@ -508,27 +508,32 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         origin: "continuation",
         ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),
         shouldRun: () => {
-          // The runner asks more than once before the turn starts. Each ask
-          // checks again, but this recovery's own claim never refuses it.
-          if (admitted === false) return false;
-          const refuse = () => {
-            // Claimed at an earlier ask, then cancelled: its claim goes.
-            if (admitted === true) resuming.delete(chatId);
-            admitted = false;
-            return false;
-          };
+          // The runner asks more than once before the turn starts. The first
+          // ask decides, and the card says so at once; a later one only lets
+          // a restart cut it. The card is settled by then, so it is not
+          // checked again, nor whether the chat moved on: the card already
+          // told the chat its turn continues.
+          if (admitted !== undefined) {
+            if (admitted && stopped) {
+              resuming.delete(chatId);
+              admitted = false;
+            }
+            return admitted;
+          }
           // A restart cuts it: the card stays as it is, for a click or a message.
           // The usage-limit continuation runs the turn already: its outcome settles the card.
-          if (stopped || (admitted !== true && resuming.has(chatId))) return refuse();
           // Another recovery ran it meanwhile, or a newer failure replaced the card.
-          if (forCard && openCardOf.get(chatId) !== forCard) return refuse();
-          const runs = !(deps.movedOnSince?.(chatId, asked) ?? false);
-          if (admitted === undefined) {
-            if (runs) resuming.add(chatId);
-            void decided?.(runs).catch(() => undefined);
-          } else if (!runs) {
-            return refuse();
+          if (
+            stopped ||
+            resuming.has(chatId) ||
+            (forCard !== undefined && openCardOf.get(chatId) !== forCard)
+          ) {
+            admitted = false;
+            return false;
           }
+          const runs = !(deps.movedOnSince?.(chatId, asked) ?? false);
+          if (runs) resuming.add(chatId);
+          void decided?.(runs).catch(() => undefined);
           admitted = runs;
           return runs;
         },

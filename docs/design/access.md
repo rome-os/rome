@@ -117,4 +117,6 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 
 - **A few paths can still give a limited turn more than its tier means.** A continuation reads its session's one record of the last work, so a team member's message that starts before an alert's retry runs gives that retry the team's tier. Codex's own image reader and ChatGPT's apps stay on in a dashboard chat whose recovery runs limited. Two chats whose ids differ only in a leading `-` share one attachment folder, so a limited turn in one may read a file sent in the other. An event turn reads the collected mail and fetches public pages, so only the prompt keeps it from sending mail it read to a page.
 
+- **Work interrupted by the upgrade that added tiers resumes limited, once.** Sessions saved before it have no record of their last work, so their continuations fail closed: the turns the restart after that upgrade resumes run with limited tools, and on a Codex agent with outside MCP servers mounted they are refused. The next message from the team runs with full tools again.
+
 - **An open live connection is asked about once, when it opens.** A member who is removed while the dashboard is open keeps that connection until it closes.

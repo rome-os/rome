@@ -273,51 +273,33 @@ describe("CodexAppServerProvider", () => {
     await session.close();
   });
 
-  it("keeps the full turn's policy owed when its turn/start fails", async () => {
-    let turns = 0;
-    let failNext = false;
+  it("names the full policy on a full turn of a session that ran no limited turn", async () => {
+    // A session reopened on a thread Codex still holds loaded knows nothing
+    // of the limited turn before it, so every turn names its own policy.
     requestMock.mockImplementation(async (method: string) => {
       if (method === "thread/start") return { thread: { id: "thr-1" } };
       if (method === "turn/start") {
-        if (failNext) {
-          failNext = false;
-          throw new Error("turn/start rejected");
-        }
-        turns += 1;
-        const id = `native-${turns}`;
-        captured.onNotification?.("turn/started", { threadId: "thr-1", turn: { id } });
-        return { turn: { id } };
+        captured.onNotification?.("turn/started", { threadId: "thr-1", turn: { id: "native-1" } });
+        return { turn: { id: "native-1" } };
       }
       return {};
     });
-    let limited = true;
     const session = await new CodexAppServerProvider().openSession({
       ...buildParams(),
-      config: { ...buildParams().config, builtinTools: ["Bash"] },
-      builtinGate: { limited: () => limited, refusal: async () => null },
+      config: { ...buildParams().config, builtinTools: ["WebSearch"] },
+      builtinGate: { limited: () => false, refusal: async () => null },
     });
     const turnStarts = () =>
       requestMock.mock.calls.filter(([method]) => method === "turn/start").map(([, p]) => p);
-    void session.sendUserInput({ text: "limited", inputId: "a" });
+    void session.sendUserInput({ text: "from the guardian", inputId: "a" });
     await rs.waitFor(() => expect(turnStarts()).toHaveLength(1));
+    expect(turnStarts()[0]).toMatchObject({
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "readOnly" },
+    });
     captured.onNotification?.("turn/completed", {
       threadId: "thr-1",
       turn: { id: "native-1", status: "completed" },
-    });
-    await collectUntilTerminal(session);
-    limited = false;
-    failNext = true;
-    void session.sendUserInput({ text: "full, rejected", inputId: "b" });
-    await collectUntilTerminal(session);
-    void session.sendUserInput({ text: "full, again", inputId: "c" });
-    await rs.waitFor(() => expect(turnStarts()).toHaveLength(3));
-    expect(turnStarts()[2]).toMatchObject({
-      approvalPolicy: "never",
-      sandboxPolicy: { type: "dangerFullAccess" },
-    });
-    captured.onNotification?.("turn/completed", {
-      threadId: "thr-1",
-      turn: { id: "native-2", status: "completed" },
     });
     await collectUntilTerminal(session);
     await session.close();
@@ -3682,19 +3664,18 @@ describe("Codex's image reader", () => {
 
 describe("turnToolOverrides", () => {
   it("runs a turn with limited tools untrusted in a read-only sandbox with no network", () => {
-    expect(turnToolOverrides(true, false, ["Bash", "Read"])).toEqual({
+    expect(turnToolOverrides(true, ["Bash", "Read"])).toEqual({
       approvalPolicy: "untrusted",
       sandboxPolicy: { type: "readOnly", networkAccess: false },
     });
   });
 
-  it("leaves a full turn the thread's own, and puts it back after a limited one", () => {
-    expect(turnToolOverrides(false, false, ["Bash"])).toBeUndefined();
-    expect(turnToolOverrides(false, true, ["Bash"])).toEqual({
+  it("names the thread's own policy on a full turn", () => {
+    expect(turnToolOverrides(false, ["Bash"])).toEqual({
       approvalPolicy: "never",
       sandboxPolicy: { type: "dangerFullAccess" },
     });
-    expect(turnToolOverrides(false, true, ["WebSearch"])).toEqual({
+    expect(turnToolOverrides(false, ["WebSearch"])).toEqual({
       approvalPolicy: "never",
       sandboxPolicy: { type: "readOnly" },
     });

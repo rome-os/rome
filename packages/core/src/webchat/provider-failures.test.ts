@@ -176,8 +176,9 @@ function harness(
       runAndReport: async (params, runOptions) => {
         await options.queue;
         // The production path asks twice: in the backend runner, then in the
-        // agent runner right before it submits.
+        // agent runner right before it submits, once the session is acquired.
         if (runOptions?.shouldRun && !runOptions.shouldRun()) return "completed";
+        await new Promise((resolve) => setTimeout(resolve, 0));
         if (runOptions?.shouldRun && !runOptions.shouldRun()) return "completed";
         runs.push({
           threadId: params.threadId,
@@ -915,7 +916,7 @@ describe("a card's button", () => {
     expect(h.cardIn("chat")?.resolved).toMatchObject({ by: "switched", continued: false });
   });
 
-  it("gives way to a newer message that comes between the runner's two checks", async () => {
+  it("runs as the card said once its first check let it, though the chat moves on before the second", async () => {
     let checks = 0;
     const h = harness(
       { chat: {} },
@@ -927,8 +928,9 @@ describe("a card's button", () => {
     const [card] = await h.failures.cards();
     await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" });
     await flush();
-    expect(h.runs).toEqual([]);
-    expect(checks).toBe(2);
+    // The card settled at the first check: the second does not refuse its own recovery.
+    expect(h.runs.map((run) => run.threadId)).toEqual(["chat"]);
+    expect(h.cardIn("chat")?.resolved).toMatchObject({ by: "switched", continued: true });
   });
 
   it("says the turn did not continue when the chat has no session to run in", async () => {
