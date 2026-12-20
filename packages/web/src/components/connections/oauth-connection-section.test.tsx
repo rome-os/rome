@@ -423,14 +423,11 @@ describe("OAuthConnectionSection", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
     const dialog = screen.getByRole("dialog", { name: "Disconnect Ada Lovelace?" });
-    expect(fetchMock).not.toHaveBeenCalledWith(
-      "/api/connections/conn-github/grants/user",
-      expect.anything(),
-    );
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/connections/conn-github", expect.anything());
     fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(onRefresh).toHaveBeenCalled());
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/connections/conn-github/grants/user",
+      "/api/connections/conn-github",
       expect.objectContaining({ method: "DELETE" }),
     );
   });
