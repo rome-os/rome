@@ -1247,6 +1247,13 @@
       "when": 1797594657129,
       "tag": "0178_watch_state",
       "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "6",
+      "when": 1797738345589,
+      "tag": "0179_drop_app_connection_grants",
+      "breakpoints": true
     }
   ]
 }

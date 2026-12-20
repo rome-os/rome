@@ -521,8 +521,6 @@ import {
   APP_CONNECTION_RETENTION_MS,
   AppConnectionBroker,
   retireConnectionApprovals,
-  createAppConnectionAccessLifecycle,
-  reconcileAppConnectionAccess,
 } from "./connections/app-connections.js";
 import { removeUnconnectedAccounts } from "./connections/unconnected-accounts.js";
 import { createAppDbMigrationSubscriber } from "./apps/db-migration-subscriber.js";
@@ -1110,18 +1108,14 @@ async function main() {
       onError: (err) => appsLog.warn("runtime-status write failed", { error: err.message }),
     }),
   );
-  appCatalog.subscribe(createAppConnectionAccessLifecycle(appConnectionAccessRepo));
   // Social card image per installed web app. Registered before boot() so the
   // replay covers apps installed while the daemon was down.
   const ogHost = () => getConfiguredInstanceOrigin()?.replace(/^https?:\/\//, "") ?? null;
   const ogImageStore = createOgImageStore(undefined, ogHost);
   const ogImageSubscriber = createAppOgImageSubscriber({ store: ogImageStore, host: ogHost });
   appCatalog.subscribe(ogImageSubscriber);
-  let appBootConverged = false;
-  let appConnectionAccessReady = false;
   try {
     const bootResult = await appManager.boot();
-    appBootConverged = true;
     appsLog.info("AppManager.boot completed", {
       appCount: bootResult.appCount,
       sweptStaging: bootResult.sweptStaging,
@@ -1131,14 +1125,6 @@ async function main() {
     appsLog.error("AppManager.boot failed", {
       error: err instanceof Error ? err.message : String(err),
     });
-  }
-  if (appBootConverged) {
-    await reconcileAppConnectionAccess(appCatalog, appConnectionAccessRepo);
-    appConnectionAccessReady = true;
-  } else {
-    appsLog.warn(
-      "App connection access remains unavailable after failed App boot; restart after fixing App boot",
-    );
   }
 
   // Install / refresh ALL first-party apps from the packed artifacts in
@@ -1250,7 +1236,6 @@ async function main() {
     appConnectionAccessRepo,
     actionEngine,
     {
-      isReady: () => appConnectionAccessReady,
       isAppActive: (appId) => {
         const view = appCatalog.get(appId);
         return isResolvedApp(view) && view.enabled;

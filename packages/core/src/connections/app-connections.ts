@@ -16,7 +16,6 @@ import type { ActionEngine, ActionRunContext } from "../apps/actions/engine.js";
 import type { ActionRegistryImpl } from "../apps/actions/registry.js";
 import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
-import type { CatalogEvent } from "../apps/state.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
 import type {
   AppConnectionAccessRepository,
@@ -85,13 +84,6 @@ function failure(
   return { ok: false, error: { code, message, retryable, ...(reason ? { reason } : {}) } };
 }
 
-function brokerUnavailable(): AppConnectionBrokerResult<never> {
-  return failure(
-    "capability_unavailable",
-    "App connection access is unavailable until App startup reconciliation succeeds.",
-  );
-}
-
 /** The connection actions that asked for approval before every App could use
  *  every connection. The read one is no longer registered. */
 const LEGACY_APPROVAL_ACTIONS = new Set([WRITE_ACTION, "core:app_connection_read_with_approval"]);
@@ -118,26 +110,6 @@ export async function retireConnectionApprovals(
 
 function appInactive(): AppConnectionBrokerResult<never> {
   return failure("capability_unavailable", "The App is not installed and enabled.");
-}
-
-export function createAppConnectionAccessLifecycle(
-  access: Pick<AppConnectionAccessRepository, "revokeApp">,
-): (event: CatalogEvent) => Promise<void> {
-  return async (event) => {
-    if (event.change === "removed" || (event.current !== null && !event.current.enabled)) {
-      await access.revokeApp(event.appId);
-    }
-  };
-}
-
-export async function reconcileAppConnectionAccess(
-  catalog: { get(appId: string): { enabled: boolean } | null },
-  access: Pick<AppConnectionAccessRepository, "listUnrevokedAppIds" | "revokeApp">,
-): Promise<void> {
-  for (const appId of await access.listUnrevokedAppIds()) {
-    const current = catalog.get(appId);
-    if (!current || !current.enabled) await access.revokeApp(appId);
-  }
 }
 
 function expose<T>(result: AppConnectionBrokerResult<T>): T {
@@ -191,7 +163,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   private readonly invokeLimit: number;
   private readonly rateWindowMs: number;
   private readonly now: () => number;
-  private readonly isReady: () => boolean;
   private readonly isAppActive: (appId: string) => boolean;
 
   constructor(
@@ -202,7 +173,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
       invokeLimit?: number;
       rateWindowMs?: number;
       now?: () => number;
-      isReady?: () => boolean;
       /** Whether the App is still installed and enabled. A context an App kept
        *  after it was disabled or removed must not reach a connection. */
       isAppActive?: (appId: string) => boolean;
@@ -211,12 +181,10 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     this.invokeLimit = options.invokeLimit ?? DEFAULT_INVOKE_LIMIT;
     this.rateWindowMs = options.rateWindowMs ?? DEFAULT_RATE_WINDOW_MS;
     this.now = options.now ?? Date.now;
-    this.isReady = options.isReady ?? (() => true);
     this.isAppActive = options.isAppActive ?? (() => true);
   }
 
   private refusal(appId: string): AppConnectionBrokerResult<never> | undefined {
-    if (!this.isReady()) return brokerUnavailable();
     if (!this.isAppActive(appId)) return appInactive();
     return undefined;
   }
@@ -371,7 +339,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
       inputHash: digest(normalized.value.canonical),
       input: normalized.value.input,
       sideEffects,
-      accessRevision: 0,
     });
     if (!stored.created)
       return this.duplicate(stored.invocation, normalized.value.canonical, input);
@@ -437,7 +404,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     invocationId: string,
     expectedEffect: "read-only" | "write",
   ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult> | "not_runnable"> {
-    if (!this.isReady()) return brokerUnavailable();
     const invocation = await this.access.getInvocation(invocationId);
     // Cleanup may already have removed the row of an old approval's invocation.
     if (!invocation) return "not_runnable";
@@ -553,13 +519,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     if (invocation.status === "outcome_unknown") {
       return { ok: true, value: { status: "outcome_unknown", executionId: invocation.id } };
     }
-    // Rows written before approvals were removed can still be rejected; they can
-    // never run, so they count as failed.
-    if (
-      invocation.status === "succeeded" ||
-      invocation.status === "failed" ||
-      invocation.status === "rejected"
-    ) {
+    if (invocation.status === "succeeded" || invocation.status === "failed") {
       const errorCode = invocation.errorCode ? supportedErrorCode(invocation.errorCode) : undefined;
       return {
         ok: true,
