@@ -125,8 +125,8 @@ class InstanceApi(
     /** Every request to the Rome, the live socket's too, waits for a held session to open. */
     val http: OkHttpClient = client.newBuilder().addInterceptor(session.gate).build()
 
-    // A redirect could forward the PIN and session cookie to another origin.
-    private val grantHttp by lazy { http.newBuilder().followRedirects(false).build() }
+    // A redirect could forward the PIN or session cookie to another origin.
+    private val noRedirectHttp by lazy { http.newBuilder().followRedirects(false).build() }
 
     fun signed(builder: Request.Builder, token: String = session.token): Request.Builder =
         builder
@@ -151,7 +151,7 @@ class InstanceApi(
         // A preview's session: the call waits here, holding no thread, and takes the open's token after.
         session.ready()
         return withContext(Dispatchers.IO) {
-            val client = if (path == VAULT_GRANTS) grantHttp else http
+            val client = if (path == VAULT_GRANTS) noRedirectHttp else http
             var token = session.token
             repeat(2) { attempt ->
                 val requestBody = requestBody ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
@@ -400,10 +400,24 @@ class InstanceApi(
         return downloadToNow(link, file, limit)
     }
 
-    private suspend fun downloadToNow(link: String, file: java.io.File, limit: Long): Boolean = withContext(Dispatchers.IO) {
+    internal fun fileUrl(link: String): HttpUrl {
         require(link.startsWith("/api/")) { "not an instance file" }
-        val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).encodedQuery(link.substringAfter('?', "").ifEmpty { null }).build()
-        http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->
+        return originUrl.newBuilder().encodedPath(link.substringBefore('?')).encodedQuery(link.substringAfter('?', "").ifEmpty { null }).build()
+    }
+
+    /** A seek makes a new range request. Sign only this file and never forward the cookie on a redirect. */
+    internal fun mediaClient(file: HttpUrl): OkHttpClient {
+        return noRedirectHttp.newBuilder().addInterceptor { chain ->
+            val request = chain.request()
+            if (request.url != file || originOf(file) != originOf(originUrl) || !file.encodedPath.startsWith("/api/")) {
+                throw IOException("Unexpected media URL")
+            }
+            chain.proceed(signed(request.newBuilder()).build())
+        }.build()
+    }
+
+    private suspend fun downloadToNow(link: String, file: java.io.File, limit: Long): Boolean = withContext(Dispatchers.IO) {
+        noRedirectHttp.newCall(signed(Request.Builder().url(fileUrl(link))).build()).execute().use { response ->
             if (!response.isSuccessful) throw ApiException(response.code, "")
             val length = response.body.contentLength()
             if (length > limit) return@withContext false

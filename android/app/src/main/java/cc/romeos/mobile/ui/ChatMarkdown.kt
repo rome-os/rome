@@ -84,7 +84,7 @@ import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 private val BodySize = 16.sp
 
 /** The space between two blocks: paragraphs, a heading and its text, a list, a table. */
-private val BlockSpacing = 10.dp
+internal val BlockSpacing = 10.dp
 
 /** A line of message text: iOS's 16 pt with 5 pt between lines, which runs 24 pt a line in Latin and Chinese alike. */
 val ChatTextStyle = TextStyle(
@@ -169,12 +169,12 @@ val ChatMarkdownBlocks: @Composable (State.Success, MarkdownComponents, Modifier
 }
 
 /** Whether `node` draws something: line breaks and spaces between blocks, and a quote's `>`, do not. */
-private fun isBlock(node: ASTNode) = node.type != MarkdownTokenTypes.EOL &&
+internal fun isBlock(node: ASTNode) = node.type != MarkdownTokenTypes.EOL &&
     node.type != MarkdownTokenTypes.WHITE_SPACE &&
     node.type != MarkdownTokenTypes.BLOCK_QUOTE
 
 /** How a message draws each kind of block. */
-fun chatMarkdownComponents(): MarkdownComponents = markdownComponents(
+fun chatMarkdownComponents(document: Boolean = false): MarkdownComponents = markdownComponents(
     heading1 = { Header(it) { it.typography.h1 } },
     heading2 = { Header(it) { it.typography.h2 } },
     heading3 = { Header(it) { it.typography.h3 } },
@@ -182,6 +182,11 @@ fun chatMarkdownComponents(): MarkdownComponents = markdownComponents(
     heading5 = { Header(it) { it.typography.h5 } },
     heading6 = { Header(it) { it.typography.h6 } },
     codeFence = { model ->
+        // In a file, a fenced example stays code even when a reply would turn it into a card.
+        if (document) {
+            MarkdownCodeFence(model.content, model.node, block = { code, _, _ -> CodePanel(code) })
+            return@markdownComponents
+        }
         val set = remember(model.node, model.content) { pictureSetOf(model) }
         val pick = remember(model.node, model.content) { if (set == null) pickOf(model) else null }
         val diagram = remember(model.node, model.content) { if (set == null && pick == null) diagramOf(model) else null }
@@ -194,7 +199,7 @@ fun chatMarkdownComponents(): MarkdownComponents = markdownComponents(
         }
     },
     paragraph = { model ->
-        val pictures = remember(model.node, model.content) { picturesOnly(model.node, model.content) }
+        val pictures = if (document) null else remember(model.node, model.content) { picturesOnly(model.node, model.content) }
         if (pictures == null) {
             CurrentComponentsBridge.paragraph(model)
         } else {
@@ -204,7 +209,11 @@ fun chatMarkdownComponents(): MarkdownComponents = markdownComponents(
         }
     },
     // A picture the library lifts out of a line of text once it knows it is tall.
-    image = { model -> imageOf(model.node, model.content)?.let { (link, alt) -> ReplyPicture(link, alt) } },
+    image = { model ->
+        imageOf(model.node, model.content)?.let { (link, alt) ->
+            if (document) Text(alt ?: link) else ReplyPicture(link, alt)
+        }
+    },
     codeBlock = { MarkdownCodeBlock(it.content, it.node, block = { code, _, _ -> CodePanel(code) }) },
     orderedList = { ChatList(it, ordered = true) },
     unorderedList = { ChatList(it, ordered = false) },

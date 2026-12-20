@@ -51,6 +51,11 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name=".ui.PdfService"
+            android:exported="false"
+            android:isolatedProcess="true" />
+
         <!-- Outputs open in another app from the cache, one file at a time, read only. -->
         <provider
             android:name="androidx.core.content.FileProvider"

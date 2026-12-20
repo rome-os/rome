@@ -27,12 +27,14 @@ import cc.romeos.mobile.net.RomeJson
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Files this large are not opened on the phone. */
+/** Streaming bypasses the download limit until the file is shared. */
 const val OPEN_LIMIT = 100L * 1024 * 1024
 
 /** The link opener of the chats of one Rome, for `LocalUriHandler`; `openTask` opens a task chat a task link names. */
@@ -41,20 +43,16 @@ fun rememberChatLinks(api: InstanceApi, notices: SnackbarHostState, openTask: (S
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val task by rememberUpdatedState(openTask)
-    return remember(api, context, notices) { ChatLinkOpener(context, api, scope, notices) { task(it) } }
+    val preview = rememberFilePreview(api)
+    return remember(api, context, notices) { ChatLinkOpener(context, api, scope, notices, preview) { task(it) } }
 }
 
-/**
- * Opens a link tapped in a chat: a file of the instance downloads with the session, then a
- * picture or any other file opens in an app that shows its type, and a page or a drawing goes to
- * the share sheet. A folder or a file no route serves says it cannot be opened here. A task link
- * opens its task chat over the chat. Any other link opens as the system opens it.
- */
 internal class ChatLinkOpener(
     private val context: Context,
     private val api: InstanceApi,
     private val scope: CoroutineScope,
     private val notices: SnackbarHostState,
+    private val preview: (FilePreview) -> Unit,
     private val openTask: (String) -> Unit,
 ) : UriHandler {
     private val system = AndroidUriHandler(context)
@@ -90,8 +88,7 @@ internal class ChatLinkOpener(
                 val notice = when (kind(file)) {
                     "directory" -> R.string.cannot_open
                     "missing" -> R.string.moved_or_deleted
-                    // Until the picture viewer comes, a picture opens in the phone's own picture app, as any file does.
-                    else -> downloadAndOpen(context, api, file.link, File(context.cacheDir, "outputs/links/" + key(file.link)), file.name, null, file.opening == FileOpening.Share)
+                    else -> downloadAndOpen(context, api, file, File(context.cacheDir, "outputs/links/" + key(file.link)), preview)
                 }
                 loading?.cancel()
                 notice?.let { say(it) }
@@ -123,16 +120,34 @@ internal class ChatLinkOpener(
     private fun key(link: String) = Integer.toHexString(link.hashCode())
 }
 
-/**
- * Downloads a file of the instance into `dir` in the app's cache and hands it to an app that
- * opens its type; with `shareOnly`, or when no app does, to the share sheet. Returns a notice
- * when it cannot.
- */
-suspend fun downloadAndOpen(context: Context, api: InstanceApi, link: String, dir: File, name: String, mimeType: String?, shareOnly: Boolean): Int? {
+/** Returns a notice if the download fails. Only the original file goes to another app. */
+internal suspend fun downloadAndOpen(
+    context: Context,
+    api: InstanceApi,
+    source: LinkedFile,
+    dir: File,
+    preview: (FilePreview) -> Unit,
+): Int? {
     dir.mkdirs()
-    val file = File(dir, name.replace(Regex("[/\\\\]"), "_").ifBlank { "file" })
+    val name = source.name.replace(Regex("[/\\\\]"), "_").takeUnless { it.isBlank() || it == "." || it == ".." }
+    val file = File(dir, name ?: "file")
+    val opening = source.opening
+    if (!source.streaming) downloadFile(api, source, file)?.let { return it }
+    when (opening) {
+        FileOpening.Markdown, FileOpening.Text -> {
+            val text = withContext(Dispatchers.IO) { readPreview(file) }
+            if (text == null) return openInApp(context, source, file, shareOnly = false)
+            preview(FilePreview(source, file, text))
+        }
+        FileOpening.Share, FileOpening.View -> return openInApp(context, source, file, opening == FileOpening.Share)
+        else -> preview(FilePreview(source, file))
+    }
+    return null
+}
+
+internal suspend fun downloadFile(api: InstanceApi, source: LinkedFile, file: File): Int? {
     val ok = try {
-        api.downloadTo(link, file, OPEN_LIMIT)
+        api.downloadTo(source.link, file, OPEN_LIMIT)
     } catch (e: Exception) {
         if (e is CancellationException) throw e
         return if ((e as? ApiException)?.status == 404) R.string.moved_or_deleted else R.string.file_failed
@@ -141,17 +156,39 @@ suspend fun downloadAndOpen(context: Context, api: InstanceApi, link: String, di
         file.delete()
         return R.string.too_large_open
     }
-    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-    val type = mimeType ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
+    return null
+}
+
+internal fun fileUri(context: Context, file: File) =
+    FileProvider.getUriForFile(context, context.packageName + ".files", file)
+
+internal fun openInApp(context: Context, source: LinkedFile, file: File, shareOnly: Boolean): Int? {
+    val uri = fileUri(context, file)
+    val opening = source.opening
+    val type = source.mime
+        ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+        ?: when (opening) {
+            FileOpening.Markdown -> "text/markdown"
+            FileOpening.Text -> "text/plain"
+            else -> "application/octet-stream"
+        }
     val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     val share = Intent.createChooser(
         Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
         null,
     )
-    try {
-        context.startActivity(if (shareOnly) share else view)
-    } catch (_: ActivityNotFoundException) {
-        context.startActivity(share)
+    if (!shareOnly) {
+        try {
+            context.startActivity(view)
+            return null
+        } catch (_: ActivityNotFoundException) {
+            // A phone without a viewer can still save or share the file.
+        }
     }
-    return null
+    return try {
+        context.startActivity(share)
+        null
+    } catch (_: ActivityNotFoundException) {
+        R.string.cannot_open
+    }
 }

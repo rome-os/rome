@@ -4,6 +4,16 @@ A native Jetpack Compose app for Rome, drawn with Material 3. It signs in throug
 
 Sign-in follows the iOS app (`ios/Rome/Auth/CloudAuth.swift`): Rome Cloud signs the phone in once in a Custom Tab (PKCE, client `rome-mobile-android`), and the app then trades a Cloud authorization for a `rome_session` on the instance. The app opens the instance it used last, else the only running one, else it lists them.
 
+## Opening files
+
+A tap on a text file in [Outputs](../docs/domains/chats.md#outputs), a chat link or a sent attachment opens a read-only sheet. Markdown opens formatted. Show source reveals the original text, and Show preview switches back. Share sends the original file in either view.
+
+Rome previews UTF-8 text up to 1 MiB. Markdown longer than 131,072 UTF-16 code units opens as plain text to limit the memory needed for parsing. Larger text files open in another app.
+
+Pictures open in the picture viewer. Swipe sideways through PDF pages and pinch or double-tap to zoom. Audio and video stream from the instance. Sharing a stream downloads the original first.
+
+If Rome cannot preview a PDF or play a recording, choose Open in another app. Word and Excel files go straight to Android to open in another app. If no app can open the file, Android offers to share it. HTML and SVG go straight to the share sheet. Downloads are limited to 100 MiB.
+
 ## Updating the Rome
 
 The app updates the Rome it opens (`romeupdate/`), by the iOS app's rules (`ios/README.md`, "Instance versions"). `UpdateGate` holds two minimum releases, the iOS app's: below `BLOCKING_MINIMUM` the update page covers the app until the Rome is updated, with Switch instance and Sign out still there. Below `MINIMUM` only, the page asks once and the upgrade runs in the background. A Rome at or above both that is behind its latest release gets one row in the drawer: a tap asks to confirm, the upgrade runs in the background, the row shows its progress and offers Retry on a failure, and "{Agent} updated to X" shows once above the composer when it lands. An upgrade this phone started is remembered per Rome, so a relaunch goes back to waiting. When the iOS app raises its minimums, raise these with it. The app's own update from its GitHub releases is apart from this (`update/`, see Release).

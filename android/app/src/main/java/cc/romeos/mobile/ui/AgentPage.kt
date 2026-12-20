@@ -1,6 +1,5 @@
 package cc.romeos.mobile.ui
 
-import android.content.Context
 import android.text.format.DateUtils
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -556,19 +555,21 @@ private enum class OutputsFilter { All, Files, Media }
 private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
     val state by store.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val preview = rememberFilePreview(workspace.api)
     val scope = rememberCoroutineScope()
     var filter by rememberSaveable { mutableStateOf(OutputsFilter.All) }
     var opening by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<Int?>(null) }
     val open: (ChatOutput) -> Unit = { output ->
-        val link = output.contentUrl?.takeIf { it.startsWith("/api/") && !output.missing }
-        if (link == null) {
+        val file = Outputs.linkedFile(output)
+        if (file == null) {
             notice = if (output.missing) R.string.moved_or_deleted else R.string.cannot_open
-        } else {
+        } else if (opening == null) {
             opening = output.id
             notice = null
             scope.launch {
-                notice = openOutput(context, workspace, output, link)
+                val dir = File(context.cacheDir, "outputs/${output.id.replace(Regex("[^A-Za-z0-9_-]"), "_")}")
+                notice = downloadAndOpen(context, workspace.api, file, dir, preview)
                 opening = null
             }
         }
@@ -737,18 +738,6 @@ private fun typeText(type: OutputType) = when (type) {
     OutputType.Code -> R.string.type_code
     OutputType.File -> R.string.type_file
 }
-
-/** Downloads an output into the app's cache and opens it, as a link in a chat opens. Returns a notice when it cannot. */
-private suspend fun openOutput(context: Context, workspace: Workspace, output: ChatOutput, link: String): Int? =
-    downloadAndOpen(
-        context,
-        workspace.api,
-        link,
-        File(context.cacheDir, "outputs/${output.id.replace(Regex("[^A-Za-z0-9_-]"), "_")}"),
-        output.name,
-        output.mimeType,
-        Outputs.shares(output),
-    )
 
 @Composable
 private fun Centered(content: @Composable () -> Unit) {

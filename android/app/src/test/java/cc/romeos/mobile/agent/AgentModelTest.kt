@@ -1,5 +1,6 @@
 package cc.romeos.mobile.agent
 
+import cc.romeos.mobile.chat.FileOpening
 import cc.romeos.mobile.net.ChatOutput
 import cc.romeos.mobile.net.PendingCheck
 import cc.romeos.mobile.net.RoutineTrigger
@@ -71,7 +72,7 @@ class AgentModelTest {
         assertNull(Outputs.thumbnailAddress("https://r.example", "//evil.example/api/x"))
     }
 
-    @Test fun outputTypesTitlesAndSharing() {
+    @Test fun outputTypesAndTitles() {
         fun out(name: String, kind: String? = null) = ChatOutput(id = name, name = name, fileKind = kind)
         assertEquals(OutputType.Document, OutputType.of(out("report.pdf", "pdf")))
         assertEquals(OutputType.Document, OutputType.of(out("notes.md")))
@@ -82,7 +83,21 @@ class AgentModelTest {
         assertEquals(OutputType.File, OutputType.of(out("data.bin")))
         assertTrue(OutputType.Video.media)
         assertEquals("Trip plan final.md", Outputs.title("trip-plan_final.md"))
-        assertTrue(Outputs.shares(out("site.html")))
-        assertFalse(Outputs.shares(out("report.pdf")))
+    }
+
+    @Test fun opensServedOutputsByNameAndMetadata() {
+        val row = ChatOutput("1", name = "plan.md", contentUrl = "/api/chat/sessions/a/outputs/1/content")
+        assertEquals(FileOpening.Markdown, Outputs.linkedFile(row)?.opening)
+        assertEquals(FileOpening.Text, Outputs.linkedFile(row.copy(name = "data.custom", fileKind = "text"))?.opening)
+        assertEquals(FileOpening.Share, Outputs.linkedFile(row.copy(name = "site.html", fileKind = "text"))?.opening)
+        assertEquals(FileOpening.Pdf, Outputs.linkedFile(row.copy(name = "report.pdf"))?.opening)
+        val unknown = row.copy(name = "output")
+        assertEquals(FileOpening.Picture, Outputs.linkedFile(unknown.copy(fileKind = "image"))?.opening)
+        assertEquals(FileOpening.Pdf, Outputs.linkedFile(unknown.copy(mimeType = "application/pdf"))?.opening)
+        assertEquals(FileOpening.Audio, Outputs.linkedFile(unknown.copy(fileKind = "audio"))?.opening)
+        assertEquals(FileOpening.Video, Outputs.linkedFile(unknown.copy(mimeType = "video/mp4; codecs=avc1"))?.opening)
+        assertEquals(FileOpening.Share, Outputs.linkedFile(unknown.copy(fileKind = "image", mimeType = "image/svg+xml"))?.opening)
+        assertNull(Outputs.linkedFile(row.copy(missing = true)))
+        assertNull(Outputs.linkedFile(row.copy(contentUrl = "https://other.example/plan.md")))
     }
 }

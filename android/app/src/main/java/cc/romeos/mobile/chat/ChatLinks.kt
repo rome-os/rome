@@ -4,8 +4,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** How the phone opens a file a chat links to, by its name. */
 enum class FileOpening {
-    /** A picture. */
-    Picture,
+    Markdown, Text, Pdf, Audio, Video, Picture,
 
     /** Anything else another app opens. */
     View,
@@ -19,21 +18,47 @@ enum class FileOpening {
  * `link` is its `/api/...` route with its query, percent-encoded; `logicalPath`, a project or
  * memory path (`projects/…`, `memory/…`), which may name a folder: `/<its folder>/resolve` says.
  */
-data class LinkedFile(val link: String, val name: String, val logicalPath: String? = null) {
-    val opening: FileOpening
-        get() = when {
-            sharedOnly(name) -> FileOpening.Share
-            extension(name) in PICTURES -> FileOpening.Picture
-            else -> FileOpening.View
-        }
+data class LinkedFile(
+    val link: String,
+    val name: String,
+    val logicalPath: String? = null,
+    val mimeType: String? = null,
+    val fileKind: String? = null,
+) {
+    val mime: String? = mimeType?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+
+    val opening: FileOpening = classify(name.substringAfterLast('.', "").lowercase())
+
+    val streaming: Boolean get() = opening == FileOpening.Video || opening == FileOpening.Audio
+
+    private fun classify(ext: String): FileOpening = when {
+        ext in SHARE_ONLY || mime in ACTIVE_TYPES -> FileOpening.Share
+        ext == "md" || ext == "markdown" || mime == "text/markdown" -> FileOpening.Markdown
+        fileKind == "image" || mime?.startsWith("image/") == true || ext in PICTURES -> FileOpening.Picture
+        fileKind == "pdf" || mime == "application/pdf" || ext == "pdf" -> FileOpening.Pdf
+        fileKind == "video" || mime?.startsWith("video/") == true || ext in VIDEO -> FileOpening.Video
+        fileKind == "audio" || mime?.startsWith("audio/") == true || ext in AUDIO -> FileOpening.Audio
+        fileKind == "text" || mime?.startsWith("text/") == true || mime in TEXT_TYPES -> FileOpening.Text
+        ext in TEXT || name.lastIndexOf('.') <= 0 -> FileOpening.Text
+        else -> FileOpening.View
+    }
 
     companion object {
+        private val SHARE_ONLY = setOf("html", "htm", "svg", "xhtml")
+        private val ACTIVE_TYPES = setOf("text/html", "application/xhtml+xml", "image/svg+xml")
+        private val TEXT_TYPES = setOf("application/json", "application/xml", "application/yaml", "application/toml", "application/sql")
+
+        // Chat links carry no fileKind. Follow packages/api-types/src/file-kinds.ts for their names.
+        private val TEXT = setOf(
+            "bash", "bat", "c", "cc", "cfg", "cjs", "conf", "cpp", "css", "cs", "cts", "cxx", "csv", "dart",
+            "dockerfile", "env", "erl", "ex", "exs", "fish", "go", "gradle", "graphql", "h", "hpp", "ini", "ipynb",
+            "java", "js", "json", "jsonl", "jsx", "kt", "kts", "less", "log", "lua", "mdx", "mjs", "mts", "php",
+            "pl", "pm", "proto", "ps1", "py", "pyi", "r", "rb", "rs", "sass", "scala", "scss", "sh", "sql",
+            "svelte", "swift", "toml", "ts", "tsx", "tsv", "txt", "vue", "xml", "yaml", "yml", "zsh",
+        )
+        private val VIDEO = setOf("mov", "mp4", "m4v", "ogv", "webm", "mkv", "3gp", "avi")
+        private val AUDIO = setOf("aac", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav", "weba", "amr")
         private val PICTURES = setOf("apng", "avif", "gif", "jpeg", "jpg", "png", "webp", "heic", "heif", "bmp")
-
-        /** A page or a drawing goes only to the share sheet: opened, it would run. */
-        fun sharedOnly(name: String): Boolean = extension(name) in setOf("html", "htm", "svg", "xhtml")
-
-        private fun extension(name: String) = name.substringAfterLast('.', "").lowercase()
     }
 }
 

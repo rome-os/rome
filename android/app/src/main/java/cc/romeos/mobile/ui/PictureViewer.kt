@@ -368,7 +368,6 @@ private fun ViewerPage(
     onZoomed: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val address = remember(picture, origin) { Pictures.address(picture.link, origin, null) }
     val instance = origin != null && Pictures.isInstance(address, origin)
     var head by remember(address) { mutableStateOf<PictureFiles.Head?>(null) }
@@ -404,35 +403,11 @@ private fun ViewerPage(
             .fillMaxSize()
             // A diagram keeps 16 dp of its fill around it, as on iOS.
             .then(if (picture.onFill) Modifier.padding(16.dp) else Modifier)
-            .onSizeChanged { zoom.size = it }
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { point -> scope.launch { zoom.toggle(point) } }) }
-            .pointerInput(Unit) {
-                // Two fingers zoom; one moves a zoomed picture. A single finger on an
-                // unzoomed picture is left to the pager and to swipe-down.
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent()
-                        if (event.changes.count { it.pressed } >= 2 || zoom.zoomed) {
-                            val change = event.calculateZoom()
-                            val pan = event.calculatePan()
-                            if (change != 1f || pan != Offset.Zero) {
-                                zoom.transform(event.calculateCentroid(useCurrent = false), pan, change)
-                                event.changes.forEach { if (it.positionChanged()) it.consume() }
-                            }
-                        }
-                    } while (event.changes.any { it.pressed })
-                }
-            },
+            .zoomGestures(zoom),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.fillMaxSize().graphicsLayer {
-                scaleX = zoom.scale
-                scaleY = zoom.scale
-                translationX = zoom.offset.x
-                translationY = zoom.offset.y
-            },
+            Modifier.fillMaxSize().zoomLayer(zoom),
         ) {
             if (shown != src) {
                 AsyncImage(model = shown ?: picture.thumb, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
@@ -470,9 +445,42 @@ private fun ViewerPage(
     }
 }
 
+@Composable
+internal fun Modifier.zoomGestures(zoom: Zoom): Modifier {
+    val scope = rememberCoroutineScope()
+    return this
+        .onSizeChanged { zoom.size = it }
+        .pointerInput(Unit) { detectTapGestures(onDoubleTap = { point -> scope.launch { zoom.toggle(point) } }) }
+        .pointerInput(Unit) {
+            // Two fingers zoom; one moves a zoomed picture. A single finger on an
+            // unzoomed picture is left to the pager and to swipe-down.
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                do {
+                    val event = awaitPointerEvent()
+                    if (event.changes.count { it.pressed } >= 2 || zoom.zoomed) {
+                        val change = event.calculateZoom()
+                        val pan = event.calculatePan()
+                        if (change != 1f || pan != Offset.Zero) {
+                            zoom.transform(event.calculateCentroid(useCurrent = false), pan, change)
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+}
+
+internal fun Modifier.zoomLayer(zoom: Zoom): Modifier = graphicsLayer {
+    scaleX = zoom.scale
+    scaleY = zoom.scale
+    translationX = zoom.offset.x
+    translationY = zoom.offset.y
+}
+
 /** A page's zoom: 1× to 4× about where the fingers are, held so the picture never leaves its edges. */
 @Stable
-private class Zoom {
+internal class Zoom {
     var scale by mutableFloatStateOf(1f)
         private set
     var offset by mutableStateOf(Offset.Zero)
