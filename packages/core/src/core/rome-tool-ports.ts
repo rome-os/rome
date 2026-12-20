@@ -337,6 +337,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
           language: deps.guardianLanguage,
           connected: deps.connected,
           devicesOnly: provided.some((tool) => tool.name === "connect_card"),
+          limited: () => isLimitedTier(turn.tier()),
         }),
         ...shareLocationTools({
           turn,

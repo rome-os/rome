@@ -3920,6 +3920,23 @@ describe("AgentRunner", () => {
         }
       });
 
+      it("keeps ChatGPT's apps and Codex's image reader from a chat on a connection", async () => {
+        const provider = new MockModelProvider(replies(1));
+        const runner = renewingRunner(provider);
+        await collectMessages(
+          runner.run({
+            agentName: "test-renewing",
+            prompt: "Hello",
+            channelThreadKey: "discord_app:900",
+            threadContext: { channel: "discord_app", threadId: "900", threadType: "group" },
+          }),
+        );
+        expect(provider.sessions.at(-1)!.config).toMatchObject({
+          chatgptApps: false,
+          imageReader: false,
+        });
+      });
+
       it("keeps ChatGPT's apps from an appOnly agent", async () => {
         const found = agentLoader.find("test-renewing")! as { definition: AgentDefinition };
         const original = found.definition;

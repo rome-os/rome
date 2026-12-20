@@ -9,6 +9,7 @@ import type {
   AgentTurnStartedEvent,
 } from "@rome-os/app-runtime";
 import { turnStatus, turnStop, type TurnEnding } from "./turn-end.js";
+import type { TurnActor } from "./turn-facts.js";
 
 /** A turn that could not start, such as on a model that cannot be resolved. */
 export interface AgentTurnFailedBeforeStart {
@@ -26,10 +27,14 @@ export interface AgentTurnFailedBeforeStart {
 /**
  * An ended turn as Rome hears it: the event apps hear, whether a newer input
  * cut the turn short and took its work on into the next turn, as opposed to
- * its owner's Stop, and whether its tools were limited
- * (docs/design/access.md), so a reminder or a recovery of it is limited too.
+ * its owner's Stop, and, when its tools were limited (docs/design/access.md),
+ * its tier and whom it acted for, so a reminder or a recovery of it runs at
+ * the same tier.
  */
-export type EndedAgentTurn = AgentTurnFinishedEvent & { handedOn?: boolean; limited?: true };
+export type EndedAgentTurn = AgentTurnFinishedEvent & {
+  handedOn?: boolean;
+  limited?: { tier: "community" | "event"; actor?: TurnActor };
+};
 
 /**
  * Port. What the agent context tells Rome about each turn. A call never waits

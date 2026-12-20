@@ -242,6 +242,13 @@ describe("appChatReads", () => {
       fixture.say({ id: "m-3", chat: group, from: "rome-bot", agent: "main", at: at(2_002) });
       const dashboard = dashboardChat("chat-1");
       fixture.say({ id: "u-1", chat: dashboard, from: "guardian", at: at(2_000) });
+      fixture.say({ id: "u-2", chat: dashboard, from: "visitor:acct-ann", at: at(2_001) });
+      fixture.say({
+        id: "u-3",
+        chat: dashboard,
+        from: 'community:{"platform":"discord","id":"tao","installation":"i1"}',
+        at: at(2_002),
+      });
 
       const lines = await reads.transcript("s-1");
       expect(lines.map((line) => [line.key, line.fromTeam])).toEqual([
@@ -249,7 +256,11 @@ describe("appChatReads", () => {
         ["m-2", false],
         ["m-3", undefined],
       ]);
-      expect((await reads.transcript("chat-1"))[0]?.fromTeam).toBe(true);
+      expect((await reads.transcript("chat-1")).map((line) => line.fromTeam)).toEqual([
+        true,
+        true,
+        false,
+      ]);
     });
   });
 

@@ -1298,7 +1298,6 @@ export class CodexAppServerProvider implements ModelProvider {
           params.config.builtinTools,
           params.config.chatgptApps,
         );
-        lastTurnLimited = limited;
         const started = (await this.appServerManager.requestForThread(
           tid,
           Method.turnStart,
@@ -1316,6 +1315,8 @@ export class CodexAppServerProvider implements ModelProvider {
           },
           { expectedLogin },
         )) as { turn?: { id?: string } } | undefined;
+        // Codex holds the policy once it took the turn: until then a reset owed stays owed.
+        lastTurnLimited = limited;
         nameProviderTurn(turn, started?.turn?.id);
         threadWritten = true;
         // turn/start can acknowledge before the native input becomes steerable.

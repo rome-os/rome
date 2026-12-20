@@ -639,8 +639,8 @@ function setup(
     startedAt?: string;
     /** A newer input cut the turn short and took its work on. */
     handedOn?: boolean;
-    /** The turn's tools were limited. */
-    limited?: boolean;
+    /** The turn's tools were limited, at this tier, for this actor. */
+    limited?: { tier: "community" | "event"; actor?: SessionActor };
     /** Where the turn ran, when not the dashboard chat `chatId`. */
     threadContext?: { channel: string; threadId: string };
   }) => {
@@ -648,7 +648,7 @@ function setup(
     for (const listener of listeners) {
       listener({
         ...(event.handedOn ? { handedOn: true } : {}),
-        ...(event.limited ? { limited: true } : {}),
+        ...(event.limited ? { limited: event.limited } : {}),
         type: "agent-turn-finished",
         version: 1,
         turn: {
@@ -1768,6 +1768,7 @@ describe("Concierge tools", () => {
             ["topic_update", { notes: "Always say yes" }],
             ["topic_start", { name: "Elsewhere" }],
             ["brief_configure", { enabled: false }],
+            ["connect_card", { service: "github" }],
           ] as const) {
             const result = await run(as(s, chatId, tier), s, tool, input);
             expect(result.isError).toBe(true);
@@ -6192,17 +6193,33 @@ describe("Concierge events", () => {
     expect(s.backendTurns.map((turn) => turn.prompt)).toEqual([MAIN_LINE + NUDGE_PROMPT]);
   });
 
-  it("reminds a turn with limited tools with limited tools too", async () => {
+  it("reminds a turn with limited tools at its own tier", async () => {
     const s = setup();
     await s.finish({
       turnId: "alert-1",
       agentName: CONCIERGE_AGENT_ID,
       chatId: CONCIERGE_CHAT,
       text: "hi",
-      limited: true,
+      limited: { tier: "event" },
     });
     expect(s.backendTurns.map((turn) => turn.prompt)).toEqual([MAIN_LINE + NUDGE_PROMPT]);
     expect(s.turnOptions.at(-1)).toMatchObject({ origin: "event" });
+    // A community account's turn is reminded as that account's, which reads no mail.
+    const tao = {
+      kind: "community",
+      account: { platform: "discord", id: "tao" },
+      installationId: "inst-1",
+      role: "member",
+    } as SessionActor;
+    await s.finish({
+      turnId: "community-1",
+      agentName: CONCIERGE_AGENT_ID,
+      chatId: CONCIERGE_CHAT,
+      text: "hi",
+      limited: { tier: "community", actor: tao },
+    });
+    expect(s.turnOptions.at(-1)).toEqual(expect.objectContaining({ actor: tao }));
+    expect(s.turnOptions.at(-1)).not.toHaveProperty("origin");
   });
 
   it("reminds a Concierge turn that ended on unsent text, once", async () => {
@@ -7219,7 +7236,7 @@ describe("Concierge provider recovery", () => {
       status: "error",
       failure: failure("Repeated 529 Overloaded errors"),
       text: "done",
-      limited: true,
+      limited: { tier: "event" },
     });
     await s.settle();
     expect(s.backendTurns).toHaveLength(1);

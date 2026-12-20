@@ -1812,6 +1812,10 @@ async function openSession(
   const liveRomeTools = (sessionTools: readonly RomeTool[], setup: PreparedSetup = active) =>
     romeTools(sessionExecRefs, { hasSpeaker: true, sessionTools, defers: true }, liveTurn, setup);
 
+  // Whether the session stands in a chat on a connection, where a community
+  // account's turns may run.
+  const onConnection = (init.threadContext?.channel ?? "webchat") !== "webchat";
+
   // A turn a community account or an outside event started runs with limited
   // builtins, whichever provider runs it (docs/design/access.md).
   const builtinGate: BuiltinToolGate = {
@@ -1843,11 +1847,15 @@ async function openSession(
       // The Concierge reads pages with its shell, so it skips hundreds of app
       // tools on every turn. A visitor's agent must not reach the guardian's
       // ChatGPT-linked accounts.
-      ...(skipsChatgptApps(setup.source.definition) ? { chatgptApps: false as const } : {}),
-      // The Concierge runs alert and digest turns, and a chat on a connection
-      // a community account's, with limited tools in the same session.
-      ...(setup.source.definition.policy?.delegatesWork ||
-      (init.threadContext?.channel ?? "webchat") !== "webchat"
+      // A chat on a connection runs a community account's turns, whose tools
+      // are limited, in the same session, and ChatGPT's apps reach the
+      // guardian's linked accounts past Rome's checks.
+      ...(skipsChatgptApps(setup.source.definition) || onConnection
+        ? { chatgptApps: false as const }
+        : {}),
+      // The Concierge runs alert and digest turns with limited tools in the
+      // same session, and so does a chat on a connection a community account's.
+      ...(setup.source.definition.policy?.delegatesWork || onConnection
         ? { imageReader: false as const }
         : {}),
       reasoningEffort: reasoningEffortOf(setup),
@@ -3795,7 +3803,9 @@ class AgentSessionImpl implements AgentSession {
       },
       // A `now` input stopped it, not its owner: the next turn carries its work.
       ...(sink.lifecycleInterrupted && !sink.stoppedByGuardian ? { handedOn: true } : {}),
-      ...(isLimitedTier(sink.tier) ? { limited: true as const } : {}),
+      ...(isLimitedTier(sink.tier)
+        ? { limited: { tier: sink.tier, ...(sink.actor ? { actor: sink.actor } : {}) } }
+        : {}),
     });
   }
 

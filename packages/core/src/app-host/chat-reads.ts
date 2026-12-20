@@ -59,7 +59,7 @@ export function appChatReads(deps: AppChatReadsDeps): ChatReads {
 
 /**
  * Whether each sender of `lines` is the guardian or a member, by account id.
- * On the dashboard only they write. Elsewhere Access answers for each account
+ * On the dashboard the sender id says so. Elsewhere Access answers for each account
  * on the platform of the chat session `sessionId` stands in, as it is now.
  */
 async function teamSenders(
@@ -84,11 +84,18 @@ async function teamSenders(
     team.set(
       id,
       platform === DASHBOARD_PLATFORM
-        ? true
+        ? isTeamDashboardSender(id)
         : (await memberOfAccount(members, { platform, accountId: id })) !== null,
     );
   }
   return team;
+}
+
+/** A dashboard line's sender on the team: the guardian or a member signed in
+ *  (`visitor:<id>`). A community account's line there names it by its own
+ *  account (`community:…`), which belongs to nobody. */
+function isTeamDashboardSender(id: string): boolean {
+  return id === "guardian" || id.startsWith("visitor:");
 }
 
 interface RecentRow {

@@ -7,6 +7,7 @@ import { RESOLVED_BY_EXPIRY, RESOLVED_BY_STOP } from "./approval-expiry.js";
 import type { AgentTurnFailure, AgentTurnFinishedEvent } from "@rome-os/app-runtime";
 import { CONCIERGE_DONE_DAYS } from "@rome/api-types/concierge";
 import type { AgentTurnFailedBeforeStart, EndedAgentTurn, TurnListeners } from "../agent/index.js";
+import type { SessionActor } from "../access/session-actor.js";
 import { createLogger } from "../logger.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt, shouldNudge } from "./nudge.js";
 import {
@@ -1318,10 +1319,15 @@ function startActivity(service: ConciergeService, coalescer: TaskEventCoalescer)
 
 /**
  * The options of a reminder or a recovery of turn `ended`. It carries on that
- * turn's work, so it gets no more tools than that turn had: one of a turn
- * with limited tools runs as an outside event's, limited too
- * (docs/design/access.md).
+ * turn's work, so it runs at that turn's tier: a community account's for the
+ * same account, an outside event's as one (docs/design/access.md).
  */
-function limitedAs(ended: EndedAgentTurn): { origin: "event" } | undefined {
-  return ended.limited ? { origin: "event" } : undefined;
+function limitedAs(
+  ended: EndedAgentTurn,
+): { origin: "event" } | { actor: SessionActor } | undefined {
+  const limited = ended.limited;
+  if (!limited) return undefined;
+  return limited.tier === "community" && limited.actor
+    ? { actor: limited.actor as SessionActor }
+    : { origin: "event" };
 }

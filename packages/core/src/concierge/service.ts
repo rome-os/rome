@@ -117,6 +117,7 @@ import { OWNERS_BY_ROLE, type ConciergeOwners, type OwnerProfile } from "./owner
 import { serviceIconUrls } from "@rome/api-types/service-icons";
 import { guardianNow } from "./alerts.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
+import type { SessionActor } from "../access/session-actor.js";
 
 const log = createLogger("concierge");
 
@@ -608,6 +609,9 @@ export interface SystemTurnOptions {
   /** `event` when something from outside started the turn, such as a mail
    *  alert or a digest: its tools are limited (docs/design/access.md). */
   origin?: "event";
+  /** Whom the turn acts for, such as the community account whose turn a
+   *  reminder carries on. Absent, no one. */
+  actor?: SessionActor;
 }
 
 /**

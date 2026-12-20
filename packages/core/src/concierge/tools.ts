@@ -2618,6 +2618,8 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("connect_card", input, async (args) => {
+          // What is connected is the guardian's to know.
+          refuseLimited("shown");
           assertPublication();
           const wanted = requireString(args, "service");
           const { chatId, turnId } = currentTurn();
