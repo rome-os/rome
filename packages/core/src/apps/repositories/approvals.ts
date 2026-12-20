@@ -398,28 +398,6 @@ export class ApprovalsRepository {
     return ids;
   }
 
-  /** Returns the args stored by active action-execution approvals for `actionName`. */
-  async findActiveActionArgs(actionName: string): Promise<Record<string, unknown>[]> {
-    const rows = await this.db
-      .select({ payload: approvals.payload })
-      .from(approvals)
-      .where(activeActionExecutionApproval());
-    return rows.flatMap(({ payload }) => {
-      if (!payload || typeof payload !== "object" || Array.isArray(payload)) return [];
-      const record = payload as Record<string, unknown>;
-      const args = record.args;
-      if (
-        record.actionName !== actionName ||
-        !args ||
-        typeof args !== "object" ||
-        Array.isArray(args)
-      ) {
-        return [];
-      }
-      return [args as Record<string, unknown>];
-    });
-  }
-
   async retryFailedExecution(id: string): Promise<RetryExecutionResult> {
     const existing = await this.findById(id);
     if (!existing) {

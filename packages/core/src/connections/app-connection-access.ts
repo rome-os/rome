@@ -1,5 +1,10 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import type { AppConnectionErrorBody, AppConnectionResourceConstraint } from "@rome-os/app-runtime";
+import type { AppConnectionErrorBody } from "@rome-os/app-runtime";
+
+type AppConnectionResourceConstraint = {
+  inputPointer: string;
+  allowedValues: Array<string | number | boolean>;
+};
 import { KeyedMutex } from "../lib/keyed-mutex.js";
 import {
   appConnectionAccess,
