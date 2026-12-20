@@ -520,7 +520,7 @@ import { recordGrantAccounts } from "./connections/grant-accounts.js";
 import {
   APP_CONNECTION_RETENTION_MS,
   AppConnectionBroker,
-  retireConnectionWriteApprovals,
+  retireConnectionApprovals,
 } from "./connections/app-connections.js";
 import { removeUnconnectedAccounts } from "./connections/unconnected-accounts.js";
 import { createAppDbMigrationSubscriber } from "./apps/db-migration-subscriber.js";
@@ -1246,7 +1246,7 @@ async function main() {
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
   const recoveredAppConnectionInvocations =
     await appConnectionAccessRepo.recoverInterruptedInvocations();
-  const retiredAppConnectionApprovals = await retireConnectionWriteApprovals(approvalsRepo);
+  const retiredAppConnectionApprovals = await retireConnectionApprovals(approvalsRepo);
   if (retiredAppConnectionApprovals > 0) {
     appConnectionCleanupLog.warn("old App connection write approvals turned down", {
       approvals: retiredAppConnectionApprovals,

@@ -44,7 +44,10 @@ describe("drop app connection grants migration", () => {
     expect(byId.pending.updated_at).toBeGreaterThanOrEqual(before);
     expect(byId.rejected).toMatchObject({ status: "failed", updated_at: eightDaysAgo });
     expect(byId.done).toMatchObject({ status: "succeeded", updated_at: eightDaysAgo });
-    expect(Object.keys(rows[0] ?? {})).not.toContain("access_revision");
+    const columns = sqlite.prepare("PRAGMA table_info(app_connection_invocations)").all() as Array<{
+      name: string;
+    }>;
+    expect(columns.map((column) => column.name)).not.toContain("access_revision");
     expect(
       sqlite.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'app_connection_a%'").all(),
     ).toEqual([]);

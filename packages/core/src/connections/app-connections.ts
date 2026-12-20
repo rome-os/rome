@@ -84,18 +84,24 @@ function failure(
   return { ok: false, error: { code, message, retryable, ...(reason ? { reason } : {}) } };
 }
 
+/** The connection actions that asked for approval before every App could use
+ *  every connection. The read one is no longer registered. */
+const LEGACY_APPROVAL_ACTIONS = new Set([WRITE_ACTION, "core:app_connection_read_with_approval"]);
+
 /**
- * Turns down write approvals still pending from before writes ran without
- * approval. Approving one now would replay a write that recovery already
- * ended, and the card would show it as done. Answers how many it turned down.
+ * Turns down connection approvals still pending from before calls ran without
+ * approval. Approving a write now would replay a call that recovery already
+ * ended, and the card would show it as done; the read action no longer exists.
+ * Answers how many it turned down.
  */
-export async function retireConnectionWriteApprovals(
+export async function retireConnectionApprovals(
   approvals: Pick<ApprovalsRepository, "findPending" | "resolvePending">,
 ): Promise<number> {
   let retired = 0;
   for (const approval of await approvals.findPending()) {
     const actionName = (approval.payload as { actionName?: unknown } | null)?.actionName;
-    if (approval.type !== "action_execution" || actionName !== WRITE_ACTION) continue;
+    if (approval.type !== "action_execution" || !LEGACY_APPROVAL_ACTIONS.has(actionName as string))
+      continue;
     const resolved = await approvals.resolvePending(approval.id, "reject", "system");
     if (resolved.outcome === "resolved") retired += 1;
   }
@@ -446,6 +452,11 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
         input: invocation.input,
         ...(expectedEffect === "write" ? { requestId: invocation.id } : {}),
       });
+      // The App may have been disabled or removed while the provider answered.
+      // A read result must not reach it then; a write already happened.
+      if (expectedEffect === "read-only" && !this.isAppActive(invocation.appId)) {
+        return await fail("capability_unavailable");
+      }
       const output = serializeBounded(data ?? null, MAX_OUTPUT_BYTES);
       if (!output.ok && expectedEffect === "read-only") return await fail("provider_error");
       await this.access.updateInvocation(invocation.id, "succeeded", null, true);
