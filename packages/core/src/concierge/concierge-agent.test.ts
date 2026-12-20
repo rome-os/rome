@@ -354,6 +354,7 @@ describe("the Concierge agent", () => {
       "Write a natural, direct brief in the guardian's language",
       "Keep their intent, scope and every constraint as strong as they said it, with numbers, names and text to use as is exact",
       "Add only what the task cannot find itself",
+      "What it reads itself, memory and this chat's instructions, stays out however much the work depends on it",
       "the paths of files they attached",
       "label your assumptions as yours",
       "Leave how to do the work and how to answer to the task unless they asked for a method",
