@@ -103,6 +103,7 @@ fun WidgetCard(
     val context = Draw(
         model = model,
         data = data,
+        host = hostStrings(),
         enabled = !busy && !locked,
         write = { pointer, value -> data = WidgetModel.set(data, pointer, value) },
         fire = { name, eventContext ->
@@ -133,10 +134,13 @@ fun WidgetCard(
 private class Draw(
     val model: WidgetModel,
     val data: JsonElement,
+    val host: Map<String, String>,
     val enabled: Boolean,
     val write: (String, JsonElement) -> Unit,
     val fire: (String, JsonObject?) -> Unit,
 ) {
+    private val textData = WidgetModel.withRomeWords(data, host)
+
     @Composable
     fun Component(id: String, scope: String?) {
         val c = model.components[id] ?: return
@@ -175,11 +179,8 @@ private class Draw(
         else -> emptyList()
     }
 
-    @Composable
-    fun str(value: JsonElement?, scope: String?): String? {
-        val host = hostStrings()
-        return WidgetModel.string(value, data, scope) { host[it].orEmpty() }
-    }
+    fun str(value: JsonElement?, scope: String?): String? =
+        WidgetModel.string(value, textData, scope) { host[it].orEmpty() }
 
     @Composable
     fun TextComponent(c: JsonObject, scope: String?) {
@@ -489,7 +490,7 @@ private fun openLink(): (String) -> Unit {
     return { href -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, href.toUri())) } }
 }
 
-/** Rome's own strings a card names with `{ string }`, in the guardian's language. */
+/** Rome's own strings for both `{ string }` and `/romeStrings` paths. */
 @Composable
 private fun hostStrings(): Map<String, String> = mapOf(
     "send" to stringResource(R.string.send),
