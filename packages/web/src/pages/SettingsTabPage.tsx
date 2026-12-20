@@ -15,6 +15,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
+  CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_CATALOG,
   type ModelSelectionId,
@@ -49,6 +50,7 @@ import {
   Palette,
   RefreshCw,
   Sun,
+  TriangleAlert,
   WalletCards,
   X,
 } from "lucide-react";
@@ -64,11 +66,13 @@ import {
 import { Spinner } from "@rome-os/ui/spinner";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
+import { Sheet, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   Select,
@@ -122,7 +126,6 @@ import { desktopMacPermissions } from "@/lib/electron-shell";
 
 interface SettingsData {
   "feedback.agentReportsEnabled"?: boolean;
-  enableModelSelector?: boolean;
   showAiToolUsage?: boolean;
   tierModelMappings?: TierModelMappings;
 }
@@ -972,15 +975,12 @@ function DeveloperSettingsSection({
   const { t } = useTranslation("settings");
 
   return (
-    <>
-      <SettingsGroup title={t("advanced.developerSettings.title")}>
-        <FormRows>
-          <ModelSelectorAdvancedSection settings={settings} onSave={onSave} saving={saving} />
-          <AiToolUsageAdvancedSection settings={settings} onSave={onSave} saving={saving} />
-        </FormRows>
-      </SettingsGroup>
-      <TierModelMappingsAdvancedSection settings={settings} onSave={onSave} saving={saving} />
-    </>
+    <SettingsGroup title={t("advanced.developerSettings.title")}>
+      <FormRows>
+        <AiToolUsageAdvancedSection settings={settings} onSave={onSave} saving={saving} />
+        <TierModelMappingsRow settings={settings} onSave={onSave} saving={saving} />
+      </FormRows>
+    </SettingsGroup>
   );
 }
 
@@ -994,7 +994,7 @@ const TIER_MODEL_MAPPING_FIELDS: Array<{
   placeholder: string;
 }> = [
   { provider: "openai", tier: "large", placeholder: modelIdOf(CODEX_STRONG_SELECTIONS[0]) },
-  { provider: "openai", tier: "medium", placeholder: "gpt-6.1-sol" },
+  { provider: "openai", tier: "medium", placeholder: modelIdOf(CODEX_MEDIUM_SELECTIONS[0]) },
   { provider: "openai", tier: "small", placeholder: "gpt-6-luna" },
   { provider: "anthropic", tier: "large", placeholder: "claude-opus-5-5[1m]" },
   { provider: "anthropic", tier: "medium", placeholder: "claude-sonnet-5-5" },
@@ -1024,7 +1024,12 @@ function normalizeTierModelMappings(value: unknown): TierModelMappings {
   return mappings;
 }
 
-function TierModelMappingsAdvancedSection({
+/**
+ * Model ID mappings change the model every chat runs on, and a wrong ID stops
+ * chats from answering. So Developer settings shows one row with a danger
+ * mark, and the fields open in a side sheet.
+ */
+function TierModelMappingsRow({
   settings,
   onSave,
   saving,
@@ -1034,9 +1039,16 @@ function TierModelMappingsAdvancedSection({
   saving: boolean;
 }) {
   const { t } = useTranslation("settings");
+  const [open, setOpen] = useState(false);
   const [mappings, setMappings] = useState(() =>
     normalizeTierModelMappings(settings.tierModelMappings),
   );
+
+  // Each opening starts from what is saved, not from edits left unsaved.
+  function openSheet() {
+    setMappings(normalizeTierModelMappings(settings.tierModelMappings));
+    setOpen(true);
+  }
 
   function update(provider: ConfigurableProviderId, tier: ModelTier, model: string) {
     setMappings((current) => ({
@@ -1052,36 +1064,73 @@ function TierModelMappingsAdvancedSection({
   }
 
   return (
-    <SettingsGroup title={t("advanced.tierModelMappings.title")}>
-      <FormRows>
-        {TIER_MODEL_MAPPING_FIELDS.map(({ provider, tier, placeholder }) => {
-          const id = `tier-model-${provider}-${tier}`;
-          return (
-            <FormRow key={id}>
-              <FormRowHeading>
-                <FormRowLabel htmlFor={id}>
+    <>
+      <FormRow>
+        <FormRowHeading>
+          <div className="flex flex-wrap items-center gap-2">
+            <FormRowLabel>{t("advanced.tierModelMappings.title")}</FormRowLabel>
+            <Badge variant="destructive">
+              <TriangleAlert aria-hidden />
+              {t("advanced.tierModelMappings.danger")}
+            </Badge>
+          </div>
+          <FormRowDescription>{t("advanced.tierModelMappings.warning")}</FormRowDescription>
+        </FormRowHeading>
+        <FormRowControl>
+          {/* Reopening during a save would copy the settings from before it. */}
+          <Button type="button" variant="outline" size="sm" onClick={openSheet} disabled={saving}>
+            {t("advanced.tierModelMappings.edit")}
+          </Button>
+        </FormRowControl>
+      </FormRow>
+      <Sheet
+        open={open}
+        onClose={() => setOpen(false)}
+        ariaLabel={t("advanced.tierModelMappings.title")}
+        widthClassName="w-full max-w-md"
+      >
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 pt-safe">
+          <SheetTitle className="flex-1 truncate text-title text-foreground">
+            {t("advanced.tierModelMappings.title")}
+          </SheetTitle>
+          <IconButton
+            size="sm"
+            label={t("advanced.tierModelMappings.close")}
+            icon={<X />}
+            onClick={() => setOpen(false)}
+          />
+        </div>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          <Alert variant="destructive">
+            <TriangleAlert aria-hidden />
+            <AlertDescription>{t("advanced.tierModelMappings.warning")}</AlertDescription>
+          </Alert>
+          {TIER_MODEL_MAPPING_FIELDS.map(({ provider, tier, placeholder }) => {
+            const id = `tier-model-${provider}-${tier}`;
+            return (
+              <Field key={id}>
+                <FieldLabel htmlFor={id}>
                   {t(`advanced.tierModelMappings.${provider}.${tier}`)}
-                </FormRowLabel>
-              </FormRowHeading>
-              <FormRowControl>
+                </FieldLabel>
                 <Input
                   id={id}
-                  className="w-44 sm:w-64"
                   value={mappings[provider]?.[tier] ?? ""}
                   placeholder={placeholder}
                   onChange={(event) => update(provider, tier, event.target.value)}
                   disabled={saving}
                 />
-              </FormRowControl>
-            </FormRow>
-          );
-        })}
-      </FormRows>
-      <SettingsGroupFooter>{t("advanced.tierModelMappings.description")}</SettingsGroupFooter>
-      <Button type="button" size="sm" className="mt-1 self-start" onClick={save} disabled={saving}>
-        {t("advanced.tierModelMappings.save")}
-      </Button>
-    </SettingsGroup>
+              </Field>
+            );
+          })}
+          <p className="text-aux text-muted-foreground">
+            {t("advanced.tierModelMappings.description")}
+          </p>
+          <Button type="button" size="sm" onClick={save} disabled={saving}>
+            {t("advanced.tierModelMappings.save")}
+          </Button>
+        </div>
+      </Sheet>
+    </>
   );
 }
 
@@ -1238,34 +1287,6 @@ function CopyValueButton({ value }: { value: string }) {
       label={copied ? t("advanced.relayHealth.copied") : t("advanced.relayHealth.copy")}
       icon={copied ? <Check className="text-success-fg" /> : <Copy />}
       onClick={() => void copy(value)}
-    />
-  );
-}
-
-function ModelSelectorAdvancedSection({
-  settings,
-  onSave,
-  saving,
-}: {
-  settings: SettingsData;
-  onSave: (p: Record<string, unknown>) => Promise<void>;
-  saving: boolean;
-}) {
-  const { t } = useTranslation("settings");
-  const [enabled, setEnabled] = useState(settings.enableModelSelector ?? false);
-
-  function toggle(next: boolean) {
-    setEnabled(next);
-    void onSave({ enableModelSelector: next });
-  }
-
-  return (
-    <SettingsToggleRow
-      title={t("advanced.modelSelector.title")}
-      label={t("advanced.modelSelector.toggleLabel")}
-      checked={enabled}
-      onChange={toggle}
-      disabled={saving}
     />
   );
 }

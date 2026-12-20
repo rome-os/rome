@@ -58,6 +58,15 @@ export const SESSION_RESET_ONLY_CHAT_RULES: KindChatRules = {
   fixed: WAKES_ON_EVERY_MESSAGE,
 };
 
+/** An email inbox offers no chat rule: each email thread is a direct
+ *  message, so there is no group chat to set a rule on, and a thread's
+ *  session starts afresh after Core's default week idle. Every email wakes
+ *  the agent. */
+export const EMAIL_CHAT_RULES: KindChatRules = {
+  offers: [],
+  fixed: WAKES_ON_EVERY_MESSAGE,
+};
+
 /** A self-created Discord bot offers every chat rule. */
 export const DISCORD_CHAT_RULES: KindChatRules = {
   offers: [

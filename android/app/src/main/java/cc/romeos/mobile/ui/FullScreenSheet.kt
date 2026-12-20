@@ -101,9 +101,10 @@ private fun <T : Any> Sheet(
     }
     // Below the status bar, with a gap that shows the dimmed chat: plainly a sheet over it.
     val top = with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp() } + SHEET_GAP
+    val pane = LocalFold.current?.let { Modifier.inPane(it.page) } ?: Modifier
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        modifier = Modifier.padding(top = top),
+        modifier = pane.padding(top = top),
         sheetState = state,
         // Lowering, it is gone already: nothing to catch on its way down.
         sheetGesturesEnabled = shown != null,

@@ -1172,7 +1172,7 @@ final class DemoBackend: RomeBackend {
     // MARK: Connect cards
 
     /// Services connected so far, with their accounts.
-    private var connected: [String: String] = ["github": "lin-dev", "google": "lin@example.com", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi"]
+    private var connected: [String: String] = ["github": "lin-dev", "google": "lin@example.com", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi", "discord_app": "Rome"]
     /// Connected services whose access stopped working. Each one also has an
     /// account in `connected`, since only an account can be broken.
     private var brokenServices: Set<String> = ["google"]
@@ -1332,6 +1332,15 @@ final class DemoBackend: RomeBackend {
             let id = composio ? kind : "c-\(entry.service)"
             var account: [String: JSONValue] = ["id": .string(id), "name": .null, "handle": .string(handle), "status": status(entry.service)]
             if brokenServices.contains(entry.service) { account["reconnect"] = .object(["start": .string("/api/connections/\(id)/start")]) }
+            // Rome's Discord bot is named by the servers it is in.
+            if entry.service == "discord_app" {
+                account["name"] = .string(handle)
+                account["handle"] = .null
+                account["communities"] = .array([
+                    .object(["id": .string("5"), "name": .string(demoText("周末徒步", "Weekend hikes"))]),
+                    .object(["id": .string("6"), "name": .string(demoText("产品小组", "Product team"))]),
+                ])
+            }
             accounts.append(.object(account))
         }
         for handle in moreAccounts[entry.service] ?? [] where connected[entry.service] != nil {

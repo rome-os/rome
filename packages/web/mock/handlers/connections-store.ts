@@ -10,6 +10,7 @@ import {
   asChatSettings,
   chatRuleDefaults,
   DISCORD_CHAT_RULES,
+  EMAIL_CHAT_RULES,
   effectiveChatRules,
   FEISHU_CHAT_RULES,
   type KindChatRules,
@@ -22,7 +23,7 @@ const CHAT_RULES: Record<string, KindChatRules> = {
   discord: DISCORD_CHAT_RULES,
   feishu: FEISHU_CHAT_RULES,
   telegram: SESSION_RESET_ONLY_CHAT_RULES,
-  email: SESSION_RESET_ONLY_CHAT_RULES,
+  email: EMAIL_CHAT_RULES,
   whatsapp: SESSION_RESET_ONLY_CHAT_RULES,
   linkedin: SESSION_RESET_ONLY_CHAT_RULES,
 };
@@ -440,7 +441,7 @@ function connectedSetup(connectionId: string) {
  *  capability a grant backs is the registry's to know; every connection here
  *  holds exactly one grant, so losing it locks them all. Capabilities the
  *  service never offered stay `unsupported`. */
-export function lockCapabilities(connection: ApiConnection, grant: string) {
+function lockCapabilities(connection: ApiConnection, grant: string) {
   for (const [capability, status] of Object.entries(connection.capabilities)) {
     if (status.state !== "unlocked") continue;
     connection.capabilities[capability as Capability] = {

@@ -95,8 +95,6 @@ struct MainShell: View {
     @State private var settingsPath: [SettingsRoute] = []
     /// A page of the instance, in a sheet over the main stack.
     @State private var page: URL?
-    /// The dashboard page open over Settings, such as a connection's.
-    @State private var settingsPage: URL?
     /// An app of the instance, in a sheet over the main stack.
     @State private var openApp: InstalledApp?
     /// The page of `openApp` a chat linked to, in place of its first.
@@ -952,14 +950,6 @@ struct MainShell: View {
             }
         }
         .environment(\.pageBackground, Palette.secondaryPage)
-        // A connection only the web finishes opens its dashboard page over
-        // Settings, signed in with the app's session.
-        .instancePageSheet(workspace: workspace, url: $settingsPage)
-        // Back from it, the connection may have been made there.
-        .onChange(of: settingsPage) { old, new in
-            if old != nil, new == nil { Task { await workspace.services.load() } }
-        }
-        .onDisappear { settingsPage = nil }
         .presentationBackground(Palette.secondaryPage)
     }
 

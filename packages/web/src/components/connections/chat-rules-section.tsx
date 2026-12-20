@@ -250,6 +250,9 @@ export function ChatRulesSection({ connectionId }: { connectionId: string }) {
   const defaultsSummary = defaults
     ? defaultsLine(t, defaults, new Set(connection?.chatRules ?? []), accountAgent)
     : "";
+  // A direct message offers only the session reset, so a kind that offers
+  // another rule has group chats, which that rule's default is for.
+  const groupDefaults = (connection?.chatRules ?? []).some((rule) => rule !== "session.reset");
 
   return (
     <section className="space-y-3">
@@ -258,7 +261,9 @@ export function ChatRulesSection({ connectionId }: { connectionId: string }) {
           {defaultsSummary && (
             <>
               <span className="text-foreground">
-                {t("channels.conversationSettings.otherChats")}
+                {groupDefaults
+                  ? t("channels.conversationSettings.otherChats")
+                  : t("channels.conversationSettings.allChats")}
               </span>{" "}
               {defaultsSummary}
             </>

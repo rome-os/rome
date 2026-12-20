@@ -6,8 +6,8 @@ import {
   readConnector,
   notifyServiceConnected,
   startConnect,
-  type PendingTab,
 } from "./connect-card";
+import type { PlatformPage } from "@/lib/external-page";
 
 afterEach(() => rs.restoreAllMocks());
 
@@ -35,7 +35,7 @@ function mockApi(routes: Record<string, () => Response>) {
 function fakeTab() {
   const opened: string[] = [];
   let closed = false;
-  const tab: PendingTab = { go: (url) => opened.push(url), close: () => (closed = true) };
+  const tab: PlatformPage = { go: (url) => opened.push(url), close: () => (closed = true) };
   return { tab, opened, wasClosed: () => closed };
 }
 
@@ -66,7 +66,11 @@ describe("startConnect", () => {
     expect(opened).toEqual(["https://cloud.test/connect/code"]);
   });
 
-  it("names the card's chat on Rome's own start, which then tells the chat itself", async () => {
+  it("starts Rome's own connect here, naming the card's chat, which Rome then tells itself", async () => {
+    const calls = mockApi({
+      "POST /api/oauth/google/start?chatId=c-1": () =>
+        reply({ redirectUrl: "https://cloud.test/authorize" }),
+    });
     const { tab, opened } = fakeTab();
     await expect(
       startConnect(
@@ -81,7 +85,28 @@ describe("startConnect", () => {
         "c-1",
       ),
     ).resolves.toEqual({ kind: "waiting", romeTells: true });
-    expect(opened).toEqual([`${window.location.origin}/api/oauth/google/start?chatId=c-1`]);
+    expect(calls.map((call) => call.key)).toEqual(["POST /api/oauth/google/start?chatId=c-1"]);
+    expect(opened).toEqual(["https://cloud.test/authorize"]);
+  });
+
+  it("stops at Rome's own start when it answers no link, and opens nothing", async () => {
+    mockApi({
+      "POST /api/oauth/google/start": () => reply({ error: "Rome Cloud is down" }, 503),
+    });
+    const { tab, opened } = fakeTab();
+    await expect(
+      startConnect(
+        {
+          kind: "rome_oauth",
+          url: "/api/oauth/google/start",
+          available: true,
+          unavailableReason: null,
+        },
+        tab,
+        signal,
+      ),
+    ).rejects.toThrow("Connection did not start");
+    expect(opened).toEqual([]);
   });
 
   it("says why a Rome Cloud sign-in is unavailable, and opens nothing", async () => {

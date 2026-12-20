@@ -78,14 +78,14 @@ export function connectionWorkerCalls(
 ): Record<string, (params: unknown, caller?: WorkerCaller) => Promise<unknown>> {
   const appOf = (caller?: WorkerCaller) =>
     caller?.callerActionName ? deps.appIdForAction(caller.callerActionName) : null;
-  const accessDenied = {
+  const accessDenied: AppConnectionBrokerResult<never> = {
     ok: false,
     error: {
-      code: "access_denied",
-      message: "Connection access requires an App-owned action context.",
+      code: "capability_unavailable",
+      message: "Connection calls need an App-owned action context.",
       retryable: false,
     },
-  } as const;
+  };
 
   return {
     "connections.app.list": async (params, caller) => {

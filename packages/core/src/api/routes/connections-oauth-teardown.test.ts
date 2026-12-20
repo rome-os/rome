@@ -103,7 +103,7 @@ describe("OAuth teardown via /connections DELETE routes", () => {
 
     const res = await request(
       { db: openDb(), connectionRegistry: registry } as unknown as ApiDeps,
-      `/connections/${conn.id}/grants/${grant}`,
+      `/connections/${conn.id}`,
     );
 
     expect(res.status).toBe(200);
@@ -113,19 +113,6 @@ describe("OAuth teardown via /connections DELETE routes", () => {
     expect(clearGithubShellIntegrationForProvider).toHaveBeenCalledWith(provider);
   });
 
-  it("connection removal drops the connection", async () => {
-    const registry = await makeAuthorizedRegistry("github");
-    const conn = registry.find("github")[0];
-
-    const res = await request(
-      { db: openDb(), connectionRegistry: registry } as unknown as ApiDeps,
-      `/connections/${conn.id}`,
-    );
-
-    expect(res.status).toBe(200);
-    expect(registry.find("github")).toHaveLength(0);
-  });
-
   it("still 200s when the custody clear rejects (revoke completes first)", async () => {
     clearProviderTokenFile.mockRejectedValueOnce(new Error("tmpfs gone"));
     const registry = await makeAuthorizedRegistry("github");
@@ -133,7 +120,7 @@ describe("OAuth teardown via /connections DELETE routes", () => {
 
     const res = await request(
       { db: openDb(), connectionRegistry: registry } as unknown as ApiDeps,
-      `/connections/${conn.id}/grants/user`,
+      `/connections/${conn.id}`,
     );
 
     expect(res.status).toBe(200);

@@ -143,6 +143,7 @@ class ChatStore(
     private val drafts: DraftStore? = null,
     private val make: (suspend (ChatStore) -> ChatStore)? = null,
     private val cache: TranscriptCache? = null,
+    private val onRead: (String) -> Unit = {},
 ) {
     /** A new topic chat's blank page: no chat on the server yet. */
     val blank: Boolean get() = make != null
@@ -230,23 +231,29 @@ class ChatStore(
         showCached()
         subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
         refresh()
-        watching = scope.launch { visibility.distinctUntilChanged().collect { if (it) cameIntoView() else leftView() } }
+        watching = scope.launch {
+            var first = true
+            visibility.distinctUntilChanged().collect {
+                if (it) cameIntoView(first) else leftView()
+                first = false
+            }
+        }
     }
 
     /**
-     * The chat came into view: a new open (iOS `chatShown`), which the read of the newest page
-     * completes: the one under way, else a new one. A chat whose read failed tries again where it
-     * shows, its bar's spinner running.
+     * Only the first appearance can share the opening read. On return, a page already
+     * fetched can still be waiting for its turns and miss a reply sent while away.
      */
-    private fun cameIntoView() {
+    private fun cameIntoView(first: Boolean) {
         shown = true
+        // Older instances can leave a settled approval pending in the message itself.
+        if (!first) reconnects.value++
         beginOpen()
         // A Concierge chat's open reads the chat with its read mark; a task chat reads it here.
         if (!concierge && !blank) readChat()
         when {
             _state.value.loadError == LoadError.Failed && !_state.value.retrying -> retryLoad()
-            // A read under way (the first, or Retry's) answers for the open; failing now, it waits for a retry.
-            refreshing?.isActive == true -> Unit
+            first && refreshing?.isActive == true -> Unit
             else -> refresh()
         }
     }
@@ -1038,7 +1045,7 @@ class ChatStore(
                 if (openRead !== waiting) return@launch
             }
             if (!shown) return@launch
-            runCatching { api.markRead(sessionId) }
+            runCatching { api.markRead(sessionId) }.onSuccess { onRead(sessionId) }
         }
     }
 

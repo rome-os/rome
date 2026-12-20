@@ -113,7 +113,6 @@ import {
 import type { ApiDeps } from "../deps.js";
 import type { LiveEventEmit } from "../../lib/live-event.js";
 import {
-  ENABLE_MODEL_SELECTOR_SETTING_KEY,
   WEBCHAT_REASONING_EFFORT_SETTING_KEY,
   WEBCHAT_LARGE_MODEL_SETTING_KEY,
   normalizeWebchatReasoningEffort,
@@ -186,7 +185,12 @@ import type {
   BackendTurnOptions,
 } from "../../app-host/backend-turn.js";
 import { z } from "zod";
-import { commentsSection, currentMessageSection, replyContextSection } from "../../agent/index.js";
+import {
+  commentsSection,
+  currentMessageSection,
+  replyContextSection,
+  senderNote,
+} from "../../agent/index.js";
 import {
   answersFromQuestionCard,
   parseAskQuestionInput,
@@ -2575,10 +2579,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const resolveRequestedInitialModelSelection = async (
     requested: unknown,
   ): Promise<ModelSelection | null> => {
-    const enabled = await deps.settingsRepo.get<boolean>(ENABLE_MODEL_SELECTOR_SETTING_KEY);
-    if (enabled !== true) {
-      return null;
-    }
     const stored =
       requested ?? (await deps.settingsRepo.get<string>(WEBCHAT_LARGE_MODEL_SETTING_KEY));
     return resolveWebchatLargeModelSelection(stored);
@@ -2651,7 +2651,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return null;
     }
 
-    const initialSelection = await resolveRequestedInitialModelSelection(requested);
+    // The saved default for new chats applied when the chat was created. Here
+    // only a pick the first send names applies, so an Auto picked since holds.
+    const initialSelection =
+      requested === undefined || requested === null
+        ? null
+        : resolveWebchatLargeModelSelection(requested);
     if (!initialSelection) {
       return null;
     }
@@ -3693,13 +3698,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return c.json({ error: String(error) }, 400);
     }
     if (requested === undefined) return c.json({ error: "A model selection is required" }, 400);
-    if (
-      !onConnection &&
-      !isConciergeChat(lookup.session) &&
-      (await deps.settingsRepo.get<boolean>(ENABLE_MODEL_SELECTOR_SETTING_KEY)) !== true
-    ) {
-      return c.json({ error: "The model selector is turned off" }, 409);
-    }
     const selection = resolveWebchatLargeModelSelection(requested);
     // One transition with the chat's hold: Auto lets a held conversation go,
     // and a pick on another provider takes the hold there.
@@ -4566,6 +4564,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       onTurn?: (turn: Promise<AgentTurnHandle>) => void;
       /** The voice conversation's note for a spoken input, after the spoken note. */
       spokenNote?: string;
+      /** What the agent reads ahead of the message, for this input only, as
+       *  another agent's send gives it. The chat never shows it or stores it
+       *  with the message; the turn's trace keeps it with the whole prompt. */
+      agentNote?: string;
     } = {},
   ): Promise<RouteAnswer> => {
     try {
@@ -4922,10 +4924,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ...(comments ? commentsSection(comments.prompt) : []),
       ...currentMessageSection(turnPrompt, writer),
     ].join("\n");
+    // The sender's note rides this input's prompt, outside the message, so
+    // the chat shows only the message.
+    const notedPrompt = said.agentNote
+      ? `${senderNote(said.agentNote)}\n\n${quotedPrompt}`
+      : quotedPrompt;
     const repliedPrompt =
       body.spoken === true
-        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${quotedPrompt}`
-        : quotedPrompt;
+        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${notedPrompt}`
+        : notedPrompt;
     // A Concierge turn opens with the chat it runs in and the person whose
     // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)
@@ -6180,7 +6187,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         handleChatSend(
           chatId,
           { inputId, text: body.text, skillName: body.skillName },
-          { saidBy: as, taskActor, taskInput: claim },
+          {
+            saidBy: as,
+            taskActor,
+            taskInput: claim,
+            ...(body.agentNote ? { agentNote: body.agentNote } : {}),
+          },
         ),
       );
       if (sent.status >= 400) {
@@ -6204,8 +6216,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return { ok: true, messageId: inputId, at: new Date(), ...(landing ? { landing } : {}) };
     },
     async startChat({ model, modelBy, reasoningEffort, ...input }, ownerKey) {
-      // A task chat is the owner's whose Concierge started it.
-      const started = await startChat(input, ownerKey);
+      // A task chat is the owner's whose Concierge started it. It starts on
+      // Auto, not on the dashboard's default for new chats, so a task with no
+      // model runs on its agent's model or Rome's choice.
+      const started = await startChat({ ...input, largeModelSelection: "auto" }, ownerKey);
       const id = started.body.id;
       if (started.status >= 400 || typeof id !== "string") {
         // A device folder the device cannot serve says why, for the agent to pass on.

@@ -378,11 +378,10 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
     }
 
     /// A kind the instance marks as connected on the web or a computer
-    /// reads where; a value this app does not know reads as no mark, and the
-    /// dashboard page is the kind's or the account's own.
+    /// reads alike, as managed on the web; a value this app does not know
+    /// reads as no mark.
     @Test func readsWhereAKindIsConnected() async {
         let backend = FakeBackend()
-        backend.origin = URL(string: "https://rome.example.com")
         let start: (String) -> JSONValue = { .object(["start": .string("/api/connections/\($0)/start")]) }
         var telegram = kind("telegram", "Telegram bot", connect: start("telegram"))
         var whatsapp = kind("whatsapp", "WhatsApp", connect: start("whatsapp"))
@@ -393,12 +392,13 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         backend.replies["/api/connections"] = [list(telegram, whatsapp, slack)]
         let store = store(backend)
         await store.load()
-        #expect(store.kind("telegram")?.managedElsewhere == .web)
-        #expect(store.kind("whatsapp")?.managedElsewhere == .computer)
-        #expect(store.kind("slack_app")?.managedElsewhere == nil)
+        #expect(store.kind("telegram")?.managedOnTheWeb == true)
+        #expect(store.kind("whatsapp")?.managedOnTheWeb == true)
+        #expect(store.kind("telegram")?.needsAComputer == false)
+        #expect(store.kind("whatsapp")?.needsAComputer == true)
+        #expect(store.kind("slack_app")?.managedOnTheWeb == false)
+        #expect(store.kind("slack_app")?.needsAComputer == false)
         #expect(store.kind("telegram")?.connect == .start("/api/connections/telegram/start"))
-        #expect(store.webPage("whatsapp")?.absoluteString == "https://rome.example.com/settings/connections/whatsapp")
-        #expect(store.webPage("t-1")?.absoluteString == "https://rome.example.com/settings/connections/t-1")
     }
 
     /// A kind the instance says this app cannot connect is managed where it
@@ -417,9 +417,32 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         let store = store(backend)
         await store.load()
         #expect(store.kind("line")?.connect == nil)
-        #expect(store.kind("line")?.managedElsewhere == .web)
-        #expect(store.kind("shopify")?.managedElsewhere == .computer)
-        #expect(store.kind("google")?.managedElsewhere == nil)
+        #expect(store.kind("line")?.managedOnTheWeb == true)
+        #expect(store.kind("shopify")?.managedOnTheWeb == true)
+        #expect(store.kind("google")?.managedOnTheWeb == false)
+    }
+
+    /// Rome's Discord bot is told apart by the servers it is in, as the
+    /// instance names them, not by the bot's own name; a community with no
+    /// name is skipped, and an instance that sends none leaves the name.
+    @Test func aDiscordBotIsNamedByItsServers() async {
+        let backend = FakeBackend()
+        guard case .object(var bot) = account("d-1", "Rome") else { return }
+        bot["communities"] = .array([
+            .object(["id": .string("1"), "name": .string("Rome Lab")]),
+            .object(["id": .string("2"), "name": .string("")]),
+            .object(["id": .string("3"), "name": .string("华尔街")]),
+        ])
+        backend.replies["/api/connections"] = [list(
+            kind("discord_app", "Discord", status: working, accounts: [.object(bot)]),
+            kind("telegram", "Telegram", status: working, accounts: [account("t-1", "@rome_bot")]),
+        )]
+        let store = store(backend)
+        await store.load()
+        let discord = store.kind("discord_app")?.accounts.first
+        #expect(discord?.communities.map(\.name) == ["Rome Lab", "华尔街"])
+        #expect(discord?.label == "Rome Lab, 华尔街")
+        #expect(store.kind("telegram")?.accounts.first?.label == "@rome_bot")
     }
 
     /// Rome's Discord bot in no server needs adding to one, which its

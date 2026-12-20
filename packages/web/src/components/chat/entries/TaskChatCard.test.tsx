@@ -420,6 +420,30 @@ describe("TaskChatCard shown as one card or the other", () => {
     expect(screen.queryByText(/Task chat ·/)).toBeNull();
   });
 
+  it("shows an old connection-access request with its stored title and summary", async () => {
+    messages = [];
+    const legacy = approval();
+    approvals = [
+      {
+        ...legacy,
+        payload: {
+          ...legacy.payload,
+          actionName: "core:request_connection_access",
+          preview: {
+            kind: "connection_access",
+            title: "Let Lark read Feishu",
+            summary: "Lark asks to read documents (2 read operations).",
+          } as never,
+        },
+      },
+    ];
+    show(true, "ask");
+    expect(
+      await screen.findByText("Lark asks to read documents (2 read operations)."),
+    ).toBeTruthy();
+    expect(screen.getByText("Let Lark read Feishu")).toBeTruthy();
+  });
+
   it("folds an answered question to what it asked and how it ended, and opens it read-only", async () => {
     postAction = () => {
       waiting = false;

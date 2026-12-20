@@ -3,6 +3,7 @@ package cc.romeos.mobile.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
@@ -12,22 +13,23 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarHost
@@ -59,6 +61,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.window.core.layout.WindowSizeClass
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -89,7 +93,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
@@ -111,7 +119,8 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     Box(Modifier.fillMaxSize()) {
         ChatPanes(workspace, app, actions)
         TopicActionDialogs(actions)
-        SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
+        val page = LocalFold.current?.page ?: PaddingValues()
+        SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).inPane(page).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
     }
 }
 
@@ -131,45 +140,39 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val archived by workspace.archived.collectAsStateWithLifecycle()
     val notices = remember { SnackbarHostState() }
     val links = rememberChatLinks(workspace.api, notices, workspace::openTask)
-    val wide = LocalWide.current
-    // A new drawer, closed, each time the window crosses the width: the drawer measures its
-    // closed place from its sheet, which a wide window leaves empty.
-    val drawer = remember(wide) { DrawerState(DrawerValue.Closed) }
+    val fold = LocalFold.current
+    val wide = fold != null || LocalWide.current
+    val drawer = remember(wide) { AnchoredDraggableState(DrawerValue.Closed) }
     val scope = rememberCoroutineScope()
     // A chat's Settings, over everything while open; the workspace keeps them and their edits.
     val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
     // The app's Settings, over everything while open; the workspace keeps their pages.
     val appSettings by workspace.settings.collectAsStateWithLifecycle()
-    // A wide window (an unfolded foldable, a tablet) pins the chat list beside the page, as the
-    // iPad does; the header's menu button slides it away and back. The Agent page takes the
-    // whole window, as iOS covers it, so the list steps aside while it is open.
+    // A fold fixes the two panes. Keep the user's choice for when the window is flat again.
     var listShown by rememberSaveable { mutableStateOf(true) }
-    val pinnedShown = wide && listShown && agentPage == null
+    val pinnedShown = fold != null || (wide && listShown && agentPage == null)
     // The list is on screen: pinned, or the drawer open. Showing reads it again.
-    val listOpen = if (wide) pinnedShown else drawer.isOpen
-    LaunchedEffect(listOpen) { if (listOpen) workspace.refreshChats() }
+    val listOpen = if (wide) pinnedShown else drawer.settledValue == DrawerValue.Open
+    LaunchedEffect(workspace, listOpen) { if (listOpen) workspace.watchChatList() }
     // The stacking game over the whole app: the "updated" line waits for it to close.
     val game by app.stackGame.collectAsStateWithLifecycle()
     // The keyboard would stay up over the drawer, as iOS has it too.
     val focusManager = LocalFocusManager.current
     LaunchedEffect(drawer.targetValue) { if (drawer.targetValue == DrawerValue.Open) focusManager.clearFocus() }
-    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
-    val closeDrawer: () -> Unit = { if (!wide) scope.launch { drawer.close() } }
+    val closeDrawer: () -> Unit = { if (!wide) scope.launch { drawer.closeMenu() } }
     val onMenu: () -> Unit = {
         if (wide) {
             focusManager.clearFocus()
             listShown = !listShown
         } else {
-            scope.launch { drawer.open() }
+            scope.launch { drawer.openMenu() }
         }
     }
-    val chatList: @Composable (Boolean) -> Unit = { pinned ->
+    val chatList: @Composable () -> Unit = {
         ChatDrawer(
             workspace = workspace,
             actions = actions,
-            open = listOpen,
             currentId = store?.sessionId,
-            pinned = pinned,
             onOpen = { id ->
                 workspace.open(id)
                 closeDrawer()
@@ -192,23 +195,27 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
 
     // One tree for both widths: the drawer, the pinned list's column and the page keep their
     // places, so a window resized across the two keeps the open page and its state.
-    ModalNavigationDrawer(
-        drawerState = drawer,
-        // The page changes color behind the drawer. A black scrim would hide the edge in dark mode.
-        scrimColor = Color.Transparent,
+    RevealDrawer(
+        state = drawer,
         gesturesEnabled = !wide && task == null && agentPage == null,
-        drawerContent = { if (!wide) chatList(false) },
-    ) {
-        Row(Modifier.fillMaxSize()) {
-            Box(
-                Modifier.fillMaxHeight().width(if (wide) Layout.ListWidth * reveal else 0.dp).clipToBounds(),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                if (wide && reveal > 0f) {
-                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.End, unbounded = true).requiredWidth(Layout.ListWidth)) { chatList(true) }
+        drawerContent = { if (!wide) chatList() },
+    ) { drawerVisible ->
+        val listWidth = if (wide) Layout.ListWidth * reveal.coerceIn(0f, 1f) else 0.dp
+        val pageInsets = fold?.page ?: PaddingValues(start = listWidth)
+        Box(Modifier.fillMaxSize()) {
+            if (fold != null || listWidth > 0.dp) {
+                val listArea = if (fold != null) {
+                    Modifier.fillMaxSize().inPane(fold.list)
+                } else {
+                    Modifier.fillMaxHeight().width(listWidth).clipToBounds()
+                        .wrapContentWidth(Alignment.End, unbounded = true).requiredWidth(Layout.ListWidth)
                 }
+                Box(listArea) { chatList() }
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+            Box(
+                Modifier.fillMaxSize().inPane(pageInsets)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            ) {
                 // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
                 // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
                 CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
@@ -230,14 +237,14 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
                                         val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
                                         val page by animateColorAsState(
-                                            if (!wide && drawer.targetValue == DrawerValue.Open) drawerColors().page else MaterialTheme.colorScheme.background,
+                                            if (drawerVisible) drawerColors().page else MaterialTheme.colorScheme.background,
                                             label = "drawer page",
                                         )
                                         ChatScreen(
                                             store = current,
                                             page = page,
                                             workspace = workspace,
-                                            drawerOpen = drawer.isOpen,
+                                            drawerVisible = drawerVisible,
                                             header = { modifier, onCloseThread ->
                                                 FloatingChatHeader(
                                                     page = page,
@@ -260,7 +267,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                 RomeUpdatedNotice(
                                                     updater = app.romeUpdate,
                                                     agentName = agentName,
-                                                    visible = task == null && agentPage == null && chatSettings == null && appSettings.isEmpty() && !drawer.isOpen && game == null,
+                                                    visible = task == null && agentPage == null && chatSettings == null && appSettings.isEmpty() && !drawerVisible && game == null,
                                                 )
                                             },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
@@ -307,12 +314,18 @@ private fun chatTitle(chat: ConciergeChat): String = when {
     else -> chat.name
 }
 
+// A chat can finish loading and register its handler after the drawer has started opening.
+@Composable
+internal fun ThreadBackHandler(drawerVisible: Boolean, threadOpen: Boolean, onClose: () -> Unit) {
+    BackHandler(enabled = threadOpen && !drawerVisible, onBack = onClose)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     store: ChatStore,
     workspace: Workspace,
-    drawerOpen: Boolean = false,
+    drawerVisible: Boolean = false,
     title: @Composable () -> Unit = {},
     navigation: @Composable () -> Unit = {},
     /**
@@ -352,13 +365,16 @@ fun ChatScreen(
     // header's close, the composer's placeholder and the chat's own controls follow it.
     var layer by remember(store) { mutableStateOf<ThreadView?>(null) }
     if (thread != null) layer = thread
-    BackHandler(enabled = thread != null && !drawerOpen) { store.closeThread() }
+    ThreadBackHandler(drawerVisible, thread != null, store::closeThread)
     var unreadNotFound by remember(store) { mutableStateOf(false) }
     val account by workspace.account.collectAsStateWithLifecycle()
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val main = chats.any { it.main && it.id == store.sessionId }
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
+    // On a landscape cover screen the keyboard can push the editor under the header.
+    val compact = LocalWindowInfo.current.containerDpSize.height < WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp
+    val compactEditing = compact && WindowInsets.isImeVisible
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
         // The composer floats over the transcript's foot, as on iOS: the transcript runs on under
         // it, seen blurred through its glass, and its last row rests above it.
@@ -476,9 +492,15 @@ fun ChatScreen(
                 // Notices sit over the composer, over the back-to-bottom button while one shows.
                 SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight).widthIn(max = Layout.ReadableWidth))
             }
-            Box(Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).onSizeChanged { composerHeight = with(density) { it.height.toDp() } }) {
+            // Measure the room below the header in this pane after the keyboard opens.
+            // Keep the field and Send at the bottom and let long previews scroll above them.
+            val room = Layout.composerLimit((maxHeight - chatTop).coerceAtLeast(0.dp), newTopic = store.blank)
+            Box(
+                Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).heightIn(max = room)
+                    .onSizeChanged { composerHeight = with(density) { it.height.toDp() } },
+            ) {
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState(), reverseScrolling = true)) {
                         notice?.invoke()
                         if (footer != null) footer() else Composer(
                             store = store,
@@ -486,6 +508,7 @@ fun ChatScreen(
                             running = state.running,
                             stopping = state.stopping,
                             inThread = layer != null,
+                            compactEditing = compactEditing,
                             onSent = {
                                 // The guardian's own message brings the list to it. Under a reply chain the
                                 // chat stays where it is; the chain shows the send at its end.
@@ -505,13 +528,14 @@ fun ChatScreen(
     reporting?.let { target ->
         key(target) { ReportSheet(target, send = { note -> store.sendReport(target, note) }, onDismiss = store::endReport) }
     }
+    val content = if (compactEditing) Modifier.fillMaxSize().statusBarsPadding() else Modifier.fillMaxSize()
     if (header == null) {
         Scaffold(
-            topBar = { TopAppBar(title = title, navigationIcon = navigation) },
+            topBar = { if (!compactEditing) TopAppBar(title = title, navigationIcon = navigation) },
             // The chat body and composer already account for the keyboard and navigation bar.
             contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal),
         ) { padding ->
-            body(Modifier.fillMaxSize().padding(padding), 0.dp)
+            body(content.padding(padding), 0.dp)
         }
         return
     }
@@ -519,8 +543,10 @@ fun ChatScreen(
     var headerHeight by remember { mutableStateOf(0.dp) }
     Surface(color = page, contentColor = MaterialTheme.colorScheme.onBackground, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
-            body(Modifier.fillMaxSize(), headerHeight)
-            header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null)
+            body(content, if (compactEditing) 0.dp else headerHeight)
+            if (!compactEditing) {
+                header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null)
+            }
         }
     }
 }

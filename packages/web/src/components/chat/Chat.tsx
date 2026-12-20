@@ -943,8 +943,9 @@ export function Chat({
   // and live stream (send, stop, reattach, live trace, onSessionMessage).
   const activeSessionId = mainSessionId ?? "";
   // A fork chat promoted to a chat still runs on its branch (#1384), whose
-  // model the picker does not hold.
-  const chatModelPickable = !!mainSessionId && !isForkChat;
+  // model the picker does not hold. Until the chat's first read settles, it
+  // is not known to be one, so the picker waits.
+  const chatModelPickable = !!mainSessionId && !sessionLoading && !isForkChat;
 
   // Ordered, unique turn ids of the main session — the selectable share unit.
   const mainTurnIds = useMemo(() => {

@@ -3,6 +3,7 @@ package cc.romeos.mobile.net
 import kotlin.math.min
 import kotlin.math.pow
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -46,9 +47,10 @@ sealed interface LiveEvent {
     data object Reconnected : LiveEvent
 }
 
-/** A frame of the socket: a topic's confirmation, or one of its events. */
+/** A subscription result or an event on the socket. */
 sealed interface LiveFrame {
     data class Subscribed(val topic: String) : LiveFrame
+    data class Rejected(val topic: String, val temporary: Boolean) : LiveFrame
     data class Event(val topic: String, val event: LiveEvent) : LiveFrame
 
     companion object {
@@ -58,6 +60,7 @@ sealed interface LiveFrame {
             val topic = frame.string("topic") ?: return null
             when (frame.string("type")) {
                 "subscribed" -> return Subscribed(topic)
+                "error" -> return Rejected(topic, frame.string("message") == "Subscribe failed")
                 "event" -> Unit
                 else -> return null
             }
@@ -127,18 +130,26 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
     private var reconnect: Job? = null
     /** Topics that dropped since the server last confirmed them. */
     private val owed = mutableSetOf<String>()
+    private data class Retry(val waitMs: Long, val job: Job)
+    private val retries = mutableMapOf<String, Retry>()
 
     fun subscribe(topic: String, handler: (LiveEvent) -> Unit): Any {
         val token = Any()
         val isNew = subscriptions.values.none { it.topic == topic }
         subscriptions[token] = Subscription(topic, handler)
-        if (socket == null) connect() else if (isNew) send("subscribe", topic)
+        if (socket == null) {
+            if (reconnect?.isActive != true) connect()
+        } else if (isNew) send("subscribe", topic)
         return token
     }
 
     fun unsubscribe(token: Any) {
         val removed = subscriptions.remove(token) ?: return
-        if (subscriptions.values.none { it.topic == removed.topic }) send("unsubscribe", removed.topic)
+        if (subscriptions.values.none { it.topic == removed.topic }) {
+            retries.remove(removed.topic)?.job?.cancel()
+            owed.remove(removed.topic)
+            send("unsubscribe", removed.topic)
+        }
     }
 
     /** The app left the foreground: close the socket. */
@@ -147,35 +158,58 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
         disconnect()
     }
 
-    /** The app is back: every listener refetches, and the socket starts over. */
-    fun resume() {
+    /** On foreground the visible chat already reads on entry. An upgrade has no such entry. */
+    fun resume(afterUpgrade: Boolean = false) {
         paused = false
         if (subscriptions.isEmpty()) return
-        owed += subscriptions.values.map { it.topic }
-        for (sub in subscriptions.values.toList()) sub.handler(LiveEvent.Reconnected)
-        connect()
+        if (afterUpgrade) {
+            for (sub in subscriptions.values.toList()) sub.handler(LiveEvent.Reconnected)
+        }
+        connect(recovering = true)
     }
+
+    internal fun awaitingConfirmation(topic: String) = topic in owed
 
     fun close() {
         subscriptions.clear()
         disconnect()
     }
 
-    private fun connect() {
+    private fun connect(recovering: Boolean = false) {
         if (paused) return
         disconnect()
+        reconnect = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Wait for a cached launch to pick the session before signing the upgrade.
+            if (runCatching { api.session.ready() }.isFailure || subscriptions.isEmpty()) return@launch
+            val topics = subscriptions.values.map { it.topic }.toSet()
+            // Topics joined during renewal or backoff can already have missed events.
+            owed.clear()
+            if (recovering) owed += topics
+            openSocket(topics)
+        }
+    }
+
+    private fun openSocket(topics: Set<String>) {
         val current = ++generation
-        val request = api.signed(Request.Builder().url(api.url("").newBuilder().encodedPath("/ws/events").build())).build()
+        val token = api.session.token
+        val url = api.url("").newBuilder().encodedPath("/ws/events").build()
+        val request = api.signed(Request.Builder().url(url), token).build()
         socket = api.http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) = on(current) { attempt = 0 }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val frame = LiveFrame.parse(text) ?: return
                 on(current) { deliver(frame) }
             }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = on(current) { dropped() }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = on(current) {
+                dropped(if (response?.code == 401) token else null)
+            }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                // Reply to a server-initiated close so onClosed can start recovery.
+                webSocket.close(1000, null)
+            }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = on(current) { dropped() }
         })
-        for (topic in subscriptions.values.map { it.topic }.toSet()) send("subscribe", topic)
+        for (topic in topics) send("subscribe", topic)
     }
 
     private fun on(current: Int, block: () -> Unit) {
@@ -184,26 +218,47 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
 
     private fun deliver(frame: LiveFrame) {
         when (frame) {
-            is LiveFrame.Subscribed -> if (owed.remove(frame.topic)) {
-                for (sub in subscriptions.values.toList()) if (sub.topic == frame.topic) sub.handler(LiveEvent.Reconnected)
+            is LiveFrame.Rejected -> {
+                val previous = retries.remove(frame.topic)
+                previous?.job?.cancel()
+                if (!frame.temporary || subscriptions.values.none { it.topic == frame.topic }) return
+                owed += frame.topic
+                val waitMs = minOf(30_000L, (previous?.waitMs ?: 500L) * 2)
+                retries[frame.topic] = Retry(waitMs, scope.launch {
+                    delay(waitMs)
+                    send("subscribe", frame.topic)
+                })
+            }
+            is LiveFrame.Subscribed -> {
+                retries.remove(frame.topic)?.job?.cancel()
+                if (owed.remove(frame.topic)) {
+                    for (sub in subscriptions.values.toList()) if (sub.topic == frame.topic) sub.handler(LiveEvent.Reconnected)
+                }
             }
             is LiveFrame.Event -> for (sub in subscriptions.values.toList()) if (sub.topic == frame.topic) sub.handler(frame.event)
         }
     }
 
-    private fun dropped() {
+    private fun dropped(refused: String? = null) {
         socket = null
-        owed += subscriptions.values.map { it.topic }
         if (paused || subscriptions.isEmpty()) return
+        cancelRetries()
         attempt += 1
         val wait = min(30.0, 2.0.pow(min(attempt, 5)) * 0.5)
         reconnect = scope.launch {
+            if (refused != null) runCatching { api.session.renewed(refused) }
             delay((wait * 1000).toLong())
-            connect()
+            if (subscriptions.isNotEmpty()) connect(recovering = true)
         }
     }
 
+    private fun cancelRetries() {
+        for (retry in retries.values) retry.job.cancel()
+        retries.clear()
+    }
+
     private fun disconnect() {
+        cancelRetries()
         reconnect?.cancel()
         generation += 1
         socket?.close(1001, null)

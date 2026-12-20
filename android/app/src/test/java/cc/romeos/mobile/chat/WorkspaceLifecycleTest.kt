@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -24,8 +25,12 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -35,6 +40,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -54,6 +60,7 @@ class WorkspaceLifecycleTest {
     @Volatile private var holdChats: CountDownLatch? = null
     /** The main Chat's newest page waits for it. */
     @Volatile private var holdMain: CountDownLatch? = null
+    @Volatile private var holdTurns: CountDownLatch? = null
     /** The main Chat's newest page cannot be read. */
     @Volatile private var mainFails = false
 
@@ -61,6 +68,8 @@ class WorkspaceLifecycleTest {
     @Volatile private var topicCode = 200
     @Volatile private var holdTopic: CountDownLatch? = null
     @Volatile private var listedChats = """{"chats":[{"id":"concierge","main":true}]}"""
+    @Volatile private var approvalStatus = "pending"
+    @Volatile private var taskRunning: Boolean? = null
     @Volatile private var tasksCode = 200
     @Volatile private var voiceReply = json("""{"available":false}""")
     @Volatile private var holdVoice: CountDownLatch? = null
@@ -68,11 +77,13 @@ class WorkspaceLifecycleTest {
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                val chats = listedChats
                 val reply = voiceReply
                 val gate = holdVoice
                 requests += request
                 val path = request.url.encodedPath
                 if (path == "/api/concierge/chats") holdChats?.await(10, TimeUnit.SECONDS)
+                if (path == "/api/chat/sessions/concierge/turns") holdTurns?.await(10, TimeUnit.SECONDS)
                 if (path == MAIN_PAGE) {
                     holdMain?.await(10, TimeUnit.SECONDS)
                     if (mainFails) return json("{}", 503)
@@ -82,6 +93,7 @@ class WorkspaceLifecycleTest {
                         gate?.await(10, TimeUnit.SECONDS)
                         reply
                     }
+                    path == "/api/approvals/a" -> json("""{"id":"a","status":"$approvalStatus"}""")
                     path.endsWith("/tasks") -> json("""{"groups":[]}""", tasksCode)
                     request.method == "PATCH" || request.method == "DELETE" -> {
                         holdTopic?.await(10, TimeUnit.SECONDS)
@@ -91,11 +103,18 @@ class WorkspaceLifecycleTest {
                     path == "/ws/events" -> json("{}", 404)
                     path == "/api/concierge/chats" && request.method == "POST" -> json("""{"id":"new"}""")
                     path == "/api/chat/sessions/new/turns" && request.method == "POST" -> json("{}", firstSendCode)
-                    path == "/api/concierge/chats" && request.url.queryParameter("status") == "archived" -> json("""{"chats":[{"id":"old","archived":true}]}""")
-                    path == "/api/concierge/chats" -> json(listedChats)
+                    path == "/api/concierge/chats" -> json(chats)
+                    path.endsWith("/task-links") -> {
+                        val status = if (taskRunning == true) "active" else "ended"
+                        json("""{"tasks":[{"id":"t1","status":"$status"}]}""")
+                    }
+                    path == MAIN_PAGE && taskRunning != null -> json(
+                        """{"messages":[{"id":"a1","sessionId":"concierge","role":"assistant","createdAt":"2026-01-01T00:00:00Z",
+                            "content":"[{\"type\":\"task_chat\",\"chatId\":\"t1\",\"title\":\"Book a table\",\"show\":\"task\"}]"}]}""",
+                    )
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
                     path.endsWith("/turns") && request.method == "GET" -> json("[]")
-                    path == "/api/chat/sessions" -> json("[]")
+                    path == "/api/chat/sessions" -> json(taskRunning?.let { """[{"id":"t1","running":$it}]""" } ?: "[]")
                     else -> json("{}")
                 }
             }
@@ -104,6 +123,7 @@ class WorkspaceLifecycleTest {
     }
 
     @After fun stop() {
+        holdTurns?.countDown()
         holdVoice?.countDown()
         holdChats?.countDown()
         holdMain?.countDown()
@@ -134,6 +154,228 @@ class WorkspaceLifecycleTest {
 
     private fun session(held: Boolean = false) = InstanceSession("http://127.0.0.1:${server.port}", "tok", held = held, renew = { null })
 
+    private suspend fun returnToForeground() {
+        front.value = false
+        scope.launch {}.join()
+        front.value = true
+        scope.launch {}.join()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun theVisibleListPicksUpNewTopicsWithoutEventsAndPausesInTheBackground() = runTest {
+        val space = Workspace("Mine", InstanceApi(session()), backgroundScope, front = front)
+        val watching = backgroundScope.launch { space.watchChatList() }
+        space.chats.first { it.isNotEmpty() }
+        runCurrent()
+        listedChats = """{"chats":[{"id":"concierge","main":true},{"id":"trip","unread":3}]}"""
+        advanceTimeBy(59_999)
+        assertEquals(1, count("/api/concierge/chats"))
+        advanceTimeBy(1)
+        val chats = space.chats.first { it.size == 2 }
+        assertEquals("trip", chats.last().id)
+        assertEquals(3, chats.last().unread)
+        front.value = false
+        runCurrent()
+        advanceTimeBy(120_001)
+        assertEquals(2, count("/api/concierge/chats"))
+        watching.cancelAndJoin()
+        front.value = true
+        space.refreshChats().join()
+        runCurrent()
+        val reads = count("/api/concierge/chats")
+        advanceTimeBy(120_001)
+        assertEquals(reads, count("/api/concierge/chats"))
+        space.close()
+    }
+
+    @Test fun launchAndOverlappingRefreshesShareOneListRequest() = runBlocking {
+        val space = workspace()
+        val gate = CountDownLatch(1)
+        holdChats = gate
+        val opening = scope.launch { space.load() }
+        waitFor { count("/api/concierge/chats") == 1 }
+        val read = space.refreshChats()
+        repeat(4) { assertSame(read, space.refreshChats()) }
+        gate.countDown()
+        opening.join()
+        read.join()
+        assertEquals(1, count("/api/concierge/chats"))
+        space.close()
+    }
+
+    @Test fun aFailedSilentRefreshKeepsTheListAndTheNextReadUsesTheServerCounts() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"trip","unread":3}]}"""
+        space.refreshChats().join()
+        listedChats = "invalid"
+        space.refreshChats().join()
+        assertEquals(3, space.chats.value.single().unread)
+        listedChats = """{"chats":[{"id":"trip","unread":0}]}"""
+        space.refreshChats().join()
+        assertEquals(0, space.chats.value.single().unread)
+        space.close()
+    }
+
+    @Test fun readingAnUnreadChatRefreshesItsBadgeBeforeTheNextPoll() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"trip","unread":3},{"id":"other"}]}"""
+        space.refreshChats().join()
+        listedChats = """{"chats":[{"id":"trip","unread":0},{"id":"other"}]}"""
+        space.open("trip")
+        waitFor { space.chats.value.first().unread == 0 }
+        space.open("other")
+        assertFalse(TopicList.hasUnread(space.chats.value, besides = "other"))
+        assertEquals(1, count("/api/chat/sessions/trip/read"))
+        assertEquals(2, count("/api/concierge/chats"))
+        space.close()
+    }
+
+    @Test fun aReadMarkDuringAPollKeepsTheNewerServerCount() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"trip","unread":3}]}"""
+        space.refreshChats().join()
+        val gate = CountDownLatch(1)
+        holdChats = gate
+        space.refreshChats()
+        waitFor { count("/api/concierge/chats") == 2 }
+        space.open("trip")
+        waitFor { count("/api/chat/sessions/trip/read") > 0 }
+        listedChats = """{"chats":[{"id":"trip","unread":1}]}"""
+        gate.countDown()
+        waitFor { space.chats.value.single().unread == 1 }
+        assertEquals(3, count("/api/concierge/chats"))
+        space.close()
+    }
+
+    @Test fun oneRefreshMovesTheOpenChatBetweenActiveAndArchived() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"trip"}]}"""
+        space.refreshChats().join()
+        space.open("trip")
+        listedChats = """{"chats":[{"id":"trip","archived":true}]}"""
+        space.refreshChats().join()
+        assertTrue(space.chats.value.isEmpty())
+        assertEquals("trip", space.archived.value.single().id)
+        assertEquals("trip", space.current.value?.sessionId)
+        listedChats = """{"chats":[{"id":"trip"}]}"""
+        space.refreshChats().join()
+        assertEquals("trip", space.chats.value.single().id)
+        assertTrue(space.archived.value.isEmpty())
+        assertEquals(3, count("/api/concierge/chats"))
+        space.close()
+    }
+
+    @Test fun foregroundRefreshesTheVisibleChatEvenWithoutASocketConfirmation() = runBlocking {
+        val space = workspace()
+        scope.launch { space.load() }.join()
+        waitFor { count(MAIN_READ) > 0 && count("/api/chat/sessions") > 0 }
+        val pages = count(MAIN_PAGE)
+        val sessions = count("/api/chat/sessions")
+        returnToForeground()
+        waitFor { count(MAIN_PAGE) > pages }
+        delay(500) // Session reads wait 300 ms for a burst of changes to settle.
+        assertEquals(sessions, count("/api/chat/sessions"))
+        space.close()
+    }
+
+    @Test fun foregroundRefreshesOnlyTheVisibleAgentTabWithoutASocket() = runBlocking {
+        val space = workspace()
+        val tasks = "/api/chats/concierge/tasks"
+        val outputs = "/api/chat/sessions/concierge/outputs"
+        scope.launch {
+            space.load()
+            space.openAgentPage(AgentTab.Tasks)
+        }.join()
+        waitFor { space.tasks.value?.state?.value?.loaded == true && space.outputs.value?.state?.value?.loaded == true }
+        returnToForeground()
+        waitFor { count(tasks) == 2 }
+        assertEquals(1, count(outputs))
+        scope.launch { space.openAgentPage(AgentTab.Outputs) }.join()
+        waitFor { count(outputs) == 2 }
+        returnToForeground()
+        waitFor { count(outputs) == 3 }
+        assertEquals(2, count(tasks))
+        space.close()
+    }
+
+    @Test fun taskLinksAndCardsCatchUpOnReturnEvenWithoutASocket() = runBlocking {
+        taskRunning = true
+        val space = workspace()
+        scope.launch {
+            space.load()
+            space.taskLinks.value!!.watch(setOf("t1"))
+        }.join()
+        val links = space.taskLinks.value!!
+        waitFor { space.current.value?.state?.value?.rows?.any { it is Row.TaskCard } == true }
+        waitFor { links.info.value["t1"]?.status == "active" && space.sessions.value["t1"]?.running == true }
+        front.value = false
+        scope.launch {}.join()
+        taskRunning = false
+        front.value = true
+        waitFor { links.info.value["t1"]?.status == "ended" && space.sessions.value["t1"]?.running == false }
+        space.close()
+    }
+
+    @Test fun tasksShownAfterReturningToChatRefreshWithoutAnotherForeground() = runBlocking {
+        val space = workspace()
+        scope.launch { space.load() }.join()
+        waitFor { space.tasks.value?.state?.value?.loaded == true && count(MAIN_READ) > 0 }
+        val pages = count(MAIN_PAGE)
+        returnToForeground()
+        waitFor { count(MAIN_PAGE) > pages }
+        assertEquals(1, count("/api/chats/concierge/tasks"))
+        scope.launch { space.openAgentPage(AgentTab.Tasks) }.join()
+        waitFor { count("/api/chats/concierge/tasks") == 2 }
+        space.close()
+    }
+
+    @Test fun aVisiblePendingApprovalRechecksItsOwnRecordOnReturnWithoutASocket() = runBlocking {
+        val space = workspace()
+        scope.launch { space.load() }.join()
+        waitFor { count(MAIN_READ) > 0 }
+        val approval = space.current.value!!.approval("a")
+        val watch = scope.launch { approval.watch(null) }
+        waitFor { approval.view.value.status == ApprovalStatus.Pending }
+        front.value = false
+        scope.launch {}.join()
+        approvalStatus = "rejected"
+        front.value = true
+        waitFor { approval.view.value.status == ApprovalStatus.Rejected }
+        watch.cancelAndJoin()
+        space.close()
+    }
+
+    @Test fun aBackgroundUpgradeRefreshesHiddenStoresOnTheNextForegroundOnly() = runBlocking {
+        val space = workspace()
+        val tasks = "/api/chats/concierge/tasks"
+        scope.launch { space.load() }.join()
+        waitFor { space.tasks.value?.state?.value?.loaded == true }
+        front.value = false
+        scope.launch { space.restarted() }.join()
+        assertEquals(1, count(tasks))
+        front.value = true
+        waitFor { count(tasks) == 2 }
+        val pages = count(MAIN_PAGE)
+        returnToForeground()
+        waitFor { count(MAIN_PAGE) > pages }
+        assertEquals(2, count(tasks))
+        space.close()
+    }
+
+    @Test fun aReadWaitingForTurnsAcrossForegroundQueuesAFreshPageWithoutASocket() = runBlocking {
+        val space = workspace()
+        holdTurns = CountDownLatch(1)
+        scope.launch { space.load() }.join()
+        val chat = "/api/chat/sessions/concierge"
+        waitFor { count(MAIN_PAGE) == 1 && count("$chat/turns") == 1 && count(chat) > 0 }
+        val opens = count(chat)
+        returnToForeground()
+        waitFor { count(chat) > opens }
+        holdTurns!!.countDown()
+        waitFor { count(MAIN_PAGE) == 2 }
+        space.close()
+    }
+
     @Test fun reconnectRefreshesVoiceAfterAnOlderSuccessfulRead() = runBlocking {
         val space = workspace()
         val first = CountDownLatch(1)
@@ -142,7 +384,7 @@ class WorkspaceLifecycleTest {
         scope.launch { space.load() }.join()
         waitFor { count("/api/voice-input") == 1 }
         voiceReply = json("""{"available":true}""")
-        scope.launch { repeat(2) { space.live.resume() } }.join()
+        repeat(2) { returnToForeground() }
         assertEquals(1, count("/api/voice-input"))
         first.countDown()
         waitFor { space.voiceInput.value }
@@ -166,9 +408,9 @@ class WorkspaceLifecycleTest {
         val first = CountDownLatch(1)
         holdVoice = first
         voiceReply = json("{}")
-        scope.launch { space.live.resume() }.join()
+        returnToForeground()
         waitFor { count("/api/voice-input") == 3 }
-        scope.launch { space.live.resume() }.join()
+        returnToForeground()
         assertEquals(3, count("/api/voice-input"))
         val second = CountDownLatch(1)
         holdVoice = second
@@ -184,9 +426,8 @@ class WorkspaceLifecycleTest {
     @Test fun rejectedTopicActionsLeaveTheDrawerAloneUntilAnExplicitRetry() = runBlocking {
         val space = workspace()
         topicCode = 503
-        listedChats = """{"chats":[{"id":"trip"}]}"""
+        listedChats = """{"chats":[{"id":"trip"},{"id":"old","archived":true}]}"""
         space.refreshChats().join()
-        space.refreshArchived().join()
         val chats = space.chats.value
         val archived = space.archived.value
         val failures = Channel<Int>(Channel.UNLIMITED)
@@ -218,6 +459,7 @@ class WorkspaceLifecycleTest {
         assertEquals(1, count("/api/chat/sessions/trip"))
 
         topicCode = 200
+        listedChats = """{"chats":[{"id":"old"},{"id":"trip"}]}"""
         assertTrue(space.restoreTopic("old", movingFollowsBack = false))
         assertEquals(2, count("/api/chat/sessions/old/archive"))
         assertTrue(space.archived.value.isEmpty())
@@ -245,7 +487,8 @@ class WorkspaceLifecycleTest {
 
     @Test fun unarchiveFinishesAfterLeavingTheBarForTheAgentPage() = runBlocking {
         val space = workspace()
-        space.refreshArchived().join()
+        listedChats = """{"chats":[{"id":"old","archived":true}]}"""
+        space.refreshChats().join()
         val id = space.archived.value.single().id
         space.open(id)
         val actions = TopicActions(space, this) { error("Unexpected drawer failure") }

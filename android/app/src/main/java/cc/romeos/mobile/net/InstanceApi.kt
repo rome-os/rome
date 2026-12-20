@@ -170,7 +170,7 @@ class InstanceApi(
     }
 
     suspend fun conciergeChats(): List<ConciergeChat> =
-        RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats")).chats
+        RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats", query = mapOf("status" to "all"))).chats
 
     /** Starts a topic chat in `workingFolders`, as an app chat with `appId` when one is given. */
     suspend fun startTopicChat(workingFolders: List<WorkingFolder> = emptyList(), appId: String? = null): ConciergeChat {
@@ -180,10 +180,6 @@ class InstanceApi(
         }
         return RomeJson.decodeFromString(call("/concierge/chats", "POST", JsonObject(body)))
     }
-
-    /** The archived topic chats, the latest archived first. An instance before `status` lists its active chats, none archived. */
-    suspend fun archivedChats(): List<ConciergeChat> =
-        RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats", query = mapOf("status" to "archived"))).chats.filter { it.archived }
 
     suspend fun pinChat(chatId: String, pinned: Boolean) {
         call("/chat/sessions/${seg(chatId)}/pin", "PATCH", JsonObject(mapOf("pinned" to JsonPrimitive(pinned))))

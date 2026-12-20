@@ -196,6 +196,23 @@ describe("kindEntries", () => {
     expect(bare!.accounts[0]).not.toHaveProperty("settingsToCheck");
   });
 
+  it("passes on the communities an account is in, and leaves out an empty list", () => {
+    const communities = [
+      { id: "5", name: "Wall Street" },
+      { id: "6", name: "Rome Lab" },
+    ];
+    const [discord] = kindEntries(
+      [account("discord_app", "d1", working, { communities })],
+      noExcludes,
+    );
+    expect(discord!.accounts[0]).toMatchObject({ communities });
+    const [bare] = kindEntries(
+      [account("discord_app", "d1", working, { communities: [] })],
+      noExcludes,
+    );
+    expect(bare!.accounts[0]).not.toHaveProperty("communities");
+  });
+
   describe("a kind this Rome does not offer, such as a deprecated one", () => {
     const notOffered = { excludesOf: () => [], offers: (kind: string) => kind !== "discord" };
 
