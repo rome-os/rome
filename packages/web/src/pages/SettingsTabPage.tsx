@@ -39,7 +39,6 @@ import { relativeTime } from "@/lib/routine-language";
 import { cn } from "@/lib/utils";
 import {
   Check,
-  ChevronDown,
   Coins,
   Copy,
   CreditCard,
@@ -73,6 +72,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
+import { Sheet, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   Select,
@@ -978,7 +978,7 @@ function DeveloperSettingsSection({
     <SettingsGroup title={t("advanced.developerSettings.title")}>
       <FormRows>
         <AiToolUsageAdvancedSection settings={settings} onSave={onSave} saving={saving} />
-        <TierModelMappingsDrawer settings={settings} onSave={onSave} saving={saving} />
+        <TierModelMappingsRow settings={settings} onSave={onSave} saving={saving} />
       </FormRows>
     </SettingsGroup>
   );
@@ -1026,10 +1026,10 @@ function normalizeTierModelMappings(value: unknown): TierModelMappings {
 
 /**
  * Model ID mappings change the model every chat runs on, and a wrong ID stops
- * chats from answering, so the fields stay folded away under a danger mark
- * until the guardian opens them.
+ * chats from answering. So Developer settings shows one row with a danger
+ * mark, and the fields open in a side sheet.
  */
-function TierModelMappingsDrawer({
+function TierModelMappingsRow({
   settings,
   onSave,
   saving,
@@ -1040,10 +1040,15 @@ function TierModelMappingsDrawer({
 }) {
   const { t } = useTranslation("settings");
   const [open, setOpen] = useState(false);
-  const panelId = useId();
   const [mappings, setMappings] = useState(() =>
     normalizeTierModelMappings(settings.tierModelMappings),
   );
+
+  // Each opening starts from what is saved, not from edits left unsaved.
+  function openSheet() {
+    setMappings(normalizeTierModelMappings(settings.tierModelMappings));
+    setOpen(true);
+  }
 
   function update(provider: ConfigurableProviderId, tier: ModelTier, model: string) {
     setMappings((current) => ({
@@ -1059,7 +1064,7 @@ function TierModelMappingsDrawer({
   }
 
   return (
-    <div data-slot="tier-model-mappings" data-settings-rows className="divide-y divide-border">
+    <>
       <FormRow>
         <FormRowHeading>
           <div className="flex flex-wrap items-center gap-2">
@@ -1072,54 +1077,59 @@ function TierModelMappingsDrawer({
           <FormRowDescription>{t("advanced.tierModelMappings.warning")}</FormRowDescription>
         </FormRowHeading>
         <FormRowControl>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-expanded={open}
-            aria-controls={panelId}
-            onClick={() => setOpen((current) => !current)}
-          >
-            {open ? t("advanced.tierModelMappings.hide") : t("advanced.tierModelMappings.show")}
-            <ChevronDown aria-hidden className={cn("transition-transform", open && "rotate-180")} />
+          <Button type="button" variant="outline" size="sm" onClick={openSheet}>
+            {t("advanced.tierModelMappings.edit")}
           </Button>
         </FormRowControl>
       </FormRow>
-      {open && (
-        <div id={panelId} data-settings-rows className="divide-y divide-border">
+      <Sheet
+        open={open}
+        onClose={() => setOpen(false)}
+        ariaLabel={t("advanced.tierModelMappings.title")}
+        widthClassName="w-full max-w-md"
+      >
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 pt-safe">
+          <SheetTitle className="flex-1 truncate text-title text-foreground">
+            {t("advanced.tierModelMappings.title")}
+          </SheetTitle>
+          <IconButton
+            size="sm"
+            label={t("advanced.tierModelMappings.close")}
+            icon={<X />}
+            onClick={() => setOpen(false)}
+          />
+        </div>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          <Alert variant="destructive">
+            <TriangleAlert aria-hidden />
+            <AlertDescription>{t("advanced.tierModelMappings.warning")}</AlertDescription>
+          </Alert>
           {TIER_MODEL_MAPPING_FIELDS.map(({ provider, tier, placeholder }) => {
             const id = `tier-model-${provider}-${tier}`;
             return (
-              <FormRow key={id}>
-                <FormRowHeading>
-                  <FormRowLabel htmlFor={id}>
-                    {t(`advanced.tierModelMappings.${provider}.${tier}`)}
-                  </FormRowLabel>
-                </FormRowHeading>
-                <FormRowControl>
-                  <Input
-                    id={id}
-                    className="w-44 sm:w-64"
-                    value={mappings[provider]?.[tier] ?? ""}
-                    placeholder={placeholder}
-                    onChange={(event) => update(provider, tier, event.target.value)}
-                    disabled={saving}
-                  />
-                </FormRowControl>
-              </FormRow>
+              <Field key={id}>
+                <FieldLabel htmlFor={id}>
+                  {t(`advanced.tierModelMappings.${provider}.${tier}`)}
+                </FieldLabel>
+                <Input
+                  id={id}
+                  value={mappings[provider]?.[tier] ?? ""}
+                  placeholder={placeholder}
+                  onChange={(event) => update(provider, tier, event.target.value)}
+                  disabled={saving}
+                />
+              </Field>
             );
           })}
-          <div className="flex flex-col items-start gap-3 px-4 py-3">
-            <p className="text-aux text-muted-foreground">
-              {t("advanced.tierModelMappings.description")}
-            </p>
-            <Button type="button" size="sm" onClick={save} disabled={saving}>
-              {t("advanced.tierModelMappings.save")}
-            </Button>
-          </div>
+          <p className="text-aux text-muted-foreground">
+            {t("advanced.tierModelMappings.description")}
+          </p>
+          <Button type="button" size="sm" onClick={save} disabled={saving}>
+            {t("advanced.tierModelMappings.save")}
+          </Button>
         </div>
-      )}
-    </div>
+      </Sheet>
+    </>
   );
 }
 

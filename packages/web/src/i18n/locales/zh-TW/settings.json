@@ -1023,8 +1023,8 @@
       "title": "模型 ID 對應",
       "danger": "危險",
       "warning": "會改變所有聊天使用的模型。ID 填錯會讓聊天無法回覆。",
-      "show": "展開",
-      "hide": "收合",
+      "edit": "編輯",
+      "close": "關閉",
       "description": "設定每個供應商中各層級使用的模型 ID。將 ID 留空可保留預設值。",
       "openai": {
         "large": "Codex large 模型 ID",
