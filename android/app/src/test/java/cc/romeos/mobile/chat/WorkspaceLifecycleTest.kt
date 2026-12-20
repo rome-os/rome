@@ -62,6 +62,7 @@ class WorkspaceLifecycleTest {
     @Volatile private var topicCode = 200
     @Volatile private var holdTopic: CountDownLatch? = null
     @Volatile private var listedChats = """{"chats":[{"id":"concierge","main":true}]}"""
+    @Volatile private var approvalStatus = "pending"
     @Volatile private var tasksCode = 200
     @Volatile private var voiceReply = json("""{"available":false}""")
     @Volatile private var holdVoice: CountDownLatch? = null
@@ -84,6 +85,7 @@ class WorkspaceLifecycleTest {
                         gate?.await(10, TimeUnit.SECONDS)
                         reply
                     }
+                    path == "/api/approvals/a" -> json("""{"id":"a","status":"$approvalStatus"}""")
                     path.endsWith("/tasks") -> json("""{"groups":[]}""", tasksCode)
                     request.method == "PATCH" || request.method == "DELETE" -> {
                         holdTopic?.await(10, TimeUnit.SECONDS)
@@ -169,9 +171,39 @@ class WorkspaceLifecycleTest {
         waitFor { count(tasks) == 2 }
         assertEquals(1, count(outputs))
         scope.launch { space.openAgentPage(AgentTab.Outputs) }.join()
-        returnToForeground()
         waitFor { count(outputs) == 2 }
+        returnToForeground()
+        waitFor { count(outputs) == 3 }
         assertEquals(2, count(tasks))
+        space.close()
+    }
+
+    @Test fun tasksShownAfterReturningToChatRefreshWithoutAnotherForeground() = runBlocking {
+        val space = workspace()
+        scope.launch { space.load() }.join()
+        waitFor { space.tasks.value?.state?.value?.loaded == true && count(MAIN_READ) > 0 }
+        val pages = count(MAIN_PAGE)
+        returnToForeground()
+        waitFor { count(MAIN_PAGE) > pages }
+        assertEquals(1, count("/api/chats/concierge/tasks"))
+        scope.launch { space.openAgentPage(AgentTab.Tasks) }.join()
+        waitFor { count("/api/chats/concierge/tasks") == 2 }
+        space.close()
+    }
+
+    @Test fun aVisiblePendingApprovalRechecksItsOwnRecordOnReturnWithoutASocket() = runBlocking {
+        val space = workspace()
+        scope.launch { space.load() }.join()
+        waitFor { count(MAIN_READ) > 0 }
+        val approval = space.current.value!!.approval("a")
+        val watch = scope.launch { approval.watch(null) }
+        waitFor { approval.view.value.status == ApprovalStatus.Pending }
+        front.value = false
+        scope.launch {}.join()
+        approvalStatus = "rejected"
+        front.value = true
+        waitFor { approval.view.value.status == ApprovalStatus.Rejected }
+        watch.cancelAndJoin()
         space.close()
     }
 

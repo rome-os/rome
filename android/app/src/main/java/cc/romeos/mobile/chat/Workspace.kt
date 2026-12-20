@@ -271,8 +271,8 @@ class Workspace(
 
     fun open(chatId: String) {
         if (_current.value?.sessionId == chatId) {
-            closeTask()
             closeAgentPage()
+            closeTask()
             return
         }
         show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts))
@@ -286,8 +286,8 @@ class Workspace(
         val current = _current.value
         val failed = current?.blank == true && current.state.value.startFailure != null
         if (current?.blank == true && !failed) {
-            closeTask()
             closeAgentPage()
+            closeTask()
             return
         }
         // Each blank page starts empty. A first message whose chat a kill cut off being made
@@ -347,8 +347,8 @@ class Workspace(
     private fun visibility(store: ChatStore): Flow<Boolean> = seen.map { it === store }
 
     private fun show(store: ChatStore, empty: Boolean = false) {
-        closeTask()
         closeAgentPage()
+        closeTask()
         _current.value?.stop()
         _current.value = store.also { it.start(empty, visibility(it)) }
         // A blank page has no tasks yet.
@@ -362,7 +362,8 @@ class Workspace(
     fun openAgentPage(tab: AgentTab) {
         val current = _current.value ?: return
         val chatId = current.sessionId
-        if (_agentPage.value == null) _tasks.value?.takeIf { it.state.value.failed }?.read()
+        // Starting Outputs below already reads it on the first opening.
+        if (tab == AgentTab.Tasks || _agentPage.value != null) refreshAgentTab(tab)
         if (_outputs.value?.chatId != chatId) {
             _outputs.value?.stop()
             // A blank page has no outputs yet.
@@ -371,6 +372,19 @@ class Workspace(
         _outputs.value?.start()
         _agentTab.value = tab
         _agentPage.value = tab
+    }
+
+    /** A tab shown before its subscription returns must catch up over HTTP. */
+    private fun refreshAgentTab(tab: AgentTab?) {
+        when (tab) {
+            AgentTab.Tasks -> _tasks.value?.let {
+                if (it.state.value.failed || live.awaitingConfirmation(LiveTopic.tasks(it.chatId))) it.read()
+            }
+            AgentTab.Outputs -> _outputs.value?.let {
+                if (it.state.value.failed || live.awaitingConfirmation(LiveTopic.chat(it.chatId))) it.read()
+            }
+            null -> Unit
+        }
     }
 
     fun closeAgentPage() {
@@ -502,8 +516,9 @@ class Workspace(
     }
 
     fun closeTask() {
-        _task.value?.stop()
+        _task.value?.stop() ?: return
         _task.value = null
+        refreshAgentTab(_agentPage.value)
     }
 
     /** Back from the screen on top of the stack ([Screen.stack]): a task chat, else the Agent page. */
@@ -528,15 +543,11 @@ class Workspace(
         if (on) {
             // Back from a connect's page in the browser.
             connections.returned()
+            live.resume(afterUpgrade = pendingUpgrade)
             if (!pendingUpgrade) {
                 if (loaded) readVoiceInput()
-                if (_task.value == null) when (_agentPage.value) {
-                    AgentTab.Tasks -> _tasks.value?.read()
-                    AgentTab.Outputs -> _outputs.value?.read()
-                    null -> Unit
-                }
+                if (_task.value == null) refreshAgentTab(_agentPage.value)
             }
-            live.resume(afterUpgrade = pendingUpgrade)
             pendingUpgrade = false
             refreshChats()
         } else {

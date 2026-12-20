@@ -245,6 +245,8 @@ class ChatStore(
      */
     private fun cameIntoView(first: Boolean) {
         shown = true
+        // Older instances can leave a settled approval pending in the message itself.
+        if (!first) reconnects.value++
         beginOpen()
         // A Concierge chat's open reads the chat with its read mark; a task chat reads it here.
         if (!concierge && !blank) readChat()

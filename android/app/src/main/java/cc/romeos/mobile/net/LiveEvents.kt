@@ -160,6 +160,8 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
         connect(recovering = true)
     }
 
+    internal fun awaitingConfirmation(topic: String) = topic in owed
+
     fun close() {
         subscriptions.clear()
         disconnect()
