@@ -2,7 +2,7 @@
 // from each kind's descriptor. Vocabulary: docs/domains/chats.md#connected-account.
 
 import type { AccountLink } from "@rome/api-types/account-agents";
-import type { ConnectionRegistry } from "../../connections/registry.js";
+import type { ConnectionRegistry } from "../../connections/index.js";
 
 /** The kind of link an agent has to an account of `connectionKind`, or null
  *  when that kind takes no agent or is not registered. */

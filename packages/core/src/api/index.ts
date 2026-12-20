@@ -100,7 +100,7 @@ import { SessionQueryService } from "../sessions/query-service.js";
 import type { ApiConfig, ApiDeps, ApiHandle } from "./deps.js";
 import { requireConnectionRegistry, requireSetupManager } from "./helpers.js";
 import { kindOffered } from "./kinds-on-trial.js";
-import { startConnectionSetup } from "../connections/setup/start.js";
+import { startConnectionSetup } from "../connections/index.js";
 
 const log = createLogger("api");
 

@@ -11,7 +11,7 @@
  */
 
 import type { ChannelMessage } from "@rome-os/app-runtime";
-import type { ConnectionRegistry } from "../../connections/registry.js";
+import type { ConnectionRegistry } from "../../connections/index.js";
 import {
   AccountCodeExpiredError,
   type AccountCodeContext,

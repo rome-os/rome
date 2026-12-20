@@ -6,7 +6,7 @@ import {
   githubGrantProfileSchema,
   type GithubGrantProfile,
 } from "../connections/oauth/descriptor.js";
-import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
+import { DrizzleConnectionsRepository } from "../connections/index.js";
 import { readGithubAccessTokenFile } from "../connections/oauth/provider-token-files.js";
 import { createLogger } from "../logger.js";
 import type { DrizzleDb } from "../db/index.js";

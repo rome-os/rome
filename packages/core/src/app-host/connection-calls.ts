@@ -10,7 +10,7 @@ import type {
   AppConnectionInvocationContext,
 } from "../connections/app-connections.js";
 import type { EmailInboundResult } from "../connections/kinds/email/email-control.js";
-import type { ConnectionRegistry } from "../connections/registry.js";
+import type { ConnectionRegistry } from "../connections/index.js";
 
 const ListParams = z
   .object({

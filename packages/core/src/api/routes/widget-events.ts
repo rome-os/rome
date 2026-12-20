@@ -8,7 +8,7 @@ import { getExternalRequestOrigin } from "../../lib/request-origin.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
 import { deviceConnectPath } from "../../connections/connect-card.js";
-import type { SetupStartOutcome } from "../../connections/setup/start.js";
+import type { SetupStartOutcome } from "../../connections/index.js";
 import { ASKING_DEVICE_HEADER, createLiveRoutes } from "../../connections/device/live-route.js";
 import type { DeviceConnection } from "../../connections/device/repository.js";
 import { DECLINED_LOCATION, sharedLocationAnswer } from "../../webchat/location-card.js";

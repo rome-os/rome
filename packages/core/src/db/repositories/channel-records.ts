@@ -14,7 +14,7 @@ import {
 } from "drizzle-orm";
 import type { AccountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import { platformOf } from "../../connections/platform.js";
-import type { GrantAccount } from "../../connections/grant.js";
+import type { GrantAccount } from "../../connections/index.js";
 import { channels, connectionGrants } from "../schema.js";
 import { inTransaction, type DrizzleDb, type DrizzleTx } from "../index.js";
 
