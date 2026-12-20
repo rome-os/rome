@@ -44,6 +44,8 @@ const COMPOSIO = (needsLogin: boolean): ConciergeConnectEntry => ({
 });
 
 let working: boolean;
+/** The service has an account that lost its access. */
+let broken: boolean;
 /** The connector list's entry for the service now, which a click acts on. */
 let fresh: ConciergeConnectEntry;
 /** How the connector list answers: false is a failed read. */
@@ -55,6 +57,7 @@ let routes: Record<string, () => unknown>;
 
 beforeEach(() => {
   working = false;
+  broken = false;
   fresh = COMPOSIO(false);
   routes = {};
   listReadable = true;
@@ -72,7 +75,7 @@ beforeEach(() => {
           connectors: [
             {
               service: "mail",
-              state: working ? "working" : null,
+              state: working ? "working" : broken ? "broken" : null,
               connect: working ? null : fresh,
             },
           ],
@@ -423,5 +426,47 @@ describe("ConnectCard for a Rome connection", () => {
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(window.open).toHaveBeenCalledWith("https://shopify.test/install", "_blank");
     await waitFor(() => expect(notices()).toHaveLength(1));
+  });
+
+  it("watches a page with no setup behind it once the guardian follows its link past a blocked tab", async () => {
+    rs.spyOn(window, "open").mockReturnValue(null);
+    fresh = OAUTH;
+    routes[`POST ${START}`] = () => ({
+      connectionKind: "shopify",
+      state: { status: "awaiting-redirect", url: "https://shopify.test/install" },
+    });
+    renderCard(OAUTH);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const link = await screen.findByRole("link", { name: "Continue in Mail" });
+    link.addEventListener("click", (event) => event.preventDefault());
+    await user.click(link);
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    await waitFor(() => expect(notices()).toHaveLength(1));
+  });
+
+  it("fixes a broken account as Settings does, starting over", async () => {
+    broken = true;
+    fresh = OAUTH;
+    routes[`POST ${START}`] = () => ({
+      cid: "setup-3",
+      reattached: false,
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    routes["GET /api/setups/setup-3"] = () => ({
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    renderCard(OAUTH);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() =>
+      expect(calls.find((call) => call.key === `POST ${START}`)?.body).toMatchObject({
+        force: true,
+        chatId: "concierge",
+      }),
+    );
   });
 });

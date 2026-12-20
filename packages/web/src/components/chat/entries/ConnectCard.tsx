@@ -207,6 +207,7 @@ export function ConnectCard({
           service={service}
           name={label}
           start={setupStart}
+          again={connectorOf(connectors, service)?.state === "broken"}
           chatId={chatId}
           label={
             phase.kind === "failed" ? t("concierge.connect.retry") : t("concierge.connect.action")
