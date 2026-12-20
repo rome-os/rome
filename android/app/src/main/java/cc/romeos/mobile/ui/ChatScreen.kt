@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -492,11 +493,15 @@ fun ChatScreen(
                 // Notices sit over the composer, over the back-to-bottom button while one shows.
                 SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight).widthIn(max = Layout.ReadableWidth))
             }
-            Box(Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).onSizeChanged { composerHeight = with(density) { it.height.toDp() } }) {
+            // Measure the room below the header in this pane after the keyboard opens.
+            // Keep the field and Send at the bottom and let long previews scroll above them.
+            val room = (maxHeight - chatTop).coerceAtLeast(0.dp)
+            Box(
+                Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).heightIn(max = room)
+                    .onSizeChanged { composerHeight = with(density) { it.height.toDp() } },
+            ) {
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                    // Keep the field and Send at the bottom. Scroll up to attachments and replies.
-                    val previews = if (compactEditing) Modifier.verticalScroll(rememberScrollState(), reverseScrolling = true) else Modifier
-                    Column(previews) {
+                    Column(Modifier.verticalScroll(rememberScrollState(), reverseScrolling = true)) {
                         notice?.invoke()
                         if (footer != null) footer() else Composer(
                             store = store,
