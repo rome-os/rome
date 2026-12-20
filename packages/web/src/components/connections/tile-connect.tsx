@@ -90,6 +90,12 @@ export function TileConnect({
     },
   });
 
+  // A running setup the page learned of after the tile mounted shows too,
+  // once the runner takes it up (it skips one the guardian closed).
+  useEffect(() => {
+    if (resume !== undefined && setup.cid === resume) setStarted(true);
+  }, [resume, setup.cid]);
+
   // Says the account connected, and opens the page that follows connecting.
   // Runs once the tile is gone too, so it reads nothing of the tile's state.
   const announce = () => {

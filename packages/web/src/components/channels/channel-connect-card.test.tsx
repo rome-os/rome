@@ -301,6 +301,29 @@ describe("ChannelConnectCard — shared frame", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/setups/live-cid"));
   });
 
+  it("shows a live setup a later refresh discovers, without a click", async () => {
+    stubFetch((url) =>
+      url === "/api/setups/live-cid" ? new Response(JSON.stringify({ state: AWAITING_INPUT.state })) : null,
+    );
+    const card = (activeSetupCid: string | null) => (
+      <MemoryRouter>
+        <ChannelConnectCard
+          name="Discord bot"
+          config={CHANNEL_CONFIGS.discord}
+          slot={{ ...unconnected("bot"), activeSetupCid }}
+          role="primary"
+          onRefresh={() => {}}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(card(null));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    rerender(card("live-cid"));
+
+    expect(await screen.findByLabelText("Discord bot token")).toBeTruthy();
+  });
+
   it("Disconnect asks first, then DELETEs the slot's grant and refreshes", async () => {
     const fetchMock = stubFetch();
     const onRefresh = rs.fn();
@@ -686,8 +709,11 @@ describe("Link Discord: one click connects and opens Discord's page", () => {
     card();
     fireEvent.click(screen.getByRole("button", { name: "Link Discord" }));
     await waitFor(() => expect(first.close).toHaveBeenCalled());
+    expect(await screen.findByText("Not linked to Rome Cloud.")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Link Discord" }));
     await waitFor(() => expect(second.location.href).toBe(INSTALL));
+    // The retry that worked answers the failure.
+    expect(screen.queryByText("Not linked to Rome Cloud.")).toBeNull();
   });
 
   it("says so when there is no link to open, and closes the tab", async () => {

@@ -180,8 +180,18 @@ export function ChannelConnectCard({
       prominent={prominent}
       resume={slot.activeSetupCid ?? undefined}
       cancelOnLeave={cancelOnLeave ?? another}
-      onConnected={onConnected}
-      onRefresh={() => void onRefresh()}
+      onConnected={
+        onConnected &&
+        ((connectionId) => {
+          setError(null);
+          onConnected(connectionId);
+        })
+      }
+      onRefresh={() => {
+        // A connect that went through answers an earlier failure.
+        setError(null);
+        void onRefresh();
+      }}
       onFlash={setError}
     />
   );
