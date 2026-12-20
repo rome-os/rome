@@ -222,14 +222,9 @@ export function TileConnect({
       (await getSetupState(cid).catch(() => undefined));
     setCancelling(false);
     if (ended === undefined || (ended !== null && !isTerminalSetup(ended))) {
-      // Not cancelled: it may still connect, so say so, follow it, and say
-      // connected if it does.
+      // Not cancelled: it may still connect, which the list shows once it
+      // does. Following it here would race a next Connect that rejoins it.
       onFlash(t("connections.cancelFailed"));
-      void followToEnd(
-        cid,
-        () => finished(null),
-        () => {},
-      );
       return;
     }
     // The setup can connect before the cancel reaches it, as when a QR was
