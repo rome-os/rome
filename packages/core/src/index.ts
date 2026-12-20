@@ -3376,7 +3376,6 @@ async function main() {
       agentNameEvents,
       personalData: personalDataRepo,
       deviceConnections: deviceConnectionsRepo,
-      appConnectionAccessRepo,
       concierge,
       connectOrigins,
       ...(connectionSuggestions ? { connectionSuggestions } : {}),
