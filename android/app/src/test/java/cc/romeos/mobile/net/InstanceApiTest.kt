@@ -186,11 +186,10 @@ class InstanceApiTest {
         server.takeRequest().let { assertEquals(null, it.url.queryParameter("followsAndTasks")) }
     }
 
-    @Test fun theArchivedListKeepsOnlyArchivedChats() = runTest {
-        // An instance before `status` answers with its active chats.
+    @Test fun oneChatListRequestIncludesActiveAndArchivedChats() = runTest {
         server.enqueue(ok("""{"chats":[{"id":"main","main":true},{"id":"a","archived":true,"appMain":null}]}"""))
-        val archived = api().archivedChats()
-        assertEquals("archived", server.takeRequest().url.queryParameter("status"))
-        assertEquals(listOf("a"), archived.map { it.id })
+        val chats = api().conciergeChats()
+        assertEquals("all", server.takeRequest().url.queryParameter("status"))
+        assertEquals(listOf("main" to false, "a" to true), chats.map { it.id to it.archived })
     }
 }

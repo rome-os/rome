@@ -172,7 +172,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
         ChatDrawer(
             workspace = workspace,
             actions = actions,
-            open = listOpen,
             currentId = store?.sessionId,
             onOpen = { id ->
                 workspace.open(id)

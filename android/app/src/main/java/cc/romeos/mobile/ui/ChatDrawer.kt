@@ -92,8 +92,6 @@ private val ROW_SHAPE = RoundedCornerShape(14.dp)
 internal fun ChatDrawer(
     workspace: Workspace,
     actions: TopicActions,
-    /** Whether the drawer is open: opening it reads the archived chats again. */
-    open: Boolean,
     /** The chat on screen. */
     currentId: String?,
     onOpen: (String) -> Unit,
@@ -106,8 +104,7 @@ internal fun ChatDrawer(
     romeUpdate: InstanceUpdater? = null,
 ) {
     val chats by workspace.chats.collectAsStateWithLifecycle()
-    val archivedChats by workspace.archived.collectAsStateWithLifecycle()
-    val archived = remember(chats, archivedChats) { TopicList.archivedRows(chats, archivedChats) }
+    val archived by workspace.archived.collectAsStateWithLifecycle()
     val colors = drawerColors()
     val context = LocalContext.current
     val fold = remember(workspace) { TopicFold.of(context, workspace.api.originUrl.host) }
@@ -115,8 +112,6 @@ internal fun ChatDrawer(
     var olderOpen by remember(fold) { mutableStateOf(fold.olderOpen) }
     var archivedOpen by remember(fold) { mutableStateOf(fold.archivedOpen) }
     val hold = remember(workspace) { OpenHold() }
-
-    LaunchedEffect(open) { if (open) workspace.refreshArchived() }
 
     val main = chats.firstOrNull { it.main }
     val topics = chats.filter { !it.main }
@@ -155,10 +150,7 @@ internal fun ChatDrawer(
             }
             if (!short) header()
             Refreshable(
-                onRefresh = {
-                    workspace.refreshArchived()
-                    workspace.refreshChats()
-                },
+                onRefresh = workspace::refreshChats,
                 modifier = Modifier.weight(1f),
             ) {
                 // Keep the top visible when rotation adds the heading or a chat moves up.

@@ -76,7 +76,7 @@ class Workspace(
 
     /**
      * Goes up with each change to the chat list made here (a topic made, archived, restored, deleted,
-     * pinned): a read of the list that left before it is old, and is read again instead.
+     * pinned or read): a read of the list that left before it is old, and is read again instead.
      */
     private var listChanged = 0
     private var listRead: Deferred<Result<Unit>>? = null
@@ -220,7 +220,6 @@ class Workspace(
         readSessions()
         readAgentName()
         readVoiceInput()
-        refreshArchived()
         scope.launch { runCatching { api.account() }.onSuccess { _account.value = it } }
     }
 
@@ -246,7 +245,9 @@ class Workspace(
                     if (closed) break
                     // A local edit made while the request ran invalidates its snapshot.
                     if (changed != listChanged) continue
-                    setChats(chats)
+                    val (archived, active) = chats.partition { it.archived }
+                    _archived.value = archived
+                    setChats(active)
                     if (loaded) keepLaunch()
                     break
                 }
@@ -279,13 +280,20 @@ class Workspace(
         transcripts?.keepLaunch(TranscriptCache.Launch(_chats.value.map { it.copy(activity = null) }, _voiceInput.value, _agentName.value))
     }
 
+    private fun onRead(chatId: String) {
+        if (_chats.value.none { it.id == chatId && (it.unread ?: 0) > 0 }) return
+        // A request started before the read mark can still carry the old count.
+        listChanged += 1
+        refreshChats()
+    }
+
     fun open(chatId: String) {
         if (_current.value?.sessionId == chatId) {
             closeAgentPage()
             closeTask()
             return
         }
-        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts))
+        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead))
     }
 
     /**
@@ -323,7 +331,7 @@ class Workspace(
         setChats(TopicList.added(_chats.value, chat))
         // The next launch, offline too, lists it.
         keepLaunch()
-        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts)
+        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
         // If the blank page is gone, no bubble can offer Retry. A failed send must return to the draft.
         if (_current.value === blank && !closed) show(store, empty = true) else store.stop()
         return store
@@ -544,7 +552,6 @@ class Workspace(
         pendingUpgrade = !front.value
         if (!pendingUpgrade) live.resume(afterUpgrade = true)
         refreshChats()
-        refreshArchived()
         scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
     }
 
@@ -571,9 +578,6 @@ class Workspace(
             transcripts?.flush()
         }
     }
-
-    /** Reads the archived topic chats again; returns the read. */
-    fun refreshArchived(): Job = scope.launch { runCatching { api.archivedChats() }.onSuccess { _archived.value = it } }
 
     /**
      * Pins or unpins a topic chat atop the drawer's list. The row moves now; the list is read
@@ -616,7 +620,7 @@ class Workspace(
         if (!changeTopic { api.archiveChat(chatId, stoppingWork) }) return false
         dropTopic(chatId)
         _archived.value = listOf((chat ?: ConciergeChat(chatId)).copy(archived = true, pinnedAt = null, unread = 0)) + _archived.value.filter { it.id != chatId }
-        refreshArchived()
+        refreshChats()
         return true
     }
 

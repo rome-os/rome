@@ -77,6 +77,7 @@ class WorkspaceLifecycleTest {
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                val chats = listedChats
                 val reply = voiceReply
                 val gate = holdVoice
                 requests += request
@@ -102,8 +103,7 @@ class WorkspaceLifecycleTest {
                     path == "/ws/events" -> json("{}", 404)
                     path == "/api/concierge/chats" && request.method == "POST" -> json("""{"id":"new"}""")
                     path == "/api/chat/sessions/new/turns" && request.method == "POST" -> json("{}", firstSendCode)
-                    path == "/api/concierge/chats" && request.url.queryParameter("status") == "archived" -> json("""{"chats":[{"id":"old","archived":true}]}""")
-                    path == "/api/concierge/chats" -> json(listedChats)
+                    path == "/api/concierge/chats" -> json(chats)
                     path.endsWith("/task-links") -> {
                         val status = if (taskRunning == true) "active" else "ended"
                         json("""{"tasks":[{"id":"t1","status":"$status"}]}""")
@@ -199,7 +199,7 @@ class WorkspaceLifecycleTest {
         gate.countDown()
         opening.join()
         read.join()
-        assertEquals(1, requests.count { it.url.encodedPath == "/api/concierge/chats" && it.url.query == null })
+        assertEquals(1, count("/api/concierge/chats"))
         space.close()
     }
 
@@ -213,6 +213,55 @@ class WorkspaceLifecycleTest {
         listedChats = """{"chats":[{"id":"trip","unread":0}]}"""
         space.refreshChats().join()
         assertEquals(0, space.chats.value.single().unread)
+        space.close()
+    }
+
+    @Test fun readingAnUnreadChatRefreshesItsBadgeBeforeTheNextPoll() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"trip","unread":3},{"id":"other"}]}"""
+        space.refreshChats().join()
+        listedChats = """{"chats":[{"id":"trip","unread":0},{"id":"other"}]}"""
+        space.open("trip")
+        waitFor { space.chats.value.first().unread == 0 }
+        space.open("other")
+        assertFalse(TopicList.hasUnread(space.chats.value, besides = "other"))
+        assertEquals(1, count("/api/chat/sessions/trip/read"))
+        assertEquals(2, count("/api/concierge/chats"))
+        space.close()
+    }
+
+    @Test fun aReadMarkDuringAPollKeepsTheNewerServerCount() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"trip","unread":3}]}"""
+        space.refreshChats().join()
+        val gate = CountDownLatch(1)
+        holdChats = gate
+        space.refreshChats()
+        waitFor { count("/api/concierge/chats") == 2 }
+        space.open("trip")
+        waitFor { count("/api/chat/sessions/trip/read") > 0 }
+        listedChats = """{"chats":[{"id":"trip","unread":1}]}"""
+        gate.countDown()
+        waitFor { space.chats.value.single().unread == 1 }
+        assertEquals(3, count("/api/concierge/chats"))
+        space.close()
+    }
+
+    @Test fun oneRefreshMovesTheOpenChatBetweenActiveAndArchived() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"trip"}]}"""
+        space.refreshChats().join()
+        space.open("trip")
+        listedChats = """{"chats":[{"id":"trip","archived":true}]}"""
+        space.refreshChats().join()
+        assertTrue(space.chats.value.isEmpty())
+        assertEquals("trip", space.archived.value.single().id)
+        assertEquals("trip", space.current.value?.sessionId)
+        listedChats = """{"chats":[{"id":"trip"}]}"""
+        space.refreshChats().join()
+        assertEquals("trip", space.chats.value.single().id)
+        assertTrue(space.archived.value.isEmpty())
+        assertEquals(3, count("/api/concierge/chats"))
         space.close()
     }
 
@@ -377,9 +426,8 @@ class WorkspaceLifecycleTest {
     @Test fun rejectedTopicActionsLeaveTheDrawerAloneUntilAnExplicitRetry() = runBlocking {
         val space = workspace()
         topicCode = 503
-        listedChats = """{"chats":[{"id":"trip"}]}"""
+        listedChats = """{"chats":[{"id":"trip"},{"id":"old","archived":true}]}"""
         space.refreshChats().join()
-        space.refreshArchived().join()
         val chats = space.chats.value
         val archived = space.archived.value
         val failures = Channel<Int>(Channel.UNLIMITED)
@@ -411,6 +459,7 @@ class WorkspaceLifecycleTest {
         assertEquals(1, count("/api/chat/sessions/trip"))
 
         topicCode = 200
+        listedChats = """{"chats":[{"id":"old"},{"id":"trip"}]}"""
         assertTrue(space.restoreTopic("old", movingFollowsBack = false))
         assertEquals(2, count("/api/chat/sessions/old/archive"))
         assertTrue(space.archived.value.isEmpty())
@@ -438,7 +487,8 @@ class WorkspaceLifecycleTest {
 
     @Test fun unarchiveFinishesAfterLeavingTheBarForTheAgentPage() = runBlocking {
         val space = workspace()
-        space.refreshArchived().join()
+        listedChats = """{"chats":[{"id":"old","archived":true}]}"""
+        space.refreshChats().join()
         val id = space.archived.value.single().id
         space.open(id)
         val actions = TopicActions(space, this) { error("Unexpected drawer failure") }

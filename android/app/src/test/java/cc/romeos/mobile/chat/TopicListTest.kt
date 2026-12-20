@@ -24,13 +24,6 @@ class TopicListTest {
         assertTrue(older.isEmpty())
     }
 
-    @Test fun aRestoredTopicOnlyAppearsInTheActiveListEvenWithAnOldArchiveResponse() {
-        val archived = listOf("first", "restored", "last").map { topic(it).copy(archived = true) }
-        val visible = TopicList.archivedRows(listOf(main, topic("restored", pinned = true)), archived)
-        assertEquals(listOf("first", "last"), visible.map { it.id })
-        assertTrue(TopicList.foldedRows(visible, "restored").isEmpty())
-    }
-
     @Test fun aFoldedListKeepsOnlyTheOpenChat() {
         assertEquals(listOf("b"), TopicList.foldedRows(listOf(topic("a"), topic("b")), "b").map { it.id })
         assertTrue(TopicList.foldedRows(listOf(topic("a")), null).isEmpty())
