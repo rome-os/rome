@@ -692,10 +692,7 @@ export function appAccessibleOperations(
     return failure("identity_not_found", "The identity cannot be isolated for App access.");
   }
   const operations = (descriptor.capabilities.actor.operations ?? []).filter(
-    (operation) =>
-      operation.appAccess &&
-      (operation.appAccess.sideEffects === "read-only" ||
-        operation.appAccess.approvalPreview !== undefined),
+    (operation) => operation.appAccess !== undefined,
   );
   if (operations.length === 0) {
     return failure("capability_unavailable", "This connection offers Apps no operations.");
