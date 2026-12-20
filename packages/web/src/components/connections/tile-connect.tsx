@@ -10,7 +10,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PAGE_AFTER_CONNECT } from "@/components/connections/page-after-connect";
 import { openPlatformPage, type PlatformPage } from "@/lib/external-page";
-import { cancelSetup, getSetupState, isTerminalSetup, type SetupState } from "@/lib/setup-api";
+import {
+  cancelSetup,
+  getSetupState,
+  isTerminalSetup,
+  readSetupState,
+  type SetupState,
+} from "@/lib/setup-api";
 
 /**
  * Connect, from a tile in Settings › Connections.
@@ -219,7 +225,7 @@ export function TileConnect({
     // A failed cancel is read back: the setup may be gone, over, or still live.
     const ended =
       (await cancelSetup(cid).catch(() => null)) ??
-      (await getSetupState(cid).catch(() => undefined));
+      (await readSetupState(cid).catch(() => undefined));
     setCancelling(false);
     if (ended === undefined || (ended !== null && !isTerminalSetup(ended))) {
       // Not cancelled: it may still connect, which the list shows once it

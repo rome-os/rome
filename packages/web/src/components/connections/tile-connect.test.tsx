@@ -389,6 +389,33 @@ describe("TileConnect", () => {
     );
   });
 
+  it("says so when neither the cancel nor the read-back gets an answer", async () => {
+    const presenting: SetupState = {
+      status: "presenting",
+      view: { title: "Scan with WhatsApp", qr: "data:image/png;base64,AAAA" },
+    };
+    let down = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url.endsWith("/start")) {
+        return json({ cid: "cid-4", state: presenting, reattached: false });
+      }
+      if (down) return new Response("{}", { status: 502 });
+      return json({ state: presenting });
+    });
+    const { onFlash } = renderTile("whatsapp");
+    fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
+    const dialog = await screen.findByRole("dialog");
+
+    down = true;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(onFlash).toHaveBeenCalledWith("Couldn't cancel. It may still connect."),
+    );
+  });
+
   it("asks Feishu's setup how to connect, with the answers it picked, and shows the QR code", async () => {
     const modeForm: SetupState = {
       status: "awaiting-input",

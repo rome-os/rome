@@ -162,6 +162,15 @@ export async function getSetupState(cid: string): Promise<SetupState | null> {
   return payload.state;
 }
 
+/** A setup's current state; null only when the server has no such setup
+ *  (404), and undefined when the server could not say. */
+export async function readSetupState(cid: string): Promise<SetupState | null | undefined> {
+  const res = await fetch(`/api/setups/${encodeURIComponent(cid)}`).catch(() => null);
+  if (res?.status === 404) return null;
+  if (!res?.ok) return undefined;
+  return ((await res.json()) as { state: SetupState }).state;
+}
+
 export interface SetupInputOutcome {
   accepted: boolean;
   reason?: string;
