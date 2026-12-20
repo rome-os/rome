@@ -22,6 +22,8 @@
 
 import { shownSql, TASK_CHAT_TRIGGER_KIND } from "./privacy.js";
 import { type SQL, sql } from "drizzle-orm";
+import type { TranscriptPart } from "@rome/api-types/chat";
+import { wellFormedParts } from "@rome/api-types/transcript-parts";
 import { automatedSource } from "./automated-source.js";
 import type { AgentInputState, ChatId } from "@rome-os/app-runtime";
 import { CHAT_MESSAGES, CHATS } from "../chats/storage/messages-sql.js";
@@ -485,23 +487,52 @@ export class ChatReadModel {
   }
 
   /**
-   * How many lines from Rome the chat got since the guardian last read it,
-   * counting at most `cap`. A chat never marked read has none. Times have
+   * The lines from Rome the chat got since the guardian last read it that
+   * count as unread (see `countsAsUnread`), counting at most `cap`, and the
+   * oldest one's id. A chat never marked read has none. Times have
    * one-second precision, so a line in the same second as the mark is read.
    */
-  async unreadCount(sessionId: string, cap: number): Promise<number> {
+  async unread(sessionId: string, cap: number): Promise<{ count: number; firstId: string | null }> {
+    const none = { count: 0, firstId: null };
     const speaker = await this.speakerOf(sessionId);
     const [mark] = await this.db.all<{ at: number | null }>(sql`
       SELECT last_seen_activity_at AS at FROM rome_sessions WHERE id = ${sessionId}
     `);
-    if (!speaker || mark?.at == null) return 0;
+    if (!speaker || mark?.at == null || cap <= 0) return none;
     const { place } = speaker;
-    const fromRome = sql`chat_id = ${place.chat.id} AND thread_id IS ${place.threadId ?? null}
-      AND sender_agent IS NOT NULL AND said_at > ${mark.at}`;
-    const [row] = await this.db.all<{ count: number }>(sql`
-      SELECT count(*) AS count FROM (SELECT 1 FROM ${CHAT_MESSAGES} WHERE ${fromRome} LIMIT ${cap})
-    `);
-    return Number(row?.count ?? 0);
+    // A line an agent posted as a turn's prompt reads as the guardian's, not
+    // as a reply. Lines are read in batches until `cap` replies are found.
+    let count = 0;
+    let firstId: string | null = null;
+    let after: { at: number; seq: number } | null = null;
+    for (;;) {
+      const from = after
+        ? sql`(m.said_at, m.seq) > (${after.at}, ${after.seq})`
+        : sql`m.said_at > ${mark.at}`;
+      const lines: UnreadLine[] = await this.db.all<UnreadLine>(sql`
+        SELECT m.key, m.parts, m.said_at AS at, m.seq FROM ${CHAT_MESSAGES} m
+        WHERE m.chat_id = ${place.chat.id} AND m.thread_id IS ${place.threadId ?? null}
+          AND m.sender_agent IS NOT NULL
+          AND ${from}
+          AND NOT EXISTS (SELECT 1 FROM agent_turn_messages l
+            WHERE l.message_id = m.id AND l.role = 'prompt')
+        ORDER BY m.said_at, m.seq LIMIT ${UNREAD_BATCH}
+      `);
+      for (const line of lines) {
+        if (!countsAsUnread(line.parts)) continue;
+        firstId ??= line.key;
+        if (++count >= cap) return { count, firstId };
+      }
+      const last = lines.at(-1);
+      if (!last || lines.length < UNREAD_BATCH) break;
+      after = { at: last.at, seq: last.seq };
+    }
+    return { count, firstId };
+  }
+
+  /** How many lines from Rome count as unread in the chat, at most `cap`. */
+  async unreadCount(sessionId: string, cap: number): Promise<number> {
+    return (await this.unread(sessionId, cap)).count;
   }
 }
 
@@ -534,6 +565,49 @@ function chatLine(
     senderName: source ? "Automation" : (message.senderName ?? null),
     createdAt: message.at,
   };
+}
+
+type UnreadLine = { key: string; parts: string; at: number; seq: number };
+
+/** How many lines since the read mark an unread count reads at a time. */
+const UNREAD_BATCH = 500;
+
+/**
+ * The parts that make a line from Rome a reply the guardian has not read:
+ * words, a task card, an approval or question, a widget, a routine draft, a
+ * connect card, each only when clients can draw it (`wellFormedParts`).
+ * Errors, provider and model notices, reply marks, comments, turn recaps and
+ * the record of an answered question are not replies. A card counts by its
+ * arrival, whether or not it was settled since, so settling one elsewhere
+ * changes no count. Every client shows this one count, so the sidebar and the
+ * chat agree.
+ */
+const REPLY_PARTS: ReadonlySet<TranscriptPart["type"]> = new Set([
+  "text",
+  "task_chat",
+  "approval_card",
+  "pending_interaction",
+  "widget",
+  "routine_draft_card",
+  "connect_card",
+]);
+
+function isReply(part: unknown): boolean {
+  return wellFormedParts(part).some(
+    (drawn) =>
+      REPLY_PARTS.has(drawn.type) && (drawn.type !== "text" || drawn.content.trim() !== ""),
+  );
+}
+
+/** Whether a line from Rome with `parts` (JSON) counts as unread. */
+export function countsAsUnread(parts: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(parts);
+  } catch {
+    return false;
+  }
+  return Array.isArray(parsed) && parsed.some(isReply);
 }
 
 function escapeLike(value: string): string {

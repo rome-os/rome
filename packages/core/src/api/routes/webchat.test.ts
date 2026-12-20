@@ -308,6 +308,24 @@ describe("Webchat API", () => {
     expect(marked.mock.calls.flat()).toEqual(["concierge", "shared"]);
     expect(changed).toEqual(["concierge", "shared"]);
 
+    // Only its owner is told what it has unread: the read leaves it for them.
+    rs.spyOn(deps.webchatRepo, "unreadAtOpen").mockResolvedValue({ count: 3, firstId: "x" });
+    const unreadAtOpen = async (actor: typeof guardian | typeof visitor) =>
+      (
+        (await (
+          await runWithSessionActor(actor, () => app.request("/chat/sessions/concierge"))
+        ).json()) as { unreadAtOpen: unknown }
+      ).unreadAtOpen;
+    expect(await unreadAtOpen(visitor)).toEqual({ count: 0, firstId: null });
+    expect(await unreadAtOpen(guardian)).toEqual({ count: 3, firstId: "x" });
+    // A common chat's read mark is shared, as its read is.
+    const sharedUnread = (
+      (await (
+        await runWithSessionActor(visitor, () => app.request("/chat/sessions/shared"))
+      ).json()) as { unreadAtOpen: unknown }
+    ).unreadAtOpen;
+    expect(sharedUnread).toEqual({ count: 3, firstId: "x" });
+
     const listed = async (actor: typeof guardian | typeof visitor) =>
       (
         (await (
@@ -2726,6 +2744,29 @@ describe("Webchat API", () => {
       expect((await unarchiveRes.json()) as { archivedAt: string | null }).toMatchObject({
         archivedAt: null,
       });
+    });
+
+    it("counts nothing unread on opening an archived chat, and counts again once unarchived", async () => {
+      const app = createWebchatRuntime(deps).routes;
+      const session = await createSession(app, "Archived unread");
+      rs.spyOn(deps.webchatRepo, "unreadAtOpen").mockResolvedValue({ count: 2, firstId: "r1" });
+      const archive = (archived: boolean) =>
+        app.request(`/chat/sessions/${session.id}/archive`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ archived }),
+        });
+      const unreadAtOpen = async () =>
+        (
+          (await (await app.request(`/chat/sessions/${session.id}`)).json()) as {
+            unreadAtOpen: unknown;
+          }
+        ).unreadAtOpen;
+
+      await archive(true);
+      expect(await unreadAtOpen()).toEqual({ count: 0, firstId: null });
+      await archive(false);
+      expect(await unreadAtOpen()).toEqual({ count: 2, firstId: "r1" });
     });
 
     it("rejects a non-boolean archived body with 400", async () => {

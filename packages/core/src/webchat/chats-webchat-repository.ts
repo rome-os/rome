@@ -192,6 +192,10 @@ export class ChatsWebChatRepository extends WebChatRepository {
     return await this.reads.unreadCount(id, cap);
   }
 
+  override async unreadAtOpen(id: string, cap: number) {
+    return await this.reads.unread(id, cap);
+  }
+
   override async createSession(...args: Parameters<WebChatRepository["createSession"]>) {
     await super.createSession(...args);
     const [id, name, , , , , agentName = null, type = "webchat"] = args;
