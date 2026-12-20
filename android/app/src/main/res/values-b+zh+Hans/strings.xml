@@ -283,6 +283,15 @@
     <string name="open_task_chat">打开任务聊天</string>
     <string name="cannot_open">这个文件无法在这里打开。</string>
     <string name="too_large_open">文件太大，无法在手机上打开。</string>
+    <string name="show_source">显示源码</string>
+    <string name="show_preview">显示预览</string>
+    <string name="empty_file">文件内容为空。</string>
+    <string name="play_media">播放</string>
+    <string name="audio_unsupported">此设备无法播放音轨</string>
+    <string name="video_unsupported">此设备无法播放视频画面</string>
+    <string name="preview_unavailable">无法预览此文件</string>
+    <string name="open_in_another_app">用其他应用打开</string>
+    <string name="pdf_page">第 %1$d 页，共 %2$d 页</string>
     <string name="file_failed">无法加载文件</string>
     <string name="loading_file">正在加载…</string>
     <string name="cannot_open_link">这个链接无法在这里打开。</string>

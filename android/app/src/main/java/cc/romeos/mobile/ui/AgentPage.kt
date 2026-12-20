@@ -1,6 +1,5 @@
 package cc.romeos.mobile.ui
 
-import android.content.Context
 import android.text.format.DateUtils
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -55,7 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,7 +95,6 @@ import cc.romeos.mobile.net.TaskGroup
 import cc.romeos.mobile.net.TaskRow
 import cc.romeos.mobile.net.millisOf
 import coil3.compose.AsyncImage
-import java.io.File
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -556,22 +554,19 @@ private enum class OutputsFilter { All, Files, Media }
 @Composable
 private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
     val state by store.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    val links = LocalUriHandler.current as? ChatLinkOpener
+    val opening = links?.openingOutput
     val scope = rememberCoroutineScope()
+    val notices = LocalNotices.current
+    val unavailable = stringResource(R.string.cannot_open)
+    val missing = stringResource(R.string.moved_or_deleted)
     var filter by rememberSaveable { mutableStateOf(OutputsFilter.All) }
-    var opening by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<Int?>(null) }
     val open: (ChatOutput) -> Unit = { output ->
-        val link = output.contentUrl?.takeIf { it.startsWith("/api/") && !output.missing }
-        if (link == null) {
-            notice = if (output.missing) R.string.moved_or_deleted else R.string.cannot_open
+        val file = Outputs.linkedFile(output)
+        if (file == null || links == null) {
+            scope.launch { notices.showSnackbar(if (output.missing) missing else unavailable) }
         } else {
-            opening = output.id
-            notice = null
-            scope.launch {
-                notice = openOutput(context, workspace, output, link)
-                opening = null
-            }
+            links.open(file, output.id, scope)
         }
     }
     AgentList(state.loaded, state.failed, R.string.outputs_failed, store::read) {
@@ -609,14 +604,6 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
                     outputSection("earlier", R.string.earlier, earlier, opening, open, workspace::openTask)
                 }
             }
-        }
-    }
-    val notices = LocalNotices.current
-    val noticeText = notice?.let { stringResource(it) }
-    LaunchedEffect(noticeText) {
-        noticeText?.let {
-            notices.showSnackbar(it)
-            notice = null
         }
     }
 }
@@ -738,18 +725,6 @@ private fun typeText(type: OutputType) = when (type) {
     OutputType.Code -> R.string.type_code
     OutputType.File -> R.string.type_file
 }
-
-/** Downloads an output into the app's cache and opens it, as a link in a chat opens. Returns a notice when it cannot. */
-private suspend fun openOutput(context: Context, workspace: Workspace, output: ChatOutput, link: String): Int? =
-    downloadAndOpen(
-        context,
-        workspace.api,
-        link,
-        File(context.cacheDir, "outputs/${output.id.replace(Regex("[^A-Za-z0-9_-]"), "_")}"),
-        output.name,
-        output.mimeType,
-        Outputs.shares(output),
-    )
 
 @Composable
 private fun Centered(content: @Composable () -> Unit) {

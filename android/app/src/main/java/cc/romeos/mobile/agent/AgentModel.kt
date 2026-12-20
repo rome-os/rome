@@ -1,5 +1,6 @@
 package cc.romeos.mobile.agent
 
+import cc.romeos.mobile.chat.LinkedFile
 import cc.romeos.mobile.net.ChatOutput
 import cc.romeos.mobile.net.TaskGroup
 import kotlinx.serialization.json.JsonObject
@@ -73,7 +74,7 @@ enum class OutputType { Document, Spreadsheet, Page, Picture, Audio, Video, Code
             val kind = output.fileKind ?: output.mimeType?.substringBefore('/')
             return when {
                 kind == "pdf" || kind == "docx" -> Document
-                ext in setOf("md", "markdown", "txt", "doc", "pptx", "ppt") -> Document
+                ext in setOf("md", "markdown", "txt", "pdf", "docx", "doc", "pptx", "ppt") -> Document
                 ext in setOf("csv", "tsv", "xlsx", "xls") -> Spreadsheet
                 ext in setOf("html", "htm") -> Page
                 kind == "image" -> Picture
@@ -121,6 +122,8 @@ object Outputs {
         return spaced.replaceFirstChar { it.uppercaseChar() } + ext
     }
 
-    /** How a tap opens it: a page or a drawing goes to the share sheet, since a viewer would run its script. */
-    fun shares(output: ChatOutput): Boolean = cc.romeos.mobile.chat.LinkedFile.sharedOnly(output.name)
+    fun linkedFile(output: ChatOutput): LinkedFile? {
+        val link = output.contentUrl?.takeIf { it.startsWith("/api/") && !output.missing } ?: return null
+        return LinkedFile(link, output.name, mimeType = output.mimeType, fileKind = output.fileKind)
+    }
 }

@@ -77,6 +77,7 @@ android {
 
     buildFeatures {
         compose = true
+        aidl = true
         buildConfig = true
         resValues = true
     }
@@ -99,6 +100,9 @@ dependencies {
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.window)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.datasource.okhttp)
+    implementation(libs.androidx.media3.ui)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)

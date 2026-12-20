@@ -161,10 +161,40 @@ class ChatLinksTest {
         assertEquals(ChatLink.Other, link("//example.com/a.pdf"))
     }
 
+    @Test fun previewsTextFromChatLinksAndAttachments() {
+        assertEquals(FileOpening.Markdown, (link("/projects/plan.MD") as ChatLink.File).file.opening)
+        assertEquals(FileOpening.Markdown, (link("/memory/plan.markdown") as ChatLink.File).file.opening)
+        assertEquals(FileOpening.Markdown, ChatLinks.attachment(Upload("notes.md", "/api/assets/123.md"))?.opening)
+        for (name in listOf("log.TXT", "script.py", "data.json", "table.csv", "README")) {
+            assertEquals(FileOpening.Text, LinkedFile("/api/assets/$name", name).opening)
+        }
+        val file = LinkedFile("/api/assets/report", "report.bin", mimeType = "text/markdown; charset=utf-8")
+        assertEquals(FileOpening.Markdown, file.opening)
+        assertEquals(FileOpening.Share, file.copy(name = "report.SVG").opening)
+        assertEquals(FileOpening.Share, file.copy(name = "page.md", mimeType = "text/html").opening)
+    }
+
+    @Test fun mediaLinksStreamWhileOfficeStillUsesAnotherApp() {
+        for (ext in listOf("mp3", "m4a", "AAC", "wav", "ogg", "flac", "opus")) {
+            val audio = (link("/memory/music.$ext") as ChatLink.File).file
+            assertEquals(FileOpening.Audio, audio.opening)
+            assertEquals(true, audio.streaming)
+        }
+        for (ext in listOf("MP4", "mov", "webm", "m4v", "mkv")) {
+            assertEquals(FileOpening.Video, (link("/projects/movie.$ext") as ChatLink.File).file.opening)
+        }
+        for (ext in listOf("docx", "xlsx", "pptx", "xls", "doc", "zip")) {
+            val other = (link("/api/assets/name.$ext") as ChatLink.File).file
+            assertEquals(FileOpening.View, other.opening)
+            assertEquals(false, other.streaming)
+        }
+        assertEquals(FileOpening.Pdf, ChatLinks.attachment(Upload("plan.PDF", "/api/assets/123.pdf"))?.opening)
+    }
+
     @Test fun opensByWhatTheFileIs() {
         assertEquals(FileOpening.Picture, LinkedFile("/api/assets/a.JPG", "a.JPG").opening)
-        assertEquals(FileOpening.View, LinkedFile("/api/assets/a.pdf", "a.pdf").opening)
-        assertEquals(FileOpening.View, LinkedFile("/api/assets/a.mp4", "a.mp4").opening)
+        assertEquals(FileOpening.Pdf, LinkedFile("/api/assets/a.pdf", "a.pdf").opening)
+        assertEquals(FileOpening.Video, LinkedFile("/api/assets/a.mp4", "a.mp4").opening)
         assertEquals(FileOpening.Share, LinkedFile("/api/assets/a.html", "a.html").opening)
         assertEquals(FileOpening.Share, LinkedFile("/api/assets/a.svg", "a.svg").opening)
     }

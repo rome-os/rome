@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.Request
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,6 +35,28 @@ class InstanceApiTest {
         InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = renew))
 
     private fun ok(body: String = "{}") = MockResponse.Builder().code(200).body(body).build()
+
+    @Test fun mediaSeeksSignOnlyTheRequestedFileAndKeepItsEncodedPath() {
+        val api = api()
+        val link = "/api/projects/asset?path=projects/my%20movie%2B1.mp4"
+        val url = api.fileUrl(link)
+        val client = api.mediaClient(url)
+        val request = Request.Builder().url(url).header("Range", "bytes=1024-").build()
+        server.enqueue(MockResponse.Builder().code(206).body("data").build())
+        api.session.token = "new"
+        client.newCall(request).execute().use { assertEquals(206, it.code) }
+        val sent = server.takeRequest()
+        assertEquals(link, sent.target)
+        assertEquals("rome_session=new", sent.headers["Cookie"])
+        assertEquals(api.session.origin, sent.headers["Origin"])
+        assertEquals("bytes=1024-", sent.headers["Range"])
+
+        server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "/api/other").build())
+        client.newCall(request).execute().use { assertEquals(302, it.code) }
+        val other = request.newBuilder().url(api.fileUrl("/api/other")).build()
+        assertTrue(runCatching { client.newCall(other).execute().close() }.isFailure)
+        assertEquals(2, server.requestCount)
+    }
 
     @Test fun vaultGrantSendsTheExactScopeAndPinInOneAuthenticatedPost() = runTest {
         val grant = requireNotNull(VaultGrant.from("ap", RomeJson.decodeFromString<JsonObject>(

@@ -285,6 +285,15 @@
     <string name="open_task_chat">Open task chat</string>
     <string name="cannot_open">This file cannot be opened here.</string>
     <string name="too_large_open">Too large to open on this phone.</string>
+    <string name="show_source">Show source</string>
+    <string name="show_preview">Show preview</string>
+    <string name="empty_file">This file is empty.</string>
+    <string name="play_media">Play</string>
+    <string name="audio_unsupported">This device cannot play the audio.</string>
+    <string name="video_unsupported">This device cannot play the video.</string>
+    <string name="preview_unavailable">Preview unavailable</string>
+    <string name="open_in_another_app">Open in another app</string>
+    <string name="pdf_page">Page %1$d of %2$d</string>
     <string name="file_failed">Failed to load the file</string>
     <string name="loading_file">Loading…</string>
     <string name="cannot_open_link">This link cannot be opened here.</string>
