@@ -155,6 +155,9 @@ final class HealthSettings {
     @ObservationIgnored private let stores: @Sendable (String) -> HealthStores
     @ObservationIgnored private let removeAllStores: @Sendable () -> Void
     @ObservationIgnored private let observers: HealthObserving
+    /// The observers are listening: starting them again would only make
+    /// HealthKit call each of them once more.
+    @ObservationIgnored private var observing = false
     @ObservationIgnored private let target: @Sendable (String) async -> PersonalDataTarget?
     @ObservationIgnored private let connectionId: @Sendable () async -> String?
     @ObservationIgnored private let originStore: OriginStore
@@ -227,12 +230,12 @@ final class HealthSettings {
         guard let instance, !instance.isVisitor else {
             lane = nil
             isEnabled = false
-            observers.stop()
+            stopObservers()
             return
         }
         isEnabled = defaults.bool(forKey: Defaults.enabled(instance.id))
         lane = makeLane(instance.id, enabled: isEnabled)
-        if isEnabled { startObservers() } else { observers.stop() }
+        if isEnabled { startObservers() } else { stopObservers() }
     }
 
     private func makeLane(_ instanceId: String, enabled: Bool) -> HealthLane {
@@ -254,7 +257,8 @@ final class HealthSettings {
             protectedData: protectedData,
             now: now, pause: pause,
             onActivity: { [weak self] activity in await self?.setActivity(activity, from: instanceId) },
-            onLogged: { [weak self] entry in await self?.logged(entry, from: instanceId) }
+            onLogged: { [weak self] entry in await self?.logged(entry, from: instanceId) },
+            gather: SyncEngine.observerGather
         )
         return HealthLane(instanceId: instanceId, engine: engine, source: source, log: stores.log, switches: switches)
     }
@@ -327,7 +331,7 @@ final class HealthSettings {
                 if lane.switches.value.enabled { await self.tellRome("active", lane: lane) }
             }
         }
-        observers.stop()
+        stopObservers()
         return Task {
             // A sync under way stops before its next read or batch.
             await engine.quiesce()
@@ -361,7 +365,7 @@ final class HealthSettings {
         defaults.set(false, forKey: Defaults.enabled(id))
         deleting.insert(id)
         isEnabled = false
-        observers.stop()
+        stopObservers()
         defer { deleting.remove(id) }
         await lane.engine.quiesce()
         do {
@@ -383,7 +387,7 @@ final class HealthSettings {
         let entry = await lane.log.append(SyncLogEntry(seq: 0, time: Date(), trigger: .manual, outcome: .deleted))
         // The page's own state only for the Rome still open.
         guard self.lane === lane else { return true }
-        observers.stop()
+        stopObservers()
         isEnabled = false
         logged(entry, from: id)
         return true
@@ -398,7 +402,7 @@ final class HealthSettings {
     /// so Delete uploaded data still reaches what this phone sent.
     @discardableResult
     func forgetAccount() -> Task<Void, Never> {
-        observers.stop()
+        stopObservers()
         let old = lane
         lane = nil
         instance = nil
@@ -432,7 +436,9 @@ final class HealthSettings {
     // MARK: Engine
 
     private func startObservers() {
-        observers.start { done in
+        guard !observing else { return }
+        observing = true
+        observers.start { type, done in
             Task { @MainActor [weak self] in
                 // The Rome open when HealthKit wakes the app, if its switch is on.
                 guard let self, let engine = self.lane?.engine, self.isEnabled else {
@@ -441,11 +447,17 @@ final class HealthSettings {
                 }
                 let hold = BackgroundHold("health-sync")
                 let background = UIApplication.shared.applicationState == .background
-                await engine.sync(.observer, budget: background ? SyncEngine.backgroundBudget : nil)
+                await engine.sync(.observer, scope: .types([type]), budget: background ? SyncEngine.backgroundBudget : nil)
                 hold.end()
                 done()
             }
         }
+    }
+
+    /// Off, and iOS no longer wakes the app for Health.
+    private func stopObservers() {
+        observing = false
+        observers.stop()
     }
 
     private func tellRome(_ state: String, lane: HealthLane) async {
