@@ -11,7 +11,7 @@ import { createActionEngineRepos, createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
 import type { ConnectionDescriptor, OperationCall, OperationDescriptor } from "./types.js";
-import { AppConnectionBroker, retireConnectionWriteApprovals } from "./app-connections.js";
+import { AppConnectionBroker, retireConnectionApprovals } from "./app-connections.js";
 
 const operations: readonly OperationDescriptor[] = [
   {
@@ -336,6 +336,27 @@ describe("App connection broker", () => {
     }
   });
 
+  it("keeps a read result from an App disabled while the provider answered", async () => {
+    // The App counts as active until the provider has been called.
+    const state: { h?: ReturnType<typeof harness> } = {};
+    const h = harness({ isAppActive: () => (state.h?.invocations.length ?? 0) === 0 });
+    state.h = h;
+    try {
+      const connection = await connect(h, "docs");
+      await expect(
+        h.broker.forApp("app-a").invoke({
+          connectionId: connection.id,
+          identity: "account",
+          operation: "documents.get",
+          input: { workspaceId: "one", documentId: "doc" },
+        }),
+      ).rejects.toMatchObject({ detail: { code: "capability_unavailable" } });
+      expect(h.invocations).toHaveLength(1);
+    } finally {
+      h.close();
+    }
+  });
+
   it("fails an old approval replay whose invocation cleanup already removed", async () => {
     const h = harness();
     try {
@@ -351,7 +372,7 @@ describe("App connection broker", () => {
     }
   });
 
-  it("turns down write approvals left pending from before writes ran without approval", async () => {
+  it("turns down connection approvals left pending from before calls ran without approval", async () => {
     const h = harness();
     try {
       const write = await h.approvals.create({
@@ -360,6 +381,15 @@ describe("App connection broker", () => {
         description: "Create a document.",
         payload: { actionName: "core:app_connection_write", args: { invocationId: "old" } },
       });
+      const read = await h.approvals.create({
+        type: "action_execution",
+        requestedBy: "app-a",
+        description: "Read a document.",
+        payload: {
+          actionName: "core:app_connection_read_with_approval",
+          args: { invocationId: "old-read" },
+        },
+      });
       const other = await h.approvals.create({
         type: "action_execution",
         requestedBy: "app-a",
@@ -367,9 +397,10 @@ describe("App connection broker", () => {
         payload: { actionName: "app-a:send", args: {} },
       });
 
-      expect(await retireConnectionWriteApprovals(h.approvals)).toBe(1);
+      expect(await retireConnectionApprovals(h.approvals)).toBe(2);
 
       expect((await h.approvals.findById(write))?.status).toBe("rejected");
+      expect((await h.approvals.findById(read))?.status).toBe("rejected");
       expect((await h.approvals.findById(other))?.status).toBe("pending");
     } finally {
       h.close();
