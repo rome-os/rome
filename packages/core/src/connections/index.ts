@@ -11,3 +11,8 @@ export { DrizzleConnectionsRepository } from "./repository-db.js";
 export { ConnectionRegistry, type ConnectionRegistryDeps } from "./registry.js";
 export type { ConnectParticipant } from "./setup/types.js";
 export type { Command, CommandOptionSpec, CommandSpec, Commands } from "./command.js";
+export { reachedAccount } from "./connection.js";
+export { disconnectConnection } from "./disconnect.js";
+export { startExpiringCredentialRenewal } from "./expiring-renewal.js";
+export { anotherAccountKey, SetupManager } from "./setup/manager.js";
+export { type SetupStartOutcome, startConnectionSetup } from "./setup/start.js";

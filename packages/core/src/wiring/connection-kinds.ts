@@ -17,7 +17,7 @@ import {
   refreshRomeCloudOAuthGrant,
 } from "../connections/oauth/rome-cloud-oauth.js";
 import { credentialFromBundle, grantProfileFromBundle } from "../connections/providers-import.js";
-import type { ConnectionRegistry } from "../connections/registry.js";
+import type { ConnectionRegistry } from "../connections/index.js";
 import type { Commands } from "../connections/command.js";
 import { makeAgentsDescriptor } from "../connections/kinds/agents/descriptor.js";
 import { makeDiscordDescriptor } from "../connections/kinds/discord/descriptor.js";

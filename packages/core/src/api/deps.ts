@@ -89,8 +89,7 @@ import type {
   ListChatSettingsInput,
 } from "@rome-os/app-runtime";
 import type { FavorService } from "../favors/index.js";
-import type { ConnectionRegistry } from "../connections/index.js";
-import type { SetupManager } from "../connections/setup/manager.js";
+import type { ConnectionRegistry, SetupManager } from "../connections/index.js";
 import type { AgentRunnerInterface } from "../core/types.js";
 import type { ConversationTitleGenerator } from "../core/conversation-title.js";
 import type { ComputerUseService } from "../desktops/computer-use.js";

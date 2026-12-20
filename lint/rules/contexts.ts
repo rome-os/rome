@@ -147,7 +147,47 @@ export const contextRules: ImportRule[] = contexts.flatMap((from) =>
 const CHANNEL_MESSAGE = "chats/connected-accounts/channel-message.ts";
 
 /** Rules inside contexts, where one module is the only way through. */
+/**
+ * The files of Connections that keep a connection's state: the registry, its
+ * setups and grants, and the store behind them. They move to Effect behind
+ * connections/index.ts (rome-os/rome#3802), so code outside connections/
+ * reaches them only through that file.
+ */
+const CONNECTIONS_KERNEL = new Set([
+  "connections/registry.ts",
+  "connections/connection.ts",
+  "connections/grant.ts",
+  "connections/repository-db.ts",
+  "connections/expiring-renewal.ts",
+  "connections/disconnect.ts",
+  "connections/setup/manager.ts",
+  "connections/setup/session.ts",
+  "connections/setup/start.ts",
+]);
+
 export const contextEntryRules: ImportRule[] = [
+  {
+    name: "connections-state-through-index",
+    description:
+      "Connections keeps each connection's state behind connections/index.ts, which offers plain Promises, so code outside connections/ imports none of the files that keep it: registry, connection, grant, repository-db, expiring-renewal, disconnect, setup/manager, setup/session and setup/start. Tests and the test kit in test/ may. Tracked in rome-os/rome#3802.",
+    rejects: (imp) =>
+      imp.kind === "file" &&
+      CONNECTIONS_KERNEL.has(imp.to) &&
+      !imp.from.startsWith("connections/") &&
+      !isTest(imp.from) &&
+      !imp.from.startsWith("test/"),
+  },
+  {
+    name: "effect-stays-in-connections",
+    description:
+      "Only Connections uses Effect, and only behind connections/index.ts, so no file outside connections/ imports effect or an @effect/ package, and neither does the Composio source in connections/composio/, which is not part of the core. Tracked in rome-os/rome#3802.",
+    rejects: (imp) =>
+      imp.kind === "package" &&
+      (imp.specifier === "effect" ||
+        imp.specifier.startsWith("effect/") ||
+        imp.specifier.startsWith("@effect/")) &&
+      (!imp.from.startsWith("connections/") || imp.from.startsWith("connections/composio/")),
+  },
   {
     name: "channel-message-built-in-one-place",
     description:

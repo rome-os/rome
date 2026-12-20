@@ -1,7 +1,7 @@
 // Answering a sender nobody in Rome holds with the way to connect their
 // account. Vocabulary: docs/domains/participation.md#entry.
 
-import type { ConnectionRegistry } from "../../connections/registry.js";
+import type { ConnectionRegistry } from "../../connections/index.js";
 import { PrivateMessageRefused } from "../../connections/types.js";
 import { createLogger } from "../../logger.js";
 import type { UnknownSenderMessage } from "../../participation/unknown-senders.js";

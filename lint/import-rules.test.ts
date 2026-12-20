@@ -366,3 +366,45 @@ describe("checkImports with the kind rules", () => {
     ]);
   });
 });
+
+describe("checkImports with the Connections state rules", () => {
+  const at = mkdtempSync(join(tmpdir(), "import-rules-connections-state-"));
+  afterAll(() => rmSync(at, { recursive: true, force: true }));
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(at, path)), { recursive: true });
+    writeFileSync(join(at, path), text);
+  };
+  put("package.json", JSON.stringify({ type: "module" }));
+  put(
+    "tsconfig.json",
+    JSON.stringify({ compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext" } }),
+  );
+  put("src/connections/registry.ts", 'import "effect";\nexport const registry = 1;\n');
+  put("src/connections/setup/manager.ts", "export const manager = 1;\n");
+  put("src/connections/index.ts", 'export * from "./registry.js";\n');
+  put("src/connections/composio/index.ts", 'import "effect";\n');
+  put(
+    "src/chats/probe.ts",
+    [
+      'import "../connections/index.js";',
+      'import "../connections/registry.js";',
+      'import "../connections/setup/manager.js";',
+      'import "effect/Effect";',
+      "",
+    ].join("\n"),
+  );
+  put("src/chats/probe.test.ts", 'import "../connections/registry.js";\n');
+  put("src/test/kit.ts", 'import "../connections/setup/manager.js";\n');
+
+  it("keeps the state files and Effect inside connections/, tests excepted", () => {
+    const lines = checkImports(join(at, "src"), join(at, "tsconfig.json"), contextEntryRules)
+      .map(formatImportViolation)
+      .map((line) => line.replace(/ \(.*\)/, "").replace(/: .*$/, ""));
+    expect(lines).toEqual([
+      "chats/probe.ts:2 → ../connections/registry.js [connections-state-through-index]",
+      "chats/probe.ts:3 → ../connections/setup/manager.js [connections-state-through-index]",
+      "chats/probe.ts:4 → effect/Effect [effect-stays-in-connections]",
+      "connections/composio/index.ts:1 → effect [effect-stays-in-connections]",
+    ]);
+  });
+});

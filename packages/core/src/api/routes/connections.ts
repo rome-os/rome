@@ -25,9 +25,13 @@ import {
   createRomeCloudOAuthStartUrl,
   romeCloudUnavailableReason,
 } from "../../connections/oauth/rome-cloud-oauth.js";
-import type { ConnectionRegistry } from "../../connections/index.js";
-import type { GrantValue } from "../../connections/grant.js";
-import { reachedAccount } from "../../connections/connection.js";
+import {
+  type ConnectionRegistry,
+  type GrantValue,
+  reachedAccount,
+  disconnectConnection,
+  type SetupManager,
+} from "../../connections/index.js";
 import { actStatusOf } from "../../connections/acts-with-grant.js";
 import {
   type GithubAppInstall,
@@ -40,7 +44,6 @@ import {
   type NeededSetting,
 } from "../../connections/status.js";
 import type { ChatLink, Community } from "@rome/api-types/connection-kinds";
-import { disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
   CapabilityStatus,
@@ -50,7 +53,6 @@ import type {
   GrantName,
   GrantState,
 } from "../../connections/types.js";
-import type { SetupManager } from "../../connections/setup/manager.js";
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
