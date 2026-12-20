@@ -539,4 +539,17 @@ describe("ConnectCard for a Rome connection", () => {
       }),
     );
   });
+  it("starts the service's Composio sign-in when Rome's own connection beside it works", async () => {
+    working = true;
+    poll.result = false;
+    moreRows = [{ service: "mail", origin: "composio", state: null, connect: COMPOSIO(false) }];
+    renderCard(COMPOSIO(false));
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.key === "POST /api/apps/connector/connectors")).toBe(true),
+    );
+    expect(notices()).toEqual([]);
+  });
 });

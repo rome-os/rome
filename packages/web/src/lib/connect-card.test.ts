@@ -165,6 +165,27 @@ describe("readConnector", () => {
     expect(await readConnector("fax")).toBeNull();
   });
 
+  it("answers the row that does not work yet, Rome's own first, when the service has several", async () => {
+    mockApi({
+      "GET /api/concierge/connectors": () =>
+        reply({
+          connectors: [
+            { service: "notion", origin: "connection", state: "working", connect: null },
+            { service: "notion", origin: "composio", state: null, connect: { kind: "dashboard" } },
+            {
+              service: "notion",
+              origin: "connection",
+              state: "broken",
+              connect: { kind: "dashboard" },
+            },
+          ],
+          rules: {},
+        }),
+    });
+
+    expect(await readConnector("notion")).toMatchObject({ origin: "connection", state: "broken" });
+  });
+
   it("answers null when the list cannot be read", async () => {
     mockApi({ "GET /api/concierge/connectors": () => reply({}, 502) });
     expect(await readConnector("mail")).toBeNull();

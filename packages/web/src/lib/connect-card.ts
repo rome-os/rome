@@ -3,6 +3,7 @@ import type {
   ConciergeConnectorDto,
   ConciergeConnectorsResponse,
 } from "@rome/api-types/concierge";
+import { connectorOf } from "@/hooks/use-concierge-connectors";
 import type { PlatformPage } from "@/lib/external-page";
 
 // The client side of a Concierge connect card: start a service's connection from
@@ -141,8 +142,7 @@ export async function readConnector(service: string): Promise<ConciergeConnector
       cache: "no-store",
     });
     if (!res.ok) return null;
-    const { connectors } = (await res.json()) as ConciergeConnectorsResponse;
-    return connectors.find((entry) => entry.service === service) ?? null;
+    return connectorOf((await res.json()) as ConciergeConnectorsResponse, service) ?? null;
   } catch {
     return null;
   }

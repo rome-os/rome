@@ -9,6 +9,7 @@ import { ConnectorIcon } from "@/components/brand-icons/connector-icon";
 import { Button } from "@/components/ui/button";
 import {
   conciergeConnectorsQuery,
+  connectorOf,
   refreshConciergeConnectors,
 } from "@/hooks/use-concierge-connectors";
 import {
@@ -77,10 +78,7 @@ export function ConnectCard({
     ...conciergeConnectorsQuery,
     refetchOnMount: "always",
   });
-  // With several accounts of one kind, the card is about the first one that
-  // needs repair, as the card's server picks it; it works only once none does.
-  const rows = connectors?.connectors.filter((each) => each.service === service) ?? [];
-  const row = rows.find((each) => each.state !== "working") ?? rows[0];
+  const row = connectorOf(connectors, service);
   const workingNow = isFetchedAfterMount && !isError && row?.state === "working";
   const connected = phase.kind === "connected" || (phase.kind === "idle" && workingNow);
   // Until that read lands, no button: most cards in a chat's history work, and a
