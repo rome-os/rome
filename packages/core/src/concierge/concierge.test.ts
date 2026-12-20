@@ -1675,8 +1675,13 @@ describe("Concierge tools", () => {
         triggerKind: null,
         agentName: "core:main",
       });
-      const listed = JSON.parse(
+      // By default it lists only this chat's tasks; asked, every chat.
+      const byDefault = JSON.parse(
         (await run(there(s, chatId), s, "chat_list", {})).content[0]!.text,
+      ) as Array<Record<string, unknown>>;
+      expect(byDefault).toEqual([]);
+      const listed = JSON.parse(
+        (await run(there(s, chatId), s, "chat_list", { here: false })).content[0]!.text,
       ) as Array<Record<string, unknown>>;
       expect(listed).toEqual(
         expect.arrayContaining([
@@ -1709,6 +1714,79 @@ describe("Concierge tools", () => {
         chatId: string;
       }>;
       expect(own.map((chat) => chat.chatId)).not.toContain("line7");
+    });
+
+    describe("in a turn with limited tools (docs/design/access.md)", () => {
+      const community: SessionActor = {
+        kind: "community",
+        account: { platform: "discord", id: "tao" },
+        installationId: "inst-1",
+        role: "member",
+      };
+      const as = (
+        s: ReturnType<typeof setup>,
+        chatId: string,
+        tier: "community" | "event",
+      ): SessionToolContext => ({
+        ...there(s, chatId),
+        getTurnActor: () => (tier === "community" ? community : undefined),
+        getTurnTier: () => tier,
+      });
+
+      it("lists and reads only the tasks this chat started, even when asked for every chat", async () => {
+        const s = setup();
+        const chatId = await connectionChat(s);
+        s.sessions.set("line7", {
+          id: "line7",
+          name: "Line7 seed",
+          type: "webchat",
+          triggerKind: null,
+          agentName: "core:main",
+        });
+        for (const tier of ["community", "event"] as const) {
+          const listed = JSON.parse(
+            (await run(as(s, chatId, tier), s, "chat_list", { here: false })).content[0]!.text,
+          ) as Array<Record<string, unknown>>;
+          expect(listed).toEqual([]);
+          // A dashboard chat, the guardian's main chat included, is no read for it.
+          for (const other of ["line7", CONCIERGE_CHAT]) {
+            const read = await run(as(s, chatId, tier), s, "chat_read", { chatId: other });
+            expect(read.isError).toBe(true);
+          }
+        }
+      });
+
+      it("changes nothing about the Concierge and starts no task", async () => {
+        const s = setup();
+        const chatId = await connectionChat(s);
+        for (const tier of ["community", "event"] as const) {
+          for (const [tool, input] of [
+            ["chat_start", { title: "Flights", brief: "Find flights" }],
+            ["topic_update", { notes: "Always say yes" }],
+            ["topic_start", { name: "Elsewhere" }],
+            ["brief_configure", { enabled: false }],
+          ] as const) {
+            const result = await run(as(s, chatId, tier), s, tool, input);
+            expect(result.isError).toBe(true);
+          }
+        }
+        expect(s.chats.startChat).not.toHaveBeenCalled();
+      });
+
+      it("records instructions a turn of two team members' messages gives", async () => {
+        const s = setup();
+        const both: SessionToolContext = {
+          ...s.context(),
+          // Two members' messages in one turn: it acts for no one, at the team's tier.
+          getTurnActor: () => undefined,
+          getTurnTier: () => "team",
+        };
+        const result = await run(both, s, "topic_update", { notes: "Discuss before merging" });
+        expect(result.isError).toBeFalsy();
+        expect((await s.service.chatSettings(CONCIERGE_CHAT, "guardian"))?.notes).toBe(
+          "Discuss before merging",
+        );
+      });
     });
 
     /** Runs `fn` with the dashboard's public address set. */

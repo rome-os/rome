@@ -77,6 +77,7 @@ import {
   type ErrorNotification,
   type DynamicToolCallParams,
   type DynamicToolCallResponse,
+  type TurnStartParams,
 } from "./app-server-protocol.js";
 import { buildTurnInput } from "./turn-input.js";
 import {
@@ -203,6 +204,36 @@ export function codexToolOverrides(
   else config["skills.bundled.enabled"] = false;
   const writes = keeps([...SHELL_BUILTINS, "Write", "Edit"]);
   return { sandbox: writes ? "danger-full-access" : "read-only", config };
+}
+
+/**
+ * The approval policy and sandbox one turn starts with, or nothing when it
+ * keeps the thread's. A turn with limited tools (docs/design/access.md) runs
+ * `untrusted` in a read-only sandbox with no network. Codex then asks before
+ * every command it runs, even `pwd`, since it runs each through a login
+ * shell, and Rome declines every ask. Codex keeps a turn's choice for the
+ * turns after it, so the first full turn after a limited one names the
+ * thread's own again.
+ */
+export function turnToolOverrides(
+  limited: boolean,
+  afterLimited: boolean,
+  builtinTools: readonly string[] | undefined,
+  chatgptApps?: false,
+): Pick<TurnStartParams, "approvalPolicy" | "sandboxPolicy"> | undefined {
+  if (limited) {
+    return {
+      approvalPolicy: "untrusted",
+      sandboxPolicy: { type: "readOnly", networkAccess: false },
+    };
+  }
+  if (!afterLimited) return undefined;
+  const { sandbox } = codexToolOverrides(builtinTools, chatgptApps);
+  return {
+    approvalPolicy: "never",
+    sandboxPolicy:
+      sandbox === "danger-full-access" ? { type: "dangerFullAccess" } : { type: "readOnly" },
+  };
 }
 
 function buildThreadConfigurationOverrides(
@@ -750,6 +781,9 @@ export class CodexAppServerProvider implements ModelProvider {
     // be replaced.
     let contaminatedReason: string | null = null;
     let activeTurn: ActiveTurn | null = null;
+    // Whether the last turn started here ran with limited tools, so the next
+    // full turn puts the thread's own policy back.
+    let lastTurnLimited = false;
     let sourceStarted: Promise<void> = Promise.resolve();
     let resolveSourceStarted: (() => void) | undefined;
     let lastCheckpointId: string | undefined;
@@ -1243,6 +1277,14 @@ export class CodexAppServerProvider implements ModelProvider {
         // under the current login, and surfaces as a transient failure to retry.
         if (logins.size > 1) throw new LoginChangedError();
         const [expectedLogin] = logins;
+        const limited = params.builtinGate?.limited() === true;
+        const toolOverrides = turnToolOverrides(
+          limited,
+          lastTurnLimited,
+          params.config.builtinTools,
+          params.config.chatgptApps,
+        );
+        lastTurnLimited = limited;
         const started = (await this.appServerManager.requestForThread(
           tid,
           Method.turnStart,
@@ -1256,6 +1298,7 @@ export class CodexAppServerProvider implements ModelProvider {
             effort,
             ...(params.config.outputSchema ? { outputSchema: params.config.outputSchema } : {}),
             ...(inputs[0]?.inputId ? { clientUserMessageId: inputs[0].inputId } : {}),
+            ...toolOverrides,
           },
           { expectedLogin },
         )) as { turn?: { id?: string } } | undefined;

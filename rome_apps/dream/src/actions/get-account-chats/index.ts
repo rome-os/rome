@@ -214,7 +214,10 @@ export function createAction(
           const lines = await reads.transcript(chat.sessionId, { since });
           // The account the session speaks as, by its channel.
           const ownAccount = chat.channel ? (accounts.get(chat.channel.name) ?? null) : null;
-          for (const line of lines.slice(-MESSAGES_PER_CHAT)) {
+          // What someone outside the team said never becomes memory, so Dream
+          // never reads it (docs/design/access.md).
+          const fromTeam = lines.filter((line) => line.fromTeam !== false);
+          for (const line of fromTeam.slice(-MESSAGES_PER_CHAT)) {
             // A chat can hold several of Rome's accounts, each with its own
             // agent, so only this session's account's lines are its agent's.
             // Where the account is unknown, no line names an agent.
@@ -237,7 +240,7 @@ export function createAction(
               sender_id: line.senderId,
               content: line.content,
               created_at: Math.floor(line.createdAt.getTime() / 1000),
-              chat_total: lines.length,
+              chat_total: fromTeam.length,
             });
           }
         }

@@ -34,6 +34,8 @@ function subagentSession(child: AgentSession): SubagentSession {
           initiatedBy: "system",
           // The subagent acts for the person its parent turn acts for.
           ...(context.actor ? { actor: context.actor } : {}),
+          // A subagent of a turn with limited tools runs with the same limits.
+          ...(context.tier ? { tier: context.tier } : {}),
         },
       );
       return {

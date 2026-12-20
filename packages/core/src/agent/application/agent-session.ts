@@ -52,6 +52,14 @@ import {
 import { type ForkOpening, type ForkRequest, keepsFork, openFork } from "../domain/fork.js";
 import { type TurnFacts, type PushLevel, type TurnActor, sameActor } from "../domain/turn-facts.js";
 import {
+  isLimitedTier,
+  tierOf,
+  turnTierBlock,
+  type TurnOrigin,
+  type TurnTier,
+} from "../domain/turn-tier.js";
+import { limitedBuiltinRefusal } from "./limited-builtins.js";
+import {
   NO_ROME_TOOLS,
   type RomeTool,
   type RomeToolDefinition,
@@ -69,6 +77,7 @@ import {
   type McpServerConfig,
   type ModelSession,
   type ModelSessionParams,
+  type BuiltinToolGate,
   type ModelReasoningEffort,
   type ProviderId,
 } from "../domain/model-port.js";
@@ -293,6 +302,11 @@ export interface SendTurnOptions {
    * arrives. Absent, the turn acts for no one.
    */
   actor?: TurnActor;
+  /** What started the turn when no person did, when that changes its tier. */
+  origin?: TurnOrigin;
+  /** The turn's tier, when the input queue settled it from several inputs.
+   *  Absent, it follows `actor` and `origin` (docs/design/access.md). */
+  tier?: TurnTier;
   /** The Concierge task the turn reports on, which no message of the owner started (TurnFacts.reportedTask). */
   reportedTask?: string;
   /**
@@ -469,6 +483,12 @@ interface ManagerDeps {
    * Read at open and before each turn. Absent, none does.
    */
   onRomeCredits?: () => boolean;
+  /**
+   * The folder the files people send in a chat are saved in, which a turn
+   * with limited tools may still read (docs/design/access.md). Absent,
+   * such a turn reads no file.
+   */
+  chatAttachmentDir?: (thread: ThreadContext | undefined) => string | undefined;
   /**
    * The provider a session is held on, by its channelThreadKey: the guardian
    * changed the default without moving existing chats, or kept one chat on a
@@ -1000,6 +1020,8 @@ interface TurnExecRefs {
   bindTurnCtx: <T>(fn: () => T) => T;
   /** Who the running turn acts for; its subagents' turns act for the same person. */
   getActor: () => TurnActor | undefined;
+  /** The running turn's tier; its subagents' turns run at the same one. */
+  getTier: () => TurnTier;
   isLive?: () => boolean;
   captureTaskInputLiveness?: () => () => boolean;
 }
@@ -1239,6 +1261,7 @@ function sessionSetupOf(
         sharedContext: () => opening.sharedContext,
         pushLevel: () => undefined,
         actor: () => undefined,
+        tier: () => "rome",
         reportedTask: () => undefined,
         inTurn: (fn) => fn(),
       };
@@ -1683,6 +1706,7 @@ async function openSession(
     attachSubagentCall: (toolUseId, call) => impl.addSubagentCall(toolUseId, call),
     bindTurnCtx: inCurrentTurnCtx,
     getActor: () => impl.currentTurnActorRef,
+    getTier: () => impl.currentTurnTierRef,
     isLive: () => impl.currentTurnLiveRef,
     captureTaskInputLiveness: () => impl.captureTaskInputLiveness(),
   };
@@ -1713,6 +1737,7 @@ async function openSession(
     sharedContext: refs.getSharedContext,
     pushLevel,
     actor: refs.getActor,
+    tier: refs.getTier,
     live: () => refs.isLive?.() === true,
     captureTaskInputLiveness: refs.captureTaskInputLiveness,
     reportedTask,
@@ -1755,6 +1780,7 @@ async function openSession(
             sharedContext: refs.getSharedContext(),
           },
           actor: refs.getActor(),
+          tier: refs.getTier(),
         });
         try {
           refs.attachSubagentCall(toolContext.toolUseId, call);
@@ -1785,6 +1811,18 @@ async function openSession(
   const liveRomeTools = (sessionTools: readonly RomeTool[], setup: PreparedSetup = active) =>
     romeTools(sessionExecRefs, { hasSpeaker: true, sessionTools, defers: true }, liveTurn, setup);
 
+  // A turn a community account or an outside event started runs with limited
+  // builtins, whichever provider runs it (docs/design/access.md).
+  const builtinGate: BuiltinToolGate = {
+    limited: () => impl !== undefined && isLimitedTier(impl.currentTurnTierRef),
+    refusal: async (tool, input) =>
+      builtinGate.limited()
+        ? limitedBuiltinRefusal(tool, input, {
+            attachmentDir: deps.chatAttachmentDir?.(impl.currentTurnThreadContextRef),
+          })
+        : null,
+  };
+
   // The one builder of a backend's params, for an open and a renewal alike:
   // every provider-visible field reads `setup`, the same object its
   // fingerprint came from.
@@ -1813,6 +1851,7 @@ async function openSession(
       maxTurns: setup.source.definition.maxTurns,
     },
     tools,
+    builtinGate,
     // A thread resumes only on the provider that named it; another provider
     // starts a new one.
     thread:
@@ -1975,6 +2014,7 @@ async function openSession(
       // OTel context instead of re-binding into a source turn's span.
       bindTurnCtx: (fn) => fn(),
       getActor: () => fork.actor,
+      getTier: () => tierOf(fork.actor),
     };
     const liveOpenParams = lastOpenParams;
     return {
@@ -2322,6 +2362,8 @@ interface TurnSink {
   initiatedBy?: "user" | "system";
   pushLevel?: PushLevel;
   actor?: TurnActor;
+  /** The turn's tier, settled when it starts. */
+  tier: TurnTier;
   reportedTask?: string;
   /** SendTurnOptions.opening. */
   opening?: string;
@@ -2708,6 +2750,11 @@ class AgentSessionImpl implements AgentSession {
 
   get currentTurnActorRef(): TurnActor | undefined {
     return this.currentSink?.actor;
+  }
+
+  /** The running turn's tier, or `rome` between turns. */
+  get currentTurnTierRef(): TurnTier {
+    return this.currentSink?.tier ?? "rome";
   }
 
   get currentTurnLiveRef(): boolean {
@@ -4138,6 +4185,7 @@ class AgentSessionImpl implements AgentSession {
       initiatedBy: options?.initiatedBy ?? "user",
       pushLevel: options?.pushLevel,
       actor: options?.actor,
+      tier: options?.tier ?? tierOf(options?.actor, options?.origin),
       reportedTask: options?.reportedTask,
       ...(options?.opening ? { opening: options.opening } : {}),
       ...(options?.askedByGuardian ? { askedByGuardian: true as const } : {}),
@@ -4427,6 +4475,8 @@ class AgentSessionImpl implements AgentSession {
       // Owed until a turn that carries them returns a result.
       if (this.deviceRulesDropped) sink.carriesDeviceRules = true;
       if (settingsOpening) userPrompt = `${settingsOpening}\n\n${userPrompt}`;
+      const tierBlock = turnTierBlock(sink.tier);
+      if (tierBlock) userPrompt = `${tierBlock}\n\n${userPrompt}`;
       const deviceFolderBlock = buildDeviceFolderBlock(tc, { withRules });
       if (deviceFolderBlock) {
         userPrompt = `${deviceFolderBlock}\n\n${userPrompt}`;

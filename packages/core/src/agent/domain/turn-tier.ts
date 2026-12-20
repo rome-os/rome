@@ -1,0 +1,49 @@
+// A turn's tier: what its tools may reach, from who or what started it.
+// Contract: docs/design/access.md.
+
+import type { TurnActor } from "./turn-facts.js";
+
+/**
+ * - `team`: the guardian or a member asked, in their own words.
+ * - `rome`: work Rome started itself or for its owner, such as a task's report.
+ * - `community`: a community account asked.
+ * - `event`: something from outside started it, such as a mail alert.
+ */
+export type TurnTier = "team" | "rome" | "community" | "event";
+
+/** What started a turn no person asked for. Only `event` changes its tier. */
+export type TurnOrigin = "event";
+
+const RANK: Readonly<Record<TurnTier, number>> = { community: 0, event: 1, rome: 2, team: 3 };
+
+/** The tier of one input, from who asked and what started it. */
+export function tierOf(actor: TurnActor | undefined, origin?: TurnOrigin): TurnTier {
+  if (actor?.kind === "community") return "community";
+  if (origin === "event") return "event";
+  if (actor?.kind === "guardian" || actor?.kind === "visitor") return "team";
+  return "rome";
+}
+
+/** The tier of a turn that holds every one of `tiers`: the lowest of them. */
+export function lowestTier(tiers: readonly TurnTier[]): TurnTier {
+  return tiers.reduce<TurnTier>((low, tier) => (RANK[tier] < RANK[low] ? tier : low), "team");
+}
+
+/** Whether a turn of `tier` runs with limited tools: no shell, no files, a short list of actions. */
+export function isLimitedTier(tier: TurnTier): tier is "community" | "event" {
+  return tier === "community" || tier === "event";
+}
+
+/** Whether inputs of tiers `a` and `b` run with the same tools, so one may join a turn of the other. */
+export function sameTools(a: TurnTier, b: TurnTier): boolean {
+  return isLimitedTier(a) || isLimitedTier(b) ? a === b : true;
+}
+
+/**
+ * The line a turn with limited tools opens with, so the agent knows its tools
+ * are limited and what it may say (docs/design/access.md). Null for a
+ * turn of any other tier.
+ */
+export function turnTierBlock(tier: TurnTier): string | null {
+  return isLimitedTier(tier) ? `<turn_tier tier="${tier}"/>` : null;
+}

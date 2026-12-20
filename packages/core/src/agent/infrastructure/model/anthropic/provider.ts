@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { DEFAULT_REASONING_EFFORT } from "@rome-os/app-runtime";
 import type {
   EffortLevel,
+  HookCallbackMatcher,
   Query,
   SDKAssistantMessage,
   SDKMessage,
@@ -16,6 +17,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentContextUsage, AgentEvent, AgentPlan } from "../../../../types.js";
 import type {
+  BuiltinToolGate,
   ModelProvider,
   ModelSession,
   ModelSessionParams,
@@ -94,6 +96,33 @@ export const CLAUDE_AGENT_SDK_ENV = {
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
   BASH_MAX_TIMEOUT_MS: "3600000",
 } as const;
+
+/**
+ * The PreToolUse hook that asks Rome before each tool call whether the
+ * running turn may make it. A hook's deny holds under `bypassPermissions`,
+ * which the sessions run in, so a refused call never runs.
+ */
+function builtinGateHooks(gate: BuiltinToolGate): HookCallbackMatcher[] {
+  return [
+    {
+      hooks: [
+        async (input) => {
+          if (input.hook_event_name !== "PreToolUse") return {};
+          const refusal = await gate.refusal(input.tool_name, input.tool_input);
+          return refusal
+            ? {
+                hookSpecificOutput: {
+                  hookEventName: "PreToolUse" as const,
+                  permissionDecision: "deny" as const,
+                  permissionDecisionReason: refusal,
+                },
+              }
+            : {};
+        },
+      ],
+    },
+  ];
+}
 
 export const CLAUDE_AGENT_SDK_SETTINGS = {
   attribution: {
@@ -644,6 +673,9 @@ export class AnthropicProvider implements ModelProvider {
         env: queryEnv,
         maxTurns,
         tools: params.config.builtinTools ?? [],
+        ...(params.builtinGate
+          ? { hooks: { PreToolUse: builtinGateHooks(params.builtinGate) } }
+          : {}),
         mcpServers,
         // Only the servers above. Without this, a claude.ai subscription login
         // also loads that account's claude.ai connectors (Gmail, Drive, ...).

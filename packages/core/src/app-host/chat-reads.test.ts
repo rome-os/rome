@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import type { SessionActor } from "../access/session-actor.js";
+import { inviteMember, memberContext } from "../access/application/members.js";
 import type { ChatReads } from "@rome-os/app-runtime/chats";
 import type { ChatRef } from "../chats/storage/place.js";
 import { WebChatRepository } from "../webchat/repository.js";
@@ -227,6 +228,28 @@ describe("appChatReads", () => {
 
     it("is empty for a session Rome does not hold", async () => {
       expect(await reads.transcript("nobody")).toEqual([]);
+    });
+
+    it("tells whether each sender is on the team, as Access answers now", async () => {
+      const ctx = memberContext(testDb.db);
+      const member = await inviteMember(ctx, "bo@example.com");
+      await ctx.identity.addAccount(member.id, { platform: "telegram", accountId: "bo" });
+      telegramBot();
+      const group = fixture.chat("telegram", "-100", "group", "Ops");
+      fixture.speaker({ id: "s-1", chat: group, accountId: "rome-bot", createdAt: at(0) });
+      fixture.say({ id: "m-1", chat: group, from: "bo", at: at(2_000) });
+      fixture.say({ id: "m-2", chat: group, from: "tao", at: at(2_001) });
+      fixture.say({ id: "m-3", chat: group, from: "rome-bot", agent: "main", at: at(2_002) });
+      const dashboard = dashboardChat("chat-1");
+      fixture.say({ id: "u-1", chat: dashboard, from: "guardian", at: at(2_000) });
+
+      const lines = await reads.transcript("s-1");
+      expect(lines.map((line) => [line.key, line.fromTeam])).toEqual([
+        ["m-1", true],
+        ["m-2", false],
+        ["m-3", undefined],
+      ]);
+      expect((await reads.transcript("chat-1"))[0]?.fromTeam).toBe(true);
     });
   });
 

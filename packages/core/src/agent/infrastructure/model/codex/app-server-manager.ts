@@ -472,6 +472,8 @@ export class CodexAppServerManager {
     ) {
       return { decision: "decline" };
     }
+    // More permissions for a command: none is granted.
+    if (method === ServerRequestMethod.permissionsApproval) return { permissions: {} };
     if (method === ServerRequestMethod.requestUserInput) return { answers: [] };
     if (method !== ServerRequestMethod.dynamicToolCall) return {};
 

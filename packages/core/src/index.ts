@@ -576,6 +576,7 @@ import {
 import { messagesSaid } from "./sessions/messages-said.js";
 import { ChatsWebChatRepository } from "./webchat/chats-webchat-repository.js";
 import type { MessagePageCursor } from "./webchat/repository.js";
+import { chatAttachmentDirectory } from "./connections/inbound/attachment-files.js";
 
 async function main() {
   const config = loadConfig();
@@ -1745,6 +1746,11 @@ async function main() {
         runsOnRomeCredits(defaultProviders.current(), defaultProviders.signedIn()),
       // A conversation the guardian left on a provider when the default changed stays there.
       heldProvider: (key) => chatProviders.heldProvider(key),
+      // A turn with limited tools still reads the files sent in its own chat.
+      chatAttachmentDir: (thread) =>
+        thread?.channel && thread.threadId
+          ? chatAttachmentDirectory(thread.channel, thread.threadId)
+          : undefined,
       systemPrompts,
       modelResolver,
       networkMcpServers: () => capabilityDiscovery.getCdpMcpServers(),

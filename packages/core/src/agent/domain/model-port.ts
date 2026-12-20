@@ -175,8 +175,22 @@ export interface ModelSessionConfig {
   maxTurns?: number;
 }
 
+/**
+ * Port. Whether the running turn's builtin tools may run, by its tier
+ * (docs/design/access.md). Read when each turn starts and before each
+ * builtin call, so one session's turns of different tiers each get their own.
+ */
+export interface BuiltinToolGate {
+  /** Whether the running turn's builtin tools are limited. */
+  limited(): boolean;
+  /** Why the running turn may not make this builtin call, or null when it may. */
+  refusal(tool: string, input: unknown): Promise<string | null>;
+}
+
 export interface ModelSessionParams {
   config: ModelSessionConfig;
+  /** Absent, every builtin call runs. */
+  builtinGate?: BuiltinToolGate;
   /**
    * The tools Rome serves the model for this session. The provider mounts
    * each group and calls back with what the model sent; what a tool does and

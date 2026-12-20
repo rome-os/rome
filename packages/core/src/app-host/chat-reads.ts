@@ -14,6 +14,11 @@ import { CHAT_MESSAGES, CHATS } from "../chats/storage/messages-sql.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import { romeAgentMessages } from "../db/schema/system.js";
+import {
+  type MemberContext,
+  memberContext,
+  memberOfAccount,
+} from "../access/application/members.js";
 import type { ChatReadModel } from "../webchat/chat-read-model.js";
 
 export interface AppChatReadsDeps {
@@ -23,6 +28,7 @@ export interface AppChatReadsDeps {
 }
 
 export function appChatReads(deps: AppChatReadsDeps): ChatReads {
+  const members = memberContext(deps.db);
   return {
     recentChats: async ({ since, where }) => recentChats(deps.db, since, where),
     async transcript(sessionId, input = {}) {
@@ -30,22 +36,59 @@ export function appChatReads(deps: AppChatReadsDeps): ChatReads {
         (await deps.reads.chatTranscript(sessionId)) ??
         (await deps.reads.sessionTranscript(sessionId));
       const since = input.since?.getTime() ?? Number.NEGATIVE_INFINITY;
-      return transcript.lines
-        .filter((line) => line.createdAt.getTime() >= since)
-        .map(
-          (line): ChatLine => ({
-            key: line.id,
-            turnId: line.turnId,
-            role: line.role,
-            senderId: line.senderAccountId,
-            senderName: line.senderName,
-            content: line.content,
-            createdAt: line.createdAt,
-          }),
-        );
+      const lines = transcript.lines.filter((line) => line.createdAt.getTime() >= since);
+      const fromTeam = await teamSenders(deps.db, members, sessionId, lines);
+      return lines.map(
+        (line): ChatLine => ({
+          key: line.id,
+          turnId: line.turnId,
+          role: line.role,
+          senderId: line.senderAccountId,
+          senderName: line.senderName,
+          ...(line.role !== "assistant" && line.senderAccountId !== null
+            ? { fromTeam: fromTeam.get(line.senderAccountId) ?? false }
+            : {}),
+          content: line.content,
+          createdAt: line.createdAt,
+        }),
+      );
     },
     traces: (sessionId) => traces(deps, sessionId),
   };
+}
+
+/**
+ * Whether each sender of `lines` is the guardian or a member, by account id.
+ * On the dashboard only they write. Elsewhere Access answers for each account
+ * on the platform of the chat session `sessionId` stands in, as it is now.
+ */
+async function teamSenders(
+  db: DrizzleDb,
+  members: MemberContext,
+  sessionId: string,
+  lines: readonly { role: string; senderAccountId: string | null }[],
+): Promise<Map<string, boolean>> {
+  const senders = new Set(
+    lines.flatMap((line) =>
+      line.role !== "assistant" && line.senderAccountId !== null ? [line.senderAccountId] : [],
+    ),
+  );
+  const team = new Map<string, boolean>();
+  if (senders.size === 0) return team;
+  const platform =
+    db.get<{ platform: string }>(sql`
+      SELECT c.platform FROM rome_sessions s JOIN ${CHATS} c ON c.id = s.chat_id
+      WHERE s.id = ${sessionId}
+    `)?.platform ?? DASHBOARD_PLATFORM;
+  for (const id of senders) {
+    team.set(
+      id,
+      platform === DASHBOARD_PLATFORM
+        ? true
+        : (await memberOfAccount(members, { platform, accountId: id })) !== null,
+    );
+  }
+  return team;
 }
 
 interface RecentRow {

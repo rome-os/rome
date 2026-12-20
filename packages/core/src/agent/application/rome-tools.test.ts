@@ -17,6 +17,7 @@ const TURN: TurnFacts = {
   sharedContext: () => undefined,
   pushLevel: () => undefined,
   actor: () => undefined,
+  tier: () => "rome",
   reportedTask: () => undefined,
   inTurn: (fn) => fn(),
 };

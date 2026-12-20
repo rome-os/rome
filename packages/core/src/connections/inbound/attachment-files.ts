@@ -232,11 +232,18 @@ export type IncomingAttachmentOwner = Pick<
 
 export function getIncomingAttachmentDirectory(message: IncomingAttachmentOwner): string {
   return join(
+    chatAttachmentDirectory(message.channel, message.chatId),
+    safePathSegment(message.messageId),
+  );
+}
+
+/** The folder every file sent in one chat is saved under, a folder per message. */
+export function chatAttachmentDirectory(channel: string, chatId: string): string {
+  return join(
     getProfileMemoryDir(),
     "channel-attachments",
-    safePathSegment(message.channel),
-    safePathSegment(message.chatId),
-    safePathSegment(message.messageId),
+    safePathSegment(channel),
+    safePathSegment(chatId),
   );
 }
 

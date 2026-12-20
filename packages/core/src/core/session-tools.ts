@@ -1,5 +1,5 @@
 import type { SessionActor } from "../access/session-actor.js";
-import type { RomeTool, WidgetDrawing } from "../agent/index.js";
+import type { RomeTool, TurnTier, WidgetDrawing } from "../agent/index.js";
 import type { NotifyLevel } from "../instance/notify-client.js";
 import type { ThreadContext } from "./types.js";
 
@@ -26,6 +26,8 @@ export interface SessionToolContext {
   getTurnReportedTask(): string | undefined;
   /** Who the running turn acts for, or undefined for a turn no person started. */
   getTurnActor?(): SessionActor | undefined;
+  /** What the running turn's tools may reach (docs/design/access.md). */
+  getTurnTier?(): TurnTier;
   /** Capture at tool-handler entry, before async setup. The sender refuses a changed source. */
   captureTaskInput?(): TaskInputSender;
 }

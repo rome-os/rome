@@ -4,7 +4,7 @@ import type {
   RunParams as SdkRunParams,
 } from "@rome-os/app-runtime";
 import type { NotifyLevel } from "../instance/notify-client.js";
-import type { ModelReasoningEffort, TurnActor } from "../agent/index.js";
+import type { ModelReasoningEffort, TurnActor, TurnOrigin } from "../agent/index.js";
 import type { AgentEvent } from "../types.js";
 
 export type { ForkRunMode, ForkSourceCheckpoint, ThreadContext } from "@rome-os/app-runtime";
@@ -19,6 +19,8 @@ export interface RunParams extends SdkRunParams {
   pushLevel?: NotifyLevel;
   /** Who the turn acts for, such as the person whose reminder woke it. Absent, no one. */
   actor?: TurnActor;
+  /** What started the turn when no person did, when that limits its tools (docs/design/access.md). */
+  origin?: TurnOrigin;
   /** The id of the one Concierge task this turn reports on. Absent, it
    *  reports on none or on several. */
   reportedTask?: string;

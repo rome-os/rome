@@ -605,6 +605,9 @@ export interface SystemTurnOptions {
   taskIds?: readonly string[];
   /** The turn's reasoning effort over the Concierge's own. Absent, the Concierge's. */
   reasoningEffort?: "low" | "high";
+  /** `event` when something from outside started the turn, such as a mail
+   *  alert or a digest: its tools are limited (docs/design/access.md). */
+  origin?: "event";
 }
 
 /**
