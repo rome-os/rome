@@ -20,17 +20,14 @@ export function ConciergeUnreadPill({
   scroller,
   content,
   count,
-  more,
   anchored,
   onJump,
 }: {
   scroller: HTMLElement | null;
   /** The transcript element, which holds the divider. */
   content: HTMLElement | null;
-  /** The unread messages loaded so far. */
+  /** How many replies were unread at open, as the server counts them. */
   count: number;
-  /** More unread messages wait on an older page, so `count` reads as "N+". */
-  more: boolean;
   anchored: boolean;
   onJump: () => void;
 }) {
@@ -89,7 +86,7 @@ export function ConciergeUnreadPill({
   }, [scroller, content, anchored, phase]);
 
   if (phase !== "shown") return null;
-  const label = more ? `${count}+` : String(count);
+  const label = String(count);
   return (
     <Button
       variant="outline"

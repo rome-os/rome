@@ -938,10 +938,9 @@ export function Chat({
     [messages, mainSessionId, mainIdentity],
   );
   const { displayMessages, identityBySession, interactionResults } = view;
-  const olderRemains = mainSessionId ? hasOlder(mainSessionId) : false;
   const unread = useMemo(
-    () => (unreadAtOpen ? summarizeUnread(displayMessages, unreadAtOpen, olderRemains) : null),
-    [displayMessages, unreadAtOpen, olderRemains],
+    () => (unreadAtOpen ? summarizeUnread(displayMessages, unreadAtOpen) : null),
+    [displayMessages, unreadAtOpen],
   );
   // The main session's id, empty while a draft has none. Keys the running turn
   // and live stream (send, stop, reattach, live trace, onSessionMessage).
@@ -3706,7 +3705,6 @@ export function Chat({
                     scroller={scrollerEl}
                     content={contentEl}
                     count={unread.count}
-                    more={unread.more}
                     anchored={unread.firstId !== null}
                     onJump={showUnreadDivider}
                   />

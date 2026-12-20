@@ -11,24 +11,18 @@ export interface UnreadAtOpen {
   firstId: string | null;
 }
 
-/** The unread messages of a chat at open, as far as its loaded history shows them. */
+/** The unread replies of a chat at open, placed among its loaded history. */
 export interface UnreadSummary {
   /** The first unread message, or null while it is on an older page. */
   firstId: string | null;
   count: number;
-  /** Whether the first unread message waits on an older page. */
-  more: boolean;
 }
 
 /** Where the "New messages" line goes among the loaded `messages`, and the count its pill shows. */
-export function summarizeUnread(
-  messages: ChatMessage[],
-  open: UnreadAtOpen,
-  hasOlder: boolean,
-): UnreadSummary | null {
+export function summarizeUnread(messages: ChatMessage[], open: UnreadAtOpen): UnreadSummary | null {
   if (open.count === 0) return null;
   const loaded = open.firstId !== null && messages.some((message) => message.id === open.firstId);
-  return { firstId: loaded ? open.firstId : null, count: open.count, more: !loaded && hasOlder };
+  return { firstId: loaded ? open.firstId : null, count: open.count };
 }
 
 /** The longest the chat waits for what was unread before the chat is marked read anyway. */
