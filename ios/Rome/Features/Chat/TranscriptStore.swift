@@ -550,7 +550,9 @@ final class TranscriptStore {
     }
 
     private func summarizeUnread() {
-        unread = openUnread.flatMap { UnreadSummary(of: $0, in: messages, hasOlder: hasOlder) }
+        // Until the catch-up read is in, a new reply missing from the rows
+        // would pass for one on an older page.
+        unread = needsFetch ? nil : openUnread.flatMap { UnreadSummary(of: $0, in: messages, hasOlder: hasOlder) }
         // No line drawn yet, its message on an older page: the pill shows as
         // for a line above the screen.
         if let unread, unread.firstId == nil { unreadPill.dividerAbove(true) }
@@ -1807,8 +1809,14 @@ final class TranscriptStore {
 struct UnreadSummary: Equatable, Sendable {
     /// The first one; nil while it is on an older page.
     var firstId: String?
-    /// How many the server counted.
+    /// How many the server counted, at most `cap`.
     var count: Int
+
+    /// Where the server stops counting (`CONCIERGE_UNREAD_CAP`).
+    static let cap = 100
+
+    /// The server stopped counting: the pill says "99+".
+    var capped: Bool { count >= Self.cap }
 }
 
 extension UnreadSummary {

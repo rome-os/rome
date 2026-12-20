@@ -1139,6 +1139,16 @@
         }
       }
     },
+    "99+ new messages" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "99+ 条新消息"
+          }
+        }
+      }
+    },
     "%lld readings" : {
       "localizations" : {
         "zh-Hans" : {

@@ -78,7 +78,13 @@ struct UnreadPillButton: View {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.up")
                             .romeFont(12, .semibold)
-                        Text("\(unread.count) new messages")
+                        Group {
+                            if unread.capped {
+                                Text("99+ new messages")
+                            } else {
+                                Text("\(unread.count) new messages")
+                            }
+                        }
                         .romeFont(13, .semibold)
                         .lineLimit(1)
                     }

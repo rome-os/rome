@@ -926,6 +926,35 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         store.stop()
     }
 
+    @Test func backFromTheBackgroundTheLineWaitsForTheCatchUpRead() async {
+        let backend = backendWithLongChat()
+        backend.unreadValue = UnreadAtOpen(count: 0, firstId: nil)
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        store.markRead()
+        await store.reload()
+        for _ in 0..<100 where backend.reads.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.hasOlder)
+
+        // Back in front, what is unread comes before the catch-up read: the
+        // new reply is missing from the rows but not on an older page.
+        store.leftForBackground()
+        backend.stored.append(chatMessage(50))
+        backend.unreadValue = UnreadAtOpen(count: 1, firstId: "m50")
+        store.chatShown()
+        store.markRead()
+        for _ in 0..<100 where backend.reads.count < 2 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.unread == nil)
+        #expect(store.unreadPill.phase != .shown)
+
+        await store.reload()
+        #expect(store.unread == UnreadSummary(firstId: "m50", count: 1))
+    }
+
     @Test func thePillsSearchStopsWhenTheChatCloses() async {
         let backend = FakeBackend()
         backend.stored = (0..<200).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }

@@ -334,6 +334,11 @@ private func replying(to original: String) -> [String: Any] { ["type": "reply_to
         #expect(UnreadSummary(of: UnreadAtOpen(count: 0, firstId: nil), in: messages, hasOlder: true) == nil)
     }
 
+    @Test func aCountAtTheServersCapReads99Plus() {
+        #expect(!UnreadSummary(firstId: nil, count: 99).capped)
+        #expect(UnreadSummary(firstId: nil, count: 100).capped)
+    }
+
     @Test func theLineSitsUnderItsTimeSeparatorAndEndsTheRunBeforeIt() {
         let messages = [
             message("a1", [replying(to: "u"), text("one")], at: 60 * 90),
