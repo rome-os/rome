@@ -435,9 +435,10 @@ private final class TopicSocket: @unchecked Sendable {
         }
     }
 
-    func waitFor(_ count: Int, matching matches: @Sendable (String) -> Bool = { _ in true }) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < deadline {
+    // Poll on the same actor that sends retries. Time spent waiting for
+    // other tests on that actor must not exhaust the poll budget.
+    @MainActor func waitFor(_ count: Int, matching matches: (String) -> Bool = { _ in true }) async throws {
+        for _ in 0..<500 {
             if sent.filter(matches).count >= count { return }
             try await Task.sleep(for: .milliseconds(10))
         }

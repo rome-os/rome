@@ -351,6 +351,15 @@ private struct AppearHost: View {
         #expect(abs(after - before) < 1, "\(anchorId) moved from \(before) to \(after)")
     }
 
+    private final class PagingHost: UIHostingController<AppearHost> {
+        private(set) var appeared = false
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            appeared = true
+        }
+    }
+
     /// A drag that stops a status-bar scroll short of the top: UIKit never
     /// reports the top reached, and older pages still load after it.
     @Test func aDragAfterAStatusBarTapStillLoadsOlderPages() async throws {
@@ -365,7 +374,7 @@ private struct AppearHost: View {
         await store.loadOlder()
         let held = store.messages.count
         try #require(held == 2 * TranscriptStore.pageSize && store.hasOlder)
-        let host = UIHostingController(rootView: AppearHost(store: store, seen: Appearances()))
+        let host = PagingHost(rootView: AppearHost(store: store, seen: Appearances()))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
@@ -380,14 +389,13 @@ private struct AppearHost: View {
         var ready: UIScrollView?
         for _ in 0..<400 {
             window.layoutIfNeeded()
-            if let list = ColdLaunchAnchorTests.transcript(in: host.view),
+            if host.appeared, let list = ColdLaunchAnchorTests.transcript(in: host.view),
                list.contentOffset.y + list.adjustedContentInset.top > 1,
                abs(list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.maxY) < 1 {
                 ready = list
                 break
             }
-            await Task.yield()
-            runLoopTurn()
+            try await Task.sleep(for: .milliseconds(10))
         }
         let scroll = try #require(ready)
         try #require(store.messages.count == held && !store.loadingOlder)
