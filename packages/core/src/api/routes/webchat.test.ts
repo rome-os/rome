@@ -308,6 +308,17 @@ describe("Webchat API", () => {
     expect(marked.mock.calls.flat()).toEqual(["concierge", "shared"]);
     expect(changed).toEqual(["concierge", "shared"]);
 
+    // Only its owner is told what it has unread: the read leaves it for them.
+    rs.spyOn(deps.webchatRepo, "unreadAtOpen").mockResolvedValue({ count: 3, firstId: "x" });
+    const unreadAtOpen = async (actor: typeof guardian | typeof visitor) =>
+      (
+        (await (
+          await runWithSessionActor(actor, () => app.request("/chat/sessions/concierge"))
+        ).json()) as { unreadAtOpen: unknown }
+      ).unreadAtOpen;
+    expect(await unreadAtOpen(visitor)).toEqual({ count: 0, firstId: null });
+    expect(await unreadAtOpen(guardian)).toEqual({ count: 3, firstId: "x" });
+
     const listed = async (actor: typeof guardian | typeof visitor) =>
       (
         (await (

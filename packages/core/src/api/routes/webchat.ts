@@ -3479,13 +3479,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if ("response" in continuable && !onConnection) return continuable.response;
     const session =
       onConnection?.session ?? (continuable as { session: StoredWebchatSession }).session;
+    // What a chat has unread is its owner's, as its read is. A chat on a
+    // connection keeps no read mark, so nothing in it is unread.
+    const owner = privateOwnerOf(session);
+    const ownUnread = !onConnection && (owner === null || owner === (await currentChatOwner()));
     const [messageCount, stored, unreadAtOpen] = await Promise.all([
       deps.webchatRepo.getMessageCount(sessionId),
       deps.webchatRepo.listedStateOf(sessionId),
-      // A chat on a connection keeps no read mark, so nothing in it is unread.
-      onConnection
-        ? { count: 0, firstId: null }
-        : deps.webchatRepo.unreadAtOpen(sessionId, CONCIERGE_UNREAD_CAP),
+      ownUnread
+        ? deps.webchatRepo.unreadAtOpen(sessionId, CONCIERGE_UNREAD_CAP)
+        : { count: 0, firstId: null },
     ]);
     const runtimeSession = await deps.sessionRepository.current(
       chatSessionKey(session),
