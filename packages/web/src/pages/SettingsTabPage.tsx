@@ -38,6 +38,7 @@ import { relativeTime } from "@/lib/routine-language";
 import { cn } from "@/lib/utils";
 import {
   Check,
+  ChevronDown,
   Coins,
   Copy,
   CreditCard,
@@ -49,6 +50,7 @@ import {
   Palette,
   RefreshCw,
   Sun,
+  TriangleAlert,
   WalletCards,
   X,
 } from "lucide-react";
@@ -64,6 +66,7 @@ import {
 import { Spinner } from "@rome-os/ui/spinner";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -971,14 +974,12 @@ function DeveloperSettingsSection({
   const { t } = useTranslation("settings");
 
   return (
-    <>
-      <SettingsGroup title={t("advanced.developerSettings.title")}>
-        <FormRows>
-          <AiToolUsageAdvancedSection settings={settings} onSave={onSave} saving={saving} />
-        </FormRows>
-      </SettingsGroup>
-      <TierModelMappingsAdvancedSection settings={settings} onSave={onSave} saving={saving} />
-    </>
+    <SettingsGroup title={t("advanced.developerSettings.title")}>
+      <FormRows>
+        <AiToolUsageAdvancedSection settings={settings} onSave={onSave} saving={saving} />
+        <TierModelMappingsDrawer settings={settings} onSave={onSave} saving={saving} />
+      </FormRows>
+    </SettingsGroup>
   );
 }
 
@@ -992,7 +993,7 @@ const TIER_MODEL_MAPPING_FIELDS: Array<{
   placeholder: string;
 }> = [
   { provider: "openai", tier: "large", placeholder: modelIdOf(CODEX_STRONG_SELECTIONS[0]) },
-  { provider: "openai", tier: "medium", placeholder: "gpt-6.1-sol" },
+  { provider: "openai", tier: "medium", placeholder: modelIdOf("openai/gpt-6.2-sol") },
   { provider: "openai", tier: "small", placeholder: "gpt-6-luna" },
   { provider: "anthropic", tier: "large", placeholder: "claude-opus-5-5[1m]" },
   { provider: "anthropic", tier: "medium", placeholder: "claude-sonnet-5-5" },
@@ -1022,7 +1023,12 @@ function normalizeTierModelMappings(value: unknown): TierModelMappings {
   return mappings;
 }
 
-function TierModelMappingsAdvancedSection({
+/**
+ * Model ID mappings change the model every chat runs on, and a wrong ID stops
+ * chats from answering, so the fields stay folded away under a danger mark
+ * until the guardian opens them.
+ */
+function TierModelMappingsDrawer({
   settings,
   onSave,
   saving,
@@ -1032,6 +1038,8 @@ function TierModelMappingsAdvancedSection({
   saving: boolean;
 }) {
   const { t } = useTranslation("settings");
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
   const [mappings, setMappings] = useState(() =>
     normalizeTierModelMappings(settings.tierModelMappings),
   );
@@ -1050,36 +1058,67 @@ function TierModelMappingsAdvancedSection({
   }
 
   return (
-    <SettingsGroup title={t("advanced.tierModelMappings.title")}>
-      <FormRows>
-        {TIER_MODEL_MAPPING_FIELDS.map(({ provider, tier, placeholder }) => {
-          const id = `tier-model-${provider}-${tier}`;
-          return (
-            <FormRow key={id}>
-              <FormRowHeading>
-                <FormRowLabel htmlFor={id}>
-                  {t(`advanced.tierModelMappings.${provider}.${tier}`)}
-                </FormRowLabel>
-              </FormRowHeading>
-              <FormRowControl>
-                <Input
-                  id={id}
-                  className="w-44 sm:w-64"
-                  value={mappings[provider]?.[tier] ?? ""}
-                  placeholder={placeholder}
-                  onChange={(event) => update(provider, tier, event.target.value)}
-                  disabled={saving}
-                />
-              </FormRowControl>
-            </FormRow>
-          );
-        })}
-      </FormRows>
-      <SettingsGroupFooter>{t("advanced.tierModelMappings.description")}</SettingsGroupFooter>
-      <Button type="button" size="sm" className="mt-1 self-start" onClick={save} disabled={saving}>
-        {t("advanced.tierModelMappings.save")}
-      </Button>
-    </SettingsGroup>
+    <div data-slot="tier-model-mappings">
+      <FormRow>
+        <FormRowHeading>
+          <div className="flex flex-wrap items-center gap-2">
+            <FormRowLabel>{t("advanced.tierModelMappings.title")}</FormRowLabel>
+            <Badge variant="destructive">
+              <TriangleAlert aria-hidden />
+              {t("advanced.tierModelMappings.danger")}
+            </Badge>
+          </div>
+          <FormRowDescription>{t("advanced.tierModelMappings.warning")}</FormRowDescription>
+        </FormRowHeading>
+        <FormRowControl>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-expanded={open}
+            aria-controls={panelId}
+            onClick={() => setOpen((current) => !current)}
+          >
+            {open ? t("advanced.tierModelMappings.hide") : t("advanced.tierModelMappings.show")}
+            <ChevronDown aria-hidden className={cn("transition-transform", open && "rotate-180")} />
+          </Button>
+        </FormRowControl>
+      </FormRow>
+      {open && (
+        <div id={panelId} className="divide-y divide-border border-t border-border">
+          {TIER_MODEL_MAPPING_FIELDS.map(({ provider, tier, placeholder }) => {
+            const id = `tier-model-${provider}-${tier}`;
+            return (
+              <FormRow key={id}>
+                <FormRowHeading>
+                  <FormRowLabel htmlFor={id}>
+                    {t(`advanced.tierModelMappings.${provider}.${tier}`)}
+                  </FormRowLabel>
+                </FormRowHeading>
+                <FormRowControl>
+                  <Input
+                    id={id}
+                    className="w-44 sm:w-64"
+                    value={mappings[provider]?.[tier] ?? ""}
+                    placeholder={placeholder}
+                    onChange={(event) => update(provider, tier, event.target.value)}
+                    disabled={saving}
+                  />
+                </FormRowControl>
+              </FormRow>
+            );
+          })}
+          <div className="flex flex-col items-start gap-3 px-4 py-3">
+            <p className="text-aux text-muted-foreground">
+              {t("advanced.tierModelMappings.description")}
+            </p>
+            <Button type="button" size="sm" onClick={save} disabled={saving}>
+              {t("advanced.tierModelMappings.save")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

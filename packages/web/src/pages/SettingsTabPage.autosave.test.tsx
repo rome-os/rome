@@ -137,6 +137,26 @@ describe("SettingsPage Advanced autosave", () => {
     expect(toggle.closest("details")).toBeNull();
   });
 
+  it("keeps Model ID mappings folded under Developer settings, marked as dangerous", async () => {
+    mockSettingsBackend();
+    const user = userEvent.setup();
+    renderAdvancedSettings();
+
+    const show = await screen.findByRole("button", { name: "Show" });
+    const section = show.closest("section");
+    expect(
+      within(section as HTMLElement).getByRole("heading", { name: "Developer settings" }),
+    ).toBeTruthy();
+    expect(within(section as HTMLElement).getByText("Danger")).toBeTruthy();
+    expect(show.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByLabelText("Codex medium model ID")).toBeNull();
+
+    await user.click(show);
+    expect(screen.getByRole("button", { name: "Hide" }).getAttribute("aria-expanded")).toBe("true");
+    const medium = screen.getByLabelText("Codex medium model ID") as HTMLInputElement;
+    expect(medium.placeholder).toBe("gpt-6.2-sol");
+  });
+
   it("saves trimmed, per-provider tier model mappings", async () => {
     const calls = mockSettingsBackend({
       tierModelMappings: { openai: { large: "gpt-6-astra" } },
@@ -144,6 +164,7 @@ describe("SettingsPage Advanced autosave", () => {
     const user = userEvent.setup();
     renderAdvancedSettings();
 
+    await user.click(await screen.findByRole("button", { name: "Show" }));
     const largeModel = await screen.findByLabelText("Codex large model ID");
     expect((largeModel as HTMLInputElement).value).toBe("gpt-6-astra");
     await user.clear(largeModel);
