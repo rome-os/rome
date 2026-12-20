@@ -508,12 +508,35 @@ describe("ConnectCard for a Rome connection", () => {
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
   });
 
-  it("points to Settings when the service has several accounts, which it tells apart", async () => {
-    fresh = OAUTH;
-    moreRows = [{ service: "mail", origin: "connection", state: "broken", connect: OAUTH }];
+  it("repairs the account that needs it when a working one is listed first", async () => {
+    working = true;
+    const other = "/api/connections/mail-2/start";
+    moreRows = [
+      {
+        service: "mail",
+        origin: "connection",
+        state: "broken",
+        connect: { ...OAUTH, start: other },
+      },
+    ];
+    routes[`POST ${other}`] = () => ({
+      cid: "setup-5",
+      reattached: false,
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    routes["GET /api/setups/setup-5"] = () => ({
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
     renderCard(OAUTH);
 
-    expect(await screen.findByRole("link", { name: "Settings" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    expect(screen.queryByText("Connected")).toBeNull();
+    await waitFor(() =>
+      expect(calls.find((call) => call.key === `POST ${other}`)?.body).toMatchObject({
+        force: true,
+        chatId: "concierge",
+      }),
+    );
   });
 });

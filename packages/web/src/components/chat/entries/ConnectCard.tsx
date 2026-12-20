@@ -9,7 +9,6 @@ import { ConnectorIcon } from "@/components/brand-icons/connector-icon";
 import { Button } from "@/components/ui/button";
 import {
   conciergeConnectorsQuery,
-  connectorOf,
   refreshConciergeConnectors,
 } from "@/hooks/use-concierge-connectors";
 import {
@@ -78,8 +77,11 @@ export function ConnectCard({
     ...conciergeConnectorsQuery,
     refetchOnMount: "always",
   });
-  const workingNow =
-    isFetchedAfterMount && !isError && connectorOf(connectors, service)?.state === "working";
+  // With several accounts of one kind, the card is about the first one that
+  // needs repair, as the card's server picks it; it works only once none does.
+  const rows = connectors?.connectors.filter((each) => each.service === service) ?? [];
+  const row = rows.find((each) => each.state !== "working") ?? rows[0];
+  const workingNow = isFetchedAfterMount && !isError && row?.state === "working";
   const connected = phase.kind === "connected" || (phase.kind === "idle" && workingNow);
   // Until that read lands, no button: most cards in a chat's history work, and a
   // click on an old one would wake the Concierge.
@@ -169,17 +171,10 @@ export function ConnectCard({
   }, [service, chatId, queryClient]);
 
   // A Rome connection runs its setup here, as Settings does; Rome tells the
-  // chat itself once it connects.
-  const entry = connectorOf(connectors, service)?.connect ?? connect;
-  // Several accounts of one kind, or a service with no setup to run: Settings
-  // shows which account needs what.
-  const accounts =
-    connectors?.connectors.filter(
-      (each) => each.service === service && each.origin === "connection",
-    ) ?? [];
-  const settingsOnly =
-    !checking && (accounts.length > 1 || (entry.kind === "dashboard" && !entry.start));
-  const setupStart = entry.kind !== "composio" && !settingsOnly ? entry.start : undefined;
+  // chat itself once it connects. An entry with no setup to run goes to Settings.
+  const entry = row?.connect ?? connect;
+  const settingsOnly = !checking && !!row && entry.kind !== "composio" && !entry.start;
+  const setupStart = entry.kind !== "composio" ? entry.start : undefined;
   const unavailable =
     entry.kind === "rome_oauth" && !entry.available
       ? (entry.unavailableReason ?? t("concierge.connect.unavailable"))
@@ -223,7 +218,7 @@ export function ConnectCard({
           service={service}
           name={label}
           start={setupStart}
-          again={connectorOf(connectors, service)?.state === "broken"}
+          again={row?.state === "broken"}
           chatId={chatId}
           label={
             phase.kind === "failed" ? t("concierge.connect.retry") : t("concierge.connect.action")
