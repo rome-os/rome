@@ -1077,7 +1077,8 @@ function TierModelMappingsRow({
           <FormRowDescription>{t("advanced.tierModelMappings.warning")}</FormRowDescription>
         </FormRowHeading>
         <FormRowControl>
-          <Button type="button" variant="outline" size="sm" onClick={openSheet}>
+          {/* Reopening during a save would copy the settings from before it. */}
+          <Button type="button" variant="outline" size="sm" onClick={openSheet} disabled={saving}>
             {t("advanced.tierModelMappings.edit")}
           </Button>
         </FormRowControl>

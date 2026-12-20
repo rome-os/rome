@@ -317,6 +317,20 @@ describe("resolveModel on the default provider", () => {
     });
   });
 
+  it("drops a GPT-6.2 Sol pin on Rome credits before the gateway lists its models", () => {
+    const pin = { providerId: "openai" as const, model: "gpt-6.2-sol" };
+    const given = facts({
+      reports: reports(unauthorized, unauthorized),
+      defaultProvider: "rome_credits",
+      logins: { openai: credits() },
+    });
+    expect(resolveModel({ ...medium, pin }, given)).toEqual({
+      ok: true,
+      providerId: "openai",
+      model: "gpt-6.1-sol",
+    });
+  });
+
   it("drops a pin on another provider than the default", () => {
     const pin = { providerId: "openai" as const, model: "gpt-6.1-sol" };
     const given = facts({ reports: reports(available, available), defaultProvider: "anthropic" });

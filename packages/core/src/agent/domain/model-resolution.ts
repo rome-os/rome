@@ -128,22 +128,25 @@ interface CodexTerms {
   served: ReadonlySet<string> | null;
 }
 
+/**
+ * Models newer than what the Rome credits gateway has served. Before the
+ * gateway lists its models, Rome does not count on these, so a tier or a pin
+ * runs one the gateway has served instead.
+ */
+const CREDITS_UNCONFIRMED_MODELS: ReadonlySet<string> = new Set([
+  MODEL_SELECTIONS["openai/gpt-6.2-sol"].model,
+]);
+
 function codexAllows(terms: CodexTerms, model: string): boolean {
   if (terms.served) return terms.served.has(stripLegacyReasoningSuffix(model));
-  return terms.credits || !terms.report || accountAllowsModel(terms.report.account, model);
+  if (terms.credits) return !CREDITS_UNCONFIRMED_MODELS.has(stripLegacyReasoningSuffix(model));
+  return !terms.report || accountAllowsModel(terms.report.account, model);
 }
-
-/**
- * The medium model on Rome credits before the gateway has listed what it
- * serves: GPT-6.1 Sol, which it served before GPT-6.2 Sol existed.
- */
-const CREDITS_UNLISTED_MEDIUM_MODEL = MODEL_SELECTIONS["openai/gpt-6.1-sol"].model;
 
 /** Large runs Codex's strong model and medium its Sol; small Luna, else Terra. */
 function codexTierModel(tier: ModelTier, terms: CodexTerms): string {
   const allows = (model: string) => codexAllows(terms, model);
   if (tier === "small") return allows(CODEX_LUNA_MODEL) ? CODEX_LUNA_MODEL : CODEX_TERRA_MODEL;
-  if (tier === "medium" && terms.credits && !terms.served) return CREDITS_UNLISTED_MEDIUM_MODEL;
   const models = tier === "large" ? CODEX_STRONG_SELECTIONS : CODEX_MEDIUM_SELECTIONS;
   return MODEL_SELECTIONS[firstAllowedSelection(models, allows)].model;
 }

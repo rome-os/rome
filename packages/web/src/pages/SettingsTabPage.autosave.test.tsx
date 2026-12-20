@@ -26,7 +26,10 @@ function ok(json: unknown): Response {
   return { ok: true, status: 200, json: async () => structuredClone(json) } as Response;
 }
 
-function mockSettingsBackend(initialSettings: Record<string, unknown> = {}) {
+function mockSettingsBackend(
+  initialSettings: Record<string, unknown> = {},
+  { putSettled }: { putSettled?: Promise<void> } = {},
+) {
   const calls: FetchCall[] = [];
   const settings = { ...initialSettings };
 
@@ -41,6 +44,7 @@ function mockSettingsBackend(initialSettings: Record<string, unknown> = {}) {
 
     if (url === "/api/settings") {
       if (method === "PUT") {
+        await putSettled;
         Object.assign(settings, body);
         return ok({ success: true });
       }
@@ -156,6 +160,34 @@ describe("SettingsPage Advanced autosave", () => {
     expect(medium.placeholder).toBe("gpt-6.2-sol");
     await user.click(within(sheet).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("offers no Edit for model ID mappings until a save settles", async () => {
+    let settle = () => {};
+    const putSettled = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    mockSettingsBackend({}, { putSettled });
+    const user = userEvent.setup();
+    renderAdvancedSettings();
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const sheet = await screen.findByRole("dialog", { name: "Model ID mappings" });
+    await user.type(within(sheet).getByLabelText("Codex small model ID"), "gpt-6.1-terra");
+    await user.click(within(sheet).getByRole("button", { name: "Save mappings" }));
+    await user.click(within(sheet).getByRole("button", { name: "Close" }));
+
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+    settle();
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
   });
 
   it("saves trimmed, per-provider tier model mappings", async () => {
