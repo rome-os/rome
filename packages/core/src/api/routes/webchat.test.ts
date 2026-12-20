@@ -3390,6 +3390,13 @@ describe("Webchat API", () => {
       });
     });
 
+    it("starts a task chat with no model unpinned, whatever the dashboard's default", async () => {
+      await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6-luna");
+      const { runtime } = createWebchatRuntime(deps);
+      const id = await runtime.startChat({}, "guardian");
+      expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBeNull();
+    });
+
     it("starts a task chat in a device folder, and says why a folder cannot be used", async () => {
       mockDevices(async (_deviceId, path) =>
         path === "/gone" ? { ok: false, code: "offline" } : { ok: true, folder },

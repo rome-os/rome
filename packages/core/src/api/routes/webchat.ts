@@ -6197,8 +6197,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return { ok: true, messageId: inputId, at: new Date(), ...(landing ? { landing } : {}) };
     },
     async startChat({ model, modelBy, reasoningEffort, ...input }, ownerKey) {
-      // A task chat is the owner's whose Concierge started it.
-      const started = await startChat(input, ownerKey);
+      // A task chat is the owner's whose Concierge started it. It starts on
+      // Auto, not on the dashboard's default for new chats, so a task with no
+      // model runs on its agent's model or Rome's choice.
+      const started = await startChat({ ...input, largeModelSelection: "auto" }, ownerKey);
       const id = started.body.id;
       if (started.status >= 400 || typeof id !== "string") {
         // A device folder the device cannot serve says why, for the agent to pass on.
