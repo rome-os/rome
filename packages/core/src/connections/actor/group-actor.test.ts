@@ -87,6 +87,30 @@ describe("startGroupActor", () => {
     await actor.stop();
   });
 
+  it("reports a handler that throws before it returns an Effect", async () => {
+    const runtime = ManagedRuntime.make(Layer.empty);
+    const seen: number[] = [];
+    let defects = 0;
+    const actor = startGroupActor<Event>(
+      runtime,
+      (event) => {
+        if (event.id === 1) throw new Error("boom");
+        return Effect.sync(() => {
+          seen.push(event.id);
+        });
+      },
+      () => {
+        defects += 1;
+      },
+    );
+    actor.post({ type: "work", id: 1 });
+    actor.post({ type: "work", id: 2 });
+    await settle();
+    expect(defects).toBe(1);
+    expect(seen).toEqual([2]);
+    await actor.stop();
+  });
+
   it("interrupts spawned work when it stops", async () => {
     const runtime = ManagedRuntime.make(Layer.empty);
     let interrupted = false;
@@ -106,5 +130,22 @@ describe("startGroupActor", () => {
     await settle();
     await actor.stop();
     expect(interrupted).toBe(true);
+  });
+
+  it("answers the events still queued when it stops", async () => {
+    const runtime = ManagedRuntime.make(Layer.empty);
+    const actor = startGroupActor<Event>(
+      runtime,
+      () => Effect.never,
+      () => {},
+    );
+    actor.post({ type: "work", id: 1 });
+    await settle();
+    actor.post({ type: "work", id: 2 });
+    actor.post({ type: "work", id: 3 });
+    expect(await actor.stop()).toEqual([
+      { type: "work", id: 2 },
+      { type: "work", id: 3 },
+    ]);
   });
 });

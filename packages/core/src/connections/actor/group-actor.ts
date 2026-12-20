@@ -14,9 +14,10 @@ export interface GroupActor<E> {
   /** Queue an event. Events are handled one at a time, in the order posted,
    *  and a handler never overlaps another. */
   post(event: E): void;
-  /** Stop handling events and interrupt the work handlers spawned. Events
-   *  still queued are dropped. */
-  stop(): Promise<void>;
+  /** Stop handling events and interrupt the work handlers spawned. Answers
+   *  the events still queued, which no handler will see, so their senders can
+   *  be told. */
+  stop(): Promise<E[]>;
 }
 
 /** Start an actor whose handler runs one event at a time. A handler that
@@ -35,7 +36,12 @@ export function startGroupActor<E>(
   };
   const loop = Effect.forever(
     Effect.flatMap(Queue.take(mailbox), (event) =>
-      Effect.catchCause(handle(event, ctx), (cause) => Effect.sync(() => onDefect(cause))),
+      // Suspended, so a handler that throws before it returns an Effect is
+      // reported like one that fails.
+      Effect.catchCause(
+        Effect.suspend(() => handle(event, ctx)),
+        (cause) => Effect.sync(() => onDefect(cause)),
+      ),
     ),
   );
   const fiber = runtime.runFork(loop);
@@ -43,6 +49,6 @@ export function startGroupActor<E>(
     post: (event) => {
       Queue.offerUnsafe(mailbox, event);
     },
-    stop: () => runtime.runPromise(Fiber.interrupt(fiber)),
+    stop: () => runtime.runPromise(Effect.andThen(Fiber.interrupt(fiber), Queue.clear(mailbox))),
   };
 }

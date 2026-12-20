@@ -174,11 +174,17 @@ const RENEWAL_INTERVAL_MS = 5 * 60 * 1000;
  *  token renews around its 50-minute mark). */
 const RENEWAL_WINDOW_MS = 2 * RENEWAL_INTERVAL_MS;
 
-/** What a connection group's actor handles. `done` settles once the pass
- *  that the event started has finished. */
+/** One renewal pass over a group: `done` settles once each of its
+ *  `remaining` renewals has finished. */
+interface RenewalPass {
+  remaining: number;
+  done: () => void;
+}
+
+/** What a connection group's actor handles. */
 type GroupEvent =
   | { type: "renewal-due"; withinMs: number; done: () => void }
-  | { type: "renewal-finished"; connectionIds: ConnectionId[]; done: () => void };
+  | { type: "renewal-finished"; connectionId: ConnectionId; pass: RenewalPass };
 
 /** Thrown by {@link ConnectionRegistry.ingest} for a connection that has
  *  opened no ingress: it is starting, or it is not running. */
@@ -236,6 +242,10 @@ export class ConnectionRegistry {
   private readonly runtime = ManagedRuntime.make(Layer.empty);
   /** One actor per connection group: a kind plus the kinds it excludes. */
   private readonly groups = new Map<string, GroupActor<GroupEvent>>();
+  /** Renewals running beside the group actors, and the passes waiting on them.
+   *  Stopping waits for both, so no renewal lands after teardown. */
+  private readonly renewalsRunning = new Set<Promise<void>>();
+  private readonly renewalPasses = new Set<RenewalPass>();
 
   constructor(deps: ConnectionRegistryDeps) {
     this.store = deps.repository;
@@ -387,8 +397,16 @@ export class ConnectionRegistry {
    *  the long-poll finish) completes before the process moves on to telemetry
    *  flush and exit. */
   async stopAll(): Promise<void> {
-    for (const actor of this.groups.values()) await actor.stop();
+    const actors = [...this.groups.values()];
     this.groups.clear();
+    for (const actor of actors) {
+      for (const event of await actor.stop()) {
+        if (event.type === "renewal-due") event.done();
+      }
+    }
+    await Promise.all(this.renewalsRunning);
+    for (const pass of this.renewalPasses) pass.done();
+    this.renewalPasses.clear();
     for (const conn of this.connections.values()) await conn.teardownAllAwaiting();
   }
 
@@ -708,6 +726,20 @@ export class ConnectionRegistry {
     };
   }
 
+  /** Renew `conn`'s expiring credential, logging a failure, and keep the
+   *  renewal in {@link renewalsRunning} until it ends. */
+  private renewTracked(conn: ConnectionImpl, withinMs: number): Promise<void> {
+    const running = conn.renewExpiring(withinMs).catch((err) => {
+      this.log.error("expiring-credential renewal failed", {
+        connectionId: conn.id,
+        error: errMsg(err),
+      });
+    });
+    this.renewalsRunning.add(running);
+    void running.finally(() => this.renewalsRunning.delete(running));
+    return running;
+  }
+
   /** The actor of the group `connectionKind` belongs to, started on first use. */
   private groupOf(connectionKind: string): GroupActor<GroupEvent> {
     const excludes = this.descriptors.get(connectionKind)?.descriptor.excludes ?? [];
@@ -739,33 +771,36 @@ export class ConnectionRegistry {
         const due = [...this.connections.values()].filter(
           (conn) => members.includes(conn.connectionKind) && !renewing.has(conn.id),
         );
-        for (const conn of due) renewing.add(conn.id);
-        // The renewals run beside the mailbox, each under its grant's lock.
-        const renew = Effect.forEach(
+        if (due.length === 0) return Effect.sync(event.done);
+        const pass: RenewalPass = { remaining: due.length, done: event.done };
+        this.renewalPasses.add(pass);
+        // Each renewal runs beside the mailbox, under its grant's lock, and
+        // reports back on its own, so one slow renewal holds back no other.
+        return Effect.forEach(
           due,
-          (conn) =>
-            Effect.promise(() =>
-              conn.renewExpiring(event.withinMs).catch((err) => {
-                this.log.error("expiring-credential renewal failed", {
+          (conn) => {
+            renewing.add(conn.id);
+            return ctx.spawn(
+              Effect.as(
+                Effect.promise(() => this.renewTracked(conn, event.withinMs)),
+                {
+                  type: "renewal-finished",
                   connectionId: conn.id,
-                  error: errMsg(err),
-                });
-              }),
-            ),
-          { concurrency: "unbounded", discard: true },
-        );
-        return ctx.spawn(
-          Effect.as(renew, {
-            type: "renewal-finished",
-            connectionIds: due.map((conn) => conn.id),
-            done: event.done,
-          }),
+                  pass,
+                },
+              ),
+            );
+          },
+          { discard: true },
         );
       }
       case "renewal-finished":
         return Effect.sync(() => {
-          for (const id of event.connectionIds) renewing.delete(id);
-          event.done();
+          renewing.delete(event.connectionId);
+          event.pass.remaining -= 1;
+          if (event.pass.remaining === 0 && this.renewalPasses.delete(event.pass)) {
+            event.pass.done();
+          }
         });
     }
   }

@@ -1410,4 +1410,96 @@ describe("ConnectionRegistry renewal on a timer", () => {
       close();
     }
   });
+
+  it("renews a connection whose own renewal ended while another in its group still runs", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    const renewed: string[] = [];
+    let finishSlow: (cred: Credential) => void = () => {};
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      severalAccounts: true,
+      auth: {
+        ...descriptor.auth,
+        renew: (cred: Credential) => {
+          const token = (cred.material as { accessToken: string }).accessToken;
+          renewed.push(token);
+          if (token === "slow") {
+            return new Promise<Credential>((resolve) => {
+              finishSlow = resolve;
+            });
+          }
+          return Promise.resolve({
+            material: { accessToken: `${token}-renewed` },
+            expiresAt: "never",
+          });
+        },
+      },
+    });
+    try {
+      const slow = await registry.connectAnother("fake-oauth-provider");
+      await registry.giveGrant(slow.connectionKind, slow.id, "user", {
+        material: { accessToken: "slow" },
+        expiresAt: new Date(Date.now() + 1_000),
+      });
+      const later = await registry.connectAnother("fake-oauth-provider");
+      await registry.giveGrant(later.connectionKind, later.id, "user", {
+        material: { accessToken: "later" },
+        expiresAt: new Date(Date.now() + 30_000),
+      });
+      // The first pass reaches only the slow one; the later one is outside it.
+      const first = registry.renewExpiring(10_000);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await registry.renewExpiring(60_000);
+      expect(renewed).toEqual(["slow", "later"]);
+      finishSlow({ material: { accessToken: "slow-renewed" }, expiresAt: "never" });
+      await first;
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("settles a pass still running when Connections stop, after its renewal ends", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    let finishRenewal: (cred: Credential) => void = () => {};
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      auth: {
+        ...descriptor.auth,
+        renew: () =>
+          new Promise<Credential>((resolve) => {
+            finishRenewal = resolve;
+          }),
+      },
+    });
+    try {
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "old-token" },
+        expiresAt: new Date(Date.now() + 1_000),
+      });
+      let passSettled = false;
+      const pass = registry.renewExpiring(60_000).then(() => {
+        passSettled = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      let stopped = false;
+      const stopping = registry.stopAll().then(() => {
+        stopped = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(stopped).toBe(false);
+      finishRenewal({ material: { accessToken: "renewed-token" }, expiresAt: "never" });
+      await stopping;
+      await pass;
+      expect(passSettled).toBe(true);
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
 });
