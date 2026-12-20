@@ -394,6 +394,20 @@ final class Box<T>: @unchecked Sendable {
         UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
     }
 
+    @Test func answeredLocationCardsTakeLessRoomThanTheRequest() throws {
+        let part = try #require(WidgetUIPart(interaction: DemoBackend.locationCard("loc", reason: "For the forecast")))
+        func measure(_ answer: Rome.JSONValue?, width: CGFloat) -> CGFloat {
+            height(WidgetUICardView(part: part, call: { _, _, _ in throw APIError.notFound }, waiting: .init(answered: answer)), width: width)
+        }
+        for width: CGFloat in [280, 370] {
+            let request = measure(nil, width: width)
+            let shared = measure(.object(["status": .string("shared"), "accuracyMeters": .number(18)]), width: width)
+            let declined = measure(.object(["status": .string("declined")]), width: width)
+            #expect(shared > 0 && shared < request)
+            #expect(declined > 0 && declined < request)
+        }
+    }
+
     @Test func aCardIsMeasuredAtItsHeightBeforeItIsShown() async throws {
         let part = try #require(WidgetUIPart(json: DemoBackend.agentHealth))
         let width: CGFloat = 370

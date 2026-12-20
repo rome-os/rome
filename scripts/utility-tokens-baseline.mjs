@@ -42,7 +42,6 @@ export const BASELINE = {
     "text-[#4285f4]": 1,
     "text-[#d97757]": 1,
   },
-  "packages/web/src/components/channels/channel-connect-card.tsx": { "bg-white": 1 },
   "packages/web/src/components/chat/ChatEmptyState.tsx": {
     "md:text-[3.35rem]": 1,
     "text-[2.65rem]": 1,

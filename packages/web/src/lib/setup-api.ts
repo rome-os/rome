@@ -45,6 +45,8 @@ export interface SetupForm {
   /** The guardian cannot fill the fields without these steps, so a dialog
    *  that leaves out how-to copy still shows them. */
   stepsNeeded?: boolean;
+  /** The answer depends on the instructions, so a plain dialog shows them. */
+  instructionsNeeded?: boolean;
   /** Labeled external links shown with the guide (e.g. @BotFather, the Portal). */
   links?: SetupViewLink[];
   fields: SetupFormField[];
@@ -122,9 +124,13 @@ export async function startSetup(
  *  `reconnect.start`, as core names it. It answers as `startSetup` does. */
 export async function startSetupAt(
   start: string,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; chatId?: string } = {},
 ): Promise<SetupStartResult> {
-  return postSetupStart(start, opts.force ? { force: true } : {});
+  return postSetupStart(start, {
+    ...(opts.force ? { force: true } : {}),
+    // The chat that asked, which Rome tells once the account connects.
+    ...(opts.chatId ? { chatId: opts.chatId } : {}),
+  });
 }
 
 async function postSetupStart(
@@ -158,6 +164,15 @@ export async function getSetupState(cid: string): Promise<SetupState | null> {
   if (!res.ok) return null;
   const payload = (await res.json()) as { state: SetupState };
   return payload.state;
+}
+
+/** A setup's current state; null only when the server has no such setup
+ *  (404), and undefined when the server could not say. */
+export async function readSetupState(cid: string): Promise<SetupState | null | undefined> {
+  const res = await fetch(`/api/setups/${encodeURIComponent(cid)}`).catch(() => null);
+  if (res?.status === 404) return null;
+  if (!res?.ok) return undefined;
+  return ((await res.json()) as { state: SetupState }).state;
 }
 
 export interface SetupInputOutcome {

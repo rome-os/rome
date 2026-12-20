@@ -1,6 +1,5 @@
 package cc.romeos.mobile.ui
 
-import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.InlineTextContent
@@ -19,9 +18,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -81,17 +80,10 @@ fun rememberTaskLinkMarkdown(content: String): TaskLinkMarkdown? {
     val fill = surfaceColors().taskChip
     val text = MaterialTheme.colorScheme.onSurface
     val fallback = stringResource(R.string.task_chat)
-    val marks = remember(known) {
-        known.values.map(::markKey).distinct().associateWith { key ->
-            InlineTextContent(Placeholder(1.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
-                val (status, endReason) = key.removePrefix(MARK).split(':').let { it[0] to it.getOrNull(1)?.takeIf(String::isNotEmpty) }
-                val word = stringResource(statusWord(status, endReason))
-                TaskMark(status, endReason, strokeWidth = 1.5.dp, modifier = Modifier.fillMaxSize().semantics { contentDescription = word })
-            }
-        }
-    }
+    val links = LocalUriHandler.current
+    val marks = remember(known) { taskMarks(known.values) }
     val painter = remember(fill) { TaskChipPainter(fill) }
-    return remember(known, marks, painter, text, fallback) {
+    return remember(known, marks, painter, text, fallback, links) {
         TaskLinkMarkdown(
             annotator = markdownAnnotator { source, child ->
                 if (child.type != MarkdownElementTypes.INLINE_LINK) return@markdownAnnotator false
@@ -107,16 +99,35 @@ fun rememberTaskLinkMarkdown(content: String): TaskLinkMarkdown? {
                 }
                 // A chip takes a space before it only right after text.
                 if (toAnnotatedString().text.lastOrNull()?.isWhitespace() == false) append(' ')
-                withLink(LinkAnnotation.Url(href!!, TextLinkStyles(SpanStyle(color = text, background = fill)))) {
-                    append(NBSP)
-                    appendInlineContent(markKey(task))
-                    append(NBSP + task.name.ifEmpty { written.ifEmpty { fallback } } + NBSP)
-                }
+                val styles = TextLinkStyles(SpanStyle(color = text, background = fill))
+                appendTaskChip(task, written.ifEmpty { fallback }, href!!, styles, links::openUri)
                 true
             },
             inlineContent = DefaultMarkdownInlineContent(marks),
             extendedSpans = DefaultMarkdownExtendedSpans { remember(painter) { ExtendedSpans(painter) } },
         )
+    }
+}
+
+internal fun AnnotatedString.Builder.appendTaskChip(
+    task: TaskLinkInfo,
+    fallback: String,
+    href: String,
+    styles: TextLinkStyles,
+    open: (String) -> Unit,
+) {
+    // TalkBack needs an explicit listener to open a relative task link through the chat’s URI handler.
+    withLink(LinkAnnotation.Url(href, styles) { open(href) }) {
+        append(NBSP)
+        // Compose needs nonempty alternate text. A space keeps the decorative mark silent.
+        appendInlineContent(markKey(task), alternateText = NBSP)
+        append(NBSP + task.name.ifEmpty { fallback } + NBSP)
+    }
+}
+
+internal fun taskMarks(tasks: Collection<TaskLinkInfo>) = tasks.associate { task ->
+    markKey(task) to InlineTextContent(Placeholder(1.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
+        TaskMark(task.status, task.endReason, strokeWidth = 1.5.dp, modifier = Modifier.fillMaxSize().clearAndSetSemantics { })
     }
 }
 
@@ -191,20 +202,6 @@ enum class TaskMarkTone {
             else -> Running
         }
     }
-}
-
-/** The status word of a mark, for a screen reader. */
-@StringRes
-private fun statusWord(status: String, endReason: String?): Int = when (status) {
-    "needs_you" -> R.string.group_needs_you
-    "later" -> R.string.group_later
-    "ended" -> when (endReason) {
-        "failed" -> R.string.ended_failed
-        "stopped" -> R.string.ended_stopped
-        "no_response" -> R.string.ended_no_response
-        else -> R.string.ended_done
-    }
-    else -> R.string.group_active
 }
 
 private const val MARK = "rome-task-mark:"

@@ -249,6 +249,7 @@ function SlotEntry({
     return (
       <ChannelConnectCard
         config={channelConfig}
+        name={card.kindLabel}
         slot={slot}
         role={role}
         onRefresh={onRefresh}

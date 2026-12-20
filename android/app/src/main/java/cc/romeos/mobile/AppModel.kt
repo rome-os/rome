@@ -33,6 +33,7 @@ import cc.romeos.mobile.update.AppUpdater
 import cc.romeos.mobile.update.ReleaseFeed
 import coil3.SingletonImageLoader
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -93,9 +95,19 @@ sealed interface Phase {
             }
         }
     }
-    data object Connecting : Phase
+    data class Connecting(val timed: Boolean = false) : Phase
     data class Failed(val error: AuthError?) : Phase
     data class Ready(val workspace: Workspace) : Phase
+}
+
+// Listing instances and opening the chosen Rome share one deadline, even though they run in separate jobs.
+internal suspend fun StateFlow<Phase>.watchOpenTimeout(onTimeout: () -> Unit) {
+    collectLatest { phase ->
+        if (phase is Phase.Connecting && phase.timed) {
+            delay(10_000)
+            if (value == phase) onTimeout()
+        }
+    }
 }
 
 class AppModel(application: Application) : AndroidViewModel(application) {
@@ -241,8 +253,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _phase.collect { phase ->
                 val held = _preview.value ?: return@collect
-                if (phase == Phase.Starting || phase == Phase.Connecting) return@collect
+                if (phase == Phase.Starting || phase is Phase.Connecting) return@collect
                 if (phase is Phase.Ready && phase.workspace === held) _preview.value = null else dropPreview()
+            }
+        }
+        viewModelScope.launch {
+            phase.watchOpenTimeout {
+                if (romeUpdate.status.value.blocking) return@watchOpenTimeout
+                opening?.cancel()
+                closeWorkspace()
+                romeUpdate.reset()
+                _phase.value = Phase.Failed(if (Connectivity.offline()) AuthError.Offline else AuthError.TimedOut)
             }
         }
         restoreSignIn()
@@ -297,7 +318,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         opening {
             try {
                 val accepted = auth.completeSignIn(callback.scheme, callback.path, query) {
-                    _phase.value = Phase.Connecting
+                    _phase.value = Phase.Connecting()
                 }
                 if (!accepted) return@opening
                 // A new sign-in may be another account's. No cached files or consent carry over.
@@ -345,7 +366,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         dropPreview()
         lastOpened.forget()
         forgetAccountFiles()
-        _phase.value = Phase.Connecting
+        _phase.value = Phase.Connecting()
         viewModelScope.launch {
             val result = auth.endAccount(resetKey)
             signingOut = false
@@ -381,9 +402,20 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** The Rome open now, by its Rome Cloud id; null for a debug build's local Rome. */
     val currentInstanceId: String? get() = if (local != null) null else lastInstanceId
 
+    // A cached chat or an upgrade already has a screen and its own retry path.
+    private fun connect(keepUpdate: Boolean = false, block: suspend CoroutineScope.() -> Unit) {
+        val timed = _preview.value == null && !keepUpdate
+        if (timed && Connectivity.offline()) {
+            opening?.cancel()
+            _phase.value = Phase.Failed(AuthError.Offline)
+            return
+        }
+        _phase.value = Phase.Connecting(timed = timed)
+        opening(block)
+    }
+
     private fun loadInstances() {
-        _phase.value = Phase.Connecting
-        opening {
+        connect {
             try {
                 take(auth.listInstances())
             } catch (e: AuthException) {
@@ -452,8 +484,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (!keepUpdate) romeUpdate.reset()
         local = null
         lastInstanceId = instance.id
-        _phase.value = Phase.Connecting
-        opening {
+        connect(keepUpdate) {
             try {
                 val session = auth.session(instance)
                 // The next launch shows what was kept of it from this record while it opens.
@@ -462,7 +493,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 start(instance.name, auth.instanceSession(instance, session.token), drafts = draftsOf(instance), instanceId = instance.id)
             } catch (e: AuthException) {
                 // Mid-upgrade the Rome is down for a while: wait for it, and open it once it runs.
-                if (e.error == AuthError.InstanceNotReady && waitForUpgrade(instance)) return@opening
+                if (e.error == AuthError.InstanceNotReady && waitForUpgrade(instance)) return@connect
                 failedToOpen(e.error)
             }
         }
@@ -471,8 +502,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun failedToOpen(error: AuthError) {
         // Cloud expiry already started sign-out, including its local write and retry.
         if (error == AuthError.CloudUnauthorized) return
-        if (error == AuthError.Network && retryOpen()) return
-        _phase.value = Phase.Failed(error)
+        if ((error == AuthError.Network || error == AuthError.ServiceUnavailable) && retryOpen()) return
+        _phase.value = Phase.Failed(if (error == AuthError.Network && Connectivity.offline()) AuthError.Offline else error)
     }
 
     /** Waits for `instance`, down for an upgrade this phone started; false when none is pending. */
@@ -504,12 +535,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (!keepUpdate) romeUpdate.reset()
         local = login
         if (!keepUpdate) aiConsent.assume(!login.askConsent)
-        _phase.value = Phase.Connecting
-        opening {
+        connect(keepUpdate) {
             val token = localSession(login)
             if (token == null) {
                 _phase.value = Phase.Failed(AuthError.SessionRejected)
-                return@opening
+                return@connect
             }
             reopen = { openLocal(login, keepUpdate = true) }
             val host = hostOf(login.origin) ?: login.origin
@@ -647,13 +677,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             syncLanguage()
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            // The Rome did not answer while its preview shows: tried again, the preview kept.
-            if (workspace === held && (e !is ApiException || e.status >= 500) && retryOpen()) {
+            currentCoroutineContext().ensureActive()
+            val unavailable = e is ApiException && Http.isServiceUnavailable(e.status)
+            // Keep the preview and retry when the Rome is busy or unreachable.
+            if (workspace === held && (e !is ApiException || unavailable) && retryOpen()) {
                 shown = true
                 return
             }
             // Restarting into the upgrade this phone started: it opens again once the upgrade lands.
-            _phase.value = if (romeUpdate.status.value.isUnderway) Phase.NoRome(Phase.NoRome.Wait.Updating) else Phase.Failed(null)
+            _phase.value = when {
+                romeUpdate.status.value.isUnderway -> Phase.NoRome(Phase.NoRome.Wait.Updating)
+                unavailable -> Phase.Failed(AuthError.ServiceUnavailable)
+                e !is ApiException && Connectivity.offline() -> Phase.Failed(AuthError.Offline)
+                e is IOException && e !is ApiException -> Phase.Failed(AuthError.Network)
+                else -> Phase.Failed(null)
+            }
         } finally {
             if (starting === workspace) starting = null
             // The preview it was is dropped whole (what it held fails), never left on screen closed.

@@ -1,6 +1,7 @@
 package cc.romeos.mobile.auth
 
 import cc.romeos.mobile.net.CloudInstance
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineStart
@@ -16,6 +17,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -52,7 +54,7 @@ class CloudAuthTest {
             override fun get(key: String) = if (available) store.get(key) else null
         }
         val auth = CloudAuth(cloud.url("/"), disk)
-        storageFailure { auth.restoreCredential() }
+        expectError(AuthError.StorageUnavailable) { auth.restoreCredential() }
         assertFalse(auth.hasCredential)
         assertTrue("cloud.credential" in store.keys())
         disk.available = true
@@ -75,7 +77,7 @@ class CloudAuthTest {
         }
         val auth = auth(disk)
         store.set("lastInstance", "saved")
-        storageFailure { auth.beginSignIn(LoginProvider.Google) }
+        expectError(AuthError.StorageUnavailable) { auth.beginSignIn(LoginProvider.Google) }
         assertEquals("saved", store.get("lastInstance"))
         assertEquals(0, disk.deletions)
         assertEquals(1, disk.writes)
@@ -91,7 +93,7 @@ class CloudAuthTest {
         val disk = object : SecretStore by store {
             override fun get(key: String): String? = null
         }
-        storageFailure {
+        expectError(AuthError.StorageUnavailable) {
             auth(disk).completeSignIn(CloudAuth.CALLBACK_SCHEME, "/oauth/callback", callback(request.state)) { fail() }
         }
         assertTrue(store.get("cloud.pendingSignIn")!!.contains(request.state))
@@ -110,7 +112,7 @@ class CloudAuthTest {
         val auth = auth(disk)
         val request = auth.beginSignIn(LoginProvider.Google)
         cloud.enqueue(json("""{"access_token":"t","token_type":"Bearer","device_session_id":"d"}"""))
-        storageFailure {
+        expectError(AuthError.StorageUnavailable) {
             auth.completeSignIn(CloudAuth.CALLBACK_SCHEME, "/oauth/callback", callback(request.state)) {}
         }
         assertFalse(auth.hasCredential)
@@ -139,12 +141,12 @@ class CloudAuthTest {
         assertEquals(2, disk.deletions)
     }
 
-    private inline fun storageFailure(block: () -> Unit) {
+    private inline fun expectError(expected: AuthError, block: () -> Unit) {
         try {
             block()
-            fail("Expected a storage error")
+            fail("Expected $expected")
         } catch (e: AuthException) {
-            assertEquals(AuthError.StorageUnavailable, e.error)
+            assertEquals(expected, e.error)
         }
     }
 
@@ -274,6 +276,31 @@ class CloudAuthTest {
         assertEquals(1, cloud.requestCount)
     }
 
+    @Test fun aLateNetworkFailureCannotReplaceTheStartupTimeout() = runBlocking {
+        signedIn()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val http = OkHttpClient.Builder().addInterceptor {
+            started.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            throw IOException("late failure")
+        }.build()
+        val auth = CloudAuth(instanceOrigin.toHttpUrl(), store, http).apply { restoreCredential() }
+        var error: AuthError? = null
+        val startup = async(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                auth.listInstances()
+            } catch (e: AuthException) {
+                error = e.error
+            }
+        }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        startup.cancel()
+        release.countDown()
+        startup.join()
+        assertNull(error)
+    }
+
     @Test fun settingsExpiryEndsTheSessionEvenWhileStartupIsWaiting() = runBlocking {
         signedIn()
         var expirations = 0
@@ -380,19 +407,48 @@ class CloudAuthTest {
         assertEquals("Bearer t", cloud.takeRequest().headers["Authorization"])
     }
 
-    @Test fun romeCloudBusyOrBrieflyDownIsAsOffline() = runTest {
+    @Test fun aBusyCloudKeepsTheCredentialAndOffersALaterRetry() = runTest {
         signedIn()
         for (code in listOf(429, 500, 502, 503)) {
             cloud.enqueue(MockResponse.Builder().code(code).build())
-            try {
-                auth().listInstances()
-                fail("no error")
-            } catch (e: AuthException) {
-                assertEquals("$code", AuthError.Network, e.error)
-            }
+            expectError(AuthError.ServiceUnavailable) { auth().listInstances() }
         }
-        // Not a sign-out: the credential stays.
         assertTrue(auth().hasCredential)
+    }
+
+    @Test fun tokenExchangeDistinguishesAServiceOutageFromARejectedCode() = runTest {
+        val auth = auth()
+        for (code in listOf(429, 503, 400)) {
+            val request = auth.beginSignIn(LoginProvider.Google)
+            cloud.enqueue(MockResponse.Builder().code(code).build())
+            expectError(if (code == 400) AuthError.SessionRejected else AuthError.ServiceUnavailable) {
+                auth.completeSignIn(CloudAuth.CALLBACK_SCHEME, "/oauth/callback", callback(request.state)) {}
+            }
+            assertFalse(auth.hasCredential)
+        }
+    }
+
+    @Test fun eitherInstanceSessionStepCanReportAServiceOutage() = runTest {
+        signedIn()
+        val target = CloudInstance(id = "a", name = "Mine", origin = instanceOrigin, status = "running")
+        instance.enqueue(MockResponse.Builder().code(502).build())
+        expectError(AuthError.ServiceUnavailable) { auth().session(target) }
+        assertEquals(0, cloud.requestCount)
+
+        instance.enqueue(json("""{"authorization_request":{"client_id":"rome-instance","state":"st"},"origin":"$instanceOrigin"}"""))
+        cloud.enqueue(json("""{"code":"cd","state":"st","iss":"http://localhost:${cloud.port}"}"""))
+        instance.enqueue(MockResponse.Builder().code(503).build())
+        expectError(AuthError.ServiceUnavailable) { auth().session(target) }
+        assertEquals(3, instance.requestCount)
+        assertTrue(auth().hasCredential)
+    }
+
+    @Test fun aTransportFailureKeepsTheCredentialAndReportsAConnectionFailure() = runTest {
+        signedIn()
+        val http = OkHttpClient.Builder().addInterceptor { throw IOException("connection failed") }.build()
+        val auth = CloudAuth(instanceOrigin.toHttpUrl(), store, http).apply { restoreCredential() }
+        expectError(AuthError.Network) { auth.listInstances() }
+        assertTrue(auth.hasCredential)
     }
 
     @Test fun aRefusedCredentialSignsOut() = runTest {

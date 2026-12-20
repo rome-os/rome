@@ -121,6 +121,20 @@ class ChatNavigationTest(ChatFixture):
         adb("shell", "input", "keyevent", "BACK")
         self.assertNotIn("Close reply chain", screen("Tasks", "Message"))
 
+    def test_attachment_menu_keeps_the_keyboard_open(self):
+        closed = self.chat["Attachment"][0]
+        tap(self.chat["Message"][0])
+        opened = screen("Attachment", ready=lambda items: items["Attachment"][0][3] < closed[3])["Attachment"][0]
+        tap(opened)
+        screen("Take photo", "Add photos", "Files")
+        self.assertTrue("mInputShown=true" in adb("shell", "dumpsys", "input_method"), "Attachment menu hid the keyboard")
+        adb("shell", "input", "keyevent", "BACK")
+        self.assertEqual(opened, screen("Attachment")["Attachment"][0])
+        adb("shell", "input", "text", "x")
+        screen("x")
+        adb("shell", "input", "keyevent", "DEL")
+        screen("Message")
+
     def composer_bottoms(self, chat):
         # The attachment button stays at the bottom of the composer as the editor expands.
         closed = chat["Attachment"][0][3]

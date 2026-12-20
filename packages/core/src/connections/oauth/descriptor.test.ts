@@ -324,6 +324,8 @@ describe("OAuth setup", () => {
 
     expect(prompts).toHaveLength(2);
     expect(prompts[0].error).toBeUndefined();
+    // The dialog shows what to type even where it leaves other guidance out.
+    expect(prompts[0].instructionsNeeded).toBe(true);
     expect(prompts[1].error).toMatch(/myshopify\.com/);
     expect(d.beginRedirect).toHaveBeenCalledWith({ shop: "acme.myshopify.com" });
   });

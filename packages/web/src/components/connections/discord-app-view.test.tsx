@@ -92,6 +92,7 @@ function officialApp(state: ConnectionSlot["state"], identity: string | null) {
       <SoleSlotScope>
         <ChannelConnectCard
           config={CHANNEL_CONFIGS.discord_app}
+          name="Discord"
           slot={slot}
           role="primary"
           onRefresh={() => {}}
@@ -120,6 +121,8 @@ describe("the servers Rome's Discord bot was added to", () => {
     // Ending the whole connection is always there, last.
     const disconnect = screen.getByRole("button", { name: "Disconnect Discord" });
     expect(before(intro, disconnect)).toBe(true);
+    // One word for ending a whole connection, as every kind says it.
+    expect(disconnect.textContent).toBe("Disconnect");
     expect(screen.queryByText("Your account")).toBeNull();
     expect(calls).not.toContain("GET /api/connections/discord-app/team");
   });
@@ -131,7 +134,7 @@ describe("the servers Rome's Discord bot was added to", () => {
     const summary = screen.getByText("Rome").closest("[data-slot=card]");
     expect(summary?.classList.contains("max-w-md")).toBe(true);
     expect(summary?.contains(screen.getByText("Rome"))).toBe(true);
-    expect(summary?.contains(screen.getByRole("button", { name: "Reconnect" }))).toBe(true);
+    expect(summary?.contains(screen.getByRole("button", { name: "Reconnect Discord" }))).toBe(true);
     expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
     expect(calls).not.toContain("GET /api/connections/discord-app/servers");
   });

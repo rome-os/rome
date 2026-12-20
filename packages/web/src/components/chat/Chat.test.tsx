@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChatMessage, ChatSession } from "@/lib/chat-types";
+import type { UnreadAtOpen } from "@/components/chat/concierge-unread";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import * as chatApiModule from "@/lib/chat-api" with { rstest: "importActual" };
 import * as streamingSessionsModule from "@/hooks/use-streaming-sessions" with {
@@ -305,6 +306,7 @@ rs.mock("@/components/chat/MessageList", () => ({
         />
       ) : null}
       <div data-testid="agent-anchor" data-timeline-anchor="a1 a2" />
+      {unreadFrom ? <div data-concierge-unread-divider /> : null}
       <div data-concierge-transcript ref={contentRef} />
       <ReplyJump />
       <button
@@ -1015,15 +1017,19 @@ describe("Chat unread divider", () => {
     agentMessage("a3", 2),
     agentMessage("a4", 3),
   ];
-  // Read through a2, so a3 and a4 are unread.
-  const MARK = "2026-10-27T12:01:30.000Z";
+  // a3 and a4 are unread.
+  const UNREAD = { count: 2, firstId: "a3" };
+  const NONE = { count: 0, firstId: null };
   const unreadFrom = () => screen.getByTestId("message-list").getAttribute("data-unread-from");
   const idle = () => new Promise((resolve) => setTimeout(resolve, 20));
-  /** A read mark the test answers when it chooses. */
-  function deferredMark() {
-    let resolve!: (mark: string | null) => void;
-    const loadReadMark = rs.fn(() => new Promise<string | null>((r) => (resolve = r)));
-    return { loadReadMark, answer: (mark: string | null) => act(async () => resolve(mark)) };
+  /** What was unread at open, answered when the test chooses. */
+  function deferredUnread() {
+    let resolve!: (unread: UnreadAtOpen | null) => void;
+    const loadUnreadAtOpen = rs.fn(() => new Promise<UnreadAtOpen | null>((r) => (resolve = r)));
+    return {
+      loadUnreadAtOpen,
+      answer: (unread: UnreadAtOpen | null) => act(async () => resolve(unread)),
+    };
   }
   beforeEach(() => {
     rs.mocked(listSessionTurns).mockResolvedValue([]);
@@ -1035,31 +1041,35 @@ describe("Chat unread divider", () => {
     rs.mocked(listSessionMessages).mockResolvedValue([]);
   });
 
-  it("marks the chat read only after the read mark is in, and divides at the first unread message", async () => {
-    const { loadReadMark, answer } = deferredMark();
-    renderChat(<Chat sessionId="concierge" variant="concierge" loadReadMark={loadReadMark} />);
+  it("marks the chat read only after the unread count is in, and divides at the first unread message", async () => {
+    const { loadUnreadAtOpen, answer } = deferredUnread();
+    renderChat(
+      <Chat sessionId="concierge" variant="concierge" loadUnreadAtOpen={loadUnreadAtOpen} />,
+    );
     await screen.findByTestId("message-list");
     await act(idle);
-    expect(loadReadMark).toHaveBeenCalledWith("concierge");
+    expect(loadUnreadAtOpen).toHaveBeenCalledWith("concierge");
     expect(markSessionRead).not.toHaveBeenCalled();
     expect(unreadFrom()).toBe("");
 
-    await answer(MARK);
+    await answer(UNREAD);
     await waitFor(() => expect(markSessionRead).toHaveBeenCalledWith("concierge"));
     expect(unreadFrom()).toBe("a3");
   });
 
-  it("places the divider by the read mark when a message arrives while the mark is pending", async () => {
+  it("places the divider by the unread count when a message arrives while the mark is pending", async () => {
     rs.stubGlobal("EventSource", MockEventSource as unknown as typeof EventSource);
-    const { loadReadMark, answer } = deferredMark();
-    renderChat(<Chat sessionId="concierge" variant="concierge" loadReadMark={loadReadMark} />);
+    const { loadUnreadAtOpen, answer } = deferredUnread();
+    renderChat(
+      <Chat sessionId="concierge" variant="concierge" loadUnreadAtOpen={loadUnreadAtOpen} />,
+    );
     await screen.findByTestId("message-list");
     await waitFor(() => expect(chatEvents()).toBeTruthy());
 
     act(() => {
       chatEvents()?.emit("message_insert", agentMessage("a5", 4));
     });
-    await answer(MARK);
+    await answer(UNREAD);
     await waitFor(() => expect(unreadFrom()).toBe("a3"));
   });
 
@@ -1069,7 +1079,7 @@ describe("Chat unread divider", () => {
       <Chat
         sessionId="concierge"
         variant="concierge"
-        loadReadMark={() => Promise.resolve("2026-10-27T12:03:00.000Z")}
+        loadUnreadAtOpen={() => Promise.resolve(NONE)}
       />,
     );
     await waitFor(() => expect(markSessionRead).toHaveBeenCalled());
@@ -1086,7 +1096,11 @@ describe("Chat unread divider", () => {
   it("keeps the divider after the chat is read, and when a message arrives", async () => {
     rs.stubGlobal("EventSource", MockEventSource as unknown as typeof EventSource);
     renderChat(
-      <Chat sessionId="concierge" variant="concierge" loadReadMark={() => Promise.resolve(MARK)} />,
+      <Chat
+        sessionId="concierge"
+        variant="concierge"
+        loadUnreadAtOpen={() => Promise.resolve(UNREAD)}
+      />,
     );
     await waitFor(() => expect(unreadFrom()).toBe("a3"));
     await waitFor(() => expect(markSessionRead).toHaveBeenCalled());
@@ -1134,7 +1148,7 @@ describe("Chat unread divider", () => {
       <Chat
         sessionId="concierge"
         variant="concierge"
-        loadReadMark={() => Promise.resolve("2026-10-27T12:07:30.000Z")}
+        loadUnreadAtOpen={() => Promise.resolve(NONE)}
       />,
     );
     await waitFor(() => expect(markSessionRead).toHaveBeenCalled());
@@ -1149,44 +1163,99 @@ describe("Chat unread divider", () => {
     expect(unreadFrom()).toBe("");
   });
 
-  it("does not mark the chat read when it closes while the read mark is pending", async () => {
-    const { loadReadMark, answer } = deferredMark();
+  it("does not mark the chat read when it closes while the unread count is pending", async () => {
+    const { loadUnreadAtOpen, answer } = deferredUnread();
     const { unmount } = renderChat(
-      <Chat sessionId="concierge" variant="concierge" loadReadMark={loadReadMark} />,
+      <Chat sessionId="concierge" variant="concierge" loadUnreadAtOpen={loadUnreadAtOpen} />,
     );
     await screen.findByTestId("message-list");
     await act(idle);
     unmount();
 
-    await answer(MARK);
+    await answer(UNREAD);
     await act(idle);
     expect(markSessionRead).not.toHaveBeenCalled();
   });
 
-  it("does no pre-read work, and waits for nothing, without loadReadMark", async () => {
+  it("offers no jump until the newest page is in, though the unread count came first", async () => {
+    let page!: (value: { messages: typeof transcript; nextCursor: string }) => void;
+    rs.mocked(listSessionMessagePage).mockReturnValueOnce(
+      new Promise((resolve) => {
+        page = resolve;
+      }) as never,
+    );
+    renderChat(
+      <Chat
+        sessionId="concierge"
+        variant="concierge"
+        loadUnreadAtOpen={() => Promise.resolve(UNREAD)}
+      />,
+    );
+    const pill = () => screen.queryByRole("button", { name: "concierge.newMessagesPill" });
+    await act(idle);
+    expect(pill()).toBeNull();
+
+    // In, with the first unread reply on an older page: the pill offers the jump.
+    await act(async () => page({ messages: transcript.slice(3), nextCursor: "a4" }));
+    await waitFor(() => expect(pill()).not.toBeNull());
+
+    // A tap reads the history down to the first unread reply in one page.
+    rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
+      messages: transcript.slice(0, 3),
+      nextCursor: null,
+    });
+    // jsdom has no layout, so Element has no scrollTo to call.
+    const scrollTo = rs.fn();
+    const original = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = scrollTo as typeof Element.prototype.scrollTo;
+    try {
+      await act(async () => pill()?.click());
+      await waitFor(() =>
+        expect(listSessionMessagePage).toHaveBeenLastCalledWith(
+          "concierge",
+          expect.objectContaining({ before: "a4", through: "a3" }),
+        ),
+      );
+      await waitFor(() => expect(unreadFrom()).toBe("a3"));
+      await waitFor(() => expect(scrollTo).toHaveBeenCalled());
+      expect(toast.error).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollTo = original;
+    }
+  });
+
+  it("does no pre-read work, and waits for nothing, without loadUnreadAtOpen", async () => {
     renderChat(<Chat sessionId="session-1" />);
     await waitFor(() => expect(markSessionRead).toHaveBeenCalledWith("session-1"));
     expect(unreadFrom()).toBe("");
   });
 
-  it("draws no divider for a chat that was never marked read", async () => {
+  it("draws no divider when the server sends no unread count", async () => {
     renderChat(
-      <Chat sessionId="concierge" variant="concierge" loadReadMark={() => Promise.resolve(null)} />,
+      <Chat
+        sessionId="concierge"
+        variant="concierge"
+        loadUnreadAtOpen={() => Promise.resolve(null)}
+      />,
     );
     await waitFor(() => expect(markSessionRead).toHaveBeenCalledWith("concierge"));
     expect(unreadFrom()).toBe("");
   });
 
   it("asks for nothing for a draft that a first send turns into a chat", async () => {
-    const loadReadMark = rs.fn(() => Promise.resolve(MARK));
-    const { rerender } = renderChat(<Chat variant="concierge" loadReadMark={loadReadMark} />);
+    const loadUnreadAtOpen = rs.fn(() => Promise.resolve(UNREAD));
+    const { rerender } = renderChat(
+      <Chat variant="concierge" loadUnreadAtOpen={loadUnreadAtOpen} />,
+    );
     rerender(
       <MemoryRouter>
-        {pane(<Chat sessionId="concierge" variant="concierge" loadReadMark={loadReadMark} />)}
+        {pane(
+          <Chat sessionId="concierge" variant="concierge" loadUnreadAtOpen={loadUnreadAtOpen} />,
+        )}
       </MemoryRouter>,
     );
     await act(idle);
-    expect(loadReadMark).not.toHaveBeenCalled();
+    expect(loadUnreadAtOpen).not.toHaveBeenCalled();
   });
 });
 

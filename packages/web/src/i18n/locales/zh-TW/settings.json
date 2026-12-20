@@ -199,7 +199,7 @@
       "finishSetup": "完成設定",
       "finishSetupOf": "完成設定 {{name}}",
       "openShort": "開啟",
-      "disconnectConfirm": "斷開 {{name}}",
+      "disconnectConfirm": "中斷連線：{{name}}",
       "disconnected": "已斷開 {{name}}。",
       "disconnectedUnnamed": "已斷開這個帳號。"
     },
@@ -227,13 +227,15 @@
         "github": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
       },
       "githubApp": {
+        "settings": {
+          "install": "在儲存庫上安裝 Rome 的 GitHub App",
+          "personal": "核准 {{login}} 的新權限",
+          "organization": "{{login}} 的組織所有者核准新權限後才能用"
+        },
         "install": "去 GitHub 安裝 / 選儲存庫",
         "newPermissions": {
-          "personal": "Rome 的 GitHub App 在 {{login}} 上申請了新權限，去 GitHub 核准後才能用。",
-          "organization": "Rome 的 GitHub App 在 {{login}} 上申請了新權限，需要 {{login}} 的組織所有者在 GitHub 核准。",
-          "review": "去 GitHub 核准權限"
+          "review": "去 GitHub 核准 {{login}} 的權限"
         },
-        "noRepositories": "已連線，但還沒選儲存庫：去 GitHub 安裝 Rome 的 GitHub App，選好允許 Rome 使用的儲存庫。",
         "repositories": {
           "all": "{{login}}：全部",
           "picked": "{{login}}：{{names}}",
@@ -350,6 +352,7 @@
     "connectedTo": "已連線 {{name}}。",
     "reconnectService": "重新連線 {{name}}",
     "openPlatform": "前往 {{name}} 繼續",
+    "cancelFailed": "沒能取消，它可能仍會連上。",
     "sections": {
       "attention": "需要處理",
       "connected": "已連線 · {{count}}",
@@ -686,11 +689,7 @@
       "botTokenPlaceholder": "來自 @BotFather 的機器人 Token"
     },
     "slackApp": {
-      "remove": "移除",
-      "removing": "正在移除…",
-      "removeNamed": "移除 {{name}}",
-      "removeConfirmTitle": "從 {{name}} 移除 Rome？",
-      "removeConfirmBody": "這會中斷 Slack 連線。Rome 不再在這個工作區裡回覆，私訊也一樣。把 Rome 再次新增到同一個工作區時，之前的聊天紀錄都還在。"
+      "disconnectConfirmBody": "Rome 不再在這個工作區裡回覆，私訊也一樣。把 Rome 再次新增到同一個工作區時，之前的聊天紀錄都還在。"
     },
     "discordApp": {
       "link": "連結 Discord",
@@ -708,7 +707,6 @@
       "removeNamed": "移除 {{name}}",
       "removeTitle": "從 {{name}} 移除 Rome？",
       "removeBody": "Rome 將不再在這個伺服器裡回覆，那裡的人也無法再 @它。要恢復，需要重新把它新增到伺服器。",
-      "disconnect": "中斷 Discord 連線",
       "disconnectConfirmTitle": "要中斷 Discord 連線嗎？",
       "disconnectConfirmBody": "這個 Rome 會退出它的全部 Discord 伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線同一個機器人時，之前的聊天紀錄都還在。"
     },

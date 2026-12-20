@@ -27,7 +27,42 @@ struct WidgetUICardView: View {
     @Environment(\.widgetSurfaces) private var kept
 
     var body: some View {
-        WidgetCardBody(part: part, call: call, press: press, waiting: waiting, surface: kept?.surface(for: part) ?? own.surface(for: part))
+        if let answer = waiting?.answered, LocationCard.isLocationCard(part) {
+            let outcome = LocationCard.outcome(answer)
+            if answer["auto"]?.bool == true {
+                NoticeLine(text: outcome)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Image(systemName: answer["status"]?.string == "shared" ? "location.fill" : "location.slash")
+                        .accessibilityHidden(true)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { locationResult(outcome) }
+                        VStack(alignment: .leading, spacing: 3) { locationResult(outcome) }
+                    }
+                }
+                .romeFont(CardScale.caption)
+                .foregroundStyle(Palette.sub)
+                .padding(.horizontal, CardScale.paddingH)
+                .padding(.vertical, 9)
+                .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+                .hairline(radius: Metrics.cardRadius)
+                .accessibilityElement(children: .combine)
+            }
+        } else {
+            WidgetCardBody(part: part, call: call, press: press, waiting: waiting, surface: kept?.surface(for: part) ?? own.surface(for: part))
+                .fixedSize(horizontal: false, vertical: waiting != nil && LocationCard.isLocationCard(part))
+        }
+    }
+
+    @ViewBuilder
+    private func locationResult(_ outcome: String) -> some View {
+        Text(verbatim: outcome)
+            .romeFont(CardScale.body, .medium)
+            .foregroundStyle(Palette.fg)
+        if let reason = LocationCard.reason(part) {
+            Text(verbatim: reason)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -90,36 +125,20 @@ private struct WidgetCardBody: View {
 
     private var locked: Bool { waiting?.answered != nil || surface.sent }
 
-    /// A share an older app made by itself, as core stored it: no question the
-    /// guardian answered, so it shows as one line in place of the card.
-    private var autoShared: JSONValue? {
-        guard let answered = waiting?.answered, answered["auto"]?.bool == true, LocationCard.isLocationCard(part) else { return nil }
-        return answered
-    }
-
     var body: some View {
-        // One container whatever shows, so the card's reads and its share
-        // keep one task while the branch inside changes.
-        VStack(spacing: 0) {
-            if let answered = autoShared {
-                // A quiet centered line, not a card.
-                NoticeLine(text: LocationCard.outcome(answered))
-            } else {
-                card
+        card
+            .task(id: part) {
+                surface.answered = waiting?.answered != nil
+                surface.show(part, call: call, press: press, open: { openURL($0) }, connectDevice: { [connectDevice] url in
+                    await connectDevice?.run(url)
+                })
+                surface.showAnswered(waiting?.answered)
+                await surface.load()
             }
-        }
-        .task(id: part) {
-            surface.answered = waiting?.answered != nil
-            surface.show(part, call: call, press: press, open: { openURL($0) }, connectDevice: { [connectDevice] url in
-                await connectDevice?.run(url)
-            })
-            surface.showAnswered(waiting?.answered)
-            await surface.load()
-        }
-        .onChange(of: waiting?.answered) {
-            surface.answered = waiting?.answered != nil
-            surface.showAnswered(waiting?.answered)
-        }
+            .onChange(of: waiting?.answered) {
+                surface.answered = waiting?.answered != nil
+                surface.showAnswered(waiting?.answered)
+            }
     }
 
     private var card: some View {
@@ -135,11 +154,7 @@ private struct WidgetCardBody: View {
                     .foregroundStyle(Palette.destructive)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let answered = waiting?.answered, LocationCard.isLocationCard(part) {
-                Text(verbatim: LocationCard.outcome(answered))
-                    .romeFont(CardScale.caption)
-                    .foregroundStyle(Palette.sub)
-            } else if let answered = waiting?.answered {
+            if let answered = waiting?.answered {
                 Text(answered["dismissed"]?.bool == true ? "Dismissed" : answered["status"]?.string == "connected" ? "Connected" : "Answered")
                     .romeFont(CardScale.caption)
                     .foregroundStyle(Palette.sub)

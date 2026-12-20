@@ -70,6 +70,7 @@ function githubCard(
     connectionKind: "github",
     connectsThrough: "sign-in",
     label: "GitHub",
+    kindLabel: "GitHub",
     state: stateOfGrants({ user: state }),
     status: statusOfState(stateOfGrants({ user: state })),
     grants: { user: state },
@@ -101,6 +102,7 @@ function githubAppCard(
     connectionKind: "github_app",
     connectsThrough: "sign-in",
     label: "GitHub",
+    kindLabel: "GitHub",
     state: stateOfGrants({ user: state }),
     status: statusOfState(stateOfGrants({ user: state })),
     grants: { user: state },
@@ -134,6 +136,7 @@ function shopifyCard(
     connectionKind: "shopify",
     connectsThrough: "sign-in",
     label: "Shopify",
+    kindLabel: "Shopify",
     state: stateOfGrants({ store: state }),
     status: statusOfState(stateOfGrants({ store: state })),
     grants: { store: state },
@@ -194,7 +197,7 @@ describe("OAuthConnectionSection", () => {
     expect(
       screen.getByText("You approve access on GitHub; you can disconnect here anytime."),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
   });
 
@@ -217,13 +220,13 @@ describe("OAuthConnectionSection", () => {
     expect(screen.queryByText("Access active")).toBeNull();
     expect(screen.queryByText("Connected")).toBeNull();
     const summary = screen.getByText("Ada Lovelace").closest("[data-slot=card]");
-    const reconnect = screen.getByRole("button", { name: "Reconnect" });
+    const reconnect = screen.getByRole("button", { name: "Reconnect GitHub" });
     expect(summary?.contains(reconnect)).toBe(true);
     expect(reconnect.getAttribute("data-variant")).toBe("outline");
     expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
   });
 
-  it("marks a degraded grant as expired and promotes Reconnect to the primary action", () => {
+  it("marks a degraded grant as expired and offers Reconnect beside Disconnect, as channels do", () => {
     // The old client-side tokenExpiresAt clock is gone — "expired" is now the
     // grant ledger's own `degraded` state on the slot.
     renderSection(
@@ -241,9 +244,9 @@ describe("OAuthConnectionSection", () => {
     expect(screen.getByText("ada@example.com")).toBeTruthy();
     const notice = screen.getByText("Access expired — reconnect to keep it working");
     expect(summary?.classList.contains("max-w-md")).toBe(true);
-    const reconnect = screen.getByRole("button", { name: "Reconnect" });
+    const reconnect = screen.getByRole("button", { name: "Reconnect GitHub" });
     expect(summary?.contains(reconnect)).toBe(true);
-    expect(reconnect.getAttribute("data-variant")).toBe("default");
+    expect(reconnect.getAttribute("data-size")).toBe("sm");
     expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
     expect(summary?.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
@@ -309,8 +312,8 @@ describe("OAuthConnectionSection", () => {
     expect(summary?.querySelector("[data-slot=avatar]")).toBeTruthy();
     expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
     expect(summary?.compareDocumentPosition(reason)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reconnect GitHub" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBeNull();
     expect(screen.queryByText("Access expired — reconnect to keep it working")).toBeNull();
   });
 
@@ -343,30 +346,6 @@ describe("OAuthConnectionSection", () => {
     expect(avatar?.querySelector("[data-slot=avatar-fallback]")).toBeNull();
   });
 
-  it("Connect starts the setup and hands off to the broker redirect", async () => {
-    const assign = rs.fn();
-    rs.stubGlobal("location", { ...window.location, assign });
-    const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(
-      async () =>
-        new Response(
-          JSON.stringify({
-            cid: "setup-1",
-            reattached: false,
-            state: { status: "awaiting-redirect", url: "https://broker/authorize?state=xyz" },
-          }),
-          { status: 200 },
-        ),
-    );
-    renderSection(githubCard("unauthorized"));
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://broker/authorize?state=xyz"));
-    // The connect drives the generic setup surface, not a bespoke provider route.
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/connections/conn-github/grants/user/setup",
-      expect.objectContaining({ method: "POST" }),
-    );
-  });
-
   it("says so when a reconnect reached another account and ended the connection", async () => {
     const toast = rs.spyOn(sonner, "toast").mockImplementation(() => "t");
     rs.spyOn(globalThis, "fetch").mockImplementation(
@@ -386,28 +365,6 @@ describe("OAuthConnectionSection", () => {
 
     await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
     expect(toast.mock.calls[0]![0]).toContain("Rome ended the connection to the earlier account");
-  });
-
-  it("does NOT auto-forward on a passive reattach; offers manual resume + cancel", async () => {
-    const assign = rs.fn();
-    rs.stubGlobal("location", { ...window.location, assign });
-    // The reattach poll returns a setup still parked at the broker hand-off.
-    rs.spyOn(globalThis, "fetch").mockImplementation(
-      async () =>
-        new Response(
-          JSON.stringify({
-            state: { status: "awaiting-redirect", url: "https://broker/authorize?state=parked" },
-          }),
-          { status: 200 },
-        ),
-    );
-    renderSection(githubCard("unauthorized", { activeSetupCid: "setup-parked" }));
-
-    // The manual affordance renders (guardian can escape) and we are NOT bounced
-    // back out to the broker.
-    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy());
-    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
-    expect(assign).not.toHaveBeenCalled();
   });
 
   it("Disconnect asks first, then revokes the grant via the registry-native DELETE and refreshes", async () => {
@@ -472,100 +429,10 @@ describe("OAuthConnectionSection", () => {
     expect(within(dialog).getByText(/does not come back when you connect again/)).toBeTruthy();
   });
 
-  it("Reconnect force-starts the setup and hands off to a fresh broker redirect", async () => {
-    const assign = rs.fn();
-    rs.stubGlobal("location", { ...window.location, assign });
-    const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(
-      async () =>
-        new Response(
-          JSON.stringify({
-            cid: "setup-2",
-            reattached: false,
-            state: { status: "awaiting-redirect", url: "https://broker/authorize?state=reauth" },
-          }),
-          { status: 200 },
-        ),
-    );
-    renderSection(
-      githubCard("authorized", {
-        display: { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null },
-      }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
-    await waitFor(() =>
-      expect(assign).toHaveBeenCalledWith("https://broker/authorize?state=reauth"),
-    );
-    // Reconnect force-starts the same setup (force:true cancels-and-replaces).
-    const call = fetchMock.mock.calls.find(
-      ([url]) => url === "/api/connections/conn-github/grants/user/setup",
-    );
-    expect(call).toBeTruthy();
-    expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({
-      force: true,
-      returnOrigin: window.location.origin,
-    });
-  });
-
   it("offers only Connect before connecting Rome's GitHub App", () => {
     renderSection(githubAppCard("unauthorized", null));
-    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Pick repositories on GitHub" })).toBeNull();
-  });
-
-  it("says no repository is picked yet and opens the install page in this window", () => {
-    const assign = rs.fn();
-    rs.stubGlobal("location", { ...window.location, assign });
-    renderSection(githubAppCard("authorized", 0));
-    expect(screen.getByText(/isn't on any repository yet/)).toBeTruthy();
-    const install = screen.getByRole("button", { name: "Pick repositories on GitHub" });
-    expect(install.getAttribute("data-variant")).toBe("default");
-    expect(assign).not.toHaveBeenCalled();
-    fireEvent.click(install);
-    expect(assign).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL);
-  });
-
-  it("opens the install page in the system browser from the desktop shell", () => {
-    inDesktopShell();
-    const open = rs.fn();
-    rs.stubGlobal("open", open);
-    renderSection(githubAppCard("authorized", 0));
-    fireEvent.click(screen.getByRole("button", { name: "Pick repositories on GitHub" }));
-    expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL);
-  });
-
-  it("asks an installation's owner to approve the app's new permissions on GitHub", () => {
-    const assign = rs.fn();
-    rs.stubGlobal("location", { ...window.location, assign });
-    const installed = (login: string, organization: boolean, newPermissions: string[]) => ({
-      login,
-      allRepositories: true,
-      repositories: null,
-      repositoryCount: null,
-      organization,
-      settingsUrl: `https://github.com/settings/installations/${login}`,
-      newPermissions,
-    });
-    renderSection(
-      githubAppCard("authorized", 3, [
-        installed("Jessie-QingYu", false, ["actions"]),
-        installed("rome-os", true, ["members"]),
-        installed("rome-test", true, []),
-      ]),
-    );
-    expect(screen.getByText(/new permissions on Jessie-QingYu\. Approve them/)).toBeTruthy();
-    expect(screen.getByText(/An owner of rome-os approves them/)).toBeTruthy();
-    expect(screen.queryByText(/rome-test/)).toBeNull();
-    const review = screen.getAllByRole("button", { name: "Review permissions on GitHub" });
-    expect(review).toHaveLength(2);
-    fireEvent.click(review[1]);
-    expect(assign).toHaveBeenCalledWith("https://github.com/settings/installations/rome-os");
-  });
-
-  it("keeps the install page as a quiet button once the app is installed", () => {
-    renderSection(githubAppCard("authorized", 1));
-    expect(screen.queryByText(/isn't on any repository yet/)).toBeNull();
-    const install = screen.getByRole("button", { name: "Pick repositories on GitHub" });
-    expect(install.getAttribute("data-variant")).toBe("outline");
   });
 
   /** The desktop shell's card watching its setup finish: the callback ran in
@@ -718,10 +585,127 @@ describe("OAuthConnectionSection", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("Connect starts the setup and opens the broker's page in a new tab", async () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    const open = rs.fn(() => ({ opener: window }));
+    rs.stubGlobal("open", open);
+    const fetchMock = parkedAtRedirect("https://broker/authorize?state=xyz");
+    renderSection(githubCard("unauthorized"));
+    fireEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledWith("https://broker/authorize?state=xyz", "_blank"),
+    );
+    expect(assign).not.toHaveBeenCalled();
+    // The connect drives the generic setup surface, not a bespoke provider route.
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/connections/conn-github/grants/user/setup",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("hands Connect to the system browser in the desktop shell", async () => {
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    inDesktopShell();
+    parkedAtRedirect("https://broker/authorize?state=xyz");
+    renderSection(githubCard("unauthorized"));
+    fireEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
+    // The Electron window has no platform authenticator, so a passkey second
+    // factor cannot complete there: the shell sends this to the system browser.
+    await waitFor(() => expect(open).toHaveBeenCalledWith("https://broker/authorize?state=xyz"));
+  });
+
+  it("offers a setup left at the broker as a link and Cancel, without opening it", async () => {
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    parkedAtRedirect("https://broker/authorize?state=parked");
+    renderSection(githubCard("unauthorized", { activeSetupCid: "setup-parked" }));
+
+    const link = await screen.findByRole("link", { name: "Continue in GitHub" });
+    expect(link.getAttribute("href")).toBe("https://broker/authorize?state=parked");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("Reconnect force-starts the setup, opens the broker's page and waits in its place", async () => {
+    const open = rs.fn(() => ({ opener: window }));
+    rs.stubGlobal("open", open);
+    const fetchMock = parkedAtRedirect("https://broker/authorize?state=reauth");
+    renderSection(
+      githubCard("authorized", {
+        display: { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect GitHub" }));
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledWith("https://broker/authorize?state=reauth", "_blank"),
+    );
+    // Force cancels and replaces any setup already running.
+    const call = fetchMock.mock.calls.find(
+      ([url]) => url === "/api/connections/conn-github/grants/user/setup",
+    );
+    expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({
+      force: true,
+      returnOrigin: window.location.origin,
+    });
+    // Reconnect is not left there inviting a second hand-off.
+    expect(await screen.findByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reconnect GitHub" })).toBeNull();
+  });
+
+  it("links GitHub's install page in a new tab, leaving what is missing to the header", () => {
+    renderSection(githubAppCard("authorized", 0));
+    expect(screen.queryByText(/any repository/)).toBeNull();
+    const install = screen.getByRole("link", { name: "Pick repositories on GitHub" });
+    expect(install.getAttribute("href")).toBe(GITHUB_APP_INSTALL_URL);
+    expect(install.getAttribute("target")).toBe("_blank");
+    expect(install.getAttribute("data-variant")).toBe("default");
+  });
+
+  it("keeps the install page as a quiet link once the app is installed", () => {
+    renderSection(githubAppCard("authorized", 1));
+    const install = screen.getByRole("link", { name: "Pick repositories on GitHub" });
+    expect(install.getAttribute("data-variant")).toBe("outline");
+  });
+
+  it("links each installation's page that approves the app's new permissions", () => {
+    const installed = (login: string, organization: boolean, newPermissions: string[]) => ({
+      login,
+      allRepositories: true,
+      repositories: null,
+      repositoryCount: null,
+      organization,
+      settingsUrl: `https://github.com/settings/installations/${login}`,
+      newPermissions,
+    });
+    renderSection(
+      githubAppCard("authorized", 3, [
+        installed("Jessie-QingYu", false, ["actions"]),
+        installed("rome-os", true, ["members"]),
+        installed("rome-test", true, []),
+      ]),
+    );
+    // The header says what each needs; the card only links where it is done.
+    expect(screen.queryByText(/new permissions/)).toBeNull();
+    expect(
+      screen
+        .getByRole("link", { name: "Approve permissions for Jessie-QingYu on GitHub" })
+        .getAttribute("href"),
+    ).toBe("https://github.com/settings/installations/Jessie-QingYu");
+    expect(
+      screen
+        .getByRole("link", { name: "Approve permissions for rome-os on GitHub" })
+        .getAttribute("href"),
+    ).toBe("https://github.com/settings/installations/rome-os");
+    expect(screen.queryByText(/rome-test/)).toBeNull();
+  });
+
   it.each([
     "authorized",
     "degraded",
-  ] as const)("asks for the store only when the guardian reconnects their %s Shopify connection through their own app", async (state) => {
+  ] as const)("asks for the store in the dialog when the guardian reconnects their %s Shopify connection through their own app", async (state) => {
     const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(
       async () =>
         new Response(
@@ -732,6 +716,7 @@ describe("OAuthConnectionSection", () => {
               status: "awaiting-input",
               form: {
                 instructions: "Enter the store your own Shopify app connects to.",
+                instructionsNeeded: true,
                 fields: [{ name: "shop", label: "Store address", secret: false }],
               },
             },
@@ -743,17 +728,13 @@ describe("OAuthConnectionSection", () => {
       shopifyCard(state, {
         display: { displayName: "Acme Goods", handle: null, email: null, avatarUrl: null },
       }),
-      { compact: true },
     );
     fireEvent.click(screen.getByRole("button", { name: "Use your own Shopify app" }));
-    const storeAddress = await screen.findByLabelText("Store address");
-    const summary = screen.getByText("Acme Goods").closest("[data-slot=card]");
-    expect(summary?.compareDocumentPosition(storeAddress)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(screen.queryByRole("link", { name: "Reconnect" })).toBeNull();
-    expect(storeAddress.closest("[data-testid=setup-input]")?.parentElement?.classList).toContain(
-      "bg-surface",
-    );
-    expect(screen.getByText("Enter the store your own Shopify app connects to.")).toBeTruthy();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Store address")).toBeTruthy();
+    expect(
+      within(dialog).getByText("Enter the store your own Shopify app connects to."),
+    ).toBeTruthy();
     const call = fetchMock.mock.calls.find(
       ([url]) => url === "/api/connections/conn-shopify/grants/store/setup",
     );
@@ -764,8 +745,8 @@ describe("OAuthConnectionSection", () => {
   });
 
   it("opens the hand-off on its own after the guardian submits the own-app store form", async () => {
-    const assign = rs.fn();
-    rs.stubGlobal("location", { ...window.location, assign });
+    const open = rs.fn(() => ({ opener: window }));
+    rs.stubGlobal("open", open);
     const asksForStore = {
       status: "awaiting-input",
       form: { fields: [{ name: "shop", label: "Store address", secret: false }] },
@@ -786,129 +767,176 @@ describe("OAuthConnectionSection", () => {
     fireEvent.change(await screen.findByLabelText("Store address"), {
       target: { value: "acme" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://broker/authorize?state=shop"));
-  });
-
-  it("hands Connect to the system browser in the desktop shell", async () => {
-    const assign = rs.fn();
-    const open = rs.fn();
-    rs.stubGlobal("location", { ...window.location, assign });
-    rs.stubGlobal("open", open);
-    inDesktopShell();
-    parkedAtRedirect("https://broker/authorize?state=xyz");
-
-    renderSection(githubCard("unauthorized"));
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
-    // The Electron window has no platform authenticator, so a passkey second
-    // factor cannot complete there — this URL must NOT open in it.
-    await waitFor(() => expect(open).toHaveBeenCalledWith("https://broker/authorize?state=xyz"));
-    expect(assign).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledWith("https://broker/authorize?state=shop", "_blank"),
+    );
+  });
+  it("leaves the store dialog for the wait, with the page as a link when the browser blocks it", async () => {
+    rs.stubGlobal(
+      "open",
+      rs.fn(() => null),
+    );
+    const asksForStore = {
+      status: "awaiting-input",
+      form: { fields: [{ name: "shop", label: "Store address", secret: false }] },
+    };
+    const handOff = { status: "awaiting-redirect", url: "https://broker/authorize?state=shop" };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const requested = typeof input === "string" ? input : (input as Request).url;
+      const body = requested.endsWith("/input")
+        ? { accepted: true, state: handOff }
+        : requested.endsWith("/setup")
+          ? { cid: "setup-shop", reattached: false, state: asksForStore }
+          : { state: handOff };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    renderSection(shopifyCard("unauthorized"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Use your own Shopify app" }));
+    fireEvent.change(await screen.findByLabelText("Store address"), {
+      target: { value: "acme" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+    const link = await screen.findByRole("link", { name: "Continue in Shopify" });
+    expect(link.getAttribute("href")).toBe("https://broker/authorize?state=shop");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("hands the manual resume to the system browser too, not just the first attempt", async () => {
+  it("does not open a setup found later on its own after a reconnect finished", async () => {
+    const open = rs.fn(() => ({ opener: window }));
+    rs.stubGlobal("open", open);
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const requested = typeof input === "string" ? input : (input as Request).url;
+      if (requested.endsWith("/setup")) {
+        return new Response(
+          JSON.stringify({
+            cid: "setup-mine",
+            reattached: false,
+            state: { status: "awaiting-redirect", url: "https://broker/authorize?state=mine" },
+          }),
+          { status: 200 },
+        );
+      }
+      const state = requested.endsWith("/setup-mine")
+        ? { status: "done", grant: { connectionId: "conn-github" } }
+        : { status: "awaiting-redirect", url: "https://broker/authorize?state=other" };
+      return new Response(JSON.stringify({ state }), { status: 200 });
+    });
+    const display = { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null };
+    const onRefresh = rs.fn();
+    const { rerender } = renderSection(githubCard("authorized", { display }), { onRefresh });
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect GitHub" }));
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled(), { timeout: 4000 });
+
+    rerender(sectionFor(githubCard("authorized", { display, activeSetupCid: "setup-other" })));
+    expect(await screen.findByRole("link", { name: "Continue in GitHub" })).toBeTruthy();
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on to the install page when the list shows the account before the setup's last poll, in the desktop shell", async () => {
+    inDesktopShell();
     const open = rs.fn();
     rs.stubGlobal("open", open);
-    inDesktopShell();
-    parkedAtRedirect("https://broker/authorize?state=parked");
+    parkedAtRedirect("https://broker/authorize?state=app");
+    const { rerender } = renderSection(githubAppCard("unauthorized", null));
+    fireEvent.click(screen.getByRole("button", { name: /^Connect GitHub/ }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith("https://broker/authorize?state=app"));
+    rerender(sectionFor(githubAppCard("authorized", 0)));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
+  });
 
-    renderSection(githubCard("unauthorized", { activeSetupCid: "setup-parked" }));
-    // Cancel only exists on the pending controls, so waiting for it is what
-    // distinguishes the parked card from the plain Connect card underneath.
-    await screen.findByRole("button", { name: "Cancel" });
-    // A passive reattach still must not bounce the guardian anywhere.
+  it("stays when another browser connects the account while the desktop card is open", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    const { rerender } = renderSection(githubAppCard("unauthorized", null));
+    rerender(sectionFor(githubAppCard("authorized", 0)));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
     expect(open).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    expect(open).toHaveBeenCalledWith("https://broker/authorize?state=parked");
   });
 
-  it("keeps the manual resume a same-window navigation in a browser", async () => {
-    const assign = rs.fn();
-    const open = rs.fn();
-    rs.stubGlobal("location", { ...window.location, assign });
+  it("offers a setup that replaced the clicked one before it finished as a link", async () => {
+    const open = rs.fn(() => ({ opener: window }));
     rs.stubGlobal("open", open);
-    parkedAtRedirect("https://broker/authorize?state=parked");
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const requested = typeof input === "string" ? input : (input as Request).url;
+      const state = requested.endsWith("/setup-other")
+        ? { status: "awaiting-redirect", url: "https://broker/authorize?state=other" }
+        : { status: "awaiting-redirect", url: "https://broker/authorize?state=mine" };
+      const body = requested.endsWith("/setup")
+        ? { cid: "setup-mine", reattached: false, state }
+        : { state };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    const display = { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null };
+    const { rerender } = renderSection(githubCard("authorized", { display }));
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect GitHub" }));
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
 
-    renderSection(githubCard("unauthorized", { activeSetupCid: "setup-parked" }));
-    await screen.findByRole("button", { name: "Cancel" });
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-
-    // A browser dashboard already has the user's session and extensions; a new
-    // tab would be a gratuitous change to a flow that works.
-    expect(assign).toHaveBeenCalledWith("https://broker/authorize?state=parked");
-    expect(open).not.toHaveBeenCalled();
+    rerender(sectionFor(githubCard("authorized", { display, activeSetupCid: "setup-other" })));
+    const link = await screen.findByRole("link", { name: "Continue in GitHub" });
+    expect(link.getAttribute("href")).toBe("https://broker/authorize?state=other");
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
-  it("parks Reconnect on the pending controls instead of leaving a re-clickable button", async () => {
-    const open = rs.fn();
-    rs.stubGlobal("open", open);
-    inDesktopShell();
-    parkedAtRedirect("https://broker/authorize?state=reauth");
-
+  it("cancels the new reconnect, not the finished one, on a second Reconnect", async () => {
+    rs.stubGlobal(
+      "open",
+      rs.fn(() => ({ opener: window })),
+    );
+    let starts = 0;
+    let answerSecond: (() => void) | null = null;
+    const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const requested = typeof input === "string" ? input : (input as Request).url;
+      if (requested.endsWith("/setup")) {
+        starts += 1;
+        if (starts === 2) await new Promise<void>((resolve) => (answerSecond = resolve));
+        return new Response(
+          JSON.stringify({
+            cid: `setup-${starts}`,
+            reattached: false,
+            state: { status: "awaiting-redirect", url: `https://broker/authorize?state=${starts}` },
+          }),
+          { status: 200 },
+        );
+      }
+      if (requested.endsWith("/cancel")) {
+        return new Response(JSON.stringify({ state: { status: "cancelled" } }), { status: 200 });
+      }
+      const state = requested.endsWith("/setup-1")
+        ? { status: "done", grant: { connectionId: "conn-github" } }
+        : { status: "awaiting-redirect", url: "https://broker/authorize?state=2" };
+      return new Response(JSON.stringify({ state }), { status: 200 });
+    });
+    const onRefresh = rs.fn();
     renderSection(
       githubCard("authorized", {
         display: { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null },
       }),
-      { compact: true },
+      { onRefresh },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
-    await waitFor(() => expect(open).toHaveBeenCalledWith("https://broker/authorize?state=reauth"));
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect GitHub" }));
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled(), { timeout: 4000 });
 
-    // The window stays put now, so the card has to narrate the wait — and
-    // Reconnect must not still be sitting there inviting a second hand-off.
-    const cancel = await screen.findByRole("button", { name: "Cancel" });
-    const summary = screen.getByText("Ada Lovelace").closest("[data-slot=card]");
-    expect(summary?.compareDocumentPosition(cancel)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(cancel.closest(".bg-surface")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
-    expect(open).toHaveBeenCalledTimes(1);
-  });
-
-  it("frames an active SetupRenderer inside SoleSlotScope without nesting outside it", async () => {
-    rs.spyOn(globalThis, "fetch").mockImplementation(
-      async () =>
-        new Response(
-          JSON.stringify({
-            cid: "setup-shop",
-            reattached: false,
-            state: {
-              status: "awaiting-input",
-              form: {
-                instructions: "Enter the store your own Shopify app connects to.",
-                fields: [{ name: "shop", label: "Store address", secret: false }],
-              },
-            },
-          }),
-          { status: 200 },
-        ),
+    fireEvent.click(await screen.findByRole("button", { name: "Reconnect GitHub" }));
+    // While the second start is in flight there is no Cancel aimed at the first.
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    await act(async () => answerSecond?.());
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("setup-2/cancel"))).toBe(
+        true,
+      ),
     );
-
-    const card = shopifyCard("unauthorized");
-    const { unmount } = render(
-      <SoleSlotScope>
-        <OAuthConnectionSection
-          card={card}
-          slot={card.slots[0]}
-          role="primary"
-          onRefresh={() => {}}
-          onFlash={() => {}}
-        />
-      </SoleSlotScope>,
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("setup-1/cancel"))).toBe(
+      false,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Use your own Shopify app" }));
-    const soleInput = await screen.findByTestId("setup-input");
-    expect(soleInput.parentElement?.className).toContain("rounded-12");
-    expect(soleInput.parentElement?.className).toContain("border-border");
-    expect(soleInput.parentElement?.className).toContain("bg-surface");
-    unmount();
-
-    renderSection(card);
-    fireEvent.click(screen.getByRole("button", { name: "Use your own Shopify app" }));
-    const multiInput = await screen.findByTestId("setup-input");
-    expect(multiInput.parentElement?.tagName).toBe("SECTION");
-    expect(multiInput.parentElement?.className).toContain("border-dashed");
   });
 });

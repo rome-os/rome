@@ -227,13 +227,15 @@
         "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。"
       },
       "githubApp": {
+        "settings": {
+          "install": "在仓库上安装 Rome 的 GitHub App",
+          "personal": "批准 {{login}} 的新权限",
+          "organization": "{{login}} 的组织所有者批准新权限后才能用"
+        },
         "install": "去 GitHub 安装 / 选仓库",
         "newPermissions": {
-          "personal": "Rome 的 GitHub App 在 {{login}} 上申请了新权限，去 GitHub 批准后才能用。",
-          "organization": "Rome 的 GitHub App 在 {{login}} 上申请了新权限，需要 {{login}} 的组织所有者在 GitHub 批准。",
-          "review": "去 GitHub 批准权限"
+          "review": "去 GitHub 批准 {{login}} 的权限"
         },
-        "noRepositories": "已连接，但还没选仓库：去 GitHub 安装 Rome 的 GitHub App，选好允许 Rome 使用的仓库。",
         "repositories": {
           "all": "{{login}}：全部",
           "picked": "{{login}}：{{names}}",
@@ -350,6 +352,7 @@
     "connectedTo": "已连接 {{name}}。",
     "reconnectService": "重新连接 {{name}}",
     "openPlatform": "前往 {{name}} 继续",
+    "cancelFailed": "没能取消，它可能仍会连上。",
     "sections": {
       "attention": "需要处理",
       "connected": "已连接 · {{count}}",
@@ -686,11 +689,7 @@
       "botTokenPlaceholder": "来自 @BotFather 的机器人 Token"
     },
     "slackApp": {
-      "remove": "移除",
-      "removing": "正在移除…",
-      "removeNamed": "移除 {{name}}",
-      "removeConfirmTitle": "从 {{name}} 移除 Rome？",
-      "removeConfirmBody": "这会断开 Slack。Rome 不再在这个工作区里回复，私信也一样。把 Rome 再次添加到同一个工作区时，之前的聊天记录都还在。"
+      "disconnectConfirmBody": "Rome 不再在这个工作区里回复，私信也一样。把 Rome 再次添加到同一个工作区时，之前的聊天记录都还在。"
     },
     "discordApp": {
       "link": "链接 Discord",
@@ -708,7 +707,6 @@
       "removeNamed": "移除 {{name}}",
       "removeTitle": "从 {{name}} 移除 Rome？",
       "removeBody": "Rome 将不再在这个服务器里回复，那里的人也无法再 @它。要恢复，需要重新把它添加到服务器。",
-      "disconnect": "断开 Discord",
       "disconnectConfirmTitle": "要断开 Discord 吗？",
       "disconnectConfirmBody": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接同一个机器人时，之前的聊天记录都还在。"
     },

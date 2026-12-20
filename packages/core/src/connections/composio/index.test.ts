@@ -57,15 +57,24 @@ const managed = (id: string, toolkit: string, status = "ACTIVE") => ({
   alias: ROME_MANAGED_ALIAS,
 });
 
-const notion = composioServiceOf("composio:notion")!;
+const linear = composioServiceOf("composio:linear")!;
 
 describe("COMPOSIO_SERVICES", () => {
   it("offers no service Rome connects itself", () => {
     const offered = COMPOSIO_SERVICES.filter((s) => s.offered).map((s) => s.toolkit);
-    for (const own of ["github", "slack", "shopify", "gmail", "outlook", "discord", "linkedin"]) {
+    for (const own of [
+      "github",
+      "slack",
+      "shopify",
+      "gmail",
+      "outlook",
+      "discord",
+      "linkedin",
+      "notion",
+    ]) {
       expect(offered).not.toContain(own);
     }
-    expect(offered).toContain("notion");
+    expect(offered).toContain("linear");
   });
 
   it("names Google Calendar apart from the phone's Calendar, with the Connector's mark", () => {
@@ -78,10 +87,10 @@ describe("COMPOSIO_SERVICES", () => {
   });
 
   it("knows a service by its id, offered or not", () => {
-    expect(composioServiceOf("composio:notion")?.name).toBe("Notion");
+    expect(composioServiceOf("composio:linear")?.name).toBe("Linear");
     expect(composioServiceOf("composio:gmail")?.offered).toBe(false);
     expect(composioServiceOf("composio:nothing")).toBeNull();
-    expect(composioServiceOf("notion")).toBeNull();
+    expect(composioServiceOf("linear")).toBeNull();
   });
 });
 
@@ -107,7 +116,7 @@ describe("ComposioConnections", () => {
 
   it("lists Rome's accounts, under the Connector's user and alias, a leftover one too", async () => {
     const { connections } = fakeComposio([
-      managed("ca_1", "notion"),
+      managed("ca_1", "linear"),
       managed("ca_2", "gmail"),
       { id: "ca_3", toolkit: { slug: "linear" }, status: "ACTIVE", alias: "work" },
       { ...managed("ca_4", "linear"), userId: "someone-else" },
@@ -115,7 +124,7 @@ describe("ComposioConnections", () => {
     expect(await connections().accounts()).toEqual({
       ready: true,
       accounts: [
-        { id: "ca_1", toolkit: "notion", status: "ACTIVE" },
+        { id: "ca_1", toolkit: "linear", status: "ACTIVE" },
         { id: "ca_2", toolkit: "gmail", status: "ACTIVE" },
       ],
     });
@@ -123,7 +132,7 @@ describe("ComposioConnections", () => {
 
   it("starts connecting with a link back to Rome, under the Connector's user and alias", async () => {
     const { connections, links } = fakeComposio();
-    const outcome = await connections().start(notion, "https://rome.example/return");
+    const outcome = await connections().start(linear, "https://rome.example/return");
     expect(outcome).toEqual({ kind: "redirect", url: "https://connect.composio.dev/link/abc" });
     expect(links).toEqual([
       {
@@ -136,10 +145,10 @@ describe("ComposioConnections", () => {
   });
 
   it("disconnects Rome's account and refuses while signed out", async () => {
-    const { connections, rows } = fakeComposio([managed("ca_1", "notion")]);
-    expect(await connections().disconnect(notion)).toEqual({ deleted: 1 });
+    const { connections, rows } = fakeComposio([managed("ca_1", "linear")]);
+    expect(await connections().disconnect(linear)).toEqual({ deleted: 1 });
     expect(rows).toEqual([]);
-    await expect(connections(null).disconnect(notion)).rejects.toThrow(ComposioUnavailableError);
+    await expect(connections(null).disconnect(linear)).rejects.toThrow(ComposioUnavailableError);
   });
 
   it("connects no service Rome connects itself", async () => {
@@ -152,12 +161,12 @@ describe("ComposioConnections", () => {
 
 describe("the Composio project", () => {
   it("reaches no account with a personal key and no project pinned", async () => {
-    const { connections, keys } = fakeComposio([managed("ca_1", "notion")]);
+    const { connections, keys } = fakeComposio([managed("ca_1", "linear")]);
     expect(await connections("uak_test", null).accounts()).toEqual({
       ready: false,
       reason: CHOOSE_COMPOSIO_PROJECT,
     });
-    await expect(connections("uak_test", null).disconnect(notion)).rejects.toThrow(
+    await expect(connections("uak_test", null).disconnect(linear)).rejects.toThrow(
       CHOOSE_COMPOSIO_PROJECT,
     );
     expect(keys).toEqual([]);

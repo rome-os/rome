@@ -4,7 +4,7 @@
  */
 
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
-import type { ConnectionRegistry } from "../connections/registry.js";
+import type { ConnectionRegistry } from "../connections/index.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import type { ConnectedAccountsRepository } from "../db/repositories/connected-accounts.js";

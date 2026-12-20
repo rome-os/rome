@@ -227,13 +227,15 @@
         "github": "Connect your whole account with OAuth instead. Use it for repositories where you can't install the app, such as someone else's open-source project. Only one of the two ways can be connected at a time."
       },
       "githubApp": {
+        "settings": {
+          "install": "Install Rome's GitHub App on a repository",
+          "personal": "Approve the new permissions for {{login}}",
+          "organization": "An owner of {{login}} approves its new permissions"
+        },
         "install": "Pick repositories on GitHub",
         "newPermissions": {
-          "personal": "Rome's GitHub App asks for new permissions on {{login}}. Approve them on GitHub to use them.",
-          "organization": "Rome's GitHub App asks for new permissions on {{login}}. An owner of {{login}} approves them on GitHub.",
-          "review": "Review permissions on GitHub"
+          "review": "Approve permissions for {{login}} on GitHub"
         },
-        "noRepositories": "Connected, but Rome's GitHub App isn't on any repository yet. Install it on GitHub and pick the repositories Rome may use.",
         "repositories": {
           "all": "{{login}}: all repositories",
           "picked": "{{login}}: {{names}}",
@@ -350,6 +352,7 @@
     "connectedTo": "Connected to {{name}}.",
     "reconnectService": "Reconnect {{name}}",
     "openPlatform": "Continue in {{name}}",
+    "cancelFailed": "Couldn't cancel. It may still connect.",
     "sections": {
       "attention": "Needs attention",
       "connected": "Connected · {{count}}",
@@ -686,11 +689,7 @@
       "botTokenPlaceholder": "Bot token from @BotFather"
     },
     "slackApp": {
-      "remove": "Remove",
-      "removing": "Removing…",
-      "removeNamed": "Remove {{name}}",
-      "removeConfirmTitle": "Remove Rome from {{name}}?",
-      "removeConfirmBody": "This disconnects Slack. Rome stops answering in this workspace, direct messages included. If you add Rome to the same workspace again, its chats keep their history."
+      "disconnectConfirmBody": "Rome stops answering in this workspace, direct messages included. If you add Rome to the same workspace again, its chats keep their history."
     },
     "discordApp": {
       "link": "Link Discord",
@@ -708,7 +707,6 @@
       "removeNamed": "Remove {{name}}",
       "removeTitle": "Remove Rome from {{name}}?",
       "removeBody": "Rome stops answering in this server, and people there can no longer @mention it. To bring it back, add it to the server again.",
-      "disconnect": "Disconnect Discord",
       "disconnectConfirmTitle": "Disconnect Discord?",
       "disconnectConfirmBody": "This Rome leaves all of its Discord servers and stops answering there, and direct messages to it on Discord stop too. If you connect the same bot again, its chats keep their history."
     },

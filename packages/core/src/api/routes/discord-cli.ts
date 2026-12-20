@@ -22,7 +22,7 @@ import {
 } from "@rome/api-types/discord-broker";
 import { CredentialRejected } from "../../connections/errors.js";
 import { DISCORD_APP_KIND } from "../../connections/kinds/discord-app/descriptor.js";
-import { anotherAccountKey } from "../../connections/setup/manager.js";
+import { anotherAccountKey } from "../../connections/index.js";
 import type { Connection } from "../../connections/types.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 

@@ -84,12 +84,7 @@ export function AccountFix({
         </Button>
       );
     }
-    return (
-      <SettingsList
-        settings={account.status.settings}
-        className="flex flex-col gap-1 text-aux text-muted-foreground"
-      />
-    );
+    return <SettingsList settings={account.status.settings} />;
   }
   if (account.status.state !== "broken" || !account.reconnect) return null;
   if ("unavailable" in account.reconnect) {

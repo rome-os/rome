@@ -128,6 +128,19 @@ class TranscriptTest {
         assertEquals(Outcome.Answered(null), Transcript.outcome(json.parseToJsonElement("""{"answers":[{"value":"a very long answer that goes on"}]}""")))
     }
 
+    @Test fun aConnectCardKeepsItsContentsAndStoredResult() {
+        val ui = """{"components":[{"id":"root","component":"Text","text":"设备"}]}"""
+        val card = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"connect-card","ui":$ui}}]"""
+        val request = msg("a1", "assistant", card)
+        val waiting = rows(listOf(request)).single() as Row.Widget
+        assertNull(waiting.answer)
+        for (output in listOf("""{"dismissed":true}""", """{"status":"connected"}""")) {
+            val result = """[{"type":"interaction_result","toolUseId":"tu","messageId":"a1","output":$output}]"""
+            val history = listOf(request, msg("u1", "user", result, turn = "t2"))
+            assertEquals(waiting.copy(answer = kotlinx.serialization.json.Json.parseToJsonElement(output)), rows(history).single())
+        }
+    }
+
     @Test fun theLocationCardStaysOnTheWebAndConnectIsDrawn() {
         val ui = """"ui":{"components":[{"id":"root","component":"Column","children":[]}]}"""
         val location = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"location-card",$ui}}]"""

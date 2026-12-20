@@ -12,12 +12,10 @@ const jumped = rs.fn();
 
 function Harness({
   count = 3,
-  more = false,
   withDivider = true,
   anchored = true,
 }: {
   count?: number;
-  more?: boolean;
   withDivider?: boolean;
   anchored?: boolean;
 }) {
@@ -32,7 +30,6 @@ function Harness({
         scroller={scroller}
         content={content}
         count={count}
-        more={more}
         anchored={anchored}
         onJump={jumped}
       />
@@ -112,10 +109,14 @@ describe("ConciergeUnreadPill", () => {
     expect(screen.getByRole("button", { name: "1 new message" })).toBeTruthy();
   });
 
-  it("reads N+ while more unread messages wait on an older page", async () => {
-    render(<Harness count={12} more withDivider={false} anchored={false} />);
+  it("reads 99+ at the server's cap, as the sidebar badge does", async () => {
+    const { unmount } = render(<Harness count={99} />);
     await settle();
-    expect(screen.getByRole("button", { name: "12+ new messages" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "99 new messages" })).toBeTruthy();
+    unmount();
+    render(<Harness count={100} />);
+    await settle();
+    expect(screen.getByRole("button", { name: "99+ new messages" })).toBeTruthy();
   });
 
   it("speaks Chinese", async () => {

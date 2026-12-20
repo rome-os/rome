@@ -20,7 +20,7 @@ import { Hono, type Context } from "hono";
 import { currentChatOwner, currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
-import { startConnectionSetup } from "../../connections/setup/start.js";
+import { startConnectionSetup } from "../../connections/index.js";
 import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ApiDeps } from "../deps.js";
 import { kindOffered } from "../kinds-on-trial.js";

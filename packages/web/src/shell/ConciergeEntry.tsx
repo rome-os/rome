@@ -38,7 +38,7 @@ import { findScrollableYAncestor } from "@/lib/scroll-container";
 import { Badge } from "@/components/ui/badge";
 import {
   CONCIERGE_SESSION_QUERY_KEY,
-  CONCIERGE_UNREAD_CAP,
+  unreadLabel,
   useConciergeUnread,
   useRefreshTopicChats,
   useTopicChats,
@@ -99,7 +99,7 @@ export function ConciergeEntry({ chatId, active }: { chatId: string; active: boo
   );
   useSessionsChanged(recount);
   const count = active ? 0 : unread;
-  const label = count >= CONCIERGE_UNREAD_CAP ? "99+" : String(count);
+  const label = unreadLabel(count);
   return (
     <div className="mb-[var(--row-gap)] flex items-center">
       <Link
@@ -220,20 +220,29 @@ export function ConciergeChats({
   useSessionsChanged(refresh);
   // The open chat stays in the group it was in when it was first found in the
   // list, so opening or reading it never moves its row: one outside both
-  // groups stays outside while it is open, even once reading it makes it older.
+  // groups stays outside while it is open, even once reading it makes it older,
+  // and one in Channels stays there once it is a week old.
   const activeChat = topics.find((chat) => chat.id === activeSessionId);
-  const outside = activeChat ? !activeChat.channels && !activeChat.older : null;
-  const [held, setHeld] = useState(() => ({ id: activeSessionId, outside }));
-  if (held.id !== activeSessionId || (held.outside === null && outside !== null)) {
-    setHeld({ id: activeSessionId, outside });
+  const place = activeChat
+    ? activeChat.channels
+      ? "channels"
+      : activeChat.older
+        ? "older"
+        : "outside"
+    : null;
+  const [held, setHeld] = useState(() => ({ id: activeSessionId, place }));
+  if (held.id !== activeSessionId || (held.place === null && place !== null)) {
+    setHeld({ id: activeSessionId, place });
   }
-  const heldOutside = held.id === activeSessionId && held.outside === true;
+  const heldOutside = held.id === activeSessionId && held.place === "outside";
+  const heldInChannels = held.id === activeSessionId && held.place === "channels";
   const channels: ConciergeChatDto[] = [];
   const older: ConciergeChatDto[] = [];
   const current: ConciergeChatDto[] = [];
   for (const chat of topics) {
     if (heldOutside && chat.id === activeSessionId) current.push(chat);
-    else if (chat.channels) channels.push(chat);
+    else if (chat.channels || (heldInChannels && chat.id === activeSessionId && chat.older))
+      channels.push(chat);
     else if (chat.older) older.push(chat);
     else current.push(chat);
   }
@@ -324,7 +333,7 @@ function ConciergeTopicEntry({
   const connection = chat.connection;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const count = active ? 0 : chat.unread;
-  const label = count >= CONCIERGE_UNREAD_CAP ? "99+" : String(count);
+  const label = unreadLabel(count);
   // An archived chat is never shown pinned.
   const pinned = Boolean(chat.pinnedAt) && !chat.archived;
   const togglePin = async () => {
@@ -376,7 +385,21 @@ function ConciergeTopicEntry({
         <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
           {/* A pinned app chat keeps its app's icon, with a small pin on
               its top right corner. */}
-          {connection ? (
+          {connection?.markUrl ? (
+            // The platform's logo alone, in the color of a topic chat's `#`.
+            <span
+              aria-hidden
+              data-topic-connection-mark
+              className="size-4 shrink-0"
+              style={{
+                backgroundColor: "currentColor",
+                maskImage: `url("${connection.markUrl}")`,
+                maskSize: "contain",
+                maskRepeat: "no-repeat",
+                maskPosition: "center",
+              }}
+            />
+          ) : connection ? (
             <ServiceMark
               iconUrl={connection.iconUrl}
               iconDarkUrl={connection.iconDarkUrl}

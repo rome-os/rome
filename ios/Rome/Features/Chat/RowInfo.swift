@@ -19,6 +19,7 @@ struct RowInfo: Hashable {
     var mark: MessageMark?
     /// The row is a send the app still holds, which only it can drop.
     var isPending = false
+    var underProviderFailure = false
     /// The message takes a Reply, from the long-press menu: the
     /// Agent's text, and the guardian's own once it has gone through, in a
     /// Concierge chat (docs/domains/chats.md#chat-thread).
@@ -53,6 +54,12 @@ struct RowInfo: Hashable {
                 if kind == .concierge, state == nil, let id = row.messageId {
                     info.mark = byID[id].flatMap { MessageMark(status: $0.status, reaction: $0.reaction) }
                 }
+            case .sourceLabel:
+                if index > 0, case .providerFailure = rows[index - 1] {
+                    info.underProviderFailure = true
+                    infos[row.id] = info
+                }
+                continue
             case .agentText, .taskCard, .taskAsk:
                 break
             default:

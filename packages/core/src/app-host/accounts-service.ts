@@ -22,7 +22,7 @@ import type {
   MessageReceipt,
   OutgoingMessage,
 } from "@rome-os/app-runtime";
-import type { ConnectionRegistry } from "../connections/registry.js";
+import type { ConnectionRegistry } from "../connections/index.js";
 import { platformOf } from "../connections/platform.js";
 import type { Connection } from "../connections/types.js";
 import {

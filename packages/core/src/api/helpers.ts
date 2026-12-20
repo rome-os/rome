@@ -25,9 +25,7 @@ export function requireConnectionRegistry(deps: ApiDeps): ConnectionRegistry {
 
 /** Grant setups. The daemon injects `setupManager` alongside
  *  the registry; a missing one on the generic setup routes is a wiring bug. */
-export function requireSetupManager(
-  deps: ApiDeps,
-): import("../connections/setup/manager.js").SetupManager {
+export function requireSetupManager(deps: ApiDeps): import("../connections/index.js").SetupManager {
   if (!deps.setupManager) {
     throw new Error("setupManager is not wired");
   }

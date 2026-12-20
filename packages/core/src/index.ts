@@ -356,7 +356,13 @@ import {
 } from "./concierge/following.js";
 import { ConnectionSuggestions } from "./concierge/suggestions.js";
 import { ConnectOrigins } from "./connections/connect-origins.js";
-import type { GrantAccount } from "./connections/grant.js";
+import {
+  type GrantAccount,
+  ConnectionRegistry,
+  DrizzleConnectionsRepository,
+  startExpiringCredentialRenewal,
+  SetupManager,
+} from "./connections/index.js";
 import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { communities } from "./api/routes/trusted-installations.js";
@@ -493,9 +499,6 @@ import {
   isCoreMainAgentId,
   parseLegacyArtifactBindings,
 } from "./apps/artifact-id.js";
-import { ConnectionRegistry, DrizzleConnectionsRepository } from "./connections/index.js";
-import { startExpiringCredentialRenewal } from "./connections/expiring-renewal.js";
-import { SetupManager } from "./connections/setup/manager.js";
 import { AGENTS_KIND, ownAccountAgentOf } from "./connections/kinds/agents/descriptor.js";
 import { autoConnectEmail } from "./connections/kinds/email/descriptor.js";
 import { registerBuiltinConnections } from "./wiring/connection-kinds.js";

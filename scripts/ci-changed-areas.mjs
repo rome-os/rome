@@ -137,19 +137,16 @@ function git(args) {
   return execFileSync("git", args, { encoding: "utf8" });
 }
 
-/** Diff the PR merge commit against its base. An empty base selects all checks. */
+/** An empty list selects all checks, including on main pushes used for releases. */
 export function changedFiles(env = process.env) {
-  const base = env.CI_BASE;
-  if (!base || !/^[0-9a-f]{40}$/.test(base) || /^0+$/.test(base)) return [];
-  // The PR event can name an older base than the merge commit's first parent.
-  try {
-    git(["cat-file", "-e", base + "^{commit}"]);
-  } catch {
-    git(["fetch", "--no-tags", "--depth=1", "origin", base]);
-  }
+  if (env.GITHUB_EVENT_NAME !== "pull_request" || !env.CI_PR_HEAD) return [];
+
+  // The event base can lag behind the main commit GitHub merged the PR into.
+  const parents = git(["show", "-s", "--format=%P", "HEAD"]).trim().split(" ");
+  if (parents.length !== 2 || parents[1] !== env.CI_PR_HEAD) return [];
 
   // A move across projects affects the old owner as well as the new one.
-  return git(["diff", "--no-renames", "--name-only", "-z", base, "HEAD"])
+  return git(["diff", "--no-renames", "--name-only", "-z", parents[0], "HEAD"])
     .split("\0")
     .filter(Boolean);
 }

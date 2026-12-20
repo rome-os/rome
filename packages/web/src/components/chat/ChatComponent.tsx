@@ -11,6 +11,7 @@ import type {
   RomeNewsDefinition,
 } from "@rome-os/rome-web-components/news-item/schema";
 import type { ChatComposerHandle } from "@/components/chat/ChatComposer";
+import type { UnreadAtOpen } from "@/components/chat/concierge-unread";
 import { ChatEmptyState, DraftGreeting } from "@/components/chat/ChatEmptyState";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { DraftWorkingFolders } from "@/components/concierge/DraftWorkingFolders";
@@ -52,13 +53,14 @@ const NO_FOLDERS: WorkingFolder[] = [];
 export type { SessionMessage };
 
 /**
- * The chat's read mark before the chat marks itself read. The chat's identity
- * asks for the same session at the same moment, and in-flight reads are shared,
- * so this adds no request. It never rejects: a chat with no mark has no divider.
+ * What the chat had unread before the chat marks itself read. The chat's
+ * identity asks for the same session at the same moment, and in-flight reads
+ * are shared, so this adds no request. It never rejects: without an answer
+ * the chat has no divider.
  */
-async function loadReadMark(chatId: string): Promise<string | null> {
+async function loadUnreadAtOpen(chatId: string): Promise<UnreadAtOpen | null> {
   try {
-    return (await getSession(chatId))?.lastSeenActivityAt ?? null;
+    return (await getSession(chatId))?.unreadAtOpen ?? null;
   } catch {
     return null;
   }
@@ -446,7 +448,7 @@ export function ChatComponent({
         composerRef={composerRef}
         navbarSlot={navbarSlot}
         recoverMissingSession={isConcierge ? recoverMissingSession : undefined}
-        loadReadMark={mayBeConcierge ? loadReadMark : undefined}
+        loadUnreadAtOpen={mayBeConcierge ? loadUnreadAtOpen : undefined}
         variant={isConcierge ? "concierge" : "default"}
         conciergeMainChatId={concierge.chatId ?? CONCIERGE_CHAT_ID}
         conciergeName={conciergeName}

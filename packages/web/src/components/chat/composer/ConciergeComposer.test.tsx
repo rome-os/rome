@@ -24,6 +24,7 @@ function renderComposer(
   reply?: ReplyTarget,
   ref?: React.Ref<ChatComposerHandle>,
   comments?: Omit<DraftComment, "id">[],
+  extraRoutes: Record<string, () => Response> = {},
 ) {
   rs.spyOn(globalThis, "fetch").mockImplementation(
     (async (input: RequestInfo | URL) =>
@@ -48,6 +49,7 @@ function renderComposer(
           Response.json({
             webchatReasoningEffort: "low",
           }),
+        ...extraRoutes,
       })[new URL(String(input), "http://rome.test").pathname]?.() ??
       Response.json({}, { status: 404 })) as typeof fetch,
   );
@@ -254,6 +256,36 @@ describe("ConciergeComposer", () => {
     expect((await names()).length).toBeGreaterThan(4);
     await userEvent.click(screen.getByRole("menuitemradio", { name: "GPT-6 Luna" }));
     expect(onChange).toHaveBeenCalledWith("openai/gpt-6-luna");
+  });
+
+  it("offers no Show all when the short list already holds every model", async () => {
+    // Signed in to no provider: Auto is the only model to offer.
+    renderComposer(
+      { modelSelection: { value: "auto", onChange: rs.fn() } },
+      undefined,
+      undefined,
+      undefined,
+      {
+        "/api/ai-tools/default": () =>
+          Response.json({
+            defaultProvider: {
+              provider: null,
+              signedIn: { anthropic: false, openai: false, rome_credits: false },
+            },
+          }),
+      },
+    );
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    screen.getByRole("button", { name: "Add files or change the model" }).focus();
+    await userEvent.keyboard("{Enter}");
+    (await screen.findByRole("menuitem", { name: /Model/ })).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await waitFor(async () =>
+      expect((await screen.findAllByRole("menuitemradio")).map((item) => item.textContent)).toEqual(
+        ["Auto (default provider)"],
+      ),
+    );
+    expect(screen.queryByRole("menuitem", { name: /Show all/ })).toBeNull();
   });
 
   it("holds only file upload when the chat cannot change its model", async () => {

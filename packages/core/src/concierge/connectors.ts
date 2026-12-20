@@ -15,6 +15,7 @@ import type {
   ConciergeFollowOptionDto,
   ConciergeWatchCapability,
 } from "@rome/api-types/concierge";
+import { startPath } from "@rome/api-types/connection-kind-entries";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
 import type { ConnectionView } from "../api/routes/connections.js";
 
@@ -94,7 +95,13 @@ function accountOf(view: ConnectionView): string | null {
 
 function connectOfView(view: ConnectionView): ConciergeConnectEntry | null {
   if (view.state === "working") return null;
-  return view.connect ? { kind: "rome_oauth", ...view.connect } : { kind: "dashboard" };
+  if (view.connect && !view.connect.available) return { kind: "rome_oauth", ...view.connect };
+  // An account to fix starts at itself; a record a disconnect left with no
+  // access counts as none, as Settings has it, and starts at its kind.
+  const start = startPath(view.state && view.id ? view.id : view.connectionKind);
+  return view.connect
+    ? { kind: "rome_oauth", ...view.connect, start }
+    : { kind: "dashboard", start };
 }
 
 const isWatchable = (entry: ConciergeConnectorDto) =>

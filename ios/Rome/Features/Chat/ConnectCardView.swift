@@ -121,10 +121,13 @@ struct ConnectorIconURLs: Hashable, Sendable {
 /// A service's mark: the PNG the instance serves for the color scheme, kept
 /// on disk by its URL, which changes when the file does. Until it is in, a
 /// blank tile, and the label's initial when the service has none or it fails.
+/// A `template` mark is a logo in one color on nothing, drawn in the
+/// foreground style, with no tile behind it.
 struct ConnectorMark: View {
     var urls: ConnectorIconURLs?
     let label: String
     var size: CGFloat = 36
+    var template = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(AppModel.self) private var model: AppModel?
@@ -154,7 +157,7 @@ struct ConnectorMark: View {
         ZStack {
             if url != nil {
                 if let image {
-                    Image(uiImage: image).resizable().scaledToFit()
+                    Image(uiImage: image).renderingMode(template ? .template : .original).resizable().scaledToFit()
                 } else {
                     // Blank until it is in, so no initial flashes before the mark.
                     tile
@@ -178,10 +181,15 @@ struct ConnectorMark: View {
         }
     }
 
+    @ViewBuilder
     private var tile: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(Palette.elevated)
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.hair, lineWidth: 1))
+        if template {
+            Color.clear
+        } else {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Palette.elevated)
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.hair, lineWidth: 1))
+        }
     }
 }
 

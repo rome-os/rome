@@ -409,7 +409,7 @@ struct ConciergeRow: View, Equatable {
             AgentBubble(text: text, forwardedFrom: forwardedFrom, position: position, onOpenChat: { openChat($0, $1) }, menu: replyMenu(text),
                         quote: info.quote, onQuote: quoteAction())
         case .sourceLabel(_, let text):
-            SourceLabelLine(text: text)
+            SourceLabelLine(text: text, inset: info.underProviderFailure ? CardScale.paddingH : 6)
         case .taskCard(_, let chatId, _, _, _) where tasks.isGone(chat: chatId):
             // Archived or deleted from this app.
             EmptyView()

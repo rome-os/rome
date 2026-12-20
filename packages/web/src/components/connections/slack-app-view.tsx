@@ -9,10 +9,10 @@ import { Button } from "@/components/ui/button";
 
 /**
  * The page of a working Slack connection, which is one workspace: the
- * workspace's card, with Remove and whether everyone there can use Rome,
+ * workspace's card, with Disconnect and whether everyone there can use Rome,
  * as each Discord server's card has, then what the connection lets the agent
- * do. Removing the workspace disconnects Slack, so the guardian confirms that
- * first. The switch waits for Rome Cloud to name the workspace's installation.
+ * do. The workspace is the whole connection, so its button disconnects (a
+ * Discord server's removes only that server), once the guardian confirms. The switch waits for Rome Cloud to name the workspace's installation.
  */
 export function SlackAppView({ slot, intro, disconnect, disconnecting }: ConnectedViewProps) {
   const { t } = useTranslation("settings");
@@ -28,17 +28,15 @@ export function SlackAppView({ slot, intro, disconnect, disconnecting }: Connect
         name={name}
         action={
           disconnecting ? (
-            <span className="text-aux text-muted-foreground">
-              {t("channels.slackApp.removing")}
-            </span>
+            <span className="text-aux text-muted-foreground">{t("common.disconnecting")}</span>
           ) : (
             <Button
               variant="destructive"
               size="sm"
               onClick={() => setConfirming(true)}
-              aria-label={t("channels.slackApp.removeNamed", { name })}
+              aria-label={t("connections.accounts.disconnectConfirm", { name })}
             >
-              {t("channels.slackApp.remove")}
+              {t("common.disconnect")}
             </Button>
           )
         }
@@ -58,9 +56,9 @@ export function SlackAppView({ slot, intro, disconnect, disconnecting }: Connect
       <RomeConfirmDialog
         open={confirming}
         destructive
-        title={t("channels.slackApp.removeConfirmTitle", { name })}
-        description={t("channels.slackApp.removeConfirmBody")}
-        confirmLabel={t("channels.slackApp.remove")}
+        title={t("channels.disconnectConfirmTitle", { name })}
+        description={t("channels.slackApp.disconnectConfirmBody")}
+        confirmLabel={t("common.disconnect")}
         onCancel={() => setConfirming(false)}
         onConfirm={() => {
           setConfirming(false);

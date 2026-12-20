@@ -1,67 +1,25 @@
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, User } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { User } from "lucide-react";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { ConnectionSlotCard, SlotCeremonyFrame } from "@/components/connection-slot-card";
+import { ConnectionSlotCard } from "@/components/connection-slot-card";
 import {
   AccountActions,
   disconnectCost,
   useDisconnect,
 } from "@/components/connections/account-actions";
-import {
-  SetupRenderer,
-  StandardSetupRenderer,
-  type SetupRenderProps,
-} from "@/components/setup/setup-renderer";
-import { useSetup } from "@/components/setup/use-setup";
 import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connection-cards";
 import { startPath } from "@rome/api-types/connection-kind-entries";
-import { reservePlatformPage, type PlatformPage } from "@/lib/external-page";
-import { DiscordAppView, openDiscordPage } from "@/components/connections/discord-app-view";
+import { TileConnect } from "@/components/connections/tile-connect";
+import { DiscordAppView } from "@/components/connections/discord-app-view";
 import { SlackAppView } from "@/components/connections/slack-app-view";
 
-// Every Talk channel connects through the setup: the card
-// is a thin frame around `useSetup` (drives `/api/connections/:id/grants/:name/
-// setup` + `/api/setups/:cid/input`) and the standard `SetupRenderer`. What used
-// to be seven near-identical per-service cards (telegram bot / telegram user /
-// whatsapp / discord / feishu / email) is a single component driven by
-// the {@link ChannelConnectConfig} table below — the only things a channel
-// varies are its grant name, a couple of copy keys, and (for Feishu) a
-// genuinely custom QR-image setup renderer. That is the custom component; the
-// generic card is the "standard renderer".
-
-/**
- * The QR-bearing presenting view: the Feishu agent-ready setup publishes the
- * scannable QR as a data-url link so the payload stays semantically complete for
- * link-only renderers; this custom component renders that link as the image it
- * encodes and hands everything else to the standard renderer.
- */
-function FeishuPresenting(props: SetupRenderProps) {
-  const { t } = useTranslation("settings");
-  const { state } = props;
-  // Plain, the standard renderer shows the QR code on its own.
-  if (state.status !== "presenting" || props.plain) return <StandardSetupRenderer {...props} />;
-  const qr = state.view.links?.find((link) => link.url.startsWith("data:image/"));
-  if (!qr) return <StandardSetupRenderer {...props} />;
-  const view = { ...state.view, links: state.view.links?.filter((link) => link !== qr) };
-  const qrAlt =
-    state.view.id && qr.id
-      ? t(`connections.setup.views.${state.view.id}.links.${qr.id}`, { defaultValue: qr.label })
-      : qr.label;
-  return (
-    <div className="flex flex-col gap-3 sm:flex-row">
-      <img
-        src={qr.url}
-        alt={qrAlt}
-        className="size-40 rounded-4 border border-border bg-white p-2"
-      />
-      <div className="min-w-0 flex-1">
-        <StandardSetupRenderer {...props} state={{ status: "presenting", view }} />
-      </div>
-    </div>
-  );
-}
+// Every Talk channel connects through the setup, driven by `TileConnect` as
+// every other entry point is: a form or a QR code in its dialog, a platform
+// page opened for the guardian. What used to be seven near-identical
+// per-service cards is a single component driven by the
+// {@link ChannelConnectConfig} table below; the only things a channel varies
+// are a couple of copy keys and its connected view.
 
 // ── Config ──────────────────────────────────────────────────────────────────
 
@@ -80,8 +38,6 @@ export interface ChannelConnectConfig {
   /** Setup service id — addresses the setup (`useSetup`/`SetupRenderer`) and,
    *  by default, the brand badge and copy namespace. */
   service: string;
-  /** Custom renderer for the `presenting` setup state — Feishu's QR image. */
-  renderPresenting?: ComponentType<SetupRenderProps>;
   /** Setup header icon override; defaults to the service brand badge. */
   icon?: ReactNode;
   /** Copy key for the connected title when the slot has no folded identity. */
@@ -96,15 +52,6 @@ export interface ChannelConnectConfig {
   blurbKey?: string;
   /** Copy key of the connect button; defaults to `common.connect`. */
   connectLabelKey?: string;
-  /** A page to open once connecting is done, such as Discord's page that adds
-   *  Rome's bot to a server: one click connects and opens it. `reserve` runs
-   *  in the click (null when the browser blocked it), `open` after the
-   *  connect; `failedKey` words an `open` that failed. */
-  pageAfterConnect?: {
-    reserve: () => PlatformPage | null;
-    open: (page: PlatformPage | null) => Promise<void>;
-    failedKey: string;
-  };
 }
 
 /** The personal-account glyph — a muted user circle instead of the brand badge,
@@ -142,7 +89,6 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   },
   feishu: {
     service: "feishu",
-    renderPresenting: FeishuPresenting,
   },
   email: {
     service: "email",
@@ -157,11 +103,6 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
     connectedView: DiscordAppView,
     blurbKey: "channels.discordApp.blurb",
     connectLabelKey: "channels.discordApp.link",
-    pageAfterConnect: {
-      reserve: reservePlatformPage,
-      open: openDiscordPage,
-      failedKey: "channels.discordApp.addFailed",
-    },
   },
   agents: {
     service: "agents",
@@ -172,6 +113,8 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
 
 export interface ChannelConnectCardProps {
   config: ChannelConnectConfig;
+  /** The kind's name, as connecting says it. */
+  name: string;
   slot: ConnectionSlot;
   role: "primary" | "secondary";
   onRefresh: () => void | Promise<void>;
@@ -193,6 +136,7 @@ export interface ChannelConnectCardProps {
  */
 export function ChannelConnectCard({
   config,
+  name,
   slot,
   role,
   onRefresh,
@@ -207,63 +151,41 @@ export function ChannelConnectCard({
   const broken = slot.status?.state === "broken";
 
   const [error, setError] = useState<string | null>(null);
-
-  // A connect started from a click that also opens a page: whether the page is
-  // wanted, and the page reserved for it in the click (null when the browser
-  // blocked it).
-  const page = useRef<{ tab: PlatformPage | null } | null>(null);
-  const begin = (again = false) => {
-    page.current = config.pageAfterConnect ? { tab: config.pageAfterConnect.reserve() } : null;
-    setup.start(again);
-  };
+  // A connection that turns healthy answers an earlier failure, however the
+  // page learned of it.
+  const healthy = connected && !broken;
+  useEffect(() => {
+    if (healthy) setError(null);
+  }, [healthy]);
 
   // The setup starts where core starts it: at the account to fix it, or at
   // the kind to connect one, which is another account once the kind has one.
   const target = (another ? null : slot.connectionId) ?? config.service;
-  const setup = useSetup({
-    idOrKind: target,
-    grant: "",
-    startAt: startPath(target),
-    cancelOnLeave: cancelOnLeave ?? another,
-    activeCid: slot.activeSetupCid,
-    // A caller that opens the account it connected refetches as it does, so
-    // the refresh does not first drop a card whose route the connect moved.
-    onDone: (connectionId) => {
-      const wanted = page.current;
-      page.current = null;
-      if (wanted && config.pageAfterConnect) {
-        const { failedKey } = config.pageAfterConnect;
-        config.pageAfterConnect
-          .open(wanted.tab)
-          .catch((cause: unknown) =>
-            setError((cause instanceof Error && cause.message) || t(failedKey)),
-          );
+  const connect = (again: boolean, prominent: boolean) => (
+    <TileConnect
+      service={config.service}
+      name={name}
+      start={startPath(target)}
+      again={again}
+      label={again ? undefined : config.connectLabelKey && t(config.connectLabelKey)}
+      prominent={prominent}
+      resume={slot.activeSetupCid ?? undefined}
+      cancelOnLeave={cancelOnLeave ?? another}
+      onConnected={
+        onConnected &&
+        ((connectionId) => {
+          setError(null);
+          onConnected(connectionId);
+        })
       }
-      if (onConnected) onConnected(connectionId);
-      else void onRefresh();
-    },
-  });
-
-  // A connect that failed or was cancelled opens no page.
-  const setupEnded = setup.state?.status === "failed" || setup.state?.status === "cancelled";
-  useEffect(() => {
-    if ((setup.error || setupEnded) && page.current) {
-      page.current.tab?.close();
-      page.current = null;
-    }
-  }, [setup.error, setupEnded]);
-
-  // A finished Reconnect is dropped once the account reads healthy, so a later
-  // fault offers Reconnect again instead of the old finished view.
-  const setupStatus = setup.state?.status;
-  const { reset } = setup;
-  useEffect(() => {
-    if (slot.status?.state === "working" && setupStatus === "done") reset();
-  }, [slot.status?.state, setupStatus, reset]);
-
-  // A cancelled setup returns the card straight to Connect / Reconnect, matching
-  // OAuthConnectionSection instead of parking on a dead "Cancelled + Try again" view.
-  const activeSetup = setup.state && setup.state.status !== "cancelled" ? setup.state : null;
+      onRefresh={() => {
+        // A connect that went through answers an earlier failure.
+        setError(null);
+        void onRefresh();
+      }}
+      onFlash={setError}
+    />
+  );
 
   const identityTitle = connected
     ? (slot.identity ?? (config.identityFallbackKey ? t(config.identityFallbackKey) : null))
@@ -272,11 +194,8 @@ export function ChannelConnectCard({
     connectionId: slot.connectionId,
     // A fallback title, such as "Rome" for Discord, does not name the account.
     name: slot.identity,
-    // Drop any stale terminal setup state so the unconnected card offers a
-    // fresh Connect instead of the previous "done" view.
     onDisconnected: async () => {
       setError(null);
-      setup.reset();
       await onRefresh();
     },
     onFailed: (message: string) =>
@@ -289,27 +208,9 @@ export function ChannelConnectCard({
       disconnect={disconnect}
       disconnecting={disconnecting}
       cost={disconnectCost(config.service, slot.link)}
-      reconnect={
-        broken && !activeSetup ? (
-          <Button size="sm" onClick={() => setup.start(true)} disabled={setup.busy}>
-            {setup.busy ? t("common.connecting") : t("channels.reconnect")}
-          </Button>
-        ) : undefined
-      }
+      reconnect={broken ? connect(true, false) : undefined}
     />
   ) : undefined;
-
-  const setupRenderer = activeSetup ? (
-    <SetupRenderer
-      state={activeSetup}
-      busy={setup.busy}
-      error={setup.error}
-      onSubmit={setup.submit}
-      onCancel={setup.cancel}
-      onRetry={() => begin(true)}
-      renderPresenting={config.renderPresenting}
-    />
-  ) : null;
 
   // A working connection of a kind with its own view, such as one card per
   // Slack workspace or Discord server, draws that view in place of the card,
@@ -350,12 +251,7 @@ export function ChannelConnectCard({
     >
       {error && <p className="text-aux text-destructive-fg">{error}</p>}
 
-      {broken && setup.error && !activeSetup ? (
-        <p className="text-aux text-destructive-fg">{setup.error}</p>
-      ) : null}
-      {connected && !(broken && activeSetup) ? null : setupRenderer ? (
-        <SlotCeremonyFrame>{setupRenderer}</SlotCeremonyFrame>
-      ) : (
+      {connected ? null : (
         <div
           className={
             config.blurbKey
@@ -369,18 +265,7 @@ export function ChannelConnectCard({
               <p className="text-aux text-muted-foreground">{t(`${config.blurbKey}Detail`)}</p>
             </div>
           )}
-          {setup.error && <p className="text-aux text-destructive-fg">{setup.error}</p>}
-          <Button
-            variant={role === "secondary" ? "outline" : "default"}
-            size={role === "secondary" ? "sm" : "md"}
-            onClick={() => begin()}
-            disabled={setup.busy}
-          >
-            {setup.busy ? t("common.connecting") : t(config.connectLabelKey ?? "common.connect")}
-            {config.pageAfterConnect && !setup.busy && (
-              <ArrowUpRight data-icon="inline-end" aria-hidden />
-            )}
-          </Button>
+          {connect(false, role === "primary")}
         </div>
       )}
     </ConnectionSlotCard>

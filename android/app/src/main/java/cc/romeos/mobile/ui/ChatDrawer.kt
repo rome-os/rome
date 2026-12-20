@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -71,6 +72,7 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.TopicFold
 import cc.romeos.mobile.chat.TopicList
 import cc.romeos.mobile.chat.Workspace
+import cc.romeos.mobile.net.AccountIdentity
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.ConciergeChatWork
 import kotlinx.coroutines.CoroutineScope
@@ -211,7 +213,12 @@ internal fun ChatDrawer(
                 val agentName by workspace.agentName.collectAsStateWithLifecycle()
                 updateRow?.let { DrawerUpdateRow(updater, it, agentName) }
             }
-            AccountRow(name = workspace.name.collectAsStateWithLifecycle().value, host = workspace.api.originUrl.host, onClick = onAppSettings)
+            AccountRow(
+                account = workspace.account.collectAsStateWithLifecycle().value,
+                name = workspace.name.collectAsStateWithLifecycle().value,
+                host = workspace.api.originUrl.host,
+                onClick = onAppSettings,
+            )
         }
     }
 }
@@ -252,7 +259,7 @@ private class OpenHold {
 
 /** Chat and the drawer's other first-level items: a bigger row whose icon takes Rome's color when selected. */
 @Composable
-private fun DrawerItem(title: String, selected: Boolean, unread: Int, onClick: () -> Unit, icon: @Composable (Color) -> Unit) {
+internal fun DrawerItem(title: String, selected: Boolean, unread: Int, onClick: () -> Unit, icon: @Composable (Color) -> Unit) {
     val unreadText = if (unread > 0) pluralStringResource(R.plurals.unread_count, unread, unread) else null
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -444,7 +451,7 @@ private fun GroupRow(title: String, count: Int, open: Boolean, modifier: Modifie
 
 /** The open Rome's name and address, with a gear: the row opens Settings, as on iOS. */
 @Composable
-private fun AccountRow(name: String, host: String, onClick: () -> Unit) {
+private fun AccountRow(account: AccountIdentity?, name: String, host: String, onClick: () -> Unit) {
     val colors = drawerColors()
     val label = stringResource(R.string.account_row_label, name)
     Box(Modifier.padding(top = 8.dp)) {
@@ -459,12 +466,7 @@ private fun AccountRow(name: String, host: String, onClick: () -> Unit) {
                 .semantics(mergeDescendants = true) { contentDescription = label }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(surfaceColors().primarySoft),
-            ) {
-                Text(name.trim().take(1).uppercase(), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
-            }
+            AccountAvatar(account?.name ?: name, account?.avatarUrl, 40.dp, 16.sp)
             Column(Modifier.weight(1f)) {
                 Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(host, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -495,7 +497,8 @@ private fun UnreadBadge(count: Int) {
     // least as wide: one digit makes a circle, more a capsule, as on iOS and the web.
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.height(20.dp).widthIn(min = 20.dp).clip(CircleShape).background(drawerColors().unread).padding(horizontal = 6.dp),
+        modifier = Modifier.height(20.dp).widthIn(min = 20.dp).clip(CircleShape).background(drawerColors().unread)
+            .padding(horizontal = 6.dp).clearAndSetSemantics { },
     ) {
         Text(
             "$count",

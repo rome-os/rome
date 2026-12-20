@@ -3,6 +3,7 @@ package cc.romeos.mobile
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,14 +30,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Android's launch screen stays while the app first opens the Rome it used, so the
-        // phone shows one launch screen, not that and then the app's own "Opening" page.
         val launch = installSplashScreen()
+        val splashUntil = SystemClock.elapsedRealtime() + 1_500
         super.onCreate(savedInstanceState)
-        var opening = true
+        var opening = savedInstanceState == null
         launch.setKeepOnScreenCondition {
-            // ...or until what the phone kept of that Rome shows, while it opens.
-            opening = opening && model.preview.value == null && model.phase.value.let { it == Phase.Starting || it == Phase.Connecting }
+            opening = opening && SystemClock.elapsedRealtime() < splashUntil &&
+                model.preview.value == null && model.phase.value.let { it == Phase.Starting || it is Phase.Connecting }
             opening
         }
         enableEdgeToEdge()

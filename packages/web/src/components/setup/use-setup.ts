@@ -28,6 +28,8 @@ export interface UseSetupOptions {
   startAt?: string;
   /** Connect a new account of the service `idOrKind` names. */
   another?: boolean;
+  /** The chat that asked for the account, told once it connects. */
+  chatId?: string;
   /** Cancel the setup when the card unmounts. Defaults to `another`. */
   cancelOnLeave?: boolean;
   /** A live setup id discovered on the connection response — the hook
@@ -45,6 +47,14 @@ export function endedNoticeId(ended: string): string {
   return `setup-ended:${ended}`;
 }
 
+/** Says so when a finished setup ended another connection: a fix that
+ *  reached another account ends the connection it fixed. */
+export function noticeEnded(state: SetupState, notice: string): void {
+  if (state.status === "done" && state.grant?.ended) {
+    toast(notice, { id: endedNoticeId(state.grant.ended) });
+  }
+}
+
 // How often, and for how long, a setup is followed once no card shows it.
 const FOLLOW_POLL_MS = 1000;
 const FOLLOW_LIMIT = 120;
@@ -59,9 +69,7 @@ export async function followSetupForEnded(cid: string, notice: string): Promise<
     const state = await getSetupState(cid).catch(() => null);
     if (!state) return;
     if (!isTerminalSetup(state)) continue;
-    if (state.status === "done" && state.grant?.ended) {
-      toast(notice, { id: endedNoticeId(state.grant.ended) });
-    }
+    noticeEnded(state, notice);
     return;
   }
 }
@@ -84,7 +92,7 @@ export interface SetupRunner {
 }
 
 export function useSetup(options: UseSetupOptions): SetupRunner {
-  const { idOrKind, grant, startAt, another, activeCid, onDone } = options;
+  const { idOrKind, grant, startAt, another, chatId, activeCid, onDone } = options;
   const cancelOnLeave = options.cancelOnLeave ?? another ?? false;
   const [cid, setCid] = useState<string | null>(activeCid ?? null);
   const [state, setState] = useState<SetupState | null>(null);
@@ -110,12 +118,9 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       setState(next);
       if (next.status === "done" && !doneFiredRef.current) {
         doneFiredRef.current = true;
-        // A fix that reached another account ended the connection it fixed.
         // The card drops its done view once the new account reads working, and
         // can move to the new account's page, so this goes out as a toast.
-        if (next.grant?.ended) {
-          toast(t("connections.accounts.endedAnother"), { id: endedNoticeId(next.grant.ended) });
-        }
+        noticeEnded(next, t("connections.accounts.endedAnother"));
         onDone?.(next.grant?.connectionId ?? null);
       }
     },
@@ -155,7 +160,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       const generation = generationRef.current;
       void (async () => {
         const result = startAt
-          ? await startSetupAt(startAt, { force })
+          ? await startSetupAt(startAt, { force, chatId })
           : await startSetup(idOrKind, grant, { force, another });
         if (unmountedRef.current) {
           // The card that asked went away first, so nothing could finish this
@@ -178,7 +183,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         settle(result.start.state);
       })();
     },
-    [idOrKind, grant, startAt, another, cancelOnLeave, settle],
+    [idOrKind, grant, startAt, another, chatId, cancelOnLeave, settle],
   );
 
   const submit = useCallback(

@@ -60,6 +60,9 @@ final class TopicChatsStore {
     /// The open chat, if it was outside Channels and Older when it opened: it stays
     /// there while it is open, even once it is read.
     private(set) var heldCurrent: String?
+    /// The open chat, if it was in Channels when it opened: it stays there
+    /// while it is open, even once it is a week old and marked older.
+    private(set) var heldChannel: String?
     /// The chat `heldCurrent` was decided for.
     @ObservationIgnored private var heldFor: String?
     /// The drawer's open chat, decided or still waiting for the list.
@@ -128,11 +131,14 @@ final class TopicChatsStore {
         guard let id = openId, let chat = chat(id) else {
             heldFor = nil
             if heldCurrent != nil { heldCurrent = nil }
+            if heldChannel != nil { heldChannel = nil }
             return
         }
         heldFor = id
         let held = Self.isOlder(chat) || Self.isInChannels(chat) ? nil : id
         if heldCurrent != held { heldCurrent = held }
+        let channel = Self.isInChannels(chat) ? id : nil
+        if heldChannel != channel { heldChannel = channel }
     }
 
     /// Replies waiting unread in the main chat, for its row in the drawer.
@@ -384,13 +390,13 @@ final class TopicChatsStore {
 
     /// Preserves the drawer's order. The open chat stays in its group, with
     /// only its selected state: `held` is a chat kept outside Channels and
-    /// Older (`noteOpen`).
-    nonisolated static func groups(_ chats: [ConciergeChat], held: String? = nil) -> (current: [ConciergeChat], channels: [ConciergeChat], older: [ConciergeChat]) {
+    /// Older, and `heldChannel` one kept in Channels once it is older (`noteOpen`).
+    nonisolated static func groups(_ chats: [ConciergeChat], held: String? = nil, heldChannel: String? = nil) -> (current: [ConciergeChat], channels: [ConciergeChat], older: [ConciergeChat]) {
         var current: [ConciergeChat] = []
         var channels: [ConciergeChat] = []
         var older: [ConciergeChat] = []
         for chat in chats {
-            if chat.id != held && isInChannels(chat) {
+            if chat.id != held && (isInChannels(chat) || (chat.id == heldChannel && isOlder(chat))) {
                 channels.append(chat)
             } else if chat.id != held && isOlder(chat) {
                 older.append(chat)

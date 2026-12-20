@@ -10,6 +10,7 @@ import { madeForSomeoneElse } from "../../access/owner-actor.js";
 import { bySignedInSession } from "../../access/team.js";
 import { ownerOf } from "../../webchat/owner.js";
 import { mainChatIdOf } from "../../concierge/main-chat.js";
+import { CONCIERGE_UNREAD_CAP } from "../../concierge/service.js";
 import {
   CHAT_OUTPUTS_CHANGED_EVENT,
   type ChatOutputsChangedEvent,
@@ -3478,9 +3479,21 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if ("response" in continuable && !onConnection) return continuable.response;
     const session =
       onConnection?.session ?? (continuable as { session: StoredWebchatSession }).session;
-    const [messageCount, stored] = await Promise.all([
+    // Who is told what a chat has unread is who marks it read (POST /read): a
+    // Concierge or task chat's owner, and anyone for a common chat, whose read
+    // mark the team shares. A chat on a connection keeps no read mark, and an
+    // archived chat counts nothing, as the chat list shows it.
+    const owner = privateOwnerOf(session);
+    const ownUnread =
+      !onConnection &&
+      !session.archivedAt &&
+      (owner === null || owner === (await currentChatOwner()));
+    const [messageCount, stored, unreadAtOpen] = await Promise.all([
       deps.webchatRepo.getMessageCount(sessionId),
       deps.webchatRepo.listedStateOf(sessionId),
+      ownUnread
+        ? deps.webchatRepo.unreadAtOpen(sessionId, CONCIERGE_UNREAD_CAP)
+        : { count: 0, firstId: null },
     ]);
     const runtimeSession = await deps.sessionRepository.current(
       chatSessionKey(session),
@@ -3498,6 +3511,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ...(stored ? listedState(sessionId, stored) : {}),
       model: runtimeSession?.model ?? null,
       reasoningEffort: runtimeSession?.reasoningEffort ?? null,
+      // What is unread before this open marks the chat read: the count every
+      // client shows, and the message its "New messages" line goes above.
+      unreadAtOpen,
       ...(onConnection
         ? {
             name: onConnection.chat.name,

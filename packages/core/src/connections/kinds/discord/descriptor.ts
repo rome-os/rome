@@ -175,6 +175,9 @@ export function makeDiscordSetup(deps: {
           },
           { text: "Copy the bot token and paste it below." },
         ],
+        // Without Message Content Intent the gateway refuses the bot, which
+        // reads as a bad token, so these steps stay in a plain dialog.
+        stepsNeeded: true,
         links: [
           {
             label: "Open the Discord Developer Portal",

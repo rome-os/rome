@@ -120,7 +120,7 @@ private fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession,
                         FormSection(header = stringResource(R.string.settings_name)) {
                             if (main) {
                                 // The main Chat keeps its name: shown, never changed.
-                                FormText(stringResource(R.string.main_chat), muted = true)
+                                FormText(stringResource(R.string.chat), muted = true)
                             } else if (request.appMain) {
                                 FormText(name, muted = true)
                             } else {

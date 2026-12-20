@@ -24,11 +24,14 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
+const START = "/api/connections/mail/start";
+
 const OAUTH: ConciergeConnectEntry = {
   kind: "rome_oauth",
   url: "https://cloud.test/connect/code",
   available: true,
   unavailableReason: null,
+  start: START,
 };
 
 const COMPOSIO = (needsLogin: boolean): ConciergeConnectEntry => ({
@@ -41,16 +44,25 @@ const COMPOSIO = (needsLogin: boolean): ConciergeConnectEntry => ({
 });
 
 let working: boolean;
+/** The service has an account that lost its access. */
+let broken: boolean;
+/** More rows the list answers, such as another account of the service. */
+let moreRows: unknown[];
 /** The connector list's entry for the service now, which a click acts on. */
 let fresh: ConciergeConnectEntry;
 /** How the connector list answers: false is a failed read. */
 let listReadable: boolean;
 let calls: { key: string; body: unknown }[];
 let tab: { location: { href: string }; close: () => void; opener: unknown };
+/** Answers for calls a test adds, by "METHOD path". */
+let routes: Record<string, () => unknown>;
 
 beforeEach(() => {
   working = false;
-  fresh = OAUTH;
+  broken = false;
+  moreRows = [];
+  fresh = COMPOSIO(false);
+  routes = {};
   listReadable = true;
   poll.result = true;
   calls = [];
@@ -59,23 +71,24 @@ beforeEach(() => {
   rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
     const key = `${init?.method ?? "GET"} ${String(input)}`;
     calls.push({ key, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    if (key === "GET /api/concierge/connectors") {
+    if (key === "GET /api/concierge/connectors" && !routes[key]) {
       if (!listReadable) return new Response("{}", { status: 502 });
       return new Response(
         JSON.stringify({
           connectors: [
             {
               service: "mail",
-              state: working ? "working" : null,
+              origin: fresh.kind === "composio" ? "composio" : "connection",
+              state: working ? "working" : broken ? "broken" : null,
               connect: working ? null : fresh,
             },
+            ...moreRows,
           ],
         }),
       );
     }
-    if (key === "POST /api/oauth/google/start?chatId=concierge") {
-      return new Response(JSON.stringify({ redirectUrl: "https://cloud.test/authorize" }));
-    }
+    const route = routes[key];
+    if (route) return new Response(JSON.stringify(route()));
     if (key === "POST /api/apps/connector/connectors") {
       return new Response(JSON.stringify({ authorizationUrl: "https://composio.test/auth" }));
     }
@@ -94,7 +107,7 @@ function Here() {
 }
 
 function renderCard(
-  connect: ConciergeConnectEntry = OAUTH,
+  connect: ConciergeConnectEntry = COMPOSIO(false),
   icon: string | null = "glyph:gmail",
   count = 1,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
@@ -199,7 +212,7 @@ describe("ConnectCard", () => {
 
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(window.open).toHaveBeenCalledWith("", "_blank");
-    expect(tab.location.href).toBe("https://cloud.test/connect/code");
+    expect(tab.location.href).toBe("https://composio.test/auth");
     expect(tab.opener).toBeNull();
     await waitFor(() =>
       expect(notices()).toEqual([
@@ -243,12 +256,8 @@ describe("ConnectCard", () => {
   });
 
   it("shows why a service cannot be connected here, with a way to Settings", async () => {
-    renderCard({
-      kind: "rome_oauth",
-      url: null,
-      available: false,
-      unavailableReason: "Not set up",
-    });
+    fresh = { kind: "rome_oauth", url: null, available: false, unavailableReason: "Not set up" };
+    renderCard(fresh);
 
     expect(screen.getByText("Not set up")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
@@ -315,10 +324,8 @@ describe("ConnectCard acts on the connector list as it is at the click", () => {
     fresh = { kind: "rome_oauth", url: null, available: false, unavailableReason: "Not set up" };
     renderCard(OAUTH);
 
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
-
     expect(await screen.findByText("Not set up")).toBeTruthy();
-    expect(tab.location.href).toBe("");
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
   });
 });
 
@@ -338,39 +345,7 @@ describe("ConnectCard in the Mac app", () => {
 
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(screen.queryByText("Pop-up blocked")).toBeNull();
-    expect(open).toHaveBeenCalledWith("https://cloud.test/connect/code");
-  });
-
-  it("opens Settings in the app, where the guardian is signed in", async () => {
-    window.rome = {};
-    const open = rs.spyOn(window, "open").mockReturnValue(null);
-    fresh = { kind: "dashboard" };
-    renderCard({ kind: "dashboard" });
-
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
-
-    expect(await screen.findByText("Connected")).toBeTruthy();
-    expect(screen.getByRole("status", { name: "Location" }).textContent).toBe(
-      "/settings/connections",
-    );
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it("starts Rome's own connect in the app, where the guardian is signed in", async () => {
-    window.rome = {};
-    const open = rs.spyOn(window, "open").mockReturnValue(null);
-    const own: ConciergeConnectEntry = { ...OAUTH, url: "/api/oauth/google/start" };
-    fresh = own;
-    renderCard(own);
-
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
-
-    // The system browser gets the provider's page, not the instance's start,
-    // which would sign it in instead of connecting.
-    await waitFor(() => expect(open).toHaveBeenCalledWith("https://cloud.test/authorize"));
-    expect(calls.map((call) => call.key)).toContain(
-      "POST /api/oauth/google/start?chatId=concierge",
-    );
+    expect(open).toHaveBeenCalledWith("https://composio.test/auth");
   });
 });
 
@@ -393,14 +368,351 @@ describe("ConnectCard when the browser blocks the tab", () => {
   });
 });
 
-describe("ConnectCard for a service only Settings connects", () => {
-  it("opens Settings in the tab and goes on once the service works", async () => {
-    fresh = { kind: "dashboard" };
+describe("ConnectCard for a Rome connection", () => {
+  const asksPhone = {
+    status: "awaiting-input",
+    form: { fields: [{ name: "phone", label: "Phone number", secret: false }] },
+  };
+
+  it("runs a form setup in the card's dialog, shows Connected, and leaves telling the chat to Rome", async () => {
+    fresh = { kind: "dashboard", start: START };
+    routes[`POST ${START}`] = () => ({ cid: "setup-1", reattached: false, state: asksPhone });
+    routes["GET /api/setups/setup-1"] = () => ({ state: asksPhone });
+    routes["POST /api/setups/setup-1/input"] = () => ({
+      accepted: true,
+      state: { status: "done", grant: { connectionId: "conn-1" } },
+    });
     renderCard({ kind: "dashboard" });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    await user.type(await screen.findByLabelText("Phone number"), "+1555");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    // Settings never opens: the guardian stays in the chat.
+    expect(screen.getByRole("status", { name: "Location" }).textContent).toBe("/");
+    // The start names the chat, and Rome tells it; the card does not.
+    expect(calls.find((call) => call.key === `POST ${START}`)?.body).toMatchObject({
+      chatId: "concierge",
+    });
+    expect(notices()).toEqual([]);
+  });
+
+  it("keeps a form being filled in open when a later list read fails", async () => {
+    fresh = { kind: "dashboard", start: START };
+    routes[`POST ${START}`] = () => ({ cid: "setup-1", reattached: false, state: asksPhone });
+    routes["GET /api/setups/setup-1"] = () => ({ state: asksPhone });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderCard({ kind: "dashboard" }, undefined, 1, client);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    await user.type(await screen.findByLabelText("Phone number"), "+15");
+    listReadable = false;
+    await client.refetchQueries({ queryKey: conciergeConnectorsQuery.queryKey });
+    await waitFor(() =>
+      expect(client.getQueryState(conciergeConnectorsQuery.queryKey)?.status).toBe("error"),
+    );
+
+    expect((screen.getByLabelText("Phone number") as HTMLInputElement).value).toBe("+15");
+  });
+
+  it("stays Connected when the page after connecting fails to open", async () => {
+    const discordStart = "/api/connections/discord_app/start";
+    moreRows = [
+      {
+        service: "discord_app",
+        origin: "connection",
+        state: null,
+        connect: { kind: "dashboard", start: discordStart },
+      },
+    ];
+    routes[`POST ${discordStart}`] = () => ({
+      cid: "setup-9",
+      reattached: false,
+      state: asksPhone,
+    });
+    routes["GET /api/setups/setup-9"] = () => ({ state: asksPhone });
+    routes["POST /api/setups/setup-9/input"] = () => ({
+      accepted: true,
+      state: { status: "done", grant: { connectionId: "conn-9" } },
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <ConnectCard
+            service="discord_app"
+            label="Discord"
+            connect={{ kind: "dashboard" }}
+            chatId="concierge"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    await user.type(await screen.findByLabelText("Phone number"), "+1555");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    await waitFor(() => expect(tab.close).toHaveBeenCalled());
+    expect(screen.getByText("Connected")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("names no other account beside Connected once one is repaired", async () => {
+    broken = true;
+    fresh = { kind: "dashboard", start: START };
+    moreRows = [
+      {
+        service: "mail",
+        origin: "connection",
+        state: "broken",
+        account: "@other_bot",
+        connect: { kind: "dashboard", start: "/api/connections/mail-2/start" },
+      },
+    ];
+    routes[`POST ${START}`] = () => ({ cid: "setup-1", reattached: false, state: asksPhone });
+    routes["GET /api/setups/setup-1"] = () => ({ state: asksPhone });
+    routes["POST /api/setups/setup-1/input"] = () => {
+      broken = false;
+      working = true;
+      return { accepted: true, state: { status: "done", grant: { connectionId: "conn-1" } } };
+    };
+    renderCard({ kind: "dashboard" });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Reconnect Mail" }));
+    await user.type(await screen.findByLabelText("Phone number"), "+1555");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    await waitFor(() =>
+      expect(calls.filter((call) => call.key === "GET /api/concierge/connectors").length).toBe(2),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText("@other_bot")).toBeNull();
+  });
+
+  it("clears the last failure when the guardian tries again", async () => {
+    fresh = { kind: "dashboard", start: START };
+    let attempt = 0;
+    routes[`POST ${START}`] = () =>
+      ++attempt === 1
+        ? { cid: "setup-1", reattached: false, state: { status: "failed", reason: "Bad token" } }
+        : { cid: "setup-2", reattached: false, state: asksPhone };
+    routes["GET /api/setups/setup-1"] = () => ({
+      state: { status: "failed", reason: "Bad token" },
+    });
+    routes["GET /api/setups/setup-2"] = () => ({ state: asksPhone });
+    renderCard({ kind: "dashboard" });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("Bad token")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await screen.findByLabelText("Phone number");
+    expect(screen.queryByText("Bad token")).toBeNull();
+  });
+
+  it("opens a sign-in setup's page in a new tab", async () => {
+    fresh = OAUTH;
+    routes[`POST ${START}`] = () => ({
+      cid: "setup-2",
+      reattached: false,
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    routes["GET /api/setups/setup-2"] = () => ({
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    renderCard(OAUTH);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() =>
+      expect(window.open).toHaveBeenCalledWith("https://cloud.test/authorize", "_blank"),
+    );
+  });
+
+  it("watches a start with no setup behind it, and tells the chat once it connects", async () => {
+    fresh = OAUTH;
+    routes[`POST ${START}`] = () => ({
+      connectionKind: "shopify",
+      state: { status: "awaiting-redirect", url: "https://shopify.test/install" },
+    });
+    renderCard(OAUTH);
 
     await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Connected")).toBeTruthy();
-    expect(tab.location.href).toBe("/settings/connections");
+    expect(window.open).toHaveBeenCalledWith("https://shopify.test/install", "_blank");
+    await waitFor(() => expect(notices()).toHaveLength(1));
+  });
+
+  it("watches a page with no setup behind it once the guardian follows its link past a blocked tab", async () => {
+    rs.spyOn(window, "open").mockReturnValue(null);
+    fresh = OAUTH;
+    routes[`POST ${START}`] = () => ({
+      connectionKind: "shopify",
+      state: { status: "awaiting-redirect", url: "https://shopify.test/install" },
+    });
+    renderCard(OAUTH);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const link = await screen.findByRole("link", { name: "Continue in Mail" });
+    link.addEventListener("click", (event) => event.preventDefault());
+    await user.click(link);
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    await waitFor(() => expect(notices()).toHaveLength(1));
+  });
+
+  it("fixes a broken account as Settings does, starting over", async () => {
+    broken = true;
+    fresh = OAUTH;
+    routes[`POST ${START}`] = () => ({
+      cid: "setup-3",
+      reattached: false,
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    routes["GET /api/setups/setup-3"] = () => ({
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    renderCard(OAUTH);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Reconnect Mail" }));
+
+    await waitFor(() =>
+      expect(calls.find((call) => call.key === `POST ${START}`)?.body).toMatchObject({
+        force: true,
+        chatId: "concierge",
+      }),
+    );
+  });
+
+  it("takes up the setup once the list reads again, for a card drawn when it could not", async () => {
+    listReadable = false;
+    fresh = { kind: "dashboard", start: START };
+    routes[`POST ${START}`] = () => ({
+      cid: "setup-4",
+      reattached: false,
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    routes["GET /api/setups/setup-4"] = () => ({
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    const saved: ConciergeConnectEntry = { ...OAUTH, start: undefined };
+    renderCard(saved);
+    const user = userEvent.setup();
+    const first = await screen.findByRole("button", { name: "Connect" });
+    listReadable = true;
+
+    await user.click(first);
+    await waitFor(() => expect(tab.close).toHaveBeenCalled());
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() => expect(calls.some((call) => call.key === `POST ${START}`)).toBe(true));
+  });
+
+  it("points to Settings for a service with no setup to run", async () => {
+    fresh = { kind: "dashboard" };
+    renderCard({ kind: "dashboard" });
+
+    const link = await screen.findByRole("link", { name: "Settings" });
+    expect(link.getAttribute("href")).toBe("/settings/connections");
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+  });
+
+  it("repairs the account that needs it when a working one is listed first", async () => {
+    working = true;
+    const other = "/api/connections/mail-2/start";
+    moreRows = [
+      {
+        service: "mail",
+        origin: "connection",
+        state: "broken",
+        account: "@second_bot",
+        connect: { ...OAUTH, start: other },
+      },
+    ];
+    routes[`POST ${other}`] = () => ({
+      cid: "setup-5",
+      reattached: false,
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    routes["GET /api/setups/setup-5"] = () => ({
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    renderCard(OAUTH);
+
+    expect(await screen.findByText("@second_bot")).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Reconnect Mail" }));
+
+    expect(screen.queryByText("Connected")).toBeNull();
+    await waitFor(() =>
+      expect(calls.find((call) => call.key === `POST ${other}`)?.body).toMatchObject({
+        force: true,
+        chatId: "concierge",
+      }),
+    );
+  });
+  it("starts the service's Composio sign-in when Rome's own connection beside it works", async () => {
+    working = true;
+    fresh = OAUTH;
+    poll.result = false;
+    moreRows = [{ service: "mail", origin: "composio", state: null, connect: COMPOSIO(false) }];
+    renderCard(COMPOSIO(false));
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.key === "POST /api/apps/connector/connectors")).toBe(true),
+    );
+    expect(notices()).toEqual([]);
+  });
+  it("runs no setup from the stored card when the list cannot be read", async () => {
+    listReadable = false;
+    renderCard(OAUTH);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() => expect(screen.getByText("Could not check the connection")).toBeTruthy());
+    expect(calls.some((call) => call.key === `POST ${START}`)).toBe(false);
+  });
+
+  it("stays with Rome's own connection once it works, whatever Composio has", async () => {
+    working = true;
+    fresh = OAUTH;
+    moreRows = [{ service: "mail", origin: "composio", state: null, connect: COMPOSIO(false) }];
+    renderCard(OAUTH);
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+  });
+  it("runs no setup from the stored card when the list no longer has the service", async () => {
+    fresh = OAUTH;
+    routes["GET /api/concierge/connectors"] = () => ({ connectors: [] });
+    renderCard(OAUTH);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() => expect(tab.close).toHaveBeenCalled());
+    expect(calls.some((call) => call.key === `POST ${START}`)).toBe(false);
+  });
+  it("connects by the provider the list offers now, for a card drawn for the other", async () => {
+    fresh = COMPOSIO(false);
+    poll.result = false;
+    renderCard(OAUTH);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.key === "POST /api/apps/connector/connectors")).toBe(true),
+    );
   });
 });

@@ -52,6 +52,7 @@ import Testing
     @Test func theCardIsKnownByItsShareEvent() throws {
         let part = try card()
         #expect(part.waits && part.isDrawable)
+        #expect(LocationCard.reason(part) == "To find coffee near you")
         #expect(LocationCard.isLocationCard(part))
         #expect(!LocationCard.isLocationCard(try #require(WidgetUIPart(json: DemoBackend.mealCard))))
     }
@@ -134,6 +135,7 @@ import Testing
             return
         }
         #expect(LocationCard.isLocationCard(part) && part.isDrawable && part.waits)
+        #expect(LocationCard.reason(part) == "r")
         let answered = #"[{"type":"interaction_result","toolUseId":"t1","messageId":"m1","output":{"status":"shared","accuracyMeters":37,"fixedAt":"2026-11-14T23:20:21.115Z","auto":true}}]"#
         guard case .interactionResult(_, let output, _) = MessagePart.parse(answered).first else {
             Issue.record("the answer should parse")

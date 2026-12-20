@@ -98,6 +98,12 @@ export interface ConciergeChatConnection {
   iconUrl?: string;
   /** The mark in dark mode, only where it differs from the light one. */
   iconDarkUrl?: string;
+  /**
+   * The platform's logo alone, in one color on nothing, when this instance
+   * has one: a list row tints it with the color of a topic chat's `#`, and
+   * shows `iconUrl` only where there is none.
+   */
+  markUrl?: string;
   /** The platform's name for the chat, such as a channel's name, when it gave one. */
   place?: string;
   /** A DM, rather than a channel or a thread. */
@@ -133,15 +139,15 @@ export interface ConciergeChatDto extends ConciergeChatRef {
   /**
    * The topic chat is in the Older group (docs/domains/chats.md#topic-chat).
    * Absent for every other chat, and from servers before it. A chat on a
-   * connection gets it by the same rule, for clients that do not know
-   * `channels`, such as the iOS app; one marked `channels` is not in Older.
+   * connection gets it by the same rule, and is then in Older, not Channels.
    */
   older?: true;
   /**
    * The chat on a connection is in the Channels group
-   * (docs/domains/chats.md#chat-list): every one that is not pinned, however
-   * new. It wins over `older`. Absent for every other chat, and from
-   * servers before it.
+   * (docs/domains/chats.md#chat-list): every one that is not pinned and not
+   * `older`. Servers before older chats left Channels marked an old one both
+   * ways, and a client lets `channels` win. Absent for every other chat, and
+   * from servers before it.
    */
   channels?: true;
   /** The topic chat is archived. Only `status=archived` and `all` list one. */
@@ -161,7 +167,7 @@ export interface ConciergeChatDto extends ConciergeChatRef {
  * first, with no main chat; `all` lists them after the rest; the default is
  * `active`. No archived topic chat is in Older. `includeChannelChats=1` lists
  * the chats on connections among the topic chats, in the same order, each
- * with `connection` and, unless pinned, `channels`; a client that cannot open
+ * with `connection` and, unless pinned or older, `channels`; a client that cannot open
  * one leaves it out of the request, and a server before it lists none.
  */
 export interface ConciergeChatsResponse {
@@ -468,9 +474,17 @@ export type ConciergeCapabilityStatus =
  * Cloud's sign-in for the service. `composio`: one call on this Rome that
  * answers `{ redirectUrl }`, after signing in to Composio when `needsLogin`.
  * `dashboard`: the dashboard's Connections page is the only way in.
+ * `start`, on a Rome connection's entry: where a client that runs connection
+ * setups starts this one (`POST`), in place of `url` or the dashboard.
  */
 export type ConciergeConnectEntry =
-  | { kind: "rome_oauth"; url: string | null; available: boolean; unavailableReason: string | null }
+  | {
+      kind: "rome_oauth";
+      url: string | null;
+      available: boolean;
+      unavailableReason: string | null;
+      start?: string;
+    }
   | {
       kind: "composio";
       method: "POST";
@@ -479,7 +493,7 @@ export type ConciergeConnectEntry =
       needsLogin: boolean;
       login: { method: "POST"; path: string };
     }
-  | { kind: "dashboard" };
+  | { kind: "dashboard"; start?: string };
 
 /** One kind of event a source can tell of, in the guardian's words. */
 export interface ConciergeFollowKindDto {

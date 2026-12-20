@@ -8,6 +8,7 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +28,7 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.MultipartBody
@@ -116,6 +118,7 @@ class InstanceSession(
 class InstanceApi(
     val session: InstanceSession,
     client: OkHttpClient = Http.client,
+    private val callDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** The language the app shows, as the instance names it ("en" or "zh-CN"). */
     private val language: () -> String = { LanguageSync.code(Locale.getDefault().language) },
 ) : UpgradeBackend {
@@ -149,7 +152,7 @@ class InstanceApi(
     suspend fun call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?> = emptyMap()): String {
         // A preview's session: the call waits here, holding no thread, and takes the open's token after.
         session.ready()
-        return withContext(Dispatchers.IO) {
+        return withContext(callDispatcher) {
             val client = if (path == VAULT_GRANTS) grantHttp else http
             var token = session.token
             repeat(2) { attempt ->
@@ -460,9 +463,10 @@ class InstanceApi(
     suspend fun account(): AccountIdentity? {
         val body = RomeJson.parseToJsonElement(call("/auth/me")) as? JsonObject ?: return null
         fun s(key: String) = (body[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val avatarUrl = s("avatarUrl")?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString()
         return when (s("kind")) {
-            "guardian" -> AccountIdentity(guardian = true, name = s("displayName"))
-            "visitor" -> s("email")?.let { AccountIdentity(guardian = false, name = it) }
+            "guardian" -> AccountIdentity(guardian = true, name = s("displayName"), avatarUrl = avatarUrl)
+            "visitor" -> s("email")?.let { AccountIdentity(guardian = false, name = it, avatarUrl = avatarUrl) }
             else -> null
         }
     }

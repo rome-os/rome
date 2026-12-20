@@ -56,8 +56,6 @@ data class ChatState(
     val olderPageResets: Int = 0,
     /** A turn runs: the composer offers Stop. */
     val running: Boolean = false,
-    /** The running turn is writing its reply. */
-    val writing: Boolean = false,
     /** Stop was pressed and the turn has not ended yet: Stop waits. */
     val stopping: Boolean = false,
     /** A short notice over the chat for a few seconds, about an action that failed. */
@@ -354,14 +352,14 @@ class ChatStore(
      */
     fun retryLoad() {
         if (blank || _state.value.retrying) return
-        publish { it.copy(retrying = true) }
+        _state.update { it.copy(retrying = true) }
         scope.launch {
             val started = System.currentTimeMillis()
             refresh()
             refreshing?.join()
             val left = retryHold - (System.currentTimeMillis() - started)
             if (left > 0) delay(left)
-            publish { it.copy(retrying = false, retryFailures = it.retryFailures + if (it.loadError == LoadError.Failed) 1 else 0) }
+            _state.update { it.copy(retrying = false, retryFailures = it.retryFailures + if (it.loadError == LoadError.Failed) 1 else 0) }
         }
     }
 
@@ -381,7 +379,7 @@ class ChatStore(
         val lost = error is ApiException && (error.status == 401 || error.status == 404)
         if (lost || failedLoads >= 2) {
             val cause = if (error !is ApiException && Connectivity.offline()) LoadError.Offline else LoadError.Failed
-            publish { it.copy(loadError = cause) }
+            _state.update { it.copy(loadError = cause) }
         }
         if (lost) {
             // No retry mends it: one already waiting goes too.
@@ -482,7 +480,6 @@ class ChatStore(
                             loadError = null,
                             hasOlder = cursor != null,
                             running = running,
-                            writing = running && it.writing,
                             arrivals = it.arrivals + if (arrived) 1 else 0,
                         )
                     }
@@ -842,13 +839,13 @@ class ChatStore(
      */
     fun stopTurn() {
         if (blank || _state.value.stopping) return
-        publish { it.copy(stopping = true) }
+        _state.update { it.copy(stopping = true) }
         scope.launch {
             try {
                 api.activeTurns(sessionId).forEach { api.interrupt(it.turnId) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                publish { it.copy(stopping = false) }
+                _state.update { it.copy(stopping = false) }
                 say(ChatNotice.StopFailed)
                 return@launch
             }
@@ -857,13 +854,13 @@ class ChatStore(
                 if (!_state.value.stopping) return@launch
                 val running = runCatching { api.activeTurns(sessionId).any { it.quiet != true } }.getOrNull() ?: continue
                 if (!running) {
-                    publish { it.copy(running = false, writing = false, stopping = false) }
+                    _state.update { it.copy(running = false, stopping = false) }
                     refresh()
                     return@launch
                 }
             }
             // Still running: let the guardian try again.
-            publish { it.copy(stopping = false) }
+            _state.update { it.copy(stopping = false) }
         }
     }
 
@@ -879,14 +876,14 @@ class ChatStore(
     /** "Back to default": the chat follows the default from its next turn. A failure says so over the chat, and the hint stays. */
     fun followDefault() {
         if (blank || _state.value.followingDefault) return
-        publish { it.copy(followingDefault = true) }
+        _state.update { it.copy(followingDefault = true) }
         scope.launch {
             try {
                 val chat = api.followDefault(sessionId)
                 publish { it.copy(chat = chat, followingDefault = false) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                publish { it.copy(followingDefault = false) }
+                _state.update { it.copy(followingDefault = false) }
                 say(ChatNotice.FollowDefaultFailed)
             }
         }
@@ -900,25 +897,25 @@ class ChatStore(
      */
     fun pressFailure(action: FailureAction, messageId: String) {
         if (blank || messageId in _state.value.failurePending) return
-        publish { it.copy(failurePending = it.failurePending + messageId, failureErrors = it.failureErrors - messageId) }
+        _state.update { it.copy(failurePending = it.failurePending + messageId, failureErrors = it.failureErrors - messageId) }
         scope.launch {
             val refreshed = try {
                 val change = action.switchBody
                 if (change != null) api.switchProviderFailure(messageId, change) else api.continueProviderFailure(messageId).let { false }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                publish { it.copy(failurePending = it.failurePending - messageId, failureErrors = it.failureErrors + (messageId to action)) }
+                _state.update { it.copy(failurePending = it.failurePending - messageId, failureErrors = it.failureErrors + (messageId to action)) }
                 return@launch
             }
             // A switch pins this chat, or lets it follow a new default: the chat is read again too.
             refresh()
             readChat()
             if (refreshed) {
-                publish { it.copy(failurePending = it.failurePending - messageId) }
+                _state.update { it.copy(failurePending = it.failurePending - messageId) }
                 return@launch
             }
             delay(failurePendingLimit)
-            publish { it.copy(failurePending = it.failurePending - messageId) }
+            _state.update { it.copy(failurePending = it.failurePending - messageId) }
         }
     }
 
@@ -929,11 +926,11 @@ class ChatStore(
 
     /** Shows `notice` over the chat for a few seconds. */
     private fun say(notice: ChatNotice) {
-        publish { it.copy(notice = notice) }
+        _state.update { it.copy(notice = notice) }
         noticeJob?.cancel()
         noticeJob = scope.launch {
             delay(NOTICE_MILLIS)
-            publish { it.copy(notice = null) }
+            _state.update { it.copy(notice = null) }
         }
     }
 
@@ -1065,9 +1062,8 @@ class ChatStore(
                 publish { if (arrived) it.copy(arrivals = it.arrivals + 1) else it }
                 if (!event.rewritten && !message.isUser) markRead()
             }
-            is LiveEvent.Writing -> if (event.sessionId == sessionId) publish { it.copy(writing = event.writing) }
             is LiveEvent.Running -> if (event.sessionId == sessionId) {
-                publish { it.copy(running = event.running, writing = event.running && it.writing, stopping = event.running && it.stopping) }
+                _state.update { it.copy(running = event.running, stopping = event.running && it.stopping) }
                 // A turn started: its message may come from another device, which the server
                 // never announces. A turn ended: its reply and trace are final now.
                 refresh()
@@ -1119,6 +1115,7 @@ class ChatStore(
         api.sendFeedback(target.body(note), BuildConfig.VERSION_NAME, target.context)
     }
 
+    // Rebuild rows when their inputs change. For flags and notices, update _state directly.
     private fun publish(change: (ChatState) -> ChatState) {
         val stored = messages.map { it.id }.toSet()
         for (send in pending) {

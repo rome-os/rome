@@ -150,7 +150,7 @@ private fun KindRow(workspace: Workspace, kind: ConnectionKind, onOpen: () -> Un
 
 /** One row of Connections, a kind's or an account's: its 30 dp mark, its name, its state's dot, and a chevron. */
 @Composable
-private fun ConnectionRow(name: String, status: ConnectionStatus?, faded: Boolean = false, onClick: () -> Unit, mark: @Composable () -> Unit) {
+internal fun ConnectionRow(name: String, status: ConnectionStatus?, faded: Boolean = false, onClick: () -> Unit, mark: @Composable () -> Unit) {
     val words = statusWords(status)
     Row(
         verticalAlignment = Alignment.CenterVertically,

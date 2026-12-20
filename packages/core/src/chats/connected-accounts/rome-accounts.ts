@@ -3,7 +3,7 @@
 // app sends to that. Vocabulary: docs/domains/chats.md#account.
 
 import type { Account } from "@rome-os/app-runtime";
-import type { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
+import type { DrizzleConnectionsRepository } from "../../connections/index.js";
 
 /** Between Rome's accounts and the connections that reach them, read in place
  *  so a caller can ask per message. */

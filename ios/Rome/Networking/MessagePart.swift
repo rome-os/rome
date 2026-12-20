@@ -81,7 +81,7 @@ enum MessagePart: Hashable, Sendable {
                 if let appName, !appName.isEmpty { return String(localized: "A card from \(appName)") }
                 return String(localized: "An app card")
             case .turnSummary: return String(localized: "A turn summary")
-            case .unknown: return String(localized: "A card")
+            case .unknown: return String(localized: "View on the web")
             }
         }
     }

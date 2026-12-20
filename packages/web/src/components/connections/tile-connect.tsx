@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ArrowUpRight } from "lucide-react";
 import { toast } from "sonner";
 import { Spinner } from "@rome-os/ui/spinner";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { CHANNEL_CONFIGS } from "@/components/channels/channel-connect-card";
 import { SetupRenderer } from "@/components/setup/setup-renderer";
-import { useSetup } from "@/components/setup/use-setup";
+import { noticeEnded, useSetup } from "@/components/setup/use-setup";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { PAGE_AFTER_CONNECT } from "@/components/connections/page-after-connect";
 import { openPlatformPage, type PlatformPage } from "@/lib/external-page";
-import { cancelSetup, getSetupState, isTerminalSetup, type SetupState } from "@/lib/setup-api";
+import {
+  cancelSetup,
+  getSetupState,
+  isTerminalSetup,
+  readSetupState,
+  type SetupState,
+} from "@/lib/setup-api";
 
 /**
  * Connect, from a tile in Settings › Connections.
@@ -29,8 +36,11 @@ export function TileConnect({
   start,
   again = false,
   label,
+  prominent = false,
+  resume,
   onConnected,
   cancelOnLeave = false,
+  chatId,
   onRefresh,
   onFlash,
 }: {
@@ -45,16 +55,23 @@ export function TileConnect({
   again?: boolean;
   /** The button's words, in place of Connect or Reconnect. */
   label?: string;
+  /** Draws Connect as the page's main action. */
+  prominent?: boolean;
+  /** A setup still running from before, such as one started before a reload,
+   *  to show again in place of Connect. */
+  resume?: string;
   /** Called with the account the setup connected, in place of refreshing. */
   onConnected?: (connectionId: string | null) => void;
   /** Cancel the setup when the tile goes away, so a new account cannot
    *  connect after the guardian left the pane that asked for it. */
   cancelOnLeave?: boolean;
+  /** The chat that asked for the account, which Rome tells once it connects. */
+  chatId?: string;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const config = CHANNEL_CONFIGS[service];
+  const after = PAGE_AFTER_CONNECT[service];
   // A page to open once connecting is done (Discord's page that adds Rome's
   // bot to a server), reserved in the click so the browser allows it.
   const pageAfter = useRef<PlatformPage | null | undefined>(undefined);
@@ -62,7 +79,13 @@ export function TileConnect({
   const [blockedPage, setBlockedPage] = useState<string | null>(null);
   // Whether the guardian pressed Connect, so only their own setup opens pages
   // or the dialog.
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState(resume !== undefined);
+  // Whether this setup began with the guardian's own click on Connect.
+  const clicked = useRef(false);
+  // Setups the guardian closed stay closed, also across a next Connect, even
+  // when the list names one late: the list is a snapshot, not the runner.
+  const closed = useRef(new Set<string>());
+  const live = resume !== undefined && !closed.current.has(resume) ? resume : undefined;
   const [dialog, setDialog] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
@@ -70,16 +93,31 @@ export function TileConnect({
     idOrKind: service,
     grant: "",
     startAt: start,
+    activeCid: live,
     cancelOnLeave,
-    onDone: (connectionId) => {
-      setStarted(false);
-      setDialog(false);
-      setBlockedPage(null);
-      announce();
-      if (onConnected) onConnected(connectionId);
-      else onRefresh();
-    },
+    chatId,
+    onDone: (connectionId) => finished(connectionId),
   });
+
+  // The setup connected: tell the guardian and the page.
+  const finished = (connectionId: string | null) => {
+    // A setup found running later was not started by this click, and a next
+    // Connect must not reach this one.
+    clicked.current = false;
+    setup.reset();
+    setStarted(false);
+    setDialog(false);
+    setBlockedPage(null);
+    announce();
+    if (onConnected) onConnected(connectionId);
+    else onRefresh();
+  };
+
+  // A running setup the page learned of after the tile mounted shows too,
+  // once the runner takes it up (it skips one the guardian closed).
+  useEffect(() => {
+    if (live !== undefined && setup.cid === live) setStarted(true);
+  }, [live, setup.cid]);
 
   // Says the account connected, and opens the page that follows connecting.
   // Runs once the tile is gone too, so it reads nothing of the tile's state.
@@ -91,13 +129,11 @@ export function TileConnect({
     });
     const tab = pageAfter.current;
     pageAfter.current = undefined;
-    if (tab !== undefined && config?.pageAfterConnect) {
-      config.pageAfterConnect
+    if (tab !== undefined && after) {
+      after
         .open(tab)
         .catch((cause: unknown) =>
-          onFlash(
-            (cause instanceof Error && cause.message) || t(config.pageAfterConnect!.failedKey),
-          ),
+          onFlash((cause instanceof Error && cause.message) || t(after.failedKey)),
         );
     }
   };
@@ -122,41 +158,55 @@ export function TileConnect({
   useEffect(() => {
     if (!platformPage || opened.current === platformPage) return;
     opened.current = platformPage;
-    if (!openPlatformPage(platformPage)) setBlockedPage(platformPage);
+    // A setup shown again without a click offers its page as a link: only a
+    // click may open a page by itself.
+    // The click opens one page: a setup that replaced this one meanwhile
+    // (another tab's Reconnect) is offered as a link.
+    const mine = clicked.current;
+    clicked.current = false;
+    if (!mine || !openPlatformPage(platformPage)) setBlockedPage(platformPage);
     else if (!followable) setHandedOff(true);
   }, [platformPage, followable]);
 
   const asks = state !== null && asksHere(state);
+  // A form answered with a page to go to (Shopify's store, then its sign-in)
+  // leaves the dialog for the wait beside the button, which offers the page
+  // when the browser would not open it. The setup keeps running.
   useEffect(() => {
     if (asks) setDialog(true);
-  }, [asks]);
+    else if (platformPage) setDialog(false);
+  }, [asks, platformPage]);
 
   // A setup that failed or was cancelled puts the tile back to Connect.
   const ended = state?.status === "failed" || state?.status === "cancelled";
   const failure = state?.status === "failed" ? state.reason : null;
-  const { reset } = setup;
+  const { reset, cid } = setup;
   // Puts the tile back to Connect.
   const close = useCallback(() => {
     pageAfter.current?.close();
     pageAfter.current = undefined;
     opened.current = null;
+    clicked.current = false;
     setStarted(false);
     setDialog(false);
     setBlockedPage(null);
+    if (cid) closed.current.add(cid);
+    if (resume !== undefined) closed.current.add(resume);
     reset();
-  }, [reset]);
+  }, [reset, resume, cid]);
   useEffect(() => {
     if (!ended) return;
     if (failure) onFlash(failure);
     close();
   }, [ended, failure, onFlash, close]);
-  // The tile goes back to Connect, and the list reads again when the guardian
-  // returns from the page.
+  // The tile goes back to Connect, and the page reads its list again, as it
+  // learns of the connection only from there.
   useEffect(() => {
     if (!handedOff) return;
     setHandedOff(false);
     close();
-  }, [handedOff, close]);
+    onRefresh();
+  }, [handedOff, close, onRefresh]);
   // A setup the server lost (a restart, say) leaves the runner empty.
   const lost = started && !setup.busy && !setup.cid && !setup.state && !setup.error;
   useEffect(() => {
@@ -174,8 +224,9 @@ export function TileConnect({
   const connect = () => {
     // The page after connecting is for a first connect only (Discord's add to
     // a server); Reconnect skips it, as the detail page does.
-    if (config?.pageAfterConnect && !again) pageAfter.current = config.pageAfterConnect.reserve();
+    if (after && !again) pageAfter.current = after.reserve();
     opened.current = null;
+    clicked.current = true;
     setBlockedPage(null);
     setStarted(true);
     setup.start(again);
@@ -184,24 +235,48 @@ export function TileConnect({
   // goes around the runner, so its late answer cannot land on a next Connect.
   // Connect waits for it: a start that reached the server first would rejoin
   // the setup being cancelled, and the cancel would then end it.
-  const cancel = () => {
-    if (setup.cid) {
-      setCancelling(true);
-      void cancelSetup(setup.cid)
-        .catch(() => null)
-        .finally(() => setCancelling(false));
-    }
+  const cancel = async () => {
     close();
+    if (!cid) return;
+    setCancelling(true);
+    // A failed cancel is read back: the setup may be gone, over, or still live.
+    const ended =
+      (await cancelSetup(cid).catch(() => null)) ??
+      (await readSetupState(cid).catch(() => undefined));
+    setCancelling(false);
+    if (ended === undefined || (ended !== null && !isTerminalSetup(ended))) {
+      // Not cancelled: it may still connect, which the list shows once it
+      // does. Following it here would race a next Connect that rejoins it.
+      onFlash(t("connections.cancelFailed"));
+      return;
+    }
+    // The setup can connect before the cancel reaches it, as when a QR was
+    // scanned since the last poll. The runner was reset, so this hears it.
+    if (ended?.status !== "done") return;
+    noticeEnded(ended, t("connections.accounts.endedAnother"));
+    finished(ended.grant?.connectionId ?? null);
   };
+  const stop = () => void cancel();
 
   const waiting = started && !dialog && (setup.busy || (state !== null && !asks));
+  // A setup taken up again offers no start until its first state lands, so a
+  // click cannot start a second one beside it.
+  const resuming = started && setup.cid !== null && state === null && !setup.busy;
   return (
     <>
       {waiting ? (
         <span className="flex shrink-0 items-center gap-2">
           {blockedPage ? (
             <Button asChild size="sm" variant="outline">
-              <a href={blockedPage} target="_blank" rel="noreferrer">
+              <a
+                href={blockedPage}
+                target="_blank"
+                rel="noreferrer"
+                // A page with no setup behind it is handed off once followed.
+                onClick={() => {
+                  if (!followable) setHandedOff(true);
+                }}
+              >
                 {t("connections.openPlatform", { name })}
               </a>
             </Button>
@@ -209,7 +284,7 @@ export function TileConnect({
             <Spinner size="sm" label={t("common.connecting")} />
           )}
           {setup.cid || blockedPage ? (
-            <Button type="button" size="sm" variant="outline" onClick={cancel}>
+            <Button type="button" size="sm" variant="outline" onClick={stop}>
               {t("common.cancel")}
             </Button>
           ) : null}
@@ -217,11 +292,11 @@ export function TileConnect({
       ) : (
         <Button
           type="button"
-          size="sm"
-          variant="outline"
+          size={prominent ? "md" : "sm"}
+          variant={prominent ? "default" : "outline"}
           className="shrink-0"
           onClick={connect}
-          disabled={cancelling}
+          disabled={cancelling || resuming}
           aria-label={
             label ??
             (again
@@ -230,10 +305,11 @@ export function TileConnect({
           }
         >
           {label ?? (again ? t("channels.reconnect") : t("common.connect"))}
+          {after && !again && <ArrowUpRight data-icon="inline-end" aria-hidden />}
         </Button>
       )}
-      <Dialog open={dialog} onClose={cancel} size="sm">
-        <DialogHeader onClose={cancel} closeLabel={t("common.close")}>
+      <Dialog open={dialog} onClose={stop} size="sm">
+        <DialogHeader onClose={stop} closeLabel={t("common.close")}>
           <div className="flex items-center gap-3">
             <ConnectionBrandBadge connection={service} />
             <DialogTitle>
@@ -249,10 +325,14 @@ export function TileConnect({
               state={setup.state}
               busy={setup.busy}
               error={setup.error}
-              onSubmit={setup.submit}
-              onCancel={cancel}
+              onSubmit={(answers) => {
+                // An answer is the guardian's own step, so the page it leads
+                // to opens by itself.
+                clicked.current = true;
+                return setup.submit(answers);
+              }}
+              onCancel={stop}
               onRetry={() => setup.start(true)}
-              renderPresenting={config?.renderPresenting}
               labels={{ submit: t("common.connect") }}
               plain
             />
