@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Spinner } from "@rome-os/ui/spinner";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { SetupRenderer } from "@/components/setup/setup-renderer";
-import { useSetup } from "@/components/setup/use-setup";
+import { noticeEnded, useSetup } from "@/components/setup/use-setup";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PAGE_AFTER_CONNECT } from "@/components/connections/page-after-connect";
@@ -215,7 +215,9 @@ export function TileConnect({
         // was scanned since the last poll. The runner was reset, so this is
         // the only place that hears it.
         .then((ended) => {
-          if (ended?.status === "done") finished(ended.grant?.connectionId ?? null);
+          if (ended?.status !== "done") return;
+          noticeEnded(ended, t("connections.accounts.endedAnother"));
+          finished(ended.grant?.connectionId ?? null);
         })
         .finally(() => setCancelling(false));
     }
