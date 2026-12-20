@@ -636,6 +636,7 @@ export function startConciergeEvents(
           await service.runSystemTurn(
             chatId,
             quotaRecoveryPrompt(input.provider === "openai" ? "Codex" : "Claude", kind, sameThread),
+            limitedAs(event),
           );
           return chain.finished;
         };
@@ -695,7 +696,7 @@ export function startConciergeEvents(
       const running = {} as { finished?: EndedAgentTurn };
       remindersRunning.set(chatId, running);
       try {
-        await service.runSystemTurn(chatId, NUDGE_PROMPT);
+        await service.runSystemTurn(chatId, NUDGE_PROMPT, limitedAs(event));
       } finally {
         remindersRunning.delete(chatId);
       }
@@ -1066,7 +1067,7 @@ export function startConciergeEvents(
       const running: { finished?: string } = {};
       connectionReminders.set(place, running);
       try {
-        await service.runSystemTurn(chatId, NUDGE_PROMPT);
+        await service.runSystemTurn(chatId, NUDGE_PROMPT, limitedAs(event));
       } finally {
         connectionReminders.delete(place);
       }
@@ -1313,4 +1314,14 @@ function startActivity(service: ConciergeService, coalescer: TaskEventCoalescer)
     service.attachActivity(null);
     tasks.attachFacts(null);
   };
+}
+
+/**
+ * The options of a reminder or a recovery of turn `ended`. It carries on that
+ * turn's work, so it gets no more tools than that turn had: one of a turn
+ * with limited tools runs as an outside event's, limited too
+ * (docs/design/access.md).
+ */
+function limitedAs(ended: EndedAgentTurn): { origin: "event" } | undefined {
+  return ended.limited ? { origin: "event" } : undefined;
 }

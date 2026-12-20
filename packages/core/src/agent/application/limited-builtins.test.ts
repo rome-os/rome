@@ -43,8 +43,10 @@ describe("the builtins of a turn with limited tools", () => {
     expect(await refusal("Task", { prompt: "go" })).toMatch(/no shell/);
   });
 
-  it("lets Rome's tools, web search and the plan through", async () => {
-    expect(await refusal("mcp__rome__say", { text: "hi" })).toBeNull();
+  it("lets web search and the plan through, and no other MCP server's tool", async () => {
+    expect(await refusal("mcp__chromium__navigate", { url: "https://example.com" })).toMatch(
+      /no shell/,
+    );
     expect(await refusal("WebSearch", { query: "weather" })).toBeNull();
     expect(await refusal("TodoWrite", { todos: [] })).toBeNull();
   });
@@ -79,6 +81,10 @@ describe("the builtins of a turn with limited tools", () => {
       "http://127.0.0.1:4141/api/personal-data",
       "http://localhost:4141/",
       "http://[::1]:4141/",
+      // Node writes a mapped IPv4 address in hex: ::ffff:7f00:1.
+      "http://[::ffff:127.0.0.1]:4141/",
+      "http://[::ffff:10.0.0.5]/",
+      "http://[fd00::5]/",
       "http://10.0.0.5/",
       "http://192.168.1.2/",
       "http://169.254.169.254/latest/meta-data",
@@ -95,6 +101,8 @@ describe("the builtins of a turn with limited tools", () => {
   it("tells internal addresses from public ones", () => {
     expect(isInternalAddress("127.0.0.1")).toBe(true);
     expect(isInternalAddress("::ffff:10.1.2.3")).toBe(true);
+    expect(isInternalAddress("::ffff:7f00:1")).toBe(true);
+    expect(isInternalAddress("::ffff:808:808")).toBe(false);
     expect(isInternalAddress("100.100.1.1")).toBe(true);
     expect(isInternalAddress("172.20.0.1")).toBe(true);
     expect(isInternalAddress("fd12::1")).toBe(true);

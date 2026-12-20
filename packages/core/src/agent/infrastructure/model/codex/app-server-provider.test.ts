@@ -1,6 +1,10 @@
 import type { ModelLoginKind } from "../../../domain/model-login.js";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { CodexAppServerProvider, turnToolOverrides } from "./app-server-provider.js";
+import {
+  CodexAppServerProvider,
+  codexToolOverrides,
+  turnToolOverrides,
+} from "./app-server-provider.js";
 import { testRomeTools, type TestRomeToolsOptions } from "../../../../test/tool-calls.js";
 import { NO_ROME_TOOLS, type RomeTools } from "../../../domain/rome-tools.js";
 import { subagentToolName } from "../../../domain/subagent.js";
@@ -266,6 +270,27 @@ describe("CodexAppServerProvider", () => {
       turn: { id: "native-2", status: "completed" },
     });
     await collectUntilTerminal(session);
+    await session.close();
+  });
+
+  it("refuses a turn with limited tools beside another MCP server it cannot check", async () => {
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/start") return { thread: { id: "thr-1" } };
+      if (method === "turn/start") return { turn: { id: "native-1" } };
+      return {};
+    });
+    const session = await new CodexAppServerProvider().openSession({
+      ...buildParams(),
+      config: {
+        ...buildParams().config,
+        externalMcpServers: { chromium: { command: "chromium-mcp" } } as never,
+      },
+      builtinGate: { limited: () => true, refusal: async () => null },
+    });
+    void session.sendUserInput({ text: "from a community account", inputId: "a" });
+    const events = await collectUntilTerminal(session);
+    expect(events.at(-1)).toMatchObject({ type: "error" });
+    expect(requestMock.mock.calls.filter(([method]) => method === "turn/start")).toHaveLength(0);
     await session.close();
   });
 
@@ -3593,6 +3618,15 @@ describe("CodexAppServerProvider", () => {
     expect(second).toMatchObject({ type: "error", code: "context_window_exceeded" });
     expect(second).not.toHaveProperty("httpStatus");
     await session.close();
+  });
+});
+
+describe("Codex's image reader", () => {
+  it("is off for a session that may run a turn with limited tools", () => {
+    expect(codexToolOverrides(["Read", "Bash"], false, false).config).toMatchObject({
+      "features.view_image": false,
+    });
+    expect(codexToolOverrides(["Read", "Bash"]).config).not.toHaveProperty("features.view_image");
   });
 });
 

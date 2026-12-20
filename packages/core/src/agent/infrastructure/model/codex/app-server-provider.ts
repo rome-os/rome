@@ -186,6 +186,7 @@ const IMAGEGEN_SKILL_ONLY = {
 export function codexToolOverrides(
   builtinTools: readonly string[] | undefined,
   chatgptApps?: false,
+  imageReader?: false,
 ): Required<Pick<ThreadConfigurationOverrides, "sandbox" | "config">> {
   const declared = new Set(builtinTools);
   const keeps = (names: readonly string[]) => names.some((name) => declared.has(name));
@@ -193,6 +194,7 @@ export function codexToolOverrides(
   for (const [key, off, keptBy] of CODEX_TOOL_SWITCHES) {
     if (!keeps(keptBy)) config[key] = off;
   }
+  if (imageReader === false) config["features.view_image"] = false;
   if (chatgptApps === false) {
     config["features.apps"] = false;
     // Native search can open pasted links, but the read-only sandbox defaults
@@ -240,7 +242,11 @@ function buildThreadConfigurationOverrides(
   params: ModelSessionParams,
   model: string,
 ): ThreadConfigurationOverrides {
-  const tools = codexToolOverrides(params.config.builtinTools, params.config.chatgptApps);
+  const tools = codexToolOverrides(
+    params.config.builtinTools,
+    params.config.chatgptApps,
+    params.config.imageReader,
+  );
   const config: Record<string, unknown> = {
     model_reasoning_summary: "detailed",
     hide_agent_reasoning: false,
@@ -1278,6 +1284,14 @@ export class CodexAppServerProvider implements ModelProvider {
         if (logins.size > 1) throw new LoginChangedError();
         const [expectedLogin] = logins;
         const limited = params.builtinGate?.limited() === true;
+        // Rome cannot check a call to another MCP server Codex mounts, and
+        // the thread keeps it whatever the turn's tier, so a turn with
+        // limited tools does not run beside one.
+        if (limited && Object.keys(params.config.externalMcpServers ?? {}).length > 0) {
+          throw new Error(
+            "Refused: this chat's agent has outside tools mounted, which a turn a community account or an outside event started may not use.",
+          );
+        }
         const toolOverrides = turnToolOverrides(
           limited,
           lastTurnLimited,

@@ -3021,6 +3021,66 @@ describe("AgentRunner", () => {
       await manager.shutdown();
     });
 
+    it("lets a team member's now input wait behind a turn an outside event started, not stop it", async () => {
+      const prompts: string[] = [];
+      const cancels = rs.fn();
+      let releaseFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      const provider: ModelProvider = {
+        id: "anthropic",
+        builtinTools: new Set(),
+        async openSession(params) {
+          const model = createSessionFromRun(
+            "anthropic",
+            async function* ({ prompt }) {
+              prompts.push(prompt);
+              if (prompts.length === 1) await firstGate;
+              yield { type: "result", content: `answer:${prompt}` };
+            },
+            params,
+          );
+          return {
+            ...model,
+            async interrupt() {
+              cancels();
+              releaseFirst();
+            },
+          };
+        },
+      };
+      const manager = createSessions(
+        managerDeps(createTestModelResolver({ providers: [provider] })),
+        { keepAliveAcrossTurns: true },
+      );
+      const session = await manager.open({
+        agentName: "test-main",
+        channelThreadKey: "webchat:event-then-team",
+      });
+
+      const alert = session.submit({ prompt: "alert" }, { priority: "after", origin: "event" });
+      const alertMessages = collectMessages((await alert.turn).events());
+      await rs.waitFor(() => expect(prompts).toEqual([expect.stringContaining("alert")]));
+      const urgent = session.submit(
+        { inputId: "urgent", prompt: "urgent" },
+        { priority: "now", actor: { kind: "guardian", userId: "seat" } },
+      );
+      expect(cancels).not.toHaveBeenCalled();
+      releaseFirst();
+      expect(await alertMessages).toContainEqual(
+        expect.objectContaining({ type: "turn_end", status: "completed" }),
+      );
+      expect(await collectMessages((await urgent.turn).events())).toContainEqual(
+        expect.objectContaining({ type: "result", content: "answer:urgent" }),
+      );
+      expect(cancels).not.toHaveBeenCalled();
+      // The event turn opened with its tier line; the member's turn did not.
+      expect(prompts[0]).toContain('<turn_tier tier="event"/>');
+      expect(prompts[1]).toBe("urgent");
+      await manager.shutdown();
+    });
+
     describe("a Claude turn a now input follows", () => {
       // A Claude stop ends with the adapter's own result, which marks the turn
       // stopped; a turn the model finished first ends with its real result.

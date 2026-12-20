@@ -99,15 +99,21 @@ export const CLAUDE_AGENT_SDK_ENV = {
 
 /**
  * The PreToolUse hook that asks Rome before each tool call whether the
- * running turn may make it. A hook's deny holds under `bypassPermissions`,
- * which the sessions run in, so a refused call never runs.
+ * running turn may make it. Rome's own tools check the turn themselves, so
+ * they pass; every other call, a builtin or another MCP server's tool, asks
+ * the gate. A hook's deny holds under `bypassPermissions`, which the sessions
+ * run in, so a refused call never runs.
  */
-function builtinGateHooks(gate: BuiltinToolGate): HookCallbackMatcher[] {
+function builtinGateHooks(gate: BuiltinToolGate, tools: RomeTools): HookCallbackMatcher[] {
+  const isRomeTool = (name: string) =>
+    ROME_TOOL_GROUPS.some((group) =>
+      tools.listTools(group).some((tool) => anthropicToolName(group, tool) === name),
+    );
   return [
     {
       hooks: [
         async (input) => {
-          if (input.hook_event_name !== "PreToolUse") return {};
+          if (input.hook_event_name !== "PreToolUse" || isRomeTool(input.tool_name)) return {};
           const refusal = await gate.refusal(input.tool_name, input.tool_input);
           return refusal
             ? {
@@ -674,7 +680,7 @@ export class AnthropicProvider implements ModelProvider {
         maxTurns,
         tools: params.config.builtinTools ?? [],
         ...(params.builtinGate
-          ? { hooks: { PreToolUse: builtinGateHooks(params.builtinGate) } }
+          ? { hooks: { PreToolUse: builtinGateHooks(params.builtinGate, params.tools) } }
           : {}),
         mcpServers,
         // Only the servers above. Without this, a claude.ai subscription login

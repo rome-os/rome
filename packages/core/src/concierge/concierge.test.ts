@@ -639,6 +639,8 @@ function setup(
     startedAt?: string;
     /** A newer input cut the turn short and took its work on. */
     handedOn?: boolean;
+    /** The turn's tools were limited. */
+    limited?: boolean;
     /** Where the turn ran, when not the dashboard chat `chatId`. */
     threadContext?: { channel: string; threadId: string };
   }) => {
@@ -646,6 +648,7 @@ function setup(
     for (const listener of listeners) {
       listener({
         ...(event.handedOn ? { handedOn: true } : {}),
+        ...(event.limited ? { limited: true } : {}),
         type: "agent-turn-finished",
         version: 1,
         turn: {
@@ -6189,6 +6192,19 @@ describe("Concierge events", () => {
     expect(s.backendTurns.map((turn) => turn.prompt)).toEqual([MAIN_LINE + NUDGE_PROMPT]);
   });
 
+  it("reminds a turn with limited tools with limited tools too", async () => {
+    const s = setup();
+    await s.finish({
+      turnId: "alert-1",
+      agentName: CONCIERGE_AGENT_ID,
+      chatId: CONCIERGE_CHAT,
+      text: "hi",
+      limited: true,
+    });
+    expect(s.backendTurns.map((turn) => turn.prompt)).toEqual([MAIN_LINE + NUDGE_PROMPT]);
+    expect(s.turnOptions.at(-1)).toMatchObject({ origin: "event" });
+  });
+
   it("reminds a Concierge turn that ended on unsent text, once", async () => {
     const s = setup();
     await s.finish({
@@ -7190,6 +7206,24 @@ describe("Concierge provider recovery", () => {
     await s.settle();
     expect(s.backendTurns).toHaveLength(1);
     expect(s.answered("g1")).toBe(answered);
+  });
+  it("retries a failed turn with limited tools with limited tools too", async () => {
+    const { s } = await prepared({ delay: async () => {} });
+    s.onBackendTurn(() => {
+      void finish(s, undefined, "retry");
+    });
+    await s.finish({
+      turnId: "alert-failed",
+      agentName: CONCIERGE_AGENT_ID,
+      chatId: CONCIERGE_CHAT,
+      status: "error",
+      failure: failure("Repeated 529 Overloaded errors"),
+      text: "done",
+      limited: true,
+    });
+    await s.settle();
+    expect(s.backendTurns).toHaveLength(1);
+    expect(s.turnOptions.at(-1)).toMatchObject({ origin: "event" });
   });
   it("waits about thirty seconds before one same-model retry, then stops on success", async () => {
     let release!: () => void;

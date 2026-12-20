@@ -24,11 +24,12 @@ export interface AgentTurnFailedBeforeStart {
 }
 
 /**
- * An ended turn as Rome hears it: the event apps hear, and whether a newer
- * input cut the turn short and took its work on into the next turn, as
- * opposed to its owner's Stop.
+ * An ended turn as Rome hears it: the event apps hear, whether a newer input
+ * cut the turn short and took its work on into the next turn, as opposed to
+ * its owner's Stop, and whether its tools were limited
+ * (docs/design/access.md), so a reminder or a recovery of it is limited too.
  */
-export type EndedAgentTurn = AgentTurnFinishedEvent & { handedOn?: boolean };
+export type EndedAgentTurn = AgentTurnFinishedEvent & { handedOn?: boolean; limited?: true };
 
 /**
  * Port. What the agent context tells Rome about each turn. A call never waits

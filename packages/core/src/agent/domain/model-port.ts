@@ -157,6 +157,13 @@ export interface ModelSessionConfig {
    * no such apps and reads none of it.
    */
   chatgptApps?: false;
+  /**
+   * False keeps Codex's own image reader off. It reads any image on disk and
+   * cannot be held to a turn's tier, so a session that may run a turn with
+   * limited tools (docs/design/access.md) goes without it. Claude reads none
+   * of it: its hook checks each read.
+   */
+  imageReader?: false;
   reasoningEffort?: ModelReasoningEffort;
   /** Provider-native JSON Schema for every final answer. */
   outputSchema?: Record<string, unknown>;

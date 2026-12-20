@@ -900,6 +900,13 @@ describe("AnthropicProvider", () => {
     });
     expect(await hook(preToolUse("WebSearch"), "t2", { signal })).toEqual({});
     expect(refusal).toHaveBeenCalledWith("Bash", { command: "rome-node device" });
+    // Rome's own tools check the turn themselves, so the gate is not asked;
+    // another MCP server's tool is.
+    refusal.mockClear();
+    expect(await hook(preToolUse("mcp__actions__execute_action"), "t3", { signal })).toEqual({});
+    expect(refusal).not.toHaveBeenCalled();
+    await hook(preToolUse("mcp__chromium__navigate"), "t4", { signal });
+    expect(refusal).toHaveBeenCalledWith("mcp__chromium__navigate", expect.anything());
 
     await session.close();
   });

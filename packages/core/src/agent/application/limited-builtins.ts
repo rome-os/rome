@@ -3,7 +3,7 @@
 
 import { lookup } from "node:dns/promises";
 import { realpath } from "node:fs/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { isAbsolute, relative, resolve } from "node:path";
 
 /** Builtins that reach nothing of this Rome's: they run in any turn. */
@@ -22,17 +22,18 @@ const NO_SHELL =
   "Refused: a turn a community account or an outside event started has no shell and reads or writes no files. Say in one short line that you can't do that here.";
 
 /**
- * Why a turn with limited tools may not make this builtin call, or null when
- * it may. A Rome tool (`mcp__…`) checks its own turn and passes here. It may
- * search the web, keep its plan, read a file sent in its own chat, and fetch
- * a public page; anything else is refused, the shell and file writes first.
+ * Why a turn with limited tools may not make this call, or null when it may.
+ * Rome's own tools check the turn themselves and never reach here; any other
+ * tool does, another MCP server's included. The turn may search the web, keep
+ * its plan, read a file sent in its own chat, and fetch a public page;
+ * anything else is refused.
  */
 export async function limitedBuiltinRefusal(
   tool: string,
   input: unknown,
   context: LimitedBuiltinsContext,
 ): Promise<string | null> {
-  if (tool.startsWith("mcp__") || OPEN_BUILTINS.has(tool)) return null;
+  if (OPEN_BUILTINS.has(tool)) return null;
   const args = (typeof input === "object" && input !== null ? input : {}) as Record<
     string,
     unknown
@@ -96,30 +97,32 @@ function isInternalName(host: string): boolean {
   );
 }
 
+/** This machine, private networks and link-local addresses. A mapped IPv4
+ *  address, such as `::ffff:7f00:1`, matches its IPv4 range. */
+const INTERNAL = new BlockList();
+for (const [network, prefix] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.168.0.0", 16],
+] as const) {
+  INTERNAL.addSubnet(network, prefix, "ipv4");
+}
+for (const [network, prefix] of [
+  ["::", 128],
+  ["::1", 128],
+  ["fc00::", 7],
+  ["fe80::", 10],
+] as const) {
+  INTERNAL.addSubnet(network, prefix, "ipv6");
+}
+
 /** Whether `address` is this machine, a private network, or link-local. */
 export function isInternalAddress(address: string): boolean {
-  const v4 = address.startsWith("::ffff:") ? address.slice(7) : address;
-  if (isIP(v4) === 4) {
-    const [a = 0, b = 0] = v4.split(".").map(Number);
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
-    );
-  }
-  const v6 = address.toLowerCase();
-  return (
-    v6 === "::" ||
-    v6 === "::1" ||
-    v6.startsWith("fc") ||
-    v6.startsWith("fd") ||
-    v6.startsWith("fe8") ||
-    v6.startsWith("fe9") ||
-    v6.startsWith("fea") ||
-    v6.startsWith("feb")
-  );
+  const family = isIP(address);
+  if (family === 0) return true;
+  return INTERNAL.check(address, family === 4 ? "ipv4" : "ipv6");
 }

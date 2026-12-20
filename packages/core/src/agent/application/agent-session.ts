@@ -53,6 +53,7 @@ import { type ForkOpening, type ForkRequest, keepsFork, openFork } from "../doma
 import { type TurnFacts, type PushLevel, type TurnActor, sameActor } from "../domain/turn-facts.js";
 import {
   isLimitedTier,
+  sameTools,
   tierOf,
   turnTierBlock,
   type TurnOrigin,
@@ -1843,6 +1844,12 @@ async function openSession(
       // tools on every turn. A visitor's agent must not reach the guardian's
       // ChatGPT-linked accounts.
       ...(skipsChatgptApps(setup.source.definition) ? { chatgptApps: false as const } : {}),
+      // The Concierge runs alert and digest turns, and a chat on a connection
+      // a community account's, with limited tools in the same session.
+      ...(setup.source.definition.policy?.delegatesWork ||
+      (init.threadContext?.channel ?? "webchat") !== "webchat"
+        ? { imageReader: false as const }
+        : {}),
       reasoningEffort: reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
@@ -3788,6 +3795,7 @@ class AgentSessionImpl implements AgentSession {
       },
       // A `now` input stopped it, not its owner: the next turn carries its work.
       ...(sink.lifecycleInterrupted && !sink.stoppedByGuardian ? { handedOn: true } : {}),
+      ...(isLimitedTier(sink.tier) ? { limited: true as const } : {}),
     });
   }
 
@@ -4128,14 +4136,16 @@ class AgentSessionImpl implements AgentSession {
     // The queued input now holds the session, so the caller's hold ends.
     this.release();
     // The queue ends its own turn. A system turn (a backend continuation) runs
-    // outside the queue, so a `now` input ends it here.
+    // outside the queue, so a `now` input ends it here, unless the input's tier
+    // has other tools: then it waits, as it would behind a queue turn.
     const sink = this.currentSink;
     if (
       priority === "now" &&
       sink &&
       !sink.done &&
       sink.turnId !== receipt.turnId &&
-      !this.inputs.owns(sink.turnId)
+      !this.inputs.owns(sink.turnId) &&
+      sameTools(turnOptions.tier ?? tierOf(turnOptions.actor, turnOptions.origin), sink.tier)
     ) {
       void this.stopRunning(SUPERSEDED_INTERRUPT_REASON, sink.turnId).catch((error) =>
         this.log.warn("superseding the running turn failed", {
