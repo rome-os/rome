@@ -97,9 +97,10 @@ function brokerUnavailable(): AppConnectionBrokerResult<never> {
 const LEGACY_APPROVAL_ACTIONS = new Set([WRITE_ACTION, "core:app_connection_read_with_approval"]);
 
 /**
- * Turns down connection approvals still pending from before writes ran without
+ * Turns down connection approvals still pending from before calls ran without
  * approval. Approving a write now would replay a call that recovery already
- * ended, and the card would show it as done; the read action no longer exists. Answers how many it turned down.
+ * ended, and the card would show it as done; the read action no longer exists.
+ * Answers how many it turned down.
  */
 export async function retireConnectionApprovals(
   approvals: Pick<ApprovalsRepository, "findPending" | "resolvePending">,
