@@ -373,10 +373,21 @@ describe("ConnectionsSection — several accounts", () => {
     expect(within(pane).getByRole("button", { name: "Add another account" })).toBeTruthy();
 
     fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
-    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect Rome" }));
+    const confirm = screen.getByRole("dialog", { name: "Disconnect Rome?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
     expect(requests).toContain("DELETE /api/connections/conn-telegram-2");
+  });
+
+  it("says in a row's confirm that an account linked to an agent loses its chats", () => {
+    renderSection([telegramBot("authorized", "@rome_bot"), { ...second(), link: "own_account" }]);
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
+    const pane = screen.getByRole("dialog", { name: "Telegram bot" });
+
+    fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
+    const confirm = screen.getByRole("dialog", { name: "Disconnect Rome?" });
+    expect(within(confirm).getByText(/starts with no chats/)).toBeTruthy();
   });
 
   it("says a disconnect failed and offers it again when the request never reaches Rome", async () => {
@@ -387,13 +398,14 @@ describe("ConnectionsSection — several accounts", () => {
     const pane = screen.getByRole("dialog", { name: "Telegram bot" });
 
     fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
-    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect Rome" }));
+    const confirm = screen.getByRole("dialog", { name: "Disconnect Rome?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
 
     await waitFor(() => expect(onFlash).toHaveBeenCalledWith("Failed to disconnect."));
-    fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
-    expect(
-      (within(pane).getByRole("button", { name: "Disconnect Rome" }) as HTMLButtonElement).disabled,
-    ).toBe(false);
+    const again = within(pane).getAllByRole("button", {
+      name: "Disconnect",
+    })[1] as HTMLButtonElement;
+    expect(again.disabled).toBe(false);
   });
 
   it("opens one account's own detail from its row", () => {
@@ -582,7 +594,8 @@ describe("ConnectionsSection — Composio", () => {
     expect(within(pane).queryByRole("button", { name: /^Open/ })).toBeNull();
 
     fireEvent.click(within(pane).getByRole("button", { name: "Disconnect" }));
-    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect Calendar" }));
+    const confirm = screen.getByRole("dialog", { name: "Disconnect Calendar?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
     expect(requests).toContain("DELETE /api/connections/composio%3Agooglecalendar");

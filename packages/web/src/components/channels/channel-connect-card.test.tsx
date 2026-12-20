@@ -312,7 +312,7 @@ describe("ChannelConnectCard — shared frame", () => {
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(onRefresh).toHaveBeenCalled());
-    expect(fetchMock).toHaveBeenCalledWith("/api/connections/conn-1/grants/bot", {
+    expect(fetchMock).toHaveBeenCalledWith("/api/connections/conn-1", {
       method: "DELETE",
     });
   });

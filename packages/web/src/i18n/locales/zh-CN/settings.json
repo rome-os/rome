@@ -200,7 +200,8 @@
       "finishSetupOf": "完成设置 {{name}}",
       "openShort": "打开",
       "disconnectConfirm": "断开 {{name}}",
-      "disconnected": "已断开 {{name}}。"
+      "disconnected": "已断开 {{name}}。",
+      "disconnectedUnnamed": "已断开这个账号。"
     },
     "tile": {
       "fix": "处理",

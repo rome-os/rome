@@ -200,7 +200,8 @@
       "finishSetupOf": "Finish setting up {{name}}",
       "openShort": "Open",
       "disconnectConfirm": "Disconnect {{name}}",
-      "disconnected": "Disconnected {{name}}."
+      "disconnected": "Disconnected {{name}}.",
+      "disconnectedUnnamed": "Disconnected the account."
     },
     "tile": {
       "fix": "Resolve",
