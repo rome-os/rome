@@ -298,13 +298,13 @@ describe("App connection broker", () => {
         "capability_unavailable",
       );
 
-      const result = await h.engine.run(
-        "core:app_connection_write",
-        { invocationId: "legacy-write" },
-        { executionId: "legacy-replay", initiator: "app:app-a", callerAppId: "app-a" },
-      );
-
-      expect(result.status).toBe("error");
+      await expect(
+        h.engine.run(
+          "core:app_connection_write",
+          { invocationId: "legacy-write" },
+          { executionId: "legacy-replay", initiator: "app:app-a", callerAppId: "app-a" },
+        ),
+      ).rejects.toThrow("no longer runnable");
       expect(h.invocations).toHaveLength(0);
     } finally {
       h.close();
@@ -362,12 +362,13 @@ describe("App connection broker", () => {
   it("fails an old approval replay whose invocation cleanup already removed", async () => {
     const h = harness();
     try {
-      const result = await h.engine.run(
-        "core:app_connection_write",
-        { invocationId: "pruned-write" },
-        { executionId: "pruned-replay", initiator: "app:app-a", callerAppId: "app-a" },
-      );
-      expect(result.status).toBe("error");
+      await expect(
+        h.engine.run(
+          "core:app_connection_write",
+          { invocationId: "pruned-write" },
+          { executionId: "pruned-replay", initiator: "app:app-a", callerAppId: "app-a" },
+        ),
+      ).rejects.toThrow("no longer runnable");
       expect(h.invocations).toHaveLength(0);
     } finally {
       h.close();

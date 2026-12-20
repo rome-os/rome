@@ -389,10 +389,11 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
         }
         const result = await this.execute(args.invocationId, sideEffects);
         // An approval card left from before approvals were removed can replay this
-        // action for an invocation that recovery already ended. Report it as a
-        // failure so the card is not marked as a successful write.
+        // action for an invocation that recovery already ended. Throw rather than
+        // return an error: the approval handler marks a returned result executed,
+        // but a thrown one failed.
         if (result === "not_runnable") {
-          return { status: "error", error: "The connection invocation is no longer runnable." };
+          throw new Error("The connection invocation is no longer runnable.");
         }
         return { status: "ok", data: result };
       },
