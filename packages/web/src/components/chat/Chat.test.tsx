@@ -1176,8 +1176,8 @@ describe("Chat unread divider", () => {
     expect(markSessionRead).not.toHaveBeenCalled();
   });
 
-  it("places nothing until the newest page is in, though the unread count came first", async () => {
-    let page!: (value: { messages: typeof transcript; nextCursor: null }) => void;
+  it("offers no jump until the newest page is in, though the unread count came first", async () => {
+    let page!: (value: { messages: typeof transcript; nextCursor: string }) => void;
     rs.mocked(listSessionMessagePage).mockReturnValueOnce(
       new Promise((resolve) => {
         page = resolve;
@@ -1190,12 +1190,13 @@ describe("Chat unread divider", () => {
         loadUnreadAtOpen={() => Promise.resolve(UNREAD)}
       />,
     );
+    const pill = () => screen.queryByRole("button", { name: "concierge.newMessagesPill" });
     await act(idle);
-    expect(screen.queryByTestId("message-list")?.getAttribute("data-unread-from") ?? "").toBe("");
-    expect(screen.queryByRole("button", { name: /new message/ })).toBeNull();
+    expect(pill()).toBeNull();
 
-    await act(async () => page({ messages: transcript, nextCursor: null }));
-    await waitFor(() => expect(unreadFrom()).toBe("a3"));
+    // In, with the first unread reply on an older page: the pill offers the jump.
+    await act(async () => page({ messages: transcript.slice(3), nextCursor: "a4" }));
+    await waitFor(() => expect(pill()).not.toBeNull());
   });
 
   it("does no pre-read work, and waits for nothing, without loadUnreadAtOpen", async () => {
