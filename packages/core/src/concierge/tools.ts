@@ -642,6 +642,24 @@ export async function buildConciergeTools(
   const taskChatHere = (chatId: string) =>
     limited() ? requireTaskOfThisChat(chatId) : requireOwnTaskChat(chatId);
 
+  // Why card `cardId` goes nowhere: the same words whether it is missing or
+  // a task out of reach holds it, so a refusal tells nothing of either.
+  const noCard = (cardId: string) =>
+    new Error(
+      `No card ${cardId} in a task chat. Pass the id of a \`card id=…\` line from a task event, or a cardId from chat_read. Nothing was sent. To tell the result yourself, use say, replying to the task's start message: pass its start_message_id from chat_list as replyTo.`,
+    );
+
+  // The task chat that holds card `cardId`, when this turn may act on it.
+  // A turn with limited tools hears of a card out of its reach as of none.
+  const cardTaskHere = async (cardId: string, taskChatId: string) => {
+    if (!limited()) return requireOwnTaskChat(taskChatId);
+    try {
+      return await requireTaskOfThisChat(taskChatId);
+    } catch {
+      throw noCard(cardId);
+    }
+  };
+
   // A chat the Concierge may read: a task chat, a Concierge chat, or any
   // other dashboard chat, since every member may read every chat (#2722 D12).
   const requireReadableChat = async (chatId: string) => {
@@ -2547,7 +2565,7 @@ export async function buildConciergeTools(
           if (!found) {
             const question = await questionCardIn(cardId);
             if (question) {
-              const chat = await taskChatHere(question.chatId);
+              const chat = await cardTaskHere(cardId, question.chatId);
               const waitedOn = {
                 kind: "question" as const,
                 id: question.toolUseId,
@@ -2565,7 +2583,7 @@ export async function buildConciergeTools(
             }
             const approval = await approvalIn(cardId);
             if (approval) {
-              const chat = await taskChatHere(approval.chatId);
+              const chat = await cardTaskHere(cardId, approval.chatId);
               if (!approval.pending) {
                 throw new Error(
                   `Approval ${cardId} is already decided. Nothing was sent; its outcome reaches you as a task event.`,
@@ -2589,12 +2607,8 @@ export async function buildConciergeTools(
             }
           }
           // Everything that can refuse comes before anything is said.
-          if (!found || holder?.triggerKind !== TASK_CHAT_TRIGGER_KIND) {
-            throw new Error(
-              `No card ${cardId} in a task chat. Pass the id of a \`card id=…\` line from a task event, or a cardId from chat_read. Nothing was sent. To tell the result yourself, use say, replying to the task's start message: pass its start_message_id from chat_list as replyTo.`,
-            );
-          }
-          const chat = await taskChatHere(found.chatId);
+          if (!found || holder?.triggerKind !== TASK_CHAT_TRIGGER_KIND) throw noCard(cardId);
+          const chat = await cardTaskHere(cardId, found.chatId);
           const messageId = await forwardCard(
             found.card,
             cardId,

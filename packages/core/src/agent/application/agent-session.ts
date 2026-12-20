@@ -3781,6 +3781,7 @@ class AgentSessionImpl implements AgentSession {
           }),
           error: terminal.error,
           failure: failureFieldsOf(terminal),
+          ...limitedOf(sink),
         });
       }
       return;
@@ -3820,9 +3821,7 @@ class AgentSessionImpl implements AgentSession {
       },
       // A `now` input stopped it, not its owner: the next turn carries its work.
       ...(sink.lifecycleInterrupted && !sink.stoppedByGuardian ? { handedOn: true } : {}),
-      ...(isLimitedTier(sink.tier)
-        ? { limited: { tier: sink.tier, ...(sink.actor ? { actor: sink.actor } : {}) } }
-        : {}),
+      ...limitedOf(sink),
     });
   }
 
@@ -4971,4 +4970,13 @@ function earliestOf<M extends { at: Date; id: number }>(
 /** An agent that gets none of ChatGPT's apps on Codex: the Concierge and a visitor's agent. */
 function skipsChatgptApps(definition: AgentDefinition): boolean {
   return Boolean(definition.policy?.delegatesWork || definition.policy?.appOnly);
+}
+
+/** A limited turn's tier and actor, for the events a recovery of it reads. */
+function limitedOf(sink: Pick<TurnSink, "tier" | "actor">): {
+  limited?: { tier: "community" | "event"; actor?: TurnActor };
+} {
+  return isLimitedTier(sink.tier)
+    ? { limited: { tier: sink.tier, ...(sink.actor ? { actor: sink.actor } : {}) } }
+    : {};
 }

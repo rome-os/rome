@@ -1807,7 +1807,9 @@ describe("Concierge tools", () => {
         for (const tier of ["community", "event"] as const) {
           const refused = await run(as(s, chatId, tier), s, "card_forward", { cardId: "card-1" });
           expect(refused.isError).toBe(true);
-          expect(refused.content[0]!.text).toContain("started from this chat");
+          // The same words as for a card that is nowhere: no task id, no title.
+          expect(refused.content[0]!.text).toContain("No card card-1 in a task chat");
+          expect(refused.content[0]!.text).not.toContain(started.chatId);
           expect(refused.content[0]!.text).not.toContain("Health");
         }
       });

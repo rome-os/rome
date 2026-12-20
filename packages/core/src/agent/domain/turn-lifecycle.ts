@@ -11,10 +11,18 @@ import type {
 import { turnStatus, turnStop, type TurnEnding } from "./turn-end.js";
 import type { TurnActor } from "./turn-facts.js";
 
+/** A limited turn's tier and whom it acted for (docs/design/access.md). */
+export interface LimitedTurn {
+  tier: "community" | "event";
+  actor?: TurnActor;
+}
+
 /** A turn that could not start, such as on a model that cannot be resolved. */
 export interface AgentTurnFailedBeforeStart {
   turn: AgentTurnRef;
   error: string;
+  /** Its tools were limited, so a recovery of it is limited too. */
+  limited?: LimitedTurn;
   /** Why, as the error event said it: a model resolution's code, provider and reason. */
   failure?: {
     code?: string;
@@ -33,7 +41,7 @@ export interface AgentTurnFailedBeforeStart {
  */
 export type EndedAgentTurn = AgentTurnFinishedEvent & {
   handedOn?: boolean;
-  limited?: { tier: "community" | "event"; actor?: TurnActor };
+  limited?: LimitedTurn;
 };
 
 /**

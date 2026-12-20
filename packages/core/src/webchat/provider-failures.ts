@@ -125,6 +125,9 @@ export interface ChatTurnFailure {
   failure:
     | { kind: "turn"; failure: AgentTurnFailure }
     | { kind: "resolution"; payload: ModelResolutionErrorPayload };
+  /** The failed turn's tools were limited (docs/design/access.md): its
+   *  recovery carries on its work at the same tier. */
+  limited?: { tier: "community" | "event"; actor?: SessionActor };
 }
 
 /** What a card's switch does. */
@@ -319,6 +322,9 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
   // Chats whose recovery turn is running or waiting to: its failure is final,
   // and a second way out of the card runs nothing.
   const recovering = new Set<string>();
+  // Each chat's latest failed turn's tier, when its tools were limited, which
+  // its recovery runs at.
+  const limitedOf = new Map<string, NonNullable<ChatTurnFailure["limited"]>>();
   // The recovery runs in flight, by chat.
   const runs = new Map<string, Promise<void>>();
   // Chats whose dispatched turn is a recovery of their stopped turn: its
@@ -490,7 +496,15 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       await decided?.(false);
       return;
     }
-    const actor = await deps.actorOf?.(chatId).catch(() => undefined);
+    // A recovery carries on the failed turn's work, so it gets no more tools
+    // than that turn had: a limited turn's runs as its community account, or
+    // as an outside event's.
+    const limited = limitedOf.get(chatId);
+    const actor = limited
+      ? limited.tier === "community"
+        ? limited.actor
+        : undefined
+      : await deps.actorOf?.(chatId).catch(() => undefined);
     await deps.runner.runAndReport(
       {
         agentName,
@@ -502,6 +516,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       {
         inputLabel: "Provider recovery",
         ...(actor ? { actor } : {}),
+        ...(limited && limited.tier === "event" ? { origin: "event" as const } : {}),
         ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),
         shouldRun: () => {
           // A restart cuts it: the card stays as it is, for a click or a message.
@@ -1192,6 +1207,8 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       resuming.delete(raw.chatId);
       // A newer turn failed while a retry waited: the retry was for an older one.
       dropRetry(raw.chatId);
+      if (raw.limited) limitedOf.set(raw.chatId, raw.limited);
+      else limitedOf.delete(raw.chatId);
       const turn = canonical(raw);
       const decided = await decide(turn, options?.final === true, retried);
       if (!decided) return;

@@ -66,8 +66,13 @@ function harness(
 ) {
   const messages = new Map<string, { chatId: string; parts: unknown[] }>();
   const settings = options.settings ?? new Map<string, unknown>();
-  const runs: Array<{ threadId: string; prompt: string; actor?: unknown; askedByGuardian?: true }> =
-    [];
+  const runs: Array<{
+    threadId: string;
+    prompt: string;
+    actor?: unknown;
+    origin?: string;
+    askedByGuardian?: true;
+  }> = [];
   const pushes: string[] = [];
   const pushedTo: string[] = [];
   const swaps: string[] = [];
@@ -175,6 +180,7 @@ function harness(
           threadId: params.threadId,
           prompt: params.prompt,
           ...(runOptions?.actor ? { actor: runOptions.actor } : {}),
+          ...(runOptions?.origin ? { origin: runOptions.origin } : {}),
           ...(runOptions?.askedByGuardian ? { askedByGuardian: true } : {}),
         });
         await options.onRun?.(params, failures);
@@ -368,6 +374,35 @@ describe("automatic recovery, the same in every chat", () => {
     await h.fail("main", temporary);
     await flush();
     expect(h.runs.map((run) => run.threadId)).toEqual(["main"]);
+  });
+
+  it("retries a turn with limited tools at its own tier, never the chat owner's", async () => {
+    const h = harness(
+      { main: { agentName: "concierge" }, visitors: { agentName: "concierge" } },
+      { anthropic: reportOf("available", { usageLimited: false }) },
+    );
+    await h.failures.failed({
+      chatId: "main",
+      agentName: "concierge",
+      turnId: "t-alert",
+      failure: { kind: "turn", failure: temporary },
+      limited: { tier: "event" },
+    });
+    const tao = { kind: "community", account: { platform: "discord", id: "tao" } } as never;
+    // A chat whose owner would otherwise lend the retry their own tools.
+    await h.failures.failed({
+      chatId: "visitors",
+      agentName: "concierge",
+      turnId: "t-tao",
+      failure: { kind: "turn", failure: temporary },
+      limited: { tier: "community", actor: tao },
+    });
+    await flush();
+    expect(h.runs).toEqual([
+      expect.objectContaining({ threadId: "main", origin: "event" }),
+      expect.objectContaining({ threadId: "visitors", actor: tao }),
+    ]);
+    expect(h.runs[0]).not.toHaveProperty("actor");
   });
 
   it("cards the retry's failure as final, from the turn's own end event", async () => {

@@ -207,8 +207,8 @@ export class AgentInputQueue {
     const { actor: _firstActor, ...rest } = first.options;
     const actor = mixed ? communityActor([first, ...joined]) : first.options.actor;
     // A turn's tools follow its tier from its start (docs/design/access.md).
-    // Work a stopped turn hands on joins whatever its tier, so the turn takes
-    // the lowest of its inputs' tiers.
+    // Work a stopped turn hands on joins only a turn with its tools, so the
+    // lowest of the inputs' tiers is theirs alike; taking it keeps that so.
     const turnTier = lowestTier([first, ...joined].map(inputTier));
     const prompt = joinPrompts(
       first.input,
