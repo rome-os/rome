@@ -43,14 +43,6 @@
     "zhCN": "你当前登录 Rome Cloud 的账号是 {{email}}。此账号无权访问此 Rome。请换一个账号登录，或向其 guardian 要一个邀请链接。",
     "zhTW": "你目前登入 Rome Cloud 的帳號是 {{email}}。此帳號無權存取此 Rome。請換一個帳號登入，或向其 guardian 索取邀請連結。"
   },
-  "chat:approvals.connectionAccess.readCount": {
-    "zhCN": "{{count}} 项只读",
-    "zhTW": "{{count}} 項讀取權限"
-  },
-  "chat:approvals.connectionAccess.writeCount": {
-    "zhCN": "{{count}} 项写入",
-    "zhTW": "{{count}} 項寫入權限"
-  },
   "chat:approvals.preview.sensitiveOn": {
     "zhCN": "通过",
     "zhTW": "透過"
@@ -602,50 +594,6 @@
   "settings:connectAccount.yourCode": {
     "zhCN": "你的代码",
     "zhTW": "你的驗證碼"
-  },
-  "settings:connectionAppAccess.close": {
-    "zhCN": "收起",
-    "zhTW": "完成"
-  },
-  "settings:connectionAppAccess.operations.feishu_base_fields_list.description": {
-    "zhCN": "读取指定数据表的列定义与字段类型",
-    "zhTW": "讀取指定資料表的欄定義與欄位型別"
-  },
-  "settings:connectionAppAccess.operations.feishu_base_records_list.description": {
-    "zhCN": "分页查询数据表中的行记录",
-    "zhTW": "分頁查詢資料表中的列記錄"
-  },
-  "settings:connectionAppAccess.operations.feishu_calendar_event_get.description": {
-    "zhCN": "查看单条日程的完整时间、地点与说明",
-    "zhTW": "檢視單筆行程的完整時間、地點與說明"
-  },
-  "settings:connectionAppAccess.operations.feishu_im_messages_list.description": {
-    "zhCN": "获取指定会话中的历史消息记录",
-    "zhTW": "取得指定聊天中的歷史訊息記錄"
-  },
-  "settings:connectionAppAccess.presetReadAndWrite": {
-    "zhCN": "只读 + 写入",
-    "zhTW": "讀取與寫入"
-  },
-  "settings:connectionAppAccess.presetReadHint": {
-    "zhCN": "允许读取文档、云盘、知识库、表格、日历和聊天记录。",
-    "zhTW": "允許讀取文件、雲端硬碟中繼資料、知識庫、多維表格、試算表、行事曆和聊天記錄。"
-  },
-  "settings:connectionAppAccess.templates.docsAndWiki.description": {
-    "zhCN": "仅允许读取云文档、云盘与知识库",
-    "zhTW": "僅允許讀取雲端文件、雲端硬碟中繼資料與知識庫"
-  },
-  "settings:connectionAppAccess.templates.docsAndWiki.title": {
-    "zhCN": "仅文档与知识库只读",
-    "zhTW": "文件與知識庫（唯讀）"
-  },
-  "settings:connectionAppAccess.templates.readAndWrite.description": {
-    "zhCN": "允许全部只读，写入操作每次询问确认",
-    "zhTW": "允許所有讀取操作，每次寫入前都會詢問確認"
-  },
-  "settings:connectionAppAccess.templates.readAndWrite.title": {
-    "zhCN": "只读 + 写入时每次询问",
-    "zhTW": "讀取與寫入（寫入時每次詢問）"
   },
   "settings:connections.advanced.github_app": {
     "zhCN": "高级",
