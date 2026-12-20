@@ -121,6 +121,8 @@ describe("the servers Rome's Discord bot was added to", () => {
     // Ending the whole connection is always there, last.
     const disconnect = screen.getByRole("button", { name: "Disconnect Discord" });
     expect(before(intro, disconnect)).toBe(true);
+    // One word for ending a whole connection, as every kind says it.
+    expect(disconnect.textContent).toBe("Disconnect");
     expect(screen.queryByText("Your account")).toBeNull();
     expect(calls).not.toContain("GET /api/connections/discord-app/team");
   });

@@ -519,17 +519,13 @@
     "zhCN": "要断开 Discord 吗？",
     "zhTW": "要中斷 Discord 連線嗎？"
   },
-  "settings:channels.discordApp.disconnect": {
-    "zhCN": "断开 Discord",
-    "zhTW": "中斷 Discord 連線"
-  },
   "settings:channels.restartNeededFallback": {
     "zhCN": "后端不可达 — 需要重启以应用更改",
     "zhTW": "無法連線至後端 — 需要重新啟動以套用變更"
   },
-  "settings:channels.slackApp.removeConfirmBody": {
-    "zhCN": "这会断开 Slack。Rome 不再在这个工作区里回复，私信也一样。把 Rome 再次添加到同一个工作区时，之前的聊天记录都还在。",
-    "zhTW": "這會中斷 Slack 連線。Rome 不再在這個工作區裡回覆，私訊也一樣。把 Rome 再次新增到同一個工作區時，之前的聊天紀錄都還在。"
+  "settings:channels.slackApp.disconnectConfirmBody": {
+    "zhCN": "Rome 不再在这个工作区里回复，私信也一样。把 Rome 再次添加到同一个工作区时，之前的聊天记录都还在。",
+    "zhTW": "Rome 不再在這個工作區裡回覆，私訊也一樣。把 Rome 再次新增到同一個工作區時，之前的聊天紀錄都還在。"
   },
   "settings:channels.telegram.codeShownEarlier": {
     "zhCN": "首次连接时已显示验证码。请断开后重新连接以生成新验证码。",

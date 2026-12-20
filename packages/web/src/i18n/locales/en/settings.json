@@ -689,11 +689,7 @@
       "botTokenPlaceholder": "Bot token from @BotFather"
     },
     "slackApp": {
-      "remove": "Remove",
-      "removing": "Removing…",
-      "removeNamed": "Remove {{name}}",
-      "removeConfirmTitle": "Remove Rome from {{name}}?",
-      "removeConfirmBody": "This disconnects Slack. Rome stops answering in this workspace, direct messages included. If you add Rome to the same workspace again, its chats keep their history."
+      "disconnectConfirmBody": "Rome stops answering in this workspace, direct messages included. If you add Rome to the same workspace again, its chats keep their history."
     },
     "discordApp": {
       "link": "Link Discord",
@@ -711,7 +707,6 @@
       "removeNamed": "Remove {{name}}",
       "removeTitle": "Remove Rome from {{name}}?",
       "removeBody": "Rome stops answering in this server, and people there can no longer @mention it. To bring it back, add it to the server again.",
-      "disconnect": "Disconnect Discord",
       "disconnectConfirmTitle": "Disconnect Discord?",
       "disconnectConfirmBody": "This Rome leaves all of its Discord servers and stops answering there, and direct messages to it on Discord stop too. If you connect the same bot again, its chats keep their history."
     },
