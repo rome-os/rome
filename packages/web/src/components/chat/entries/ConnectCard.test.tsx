@@ -78,7 +78,7 @@ beforeEach(() => {
           connectors: [
             {
               service: "mail",
-              origin: "connection",
+              origin: fresh.kind === "composio" ? "composio" : "connection",
               state: working ? "working" : broken ? "broken" : null,
               connect: working ? null : fresh,
             },
@@ -543,6 +543,7 @@ describe("ConnectCard for a Rome connection", () => {
   });
   it("starts the service's Composio sign-in when Rome's own connection beside it works", async () => {
     working = true;
+    fresh = OAUTH;
     poll.result = false;
     moreRows = [{ service: "mail", origin: "composio", state: null, connect: COMPOSIO(false) }];
     renderCard(COMPOSIO(false));
@@ -566,6 +567,7 @@ describe("ConnectCard for a Rome connection", () => {
 
   it("stays with Rome's own connection once it works, whatever Composio has", async () => {
     working = true;
+    fresh = OAUTH;
     moreRows = [{ service: "mail", origin: "composio", state: null, connect: COMPOSIO(false) }];
     renderCard(OAUTH);
 

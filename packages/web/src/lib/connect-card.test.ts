@@ -198,6 +198,17 @@ describe("readConnector", () => {
 describe("isServiceWorking", () => {
   const list = (connectors: object[]) => () => reply({ connectors, rules: {} });
 
+  it("counts only the asked provider's rows", async () => {
+    mockApi({
+      "GET /api/concierge/connectors": list([
+        { service: "notion", origin: "connection", state: "working" },
+      ]),
+    });
+
+    expect(await isServiceWorking("notion", "composio")).toBe(false);
+    expect(await isServiceWorking("notion", "connection")).toBe(true);
+  });
+
   it("reads the Concierge's connector list", async () => {
     mockApi({
       "GET /api/concierge/connectors": list([

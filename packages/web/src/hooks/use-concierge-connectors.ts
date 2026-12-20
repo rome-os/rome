@@ -25,8 +25,8 @@ export function refreshConciergeConnectors(client: QueryClient) {
 
 /**
  * The entry a card for `service` is about, or undefined while the list is not
- * read or has none. A card stays with its provider (`origin`, Rome's own or
- * Composio's) while the list has that provider for the service. Of several
+ * read or has none. With `origin`, only that provider's rows (Rome's own or
+ * Composio's) count. Of several
  * accounts it is about the first that does not work, as the server picks it for
  * a card; the first once all work.
  */
@@ -35,9 +35,10 @@ export function connectorOf(
   service: string,
   origin?: ConciergeConnectorDto["origin"],
 ): ConciergeConnectorDto | undefined {
-  const all = list?.connectors.filter((entry) => entry.service === service) ?? [];
-  const mine = all.filter((entry) => entry.origin === origin);
-  const rows = mine.length > 0 ? mine : all;
+  const rows =
+    list?.connectors.filter(
+      (entry) => entry.service === service && (!origin || entry.origin === origin),
+    ) ?? [];
   const broken = rows.filter((entry) => entry.state !== "working");
   return broken.find((entry) => entry.origin === "connection") ?? broken[0] ?? rows[0];
 }
