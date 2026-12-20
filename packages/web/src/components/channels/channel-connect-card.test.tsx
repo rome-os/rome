@@ -176,6 +176,44 @@ it("offers Reconnect again when a renewed account degrades a second time", async
   expect(await screen.findByRole("button", { name: "Reconnect Discord bot" })).toBeTruthy();
 });
 
+it("drops an earlier setup failure once the account reads working", async () => {
+  stubFetch((url) =>
+    url.endsWith("/start")
+      ? new Response(
+          JSON.stringify({
+            cid: "cid-f",
+            reattached: false,
+            state: { status: "failed", reason: "Bad token." },
+          }),
+        )
+      : null,
+  );
+  const degraded = {
+    ...connected("bot", "@rome_helper"),
+    state: "broken" as const,
+    status: { state: "broken" as const, reason: "access-refused" as const },
+  };
+  const card = (slot: ConnectionSlot) => (
+    <MemoryRouter>
+      <ChannelConnectCard
+        name="Discord bot"
+        config={CHANNEL_CONFIGS.discord}
+        slot={slot}
+        role="primary"
+        onRefresh={() => {}}
+      />
+    </MemoryRouter>
+  );
+  const { rerender } = render(card(degraded));
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect Discord bot" }));
+  expect(await screen.findByText("Bad token.")).toBeTruthy();
+
+  // A refresh finds it working before this card hears the retry finish.
+  rerender(card(connected("bot", "@rome_helper")));
+
+  await waitFor(() => expect(screen.queryByText("Bad token.")).toBeNull());
+});
+
 // ── Shared frame (via Discord) ──────────────────────────────────────────────
 
 describe("ChannelConnectCard — shared frame", () => {

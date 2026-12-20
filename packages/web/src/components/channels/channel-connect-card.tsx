@@ -1,4 +1,4 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { User } from "lucide-react";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
@@ -151,6 +151,12 @@ export function ChannelConnectCard({
   const broken = slot.status?.state === "broken";
 
   const [error, setError] = useState<string | null>(null);
+  // A connection that turns healthy answers an earlier failure, however the
+  // page learned of it.
+  const healthy = connected && !broken;
+  useEffect(() => {
+    if (healthy) setError(null);
+  }, [healthy]);
 
   // The setup starts where core starts it: at the account to fix it, or at
   // the kind to connect one, which is another account once the kind has one.
