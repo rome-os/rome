@@ -5,8 +5,9 @@ import HealthKit
 /// the app in the background to deliver, and the app must be listening by
 /// the time `didFinishLaunching` returns.
 protocol HealthObserving: Sendable {
-    /// `onChange` runs a sync and calls its completion when the sync is over.
-    func start(onChange: @escaping @Sendable (_ done: @escaping @Sendable () -> Void) -> Void)
+    /// `onChange` gets the type that changed, runs a sync and calls its
+    /// completion when the sync is over.
+    func start(onChange: @escaping @Sendable (_ type: String, _ done: @escaping @Sendable () -> Void) -> Void)
     func stop()
 }
 
@@ -28,7 +29,7 @@ final class HealthObservers: HealthObserving, @unchecked Sendable {
         }
     }
 
-    func start(onChange: @escaping @Sendable (_ done: @escaping @Sendable () -> Void) -> Void) {
+    func start(onChange: @escaping @Sendable (_ type: String, _ done: @escaping @Sendable () -> Void) -> Void) {
         guard HKHealthStore.isHealthDataAvailable() else { return }
         stopQueries()
         var started: [HKObserverQuery] = []
@@ -41,7 +42,7 @@ final class HealthObservers: HealthObserving, @unchecked Sendable {
                     completion()
                     return
                 }
-                onChange { completion() }
+                onChange(type.name) { completion() }
             }
             store.execute(query)
             started.append(query)

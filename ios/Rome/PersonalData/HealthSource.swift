@@ -147,8 +147,8 @@ actor AppleHealthSource: PersonalDataSource {
     private let calendar: @Sendable () -> Calendar
     private let plan: [HealthSyncType]
 
-    /// This run's state: what it has already read.
-    private var run: (trigger: SyncTrigger, now: Date, deltaDone: Bool, reconcileDone: Bool)?
+    /// This run's state: the types its delta reads, and what it has already read.
+    private var run: (trigger: SyncTrigger, scope: SyncScope, now: Date, deltaDone: Bool, reconcileDone: Bool)?
 
     init(reader: HealthSyncReading, store: ProgressStoring, plan: [HealthSyncType] = HealthSyncPlan.all, calendar: @escaping @Sendable () -> Calendar = { Calendar.current }) {
         self.reader = reader
@@ -159,8 +159,8 @@ actor AppleHealthSource: PersonalDataSource {
 
     private var zone: String { calendar().timeZone.identifier }
 
-    func beginRun(trigger: SyncTrigger, instanceId: String, now: Date) async throws {
-        run = (trigger, now, false, false)
+    func beginRun(trigger: SyncTrigger, scope: SyncScope, instanceId: String, now: Date) async throws {
+        run = (trigger, scope, now, false, false)
         var progress = await store.load()
         if trigger == .manual, !progress.unsupported.isEmpty, let backfill = progress.backfill {
             // Types this Rome once refused were left out of the history: it is
@@ -202,7 +202,7 @@ actor AppleHealthSource: PersonalDataSource {
         let progress = await store.load()
         if !current.deltaDone {
             run?.deltaDone = true
-            let chunk = try await delta(progress, now: current.now)
+            let chunk = try await delta(progress, scope: current.scope, now: current.now)
             if chunk.itemCount > 0 || !chunk.marks.isEmpty || chunk.commit != progress { return chunk }
         }
         if !current.reconcileDone {
@@ -245,11 +245,12 @@ actor AppleHealthSource: PersonalDataSource {
 
     // MARK: Delta
 
-    private func delta(_ progress: SyncProgress, now: Date) async throws -> SyncChunk {
+    /// A type out of `scope` keeps its anchor: a later run reads its changes.
+    private func delta(_ progress: SyncProgress, scope: SyncScope, now: Date) async throws -> SyncChunk {
         var chunk = SyncChunk(kind: .delta, commit: progress)
         let calendar = calendar()
         let floor = progress.backfill?.floor ?? calendar.date(byAdding: .day, value: -HealthSyncPlan.historyDays, to: now) ?? now
-        for type in active(progress) {
+        for type in active(progress) where scope.contains(type.name) {
             let from = HealthSyncPlan.anchorFrom(type, start: progress.backfill?.start ?? now, floor: floor)
             let anchor: Data
             if let saved = progress.anchors[type.name] {
@@ -295,8 +296,10 @@ actor AppleHealthSource: PersonalDataSource {
                 chunk.commit.syncedThrough[type.name] = now
             }
         }
-        chunk.commit.deltaThrough = now
-        Self.trimSleepMap(&chunk.commit, now: now, calendar: calendar)
+        // Every change up to now is in only once every type was read.
+        if scope == .all { chunk.commit.deltaThrough = now }
+        // Only once sleep's own deletions are placed: the map names their nights.
+        if scope.contains("sleep") { Self.trimSleepMap(&chunk.commit, now: now, calendar: calendar) }
         return chunk
     }
 

@@ -292,7 +292,7 @@ enum CalendarFixtures {
 
 @Suite struct CalendarSourceTests {
     private func run(_ source: CalendarSource, at now: Date = CalendarFixtures.now) async throws -> SyncChunk {
-        try await source.beginRun(trigger: .foreground, instanceId: "inst-1", now: now)
+        try await source.beginRun(trigger: .foreground, scope: .all, instanceId: "inst-1", now: now)
         return try #require(await source.nextChunk())
     }
 
@@ -543,7 +543,7 @@ enum CalendarFixtures {
         let fake = FakeCalendar()
         fake.accessState = .denied
         await #expect(throws: SourceReadFailure(code: "calendar_denied")) {
-            try await source(fake).beginRun(trigger: .manual, instanceId: "inst-1", now: CalendarFixtures.now)
+            try await source(fake).beginRun(trigger: .manual, scope: .all, instanceId: "inst-1", now: CalendarFixtures.now)
         }
     }
 
