@@ -324,69 +324,14 @@ private func replying(to original: String) -> [String: Any] { ["type": "reply_to
 
 /// The "New messages" line: which message it goes above, and where.
 @Suite struct UnreadAtOpenTests {
-    /// The read mark, in whole seconds, at `seconds` past the base time.
-    private func mark(_ seconds: TimeInterval) -> Int {
-        UnreadAtOpen.second(Date(timeIntervalSince1970: 1_800_000_000 + seconds))
-    }
-
-    private func opened(_ messages: [ChatMessage], mark markSeconds: TimeInterval) -> UnreadAtOpen.Snapshot {
-        UnreadAtOpen.Snapshot(mark: mark(markSeconds), through: UnreadAtOpen.newest(in: messages))
-    }
-
-    @Test func onlyAgentMessagesAfterTheMarksSecondAreUnread() {
-        let messages = [
-            message("u", role: "user", [text("hi")], at: 20),
-            message("same", [text("read")], at: 10.4),
-            message("later", [text("new")], at: 11),
-        ]
-        let summary = UnreadAtOpen.summary(in: messages, at: opened(messages, mark: 10), hasOlder: false)
-        #expect(summary == UnreadSummary(firstId: "later", count: 1, more: false))
-    }
-
-    @Test func theLineGoesAboveTheFirstUnreadMessageThatDrawsSomething() {
-        let messages = [
-            message("a1", [text("read")], at: 0),
-            message("blank", [text("  ")], at: 20),
-            message("a2", [text("new")], at: 21),
-        ]
-        let open = opened(messages, mark: 10)
-        #expect(UnreadAtOpen.summary(in: messages, at: open, hasOlder: false) == UnreadSummary(firstId: "a2", count: 1, more: false))
-        // Nothing was unread when the chat held nothing newer than the mark.
-        #expect(UnreadAtOpen.summary(in: messages, at: opened([], mark: 10), hasOlder: false) == nil)
-    }
-
-    @Test func anUnreadRunThatMayStartOnAnOlderPageWaitsForIt() {
-        let messages = [
-            message("q", role: "user", [text("go")], at: 20),
-            message("r1", [text("new")], at: 30),
-            message("r2", [text("new too")], at: 40),
-        ]
-        let open = opened(messages, mark: 10)
-        #expect(UnreadAtOpen.summary(in: messages, at: open, hasOlder: true) == UnreadSummary(firstId: nil, count: 2, more: true))
-        #expect(UnreadAtOpen.summary(in: messages, at: open, hasOlder: false) == UnreadSummary(firstId: "r1", count: 2, more: false))
-        // The oldest loaded message is read: the run starts here.
-        let read = [message("old", [text("read")], at: 5)] + messages
-        #expect(UnreadAtOpen.summary(in: read, at: open, hasOlder: true)?.firstId == "r1")
-    }
-
-    /// A trace comes with the page of its turn and may be older than every
-    /// message on it: it does not end the search for the first unread one.
-    @Test func aTraceOlderThanTheLoadedMessagesDoesNotEndTheRun() {
-        var trace = message("trace", [text("[]")], at: 0)
-        trace.role = "trace"
-        let messages = [trace, message("r1", [text("new")], at: 30), message("r2", [text("new too")], at: 40)]
-        let open = opened(messages, mark: 10)
-        #expect(UnreadAtOpen.summary(in: messages, at: open, hasOlder: true) == UnreadSummary(firstId: nil, count: 2, more: true))
-        #expect(UnreadAtOpen.newest(in: messages) == mark(40))
-        #expect(UnreadAtOpen.newest(in: []) == Int.min)
-    }
-
-    /// A message made after the newest one the chat opened with arrived live.
-    @Test func aMessageMadeAfterTheOpeningHistoryIsNeverUnread() {
-        let opening = [message("r1", [text("new")], at: 30)]
-        let open = opened(opening, mark: 10)
-        let later = opening + [message("live", [text("just now")], at: 50)]
-        #expect(UnreadAtOpen.summary(in: later, at: open, hasOlder: false) == UnreadSummary(firstId: "r1", count: 1, more: false))
+    @Test func theLineGoesAboveTheServersFirstUnreadReplyOnceItIsLoaded() {
+        let messages = [message("a1", [text("read")], at: 0), message("a2", [text("new")], at: 21)]
+        #expect(UnreadSummary(of: UnreadAtOpen(count: 1, firstId: "a2"), in: messages, hasOlder: false) == UnreadSummary(firstId: "a2", count: 1))
+        // On an older page not loaded yet: no line, but the count stands.
+        #expect(UnreadSummary(of: UnreadAtOpen(count: 5, firstId: "a0"), in: messages, hasOlder: true) == UnreadSummary(firstId: nil, count: 5))
+        // Neither loaded nor on an older page: no jump could find it.
+        #expect(UnreadSummary(of: UnreadAtOpen(count: 5, firstId: "a0"), in: messages, hasOlder: false) == nil)
+        #expect(UnreadSummary(of: UnreadAtOpen(count: 0, firstId: nil), in: messages, hasOlder: true) == nil)
     }
 
     @Test func theLineSitsUnderItsTimeSeparatorAndEndsTheRunBeforeIt() {

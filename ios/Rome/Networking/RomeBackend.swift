@@ -111,9 +111,9 @@ protocol RomeBackend: AnyObject, Sendable {
     /// and the question card by answering the agent.
     func answerWidget(widgetId: String, name: String, context: JSONValue) async throws -> WidgetEventReply
     func markRead(sessionId: String) async
-    /// The chat's read mark, `lastSeenActivityAt`: an ISO time, or nil when
-    /// the chat has none or it cannot be read.
-    func readMark(sessionId: String) async -> String?
+    /// What the chat had unread before this open marks it read, as the
+    /// server counts it; nil when an older instance sends none or it cannot be read.
+    func unreadAtOpen(sessionId: String) async -> UnreadAtOpen?
     func sessions() async throws -> [ChatSession]
     func activeTurns(sessionId: String) async throws -> [ActiveTurn]
     func interrupt(turnId: String) async throws
@@ -507,9 +507,9 @@ final class LiveBackend: RomeBackend {
         _ = try? await client.post("/chat/sessions/\(escape(sessionId))/read")
     }
 
-    func readMark(sessionId: String) async -> String? {
-        let session: SessionReadMark? = try? await client.get("/chat/sessions/\(escape(sessionId))")
-        return session?.lastSeenActivityAt
+    func unreadAtOpen(sessionId: String) async -> UnreadAtOpen? {
+        let session: SessionUnread? = try? await client.get("/chat/sessions/\(escape(sessionId))")
+        return session?.unreadAtOpen
     }
 
     func sessions() async throws -> [ChatSession] {
@@ -1034,7 +1034,7 @@ extension RomeBackend {
     func notifyServiceConnected(chatId: String, service: String) async {}
     func reportDeviceConnections(_ report: DeviceConnectionReport) async throws {}
     /// Demo data and test doubles have no read mark: no unread line.
-    func readMark(sessionId: String) async -> String? { nil }
+    func unreadAtOpen(sessionId: String) async -> UnreadAtOpen? { nil }
     /// Stand-ins (demo, tests) are no guardian of a real instance.
     func isGuardian() async -> Bool { false }
     func setGuardianLanguage(_ code: String) async throws {}

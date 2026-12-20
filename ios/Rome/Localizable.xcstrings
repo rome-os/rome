@@ -1245,16 +1245,6 @@
         }
       }
     },
-    "%lld+ new messages" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld+ 条新消息"
-          }
-        }
-      }
-    },
     "5 actions → 1 skill" : {
       "localizations" : {
         "zh-Hans" : {
