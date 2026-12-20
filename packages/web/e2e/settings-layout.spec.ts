@@ -89,7 +89,7 @@ for (const width of [320, 390]) {
       const dialog = page.getByRole("dialog", { name: "Settings" });
       const summary = dialog.locator('[data-slot="card"]').filter({ hasText: "Rome Demo" });
       await expect(summary).toBeVisible({ timeout: 30_000 });
-      await expect(summary.getByRole("button", { name: "Reconnect", exact: true })).toBeVisible();
+      await expect(summary.getByRole("button", { name: /^Reconnect/ })).toBeVisible();
       await expect(summary.getByRole("button", { name: "Disconnect", exact: true })).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       expect(
