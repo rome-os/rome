@@ -154,6 +154,9 @@ final class TranscriptStore {
     @ObservationIgnored var readMarkWait: Duration = .seconds(2)
     /// `start()` ran and no fetch has worked since.
     @ObservationIgnored private var needsFetch = true
+    /// How many times a newest page that shared nothing with the held
+    /// messages started the history over.
+    @ObservationIgnored private var historyStarts = 0
     private var resyncWork: Task<Void, Never>?
     private var resyncAgain = false
     /// What the next read in `refresh` asks besides the newest page. Asks
@@ -560,18 +563,18 @@ final class TranscriptStore {
     func revealUnread() async {
         guard unread != nil, let open = openRead else { return }
         if unreadFrom == nil, let first = openUnread?.firstId {
-            let cursor = cursor
+            let starts = historyStarts
             let page = try? await backend.messages(sessionId: sessionId, through: first, limit: Self.pageSize)
             // The chat closed, or opened again, meanwhile: the answer is for
             // a line that is gone. A reload that found a gap started the
             // history over: the answer is older than what is held.
-            guard openRead == open, self.cursor == cursor else { return }
+            guard openRead == open, historyStarts == starts else { return }
             if let page {
                 let known = Set(messages.map(\.id))
                 let newest = messages.last { !$0.isTrace }?.id
                 // A held row keeps its copy: live events may have changed it,
                 // such as a card settled, since the server read the page.
-                let held = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                let held = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { kept, _ in kept })
                 let fresh = MessagePage(messages: page.messages.map { held[$0.id] ?? $0 }, nextCursor: page.nextCursor)
                 // From the newest down past the reply, so no gap opens above what is held.
                 mergeLatest(fresh)
@@ -678,6 +681,7 @@ final class TranscriptStore {
               let at = messages.firstIndex(where: { $0.id == anchor.id })
         else {
             if !messages.isEmpty, page.nextCursor != nil {
+                historyStarts += 1
                 commit(page.messages)
                 cursor = page.nextCursor
                 hasOlder = true

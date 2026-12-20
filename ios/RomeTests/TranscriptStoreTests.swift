@@ -990,6 +990,25 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.jumps == jumps)
     }
 
+    @Test func thePillStillJumpsWhenAnOlderPageComesInDuringItsRead() async {
+        let backend = FakeBackend()
+        backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
+        backend.unreadValue = UnreadAtOpen(count: 54, firstId: "m6")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        await store.reload()
+        for _ in 0..<100 where store.unread == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        // The list pages older history in on its own while the read is out.
+        backend.duringThroughFetch = { await store.loadOlder() }
+        let jumps = store.jumps
+        await store.revealUnread()
+        #expect(store.unreadFrom == "m6")
+        #expect(store.jumps == jumps + 1)
+        #expect(store.messages.map(\.id) == backend.stored.map(\.id))
+    }
+
     @Test func thePillFindsAReplyNewerThanTheNewestPage() async {
         let backend = backendWithLongChat()
         // The server counted a reply after the newest page was read.
