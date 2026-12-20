@@ -399,6 +399,71 @@ describe("ConnectCard for a Rome connection", () => {
     expect(notices()).toEqual([]);
   });
 
+  it("keeps a form being filled in open when a later list read fails", async () => {
+    fresh = { kind: "dashboard", start: START };
+    routes[`POST ${START}`] = () => ({ cid: "setup-1", reattached: false, state: asksPhone });
+    routes["GET /api/setups/setup-1"] = () => ({ state: asksPhone });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderCard({ kind: "dashboard" }, undefined, 1, client);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    await user.type(await screen.findByLabelText("Phone number"), "+15");
+    listReadable = false;
+    await client.refetchQueries({ queryKey: conciergeConnectorsQuery.queryKey });
+    await waitFor(() =>
+      expect(client.getQueryState(conciergeConnectorsQuery.queryKey)?.status).toBe("error"),
+    );
+
+    expect((screen.getByLabelText("Phone number") as HTMLInputElement).value).toBe("+15");
+  });
+
+  it("stays Connected when the page after connecting fails to open", async () => {
+    const discordStart = "/api/connections/discord_app/start";
+    moreRows = [
+      {
+        service: "discord_app",
+        origin: "connection",
+        state: null,
+        connect: { kind: "dashboard", start: discordStart },
+      },
+    ];
+    routes[`POST ${discordStart}`] = () => ({
+      cid: "setup-9",
+      reattached: false,
+      state: asksPhone,
+    });
+    routes["GET /api/setups/setup-9"] = () => ({ state: asksPhone });
+    routes["POST /api/setups/setup-9/input"] = () => ({
+      accepted: true,
+      state: { status: "done", grant: { connectionId: "conn-9" } },
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <ConnectCard
+            service="discord_app"
+            label="Discord"
+            connect={{ kind: "dashboard" }}
+            chatId="concierge"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    await user.type(await screen.findByLabelText("Phone number"), "+1555");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    await waitFor(() => expect(tab.close).toHaveBeenCalled());
+    expect(screen.getByText("Connected")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("opens a sign-in setup's page in a new tab", async () => {
     fresh = OAUTH;
     routes[`POST ${START}`] = () => ({

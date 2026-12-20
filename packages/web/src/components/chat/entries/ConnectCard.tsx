@@ -25,7 +25,8 @@ import { TileConnect } from "@/components/connections/tile-connect";
 type Phase =
   | { kind: "idle" }
   | { kind: "connecting" }
-  | { kind: "connected" }
+  /** `note`: a step after connecting that failed, such as adding the bot to a server. */
+  | { kind: "connected"; note?: string }
   /** The browser would not open a tab, so nothing was started. */
   | { kind: "blocked" }
   | { kind: "failed"; reason: string | null };
@@ -85,7 +86,11 @@ export function ConnectCard({
   const row = connectorOf(connectors, service, drawnFor) ?? connectorOf(connectors, service);
   const origin = row?.origin ?? drawnFor;
   // A setup runs only from a list read now, never from the stored card.
-  const readNow = isFetchedAfterMount && !isError;
+  // Once read, a later failed read (another card opening) keeps the last list,
+  // so a form being filled in stays open.
+  const readOnce = useRef(false);
+  if (isFetchedAfterMount && !isError) readOnce.current = true;
+  const readNow = readOnce.current;
   const workingNow = readNow && row?.state === "working";
   const connected = phase.kind === "connected" || (phase.kind === "idle" && workingNow);
   // Until that read lands, no button: most cards in a chat's history work, and a
@@ -201,6 +206,8 @@ export function ConnectCard({
           <span className="text-aux text-destructive">
             {phase.reason ?? t("concierge.connect.notConnected")}
           </span>
+        ) : phase.kind === "connected" && phase.note ? (
+          <span className="text-aux text-destructive">{phase.note}</span>
         ) : again && row?.account ? (
           <span className="truncate text-aux text-muted-foreground">{row.account}</span>
         ) : null}
@@ -242,7 +249,11 @@ export function ConnectCard({
             void refreshConciergeConnectors(queryClient);
           }}
           onRefresh={() => void watchHandOff()}
-          onFlash={(reason) => setPhase({ kind: "failed", reason })}
+          onFlash={(reason) =>
+            setPhase((now) =>
+              now.kind === "connected" ? { ...now, note: reason } : { kind: "failed", reason },
+            )
+          }
         />
       ) : (
         <Button size="sm" className="shrink-0" onClick={() => void start()}>
