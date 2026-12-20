@@ -373,7 +373,7 @@ describe("ConnectionsSection — several accounts", () => {
     expect(within(pane).getByRole("button", { name: "Add another account" })).toBeTruthy();
 
     fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
-    const confirm = screen.getByRole("dialog", { name: "Disconnect Rome?" });
+    const confirm = screen.getByRole("dialog", { name: "Disconnect Rome (@ops_bot)?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
@@ -386,7 +386,7 @@ describe("ConnectionsSection — several accounts", () => {
     const pane = screen.getByRole("dialog", { name: "Telegram bot" });
 
     fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
-    const confirm = screen.getByRole("dialog", { name: "Disconnect Rome?" });
+    const confirm = screen.getByRole("dialog", { name: "Disconnect Rome (@ops_bot)?" });
     expect(within(confirm).getByText(/starts with no chats/)).toBeTruthy();
   });
 
@@ -398,7 +398,7 @@ describe("ConnectionsSection — several accounts", () => {
     const pane = screen.getByRole("dialog", { name: "Telegram bot" });
 
     fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
-    const confirm = screen.getByRole("dialog", { name: "Disconnect Rome?" });
+    const confirm = screen.getByRole("dialog", { name: "Disconnect Rome (@ops_bot)?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
 
     await waitFor(() => expect(onFlash).toHaveBeenCalledWith("Failed to disconnect."));

@@ -185,7 +185,8 @@ function AccountRow({
       </ListRowContent>
       <AccountActions
         connectionId={account.id}
-        name={title}
+        // Two accounts can share a name, so the confirm names the handle too.
+        name={account.name && account.handle ? `${title} (${account.handle})` : title}
         cost={disconnectCost(kind.kind, link)}
         reconnect={
           <>
