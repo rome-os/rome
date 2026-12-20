@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ArrowUpRight } from "lucide-react";
 import { toast } from "sonner";
 import { Spinner } from "@rome-os/ui/spinner";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
@@ -29,6 +30,8 @@ export function TileConnect({
   start,
   again = false,
   label,
+  prominent = false,
+  resume,
   onConnected,
   cancelOnLeave = false,
   onRefresh,
@@ -45,6 +48,11 @@ export function TileConnect({
   again?: boolean;
   /** The button's words, in place of Connect or Reconnect. */
   label?: string;
+  /** Draws Connect as the page's main action. */
+  prominent?: boolean;
+  /** A setup still running from before, such as one started before a reload,
+   *  to show again in place of Connect. */
+  resume?: string;
   /** Called with the account the setup connected, in place of refreshing. */
   onConnected?: (connectionId: string | null) => void;
   /** Cancel the setup when the tile goes away, so a new account cannot
@@ -62,7 +70,7 @@ export function TileConnect({
   const [blockedPage, setBlockedPage] = useState<string | null>(null);
   // Whether the guardian pressed Connect, so only their own setup opens pages
   // or the dialog.
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState(resume !== undefined);
   const [dialog, setDialog] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
@@ -70,6 +78,7 @@ export function TileConnect({
     idOrKind: service,
     grant: "",
     startAt: start,
+    activeCid: resume,
     cancelOnLeave,
     onDone: (connectionId) => {
       setStarted(false);
@@ -217,8 +226,8 @@ export function TileConnect({
       ) : (
         <Button
           type="button"
-          size="sm"
-          variant="outline"
+          size={prominent ? "md" : "sm"}
+          variant={prominent ? "default" : "outline"}
           className="shrink-0"
           onClick={connect}
           disabled={cancelling}
@@ -230,6 +239,9 @@ export function TileConnect({
           }
         >
           {label ?? (again ? t("channels.reconnect") : t("common.connect"))}
+          {config?.pageAfterConnect && !again && (
+            <ArrowUpRight data-icon="inline-end" aria-hidden />
+          )}
         </Button>
       )}
       <Dialog open={dialog} onClose={cancel} size="sm">
@@ -252,7 +264,6 @@ export function TileConnect({
               onSubmit={setup.submit}
               onCancel={cancel}
               onRetry={() => setup.start(true)}
-              renderPresenting={config?.renderPresenting}
               labels={{ submit: t("common.connect") }}
               plain
             />
