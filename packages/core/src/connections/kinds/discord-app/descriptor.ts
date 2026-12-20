@@ -35,6 +35,8 @@ export const SERVERS_REREAD_MS = 10 * 60_000;
 /** The soonest a status read asks again, so a server added or removed shows
  *  within about the dashboard's refresh. */
 export const SERVERS_RECHECK_MS = 30_000;
+/** How long a status read waits for Discord to name the servers. */
+export const SERVER_NAMES_TIMEOUT_MS = 5_000;
 
 /** The setting a bot bound nowhere needs: in no server and taking no one's
  *  direct messages, it hears nothing until it is in a server. */
@@ -216,6 +218,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           // The servers it is bound to, as Discord names them now, else as
           // the Worker stored them, else by id.
           let servers: Community[] = [];
+          let reads = 0;
           let lastRead = Number.NEGATIVE_INFINITY;
           let reading = false;
           let rereading: ReturnType<typeof setInterval> | null = null;
@@ -267,28 +270,37 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             if (reading) return;
             reading = true;
             lastRead = Date.now();
+            const mine = ++reads;
+            let read: Awaited<ReturnType<DiscordAppCloud["bindings"]>>["servers"];
             try {
-              const [bindings, live] = await Promise.all([
-                deps.cloud.bindings(),
-                // Names as Discord shows them now; without them the servers
-                // keep the names the Worker stored.
-                deps.cloud
-                  .servers()
-                  .catch(() => []),
-              ]);
+              const bindings = await deps.cloud.bindings();
               bound = bindings.servers.length > 0 || bindings.users.length > 0;
-              const names = new Map(live.map((server) => [server.id, server.name]));
-              servers = bindings.servers.map((server) => ({
+              read = bindings.servers;
+              servers = read.map((server) => ({
                 id: server.serverId,
-                name: names.get(server.serverId) || server.serverName || server.serverId,
+                name: server.serverName || server.serverId,
               }));
             } catch (error) {
               log.warn("discord bindings read failed; keeping the last answer", {
                 error: describe(error),
               });
+              return;
             } finally {
               reading = false;
             }
+            // Names as Discord shows them now, after the status is settled, so
+            // a slow answer never holds it back. Without them the servers keep
+            // the names the Worker stored.
+            const live = await deps.cloud
+              .servers(AbortSignal.timeout(SERVER_NAMES_TIMEOUT_MS))
+              .catch(() => []);
+            // A newer read's answer stands.
+            if (mine !== reads) return;
+            const names = new Map(live.map((server) => [server.id, server.name]));
+            servers = read.map((server) => ({
+              id: server.serverId,
+              name: names.get(server.serverId) || server.serverName || server.serverId,
+            }));
           };
 
           return {

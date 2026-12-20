@@ -34,10 +34,15 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
     /// browser. False for every other kind, and from an instance that
     /// predates it.
     let managedOnTheWeb: Bool
+    /// Whether connecting or reconnecting one also needs a device apart from
+    /// this phone (`finishesOn: "computer"`), as WhatsApp's QR code, which
+    /// WhatsApp on this phone scans. Managing one works in this phone's
+    /// browser.
+    let needsAComputer: Bool
 
     var id: String { kind }
 
-    init(kind: String, name: String, iconURLs: ConnectorIconURLs = ConnectorIconURLs(light: nil), origin: Origin = .rome, status: ConnectionStatus? = nil, connect: ConnectAction? = nil, otherWays: [ConnectionKind] = [], accounts: [ConnectionAccount] = [], about: ConnectionAbout? = nil, managedOnTheWeb: Bool = false) {
+    init(kind: String, name: String, iconURLs: ConnectorIconURLs = ConnectorIconURLs(light: nil), origin: Origin = .rome, status: ConnectionStatus? = nil, connect: ConnectAction? = nil, otherWays: [ConnectionKind] = [], accounts: [ConnectionAccount] = [], about: ConnectionAbout? = nil, managedOnTheWeb: Bool = false, needsAComputer: Bool = false) {
         self.kind = kind
         self.name = name
         self.iconURLs = iconURLs
@@ -48,6 +53,7 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
         self.accounts = accounts
         self.about = about
         self.managedOnTheWeb = managedOnTheWeb
+        self.needsAComputer = needsAComputer
     }
 
     init?(json value: JSONValue) {
@@ -63,7 +69,9 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
         accounts = (value["accounts"]?.array ?? []).compactMap(ConnectionAccount.init(json:))
         about = value["about"].flatMap(ConnectionAbout.init(json:))
         // A value this app does not know reads as no mark.
-        managedOnTheWeb = ["web", "computer"].contains(value["finishesOn"]?.string)
+        let finishesOn = value["finishesOn"]?.string
+        managedOnTheWeb = finishesOn == "web" || finishesOn == "computer"
+        needsAComputer = finishesOn == "computer"
     }
 }
 

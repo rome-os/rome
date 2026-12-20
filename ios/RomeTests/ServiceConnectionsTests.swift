@@ -394,7 +394,10 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         await store.load()
         #expect(store.kind("telegram")?.managedOnTheWeb == true)
         #expect(store.kind("whatsapp")?.managedOnTheWeb == true)
+        #expect(store.kind("telegram")?.needsAComputer == false)
+        #expect(store.kind("whatsapp")?.needsAComputer == true)
         #expect(store.kind("slack_app")?.managedOnTheWeb == false)
+        #expect(store.kind("slack_app")?.needsAComputer == false)
         #expect(store.kind("telegram")?.connect == .start("/api/connections/telegram/start"))
     }
 

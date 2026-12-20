@@ -555,7 +555,7 @@ struct ServiceConnectionScreen: View {
                     header(kind, account)
                     afterDisconnectNote
                     if let account {
-                        accountActions(account, onTheWeb: kind.managedOnTheWeb)
+                        accountActions(account, onTheWeb: kind.managedOnTheWeb, onAComputer: kind.needsAComputer)
                     } else if kind.accounts.count > 1 || (key.contains("#") && !kind.accounts.isEmpty) {
                         accountList(kind)
                     }
@@ -580,14 +580,13 @@ struct ServiceConnectionScreen: View {
             } else if store.kinds == nil {
                 Spinner(size: 20, color: Palette.sub).frame(maxWidth: .infinity).padding(.top, 80)
             } else {
-                // A retired kind leaves the list once its last account goes.
+                // A retired kind leaves the list once its last account goes,
+                // here or in a browser.
                 VStack(alignment: .leading, spacing: 12) {
-                    if store.afterDisconnect[key] != nil {
-                        Text("Disconnected")
-                            .romeFont(28, .bold)
-                            .foregroundStyle(Palette.fg)
-                            .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
-                    }
+                    Text("Disconnected")
+                        .romeFont(28, .bold)
+                        .foregroundStyle(Palette.fg)
+                        .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
                     afterDisconnectNote
                 }
                     .padding(.horizontal, 16)
@@ -671,14 +670,14 @@ struct ServiceConnectionScreen: View {
     /// for a kind this app cannot connect, a line saying to manage it on the
     /// web instead.
     @ViewBuilder
-    private func accountActions(_ account: ConnectionAccount, onTheWeb: Bool) -> some View {
+    private func accountActions(_ account: ConnectionAccount, onTheWeb: Bool, onAComputer: Bool) -> some View {
         let phaseKey = "\(kindId)#\(account.id)"
         VStack(alignment: .leading, spacing: 12) {
             switch account.status {
             case .needsSetup(let settings) where !settings.isEmpty:
                 NeededSettingsGroup(settings: settings)
             case .broken where !onTheWeb:
-                action(account.reconnect, title: "Reconnect", onTheWeb: false, phaseKey: phaseKey)
+                action(account.reconnect, title: "Reconnect", onTheWeb: false, onAComputer: false, phaseKey: phaseKey)
             case .broken:
                 // Why this Rome cannot reconnect it, wherever it is managed.
                 if case .unavailable(let reason) = account.reconnect {
@@ -701,7 +700,9 @@ struct ServiceConnectionScreen: View {
             // disconnect either: the web does.
             if onTheWeb {
                 if account.status == .broken, Self.starts(account.reconnect) {
-                    WebNote(text: "Reconnect it on the web: open Settings → Connections in a browser.")
+                    WebNote(text: onAComputer
+                        ? "Reconnect it on the web: open Settings → Connections in a browser on a computer."
+                        : "Reconnect it on the web: open Settings → Connections in a browser.")
                 } else if account.status != .unknown {
                     WebNote(text: "Manage it on the web: open Settings → Connections in a browser.")
                 }
@@ -779,21 +780,24 @@ struct ServiceConnectionScreen: View {
                 kind.connect,
                 title: kind.accounts.isEmpty ? "Connect" : "Add another account",
                 onTheWeb: kind.managedOnTheWeb,
+                onAComputer: kind.needsAComputer,
                 phaseKey: kind.kind
             )
         }
     }
 
     /// A setup to start, as a button with what it came to; one only the web
-    /// finishes, as a line saying to do it in a browser; or why this Rome
-    /// cannot start it.
+    /// finishes, as a line saying to do it in a browser, on a computer where
+    /// the phone cannot finish it; or why this Rome cannot start it.
     @ViewBuilder
-    private func action(_ action: ConnectAction?, title: LocalizedStringKey, onTheWeb: Bool, phaseKey: String) -> some View {
+    private func action(_ action: ConnectAction?, title: LocalizedStringKey, onTheWeb: Bool, onAComputer: Bool, phaseKey: String) -> some View {
         let phase = store.phases[phaseKey]
         VStack(alignment: .leading, spacing: 12) {
             switch action {
             case .start where onTheWeb:
-                WebNote(text: "Connect it on the web: open Settings → Connections in a browser.")
+                WebNote(text: onAComputer
+                    ? "Connect it on the web: open Settings → Connections in a browser on a computer."
+                    : "Connect it on the web: open Settings → Connections in a browser.")
             case .start:
                 PrimaryButton(title: title, loading: phase == .connecting) { store.start(action, for: phaseKey) }
             case .unavailable(let reason):

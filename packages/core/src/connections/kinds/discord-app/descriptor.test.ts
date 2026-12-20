@@ -361,6 +361,38 @@ describe("Rome's Discord bot connection", () => {
     }
   });
 
+  it("settles its status without waiting for Discord to name the servers", async () => {
+    const kit = {
+      connectionId: "conn-1",
+      persist: async () => {},
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    let name: (value: Array<{ id: string; name: string; icon: null }>) => void = () => {};
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({
+        bindings: async () => ({ servers: [], users: [] }),
+        servers: () => new Promise((resolve) => (name = resolve)),
+      }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    try {
+      talker.start(
+        () => Promise.resolve(),
+        () => {},
+      );
+      await rs.waitFor(() => expect(talker.neededSettings?.()).toEqual([ADD_TO_SERVER]));
+      expect(talker.checking?.()).toBe(false);
+      name([]);
+    } finally {
+      await talker.stop();
+    }
+  });
+
   it("is being checked until the Worker first says where it is bound", async () => {
     const kit = {
       connectionId: "conn-1",

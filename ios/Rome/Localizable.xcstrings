@@ -10512,6 +10512,26 @@
           }
         }
       }
+    },
+    "Connect it on the web: open Settings → Connections in a browser on a computer." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在网页上连接：在电脑上用浏览器打开「设置 → 连接」。"
+          }
+        }
+      }
+    },
+    "Reconnect it on the web: open Settings → Connections in a browser on a computer." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在网页上重新连接：在电脑上用浏览器打开「设置 → 连接」。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
