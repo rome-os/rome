@@ -13,6 +13,13 @@ object TopicList {
     fun groups(chats: List<ConciergeChat>, held: String? = null): Pair<List<ConciergeChat>, List<ConciergeChat>> =
         chats.partition { it.id == held || !it.older }
 
+    /** A topic restored elsewhere can reach the active list before Archived refreshes. */
+    fun archivedRows(chats: List<ConciergeChat>, archived: List<ConciergeChat>): List<ConciergeChat> {
+        if (archived.isEmpty()) return archived
+        val active = chats.mapTo(mutableSetOf()) { it.id }
+        return archived.filterNot { it.id in active }
+    }
+
     /** A folded list keeps only the open chat, so it stays reachable. */
     fun foldedRows(chats: List<ConciergeChat>, openId: String?): List<ConciergeChat> = chats.filter { it.id == openId }
 

@@ -106,7 +106,8 @@ internal fun ChatDrawer(
     romeUpdate: InstanceUpdater? = null,
 ) {
     val chats by workspace.chats.collectAsStateWithLifecycle()
-    val archived by workspace.archived.collectAsStateWithLifecycle()
+    val archivedChats by workspace.archived.collectAsStateWithLifecycle()
+    val archived = remember(chats, archivedChats) { TopicList.archivedRows(chats, archivedChats) }
     val colors = drawerColors()
     val context = LocalContext.current
     val fold = remember(workspace) { TopicFold.of(context, workspace.api.originUrl.host) }
