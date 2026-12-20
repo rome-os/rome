@@ -16,7 +16,6 @@ import type { ActionEngine } from "../apps/actions/engine.js";
 import type { ConciergeService } from "../concierge/service.js";
 import type { ActionLoader } from "../apps/actions/loader.js";
 import type { DrizzleDb } from "../db/index.js";
-import type { AppConnectionAccessRepository } from "../connections/app-connection-access.js";
 import type { GithubAppInstall } from "../connections/github-app/install.js";
 import type { ComposioConnections } from "../connections/composio/index.js";
 import type { Person } from "../identity/identity.js";
@@ -130,8 +129,6 @@ export interface ApiDeps {
   actionEngine: ActionEngine;
   actionLoader: Pick<ActionLoader, "get" | "getRegistryLoadFailures">;
   db: DrizzleDb;
-  /** Shared with App lifecycle handling so access writes serialize with disable and removal. */
-  appConnectionAccessRepo: AppConnectionAccessRepository;
   /** The guardian's person in Identity, as Access names them, or null while
    *  Rome has no guardian. */
   guardianPerson: () => Promise<Person | null>;
