@@ -67,6 +67,7 @@ const CONNECTED_BY_ROME = new Set([
   "gmail",
   "discord",
   "linkedin",
+  "notion",
 ]);
 
 const NAME_OF: Readonly<Record<string, string>> = {
