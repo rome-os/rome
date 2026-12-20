@@ -116,8 +116,6 @@ internal fun ChatDrawer(
     val hold = remember(workspace) { OpenHold() }
 
     LaunchedEffect(open) { if (open) workspace.refreshArchived() }
-    // The chat on screen is read as it shows: its count leaves the list now.
-    LaunchedEffect(currentId, chats) { currentId?.let(workspace::noteRead) }
 
     val main = chats.firstOrNull { it.main }
     val topics = chats.filter { !it.main }
@@ -130,7 +128,7 @@ internal fun ChatDrawer(
         if (inOlder && !olderOpen) olderOpen = true.also { fold.olderOpen = true }
         if (inArchived && !archivedOpen) archivedOpen = true.also { fold.archivedOpen = true }
     }
-    val unread = topics.sumOf { (it.unread ?: 0).coerceAtLeast(0) }
+    val unread = topics.sumOf { if (it.id == currentId) 0 else (it.unread ?: 0).coerceAtLeast(0) }
 
     DrawerContainer(colors) { short ->
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {

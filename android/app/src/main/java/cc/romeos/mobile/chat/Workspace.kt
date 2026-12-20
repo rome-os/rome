@@ -610,15 +610,14 @@ class Workspace(
     private fun markedRead(chatId: String, stillOpen: Boolean) {
         if (closed) return
         // A reply can arrive after the server marked the chat read but before its answer reached us.
-        if (stillOpen) noteRead(chatId) else refreshChats()
-    }
-
-    /** The chat on screen was read: its count leaves the list now, not at the next read. */
-    fun noteRead(chatId: String) {
-        if (closed) return
+        if (!stillOpen) {
+            refreshChats()
+            return
+        }
         if (listLock.isLocked) readDuringList += chatId
         if (_chats.value.any { it.id == chatId && (it.unread ?: 0) > 0 }) {
             _chats.value = _chats.value.map { if (it.id == chatId) it.copy(unread = 0) else it }
+            keepLaunch()
         }
     }
 

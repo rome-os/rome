@@ -35,18 +35,24 @@ class ChatListSyncTest {
     private val status = CompletableDeferred<WebSocket>()
     private val reads = AtomicInteger()
     private val marks = AtomicInteger()
+    private val fetchingMessages = CompletableDeferred<Unit>()
     private lateinit var space: Workspace
     private var sequence = 0
     @Volatile private var row = ""
     @Volatile private var code = 200
     @Volatile private var hold: CountDownLatch? = null
     @Volatile private var holdUpgrade: CountDownLatch? = null
+    @Volatile private var holdMessages: CountDownLatch? = null
     @Volatile private var holdMark: CountDownLatch? = null
 
     @Before fun start() = runBlocking(scope.coroutineContext) {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath
+                if (path == "/api/chat/sessions/existing/messages") {
+                    fetchingMessages.complete(Unit)
+                    holdMessages?.await(5, TimeUnit.SECONDS)
+                }
                 if (path == "/api/chat/sessions/existing/read") {
                     marks.incrementAndGet()
                     holdMark?.await(5, TimeUnit.SECONDS)
@@ -93,6 +99,7 @@ class ChatListSyncTest {
     @After fun stop() {
         hold?.countDown()
         holdUpgrade?.countDown()
+        holdMessages?.countDown()
         holdMark?.countDown()
         runBlocking(scope.coroutineContext) { space.close() }
         scope.cancel()
@@ -158,6 +165,23 @@ class ChatListSyncTest {
         gate.countDown()
         waitFor { space.chats.value.last().id == "late" }
         assertEquals(3, reads.get())
+    }
+
+    @Test fun leavingBeforeTheMessagesArriveKeepsTheUnreadBadge() = runBlocking(scope.coroutineContext) {
+        load()
+        showList(unread = 0)
+        val gate = CountDownLatch(1)
+        hold = gate
+        holdMessages = gate
+        row = """,{"id":"existing","unread":1}"""
+        running("existing", false)
+        waitFor { reads.get() == 3 }
+        space.open("existing")
+        withTimeout(5_000) { fetchingMessages.await() }
+        space.open("main")
+        gate.countDown()
+        waitFor { space.chats.value.last().unread == 1 }
+        assertEquals(0, marks.get())
     }
 
     @Test fun aLateReadReplyCannotClearANewerUnreadMessage() = runBlocking(scope.coroutineContext) {
@@ -254,7 +278,8 @@ class ChatListSyncTest {
         hold = gate
         val read = space.refreshChats()
         waitFor { reads.get() == 3 }
-        space.noteRead("existing")
+        space.open("existing")
+        waitFor { space.chats.value.last().unread == 0 }
         space.refreshChats()
         code = 503
         gate.countDown()
@@ -270,7 +295,8 @@ class ChatListSyncTest {
         hold = gate
         val read = space.refreshChats()
         waitFor { reads.get() == 3 }
-        space.noteRead("existing")
+        space.open("existing")
+        waitFor { space.chats.value.last().unread == 0 }
         row = """,{"id":"existing","unread":0},{"id":"new"}"""
         repeat(4) { assertSame(read, space.refreshChats()) }
         assertEquals(3, reads.get())
