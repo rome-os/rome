@@ -520,6 +520,7 @@ import { recordGrantAccounts } from "./connections/grant-accounts.js";
 import {
   APP_CONNECTION_RETENTION_MS,
   AppConnectionBroker,
+  retireConnectionWriteApprovals,
   createAppConnectionAccessLifecycle,
   reconcileAppConnectionAccess,
 } from "./connections/app-connections.js";
@@ -1250,12 +1251,22 @@ async function main() {
     actionEngine,
     {
       isReady: () => appConnectionAccessReady,
+      isAppActive: (appId) => {
+        const view = appCatalog.get(appId);
+        return isResolvedApp(view) && view.enabled;
+      },
     },
   );
   appConnections.registerActions(actionRegistry);
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
   const recoveredAppConnectionInvocations =
     await appConnectionAccessRepo.recoverInterruptedInvocations();
+  const retiredAppConnectionApprovals = await retireConnectionWriteApprovals(approvalsRepo);
+  if (retiredAppConnectionApprovals > 0) {
+    appConnectionCleanupLog.warn("old App connection write approvals turned down", {
+      approvals: retiredAppConnectionApprovals,
+    });
+  }
   if (recoveredAppConnectionInvocations > 0) {
     appConnectionCleanupLog.warn("interrupted App connection invocations recovered", {
       invocations: recoveredAppConnectionInvocations,
