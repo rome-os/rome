@@ -20,10 +20,10 @@ import androidx.compose.ui.unit.max
 import androidx.window.core.layout.WindowSizeClass
 
 object Layout {
-    // A new topic needs a scrollable strip for its folder, app and error above the draft.
+    // Keep a reply or the new topic controls visible above a long draft.
     // Leave the editor one line and its controls even when the keyboard fills most of the pane.
     fun composerLimit(available: Dp, newTopic: Boolean): Dp =
-        if (newTopic) (available - 60.dp).coerceAtLeast(112.dp).coerceAtMost(available) else available
+        (available - (if (newTopic) 60.dp else 96.dp)).coerceAtLeast(112.dp).coerceAtMost(available)
 
     /** The pinned chat list's width (iOS's sidebar is 318 pt). */
     val ListWidth = 320.dp

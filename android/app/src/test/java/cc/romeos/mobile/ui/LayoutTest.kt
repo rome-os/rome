@@ -33,9 +33,9 @@ class LayoutTest {
         assertEquals(Layout.ReadableWidth, page - Layout.side(page) * 2 + Layout.PagePadding * 2)
     }
 
-    @Test fun aLongFirstDraftLeavesTheTopicPickersReachable() {
+    @Test fun aLongDraftLeavesRoomForTheTranscriptOrTopicPickers() {
         assertEquals(180.dp, Layout.composerLimit(240.dp, newTopic = true))
-        assertEquals(240.dp, Layout.composerLimit(240.dp, newTopic = false))
+        assertEquals(144.dp, Layout.composerLimit(240.dp, newTopic = false))
         assertEquals(112.dp, Layout.composerLimit(136.dp, newTopic = true))
         assertEquals(80.dp, Layout.composerLimit(80.dp, newTopic = true))
     }
