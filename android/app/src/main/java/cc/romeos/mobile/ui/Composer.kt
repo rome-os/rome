@@ -8,6 +8,8 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+import android.view.WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -88,6 +90,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -408,6 +411,8 @@ fun Composer(
                         }
                         RomeMenu(
                             expanded = canEdit && menu,
+                            // Keep the composer as the keyboard's target while the menu handles Back.
+                            properties = PopupProperties(flags = FLAG_WATCH_OUTSIDE_TOUCH or FLAG_ALT_FOCUSABLE_IM),
                             onDismiss = { menu = false },
                             actions = listOf(
                                 MenuAction(stringResource(R.string.take_photo), RomeIcons.Camera, enabled = hasCamera && files.photoRoom > 0, onClick = takePhoto),

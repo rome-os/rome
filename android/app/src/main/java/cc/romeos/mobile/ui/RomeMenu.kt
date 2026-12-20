@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
 import kotlin.math.roundToInt
 
 /** One choice of a menu. A destructive one is drawn in the error color; a [checked] one, the current of a few, has a check after it. */
@@ -64,13 +65,20 @@ class MenuAction(
  * what opens it. A choice closes the menu, then runs.
  */
 @Composable
-fun RomeMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>, label: String? = null, apart: List<MenuAction> = emptyList()) {
+fun RomeMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    actions: List<MenuAction>,
+    label: String? = null,
+    apart: List<MenuAction> = emptyList(),
+    properties: PopupProperties = MenuDefaults.DefaultMenuProperties,
+) {
     val density = LocalDensity.current
     val position = remember(density) {
         AnchoredMenuPosition(gap = with(density) { MenuAnchorGap.roundToPx() }, margin = with(density) { MenuWindowMargin.roundToPx() })
     }
     val groups = listOf(actions, apart).filter { it.isNotEmpty() }
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position) {
+    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position, properties = properties) {
         groups.forEachIndexed { index, group ->
             if (index > 0) Spacer(Modifier.height(MenuAnchorGap))
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(index, groups.size)) {
