@@ -1782,6 +1782,36 @@ describe("Concierge tools", () => {
         }
       });
 
+      it("forwards no card of a task another chat started, and names none", async () => {
+        const s = setup();
+        const chatId = await connectionChat(s);
+        s.turnIn(CONCIERGE_CHAT);
+        const started = JSON.parse(
+          (await s.tool("chat_start", { title: "Health", brief: "Daily summary" })).content[0]!
+            .text,
+        ) as { chatId: string };
+        s.messages.get(started.chatId)?.push({
+          id: "card-1",
+          role: "assistant",
+          turnId: "task-turn-1",
+          content: JSON.stringify([
+            {
+              type: "widget",
+              toolUseId: "task-call-1",
+              appId: "core",
+              text: "Sleep 6.1 h.",
+              ui: { components: [{ id: "root", component: "Text", text: "Sleep 6.1 h." }] },
+            },
+          ]),
+        });
+        for (const tier of ["community", "event"] as const) {
+          const refused = await run(as(s, chatId, tier), s, "card_forward", { cardId: "card-1" });
+          expect(refused.isError).toBe(true);
+          expect(refused.content[0]!.text).toContain("started from this chat");
+          expect(refused.content[0]!.text).not.toContain("Health");
+        }
+      });
+
       it("records instructions a turn of two team members' messages gives", async () => {
         const s = setup();
         const both: SessionToolContext = {

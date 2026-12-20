@@ -111,6 +111,8 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 
 - **A turn with limited tools sees what earlier turns in its session read.** The session keeps every turn, with the memory loaded into it, so a community turn could repeat what a team turn read before it. The agent is told to answer only from what its own turn read.
 
+- **On Codex, the machine's own Codex config can widen a limited turn.** Codex reads its config in the home folder of the machine Rome runs on, so an allow rule there runs its command without asking, and an MCP server there is mounted beside Rome's. That config is the machine owner's to keep, as everything else on the machine is. Rome checks only the servers it adds itself.
+
 - **A community account may pass words on to a task its chat started.** The task runs with every tool, as the team member who started it asked.
 
 - **An open live connection is asked about once, when it opens.** A member who is removed while the dashboard is open keeps that connection until it closes.

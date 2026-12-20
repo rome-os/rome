@@ -1187,6 +1187,7 @@ export class CodexAppServerProvider implements ModelProvider {
       imageTraceCtx,
       imageTracker,
       romeTools,
+      ...(params.builtinGate ? { builtinGate: params.builtinGate } : {}),
       isClosed: () => closed,
     };
 
@@ -1283,7 +1284,8 @@ export class CodexAppServerProvider implements ModelProvider {
         // under the current login, and surfaces as a transient failure to retry.
         if (logins.size > 1) throw new LoginChangedError();
         const [expectedLogin] = logins;
-        const limited = params.builtinGate?.limited() === true;
+        // A borrowed fork's turn runs with the fork's own gate.
+        const limited = runtime.builtinGate?.limited() === true;
         // Rome cannot check a call to another MCP server Codex mounts, and
         // the thread keeps it whatever the turn's tier, so a turn with
         // limited tools does not run beside one.

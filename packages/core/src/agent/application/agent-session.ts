@@ -1817,16 +1817,28 @@ async function openSession(
   const onConnection = (init.threadContext?.channel ?? "webchat") !== "webchat";
 
   // A turn a community account or an outside event started runs with limited
-  // builtins, whichever provider runs it (docs/design/access.md).
-  const builtinGate: BuiltinToolGate = {
-    limited: () => impl !== undefined && isLimitedTier(impl.currentTurnTierRef),
-    refusal: async (tool, input) =>
-      builtinGate.limited()
-        ? limitedBuiltinRefusal(tool, input, {
-            attachmentDir: deps.chatAttachmentDir?.(impl.currentTurnThreadContextRef),
-          })
-        : null,
+  // builtins, whichever provider runs it (docs/design/access.md). Each gate
+  // reads the tier and place of the turns it serves: the live session's, or
+  // a fork's own.
+  const gateFor = (
+    tier: () => TurnTier,
+    thread: () => ThreadContext | undefined,
+  ): BuiltinToolGate => {
+    const gate: BuiltinToolGate = {
+      limited: () => isLimitedTier(tier()),
+      refusal: async (tool, input) =>
+        gate.limited()
+          ? limitedBuiltinRefusal(tool, input, {
+              attachmentDir: deps.chatAttachmentDir?.(thread()),
+            })
+          : null,
+    };
+    return gate;
   };
+  const builtinGate = gateFor(
+    () => (impl === undefined ? "rome" : impl.currentTurnTierRef),
+    () => impl?.currentTurnThreadContextRef,
+  );
 
   // The one builder of a backend's params, for an open and a renewal alike:
   // every provider-visible field reads `setup`, the same object its
@@ -2037,6 +2049,11 @@ async function openSession(
         ...liveOpenParams,
         thread,
         config: { ...liveOpenParams.config, model: fork.model },
+        // The fork's own tier and place, never the source's running turn.
+        builtinGate: gateFor(
+          () => tierOf(fork.actor),
+          () => opening.threadContext,
+        ),
         // The same catalog as the live session, run through fresh fork-bound
         // callbacks, never the source's per-turn closures.
         tools: romeTools(refs, {

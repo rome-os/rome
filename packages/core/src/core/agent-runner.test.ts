@@ -1904,6 +1904,40 @@ describe("AgentRunner", () => {
       ).rejects.toThrow("Unknown tool: execute_action");
     });
 
+    it.each([
+      ["a team member's", { kind: "guardian", userId: "seat" }, false],
+      [
+        "a community account's",
+        { kind: "community", account: { platform: "discord", id: "tao" } },
+        true,
+      ],
+    ] as const)("gates an exact fork's builtins by %s own tier, not the source's turn", async (_who, actor, limited) => {
+      let forkOpen: ModelSessionParams | undefined;
+      await runForkAgainstLiveSession(
+        (openParams) => {
+          forkOpen = openParams;
+          return forkSessionStub({
+            events: (async function* (): AsyncIterable<ModelSessionEvent> {
+              yield { type: "result", reasoningEffort: "high", content: "Fork complete" };
+            })(),
+          });
+        },
+        {
+          sourceModelThreadId: "model-thread",
+          fork: {
+            mode: "exact",
+            actor,
+            sourceCheckpoint: {
+              providerId: "mock",
+              providerThreadId: "model-thread",
+              checkpointId: "provider-turn-t2",
+            },
+          },
+        },
+      );
+      expect(forkOpen?.builtinGate?.limited()).toBe(limited);
+    });
+
     it("lets the session's tools read its place while the session first opens", async () => {
       const provider = new MockModelProvider([[{ type: "result", content: "Done" }]]);
       const places: Array<string | undefined> = [];

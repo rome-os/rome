@@ -637,6 +637,11 @@ export async function buildConciergeTools(
     return chat;
   };
 
+  // A task chat this chat may act on: for a turn with limited tools only one
+  // this chat started, by the row that says so.
+  const taskChatHere = (chatId: string) =>
+    limited() ? requireTaskOfThisChat(chatId) : requireOwnTaskChat(chatId);
+
   // A chat the Concierge may read: a task chat, a Concierge chat, or any
   // other dashboard chat, since every member may read every chat (#2722 D12).
   const requireReadableChat = async (chatId: string) => {
@@ -1871,9 +1876,7 @@ export async function buildConciergeTools(
           const sender = context.captureTaskInput?.();
           currentTurn();
           const chatId = requireString(args, "chatId");
-          const chat = limited()
-            ? await requireTaskOfThisChat(chatId)
-            : await requireOwnTaskChat(chatId);
+          const chat = await taskChatHere(chatId);
           const task = await tasks.repo.findBySession(chatId);
           const text = requireString(args, "text");
           // The guardian message whose words go on. It shows working while
@@ -2103,8 +2106,7 @@ export async function buildConciergeTools(
       handler: (input) =>
         runTool("chat_stop", input, async (args) => {
           const chatId = requireString(args, "chatId");
-          if (limited()) await requireTaskOfThisChat(chatId);
-          else await requireOwnTaskChat(chatId);
+          await taskChatHere(chatId);
           // The task ends stopped, whether or not it was running.
           return { stopped: await stopTask(chatId) };
         }),
@@ -2545,7 +2547,7 @@ export async function buildConciergeTools(
           if (!found) {
             const question = await questionCardIn(cardId);
             if (question) {
-              const chat = await requireOwnTaskChat(question.chatId);
+              const chat = await taskChatHere(question.chatId);
               const waitedOn = {
                 kind: "question" as const,
                 id: question.toolUseId,
@@ -2563,7 +2565,7 @@ export async function buildConciergeTools(
             }
             const approval = await approvalIn(cardId);
             if (approval) {
-              const chat = await requireOwnTaskChat(approval.chatId);
+              const chat = await taskChatHere(approval.chatId);
               if (!approval.pending) {
                 throw new Error(
                   `Approval ${cardId} is already decided. Nothing was sent; its outcome reaches you as a task event.`,
@@ -2592,7 +2594,7 @@ export async function buildConciergeTools(
               `No card ${cardId} in a task chat. Pass the id of a \`card id=…\` line from a task event, or a cardId from chat_read. Nothing was sent. To tell the result yourself, use say, replying to the task's start message: pass its start_message_id from chat_list as replyTo.`,
             );
           }
-          const chat = await requireOwnTaskChat(found.chatId);
+          const chat = await taskChatHere(found.chatId);
           const messageId = await forwardCard(
             found.card,
             cardId,
