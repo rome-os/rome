@@ -106,7 +106,7 @@
     <string name="task">任务</string>
     <string name="task_working">进行中</string>
     <string name="task_needs_you">等你处理</string>
-    <string name="open_task_to_answer">打开任务对话来回答</string>
+    <string name="open_task_to_answer">打开任务聊天来回答</string>
     <string name="ask_unavailable">这个问题或审批已无法显示</string>
     <string name="ask_expired">已过期：一天内没有回应</string>
     <string name="ask_closed">已关闭：任务已结束</string>
@@ -280,7 +280,7 @@
     <string name="output_shown">展示</string>
     <string name="output_written">写入</string>
     <string name="output_from">来自 %1$s</string>
-    <string name="open_task_chat">打开任务对话</string>
+    <string name="open_task_chat">打开任务聊天</string>
     <string name="cannot_open">这个文件无法在这里打开。</string>
     <string name="too_large_open">文件太大，无法在手机上打开。</string>
     <string name="file_failed">无法加载文件</string>
@@ -288,11 +288,11 @@
     <string name="cannot_open_link">这个链接无法在这里打开。</string>
     <string name="status_needs_you">等你回复</string>
     <string name="status_startingTask">正在开始任务</string>
-    <string name="status_messagingTask">正在给任务对话发消息</string>
-    <string name="status_readingChat">正在查看对话</string>
+    <string name="status_messagingTask">正在给任务聊天发消息</string>
+    <string name="status_readingChat">正在查看聊天</string>
     <string name="status_stoppingTask">正在停止任务</string>
     <string name="status_updatingTasks">正在更新任务</string>
-    <string name="status_startingTopic">正在开启话题对话</string>
+    <string name="status_startingTopic">正在开启话题聊天</string>
     <string name="status_checkingFollows">正在查看你的关注</string>
     <string name="status_searchingWeb">正在搜索网页</string>
     <string name="status_readingPage">正在阅读网页</string>
@@ -307,7 +307,7 @@
     <plurals name="unread_count">
         <item quantity="other">%d 条未读</item>
     </plurals>
-    <string name="unread_elsewhere">其他对话有未读消息</string>
+    <string name="unread_elsewhere">其他聊天有未读消息</string>
     <string name="settings">设置</string>
     <string name="pin_failed">置顶失败</string>
     <string name="unpin_failed">取消置顶失败</string>
@@ -319,15 +319,15 @@
     <string name="archive">归档</string>
     <string name="unarchive">取消归档</string>
     <string name="delete">删除</string>
-    <string name="chat_archived">这个对话已归档</string>
+    <string name="chat_archived">这个聊天已归档</string>
     <string name="delete_chat_title">删除“%1$s”？</string>
-    <string name="delete_chat_moves">这个对话会被永久删除。它的关注和未完成的任务会转到 Chat。</string>
-    <string name="delete_chat_body">这个对话会被永久删除。</string>
-    <string name="delete_chat_has">这个对话会被永久删除。其中有：</string>
+    <string name="delete_chat_moves">这个聊天会被永久删除。它的关注和未完成的任务会转到 Chat。</string>
+    <string name="delete_chat_body">这个聊天会被永久删除。</string>
+    <string name="delete_chat_has">这个聊天会被永久删除。其中有：</string>
     <string name="archive_chat_title">归档“%1$s”？</string>
-    <string name="archive_chat_has">这个对话会被归档。其中有：</string>
+    <string name="archive_chat_has">这个聊天会被归档。其中有：</string>
     <string name="unarchive_chat_title">取消归档“%1$s”？</string>
-    <string name="unarchive_chat_moved">这个对话归档时，以下关注转到了 Chat：</string>
+    <string name="unarchive_chat_moved">这个聊天归档时，以下关注转到了 Chat：</string>
     <string name="following_item">关注 %1$s · %2$s</string>
     <string name="open_task_item">未完成的任务：%1$s</string>
     <plurals name="and_more">
@@ -336,7 +336,7 @@
     <string name="what_happens_to_them">如何处理它们？</string>
     <string name="move_to_chat">转到 Chat</string>
     <string name="stop_them">停止它们</string>
-    <string name="move_them_back">挪回这个对话</string>
+    <string name="move_them_back">挪回这个聊天</string>
     <string name="keep_in_chat">留在 Chat</string>
 
     <!-- 聊天空白页：问候语，以及新话题聊天的工作目录和应用 -->
@@ -381,18 +381,17 @@
     <string name="start_failed_reason">没能开始聊天 · %1$s</string>
     <string name="save">保存</string>
     <string name="settings_name">名称</string>
-    <string name="main_chat">主对话</string>
     <string name="working_folders">工作目录</string>
     <string name="working_folders_footer">Rome 会在其中一个目录里开始这个聊天的任务。</string>
     <string name="remove_folder">移除 %1$s</string>
     <string name="instructions">指令</string>
     <string name="your_instructions">你的指令</string>
     <string name="instructions_placeholder">改代码前先和我确认。</string>
-    <string name="instructions_owner_only">只有这个对话的主人能改这些。</string>
+    <string name="instructions_owner_only">只有这个聊天的主人能改这些。</string>
     <string name="instructions_too_long">请控制在 2,000 字以内。</string>
     <string name="saved_from_chat">记下的决定</string>
-    <string name="decisions_none">你在这个对话里交给 Rome 决定的事会显示在这里。</string>
-    <string name="decisions_full">这个对话最多记 20 条，删掉一条才能再记。</string>
+    <string name="decisions_none">你在这个聊天里交给 Rome 决定的事会显示在这里。</string>
+    <string name="decisions_full">这个聊天最多记 20 条，删掉一条才能再记。</string>
     <string name="remove_quoted">删除“%1$s”</string>
     <string name="settings_load_failed">无法载入这个聊天的设置。</string>
     <string name="settings_changed_meanwhile">设置刚被改过，请检查后再保存。</string>
@@ -554,9 +553,9 @@
     <string name="shared_links_stop">停止分享</string>
     <string name="shared_links_copy">复制链接</string>
     <string name="shared_links_empty_title">还没有分享的链接</string>
-    <string name="shared_links_empty_text">你在对话中分享的链接会显示在这里。</string>
+    <string name="shared_links_empty_text">你在聊天中分享的链接会显示在这里。</string>
     <string name="shared_links_load_failed">无法加载链接。</string>
-    <string name="shared_chat">分享的对话</string>
+    <string name="shared_chat">分享的聊天</string>
     <string name="shared_links_actions">%1$s 的操作</string>
 
     <!-- The app's update from its GitHub releases (ui/UpdateSheet.kt). -->
