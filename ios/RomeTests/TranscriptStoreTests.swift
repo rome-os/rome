@@ -126,10 +126,16 @@ final class FakeBackend: RomeBackend {
 
     /// The messages the pill's reads reached down to, in order.
     var throughReads: [String] = []
+    /// How many reads that reach down to a message fail before one works.
+    var throughFailures = 0
     /// Runs inside a read that reaches down to a message.
     var duringThroughFetch: (() async -> Void)?
     func messages(sessionId: String, through: String, limit: Int) async throws -> MessagePage {
         throughReads.append(through)
+        if throughFailures > 0 {
+            throughFailures -= 1
+            throw APIError.notFound
+        }
         let page: MessagePage
         if servedPages.isEmpty, messagesError == nil, let index = stored.firstIndex(where: { $0.id == through }) {
             let start = min(index, max(0, stored.count - limit))
@@ -1007,6 +1013,24 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.unreadFrom == "m6")
         #expect(store.jumps == jumps + 1)
         #expect(store.messages.map(\.id) == backend.stored.map(\.id))
+    }
+
+    @Test func thePillTriesAFailedReadOnceMore() async {
+        let backend = FakeBackend()
+        backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
+        backend.unreadValue = UnreadAtOpen(count: 54, firstId: "m6")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        await store.reload()
+        for _ in 0..<100 where store.unread == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        backend.throughFailures = 1
+        let jumps = store.jumps
+        await store.revealUnread()
+        #expect(backend.throughReads == ["m6", "m6"])
+        #expect(store.unreadFrom == "m6")
+        #expect(store.jumps == jumps + 1)
     }
 
     @Test func thePillFindsAReplyNewerThanTheNewestPage() async {
