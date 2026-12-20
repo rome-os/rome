@@ -558,23 +558,22 @@ final class TranscriptStore {
         if let unread, unread.firstId == nil { unreadPill.dividerAbove(true) }
     }
 
-    /// The pill was tapped: older pages come in until the line is drawn,
-    /// then the transcript brings it to the top. A run that cannot be
-    /// found says so briefly.
+    /// The pill was tapped: one read reaches down from the newest message to
+    /// the first unread reply, wherever it is, then the transcript brings the
+    /// line to the top.
     func revealUnread() async {
         guard unread != nil else { return }
-        var stalled = 0
-        // The chat closing ends the search: `endOpen()` drops `unread`.
-        while unread != nil, unreadFrom == nil, hasOlder, stalled < 2 {
-            let before = messages.count
-            await loadOlder()
-            if messages.count == before {
-                stalled += 1
-                try? await Task.sleep(for: .milliseconds(150))
-            } else {
-                stalled = 0
+        if unreadFrom == nil, let first = openUnread?.firstId,
+           let page = try? await backend.messages(sessionId: sessionId, through: first, limit: Self.pageSize) {
+            // From the newest down past the reply, so no gap opens above what is held.
+            mergeLatest(page)
+            if message(first) != nil {
+                cursor = page.nextCursor
+                hasOlder = page.nextCursor != nil
             }
+            summarizeUnread()
         }
+        // The chat closing ends it: `endOpen()` drops `unread`.
         guard unread != nil else { return }
         guard unreadFrom != nil else {
             say(String(localized: "Can't find where the new messages start"))

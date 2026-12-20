@@ -124,6 +124,23 @@ final class FakeBackend: RomeBackend {
         return page
     }
 
+    /// The messages the pill's reads reached down to, in order.
+    var throughReads: [String] = []
+    /// Runs inside a read that reaches down to a message.
+    var duringThroughFetch: (() async -> Void)?
+    func messages(sessionId: String, through: String, limit: Int) async throws -> MessagePage {
+        throughReads.append(through)
+        if let hook = duringThroughFetch {
+            duringThroughFetch = nil
+            await hook()
+        }
+        guard servedPages.isEmpty, messagesError == nil, let index = stored.firstIndex(where: { $0.id == through }) else {
+            return try await messages(sessionId: sessionId, before: nil, limit: limit)
+        }
+        let start = min(index, max(0, stored.count - limit))
+        return MessagePage(messages: Array(stored[start...]), nextCursor: start > 0 ? stored[start].id : nil)
+    }
+
     /// Set, the active turns cannot be read.
     var activeTurnsError: APIError?
 
@@ -896,7 +913,7 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         store.stop()
     }
 
-    @Test func thePillPagesOlderMessagesInUntilTheLineIsDrawnThenGoesToIt() async {
+    @Test func thePillReadsDownToTheLineThenGoesToIt() async {
         let backend = FakeBackend()
         backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
         backend.unreadValue = UnreadAtOpen(count: 54, firstId: "m6")
@@ -913,10 +930,32 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
 
         let jumps = store.jumps
         await store.revealUnread()
+        #expect(backend.throughReads == ["m6"])
         #expect(store.unread == UnreadSummary(firstId: "m6", count: 54))
         #expect(store.rows.contains(.unreadDivider))
         #expect(store.jumps == jumps + 1)
         #expect(store.jumpTarget == TranscriptRow.unreadDivider.id)
+    }
+
+    @Test func thePillFindsAReplyNewerThanTheNewestPage() async {
+        let backend = backendWithLongChat()
+        // The server counted a reply after the newest page was read.
+        backend.unreadValue = UnreadAtOpen(count: 1, firstId: "m50")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        await store.reload()
+        for _ in 0..<100 where store.unread == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.unread == UnreadSummary(firstId: nil, count: 1))
+
+        backend.stored.append(chatMessage(50))
+        let olderReads = backend.pageLimits.count
+        await store.revealUnread()
+        #expect(store.unreadFrom == "m50")
+        #expect(store.jumpTarget == TranscriptRow.unreadDivider.id)
+        // No older page was read looking for it.
+        #expect(backend.pageLimits.count == olderReads)
     }
 
     @Test func comingBackFromTheBackgroundOpensTheChatAgain() async {
@@ -977,7 +1016,7 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.unread == UnreadSummary(firstId: "m50", count: 1))
     }
 
-    @Test func thePillsSearchStopsWhenTheChatCloses() async {
+    @Test func thePillsReadStopsWhenTheChatCloses() async {
         let backend = FakeBackend()
         backend.stored = (0..<200).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
         backend.unreadValue = UnreadAtOpen(count: 100, firstId: "m6")
@@ -988,10 +1027,10 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
             try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(store.unread != nil && store.unreadFrom == nil)
-        backend.duringOlderFetch = { store.endOpen() }
+        backend.duringThroughFetch = { store.endOpen() }
+        let jumps = store.jumps
         await store.revealUnread()
-        // One page went in, the one already asked for; no more were fetched.
-        #expect(store.messages.count == 80)
+        #expect(store.jumps == jumps)
         #expect(store.notice == nil)
     }
 
