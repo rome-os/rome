@@ -84,15 +84,18 @@ export function TileConnect({
     startAt: start,
     activeCid: live,
     cancelOnLeave,
-    onDone: (connectionId) => {
-      setStarted(false);
-      setDialog(false);
-      setBlockedPage(null);
-      announce();
-      if (onConnected) onConnected(connectionId);
-      else onRefresh();
-    },
+    onDone: (connectionId) => finished(connectionId),
   });
+
+  // The setup connected: tell the guardian and the page.
+  const finished = (connectionId: string | null) => {
+    setStarted(false);
+    setDialog(false);
+    setBlockedPage(null);
+    announce();
+    if (onConnected) onConnected(connectionId);
+    else onRefresh();
+  };
 
   // A running setup the page learned of after the tile mounted shows too,
   // once the runner takes it up (it skips one the guardian closed).
@@ -207,6 +210,12 @@ export function TileConnect({
       setCancelling(true);
       void cancelSetup(setup.cid)
         .catch(() => null)
+        // The setup can connect before the cancel reaches it, as when a QR
+        // was scanned since the last poll. The runner was reset, so this is
+        // the only place that hears it.
+        .then((ended) => {
+          if (ended?.status === "done") finished(ended.grant?.connectionId ?? null);
+        })
         .finally(() => setCancelling(false));
     }
     close();

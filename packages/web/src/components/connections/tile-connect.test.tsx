@@ -35,7 +35,8 @@ function fakeSetups(first: SetupState, next: SetupState = { status: "done", gran
       return json({ accepted: true, state: current });
     }
     if (url.endsWith("/cancel")) {
-      current = { status: "cancelled" };
+      // A setup that already ended stays as it ended.
+      if (current.status !== "done") current = { status: "cancelled" };
       return json({ state: current });
     }
     return json({ state: current });
@@ -315,6 +316,23 @@ describe("TileConnect", () => {
     ).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
+  });
+
+  it("says connected when the QR was scanned just before Cancel", async () => {
+    const server = fakeSetups({
+      status: "presenting",
+      view: { title: "Scan with WhatsApp", qr: "data:image/png;base64,AAAA" },
+    });
+    const { onRefresh } = renderTile("whatsapp");
+    fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect WhatsApp" });
+
+    // Scanned since the last poll: the cancel finds the setup connected.
+    server.connect();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
     expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
   });
 
