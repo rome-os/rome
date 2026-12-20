@@ -355,6 +355,8 @@ export function startConciergeEvents(
       sessionId: string;
       turnId: string;
       failure: AgentTurnFailure;
+      /** The failed turn's tools were limited: its card's retry is limited too. */
+      limited?: EndedAgentTurn["limited"];
     }) => Promise<void>;
   } = {},
 ): () => void {
@@ -671,6 +673,9 @@ export function startConciergeEvents(
               sessionId: unrecovered.turn.sessionId,
               turnId: unrecovered.turn.turnId,
               failure: stopped,
+              ...((unrecovered.limited ?? event.limited)
+                ? { limited: unrecovered.limited ?? event.limited }
+                : {}),
             })
             .catch((error: unknown) =>
               log.warn("provider failure card failed", { chatId, error: String(error) }),

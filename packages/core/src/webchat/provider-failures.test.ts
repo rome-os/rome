@@ -968,6 +968,31 @@ describe("a card's button", () => {
     expect(await after.failures.cards()).toHaveLength(1);
   });
 
+  it("keeps a limited turn's tier on its card, through a restart", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("usage_limit_reached"),
+      openai: reportOf("available"),
+    };
+    const first = harness({ visitors: {} }, reports);
+    await first.failures.failed({
+      chatId: "visitors",
+      agentName: "main",
+      turnId: "t-alert",
+      failure: { kind: "turn", failure: quota },
+      limited: { tier: "event" },
+    });
+    first.failures.stop();
+    // A new start knows nothing in memory: the card's own record holds the tier.
+    const after = harness({ visitors: {} }, reports, { settings: first.settings });
+    const [card] = await after.failures.cards();
+    await after.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" });
+    await flush();
+    expect(after.runs).toEqual([
+      expect.objectContaining({ threadId: "visitors", origin: "event" }),
+    ]);
+    expect(after.runs[0]).not.toHaveProperty("actor");
+  });
+
   it("acts for the chat's owner, as a continuation does", async () => {
     const h = harness(
       { visitors: {} },

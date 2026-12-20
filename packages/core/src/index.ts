@@ -2256,9 +2256,13 @@ async function main() {
   }
   startConciergeEvents(concierge, turnListeners, {
     // What the Concierge's own retry or model move could not get past shows a card.
-    unrecovered: (failed) =>
+    unrecovered: ({ limited, ...failed }) =>
       providerFailures.failed(
-        { ...failed, failure: { kind: "turn", failure: failed.failure } },
+        {
+          ...failed,
+          failure: { kind: "turn", failure: failed.failure },
+          ...(limited ? { limited: limited as ChatTurnFailure["limited"] } : {}),
+        },
         { final: true },
       ),
   });

@@ -95,6 +95,9 @@ export interface OpenProviderCard {
   /** Parts written beside the card in its message, kept when it is rewritten. */
   beside: unknown[];
   since: string;
+  /** The failed turn's tools were limited: the card's retry runs at that tier,
+   *  after a restart too (docs/design/access.md). */
+  limited?: ChatTurnFailure["limited"];
 }
 
 /** One incident that stopped unattended chats, as stored. */
@@ -499,7 +502,11 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     // A recovery carries on the failed turn's work, so it gets no more tools
     // than that turn had: a limited turn's runs as its community account, or
     // as an outside event's.
-    const limited = limitedOf.get(chatId);
+    const limited =
+      limitedOf.get(chatId) ??
+      (await readCards().catch(() => [] as OpenProviderCard[])).find(
+        (card) => card.chatId === chatId,
+      )?.limited;
     const actor = limited
       ? limited.tier === "community"
         ? limited.actor
@@ -657,7 +664,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
    * rewritten there: refusals that repeat add no message.
    */
   const writeCard = (
-    turn: Pick<ChatTurnFailure, "chatId" | "agentName" | "turnId">,
+    turn: Pick<ChatTurnFailure, "chatId" | "agentName" | "turnId" | "limited">,
     part: ProviderFailurePart,
     runsOn: AccountedProviderId,
     written?: { messageId: string; beside: unknown[] },
@@ -671,7 +678,14 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         inPlace &&
         (await deps.newestMessageId?.(turn.chatId).catch(() => null)) === open.messageId
       ) {
-        const rewritten: OpenProviderCard = { ...open, agentName: turn.agentName, runsOn, part };
+        const { limited: _older, ...kept } = open;
+        const rewritten: OpenProviderCard = {
+          ...kept,
+          agentName: turn.agentName,
+          runsOn,
+          part,
+          ...(turn.limited ? { limited: turn.limited } : {}),
+        };
         const wrote = await deps.webchatRepo
           .updateMessageContent(open.messageId, content(rewritten))
           .catch(() => false);
@@ -707,6 +721,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         part,
         beside: written?.beside ?? [],
         since: open?.since ?? now().toISOString(),
+        ...(turn.limited ? { limited: turn.limited } : {}),
       };
       await writeCards([...cards.filter((other) => other.chatId !== turn.chatId), card]);
       return card;
@@ -978,7 +993,15 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       ...(card.part.detail ? { detail: card.part.detail } : {}),
     });
     if (!part) return;
-    await writeCard({ chatId: card.chatId, agentName: card.agentName }, part, card.runsOn);
+    await writeCard(
+      {
+        chatId: card.chatId,
+        agentName: card.agentName,
+        ...(card.limited ? { limited: card.limited } : {}),
+      },
+      part,
+      card.runsOn,
+    );
   };
 
   const runFromCard = async (

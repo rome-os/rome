@@ -7279,6 +7279,35 @@ describe("Concierge provider recovery", () => {
     expect(s.backendTurns).toHaveLength(1);
     expect(s.turnOptions.at(-1)).toMatchObject({ origin: "event" });
   });
+  it("hands a failed limited retry to its card with the turn's tier", async () => {
+    const unrecovered = rs.fn(async () => {});
+    const { s } = await prepared({ delay: async () => {}, unrecovered });
+    s.onBackendTurn(() => {
+      void s.finish({
+        turnId: "retry",
+        agentName: CONCIERGE_AGENT_ID,
+        chatId: CONCIERGE_CHAT,
+        status: "error",
+        failure: failure("Repeated 529 Overloaded errors"),
+        text: "done",
+        limited: { tier: "event" },
+      });
+    });
+    await s.finish({
+      turnId: "alert-failed",
+      agentName: CONCIERGE_AGENT_ID,
+      chatId: CONCIERGE_CHAT,
+      status: "error",
+      failure: failure("Repeated 529 Overloaded errors"),
+      text: "done",
+      limited: { tier: "event" },
+    });
+    await s.settle();
+    expect(unrecovered).toHaveBeenCalledWith(
+      expect.objectContaining({ turnId: "retry", limited: { tier: "event" } }),
+    );
+  });
+
   it("waits about thirty seconds before one same-model retry, then stops on success", async () => {
     let release!: () => void;
     const delay = rs.fn(
