@@ -79,7 +79,7 @@ systemPromptPrefix: |
 
   ```markdown
   ---
-  send: off
+  send: on
   ---
   # Voice terms
 

@@ -178,6 +178,7 @@ import { ownPlatforms } from "./webchat/send.js";
 import { claimChannels, recordChannelAccounts } from "./wiring/boot.js";
 import { backfillLegacyChats, backfillLegacyChatsIn } from "./db/chats-backfill.js";
 import { backfillQuestionCards } from "./webchat/question-card-backfill.js";
+import { turnVoiceTermsOnOnce } from "./voice-input/voice-terms.js";
 import { backfillDirectMessageOwners } from "./sessions/direct-message-owners.js";
 import { accountEntry } from "./access/application/account-entry.js";
 import { domainOf, domainOfGrant } from "./connections/platform.js";
@@ -3111,6 +3112,9 @@ async function main() {
   // Question cards stored before cards were described as data get their
   // description (src/webchat/question-card-backfill.ts).
   backfillQuestionCards(db);
+  // A voice terms list left off from when it was off by default turns on once,
+  // before Dream or Memory can write it (src/voice-input/voice-terms.ts).
+  await turnVoiceTermsOnOnce(settingsRepo);
   // The members learn the guardian's seat, and on the first run the invited
   // emails, before the dashboard snapshot below is loaded from them. A failure
   // is logged and Rome starts, so the guardian can still sign in. Until a run
