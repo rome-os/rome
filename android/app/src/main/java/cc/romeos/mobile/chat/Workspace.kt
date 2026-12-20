@@ -546,6 +546,10 @@ class Workspace(
             live.resume(afterUpgrade = pendingUpgrade)
             if (!pendingUpgrade) {
                 if (loaded) readVoiceInput()
+                // Task chips and cards read their status separately from the messages.
+                _taskLinks.value?.changed(null)
+                val hasTaskCards = _current.value?.state?.value?.rows?.any { it is Row.TaskCard } == true
+                if (_task.value != null || hasTaskCards) readSessions()
                 if (_task.value == null) refreshAgentTab(_agentPage.value)
             }
             pendingUpgrade = false

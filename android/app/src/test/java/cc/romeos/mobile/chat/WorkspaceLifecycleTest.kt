@@ -63,6 +63,7 @@ class WorkspaceLifecycleTest {
     @Volatile private var holdTopic: CountDownLatch? = null
     @Volatile private var listedChats = """{"chats":[{"id":"concierge","main":true}]}"""
     @Volatile private var approvalStatus = "pending"
+    @Volatile private var taskRunning: Boolean? = null
     @Volatile private var tasksCode = 200
     @Volatile private var voiceReply = json("""{"available":false}""")
     @Volatile private var holdVoice: CountDownLatch? = null
@@ -97,9 +98,17 @@ class WorkspaceLifecycleTest {
                     path == "/api/chat/sessions/new/turns" && request.method == "POST" -> json("{}", firstSendCode)
                     path == "/api/concierge/chats" && request.url.queryParameter("status") == "archived" -> json("""{"chats":[{"id":"old","archived":true}]}""")
                     path == "/api/concierge/chats" -> json(listedChats)
+                    path.endsWith("/task-links") -> {
+                        val status = if (taskRunning == true) "active" else "ended"
+                        json("""{"tasks":[{"id":"t1","status":"$status"}]}""")
+                    }
+                    path == MAIN_PAGE && taskRunning != null -> json(
+                        """{"messages":[{"id":"a1","sessionId":"concierge","role":"assistant","createdAt":"2026-01-01T00:00:00Z",
+                            "content":"[{\"type\":\"task_chat\",\"chatId\":\"t1\",\"title\":\"Book a table\",\"show\":\"task\"}]"}]}""",
+                    )
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
                     path.endsWith("/turns") && request.method == "GET" -> json("[]")
-                    path == "/api/chat/sessions" -> json("[]")
+                    path == "/api/chat/sessions" -> json(taskRunning?.let { """[{"id":"t1","running":$it}]""" } ?: "[]")
                     else -> json("{}")
                 }
             }
@@ -154,6 +163,7 @@ class WorkspaceLifecycleTest {
         val sessions = count("/api/chat/sessions")
         returnToForeground()
         waitFor { count(MAIN_PAGE) > pages }
+        delay(500) // Session reads wait 300 ms for a burst of changes to settle.
         assertEquals(sessions, count("/api/chat/sessions"))
         space.close()
     }
@@ -175,6 +185,24 @@ class WorkspaceLifecycleTest {
         returnToForeground()
         waitFor { count(outputs) == 3 }
         assertEquals(2, count(tasks))
+        space.close()
+    }
+
+    @Test fun taskLinksAndCardsCatchUpOnReturnEvenWithoutASocket() = runBlocking {
+        taskRunning = true
+        val space = workspace()
+        scope.launch {
+            space.load()
+            space.taskLinks.value!!.watch(setOf("t1"))
+        }.join()
+        val links = space.taskLinks.value!!
+        waitFor { space.current.value?.state?.value?.rows?.any { it is Row.TaskCard } == true }
+        waitFor { links.info.value["t1"]?.status == "active" && space.sessions.value["t1"]?.running == true }
+        front.value = false
+        scope.launch {}.join()
+        taskRunning = false
+        front.value = true
+        waitFor { links.info.value["t1"]?.status == "ended" && space.sessions.value["t1"]?.running == false }
         space.close()
     }
 
