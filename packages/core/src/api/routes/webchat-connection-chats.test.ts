@@ -120,6 +120,11 @@ describe("a chat on a connection on the chat routes", () => {
     await expect(
       (await request(guardian, at("/pin"), json("PATCH", { pinned: true }))).json(),
     ).resolves.toMatchObject({ lastSeenActivityAt: null, unread: false });
+    // Even a mark left from before it was on a connection counts nothing.
+    rs.spyOn(deps.webchatRepo, "unreadAtOpen").mockResolvedValue({ count: 3, firstId: "x" });
+    await expect((await request(guardian, at())).json()).resolves.toMatchObject({
+      unreadAtOpen: { count: 0, firstId: null },
+    });
   });
 
   it("reads as a topic chat, a channel and a platform thread in it alike", async () => {

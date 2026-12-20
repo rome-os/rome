@@ -932,6 +932,59 @@ describe("ChatReadModel", () => {
       expect(await reads.unreadCount("chat-1", 1)).toBe(1);
     });
 
+    it("counts no prompt an agent posted, and only approvals still pending", async () => {
+      const chat = dashboardChat("chat-1");
+      await testDb.db
+        .update(romeSessions)
+        .set({ lastSeenActivityAt: new Date(1_000_000) })
+        .where(sql`${romeSessions.id} = 'chat-1'`);
+      const say = (id: string, parts: unknown[], second: number) =>
+        fixture.say({
+          id,
+          chat,
+          from: "agent:concierge",
+          agent: "concierge",
+          parts,
+          at: new Date(second * 1000),
+        });
+      links.prompt(
+        say("asked", [{ type: "text", content: "Check flights." }], 2_001),
+        "chat-1",
+        "t1",
+      );
+      say("settled", [{ type: "approval_card", approvalId: "a1", status: "executed" }], 2_002);
+      say("pending", [{ type: "approval_card", approvalId: "a2", status: "pending" }], 2_003);
+
+      expect(await reads.unread("chat-1", 10)).toEqual({ count: 1, firstId: "pending" });
+    });
+
+    it("finds a reply behind more notices than one read takes", async () => {
+      const chat = dashboardChat("chat-1");
+      await testDb.db
+        .update(romeSessions)
+        .set({ lastSeenActivityAt: new Date(1_000_000) })
+        .where(sql`${romeSessions.id} = 'chat-1'`);
+      for (let index = 0; index < 1_001; index++)
+        fixture.say({
+          id: `error-${index}`,
+          chat,
+          from: "agent:main",
+          agent: "main",
+          parts: [{ type: "error", content: "The model failed" }],
+          at: new Date(2_001 * 1000),
+        });
+      fixture.say({
+        id: "words",
+        chat,
+        from: "agent:main",
+        agent: "main",
+        text: "Done.",
+        at: new Date(2_002 * 1000),
+      });
+
+      expect(await reads.unread("chat-1", 10)).toEqual({ count: 1, firstId: "words" });
+    });
+
     it("counts every copy of a line from Rome each of Rome's accounts holds", async () => {
       const chat = fixture.chat("telegram", "-42", "group");
       fixture.speaker({

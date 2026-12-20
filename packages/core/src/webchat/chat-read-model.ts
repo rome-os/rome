@@ -498,14 +498,26 @@ export class ChatReadModel {
     `);
     if (!speaker || mark?.at == null) return none;
     const { place } = speaker;
-    const lines = await this.db.all<{ key: string; parts: string }>(sql`
-      SELECT key, parts FROM ${CHAT_MESSAGES}
-      WHERE chat_id = ${place.chat.id} AND thread_id IS ${place.threadId ?? null}
-        AND sender_agent IS NOT NULL AND said_at > ${mark.at}
-      ORDER BY said_at, seq LIMIT ${UNREAD_SCAN_LIMIT}
-    `);
-    const unread = lines.filter((line) => countsAsUnread(line.parts)).slice(0, cap);
-    return { count: unread.length, firstId: unread[0]?.key ?? null };
+    // A line an agent posted as a turn's prompt reads as the guardian's, not
+    // as a reply. Lines are read in batches until `cap` replies are found.
+    const unread: string[] = [];
+    let after = { at: mark.at, seq: -1 };
+    for (;;) {
+      const lines = await this.db.all<{ key: string; parts: string; at: number; seq: number }>(sql`
+        SELECT m.key, m.parts, m.said_at AS at, m.seq FROM ${CHAT_MESSAGES} m
+        WHERE m.chat_id = ${place.chat.id} AND m.thread_id IS ${place.threadId ?? null}
+          AND m.sender_agent IS NOT NULL AND m.said_at > ${mark.at}
+          AND (m.said_at, m.seq) > (${after.at}, ${after.seq})
+          AND NOT EXISTS (SELECT 1 FROM agent_turn_messages l
+            WHERE l.message_id = m.id AND l.role = 'prompt')
+        ORDER BY m.said_at, m.seq LIMIT ${UNREAD_BATCH}
+      `);
+      for (const line of lines) if (countsAsUnread(line.parts)) unread.push(line.key);
+      const last = lines.at(-1);
+      if (unread.length >= cap || !last || lines.length < UNREAD_BATCH) break;
+      after = { at: last.at, seq: last.seq };
+    }
+    return { count: Math.min(unread.length, cap), firstId: unread[0] ?? null };
   }
 
   /** How many lines from Rome count as unread in the chat, at most `cap`. */
@@ -545,14 +557,14 @@ function chatLine(
   };
 }
 
-/** The most lines since the read mark that an unread count looks at. */
-const UNREAD_SCAN_LIMIT = 1000;
+/** How many lines since the read mark an unread count reads at a time. */
+const UNREAD_BATCH = 500;
 
 /**
  * Part types that make a line from Rome a reply the guardian has not read:
  * words, a task card, an approval or question, a widget, a routine draft, a
  * connect card. Errors, provider and model notices, reply marks, comments,
- * turn recaps and settled interactions are not. Every client shows this one
+ * turn recaps, settled interactions and settled approvals are not. Every client shows this one
  * count, so the sidebar and the chat agree.
  */
 const UNREAD_PART_TYPES: ReadonlySet<string> = new Set([
@@ -573,13 +585,16 @@ export function countsAsUnread(parts: string): boolean {
     return false;
   }
   if (!Array.isArray(parsed)) return false;
-  return parsed.some((part: { type?: unknown; content?: unknown; text?: unknown }) => {
-    if (part?.type === "text") {
-      const words = part.content ?? part.text;
-      return typeof words === "string" && words.trim() !== "";
-    }
-    return typeof part?.type === "string" && UNREAD_PART_TYPES.has(part.type);
-  });
+  return parsed.some(
+    (part: { type?: unknown; content?: unknown; text?: unknown; status?: unknown }) => {
+      if (part?.type === "approval_card") return (part.status ?? "pending") === "pending";
+      if (part?.type === "text") {
+        const words = part.content ?? part.text;
+        return typeof words === "string" && words.trim() !== "";
+      }
+      return typeof part?.type === "string" && UNREAD_PART_TYPES.has(part.type);
+    },
+  );
 }
 
 function escapeLike(value: string): string {

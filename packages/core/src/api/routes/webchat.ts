@@ -3482,7 +3482,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const [messageCount, stored, unreadAtOpen] = await Promise.all([
       deps.webchatRepo.getMessageCount(sessionId),
       deps.webchatRepo.listedStateOf(sessionId),
-      deps.webchatRepo.unreadAtOpen(sessionId, CONCIERGE_UNREAD_CAP),
+      // A chat on a connection keeps no read mark, so nothing in it is unread.
+      onConnection
+        ? { count: 0, firstId: null }
+        : deps.webchatRepo.unreadAtOpen(sessionId, CONCIERGE_UNREAD_CAP),
     ]);
     const runtimeSession = await deps.sessionRepository.current(
       chatSessionKey(session),
