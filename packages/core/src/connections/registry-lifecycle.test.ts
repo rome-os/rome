@@ -1448,14 +1448,15 @@ describe("ConnectionRegistry renewal on a timer", () => {
         material: { accessToken: "later" },
         expiresAt: new Date(Date.now() + 30_000),
       });
-      // The first pass reaches only the slow one; the later one is outside it.
+      // The first pass reaches only the slow one; the later one is outside it,
+      // so the second pass, posted right after, renews it.
       const first = registry.renewExpiring(10_000);
-      await new Promise((resolve) => setTimeout(resolve, 5));
       await registry.renewExpiring(60_000);
       expect(renewed).toEqual(["slow", "later"]);
       finishSlow({ material: { accessToken: "slow-renewed" }, expiresAt: "never" });
       await first;
     } finally {
+      finishSlow({ material: { accessToken: "slow-renewed" }, expiresAt: "never" });
       await registry.stopAll();
       close();
     }
@@ -1465,6 +1466,10 @@ describe("ConnectionRegistry renewal on a timer", () => {
     const { ledger, close } = makeLedger();
     const { descriptor } = makeCustodyGrant();
     let finishRenewal: (cred: Credential) => void = () => {};
+    let renewStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      renewStarted = resolve;
+    });
     const registry = new ConnectionRegistry({ repository: ledger });
     registry.register({
       ...descriptor,
@@ -1473,6 +1478,7 @@ describe("ConnectionRegistry renewal on a timer", () => {
         renew: () =>
           new Promise<Credential>((resolve) => {
             finishRenewal = resolve;
+            renewStarted();
           }),
       },
     });
@@ -1486,7 +1492,7 @@ describe("ConnectionRegistry renewal on a timer", () => {
       const pass = registry.renewExpiring(60_000).then(() => {
         passSettled = true;
       });
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await started;
       let stopped = false;
       const stopping = registry.stopAll().then(() => {
         stopped = true;
@@ -1498,6 +1504,7 @@ describe("ConnectionRegistry renewal on a timer", () => {
       await pass;
       expect(passSettled).toBe(true);
     } finally {
+      finishRenewal({ material: { accessToken: "renewed-token" }, expiresAt: "never" });
       await registry.stopAll();
       close();
     }

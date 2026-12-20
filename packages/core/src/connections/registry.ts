@@ -769,7 +769,10 @@ export class ConnectionRegistry {
     switch (event.type) {
       case "renewal-due": {
         const due = [...this.connections.values()].filter(
-          (conn) => members.includes(conn.connectionKind) && !renewing.has(conn.id),
+          (conn) =>
+            members.includes(conn.connectionKind) &&
+            !renewing.has(conn.id) &&
+            conn.expiresWithin(event.withinMs),
         );
         if (due.length === 0) return Effect.sync(event.done);
         const pass: RenewalPass = { remaining: due.length, done: event.done };
@@ -1080,12 +1083,18 @@ class ConnectionImpl implements Connection {
    *  even once the credential has expired. Only a refusal (`fix`, or any
    *  other throw) degrades, and only an already-expired credential. */
   async renewExpiring(withinMs: number): Promise<void> {
-    const deadline = this.registry.now().getTime() + withinMs;
-    for (const [grant, scheme] of [[this.descriptor.grant, this.descriptor.auth] as const]) {
-      const cred = this.liveCreds.get(grant);
-      if (!cred || cred.expiresAt === "never" || cred.expiresAt.getTime() > deadline) continue;
-      await this.withGrantLock(grant, () => this.renewExpiringLocked(grant, scheme, withinMs));
-    }
+    if (!this.expiresWithin(withinMs)) return;
+    const grant = this.descriptor.grant;
+    await this.withGrantLock(grant, () =>
+      this.renewExpiringLocked(grant, this.descriptor.auth, withinMs),
+    );
+  }
+
+  /** True when the live credential expires within `withinMs`. */
+  expiresWithin(withinMs: number): boolean {
+    const cred = this.liveCreds.get(this.descriptor.grant);
+    if (!cred || cred.expiresAt === "never") return false;
+    return cred.expiresAt.getTime() <= this.registry.now().getTime() + withinMs;
   }
 
   private async renewExpiringLocked(
@@ -1096,8 +1105,9 @@ class ConnectionImpl implements Connection {
     // Re-read under the lock: a grant or revoke that ran while this pass
     // queued has already replaced or dropped the credential.
     const cred = this.liveCreds.get(grant);
-    if (this.grantState.get(grant) !== "authorized" || !cred || cred.expiresAt === "never") return;
-    if (cred.expiresAt.getTime() > this.registry.now().getTime() + withinMs) return;
+    if (this.grantState.get(grant) !== "authorized" || !cred || !this.expiresWithin(withinMs)) {
+      return;
+    }
     const stillCurrent = () => this.liveCreds.get(grant) === cred;
 
     let renewed: Credential | "needs-fix";
