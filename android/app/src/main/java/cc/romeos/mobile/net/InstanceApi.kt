@@ -27,6 +27,7 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.MultipartBody
@@ -460,9 +461,10 @@ class InstanceApi(
     suspend fun account(): AccountIdentity? {
         val body = RomeJson.parseToJsonElement(call("/auth/me")) as? JsonObject ?: return null
         fun s(key: String) = (body[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val avatarUrl = s("avatarUrl")?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString()
         return when (s("kind")) {
-            "guardian" -> AccountIdentity(guardian = true, name = s("displayName"))
-            "visitor" -> s("email")?.let { AccountIdentity(guardian = false, name = it) }
+            "guardian" -> AccountIdentity(guardian = true, name = s("displayName"), avatarUrl = avatarUrl)
+            "visitor" -> s("email")?.let { AccountIdentity(guardian = false, name = it, avatarUrl = avatarUrl) }
             else -> null
         }
     }

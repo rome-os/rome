@@ -179,6 +179,7 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
     SettingsPageScaffold(title = stringResource(R.string.settings), onClose = workspace::closeSettings) {
         AccountCard(
             name = account?.name ?: name,
+            avatarUrl = account?.avatarUrl,
             line = listOfNotNull(release?.let { if (it.startsWith("v")) it else "v$it" }, workspace.api.originUrl.host).joinToString(" · "),
             onClick = { workspace.openSettingsPage(SettingsPage.Instances) },
         )
@@ -293,7 +294,7 @@ internal fun SettingsPageScaffold(
 
 /** Who is signed in to which Rome, with its release and address: it opens Switch instance. */
 @Composable
-private fun AccountCard(name: String, line: String, onClick: () -> Unit) {
+private fun AccountCard(name: String, avatarUrl: String?, line: String, onClick: () -> Unit) {
     val label = stringResource(R.string.switch_instance)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -306,12 +307,7 @@ private fun AccountCard(name: String, line: String, onClick: () -> Unit) {
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(44.dp).clip(CircleShape).background(surfaceColors().primarySoft),
-        ) {
-            Text(name.trim().take(1).uppercase(), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
-        }
+        AccountAvatar(name, avatarUrl, 44.dp, 17.sp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(name, style = RowTitle, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

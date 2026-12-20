@@ -475,7 +475,7 @@ data class AppList(val apps: List<InstalledApp> = emptyList())
  * it: the guardian's display name (null when none is set, which shows as "Guardian"), or a
  * visitor's email.
  */
-data class AccountIdentity(val guardian: Boolean, val name: String?)
+data class AccountIdentity(val guardian: Boolean, val name: String?, val avatarUrl: String? = null)
 
 /** A decision the Concierge recorded in a chat: an authorization or a lasting correction, with the guardian's words it rests on. */
 @Serializable
