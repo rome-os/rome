@@ -583,26 +583,6 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     return c.json({ connection: { ...view, grantDetails: buildGrantDetails(conn, record) } });
   });
 
-  app.delete("/connections/:id/grants/:name", async (c) => {
-    if (!isSameOriginMutationRequest(c.req.raw)) {
-      return c.json({ error: "Cross-site requests are not allowed." }, 403);
-    }
-    const registry = requireConnectionRegistry(deps);
-    const conn = findConnection(registry, c.req.param("id"));
-    if (!conn) return c.json({ error: "Unknown connection." }, 404);
-    const name = c.req.param("name");
-    if (!(name in conn.auth.grants())) return c.json({ error: "Unknown grant." }, 404);
-
-    // The connection ends with its grant, the same way as `DELETE /connections/:id`.
-    const outcome = await disconnectConnection(registry, deps.setupManager, conn.id);
-    c.header("Cache-Control", "no-store");
-    return c.json({
-      ok: true,
-      connection: null,
-      ...(outcome.status === "disconnected" && outcome.warning ? { warning: outcome.warning } : {}),
-    });
-  });
-
   app.delete("/connections/:id", async (c) => {
     if (!isSameOriginMutationRequest(c.req.raw)) {
       return c.json({ error: "Cross-site requests are not allowed." }, 403);

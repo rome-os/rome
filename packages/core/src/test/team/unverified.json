@@ -21,7 +21,6 @@
     "DELETE /api/chat/shares/:shareId",
     "DELETE /api/chats/:chatId/tasks/routines/:routineId",
     "DELETE /api/connections/:id",
-    "DELETE /api/connections/:id/grants/:name",
     "DELETE /api/connections/discord-app/servers/:serverId",
     "DELETE /api/memory/file",
     "DELETE /api/projects/file",
