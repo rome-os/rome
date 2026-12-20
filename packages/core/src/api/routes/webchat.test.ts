@@ -3552,6 +3552,35 @@ describe("Webchat API", () => {
     expect(turnTiers.tierOf(turnId!)).not.toBeNull();
   });
 
+  it("runs what the Concierge hands a task, such as a scheduled task's brief, as Rome's own work", async () => {
+    deps.agentSessionManager = {
+      open: rs.fn(async () => {
+        throw new ModelResolutionError("Selected model provider is unavailable: Claude", {
+          code: "model_provider_unavailable",
+          provider: "anthropic",
+          reason: "not_logged_in",
+        });
+      }),
+      find: () => undefined,
+      shutdown: async () => undefined,
+    } as unknown as typeof deps.agentSessionManager;
+    const turnTiers = memoryTurnTiers();
+    deps.turnTiers = turnTiers;
+    rs.spyOn(deps.agentLoader, "find").mockImplementation((name) =>
+      name === "core:concierge" ? buildAgent(name) : undefined,
+    );
+    const { runtime } = createWebchatRuntime(deps);
+    const id = await runtime.startChat({}, "guardian");
+
+    await runtime.post(
+      id,
+      { text: "Run the weekly brief" },
+      { platform: "webchat", id: "core:concierge" },
+    );
+    const turnId = (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.turnId;
+    expect(turnTiers.tierOf(turnId!)).toBe("rome");
+  });
+
   // A Concierge topic chat of the guardian's, where a voice conversation talks.
   const conciergeTopic = async (id = "voice-topic") => {
     await deps.webchatRepo.createSession(

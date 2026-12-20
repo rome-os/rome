@@ -129,6 +129,7 @@ import {
   type TierSource,
   toModelResolutionErrorPayload,
   type TurnActor,
+  type TurnTier,
 } from "../../agent/index.js";
 import type { ModelReasoningEffort } from "../../core/agent-runner.js";
 import type { ForkSourceCheckpoint, ThreadContext } from "../../core/types.js";
@@ -2977,6 +2978,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
    * try/catch/finally shape used by both /chat/send and enqueueSessionTask
    * so they can't drift on cleanup, error formatting, or the done payload.
    */
+  /** Keeps the tier of a turn that never started, for its card's retry. A
+   *  failed write leaves the retry limited, never the card unshown. */
+  const keepTier = (turnId: string, sessionId: string, tier: () => TurnTier) => {
+    try {
+      deps.turnTiers?.record({ turnId, sessionId, tier: tier() });
+    } catch (error) {
+      log.warn("a refused turn's tier could not be kept", { sessionId, error: String(error) });
+    }
+  };
+
   const runOnStream = async (
     stream: ActiveWebchatStream,
     label: string,
@@ -4682,7 +4693,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     // What a routine, an app or another agent sends is information from
     // outside, with limited tools, unless it is the owner's own setup
-    // (docs/design/access.md). A task's input carries its sender instead.
+    // (docs/design/access.md). A task's input carries its sender instead, and
+    // what the Concierge itself hands a task, such as a scheduled task's
+    // brief, is Rome's own work.
     const automatedInput = automated ? automatedInputSource(automated) : null;
     // An action's loopback send names its person by kind alone. One made
     // for someone the chat may not belong to is not its owner's request.
@@ -4694,8 +4707,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       !!automatedInput &&
       !anothers &&
       fromOwner(automatedInput, automatedSource(saidBy?.id)?.onBehalf === true);
+    const fromConcierge = !sourceId && said.saidBy?.id === CONCIERGE_AGENT_ID;
     const sendTierSource: TierSource =
-      automatedInput && !said.taskInput ? (owners ? "rome" : "event") : "actor";
+      automatedInput && !said.taskInput ? (owners || fromConcierge ? "rome" : "event") : "actor";
 
     // A Concierge chat holds only people's messages and the Concierge's. A
     // routine, an app or another agent sending into it wakes the Concierge
@@ -5229,11 +5243,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         const turnId = randomUUID();
         // No turn starts, so the send's tier is kept here, for the card's
         // retry to run at (docs/design/access.md).
-        deps.turnTiers?.record({
-          turnId,
-          sessionId,
-          tier: tierOf(said.taskActor ?? turnActor(actor, saidBy), sendTierSource),
-        });
+        keepTier(turnId, sessionId, () =>
+          tierOf(said.taskActor ?? turnActor(actor, saidBy), sendTierSource),
+        );
         const startedAtMs = Date.now();
         await persistUserMessage(turnId);
 
@@ -6111,13 +6123,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         if (modelError && deps.providerFailures) {
           // No turn started, so its tier is kept here, under the id the card
           // names, for the card's retry to run at (docs/design/access.md).
-          deps.turnTiers?.record({
-            turnId: stream.turnId,
-            sessionId,
-            tier: tierOf(options?.actor as TurnActor | undefined, options?.tierSource, (id) =>
+          keepTier(stream.turnId, sessionId, () =>
+            tierOf(options?.actor as TurnActor | undefined, options?.tierSource, (id) =>
               deps.turnTiers ? deps.turnTiers.tierOf(id) : null,
             ),
-          });
+          );
           const agentName = (await deps.webchatRepo.getSession(sessionId))?.agentName ?? "main";
           await deps.providerFailures
             .failed(

@@ -291,7 +291,7 @@ export class ApprovalHandler {
           prompt: resultText,
           // The resumed turn acts for the person whose turn asked, at that turn's tier.
           ...(requester ? { actor: requester } : {}),
-          tierSource: payload.turnId ? { continues: payload.turnId } : ("actor" as const),
+          tierSource: { continues: payload.turnId ?? null },
           sessionId: payload.sessionId,
           channelThreadKey: payload.channelThreadKey,
           // Resume in the session's own project dir so the SDK transcript resume
@@ -377,7 +377,7 @@ export class ApprovalHandler {
             ? `The action "${payload.actionName}" you requested was turned down: ${reason}.`
             : `The action "${payload.actionName}" you requested has been rejected by the guardian.`,
           ...(requester ? { actor: requester } : {}),
-          tierSource: payload.turnId ? { continues: payload.turnId } : ("actor" as const),
+          tierSource: { continues: payload.turnId ?? null },
           sessionId: payload.sessionId,
           channelThreadKey: payload.channelThreadKey,
           // Resume in the session's own project dir (per-cwd SDK transcript);

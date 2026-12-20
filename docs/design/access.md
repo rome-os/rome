@@ -124,6 +124,8 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 
 - **A continuation of a turn whose record is missing runs as an outside event's.** That is a turn from before the upgrade that added tiers, or one whose record could not be written. Its retry or reminder runs with the event tier's tools, which a community turn's reminder would not have, and on a Codex agent with outside MCP servers mounted it is refused. The next message from the team runs with full tools again.
 
+- **A limited dashboard turn can still show a routine draft.** The draft shows before the refusal of its call is read, and nothing turns on until a person presses its button.
+
 - **Dream still reads Rome's own words about what someone outside the team said.** It drops the outsider's line, but keeps Rome's reply to it and every line with no sender, such as an alert or a task's report, and a removed member's earlier lines count as the team's. The Concierge is told never to keep such words, and Dream reads collected mail on its own by design.
 
 - **An open live connection is asked about once, when it opens.** A member who is removed while the dashboard is open keeps that connection until it closes.
