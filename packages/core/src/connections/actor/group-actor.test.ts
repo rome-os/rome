@@ -1,10 +1,8 @@
-import { describe, expect, it } from "@rstest/core";
+import { describe, expect, it, rs } from "@rstest/core";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { startGroupActor } from "./group-actor.js";
 
 type Event = { type: "work"; id: number } | { type: "done"; id: number };
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 describe("startGroupActor", () => {
   it("handles events one at a time, in the order posted", async () => {
@@ -26,8 +24,7 @@ describe("startGroupActor", () => {
     );
     actor.post({ type: "work", id: 1 });
     actor.post({ type: "work", id: 2 });
-    await settle();
-    expect(seen).toEqual(["start 1", "end 1", "start 2", "end 2"]);
+    await rs.waitFor(() => expect(seen).toEqual(["start 1", "end 1", "start 2", "end 2"]));
     await actor.stop();
   });
 
@@ -56,11 +53,9 @@ describe("startGroupActor", () => {
     );
     actor.post({ type: "work", id: 1 });
     actor.post({ type: "work", id: 2 });
-    await settle();
-    expect(seen).toEqual(["work 1", "work 2"]);
+    await rs.waitFor(() => expect(seen).toEqual(["work 1", "work 2"]));
     release();
-    await settle();
-    expect(seen).toEqual(["work 1", "work 2", "done 1"]);
+    await rs.waitFor(() => expect(seen).toEqual(["work 1", "work 2", "done 1"]));
     await actor.stop();
   });
 
@@ -81,9 +76,8 @@ describe("startGroupActor", () => {
     );
     actor.post({ type: "work", id: 1 });
     actor.post({ type: "work", id: 2 });
-    await settle();
+    await rs.waitFor(() => expect(seen).toEqual([2]));
     expect(defects).toBe(1);
-    expect(seen).toEqual([2]);
     await actor.stop();
   });
 
@@ -105,42 +99,56 @@ describe("startGroupActor", () => {
     );
     actor.post({ type: "work", id: 1 });
     actor.post({ type: "work", id: 2 });
-    await settle();
+    await rs.waitFor(() => expect(seen).toEqual([2]));
     expect(defects).toBe(1);
-    expect(seen).toEqual([2]);
     await actor.stop();
   });
 
   it("interrupts spawned work when it stops", async () => {
     const runtime = ManagedRuntime.make(Layer.empty);
+    let started = false;
     let interrupted = false;
     const actor = startGroupActor<Event>(
       runtime,
       (_event, ctx) =>
         ctx.spawn(
-          Effect.onInterrupt(Effect.never, () =>
-            Effect.sync(() => {
-              interrupted = true;
-            }),
+          Effect.onInterrupt(
+            Effect.andThen(
+              Effect.sync(() => {
+                started = true;
+              }),
+              Effect.never,
+            ),
+            () =>
+              Effect.sync(() => {
+                interrupted = true;
+              }),
           ),
         ),
       () => {},
     );
     actor.post({ type: "work", id: 1 });
-    await settle();
+    await rs.waitFor(() => expect(started).toBe(true));
     await actor.stop();
     expect(interrupted).toBe(true);
   });
 
   it("answers the events still queued when it stops", async () => {
     const runtime = ManagedRuntime.make(Layer.empty);
+    let handling = false;
     const actor = startGroupActor<Event>(
       runtime,
-      () => Effect.never,
+      () =>
+        Effect.andThen(
+          Effect.sync(() => {
+            handling = true;
+          }),
+          Effect.never,
+        ),
       () => {},
     );
     actor.post({ type: "work", id: 1 });
-    await settle();
+    await rs.waitFor(() => expect(handling).toBe(true));
     actor.post({ type: "work", id: 2 });
     actor.post({ type: "work", id: 3 });
     expect(await actor.stop()).toEqual([

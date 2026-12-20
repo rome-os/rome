@@ -726,6 +726,20 @@ export class ConnectionRegistry {
     };
   }
 
+  /** Whether `conn` is due for a renewal in this pass. A failed check is
+   *  logged and skips only this connection, so the pass still settles. */
+  private dueForRenewal(conn: ConnectionImpl, withinMs: number): boolean {
+    try {
+      return conn.expiresWithin(withinMs);
+    } catch (err) {
+      this.log.error("expiring-credential check failed", {
+        connectionId: conn.id,
+        error: errMsg(err),
+      });
+      return false;
+    }
+  }
+
   /** Renew `conn`'s expiring credential, logging a failure, and keep the
    *  renewal in {@link renewalsRunning} until it ends. */
   private renewTracked(conn: ConnectionImpl, withinMs: number): Promise<void> {
@@ -772,7 +786,7 @@ export class ConnectionRegistry {
           (conn) =>
             members.includes(conn.connectionKind) &&
             !renewing.has(conn.id) &&
-            conn.expiresWithin(event.withinMs),
+            this.dueForRenewal(conn, event.withinMs),
         );
         if (due.length === 0) return Effect.sync(event.done);
         const pass: RenewalPass = { remaining: due.length, done: event.done };
@@ -1090,11 +1104,12 @@ class ConnectionImpl implements Connection {
     );
   }
 
-  /** True when the live credential expires within `withinMs`. */
+  /** True when the live credential expires within `withinMs`, or carries an
+   *  expiry that is not a valid date, which a renewal can repair. */
   expiresWithin(withinMs: number): boolean {
     const cred = this.liveCreds.get(this.descriptor.grant);
     if (!cred || cred.expiresAt === "never") return false;
-    return cred.expiresAt.getTime() <= this.registry.now().getTime() + withinMs;
+    return !(cred.expiresAt.getTime() > this.registry.now().getTime() + withinMs);
   }
 
   private async renewExpiringLocked(

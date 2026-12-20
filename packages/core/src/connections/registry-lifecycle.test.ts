@@ -1462,6 +1462,77 @@ describe("ConnectionRegistry renewal on a timer", () => {
     }
   });
 
+  it("settles a pass whose expiry check failed, and renews on the next pass", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    let renewals = 0;
+    let failClock = false;
+    const registry = new ConnectionRegistry({
+      repository: ledger,
+      clock: () => {
+        if (failClock) {
+          failClock = false;
+          throw new Error("clock failed");
+        }
+        return new Date();
+      },
+    });
+    registry.register({
+      ...descriptor,
+      auth: {
+        ...descriptor.auth,
+        renew: async () => {
+          renewals += 1;
+          return { material: { accessToken: "renewed-token" }, expiresAt: "never" };
+        },
+      },
+    });
+    try {
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "old-token" },
+        expiresAt: new Date(Date.now() + 1_000),
+      });
+      failClock = true;
+      await registry.renewExpiring(60_000);
+      expect(renewals).toBe(0);
+      await registry.renewExpiring(60_000);
+      expect(renewals).toBe(1);
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("renews a credential whose expiry is not a valid date", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    let renewals = 0;
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      auth: {
+        ...descriptor.auth,
+        renew: async () => {
+          renewals += 1;
+          return { material: { accessToken: "renewed-token" }, expiresAt: "never" };
+        },
+      },
+    });
+    try {
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "old-token" },
+        expiresAt: new Date("not a date"),
+      });
+      await registry.renewExpiring(60_000);
+      expect(renewals).toBe(1);
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
   it("settles a pass still running when Connections stop, after its renewal ends", async () => {
     const { ledger, close } = makeLedger();
     const { descriptor } = makeCustodyGrant();
