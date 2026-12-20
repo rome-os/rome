@@ -213,6 +213,40 @@ describe("GET /connections", () => {
     });
   });
 
+  it("lists the communities the talker last read the account in, on the list and its kind's account", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const fixture = makePasteTalkWithProfile();
+    const talker = fixture.descriptor.capabilities.talker;
+    let communities = [{ id: "5", name: "Wall Street" }];
+    registry.register({
+      ...fixture.descriptor,
+      capabilities: {
+        ...fixture.descriptor.capabilities,
+        talker: talker && {
+          ...talker,
+          build: (cred, kit) => ({ ...talker.build(cred, kit), communities: () => communities }),
+        },
+      },
+    });
+    const conn = await registry.connect("fake-telegram", "Telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential(), {
+      name: "Rome Bot",
+      login: "rome_bot",
+    });
+    const app = makeApp(registry);
+    const read = async () => (await app.request("/connections")).json();
+    const accountOf = (body: { kinds: KindEntry[] }) =>
+      body.kinds.find((kind) => kind.kind === conn.connectionKind)!.accounts[0]!;
+
+    const listed = await read();
+    expect(listed.connections[0].communities).toEqual(communities);
+    expect(accountOf(listed)).toMatchObject({ id: conn.id, communities });
+    communities = [];
+    const none = await read();
+    expect(none.connections[0]).not.toHaveProperty("communities");
+    expect(accountOf(none)).not.toHaveProperty("communities");
+  });
+
   it("lists the settings Rome cannot read and the chat link the kind reads from the profile, apart from the status", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const fixture = makePasteTalkWithProfile();

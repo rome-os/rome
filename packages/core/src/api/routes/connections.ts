@@ -39,7 +39,7 @@ import {
   type ConnectionStatus,
   type NeededSetting,
 } from "../../connections/status.js";
-import type { ChatLink } from "@rome/api-types/connection-kinds";
+import type { ChatLink, Community } from "@rome/api-types/connection-kinds";
 import { disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
@@ -189,11 +189,14 @@ export interface ConnectionView
   settingsToCheck?: NeededSetting[];
   /** How to open a chat with the account on its platform. */
   chatLink?: ChatLink;
+  /** The communities the account is in, as its talker last read them on the
+   *  platform, such as the Discord servers Rome's bot is in. */
+  communities?: Community[];
 }
 
 /** A connection's view before the facts read from outside Rome join it, and
  *  its status with them. */
-type ConnectionViewBase = Omit<ConnectionView, "status" | "install" | "checking">;
+type ConnectionViewBase = Omit<ConnectionView, "status" | "install" | "checking" | "communities">;
 
 /** Per-grant extras for the detail view — grant envelope fields the list
  *  doesn't carry, normalized to ISO strings (no raw DB values). */
@@ -494,6 +497,8 @@ async function finishConnectionViews(
     talkerOf(id)?.withTalker((t) => t.neededSettings?.()) || [];
   const talkerChecking = (id: string | null): boolean =>
     talkerOf(id)?.withTalker((t) => t.checking?.()) === true;
+  const talkerCommunities = (id: string | null): Community[] =>
+    talkerOf(id)?.withTalker((t) => t.communities?.()) || [];
   return (await withGithubAppInstall(views, install)).map((view) => {
     // Settings first: reading them may start the talker's check, which this
     // same answer then reports.
@@ -503,9 +508,11 @@ async function finishConnectionViews(
     ];
     const checking =
       view.state === "working" && (view.install?.installations === null || talkerChecking(view.id));
+    const communities = talkerCommunities(view.id);
     return {
       ...view,
       ...(checking ? { checking: true as const } : {}),
+      ...(communities.length > 0 ? { communities } : {}),
       status: connectionStatus({
         grant: view.state,
         accountUnknown: view.accountUnknown === true,

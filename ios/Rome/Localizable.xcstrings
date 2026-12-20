@@ -10483,62 +10483,32 @@
         }
       }
     },
-    "Connect on the web" : {
+    "Connect it on the web: open Settings → Connections in a browser." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在网页上连接"
+            "value" : "请在网页上连接：用浏览器打开「设置 → 连接」。"
           }
         }
       }
     },
-    "Add another account on the web" : {
+    "Manage it on the web: open Settings → Connections in a browser." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在网页上添加另一个账户"
+            "value" : "请在网页上管理：用浏览器打开「设置 → 连接」。"
           }
         }
       }
     },
-    "Reconnect on the web" : {
+    "Reconnect it on the web: open Settings → Connections in a browser." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在网页上重新连接"
-          }
-        }
-      }
-    },
-    "On a computer" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在电脑上"
-          }
-        }
-      }
-    },
-    "Do this on a computer: open Settings → Connections on the web." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请在电脑上打开网页版的「设置 → 连接」完成。"
-          }
-        }
-      }
-    },
-    "Manage on the web" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在网页上管理"
+            "value" : "请在网页上重新连接：用浏览器打开「设置 → 连接」。"
           }
         }
       }
