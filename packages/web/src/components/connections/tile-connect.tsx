@@ -207,15 +207,26 @@ export function TileConnect({
   // Connect waits for it: a start that reached the server first would rejoin
   // the setup being cancelled, and the cancel would then end it.
   const cancel = () => {
-    if (setup.cid) {
+    if (cid) {
       setCancelling(true);
-      void cancelSetup(setup.cid)
+      void cancelSetup(cid)
         .catch(() => null)
         // The setup can connect before the cancel reaches it, as when a QR
         // was scanned since the last poll. The runner was reset, so this is
         // the only place that hears it.
         .then((ended) => {
-          if (ended?.status !== "done") return;
+          if (ended === null) {
+            // Not known to be cancelled: it may still connect, so follow it
+            // and say so if it does. A setup the server no longer has ends
+            // the follow at its first poll.
+            void followToEnd(
+              cid,
+              () => finished(null),
+              () => {},
+            );
+            return;
+          }
+          if (ended.status !== "done") return;
           noticeEnded(ended, t("connections.accounts.endedAnother"));
           finished(ended.grant?.connectionId ?? null);
         })
