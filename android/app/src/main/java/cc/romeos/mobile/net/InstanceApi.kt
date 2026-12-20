@@ -8,6 +8,7 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -117,6 +118,7 @@ class InstanceSession(
 class InstanceApi(
     val session: InstanceSession,
     client: OkHttpClient = Http.client,
+    private val callDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** The language the app shows, as the instance names it ("en" or "zh-CN"). */
     private val language: () -> String = { LanguageSync.code(Locale.getDefault().language) },
 ) : UpgradeBackend {
@@ -150,7 +152,7 @@ class InstanceApi(
     suspend fun call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?> = emptyMap()): String {
         // A preview's session: the call waits here, holding no thread, and takes the open's token after.
         session.ready()
-        return withContext(Dispatchers.IO) {
+        return withContext(callDispatcher) {
             val client = if (path == VAULT_GRANTS) noRedirectHttp else http
             var token = session.token
             repeat(2) { attempt ->

@@ -116,6 +116,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}) {
+    val chat by workspace.current.collectAsStateWithLifecycle()
     val name by workspace.agentName.collectAsStateWithLifecycle()
     val tasks by workspace.tasks.collectAsStateWithLifecycle()
     val outputs by workspace.outputs.collectAsStateWithLifecycle()
@@ -133,12 +134,12 @@ fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}
                 state = fold.state,
                 name = shownName,
                 onClose = workspace::closeAgentPage,
-                mascot = { modifier ->
+                mascot = {
                     MascotAvatar(
                         AgentHeaderSize.Disc,
                         busy = false,
                         pokes = pokes,
-                        modifier = modifier.pointerInput(Unit) {
+                        modifier = Modifier.agentAvatar(chat).pointerInput(Unit) {
                             detectTapGestures {
                                 pokes += 1
                                 if (streak.tap(System.nanoTime() / 1e9)) onGame(currentName)
@@ -765,7 +766,7 @@ private object AgentHeaderSize {
     val Bar = 64.dp
     /** The mascot's disc, open. */
     val Disc = 88.dp
-    /** The mascot's disc in the folded row, the chat header's avatar's size. */
+    /** The mascot's disc in the folded row. */
     val SmallDisc = 32.dp
     /** The close button's top and the disc's, open. */
     val Top = 8.dp
@@ -780,27 +781,18 @@ private object AgentHeaderSize {
 /**
  * The close button, the mascot and the name. Open, the disc stands centred with its top level with
  * the close button's and the name under it; as [state] folds, the disc shrinks and the name eases
- * into one centred row with it, the top bar's height. Both are drawn at their open size and scaled,
- * so the fold only moves and scales them, frame by frame, without composing again.
+ * into one centred row with it, the top bar's height.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AgentHeader(state: TopAppBarState, name: String, onClose: () -> Unit, mascot: @Composable (Modifier) -> Unit) {
+private fun AgentHeader(state: TopAppBarState, name: String, onClose: () -> Unit, mascot: @Composable () -> Unit) {
     val nameStyle = MaterialTheme.typography.headlineSmall
     // Folded, the name is a top bar's title.
     val nameScale = MaterialTheme.typography.titleLarge.fontSize.value / nameStyle.fontSize.value
-    val discScale = AgentHeaderSize.SmallDisc / AgentHeaderSize.Disc
     Layout(
         content = {
             IconButton(onClick = onClose) { Icon(RomeIcons.Close, contentDescription = stringResource(R.string.close)) }
-            mascot(
-                Modifier.graphicsLayer {
-                    val scale = lerp(1f, discScale, state.collapsedFraction)
-                    scaleX = scale
-                    scaleY = scale
-                    transformOrigin = TransformOrigin(0f, 0f)
-                },
-            )
+            mascot()
             Text(
                 name,
                 style = nameStyle,
@@ -823,14 +815,17 @@ private fun AgentHeader(state: TopAppBarState, name: String, onClose: () -> Unit
         val bar = AgentHeaderSize.Bar.roundToPx()
         val top = AgentHeaderSize.Top.roundToPx()
         val close = measurables[0].measure(Constraints())
-        val disc = measurables[1].measure(Constraints())
+        val fullDisc = AgentHeaderSize.Disc.roundToPx()
         val text = measurables[2].measure(Constraints(maxWidth = (width - 2 * AgentHeaderSize.Side.roundToPx()).coerceAtLeast(0)))
-        val nameTop = top + disc.height + AgentHeaderSize.NameGap.roundToPx()
+        val nameTop = top + fullDisc + AgentHeaderSize.NameGap.roundToPx()
         val open = nameTop + text.height + AgentHeaderSize.Bottom.roundToPx()
         // How far the header folds: from its open height to the bar's.
         val limit = (bar - open).toFloat()
         if (state.heightOffsetLimit != limit) state.heightOffsetLimit = limit
         val fraction = state.collapsedFraction
+        // The shared element needs the visible size when closing from a folded header.
+        val diameter = lerp(fullDisc, AgentHeaderSize.SmallDisc.roundToPx(), fraction)
+        val disc = measurables[1].measure(Constraints.fixed(diameter, diameter))
         val height = (open + state.heightOffset).roundToInt().coerceIn(bar, open)
         layout(width, height) {
             close.place(4.dp.roundToPx(), (bar - close.height) / 2)
@@ -839,7 +834,7 @@ private fun AgentHeader(state: TopAppBarState, name: String, onClose: () -> Unit
             val textHeight = text.height * nameScale
             val rowStart = (width - (small + AgentHeaderSize.RowGap.toPx() + textWidth)) / 2
             disc.place(
-                lerp((width - disc.width) / 2f, rowStart, fraction).roundToInt(),
+                lerp((width - fullDisc) / 2f, rowStart, fraction).roundToInt(),
                 lerp(top.toFloat(), (bar - small) / 2, fraction).roundToInt(),
             )
             text.place(
