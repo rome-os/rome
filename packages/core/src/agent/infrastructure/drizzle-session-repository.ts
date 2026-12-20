@@ -2,6 +2,7 @@
 // `session_turn_checkpoints`. Port: agent/domain/session-repository.ts.
 // Aggregate: agent/domain/session.ts.
 
+import type { TurnTier } from "../domain/turn-tier.js";
 import { and, desc, eq, gte, isNotNull } from "drizzle-orm";
 import type { DrizzleDb, DrizzleTx } from "../../db/index.js";
 import { sessions, sessionTurnCheckpoints } from "../../db/schema.js";
@@ -276,6 +277,7 @@ function restore(row: SessionRow): Session {
     supersededFor: row.supersededFor,
     handoff: row.handoff,
     contextTokens: row.contextTokens,
+    workTier: isTurnTier(row.workTier) ? row.workTier : null,
     createdAt: row.createdAt,
     lastActiveAt: row.lastActiveAt,
   });
@@ -298,6 +300,7 @@ function writeChanges(
   if (changes.has("workingDir")) columns.workingDir = state.workingDir;
   if (changes.has("contextTokens")) columns.contextTokens = state.contextTokens;
   if (changes.has("setup")) columns.setup = state.setup;
+  if (changes.has("workTier")) columns.workTier = state.workTier ?? null;
   if (changes.has("lastActiveAt")) columns.lastActiveAt = state.lastActiveAt;
   // A completion is final. A stale instance that still believes the session is
   // active never writes that belief back.
@@ -330,8 +333,15 @@ function toRow(state: SessionState): typeof sessions.$inferInsert {
     supersededFor: state.supersededFor,
     handoff: state.handoff,
     contextTokens: state.contextTokens,
+    workTier: state.workTier ?? null,
     createdAt: state.createdAt,
     lastActiveAt: state.lastActiveAt,
     status: state.status,
   };
+}
+
+/** A stored tier Rome knows; any other value reads as none, so its
+ *  continuations are limited. */
+function isTurnTier(value: string | null): value is TurnTier {
+  return value === "team" || value === "rome" || value === "community" || value === "event";
 }

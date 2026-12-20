@@ -1247,6 +1247,13 @@
       "when": 1797594657129,
       "tag": "0178_watch_state",
       "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "6",
+      "when": 1797754040384,
+      "tag": "0179_session_work_tier",
+      "breakpoints": true
     }
   ]
 }

@@ -3115,6 +3115,53 @@ describe("AgentRunner", () => {
       await manager.shutdown();
     });
 
+    it("runs a continuation at the tier of the work it carries on, limited when none is known", async () => {
+      const prompts: string[] = [];
+      const provider: ModelProvider = {
+        id: "anthropic",
+        builtinTools: new Set(),
+        async openSession(params) {
+          return createSessionFromRun(
+            "anthropic",
+            async function* ({ prompt }) {
+              prompts.push(prompt);
+              yield { type: "result", content: "ok" };
+            },
+            params,
+          );
+        },
+      };
+      const manager = createSessions(
+        managerDeps(createTestModelResolver({ providers: [provider] })),
+        { keepAliveAcrossTurns: true },
+      );
+      const key = { agentName: "test-main", channelThreadKey: "webchat:continuations" };
+      const turn = async (options: Parameters<AgentSession["submit"]>[1]) => {
+        const session = await manager.open(key);
+        const receipt = session.submit({ prompt: "go" }, { priority: "after", ...options });
+        await collectMessages((await receipt.turn).events());
+        return prompts.at(-1) ?? "";
+      };
+      const guardian = { kind: "guardian", userId: "seat" };
+      const tao = { kind: "community", account: { platform: "discord", id: "tao" } };
+      // Nothing ran yet: a continuation's work is not known, so it is limited.
+      expect(await turn({ origin: "continuation", actor: guardian })).toContain(
+        '<turn_tier tier="event"/>',
+      );
+      await turn({ actor: tao });
+      expect(await turn({ origin: "continuation", actor: guardian })).toContain(
+        '<turn_tier tier="community"/>',
+      );
+      // The record outlives the open session.
+      await manager.find(key)?.close("idle");
+      expect(await turn({ origin: "continuation", actor: guardian })).toContain(
+        '<turn_tier tier="community"/>',
+      );
+      await turn({ actor: guardian });
+      expect(await turn({ origin: "continuation", actor: guardian })).not.toContain("<turn_tier");
+      await manager.shutdown();
+    });
+
     describe("a Claude turn a now input follows", () => {
       // A Claude stop ends with the adapter's own result, which marks the turn
       // stopped; a turn the model finished first ends with its real result.

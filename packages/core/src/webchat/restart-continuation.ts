@@ -86,6 +86,8 @@ export async function continueInterruptedTurns(
           inputLabel: "Restart recovery",
           // It carries on the chat's own work: a message meanwhile joins it.
           continues: true,
+          // At that work's tier (docs/design/access.md).
+          origin: "continuation",
           shouldRun: () => repo.canContinueAfterRestart(turn),
           ...(actor ? { actor } : {}),
         },

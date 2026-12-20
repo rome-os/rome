@@ -13,7 +13,7 @@ import {
 } from "./webchat/usage-limit-continuation.js";
 import { webchatSessionKey } from "./core/agent-session-key.js";
 import { createChatProviders, type ChatProviders } from "./webchat/chat-providers.js";
-import { type ChatTurnFailure, createProviderFailures } from "./webchat/provider-failures.js";
+import { createProviderFailures } from "./webchat/provider-failures.js";
 import { ChatSessionSettings } from "./webchat/chat-session-settings.js";
 import { AgentRecordedSessions } from "./sessions/agent-recorded-sessions.js";
 import { SessionRecords } from "./sessions/session-records.js";
@@ -2096,7 +2096,6 @@ async function main() {
             agentName: event.turn.agentName,
             sessionId: event.turn.sessionId,
             turnId: event.turn.turnId,
-            ...(event.limited ? { limited: event.limited as ChatTurnFailure["limited"] } : {}),
             failure: {
               kind: "resolution",
               payload: {
@@ -2144,7 +2143,6 @@ async function main() {
           sessionId: event.turn.sessionId,
           turnId: event.turn.turnId,
           failure: { kind: "turn", failure: event.output.failure },
-          ...(event.limited ? { limited: event.limited as ChatTurnFailure["limited"] } : {}),
         })
         .catch((error: unknown) =>
           log.warn("provider failure handling failed", { error: String(error) }),
@@ -2256,13 +2254,9 @@ async function main() {
   }
   startConciergeEvents(concierge, turnListeners, {
     // What the Concierge's own retry or model move could not get past shows a card.
-    unrecovered: ({ limited, ...failed }) =>
+    unrecovered: (failed) =>
       providerFailures.failed(
-        {
-          ...failed,
-          failure: { kind: "turn", failure: failed.failure },
-          ...(limited ? { limited: limited as ChatTurnFailure["limited"] } : {}),
-        },
+        { ...failed, failure: { kind: "turn", failure: failed.failure } },
         { final: true },
       ),
   });

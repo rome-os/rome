@@ -1,6 +1,7 @@
 // The Session aggregate: one agent's conversation from one reset to the next.
 // Vocabulary: docs/concepts/sessions.md. Repository port: ./session-repository.ts.
 
+import type { TurnTier } from "./turn-tier.js";
 import { v7 as uuidv7 } from "uuid";
 
 export type SessionId = string;
@@ -82,6 +83,10 @@ export interface SessionState {
   handoff: string | null;
   /** The context's size at the last turn that reported one, in tokens, or null. */
   contextTokens: number | null;
+  /** The tier of the last turn that was not a continuation: what a retry, a
+   *  reminder or a recovery carries on (docs/design/access.md). Absent or null
+   *  when none ran, and then a continuation's tools are limited. */
+  workTier?: TurnTier | null;
   createdAt: Date;
   lastActiveAt: Date;
 }
@@ -97,7 +102,8 @@ export type SessionChange =
   | "lastActiveAt"
   | "status"
   | "contextTokens"
-  | "setup";
+  | "setup"
+  | "workTier";
 
 /**
  * One agent's conversation from one reset to the next: the agent, what it last
@@ -133,6 +139,7 @@ export class Session {
       supersededFor: null,
       handoff: null,
       contextTokens: null,
+      workTier: null,
       createdAt: now,
       lastActiveAt: now,
     });
@@ -209,6 +216,17 @@ export class Session {
    */
   get contextTokens(): number | null {
     return this.state.contextTokens;
+  }
+  /** The tier of the last turn that was not a continuation, or null when none ran. */
+  get workTier(): TurnTier | null {
+    return this.state.workTier ?? null;
+  }
+  /** Records the tier of a turn that is not a continuation. True when it changed. */
+  recordWorkTier(tier: TurnTier): boolean {
+    if (this.state.workTier === tier) return false;
+    this.state.workTier = tier;
+    this.changes.add("workTier");
+    return true;
   }
   get createdAt(): Date {
     return this.state.createdAt;

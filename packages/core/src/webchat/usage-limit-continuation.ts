@@ -171,6 +171,8 @@ export function startUsageLimitContinuation(options: UsageLimitContinuationOptio
             inputLabel: "Usage limit recovery",
             // It carries on the chat's own work: a message meanwhile joins it.
             continues: true,
+            // At that work's tier (docs/design/access.md).
+            origin: "continuation",
             ...(actor ? { actor } : {}),
             shouldRun: () => {
               const run = !stopped && available(provider) && repo.canContinueAfterUsageLimit(turn);

@@ -72,6 +72,9 @@ export const sessions = sqliteTable(
     /** How many tokens the provider's context held at the session's last
      *  turn that reported it. Null until one does. */
     contextTokens: integer("context_tokens"),
+    /** The tier of the session's last turn that was not a continuation
+     *  (docs/design/access.md). Null when none ran. */
+    workTier: text("work_tier"),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
     lastActiveAt: integer("last_active_at", { mode: "timestamp" }).notNull(),
     status: text("status", {

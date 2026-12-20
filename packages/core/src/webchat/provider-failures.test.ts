@@ -376,33 +376,14 @@ describe("automatic recovery, the same in every chat", () => {
     expect(h.runs.map((run) => run.threadId)).toEqual(["main"]);
   });
 
-  it("retries a turn with limited tools at its own tier, never the chat owner's", async () => {
+  it("runs its retry as a continuation, which runs at the failed work's tier", async () => {
     const h = harness(
-      { main: { agentName: "concierge" }, visitors: { agentName: "concierge" } },
+      { main: { agentName: "concierge" } },
       { anthropic: reportOf("available", { usageLimited: false }) },
     );
-    await h.failures.failed({
-      chatId: "main",
-      agentName: "concierge",
-      turnId: "t-alert",
-      failure: { kind: "turn", failure: temporary },
-      limited: { tier: "event" },
-    });
-    const tao = { kind: "community", account: { platform: "discord", id: "tao" } } as never;
-    // A chat whose owner would otherwise lend the retry their own tools.
-    await h.failures.failed({
-      chatId: "visitors",
-      agentName: "concierge",
-      turnId: "t-tao",
-      failure: { kind: "turn", failure: temporary },
-      limited: { tier: "community", actor: tao },
-    });
+    await h.fail("main", temporary);
     await flush();
-    expect(h.runs).toEqual([
-      expect.objectContaining({ threadId: "main", origin: "event" }),
-      expect.objectContaining({ threadId: "visitors", actor: tao }),
-    ]);
-    expect(h.runs[0]).not.toHaveProperty("actor");
+    expect(h.runs).toEqual([expect.objectContaining({ threadId: "main", origin: "continuation" })]);
   });
 
   it("cards the retry's failure as final, from the turn's own end event", async () => {
@@ -966,31 +947,6 @@ describe("a card's button", () => {
     await flush();
     expect(after.runs).toEqual([]);
     expect(await after.failures.cards()).toHaveLength(1);
-  });
-
-  it("keeps a limited turn's tier on its card, through a restart", async () => {
-    const reports: ModelAccountReports = {
-      anthropic: reportOf("usage_limit_reached"),
-      openai: reportOf("available"),
-    };
-    const first = harness({ visitors: {} }, reports);
-    await first.failures.failed({
-      chatId: "visitors",
-      agentName: "main",
-      turnId: "t-alert",
-      failure: { kind: "turn", failure: quota },
-      limited: { tier: "event" },
-    });
-    first.failures.stop();
-    // A new start knows nothing in memory: the card's own record holds the tier.
-    const after = harness({ visitors: {} }, reports, { settings: first.settings });
-    const [card] = await after.failures.cards();
-    await after.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" });
-    await flush();
-    expect(after.runs).toEqual([
-      expect.objectContaining({ threadId: "visitors", origin: "event" }),
-    ]);
-    expect(after.runs[0]).not.toHaveProperty("actor");
   });
 
   it("acts for the chat's owner, as a continuation does", async () => {

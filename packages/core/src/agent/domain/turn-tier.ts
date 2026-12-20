@@ -11,17 +11,35 @@ import type { TurnActor } from "./turn-facts.js";
  */
 export type TurnTier = "team" | "rome" | "community" | "event";
 
-/** What started a turn no person asked for. Only `event` changes its tier. */
-export type TurnOrigin = "event";
+/**
+ * What started a turn no person asked for, when that decides its tier.
+ * `event`: something from outside. `continuation`: Rome carrying on earlier
+ * work, such as a retry, a reminder or a recovery, which runs at the tier of
+ * the work it carries on ({@link continuationTier}).
+ */
+export type TurnOrigin = "event" | "continuation";
 
 const RANK: Readonly<Record<TurnTier, number>> = { community: 0, event: 1, rome: 2, team: 3 };
 
 /** The tier of one input, from who asked and what started it. */
 export function tierOf(actor: TurnActor | undefined, origin?: TurnOrigin): TurnTier {
   if (actor?.kind === "community") return "community";
-  if (origin === "event") return "event";
+  // A continuation whose work is not known is limited, never full.
+  if (origin === "event" || origin === "continuation") return "event";
   if (actor?.kind === "guardian" || actor?.kind === "visitor") return "team";
   return "rome";
+}
+
+/**
+ * The tier a continuation runs at: that of the work it carries on, the last
+ * turn of its session that was not a continuation. Work of a limited tier
+ * keeps it; full work takes the tier of who the continuation acts for; work
+ * that is not known is limited.
+ */
+export function continuationTier(work: TurnTier | null, actor: TurnActor | undefined): TurnTier {
+  if (work === null) return "event";
+  if (isLimitedTier(work)) return work;
+  return tierOf(actor);
 }
 
 /** The tier of a turn that holds every one of `tiers`: the lowest of them. */

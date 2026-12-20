@@ -7,7 +7,6 @@ import { RESOLVED_BY_EXPIRY, RESOLVED_BY_STOP } from "./approval-expiry.js";
 import type { AgentTurnFailure, AgentTurnFinishedEvent } from "@rome-os/app-runtime";
 import { CONCIERGE_DONE_DAYS } from "@rome/api-types/concierge";
 import type { AgentTurnFailedBeforeStart, EndedAgentTurn, TurnListeners } from "../agent/index.js";
-import type { SessionActor } from "../access/session-actor.js";
 import { createLogger } from "../logger.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt, shouldNudge } from "./nudge.js";
 import {
@@ -355,8 +354,6 @@ export function startConciergeEvents(
       sessionId: string;
       turnId: string;
       failure: AgentTurnFailure;
-      /** The failed turn's tools were limited: its card's retry is limited too. */
-      limited?: EndedAgentTurn["limited"];
     }) => Promise<void>;
   } = {},
 ): () => void {
@@ -639,7 +636,7 @@ export function startConciergeEvents(
           await service.runSystemTurn(
             chatId,
             quotaRecoveryPrompt(input.provider === "openai" ? "Codex" : "Claude", kind, sameThread),
-            limitedAs(event),
+            CONTINUATION,
           );
           return chain.finished;
         };
@@ -673,9 +670,6 @@ export function startConciergeEvents(
               sessionId: unrecovered.turn.sessionId,
               turnId: unrecovered.turn.turnId,
               failure: stopped,
-              ...((unrecovered.limited ?? event.limited)
-                ? { limited: unrecovered.limited ?? event.limited }
-                : {}),
             })
             .catch((error: unknown) =>
               log.warn("provider failure card failed", { chatId, error: String(error) }),
@@ -702,7 +696,7 @@ export function startConciergeEvents(
       const running = {} as { finished?: EndedAgentTurn };
       remindersRunning.set(chatId, running);
       try {
-        await service.runSystemTurn(chatId, NUDGE_PROMPT, limitedAs(event));
+        await service.runSystemTurn(chatId, NUDGE_PROMPT, CONTINUATION);
       } finally {
         remindersRunning.delete(chatId);
       }
@@ -1073,7 +1067,7 @@ export function startConciergeEvents(
       const running: { finished?: string } = {};
       connectionReminders.set(place, running);
       try {
-        await service.runSystemTurn(chatId, NUDGE_PROMPT, limitedAs(event));
+        await service.runSystemTurn(chatId, NUDGE_PROMPT, CONTINUATION);
       } finally {
         connectionReminders.delete(place);
       }
@@ -1323,16 +1317,8 @@ function startActivity(service: ConciergeService, coalescer: TaskEventCoalescer)
 }
 
 /**
- * The options of a reminder or a recovery of turn `ended`. It carries on that
- * turn's work, so it runs at that turn's tier: a community account's for the
- * same account, an outside event's as one (docs/design/access.md).
+ * The options of a reminder or a recovery: it carries on a turn's work, so it
+ * runs at the tier of that work, which its session records, and limited when
+ * the session knows none (docs/design/access.md).
  */
-function limitedAs(
-  ended: EndedAgentTurn,
-): { origin: "event" } | { actor: SessionActor } | undefined {
-  const limited = ended.limited;
-  if (!limited) return undefined;
-  return limited.tier === "community" && limited.actor
-    ? { actor: limited.actor as SessionActor }
-    : { origin: "event" };
-}
+const CONTINUATION = { origin: "continuation" } as const;

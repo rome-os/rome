@@ -117,7 +117,6 @@ import { OWNERS_BY_ROLE, type ConciergeOwners, type OwnerProfile } from "./owner
 import { serviceIconUrls } from "@rome/api-types/service-icons";
 import { guardianNow } from "./alerts.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
-import type { SessionActor } from "../access/session-actor.js";
 
 const log = createLogger("concierge");
 
@@ -607,11 +606,9 @@ export interface SystemTurnOptions {
   /** The turn's reasoning effort over the Concierge's own. Absent, the Concierge's. */
   reasoningEffort?: "low" | "high";
   /** `event` when something from outside started the turn, such as a mail
-   *  alert or a digest: its tools are limited (docs/design/access.md). */
-  origin?: "event";
-  /** Whom the turn acts for, such as the community account whose turn a
-   *  reminder carries on. Absent, no one. */
-  actor?: SessionActor;
+   *  alert or a digest; `continuation` when it carries on earlier work, such
+   *  as a reminder or a recovery (docs/design/access.md). */
+  origin?: "event" | "continuation";
 }
 
 /**

@@ -52,6 +52,7 @@ import {
 import { type ForkOpening, type ForkRequest, keepsFork, openFork } from "../domain/fork.js";
 import { type TurnFacts, type PushLevel, type TurnActor, sameActor } from "../domain/turn-facts.js";
 import {
+  continuationTier,
   isLimitedTier,
   sameTools,
   tierOf,
@@ -3781,7 +3782,6 @@ class AgentSessionImpl implements AgentSession {
           }),
           error: terminal.error,
           failure: failureFieldsOf(terminal),
-          ...limitedOf(sink),
         });
       }
       return;
@@ -3821,7 +3821,6 @@ class AgentSessionImpl implements AgentSession {
       },
       // A `now` input stopped it, not its owner: the next turn carries its work.
       ...(sink.lifecycleInterrupted && !sink.stoppedByGuardian ? { handedOn: true } : {}),
-      ...limitedOf(sink),
     });
   }
 
@@ -4131,7 +4130,13 @@ class AgentSessionImpl implements AgentSession {
 
   submit(input: AgentTurnInput, options: SubmitOptions = {}): AgentInputReceipt {
     if (this.status === "closed") throw new Error(`AgentSession ${this.sessionId} is closed`);
-    const { priority = "next", onInputStatus, ...turnOptions } = options;
+    const { priority = "next", onInputStatus, ...asked } = options;
+    // A continuation runs at the tier of the work it carries on, read from
+    // the session's one record of it (docs/design/access.md).
+    const turnOptions: SendTurnOptions =
+      asked.origin === "continuation"
+        ? { ...asked, tier: continuationTier(this.session.workTier, asked.actor) }
+        : asked;
     // Observe before the queue synchronously stops a superseded turn. A changed
     // scope revokes old callbacks even if another input restores it before delivery.
     const sameScope = this.observeTaskInputScope(turnOptions);
@@ -4256,6 +4261,16 @@ class AgentSessionImpl implements AgentSession {
       ...this.spanAttributes,
     };
     sink.romeAttrs = romeAttrs;
+    // The session's one record of the work a continuation carries on: the
+    // tier of the last turn that was none (docs/design/access.md).
+    if (options?.origin !== "continuation" && this.session.recordWorkTier(sink.tier)) {
+      void this.deps.sessionRepository.save(this.session).catch((error: unknown) =>
+        this.log.warn("the session's work tier could not be saved", {
+          sessionId: this.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
 
     const span = trace.getTracer("rome").startSpan(`agent:${this.key.agentName}`, {
       attributes: {
@@ -4970,13 +4985,4 @@ function earliestOf<M extends { at: Date; id: number }>(
 /** An agent that gets none of ChatGPT's apps on Codex: the Concierge and a visitor's agent. */
 function skipsChatgptApps(definition: AgentDefinition): boolean {
   return Boolean(definition.policy?.delegatesWork || definition.policy?.appOnly);
-}
-
-/** A limited turn's tier and actor, for the events a recovery of it reads. */
-function limitedOf(sink: Pick<TurnSink, "tier" | "actor">): {
-  limited?: { tier: "community" | "event"; actor?: TurnActor };
-} {
-  return isLimitedTier(sink.tier)
-    ? { limited: { tier: sink.tier, ...(sink.actor ? { actor: sink.actor } : {}) } }
-    : {};
 }

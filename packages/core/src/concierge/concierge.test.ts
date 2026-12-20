@@ -639,8 +639,6 @@ function setup(
     startedAt?: string;
     /** A newer input cut the turn short and took its work on. */
     handedOn?: boolean;
-    /** The turn's tools were limited, at this tier, for this actor. */
-    limited?: { tier: "community" | "event"; actor?: SessionActor };
     /** Where the turn ran, when not the dashboard chat `chatId`. */
     threadContext?: { channel: string; threadId: string };
   }) => {
@@ -648,7 +646,6 @@ function setup(
     for (const listener of listeners) {
       listener({
         ...(event.handedOn ? { handedOn: true } : {}),
-        ...(event.limited ? { limited: event.limited } : {}),
         type: "agent-turn-finished",
         version: 1,
         turn: {
@@ -6230,33 +6227,16 @@ describe("Concierge events", () => {
     expect(s.backendTurns.map((turn) => turn.prompt)).toEqual([MAIN_LINE + NUDGE_PROMPT]);
   });
 
-  it("reminds a turn with limited tools at its own tier", async () => {
+  it("reminds a turn as a continuation, which runs at its work's tier", async () => {
     const s = setup();
     await s.finish({
       turnId: "alert-1",
       agentName: CONCIERGE_AGENT_ID,
       chatId: CONCIERGE_CHAT,
       text: "hi",
-      limited: { tier: "event" },
     });
     expect(s.backendTurns.map((turn) => turn.prompt)).toEqual([MAIN_LINE + NUDGE_PROMPT]);
-    expect(s.turnOptions.at(-1)).toMatchObject({ origin: "event" });
-    // A community account's turn is reminded as that account's, which reads no mail.
-    const tao = {
-      kind: "community",
-      account: { platform: "discord", id: "tao" },
-      installationId: "inst-1",
-      role: "member",
-    } as SessionActor;
-    await s.finish({
-      turnId: "community-1",
-      agentName: CONCIERGE_AGENT_ID,
-      chatId: CONCIERGE_CHAT,
-      text: "hi",
-      limited: { tier: "community", actor: tao },
-    });
-    expect(s.turnOptions.at(-1)).toEqual(expect.objectContaining({ actor: tao }));
-    expect(s.turnOptions.at(-1)).not.toHaveProperty("origin");
+    expect(s.turnOptions.at(-1)).toMatchObject({ origin: "continuation" });
   });
 
   it("reminds a Concierge turn that ended on unsent text, once", async () => {
@@ -7261,53 +7241,16 @@ describe("Concierge provider recovery", () => {
     expect(s.backendTurns).toHaveLength(1);
     expect(s.answered("g1")).toBe(answered);
   });
-  it("retries a failed turn with limited tools with limited tools too", async () => {
+  it("retries a failed turn as a continuation, which runs at its work's tier", async () => {
     const { s } = await prepared({ delay: async () => {} });
     s.onBackendTurn(() => {
       void finish(s, undefined, "retry");
     });
-    await s.finish({
-      turnId: "alert-failed",
-      agentName: CONCIERGE_AGENT_ID,
-      chatId: CONCIERGE_CHAT,
-      status: "error",
-      failure: failure("Repeated 529 Overloaded errors"),
-      text: "done",
-      limited: { tier: "event" },
-    });
+    await finish(s, failure("Repeated 529 Overloaded errors"));
     await s.settle();
     expect(s.backendTurns).toHaveLength(1);
-    expect(s.turnOptions.at(-1)).toMatchObject({ origin: "event" });
+    expect(s.turnOptions.at(-1)).toMatchObject({ origin: "continuation" });
   });
-  it("hands a failed limited retry to its card with the turn's tier", async () => {
-    const unrecovered = rs.fn(async () => {});
-    const { s } = await prepared({ delay: async () => {}, unrecovered });
-    s.onBackendTurn(() => {
-      void s.finish({
-        turnId: "retry",
-        agentName: CONCIERGE_AGENT_ID,
-        chatId: CONCIERGE_CHAT,
-        status: "error",
-        failure: failure("Repeated 529 Overloaded errors"),
-        text: "done",
-        limited: { tier: "event" },
-      });
-    });
-    await s.finish({
-      turnId: "alert-failed",
-      agentName: CONCIERGE_AGENT_ID,
-      chatId: CONCIERGE_CHAT,
-      status: "error",
-      failure: failure("Repeated 529 Overloaded errors"),
-      text: "done",
-      limited: { tier: "event" },
-    });
-    await s.settle();
-    expect(unrecovered).toHaveBeenCalledWith(
-      expect.objectContaining({ turnId: "retry", limited: { tier: "event" } }),
-    );
-  });
-
   it("waits about thirty seconds before one same-model retry, then stops on success", async () => {
     let release!: () => void;
     const delay = rs.fn(

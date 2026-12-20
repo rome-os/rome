@@ -24,10 +24,11 @@ export interface BackendTurnOptions {
   pushLevel?: NotifyLevel;
   /** Who the turn acts for: the person whose routine or action woke it. Absent, no one. */
   actor?: SessionActor;
-  /** What started the turn when no person did, when that limits its tools
-   *  (docs/design/access.md). `event`: something from outside, such as
-   *  a mail alert. */
-  origin?: "event";
+  /** What started the turn when no person did, when that decides its tools
+   *  (docs/design/access.md). `event`: something from outside, such as a
+   *  mail alert. `continuation`: Rome carrying on earlier work, such as a
+   *  retry, at that work's tier. */
+  origin?: "event" | "continuation";
   /** The reasoning effort of this turn alone (RunParams.reasoningEffort). Absent, the session's. */
   reasoningEffort?: ReasoningEffort;
   /** The guardian asked for this turn just now, as with a card's Retry (RunParams.askedByGuardian). */
