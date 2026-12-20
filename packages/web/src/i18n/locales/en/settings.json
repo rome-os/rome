@@ -200,7 +200,8 @@
       "finishSetupOf": "Finish setting up {{name}}",
       "openShort": "Open",
       "disconnectConfirm": "Disconnect {{name}}",
-      "disconnected": "Disconnected {{name}}."
+      "disconnected": "Disconnected {{name}}.",
+      "disconnectedUnnamed": "Disconnected the account."
     },
     "tile": {
       "fix": "Resolve",
@@ -663,7 +664,7 @@
     "reconnect": "Reconnect",
     "disconnectConfirmTitle": "Disconnect {{name}}?",
     "disconnectConfirmTitleUnnamed": "Disconnect this account?",
-    "disconnectConfirmBody": "Rome loses access to the account and stops answering in its chats. If you connect it again, it starts with no chats.",
+    "disconnectConfirmBody": "Rome loses access to the account and stops answering in its chats. If you connect the same account again, its chats keep their history.",
     "status": {
       "connected": "Connected",
       "disconnected": "Disconnected",
@@ -689,7 +690,7 @@
       "removing": "Removing…",
       "removeNamed": "Remove {{name}}",
       "removeConfirmTitle": "Remove Rome from {{name}}?",
-      "removeConfirmBody": "This disconnects Slack. Rome stops answering in this workspace, direct messages included. If you add Rome again, it starts with no chats."
+      "removeConfirmBody": "This disconnects Slack. Rome stops answering in this workspace, direct messages included. If you add Rome to the same workspace again, its chats keep their history."
     },
     "discordApp": {
       "link": "Link Discord",
@@ -709,7 +710,7 @@
       "removeBody": "Rome stops answering in this server, and people there can no longer @mention it. To bring it back, add it to the server again.",
       "disconnect": "Disconnect Discord",
       "disconnectConfirmTitle": "Disconnect Discord?",
-      "disconnectConfirmBody": "This Rome leaves all of its Discord servers and stops answering there, and direct messages to it on Discord stop too. If you connect it again, it starts with no chats."
+      "disconnectConfirmBody": "This Rome leaves all of its Discord servers and stops answering there, and direct messages to it on Discord stop too. If you connect the same bot again, its chats keep their history."
     },
     "community": {
       "trust": {

@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, User } from "lucide-react";
-import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ConnectionSlotCard, SlotCeremonyFrame } from "@/components/connection-slot-card";
-import { warnIfAccessKept } from "@/components/connections/access-kept-warning";
+import {
+  AccountActions,
+  disconnectCost,
+  useDisconnect,
+} from "@/components/connections/account-actions";
 import {
   SetupRenderer,
   StandardSetupRenderer,
@@ -13,7 +16,6 @@ import {
 } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connection-cards";
-import { revokeConnectionGrant } from "@/lib/connections-api";
 import { startPath } from "@rome/api-types/connection-kind-entries";
 import { reservePageTab } from "@/lib/external-page";
 import { DiscordAppView, openDiscordPage } from "@/components/connections/discord-app-view";
@@ -204,10 +206,6 @@ export function ChannelConnectCard({
   // account, and an account that connects again starts with no history.
   const broken = slot.status?.state === "broken";
 
-  const [disconnecting, setDisconnecting] = useState(false);
-  // Disconnecting cannot be undone, so the guardian confirms the cost first.
-  // An account an agent is linked to is removed with its chats.
-  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // A connect started from a click that also opens a page: whether the page is
@@ -267,51 +265,39 @@ export function ChannelConnectCard({
   // OAuthConnectionSection instead of parking on a dead "Cancelled + Try again" view.
   const activeSetup = setup.state && setup.state.status !== "cancelled" ? setup.state : null;
 
-  async function handleDisconnect() {
-    if (!slot.connectionId || !slot.grant) return;
-    setDisconnecting(true);
-    setError(null);
-    const result = await revokeConnectionGrant(slot.connectionId, slot.grant);
-    if (!result.ok) {
-      setError(
-        result.error || t(config.disconnectFailedKey ?? "channels.disconnectFailedFallback"),
-      );
-    } else {
-      // Drop any stale terminal setup state so the unconnected card offers a
-      // fresh Connect instead of the previous "done" view (no page reload).
-      // Warned first, so a refresh that fails still shows it.
-      warnIfAccessKept(result);
-      setup.reset();
-      await onRefresh();
-    }
-    setDisconnecting(false);
-  }
-
-  const disconnectButton = connected ? (
-    <Button
-      variant="destructive"
-      size="sm"
-      onClick={() => setConfirming(true)}
-      disabled={disconnecting}
-    >
-      {disconnecting ? t("common.disconnecting") : t("common.disconnect")}
-    </Button>
-  ) : undefined;
-  const disconnectAction =
-    broken && !activeSetup ? (
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button size="sm" onClick={() => setup.start(true)} disabled={setup.busy}>
-          {setup.busy ? t("common.connecting") : t("channels.reconnect")}
-        </Button>
-        {disconnectButton}
-      </div>
-    ) : (
-      disconnectButton
-    );
-
   const identityTitle = connected
     ? (slot.identity ?? (config.identityFallbackKey ? t(config.identityFallbackKey) : null))
     : null;
+  const { disconnect, disconnecting } = useDisconnect({
+    connectionId: slot.connectionId,
+    // A fallback title, such as "Rome" for Discord, does not name the account.
+    name: slot.identity,
+    // Drop any stale terminal setup state so the unconnected card offers a
+    // fresh Connect instead of the previous "done" view.
+    onDisconnected: async () => {
+      setError(null);
+      setup.reset();
+      await onRefresh();
+    },
+    onFailed: (message: string) =>
+      setError(message || t(config.disconnectFailedKey ?? "channels.disconnectFailedFallback")),
+  });
+
+  const accountActions = connected ? (
+    <AccountActions
+      name={slot.identity}
+      disconnect={disconnect}
+      disconnecting={disconnecting}
+      cost={disconnectCost(config.service, slot.link)}
+      reconnect={
+        broken && !activeSetup ? (
+          <Button size="sm" onClick={() => setup.start(true)} disabled={setup.busy}>
+            {setup.busy ? t("common.connecting") : t("channels.reconnect")}
+          </Button>
+        ) : undefined
+      }
+    />
+  ) : undefined;
 
   const setupRenderer = activeSetup ? (
     <SetupRenderer
@@ -324,28 +310,6 @@ export function ChannelConnectCard({
       renderPresenting={config.renderPresenting}
     />
   ) : null;
-
-  const confirmDialog = (
-    <RomeConfirmDialog
-      open={confirming}
-      destructive
-      title={
-        slot.identity
-          ? t("channels.disconnectConfirmTitle", { name: slot.identity })
-          : t("channels.disconnectConfirmTitleUnnamed")
-      }
-      description={
-        slot.link ? t("channels.disconnectConfirmBody") : t("channels.disconnectConfirmBodyAccess")
-      }
-      confirmLabel={t("common.disconnect")}
-      confirmDisabled={disconnecting}
-      onCancel={() => setConfirming(false)}
-      onConfirm={() => {
-        setConfirming(false);
-        void handleDisconnect();
-      }}
-    />
-  );
 
   // A working connection of a kind with its own view, such as one card per
   // Slack workspace or Discord server, draws that view in place of the card,
@@ -365,7 +329,7 @@ export function ChannelConnectCard({
               headerless
             />
           }
-          disconnect={() => void handleDisconnect()}
+          disconnect={() => void disconnect?.()}
           disconnecting={disconnecting}
         />
       </div>
@@ -381,11 +345,10 @@ export function ChannelConnectCard({
       icon={config.icon ?? <ConnectionBrandBadge connection={config.service} />}
       identityTitle={identityTitle}
       connectedSubtitle={connectionIdentitySubtitle(slot.display, identityTitle)}
-      action={disconnectAction}
+      action={accountActions}
       plain={Boolean(config.blurbKey) && !connected}
     >
       {error && <p className="text-aux text-destructive-fg">{error}</p>}
-      {confirmDialog}
 
       {broken && setup.error && !activeSetup ? (
         <p className="text-aux text-destructive-fg">{setup.error}</p>
