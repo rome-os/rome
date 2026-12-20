@@ -71,7 +71,13 @@ export function OAuthConnectionSection({
       : [],
   );
   const githubPage = (url: string, words: string, variant: "default" | "outline") => (
-    <Button asChild variant={variant} size="sm">
+    // A long installation name wraps rather than overflow a narrow pane.
+    <Button
+      asChild
+      variant={variant}
+      size="sm"
+      className="h-auto min-h-[var(--control-h-sm)] max-w-full whitespace-normal py-1"
+    >
       <a href={url} target="_blank" rel="noreferrer">
         {words}
       </a>
