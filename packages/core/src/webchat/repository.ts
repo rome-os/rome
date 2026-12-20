@@ -2090,6 +2090,14 @@ export class WebChatRepository {
   }
 
   /**
+   * What was unread when the guardian opened the chat: how many messages,
+   * at most `cap`, and the oldest one's id, where this store knows it.
+   */
+  async unreadAtOpen(id: string, cap: number): Promise<{ count: number; firstId: string | null }> {
+    return { count: await this.countUnreadAgentMessages(id, cap), firstId: null };
+  }
+
+  /**
    * A branch whose first answer completed on its own model thread stops
    * being special: it becomes an ordinary chat, listed and managed like any
    * other. It takes its own address in place of the parent's it copied, and

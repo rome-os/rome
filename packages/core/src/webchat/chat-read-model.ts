@@ -485,23 +485,32 @@ export class ChatReadModel {
   }
 
   /**
-   * How many lines from Rome the chat got since the guardian last read it,
-   * counting at most `cap`. A chat never marked read has none. Times have
+   * The lines from Rome the chat got since the guardian last read it that
+   * count as unread (see `countsAsUnread`), counting at most `cap`, and the
+   * oldest one's id. A chat never marked read has none. Times have
    * one-second precision, so a line in the same second as the mark is read.
    */
-  async unreadCount(sessionId: string, cap: number): Promise<number> {
+  async unread(sessionId: string, cap: number): Promise<{ count: number; firstId: string | null }> {
+    const none = { count: 0, firstId: null };
     const speaker = await this.speakerOf(sessionId);
     const [mark] = await this.db.all<{ at: number | null }>(sql`
       SELECT last_seen_activity_at AS at FROM rome_sessions WHERE id = ${sessionId}
     `);
-    if (!speaker || mark?.at == null) return 0;
+    if (!speaker || mark?.at == null) return none;
     const { place } = speaker;
-    const fromRome = sql`chat_id = ${place.chat.id} AND thread_id IS ${place.threadId ?? null}
-      AND sender_agent IS NOT NULL AND said_at > ${mark.at}`;
-    const [row] = await this.db.all<{ count: number }>(sql`
-      SELECT count(*) AS count FROM (SELECT 1 FROM ${CHAT_MESSAGES} WHERE ${fromRome} LIMIT ${cap})
+    const lines = await this.db.all<{ key: string; parts: string }>(sql`
+      SELECT key, parts FROM ${CHAT_MESSAGES}
+      WHERE chat_id = ${place.chat.id} AND thread_id IS ${place.threadId ?? null}
+        AND sender_agent IS NOT NULL AND said_at > ${mark.at}
+      ORDER BY said_at, seq LIMIT ${UNREAD_SCAN_LIMIT}
     `);
-    return Number(row?.count ?? 0);
+    const unread = lines.filter((line) => countsAsUnread(line.parts)).slice(0, cap);
+    return { count: unread.length, firstId: unread[0]?.key ?? null };
+  }
+
+  /** How many lines from Rome count as unread in the chat, at most `cap`. */
+  async unreadCount(sessionId: string, cap: number): Promise<number> {
+    return (await this.unread(sessionId, cap)).count;
   }
 }
 
@@ -534,6 +543,43 @@ function chatLine(
     senderName: source ? "Automation" : (message.senderName ?? null),
     createdAt: message.at,
   };
+}
+
+/** The most lines since the read mark that an unread count looks at. */
+const UNREAD_SCAN_LIMIT = 1000;
+
+/**
+ * Part types that make a line from Rome a reply the guardian has not read:
+ * words, a task card, an approval or question, a widget, a routine draft, a
+ * connect card. Errors, provider and model notices, reply marks, comments,
+ * turn recaps and settled interactions are not. Every client shows this one
+ * count, so the sidebar and the chat agree.
+ */
+const UNREAD_PART_TYPES: ReadonlySet<string> = new Set([
+  "task_chat",
+  "approval_card",
+  "pending_interaction",
+  "widget",
+  "routine_draft_card",
+  "connect_card",
+]);
+
+/** Whether a line from Rome with `parts` (JSON) counts as unread. */
+export function countsAsUnread(parts: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(parts);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(parsed)) return false;
+  return parsed.some((part: { type?: unknown; content?: unknown; text?: unknown }) => {
+    if (part?.type === "text") {
+      const words = part.content ?? part.text;
+      return typeof words === "string" && words.trim() !== "";
+    }
+    return typeof part?.type === "string" && UNREAD_PART_TYPES.has(part.type);
+  });
 }
 
 function escapeLike(value: string): string {

@@ -904,6 +904,34 @@ describe("ChatReadModel", () => {
       expect(await reads.unreadCount("chat-1", 1)).toBe(1);
     });
 
+    it("counts only replies, and names the oldest", async () => {
+      const chat = dashboardChat("chat-1");
+      await testDb.db
+        .update(romeSessions)
+        .set({ lastSeenActivityAt: new Date(1_000_000) })
+        .where(sql`${romeSessions.id} = 'chat-1'`);
+      const lines: [string, unknown[]][] = [
+        ["error", [{ type: "error", content: "The model failed" }]],
+        ["outage", [{ type: "provider_outage", provider: "openai" }]],
+        ["blank", [{ type: "text", content: "  " }]],
+        ["words", [{ type: "text", content: "Booked." }]],
+        ["card", [{ type: "task_chat", chatId: "t1", title: "Flights" }]],
+      ];
+      lines.forEach(([id, parts], index) =>
+        fixture.say({
+          id,
+          chat,
+          from: "agent:main",
+          agent: "main",
+          parts,
+          at: new Date((2_001 + index) * 1000),
+        }),
+      );
+
+      expect(await reads.unread("chat-1", 10)).toEqual({ count: 2, firstId: "words" });
+      expect(await reads.unreadCount("chat-1", 1)).toBe(1);
+    });
+
     it("counts every copy of a line from Rome each of Rome's accounts holds", async () => {
       const chat = fixture.chat("telegram", "-42", "group");
       fixture.speaker({
