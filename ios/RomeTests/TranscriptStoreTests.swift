@@ -975,7 +975,7 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         store.stop()
     }
 
-    @Test func thePillsReadIsDroppedWhenAReloadStartsTheHistoryOver() async {
+    @Test func thePillReadsAgainWhenAReloadStartsTheHistoryOver() async {
         let backend = FakeBackend()
         backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
         backend.unreadValue = UnreadAtOpen(count: 54, firstId: "m6")
@@ -985,15 +985,20 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         for _ in 0..<100 where store.unread == nil {
             try? await Task.sleep(for: .milliseconds(10))
         }
+        store.unreadPill.tapped()
         // While the read is out, the chat moves on past anything held.
         backend.duringThroughFetch = {
-            backend.stored = (100..<150).map { chatMessage($0) }
+            backend.stored += (60..<110).map { chatMessage($0) }
             await store.reload()
         }
         let jumps = store.jumps
         await store.revealUnread()
-        #expect(store.messages.allSatisfy { Int($0.id.dropFirst())! >= 100 })
-        #expect(store.jumps == jumps)
+        // The first answer predates the reload; the second one is used.
+        #expect(backend.throughReads == ["m6", "m6"])
+        #expect(store.unreadFrom == "m6")
+        #expect(store.jumps == jumps + 1)
+        #expect(store.messages.first?.id == "m6")
+        #expect(store.messages.last?.id == "m109")
     }
 
     @Test func thePillStillJumpsWhenAnOlderPageComesInDuringItsRead() async {

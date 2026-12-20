@@ -563,17 +563,18 @@ final class TranscriptStore {
     func revealUnread() async {
         guard unread != nil, let open = openRead else { return }
         if unreadFrom == nil, let first = openUnread?.firstId {
-            let starts = historyStarts
-            var page = try? await backend.messages(sessionId: sessionId, through: first, limit: Self.pageSize)
-            // The pill is gone once tapped: a read that failed gets one more try.
-            if page == nil {
-                try? await Task.sleep(for: .milliseconds(300))
-                page = try? await backend.messages(sessionId: sessionId, through: first, limit: Self.pageSize)
+            // The pill is gone once tapped, so a read gets one more try when it
+            // failed, or when a reload that found a gap started the history
+            // over meanwhile (its answer would be older than what is held).
+            var page: MessagePage?
+            for attempt in 0..<2 where page == nil {
+                if attempt > 0 { try? await Task.sleep(for: .milliseconds(300)) }
+                let starts = historyStarts
+                let read = try? await backend.messages(sessionId: sessionId, through: first, limit: Self.pageSize)
+                // The chat closed, or opened again, meanwhile: the line is gone.
+                guard openRead == open else { return }
+                if historyStarts == starts { page = read }
             }
-            // The chat closed, or opened again, meanwhile: the answer is for
-            // a line that is gone. A reload that found a gap started the
-            // history over: the answer is older than what is held.
-            guard openRead == open, historyStarts == starts else { return }
             if let page {
                 let known = Set(messages.map(\.id))
                 let newest = messages.last { !$0.isTrace }?.id
