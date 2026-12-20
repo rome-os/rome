@@ -11,7 +11,7 @@ import { createActionEngineRepos, createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
 import type { ConnectionDescriptor, OperationCall, OperationDescriptor } from "./types.js";
-import { AppConnectionBroker } from "./app-connections.js";
+import { AppConnectionBroker, retireConnectionWriteApprovals } from "./app-connections.js";
 
 const operations: readonly OperationDescriptor[] = [
   {
@@ -71,6 +71,7 @@ function harness(
     rateWindowMs?: number;
     now?: () => number;
     operations?: readonly OperationDescriptor[];
+    isAppActive?: (appId: string) => boolean;
   } = {},
 ) {
   const { db, close } = createTestDb();
@@ -275,6 +276,73 @@ describe("App connection broker", () => {
 
       expect(result.status).toBe("error");
       expect(h.invocations).toHaveLength(0);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("refuses a context the App kept after it was disabled or removed", async () => {
+    let active = true;
+    const h = harness({ isAppActive: () => active });
+    try {
+      const connection = await connect(h, "docs");
+      const facade = h.broker.forApp("app-a");
+      expect((await facade.list()).connections).toHaveLength(1);
+
+      active = false;
+      await expect(facade.list()).rejects.toMatchObject({
+        detail: { code: "capability_unavailable" },
+      });
+      await expect(
+        facade.invoke({
+          connectionId: connection.id,
+          identity: "account",
+          operation: "documents.create",
+          requestId: "after-removal",
+          input: { workspaceId: "one", title: "Late", body: "body" },
+        }),
+      ).rejects.toMatchObject({ detail: { code: "capability_unavailable" } });
+      expect(h.invocations).toHaveLength(0);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("fails an old approval replay whose invocation cleanup already removed", async () => {
+    const h = harness();
+    try {
+      const result = await h.engine.run(
+        "core:app_connection_write",
+        { invocationId: "pruned-write" },
+        { executionId: "pruned-replay", initiator: "app:app-a", callerAppId: "app-a" },
+      );
+      expect(result.status).toBe("error");
+      expect(h.invocations).toHaveLength(0);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("turns down write approvals left pending from before writes ran without approval", async () => {
+    const h = harness();
+    try {
+      const write = await h.approvals.create({
+        type: "action_execution",
+        requestedBy: "app-a",
+        description: "Create a document.",
+        payload: { actionName: "core:app_connection_write", args: { invocationId: "old" } },
+      });
+      const other = await h.approvals.create({
+        type: "action_execution",
+        requestedBy: "app-a",
+        description: "Something else.",
+        payload: { actionName: "app-a:send", args: {} },
+      });
+
+      expect(await retireConnectionWriteApprovals(h.approvals)).toBe(1);
+
+      expect((await h.approvals.findById(write))?.status).toBe("rejected");
+      expect((await h.approvals.findById(other))?.status).toBe("pending");
     } finally {
       h.close();
     }

@@ -517,7 +517,11 @@ import {
   settingsKindOf,
 } from "./chat-settings/index.js";
 import { recordGrantAccounts } from "./connections/grant-accounts.js";
-import { APP_CONNECTION_RETENTION_MS, AppConnectionBroker } from "./connections/app-connections.js";
+import {
+  APP_CONNECTION_RETENTION_MS,
+  AppConnectionBroker,
+  retireConnectionWriteApprovals,
+} from "./connections/app-connections.js";
 import { removeUnconnectedAccounts } from "./connections/unconnected-accounts.js";
 import { createAppDbMigrationSubscriber } from "./apps/db-migration-subscriber.js";
 import { createAppOgImageSubscriber } from "./apps/og/subscriber.js";
@@ -1231,11 +1235,23 @@ async function main() {
     connectionRegistry,
     appConnectionAccessRepo,
     actionEngine,
+    {
+      isAppActive: (appId) => {
+        const view = appCatalog.get(appId);
+        return isResolvedApp(view) && view.enabled;
+      },
+    },
   );
   appConnections.registerActions(actionRegistry);
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
   const recoveredAppConnectionInvocations =
     await appConnectionAccessRepo.recoverInterruptedInvocations();
+  const retiredAppConnectionApprovals = await retireConnectionWriteApprovals(approvalsRepo);
+  if (retiredAppConnectionApprovals > 0) {
+    appConnectionCleanupLog.warn("old App connection write approvals turned down", {
+      approvals: retiredAppConnectionApprovals,
+    });
+  }
   if (recoveredAppConnectionInvocations > 0) {
     appConnectionCleanupLog.warn("interrupted App connection invocations recovered", {
       invocations: recoveredAppConnectionInvocations,
