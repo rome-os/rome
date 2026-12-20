@@ -82,6 +82,15 @@ class WidgetModel(ui: JsonObject) {
         fun pathOf(value: JsonElement?): String? =
             ((value as? JsonObject)?.get("path") as? JsonPrimitive)?.contentOrNull
 
+        /** Prompt cards keep English in `/romeStrings` for words this version does not know. */
+        fun withRomeWords(data: JsonElement, host: Map<String, String>): JsonElement {
+            val words = (data as? JsonObject)?.get("romeStrings") as? JsonObject ?: return data
+            val localized = words.mapValues { (name, english) ->
+                host[name]?.takeIf { it.isNotEmpty() }?.let(::JsonPrimitive) ?: english
+            }
+            return JsonObject(data + ("romeStrings" to JsonObject(localized)))
+        }
+
         /**
          * A string a component shows: a literal, a `{ path }` into the data, or Rome's own
          * `{ string }` that each reader shows in the guardian's language (`host`).
