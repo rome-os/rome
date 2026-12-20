@@ -432,6 +432,7 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     private var positioningThread = false
     private var threadReading: (id: String, y: CGFloat)?
     private var applyingRows = false
+    private var followsLocationRequest = false
     private var askedNewer: ContinuousClock.Instant?
     var onDividerAbove: (Bool) -> Void = { _ in }
     weak var scroll: TranscriptScroll?
@@ -495,6 +496,7 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
         layout.supportSelfSizingInvalidation = true
         let view = TranscriptCollectionView(frame: .zero, collectionViewLayout: layout)
         view.onLayout = { [weak self] in
+            self?.alignLocationRequest()
             self?.focusPosition?.layout()
             guard let self, let thread = self.initialThread else { return }
             if self.positionedThread { self.alignThreadReading() }
@@ -589,6 +591,11 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     // MARK: Content
 
     func apply(rows: [TranscriptRow], hasOlder: Bool, footer: Bool) {
+        if !footer, case .widgetUI(_, let part, _, nil) = rows.last {
+            followsLocationRequest = LocationCard.isLocationCard(part)
+        } else {
+            followsLocationRequest = false
+        }
         applyingRows = true
         if positionedThread, threadReading == nil { captureThreadReading() }
         defer {
@@ -684,6 +691,18 @@ private final class TranscriptCoordinator<RowView: View>: NSObject, UICollection
     private var isUserScrolling: Bool {
         guard let view else { return false }
         return view.isDragging || view.isDecelerating
+    }
+
+    /// A location request can grow past its estimate on the first layout.
+    /// Keep Share above the composer while the list follows the newest row.
+    private func alignLocationRequest() {
+        guard followsLocationRequest, !applyingRows, !suspended, initialThread == nil,
+              scroll?.following == true, !isUserScrolling, revealing == nil, !scrollingToTop,
+              let view, view.window != nil, view.bounds.height > 0 else { return }
+        let end = view.contentSize.height + view.contentInset.bottom - view.bounds.height
+        if end > view.contentOffset.y + 0.5 {
+            view.setContentOffset(CGPoint(x: 0, y: end), animated: false)
+        }
     }
 
     /// The newest row's bottom on the bottom of the visible area, exactly.

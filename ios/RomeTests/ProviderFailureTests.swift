@@ -55,6 +55,19 @@ import Testing
         #expect(ProviderFailureAction.switchTo(.openai).title(in: older) == "Switch to ChatGPT")
     }
 
+    @Test func onlyTheSourceUnderAFailureUsesTheCardInset() {
+        let part = failure(["provider": "anthropic", "reason": "quota"])
+        let rows: [TranscriptRow] = [
+            .providerFailure(id: "failure", part: part, messageId: "m"),
+            .sourceLabel(id: "source-m", text: "Routine"),
+            .notice(id: "notice", text: "Done"),
+            .sourceLabel(id: "source-n", text: "Routine"),
+        ]
+        let info = RowInfo.build(rows: rows, messages: [], pending: [], kind: .concierge)
+        #expect(info["source-m"]?.underProviderFailure == true)
+        #expect(info["source-n"]?.underProviderFailure != true)
+    }
+
     @Test func aTemporaryWaitRetries() {
         let part = failure(["provider": "anthropic", "reason": "temporary"])
         // A card from before `card` reads its kind from the reason.

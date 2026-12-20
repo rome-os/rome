@@ -15,6 +15,7 @@ struct RoutineDraftCardView: View {
     var error: String? = nil
     var onTurnOn: () -> Void = {}
 
+    @State private var showsAction = false
     @Environment(AppModel.self) private var model
     @Environment(\.openInstancePage) private var openInstancePage
 
@@ -44,8 +45,12 @@ struct RoutineDraftCardView: View {
             }
             // Before it is on, the card also says exactly what will run.
             let details = canTurnOn && RoutineCardText.offersTurnOn(part, status: status)
+            let rows = RoutineCardText.rows(part, details: details)
+            let hasSummary = !part.thenSummary.isEmpty || part.previewBody != nil
+            let hidesAction = details && hasSummary && !showsAction
+            let visible = hidesAction ? rows.filter { !$0.code } : rows
             VStack(spacing: 0) {
-                ForEach(Array(RoutineCardText.rows(part, details: details).enumerated()), id: \.offset) { index, row in
+                ForEach(Array(visible.enumerated()), id: \.offset) { index, row in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(verbatim: row.label)
                             .romeFont(CardScale.caption)
@@ -65,7 +70,7 @@ struct RoutineDraftCardView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 2)
             .background(Palette.fill, in: RoundedRectangle(cornerRadius: CardScale.fieldCorner, style: .continuous))
-            if canTurnOn, RoutineCardText.offersTurnOn(part, status: status) {
+            if details {
                 // Read the routines first: an unread state could hide one already made.
                 VStack(alignment: .leading, spacing: 8) {
                     if let error {
@@ -75,6 +80,9 @@ struct RoutineDraftCardView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     HStack {
+                        if hasSummary {
+                            CardDetailsButton(expanded: $showsAction)
+                        }
                         Spacer(minLength: 0)
                         Button(action: onTurnOn) {
                             Group {

@@ -19,6 +19,15 @@ enum LocationCard {
             && part.components.contains { $0["action"]?["event"]?["name"]?.string == shareEvent }
     }
 
+    nonisolated static func reason(_ part: WidgetUIPart) -> String? {
+        let note = part.components.first { component in
+            guard let id = component["id"]?.string else { return false }
+            return (id == "note" || id == "reason") && component["component"]?.string == "Text"
+        }
+        guard let reason = note?["text"]?.string, !reason.isEmpty else { return nil }
+        return reason
+    }
+
     /// How an answered card ended: shared, with how precise the position
     /// was, or not shared (declined, or skipped by a message).
     nonisolated static func outcome(_ answered: JSONValue) -> String {

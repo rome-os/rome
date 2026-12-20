@@ -701,7 +701,6 @@ private struct WidgetButton: View {
     }
 }
 
-/// Options drawn as the question card's chips: a picked chip is filled.
 private struct WidgetChoicePicker: View {
     let node: Node
     @Environment(\.widgetLocked) private var locked
@@ -729,6 +728,11 @@ private struct WidgetChoicePicker: View {
         let picked = picked
         let multi = node.string(for: "variant") == "multipleSelection"
         VStack(alignment: .leading, spacing: 8) {
+            if multi {
+                Text("Select all that apply")
+                    .romeFont(CardScale.caption)
+                    .foregroundStyle(Palette.sub)
+            }
             ForEach(options) { option in
                 let selected = picked.contains(option.value)
                 Button {
@@ -736,20 +740,31 @@ private struct WidgetChoicePicker: View {
                     (node.dataBinding(for: "value") as DataBinding<[String]>?)?.set(next)
                     if !next.isEmpty, let target = clears.targets[node.id] { clears.clear(target, false) }
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: option.label)
-                            .romeFont(CardScale.body, .medium)
-                            .foregroundStyle(selected ? Color.white : Palette.fg)
-                        if let description = option.description {
-                            Text(verbatim: description)
-                                .romeFont(CardScale.caption)
-                                .foregroundStyle(selected ? Color.white.opacity(0.8) : Palette.sub)
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: multi
+                            ? (selected ? "checkmark.square.fill" : "square")
+                            : (selected ? "circle.inset.filled" : "circle"))
+                            .romeFont(17)
+                            .foregroundStyle(selected ? Palette.primaryText : Palette.sub)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: option.label)
+                                .romeFont(CardScale.body, .medium)
+                                .foregroundStyle(Palette.fg)
+                            if let description = option.description {
+                                Text(verbatim: description)
+                                    .romeFont(CardScale.caption)
+                                    .foregroundStyle(Palette.sub)
+                            }
                         }
+                        .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(selected ? Palette.primary : Palette.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: CardScale.optionMinHeight, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(selected ? Palette.primarySoft : Palette.fill, in: RoundedRectangle(cornerRadius: CardScale.fieldCorner, style: .continuous))
                 }
                 .buttonStyle(PressScaleStyle())
                 .disabled(locked)
@@ -780,7 +795,12 @@ private struct WidgetTextField: View {
             .foregroundStyle(Palette.fg)
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .background(Palette.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(minHeight: CardScale.optionMinHeight)
+            .overlay {
+                RoundedRectangle(cornerRadius: CardScale.fieldCorner, style: .continuous)
+                    .strokeBorder(Palette.sub.opacity(0.4), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
             .disabled(locked)
             .accessibilityLabel(label)
     }
