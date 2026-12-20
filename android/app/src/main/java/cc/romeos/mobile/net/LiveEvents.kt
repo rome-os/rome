@@ -47,9 +47,10 @@ sealed interface LiveEvent {
     data object Reconnected : LiveEvent
 }
 
-/** A frame of the socket: a topic's confirmation, or one of its events. */
+/** A subscription result or an event on the socket. */
 sealed interface LiveFrame {
     data class Subscribed(val topic: String) : LiveFrame
+    data class Rejected(val topic: String, val temporary: Boolean) : LiveFrame
     data class Event(val topic: String, val event: LiveEvent) : LiveFrame
 
     companion object {
@@ -59,6 +60,7 @@ sealed interface LiveFrame {
             val topic = frame.string("topic") ?: return null
             when (frame.string("type")) {
                 "subscribed" -> return Subscribed(topic)
+                "error" -> return Rejected(topic, frame.string("message") == "Subscribe failed")
                 "event" -> Unit
                 else -> return null
             }
@@ -128,6 +130,8 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
     private var reconnect: Job? = null
     /** Topics that dropped since the server last confirmed them. */
     private val owed = mutableSetOf<String>()
+    private data class Retry(val waitMs: Long, val job: Job)
+    private val retries = mutableMapOf<String, Retry>()
 
     fun subscribe(topic: String, handler: (LiveEvent) -> Unit): Any {
         val token = Any()
@@ -141,7 +145,11 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
 
     fun unsubscribe(token: Any) {
         val removed = subscriptions.remove(token) ?: return
-        if (subscriptions.values.none { it.topic == removed.topic }) send("unsubscribe", removed.topic)
+        if (subscriptions.values.none { it.topic == removed.topic }) {
+            retries.remove(removed.topic)?.job?.cancel()
+            owed.remove(removed.topic)
+            send("unsubscribe", removed.topic)
+        }
     }
 
     /** The app left the foreground: close the socket. */
@@ -206,8 +214,22 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
 
     private fun deliver(frame: LiveFrame) {
         when (frame) {
-            is LiveFrame.Subscribed -> if (owed.remove(frame.topic)) {
-                for (sub in subscriptions.values.toList()) if (sub.topic == frame.topic) sub.handler(LiveEvent.Reconnected)
+            is LiveFrame.Rejected -> {
+                val previous = retries.remove(frame.topic)
+                previous?.job?.cancel()
+                if (!frame.temporary || subscriptions.values.none { it.topic == frame.topic }) return
+                owed += frame.topic
+                val waitMs = minOf(30_000L, (previous?.waitMs ?: 500L) * 2)
+                retries[frame.topic] = Retry(waitMs, scope.launch {
+                    delay(waitMs)
+                    send("subscribe", frame.topic)
+                })
+            }
+            is LiveFrame.Subscribed -> {
+                retries.remove(frame.topic)?.job?.cancel()
+                if (owed.remove(frame.topic)) {
+                    for (sub in subscriptions.values.toList()) if (sub.topic == frame.topic) sub.handler(LiveEvent.Reconnected)
+                }
             }
             is LiveFrame.Event -> for (sub in subscriptions.values.toList()) if (sub.topic == frame.topic) sub.handler(frame.event)
         }
@@ -216,6 +238,7 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
     private fun dropped(refused: String? = null) {
         socket = null
         if (paused || subscriptions.isEmpty()) return
+        cancelRetries()
         attempt += 1
         val wait = min(30.0, 2.0.pow(min(attempt, 5)) * 0.5)
         reconnect = scope.launch {
@@ -225,7 +248,13 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
         }
     }
 
+    private fun cancelRetries() {
+        for (retry in retries.values) retry.job.cancel()
+        retries.clear()
+    }
+
     private fun disconnect() {
+        cancelRetries()
         reconnect?.cancel()
         generation += 1
         socket?.close(1001, null)
