@@ -22,7 +22,6 @@ afterEach(() => {
 function renderComposer(
   props: Partial<ConciergeComposerProps> = {},
   reply?: ReplyTarget,
-  selector = true,
   ref?: React.Ref<ChatComposerHandle>,
   comments?: Omit<DraftComment, "id">[],
 ) {
@@ -47,7 +46,6 @@ function renderComposer(
           }),
         "/api/settings": () =>
           Response.json({
-            enableModelSelector: selector,
             webchatReasoningEffort: "low",
           }),
       })[new URL(String(input), "http://rome.test").pathname]?.() ??
@@ -164,7 +162,7 @@ describe("ConciergeComposer", () => {
   it("supports programmatic selection and restores a selected skill after a failed send", async () => {
     const ref = createRef<ChatComposerHandle>();
     const onSend = rs.fn().mockRejectedValueOnce(new Error("failed")).mockResolvedValue(undefined);
-    renderComposer({ onSend }, undefined, true, ref);
+    renderComposer({ onSend }, undefined, ref);
     act(() => ref.current?.setSkillSelection({ name: "@ray/scoped-app:identity_probe" }));
     await screen.findByRole("button", { name: "Remove skill" });
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -229,13 +227,9 @@ describe("ConciergeComposer", () => {
     expect((box as HTMLTextAreaElement).value).toBe("");
   });
 
-  it.each([true, false])("opens the model submenu with selector=%s", async (selector) => {
+  it("opens the model submenu", async () => {
     const onChange = rs.fn();
-    renderComposer(
-      { modelSelection: { value: "anthropic/claude-sonnet-5-5", onChange } },
-      undefined,
-      selector,
-    );
+    renderComposer({ modelSelection: { value: "anthropic/claude-sonnet-5-5", onChange } });
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     screen.getByRole("button", { name: "Add files or change the model" }).focus();
     await userEvent.keyboard("{Enter}");
@@ -282,7 +276,7 @@ describe("ConciergeComposer comments", () => {
   ];
 
   it("sends comments without text, and clears them", async () => {
-    const { onSend } = renderComposer({}, undefined, true, undefined, comments);
+    const { onSend } = renderComposer({}, undefined, undefined, comments);
     expect(await screen.findByRole("button", { name: "Remove comment" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -293,7 +287,7 @@ describe("ConciergeComposer comments", () => {
   });
 
   it("puts the comments back when the send fails", async () => {
-    const { onSend } = renderComposer({}, undefined, true, undefined, comments);
+    const { onSend } = renderComposer({}, undefined, undefined, comments);
     onSend.mockRejectedValueOnce(new Error("offline"));
     await screen.findByRole("button", { name: "Remove comment" });
 
@@ -304,7 +298,7 @@ describe("ConciergeComposer comments", () => {
   });
 
   it("sends an edited comment after a failed send as a new message", async () => {
-    const { onSend } = renderComposer({}, undefined, true, undefined, comments);
+    const { onSend } = renderComposer({}, undefined, undefined, comments);
     onSend.mockRejectedValueOnce(new Error("offline"));
     await screen.findByRole("button", { name: "Remove comment" });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -327,7 +321,6 @@ describe("ConciergeComposer comments", () => {
     renderComposer(
       {},
       { messageId: "a1", author: "agent", preview: "Lisbon" },
-      true,
       undefined,
       comments,
     );

@@ -627,6 +627,7 @@
         "title": "Chat rules"
       },
       "otherChats": "Group chats by default:",
+      "allChats": "All chats by default:",
       "addChat": "Add chat",
       "noMatches": "No chats match",
       "findChats": "A chat shows up here once Rome sees a message in it.",
@@ -643,9 +644,9 @@
         "thread": "Replies in a thread",
         "inline": "Replies inline",
         "agent": "Answered by {{agent}}",
-        "resetNever": "Never resets",
-        "resetDaily": "Resets daily at {{time}} UTC",
-        "resetIdle": "Resets after {{duration}} idle",
+        "resetNever": "Never starts a new session",
+        "resetDaily": "Starts a new session daily at {{time}} UTC",
+        "resetIdle": "Starts a new session after {{duration}} idle",
         "minutes_one": "{{count}} minute",
         "minutes_other": "{{count}} minutes",
         "hours_one": "{{count}} hour",
@@ -1032,10 +1033,6 @@
         "small": "Claude small model ID"
       },
       "save": "Save mappings"
-    },
-    "modelSelector": {
-      "title": "Model selector",
-      "toggleLabel": "Enable model selector in chat"
     },
     "aiToolUsage": {
       "title": "AI tool usage",

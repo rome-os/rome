@@ -194,7 +194,7 @@ An unattended chat (a task chat, a scheduled run, a routine) gets its card too, 
 
 ## Exact selection
 
-A concrete model a developer picked for a chat in the model selector. The chat runs on exactly that model and does not follow the default. Every other chat **follows the default**. The selector lists only the signed-in providers' models, and Auto means following the default. UI copy outside the selector names providers, never models.
+A concrete model the owner picked for a chat in the model selector. The chat runs on exactly that model and does not follow the default. Every other chat **follows the default**. The selector lists only the signed-in providers' models, and Auto means following the default. UI copy outside the selector names providers, never models.
 
 ## Model resolution
 
