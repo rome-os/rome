@@ -66,14 +66,12 @@ export function ConnectionHeaderStatus({
  *  Rome checks it again. */
 export function SettingsList({
   settings,
-  className,
 }: {
   settings: Extract<Status, { state: "needs-setup" }>["settings"];
-  className?: string;
 }) {
   const { t } = useTranslation("settings");
   return (
-    <ul className={className ?? "space-y-1 text-ui text-muted-foreground"}>
+    <ul className="space-y-1 text-ui text-muted-foreground">
       {settings.map((setting) => (
         <li key={setting.id} className="flex items-start gap-2 wrap-anywhere">
           {/* Core reads every setting again on its own, so the list clears

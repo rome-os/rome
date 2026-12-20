@@ -655,9 +655,9 @@ describe("OAuthConnectionSection", () => {
     expect(screen.queryByRole("button", { name: "Reconnect GitHub" })).toBeNull();
   });
 
-  it("says no repository is picked yet and links GitHub's install page in a new tab", () => {
+  it("links GitHub's install page in a new tab, leaving what is missing to the header", () => {
     renderSection(githubAppCard("authorized", 0));
-    expect(screen.getByText(/isn't on any repository yet/)).toBeTruthy();
+    expect(screen.queryByText(/any repository/)).toBeNull();
     const install = screen.getByRole("link", { name: "Pick repositories on GitHub" });
     expect(install.getAttribute("href")).toBe(GITHUB_APP_INSTALL_URL);
     expect(install.getAttribute("target")).toBe("_blank");
@@ -666,12 +666,11 @@ describe("OAuthConnectionSection", () => {
 
   it("keeps the install page as a quiet link once the app is installed", () => {
     renderSection(githubAppCard("authorized", 1));
-    expect(screen.queryByText(/isn't on any repository yet/)).toBeNull();
     const install = screen.getByRole("link", { name: "Pick repositories on GitHub" });
     expect(install.getAttribute("data-variant")).toBe("outline");
   });
 
-  it("asks an installation's owner to approve the app's new permissions on GitHub", () => {
+  it("links each installation's page that approves the app's new permissions", () => {
     const installed = (login: string, organization: boolean, newPermissions: string[]) => ({
       login,
       allRepositories: true,
@@ -688,14 +687,19 @@ describe("OAuthConnectionSection", () => {
         installed("rome-test", true, []),
       ]),
     );
-    expect(screen.getByText(/new permissions on Jessie-QingYu\. Approve them/)).toBeTruthy();
-    expect(screen.getByText(/An owner of rome-os approves them/)).toBeTruthy();
+    // The header says what each needs; the card only links where it is done.
+    expect(screen.queryByText(/new permissions/)).toBeNull();
+    expect(
+      screen
+        .getByRole("link", { name: "Approve permissions for Jessie-QingYu on GitHub" })
+        .getAttribute("href"),
+    ).toBe("https://github.com/settings/installations/Jessie-QingYu");
+    expect(
+      screen
+        .getByRole("link", { name: "Approve permissions for rome-os on GitHub" })
+        .getAttribute("href"),
+    ).toBe("https://github.com/settings/installations/rome-os");
     expect(screen.queryByText(/rome-test/)).toBeNull();
-    const review = screen.getAllByRole("link", { name: "Review permissions on GitHub" });
-    expect(review.map((link) => link.getAttribute("href"))).toEqual([
-      "https://github.com/settings/installations/Jessie-QingYu",
-      "https://github.com/settings/installations/rome-os",
-    ]);
   });
 
   it.each([
