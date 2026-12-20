@@ -19,8 +19,8 @@ export interface RunParams extends SdkRunParams {
   pushLevel?: NotifyLevel;
   /** Who the turn acts for, such as the person whose reminder woke it. Absent, no one. */
   actor?: TurnActor;
-  /** Where the turn's tier comes from (docs/design/access.md). Absent, from `actor`:
-   *  limited tools when no person asked. */
+  /** Where the turn's tier comes from (docs/design/access.md). Absent, from
+   *  `actor`: with no person, Rome's own work. Name `event` where outside text enters. */
   tierSource?: TierSource;
   /** The id of the one Concierge task this turn reports on. Absent, it
    *  reports on none or on several. */

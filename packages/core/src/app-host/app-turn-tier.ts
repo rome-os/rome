@@ -7,15 +7,16 @@ import { isConciergeAgent } from "../webchat/privacy.js";
 
 /**
  * Where the tier of a turn an app starts comes from: the person behind it
- * asked. With none, a prompt to the Concierge is information from outside,
- * such as mail the app read, with limited tools, and one to another agent is
- * the app's own work.
+ * asked. An anonymous caller is an outside event's. With no caller at all, a
+ * prompt to the Concierge is information from outside, such as mail the app
+ * read, with limited tools, and one to another agent is the app's own work.
  */
 export function appTurnTierSource(
   actor: { kind: string } | undefined,
   agentName: string,
 ): TierSource {
-  if (actor !== undefined && actor.kind !== "anonymous") return "actor";
+  if (actor?.kind === "anonymous") return "event";
+  if (actor !== undefined) return "actor";
   return isConciergeAgent(agentName) ? "event" : "rome";
 }
 

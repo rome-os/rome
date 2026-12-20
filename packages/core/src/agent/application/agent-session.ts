@@ -309,7 +309,8 @@ export interface SendTurnOptions {
   actor?: TurnActor;
   /**
    * Where the turn's tier comes from (docs/design/access.md). Absent, it is
-   * `actor`: the person who asked, and limited tools when no person did.
+   * `actor`: the person who asked, and with no person Rome's own work. A
+   * caller where outside text enters names `event`.
    */
   tierSource?: TierSource;
   /** The turn's tier, once settled from `actor` and `tierSource`, or by the
@@ -3915,6 +3916,16 @@ class AgentSessionImpl implements AgentSession {
         agent: this.key.agentName,
       };
       try {
+        // The forked turn's tier, settled once and kept like any turn's.
+        const forkTier = tierOf(input.actor, input.tierSource, (id) => this.turnTiers.tierOf(id));
+        try {
+          this.turnTiers.record({ turnId, sessionId: forkSessionId, tier: forkTier });
+        } catch (error) {
+          this.log.warn("the forked turn's tier could not be kept", {
+            turnId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
         // The resolver may have moved the source to another model; forks take
         // the same gate as ordinary turns before reading it. Keep the lock only
         // through descriptor creation so the independent fork does not block
@@ -3958,7 +3969,7 @@ class AgentSessionImpl implements AgentSession {
               forkSessionId,
               forkTurnId: turnId,
               ...(input.actor ? { actor: input.actor } : {}),
-              tier: tierOf(input.actor, input.tierSource, (id) => this.turnTiers.tierOf(id)),
+              tier: forkTier,
               model: forkModel?.model ?? sourceModelSession.model,
               emit: (msg) => outbound.push(msg),
             });
@@ -3968,8 +3979,10 @@ class AgentSessionImpl implements AgentSession {
         disposeForkResources = forkOpen.dispose;
         forkSession = await modelProvider.openSession(forkOpen.params);
         forkLoginKind = forkSession.loginKind;
+        // A limited fork opens with its tier line, as any limited turn does.
+        const forkTierBlock = turnTierBlock(forkTier);
         await forkSession.sendUserInput({
-          text: input.prompt,
+          text: forkTierBlock ? `${forkTierBlock}\n\n${input.prompt}` : input.prompt,
           reasoningEffort: input.reasoningEffort,
         });
         const providerEvents = forkSession.events;

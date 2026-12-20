@@ -255,6 +255,7 @@ export { sameActor } from "./domain/turn-facts.js";
 export {
   isLimitedTier,
   memoryTurnTiers,
+  tierOf,
   type TierSource,
   type TurnTier,
   type TurnTierRecords,

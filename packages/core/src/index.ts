@@ -1725,6 +1725,7 @@ async function main() {
     channelSurface,
     connectionKindOfChannel,
   });
+  const turnTiers = drizzleTurnTiers(db);
   const agentSessionManager = createSessions(
     {
       agentLoader,
@@ -1735,7 +1736,7 @@ async function main() {
       // A conversation the guardian left on a provider when the default changed stays there.
       heldProvider: (key) => chatProviders.heldProvider(key),
       // The tier each turn ran at, which its retries and reminders read.
-      turnTiers: drizzleTurnTiers(db),
+      turnTiers,
       // A turn with limited tools still reads the files sent in its own chat.
       chatAttachmentDir: (thread) =>
         thread?.channel && thread.threadId
@@ -3443,6 +3444,7 @@ async function main() {
       claudeAccount,
       defaultProviders,
       providerFailures,
+      turnTiers,
       chatProviders,
       romeCreditsUsable: () => codexLoginChoice.creditsUsable(),
       romeCreditsProxy: romeCreditsProxyRoutes(config.internalApi.host),

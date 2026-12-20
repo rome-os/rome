@@ -26,7 +26,7 @@ import {
   runningTurnOf,
 } from "./webchat.js";
 import { asGuardian, GUARDIAN } from "../../test/signed-in.js";
-import { Session, withoutRepeatedHeaders } from "../../agent/index.js";
+import { memoryTurnTiers, Session, withoutRepeatedHeaders } from "../../agent/index.js";
 import { STICKY_HEADERS } from "../../core/sticky-headers.js";
 import { webchatSessionKey } from "../../core/agent-session-key.js";
 import { AgentInputQueue, type AgentInputReceipt, type SubmitOptions } from "../../agent/index.js";
@@ -3521,6 +3521,35 @@ describe("Webchat API", () => {
       }),
       error: "Selected model provider is unavailable: Claude",
     });
+  });
+
+  it("keeps the tier of a send refused before its turn started, for its card's retry", async () => {
+    deps.agentSessionManager = {
+      open: rs.fn(async () => {
+        throw new ModelResolutionError("Selected model provider is unavailable: Claude", {
+          code: "model_provider_unavailable",
+          provider: "anthropic",
+          reason: "not_logged_in",
+        });
+      }),
+      find: () => undefined,
+      shutdown: async () => undefined,
+    } as unknown as typeof deps.agentSessionManager;
+    const turnTiers = memoryTurnTiers();
+    deps.turnTiers = turnTiers;
+    const { runtime, routes } = createWebchatRuntime(deps);
+    const id = await runtime.startChat({}, "guardian");
+
+    await routes.request(`/chat/sessions/${id}/turns`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Find flights" }),
+    });
+    const turnId = (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.turnId;
+    // Kept under the id the card names, so its retry is not left without a
+    // record and limited.
+    expect(turnId).toBeDefined();
+    expect(turnTiers.tierOf(turnId!)).not.toBeNull();
   });
 
   // A Concierge topic chat of the guardian's, where a voice conversation talks.

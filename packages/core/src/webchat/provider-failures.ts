@@ -484,7 +484,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     /** The card a click runs it for: once that card settled or moved on, nothing runs. */
     forCard?: string,
     clicked?: CardClick,
-    /** The failed turn it carries on, at that turn's tier. Absent, it acts for the chat's owner. */
+    /** The failed turn it carries on, at that turn's tier. Absent, unknown: limited. */
     failedTurn?: string,
   ): Promise<void> => {
     const asked = now().getTime();
@@ -507,7 +507,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         inputLabel: "Provider recovery",
         ...(actor ? { actor } : {}),
         // At the tier of the turn it carries on (docs/design/access.md).
-        tierSource: failedTurn ? { continues: failedTurn } : "actor",
+        tierSource: { continues: failedTurn ?? null },
         ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),
         shouldRun: () => {
           // A restart cuts it: the card stays as it is, for a click or a message.
@@ -985,7 +985,16 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       ...(card.part.detail ? { detail: card.part.detail } : {}),
     });
     if (!part) return;
-    await writeCard({ chatId: card.chatId, agentName: card.agentName }, part, card.runsOn);
+    // The fresh card still carries on the failed turn, at its tier.
+    await writeCard(
+      {
+        chatId: card.chatId,
+        agentName: card.agentName,
+        ...(card.turnId ? { turnId: card.turnId } : {}),
+      },
+      part,
+      card.runsOn,
+    );
   };
 
   const runFromCard = async (

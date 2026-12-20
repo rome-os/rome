@@ -983,6 +983,10 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     expect(shown[0]).toMatchObject({ reason: "quota", alternatives: [] });
     const [fresh] = await h.failures.cards();
     expect(fresh?.messageId).not.toBe(card!.messageId);
+    // The fresh card still carries on the failed turn, at its tier.
+    await h.failures.continueCard(fresh!.messageId);
+    await flush();
+    expect(h.runs[0]?.tierSource).toEqual({ continues: "t-chat" });
   });
 
   it("a switch whose named model no longer runs there writes a fresh card naming the new one", async () => {

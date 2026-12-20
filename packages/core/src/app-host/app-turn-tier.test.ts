@@ -8,6 +8,7 @@ describe("the tier of a turn an app starts", () => {
     expect(appTurnTierSource({ kind: "guardian" }, "main")).toBe("actor");
     expect(appTurnTierSource(undefined, "core:concierge")).toBe("event");
     expect(appTurnTierSource({ kind: "anonymous" }, "concierge")).toBe("event");
+    expect(appTurnTierSource({ kind: "anonymous" }, "main")).toBe("event");
     expect(appTurnTierSource(undefined, "dream")).toBe("rome");
   });
 
