@@ -160,7 +160,6 @@ class ComposioApiHandler implements RomeAppApiHandler {
         return await this.handleLoginComplete(request);
       }
       if (method === "POST" && path === "login/cancel") return this.handleLoginCancel(request);
-      if (method === "POST" && path === "logout") return await this.handleLogout();
       if (method === "GET" && path === "webhook/target") return await this.handleWebhookTarget();
       if (method === "GET" && path === "projects") return await this.handleListProjects();
       if (method === "POST" && path === "projects/select") {
@@ -438,42 +437,6 @@ class ComposioApiHandler implements RomeAppApiHandler {
       "login_error",
       "Login failed unexpectedly. Check the server logs for details.",
     );
-  }
-
-  /**
-   * Sign out of Composio: tear down the project webhook endpoint while a usable
-   * key is still on hand, then drop the app-owned webhook state and clear the
-   * CLI session (the credential) so the next "Sign in" starts from a clean
-   * slate. Idempotent — safe to call when nothing is stored.
-   */
-  private async handleLogout(): Promise<Response> {
-    // Signing out works with the project unconfirmed; only the remote cleanup is skipped.
-    const client = await this.loadClient().catch((err: unknown) => {
-      if (err instanceof ComposioProjectUnconfirmedError) return null;
-      throw err;
-    });
-    const endpointId = await this.settings.get("webhookEndpointId");
-    if (client && endpointId) {
-      try {
-        await client.deleteWebhookEndpoint(endpointId);
-      } catch (err) {
-        if (!isComposioNotFoundError(err)) {
-          this.ctx.log.warn("logout: webhook endpoint delete failed", {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-    }
-    await this.settings.delete("webhookSecret");
-    await this.settings.delete("webhookEndpointId");
-    try {
-      await logoutCliSession();
-    } catch (err) {
-      this.ctx.log.warn("logout: cli session logout failed", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-    return Response.json({ ok: true });
   }
 
   private async ensureWebhookRegistered(client: ComposioClient): Promise<{ webhookUrl: string }> {

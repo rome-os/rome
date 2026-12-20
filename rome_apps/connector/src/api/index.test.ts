@@ -603,17 +603,6 @@ describe("connector API Composio project pin", () => {
     expect(mocks.ensureWebhookRegistered).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the pin across logout, so signing in again stays on the same project", async () => {
-    stored.set("composioProject", pinned("pr_second"));
-
-    await createApiHandler(context()).handle(request("logout", "POST"));
-    await createApiHandler(context()).handle(
-      request("login/complete", "POST", { cliKey: "cli_test_session" }),
-    );
-
-    expect((romeSettings.get("composioProject") ?? null).projectId).toBe("pr_second");
-  });
-
   it("lists the projects with the pinned one selected and Composio's default marked", async () => {
     stored.set("composioProject", pinned("pr_second"));
 
