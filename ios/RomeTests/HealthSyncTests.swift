@@ -785,10 +785,11 @@ struct SyncRig {
         await rig.engine.sync(.observer, scope: .types(["stepCount"]))
         rig.clock.advance(5 * 60)
         rig.health.add("stepCount", id: "s2", start: rig.date("2026-11-09T03:10:00Z"), value: 250)
+        let runs = await rig.log.entries.count
         // No callback comes for the steps again: the engine reads them itself.
         await rig.engine.sync(.observer, scope: .types(["stepCount"]))
         for _ in 0..<100 {
-            if await rig.backend.upserts.contains(where: { $0.key == "stepCount:hour:2026-11-09T03:00:00Z" }) { break }
+            if await rig.log.entries.count > runs { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(await rig.backend.upserts.contains { $0.key == "stepCount:hour:2026-11-09T03:00:00Z" })
@@ -817,6 +818,27 @@ struct SyncRig {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(await rig.backend.upserts.contains { $0.key == "bodyMass:m2" }, "read once its throttle ends, with no callback again")
+    }
+
+    @Test func aRetryThatJoinsAThrottledForegroundStillReadsEveryType() async throws {
+        let rig = SyncRig()
+        await rig.backfill()
+        rig.clock.advance(16 * 60)
+        await rig.backend.hold()
+        let full = Task { await rig.engine.sync(.manual) }
+        await rig.waitUntilHeld()
+        rig.health.add("bodyMass", id: "m2", start: rig.date("2026-11-09T03:00:00Z"), value: 70)
+        // The retry of a failed full run, the foreground and a steps callback join one follow-up.
+        let retry = Task { await rig.engine.sync(.retry) }
+        let front = Task { await rig.engine.sync(.foreground) }
+        let named = Task { await rig.engine.sync(.observer, scope: .types(["stepCount"])) }
+        try await Task.sleep(for: .milliseconds(100))
+        await rig.backend.release()
+        await full.value
+        await retry.value
+        await front.value
+        await named.value
+        #expect(await rig.backend.upserts.contains { $0.key == "bodyMass:m2" }, "the retry reads every type")
     }
 
     @Test func aFullSyncThatReadNothingThrottlesNoType() async throws {

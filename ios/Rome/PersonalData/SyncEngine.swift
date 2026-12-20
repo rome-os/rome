@@ -256,7 +256,8 @@ actor SyncEngine {
         let myGeneration = generation
         let started = now()
         let asked = served.contains(.manual) || served.contains(.backfill)
-        if trigger == .foreground, !asked, let lastRunAt, started.timeIntervalSince(lastRunAt) < Self.foregroundThrottle {
+        // A retry owes the whole failed run: a foreground it joined does not throttle it.
+        if trigger == .foreground, !asked, !served.contains(.retry), let lastRunAt, started.timeIntervalSince(lastRunAt) < Self.foregroundThrottle {
             // The foreground waits its turn; the types an observer named do not.
             guard !owed.isEmpty else { return }
             scope = .empty
