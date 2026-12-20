@@ -1059,7 +1059,7 @@ function TierModelMappingsDrawer({
   }
 
   return (
-    <div data-slot="tier-model-mappings" data-settings-rows>
+    <div data-slot="tier-model-mappings" data-settings-rows className="divide-y divide-border">
       <FormRow>
         <FormRowHeading>
           <div className="flex flex-wrap items-center gap-2">
@@ -1089,7 +1089,7 @@ function TierModelMappingsDrawer({
         <div
           id={panelId}
           data-settings-rows
-          className="divide-y divide-border border-t border-border"
+          className="divide-y divide-border"
         >
           {TIER_MODEL_MAPPING_FIELDS.map(({ provider, tier, placeholder }) => {
             const id = `tier-model-${provider}-${tier}`;
