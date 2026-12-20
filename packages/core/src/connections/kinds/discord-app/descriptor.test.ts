@@ -371,7 +371,10 @@ describe("Rome's Discord bot connection", () => {
     let name: (value: Array<{ id: string; name: string; icon: null }>) => void = () => {};
     const talker = createDiscordAppDescriptor({
       cloud: cloud({
-        bindings: async () => ({ servers: [], users: [] }),
+        bindings: async () => ({
+          servers: [{ serverId: "5", serverName: "Wall Street", createdAt: 1 }],
+          users: [],
+        }),
         servers: () => new Promise((resolve) => (name = resolve)),
       }),
       depositUrl: async () => "https://ingest.test/h/a.b",
@@ -385,7 +388,10 @@ describe("Rome's Discord bot connection", () => {
         () => Promise.resolve(),
         () => {},
       );
-      await rs.waitFor(() => expect(talker.neededSettings?.()).toEqual([ADD_TO_SERVER]));
+      await rs.waitFor(() =>
+        expect(talker.communities?.()).toEqual([{ id: "5", name: "Wall Street" }]),
+      );
+      expect(talker.neededSettings?.()).toEqual([]);
       expect(talker.checking?.()).toBe(false);
       name([]);
     } finally {

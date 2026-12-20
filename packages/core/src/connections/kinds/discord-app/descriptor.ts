@@ -290,6 +290,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             } finally {
               reading = false;
             }
+            if (read.length === 0) return;
             // Names as Discord shows them now, after the status is settled, so
             // a slow answer never holds it back. Without them the servers keep
             // the names the Worker stored.

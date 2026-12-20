@@ -533,9 +533,19 @@ struct ServiceConnectionScreen: View {
     let key: String
     let onOpen: (String) -> Void
     @State private var confirming: ConnectionAccount?
+    /// A disconnect was started from this page, which then leaves by its
+    /// own rule (`leavesPage`).
+    @State private var disconnectedHere = false
     @Environment(\.dismiss) private var dismiss
 
     private var kindId: String { String(key.prefix { $0 != "#" }) }
+
+    /// Whether the list still holds what this page shows: its kind, or on
+    /// one account's page that account.
+    private var shownIsListed: Bool {
+        guard let kind = store.kind(kindId) else { return false }
+        return !key.contains("#") || account(of: kind) != nil
+    }
 
     /// The account this page shows: the one its key names, or a kind's only
     /// one. Nil on a kind's page with none or with several.
@@ -599,12 +609,13 @@ struct ServiceConnectionScreen: View {
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .task { await store.keepFresh() }
-        // The kind left the list without a disconnect from this page, as
-        // after one in a browser, or a read that could not list Composio's
-        // services: back a page, rather than say what is not known. A
-        // disconnect made here leaves the page by its own rule (`leavesPage`).
-        .onChange(of: store.kind(kindId) != nil) { was, now in
-            if was, !now, store.kinds != nil, store.disconnecting.isEmpty, store.afterDisconnect[key] == nil { dismiss() }
+        // What this page shows left the list without a disconnect from this
+        // page, as after a disconnect or a reconnect to another account in a
+        // browser, or a read that could not list Composio's services: back a
+        // page, rather than say what is not known. A disconnect made here
+        // leaves the page by its own rule (`leavesPage`).
+        .onChange(of: shownIsListed) { was, now in
+            if was, !now, store.kinds != nil, !disconnectedHere { dismiss() }
         }
         // Back from the platform's page, where a setting may have changed.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
@@ -618,8 +629,10 @@ struct ServiceConnectionScreen: View {
             presenting: confirming
         ) { account in
             Button("Disconnect", role: .destructive) {
+                disconnectedHere = true
                 Task {
-                    if await store.disconnect(account, from: key), store.leavesPage(key) { dismiss() }
+                    let ended = await store.disconnect(account, from: key)
+                    if ended, store.leavesPage(key) { dismiss() } else if !ended { disconnectedHere = false }
                 }
             }
             Button("Cancel", role: .cancel) {}
