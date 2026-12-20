@@ -929,8 +929,11 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.unreadPill.phase == .shown)
 
         let jumps = store.jumps
+        let arrivals = store.arrivals
         await store.revealUnread()
         #expect(backend.throughReads == ["m6"])
+        // Older history is not news.
+        #expect(store.arrivals == arrivals)
         #expect(store.unread == UnreadSummary(firstId: "m6", count: 54))
         #expect(store.rows.contains(.unreadDivider))
         #expect(store.jumps == jumps + 1)
@@ -951,8 +954,11 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
 
         backend.stored.append(chatMessage(50))
         let olderReads = backend.pageLimits.count
+        let arrivals = store.arrivals
         await store.revealUnread()
         #expect(store.unreadFrom == "m50")
+        // It came with the read, not live: it still counts as arrived.
+        #expect(store.arrivals == arrivals + 1)
         #expect(store.jumpTarget == TranscriptRow.unreadDivider.id)
         // No older page was read looking for it.
         #expect(backend.pageLimits.count == olderReads)

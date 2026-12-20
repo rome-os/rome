@@ -392,11 +392,7 @@ final class TranscriptStore {
             // The server wins over the copy kept on disk: a kept row the page
             // does not hold was deleted.
             mergeLatest(page, dropsUnlisted: fromCache)
-            // Replies a refetch brings count like live ones: the list marks
-            // the back-to-bottom button for a guardian reading further up.
-            if wasLoaded, page.messages.contains(where: { !known.contains($0.id) && !$0.isUser && !$0.isTrace }) {
-                arrivals += 1
-            }
+            if wasLoaded { countArrivals(in: page.messages[...], known: known) }
             if !pagingKnown || fromCache {
                 cursor = page.nextCursor
                 hasOlder = page.nextCursor != nil
@@ -569,8 +565,14 @@ final class TranscriptStore {
             // a line that is gone.
             guard openRead == open else { return }
             if let page {
+                let known = Set(messages.map(\.id))
+                let newest = messages.last { !$0.isTrace }?.id
                 // From the newest down past the reply, so no gap opens above what is held.
                 mergeLatest(page)
+                // Only what follows the held newest is new; the rest is older history.
+                if let at = newest.flatMap({ id in page.messages.firstIndex { $0.id == id } }) {
+                    countArrivals(in: page.messages[(at + 1)...], known: known)
+                }
                 // Rows it left above keep their own cursor.
                 let oldest = messages.first { !$0.isTrace }?.id
                 if oldest != nil, oldest == page.messages.first(where: { !$0.isTrace })?.id {
@@ -587,6 +589,15 @@ final class TranscriptStore {
         }
         jumpTarget = TranscriptRow.unreadDivider.id
         jumps += 1
+    }
+
+    /// Replies a read brings count like live ones: the list marks the
+    /// back-to-bottom button for a guardian reading further up, and a chat
+    /// on screen reads them.
+    private func countArrivals(in read: ArraySlice<ChatMessage>, known: Set<String>) {
+        if read.contains(where: { !known.contains($0.id) && !$0.isUser && !$0.isTrace }) {
+            arrivals += 1
+        }
     }
 
     /// New replies came in, or the list appeared: read, if the chat shows.
