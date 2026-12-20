@@ -554,7 +554,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                               </DropdownMenuRadioItem>
                             ))}
                           </DropdownMenuRadioGroup>
-                          {showAllModels ? null : (
+                          {/* Only while the short list leaves some out. */}
+                          {modelRows(modelSelection.value).length ===
+                          modelOptions(modelSelection.value).length ? null : (
                             <DropdownMenuItem
                               className="text-muted-foreground"
                               // Expands the list in place instead of closing the menu.
