@@ -544,8 +544,8 @@
     <string name="ai_data_either">%1$s or %2$s, whichever your Rome uses</string>
     <string name="ai_data_both">%1$s and %2$s</string>
     <string name="ai_data_messages_line">Sent to %1$s to write your Agent\'s replies.</string>
-    <string name="ai_data_voice_line">Sent through Rome Cloud to its speech provider to turn it into text. The text then goes to %1$s.</string>
-    <string name="ai_data_voice_line_named">Sent through Rome Cloud to %1$s to turn it into text. The text then goes to %2$s.</string>
+    <string name="ai_data_voice_line">Sent through Rome Cloud to its speech provider, with a list of names and terms from your memory, to turn it into text. The text then goes to %1$s.</string>
+    <string name="ai_data_voice_line_named">Sent through Rome Cloud to %1$s, with a list of names and terms from your memory, to turn it into text. The text then goes to %2$s.</string>
     <string name="ai_data_card">What Rome sends, and to whom</string>
     <string name="ai_data_messages">Messages and photos</string>
     <string name="ai_data_voice">Your voice</string>
