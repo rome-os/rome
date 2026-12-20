@@ -222,7 +222,7 @@ internal fun ChatDrawer(
 private fun DrawerContainer(colors: DrawerColors, content: @Composable () -> Unit) {
     val border = if (LocalWide.current) Modifier.border(0.5.dp, colors.hair) else Modifier
     Surface(color = colors.board, modifier = Modifier.fillMaxSize().then(border)) {
-        Box(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets)) { content() }
+        Box(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets).readableColumn()) { content() }
     }
 }
 

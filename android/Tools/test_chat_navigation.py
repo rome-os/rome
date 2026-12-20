@@ -90,11 +90,11 @@ def tap(bounds):
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
-class ChatNavigationTest(unittest.TestCase):
+class ChatFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not os.environ.get("ANDROID_SERIAL", "").startswith("emulator-"):
-            raise RuntimeError("Set ANDROID_SERIAL to a dedicated phone emulator")
+            raise RuntimeError("Set ANDROID_SERIAL to a dedicated emulator")
         server = ThreadingHTTPServer(("127.0.0.1", 0), Rome)
         cls.addClassCleanup(server.server_close)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -109,6 +109,8 @@ class ChatNavigationTest(unittest.TestCase):
             "--es", "localOrigin", self.origin, "--es", "localUser", "test", "--es", "localPassword", "mock")
         self.chat = screen("Tasks", QUOTE, "Message")
 
+
+class ChatNavigationTest(ChatFixture):
     def test_back_closes_drawer_before_reply_chain(self):
         # The quote inside the outgoing bubble is to the right of the original.
         tap(max(self.chat[QUOTE]))

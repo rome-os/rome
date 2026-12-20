@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -43,6 +44,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -59,8 +63,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
     val phase by model.phase.collectAsStateWithLifecycle()
     val romeUpdate by model.romeUpdate.status.collectAsStateWithLifecycle()
-    // How wide the window is, read once here for every screen and dialog of the app.
-    CompositionLocalProvider(LocalWide provides windowIsWide()) {
+    // Use the activity window for both chat and its dialogs.
+    val info = currentWindowAdaptiveInfoV2()
+    val fold = foldPanes(
+        info.windowPosture.hingeList, LocalWindowInfo.current.containerSize,
+        LocalDensity.current, LocalLayoutDirection.current,
+    )
+    CompositionLocalProvider(LocalWide provides windowIsWide(info.windowSizeClass), LocalFold provides fold) {
         Box(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                 // The Rome open, or, while it opens, what this phone kept of it: one place, so the

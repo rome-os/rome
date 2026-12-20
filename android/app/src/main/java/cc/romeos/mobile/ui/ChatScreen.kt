@@ -58,6 +58,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.window.core.layout.WindowSizeClass
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -88,7 +90,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
@@ -110,7 +116,8 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     Box(Modifier.fillMaxSize()) {
         ChatPanes(workspace, app, actions)
         TopicActionDialogs(actions)
-        SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
+        val page = LocalFold.current?.page ?: PaddingValues()
+        SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).inPane(page).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
     }
 }
 
@@ -130,18 +137,17 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val archived by workspace.archived.collectAsStateWithLifecycle()
     val notices = remember { SnackbarHostState() }
     val links = rememberChatLinks(workspace.api, notices, workspace::openTask)
-    val wide = LocalWide.current
+    val fold = LocalFold.current
+    val wide = fold != null || LocalWide.current
     val drawer = remember(wide) { AnchoredDraggableState(DrawerValue.Closed) }
     val scope = rememberCoroutineScope()
     // A chat's Settings, over everything while open; the workspace keeps them and their edits.
     val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
     // The app's Settings, over everything while open; the workspace keeps their pages.
     val appSettings by workspace.settings.collectAsStateWithLifecycle()
-    // A wide window (an unfolded foldable, a tablet) pins the chat list beside the page, as the
-    // iPad does; the header's menu button slides it away and back. The Agent page takes the
-    // whole window, as iOS covers it, so the list steps aside while it is open.
+    // A fold fixes the two panes. Keep the user's choice for when the window is flat again.
     var listShown by rememberSaveable { mutableStateOf(true) }
-    val pinnedShown = wide && listShown && agentPage == null
+    val pinnedShown = fold != null || (wide && listShown && agentPage == null)
     // The list is on screen: pinned, or the drawer open. Showing reads it again.
     val listOpen = if (wide) pinnedShown else drawer.settledValue == DrawerValue.Open
     LaunchedEffect(listOpen) { if (listOpen) workspace.refreshChats() }
@@ -192,16 +198,22 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
         gesturesEnabled = !wide && task == null && agentPage == null,
         drawerContent = { if (!wide) chatList() },
     ) { drawerVisible ->
-        Row(Modifier.fillMaxSize()) {
-            Box(
-                Modifier.fillMaxHeight().width(if (wide) Layout.ListWidth * reveal else 0.dp).clipToBounds(),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                if (wide && reveal > 0f) {
-                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.End, unbounded = true).requiredWidth(Layout.ListWidth)) { chatList() }
+        val listWidth = if (wide) Layout.ListWidth * reveal.coerceIn(0f, 1f) else 0.dp
+        val pageInsets = fold?.page ?: PaddingValues(start = listWidth)
+        Box(Modifier.fillMaxSize()) {
+            if (fold != null || listWidth > 0.dp) {
+                val listArea = if (fold != null) {
+                    Modifier.fillMaxSize().inPane(fold.list)
+                } else {
+                    Modifier.fillMaxHeight().width(listWidth).clipToBounds()
+                        .wrapContentWidth(Alignment.End, unbounded = true).requiredWidth(Layout.ListWidth)
                 }
+                Box(listArea) { chatList() }
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+            Box(
+                Modifier.fillMaxSize().inPane(pageInsets)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            ) {
                 // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
                 // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
                 CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
@@ -504,13 +516,17 @@ fun ChatScreen(
     reporting?.let { target ->
         key(target) { ReportSheet(target, send = { note -> store.sendReport(target, note) }, onDismiss = store::endReport) }
     }
+    // On a landscape cover screen the keyboard can push the editor under the header.
+    val compact = LocalWindowInfo.current.containerDpSize.height < WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp
+    val compactEditing = compact && WindowInsets.isImeVisible
+    val content = if (compactEditing) Modifier.fillMaxSize().statusBarsPadding() else Modifier.fillMaxSize()
     if (header == null) {
         Scaffold(
-            topBar = { TopAppBar(title = title, navigationIcon = navigation) },
+            topBar = { if (!compactEditing) TopAppBar(title = title, navigationIcon = navigation) },
             // The chat body and composer already account for the keyboard and navigation bar.
             contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal),
         ) { padding ->
-            body(Modifier.fillMaxSize().padding(padding), 0.dp)
+            body(content.padding(padding), 0.dp)
         }
         return
     }
@@ -518,8 +534,10 @@ fun ChatScreen(
     var headerHeight by remember { mutableStateOf(0.dp) }
     Surface(color = page, contentColor = MaterialTheme.colorScheme.onBackground, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
-            body(Modifier.fillMaxSize(), headerHeight)
-            header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null)
+            body(content, if (compactEditing) 0.dp else headerHeight)
+            if (!compactEditing) {
+                header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null)
+            }
         }
     }
 }
