@@ -261,6 +261,17 @@ describe("appChatReads", () => {
         true,
         false,
       ]);
+      // A shared app's visitor writes as `visitor:<id>` too, and is on no team.
+      const visitorChat = fixture.chat("webchat", "visit-1", "dm", "visit-1");
+      fixture.speaker({
+        id: "visit-1",
+        chat: visitorChat,
+        accountId: "guardian",
+        agentName: "core:app-visitor",
+        createdAt: at(0),
+      });
+      fixture.say({ id: "v-1", chat: visitorChat, from: "visitor:acct-guest", at: at(2_000) });
+      expect((await reads.transcript("visit-1")).map((line) => line.fromTeam)).toEqual([false]);
     });
   });
 
