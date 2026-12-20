@@ -8,7 +8,7 @@ import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { isElectronShell } from "@/lib/electron-shell";
+import { openPlatformPage, type PlatformPage } from "@/lib/external-page";
 import { cancelSetup, getSetupState, isTerminalSetup, type SetupState } from "@/lib/setup-api";
 
 /**
@@ -57,7 +57,7 @@ export function TileConnect({
   const config = CHANNEL_CONFIGS[service];
   // A page to open once connecting is done (Discord's page that adds Rome's
   // bot to a server), reserved in the click so the browser allows it.
-  const pageAfter = useRef<Window | null | undefined>(undefined);
+  const pageAfter = useRef<PlatformPage | null | undefined>(undefined);
   // The page the browser would not open by itself, offered as a link instead.
   const [blockedPage, setBlockedPage] = useState<string | null>(null);
   // Whether the guardian pressed Connect, so only their own setup opens pages
@@ -122,7 +122,7 @@ export function TileConnect({
   useEffect(() => {
     if (!platformPage || opened.current === platformPage) return;
     opened.current = platformPage;
-    if (!openPage(platformPage)) setBlockedPage(platformPage);
+    if (!openPlatformPage(platformPage)) setBlockedPage(platformPage);
     else if (!followable) setHandedOff(true);
   }, [platformPage, followable]);
 
@@ -284,19 +284,6 @@ function asksHere(state: SetupState): boolean {
   if (view.qr || view.links?.some((link) => link.url.startsWith("data:image/"))) return true;
   if (!view.progress) return true;
   return (view.links ?? []).some((link) => !/^https?:\/\//.test(link.url));
-}
-
-/** Opens a platform page in a new tab, or in the system browser from the Mac
- *  app, whose window has no passkeys. False when the browser blocked it. */
-function openPage(url: string): boolean {
-  if (isElectronShell()) {
-    window.open(url);
-    return true;
-  }
-  const tab = window.open(url, "_blank");
-  if (!tab) return false;
-  tab.opener = null;
-  return true;
 }
 
 const FOLLOW_POLL_MS = 1000;

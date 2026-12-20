@@ -3,6 +3,7 @@ import type {
   ConciergeConnectorDto,
   ConciergeConnectorsResponse,
 } from "@rome/api-types/concierge";
+import type { PlatformPage } from "@/lib/external-page";
 
 // The client side of a Concierge connect card: start a service's connection from
 // the `connect` entry the Concierge's connector list gave it, then watch that
@@ -63,20 +64,6 @@ const linkOf = (body: Record<string, unknown>) =>
 const errorOf = (body: Record<string, unknown>, fallback: string) =>
   typeof body.message === "string" && body.message ? body.message : fallback;
 
-/** A tab opened on the click itself, so a link that arrives later is not taken for a pop-up. */
-export interface PendingTab {
-  go(url: string): void;
-  close(): void;
-}
-
-export function openPendingTab(): PendingTab | null {
-  const tab = window.open("", "_blank");
-  if (!tab) return null;
-  // The tab reaches Rome Cloud or the service, which must not reach back.
-  tab.opener = null;
-  return { go: (url) => void (tab.location.href = url), close: () => tab.close() };
-}
-
 /**
  * Signs the guardian in to the service's broker when the entry says it needs
  * that first. The sign-in answers a link and a key; the key's completion call
@@ -85,7 +72,7 @@ export function openPendingTab(): PendingTab | null {
  */
 async function signIn(
   login: { method: string; path: string },
-  tab: PendingTab | null,
+  tab: PlatformPage | null,
   signal: AbortSignal,
 ): Promise<void> {
   const start = apiPath(login.path);
@@ -115,14 +102,6 @@ async function signIn(
  */
 export type StartResult = { kind: "waiting"; romeTells?: boolean } | { kind: "connected" };
 
-/** Rome's own start link, naming the chat the card is in. */
-function withChat(url: string, chatId: string | undefined): string {
-  if (!chatId) return url;
-  const link = new URL(url);
-  link.searchParams.set("chatId", chatId);
-  return link.toString();
-}
-
 /**
  * Starts connecting a service from its entry. `tab` was opened on the click.
  * Resolves once the guardian has been sent where they connect it (`waiting`),
@@ -131,7 +110,7 @@ function withChat(url: string, chatId: string | undefined): string {
  */
 export async function startConnect(
   connect: ConciergeConnectEntry,
-  tab: PendingTab | null,
+  tab: PlatformPage | null,
   signal: AbortSignal,
   chatId?: string,
 ): Promise<StartResult> {
@@ -139,13 +118,25 @@ export async function startConnect(
     case "rome_oauth": {
       const url = webUrl(connect.url);
       if (!connect.available || !url) throw new Error(connect.unavailableReason ?? "Unavailable");
-      // Only the instance's own start takes the chat; a link elsewhere, such
-      // as Shopify's install page, is left as it is.
-      const own = new URL(url).origin === window.location.origin;
-      tab?.go(own ? withChat(url, chatId) : url);
-      return own && chatId !== undefined
-        ? { kind: "waiting", romeTells: true }
-        : { kind: "waiting" };
+      const link = new URL(url);
+      // A link elsewhere, such as Shopify's install page, opens as it is.
+      if (link.origin !== window.location.origin) {
+        tab?.go(url);
+        return { kind: "waiting" };
+      }
+      // The instance's own start runs here, where the guardian is signed in:
+      // the page may be the system browser, which is not, and would sign in
+      // instead of connecting. The start takes the card's chat.
+      if (chatId) link.searchParams.set("chatId", chatId);
+      const path = apiPath(`${link.pathname}${link.search}`);
+      if (!path) throw new Error("This connection cannot start here");
+      const started = await call("POST", path);
+      const next = linkOf(started.body);
+      if (!started.ok || !next) {
+        throw new Error(errorOf(started.body, "Connection did not start"));
+      }
+      tab?.go(next);
+      return chatId !== undefined ? { kind: "waiting", romeTells: true } : { kind: "waiting" };
     }
     case "composio": {
       if (connect.needsLogin) await signIn(connect.login, tab, signal);

@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ConciergeConnectEntry } from "@rome/api-types/concierge";
 import { conciergeConnectorsQuery } from "@/hooks/use-concierge-connectors";
@@ -73,6 +73,9 @@ beforeEach(() => {
         }),
       );
     }
+    if (key === "POST /api/oauth/google/start?chatId=concierge") {
+      return new Response(JSON.stringify({ redirectUrl: "https://cloud.test/authorize" }));
+    }
     if (key === "POST /api/apps/connector/connectors") {
       return new Response(JSON.stringify({ authorizationUrl: "https://composio.test/auth" }));
     }
@@ -85,6 +88,11 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
+/** Where the app is, so a test sees a page opened in the app itself. */
+function Here() {
+  return <output aria-label="Location">{useLocation().pathname}</output>;
+}
+
 function renderCard(
   connect: ConciergeConnectEntry = OAUTH,
   icon: string | null = "glyph:gmail",
@@ -94,6 +102,7 @@ function renderCard(
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
+        <Here />
         {Array.from({ length: count }, (_, i) => (
           <ConnectCard
             key={i}
@@ -310,6 +319,58 @@ describe("ConnectCard acts on the connector list as it is at the click", () => {
 
     expect(await screen.findByText("Not set up")).toBeTruthy();
     expect(tab.location.href).toBe("");
+  });
+});
+
+describe("ConnectCard in the Mac app", () => {
+  afterEach(() => {
+    delete window.rome;
+  });
+
+  it("hands the link to the system browser instead of reporting a blocked pop-up", async () => {
+    window.rome = {};
+    // The Mac app opens no window of its own: it denies every open and
+    // forwards a web link to the system browser.
+    const open = rs.spyOn(window, "open").mockReturnValue(null);
+    renderCard();
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(screen.queryByText("Pop-up blocked")).toBeNull();
+    expect(open).toHaveBeenCalledWith("https://cloud.test/connect/code");
+  });
+
+  it("opens Settings in the app, where the guardian is signed in", async () => {
+    window.rome = {};
+    const open = rs.spyOn(window, "open").mockReturnValue(null);
+    fresh = { kind: "dashboard" };
+    renderCard({ kind: "dashboard" });
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(screen.getByRole("status", { name: "Location" }).textContent).toBe(
+      "/settings/connections",
+    );
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("starts Rome's own connect in the app, where the guardian is signed in", async () => {
+    window.rome = {};
+    const open = rs.spyOn(window, "open").mockReturnValue(null);
+    const own: ConciergeConnectEntry = { ...OAUTH, url: "/api/oauth/google/start" };
+    fresh = own;
+    renderCard(own);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    // The system browser gets the provider's page, not the instance's start,
+    // which would sign it in instead of connecting.
+    await waitFor(() => expect(open).toHaveBeenCalledWith("https://cloud.test/authorize"));
+    expect(calls.map((call) => call.key)).toContain(
+      "POST /api/oauth/google/start?chatId=concierge",
+    );
   });
 });
 
