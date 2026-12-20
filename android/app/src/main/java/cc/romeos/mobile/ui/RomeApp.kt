@@ -119,7 +119,7 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
 
 @StringRes
 fun errorText(error: AuthError?): Int = when (error) {
-    null -> R.string.error_instance_unreachable
+    null -> R.string.error_open_rome
     AuthError.StorageUnavailable -> R.string.error_sign_in_storage
     AuthError.ResetFailed -> R.string.error_reset_failed
     AuthError.SignOutFailed -> R.string.error_sign_out_failed
@@ -130,6 +130,7 @@ fun errorText(error: AuthError?): Int = when (error) {
     AuthError.NotOwner -> R.string.error_not_owner
     AuthError.SessionRejected -> R.string.error_session_rejected
     AuthError.Network -> R.string.error_network
+    AuthError.ServiceUnavailable -> R.string.error_service_unavailable
     AuthError.Offline -> R.string.load_offline
     AuthError.TimedOut -> R.string.error_connection_timeout
     AuthError.InvalidResponse -> R.string.error_invalid_response

@@ -37,7 +37,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 /** Why a sign-in did not finish. */
 enum class AuthError {
     Cancelled, SignOutFailed, StorageUnavailable, ResetFailed, CloudUnauthorized, InstanceNotReady,
-    AccessDenied, NotOwner, SessionRejected, Network, Offline, TimedOut, InvalidResponse,
+    AccessDenied, NotOwner, SessionRejected, Network, ServiceUnavailable, Offline, TimedOut, InvalidResponse,
 }
 
 class AuthException(val error: AuthError) : Exception(error.name)
@@ -317,8 +317,6 @@ class CloudAuth(
             }
             403 -> throw AuthException(AuthError.AccessDenied)
             409 -> throw AuthException(AuthError.InstanceNotReady)
-            // Busy or briefly down (a deploy, an outage): as offline, tried again later.
-            429, in 500..599 -> throw AuthException(AuthError.Network)
             else -> throw AuthException(AuthError.SessionRejected)
         }
     }
@@ -326,7 +324,9 @@ class CloudAuth(
     private suspend fun perform(request: Request): Pair<Int, String> {
         val id = credential?.deviceSessionId
         try {
-            return send(request)
+            val response = send(request)
+            if (Http.isServiceUnavailable(response.first)) throw AuthException(AuthError.ServiceUnavailable)
+            return response
         } finally {
             currentCoroutineContext().ensureActive()
             if (credential?.deviceSessionId != id) throw CancellationException("Account changed")
