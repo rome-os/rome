@@ -50,7 +50,8 @@ describe("Composio services on the Connections routes", () => {
   it("lists them beside Rome's own kinds", async () => {
     const kinds = await kindsOf(makeApp({ listAccounts: async () => [] }));
     expect(kinds).toContain("fake-telegram");
-    expect(kinds).toContain("composio:notion");
+    expect(kinds).toContain("composio:linear");
+    expect(kinds).not.toContain("composio:notion");
   });
 
   it("leaves them out, and keeps Rome's own, when Composio fails", async () => {
@@ -84,7 +85,7 @@ describe("Composio services on the Connections routes", () => {
         return { redirectUrl: "https://connect.composio.dev/link/abc" };
       },
     });
-    const res = await app.request("http://rome.example/connections/composio%3Anotion/start", {
+    const res = await app.request("http://rome.example/connections/composio%3Alinear/start", {
       method: "POST",
       headers: SAME_ORIGIN,
     });
@@ -96,7 +97,7 @@ describe("Composio services on the Connections routes", () => {
   });
 
   it("refuses to start one while signed out, and one it does not offer", async () => {
-    const signedOut = await makeApp({}, null).request("/connections/composio%3Anotion/start", {
+    const signedOut = await makeApp({}, null).request("/connections/composio%3Alinear/start", {
       method: "POST",
       headers: SAME_ORIGIN,
     });
