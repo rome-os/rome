@@ -500,7 +500,8 @@ export class ChatReadModel {
     const { place } = speaker;
     // A line an agent posted as a turn's prompt reads as the guardian's, not
     // as a reply. Lines are read in batches until `cap` replies are found.
-    const unread: string[] = [];
+    let count = 0;
+    let firstId: string | null = null;
     let after: { at: number; seq: number } | null = null;
     for (;;) {
       const from = after
@@ -515,12 +516,16 @@ export class ChatReadModel {
             WHERE l.message_id = m.id AND l.role = 'prompt')
         ORDER BY m.said_at, m.seq LIMIT ${UNREAD_BATCH}
       `);
-      for (const line of lines) if (countsAsUnread(line.parts)) unread.push(line.key);
+      for (const line of lines) {
+        if (!countsAsUnread(line.parts)) continue;
+        firstId ??= line.key;
+        if (++count >= cap) return { count, firstId };
+      }
       const last = lines.at(-1);
-      if (unread.length >= cap || !last || lines.length < UNREAD_BATCH) break;
+      if (!last || lines.length < UNREAD_BATCH) break;
       after = { at: last.at, seq: last.seq };
     }
-    return { count: Math.min(unread.length, cap), firstId: unread[0] ?? null };
+    return { count, firstId };
   }
 
   /** How many lines from Rome count as unread in the chat, at most `cap`. */
@@ -566,22 +571,47 @@ type UnreadLine = { key: string; parts: string; at: number; seq: number };
 const UNREAD_BATCH = 500;
 
 /**
- * Part types that make a line from Rome a reply the guardian has not read:
- * words, a task card, an approval or question, a widget, a routine draft, a
- * connect card. Errors, provider and model notices, reply marks, comments,
- * turn recaps and the record of an answered question are not. A card counts
- * by its arrival, whether or not it was settled since, so settling one
- * elsewhere changes no count. Every client shows this one
- * count, so the sidebar and the chat agree.
+ * The parts that make a line from Rome a reply the guardian has not read, and
+ * the fields each needs to be drawn: words, a task card, an approval or
+ * question, a widget, a routine draft, a connect card. Apps can store parts
+ * as given, and a client drops one without these fields (the web's
+ * `parse-entries.ts`), so such a part is no reply. Errors, provider and model
+ * notices, reply marks, comments, turn recaps and the record of an answered
+ * question are not replies. A card counts by its arrival, whether or not it
+ * was settled since, so settling one elsewhere changes no count. Every client
+ * shows this one count, so the sidebar and the chat agree.
  */
-const UNREAD_PART_TYPES: ReadonlySet<string> = new Set([
-  "task_chat",
-  "approval_card",
-  "pending_interaction",
-  "widget",
-  "routine_draft_card",
-  "connect_card",
-]);
+const UNREAD_PARTS: Readonly<Record<string, Record<string, "string" | "object">>> = {
+  text: { content: "string" },
+  task_chat: { chatId: "string", title: "string" },
+  approval_card: {
+    approvalId: "string",
+    actionName: "string",
+    preview: "object",
+    status: "string",
+  },
+  pending_interaction: { toolUseId: "string", appId: "string", render: "object" },
+  widget: { toolUseId: "string", appId: "string", text: "string" },
+  routine_draft_card: { toolUseId: "string", draft: "object" },
+  connect_card: { service: "string", label: "string", connect: "object" },
+};
+
+function isReply(part: unknown): boolean {
+  if (!part || typeof part !== "object") return false;
+  const p = part as Record<string, unknown>;
+  const required = typeof p.type === "string" ? UNREAD_PARTS[p.type] : undefined;
+  if (!required || !Object.hasOwn(UNREAD_PARTS, p.type as string)) return false;
+  for (const [field, kind] of Object.entries(required)) {
+    const value = p[field];
+    if (kind === "object" ? !value || typeof value !== "object" : typeof value !== kind)
+      return false;
+  }
+  if (p.type === "text") return (p.content as string).trim() !== "";
+  // A widget is one of the app's components or a card described as data.
+  if (p.type === "widget")
+    return typeof p.componentId === "string" || (!!p.ui && typeof p.ui === "object");
+  return true;
+}
 
 /** Whether a line from Rome with `parts` (JSON) counts as unread. */
 export function countsAsUnread(parts: string): boolean {
@@ -591,14 +621,7 @@ export function countsAsUnread(parts: string): boolean {
   } catch {
     return false;
   }
-  if (!Array.isArray(parsed)) return false;
-  return parsed.some((part: { type?: unknown; content?: unknown; text?: unknown }) => {
-    if (part?.type === "text") {
-      const words = part.content ?? part.text;
-      return typeof words === "string" && words.trim() !== "";
-    }
-    return typeof part?.type === "string" && UNREAD_PART_TYPES.has(part.type);
-  });
+  return Array.isArray(parsed) && parsed.some(isReply);
 }
 
 function escapeLike(value: string): string {

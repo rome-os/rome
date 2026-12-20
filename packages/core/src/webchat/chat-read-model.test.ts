@@ -932,7 +932,7 @@ describe("ChatReadModel", () => {
       expect(await reads.unreadCount("chat-1", 1)).toBe(1);
     });
 
-    it("counts no prompt an agent posted, and a card whether or not it was settled since", async () => {
+    it("counts no prompt an agent posted nor a part no client can draw, and a card whether or not it was settled since", async () => {
       const chat = dashboardChat("chat-1");
       await testDb.db
         .update(romeSessions)
@@ -952,10 +952,21 @@ describe("ChatReadModel", () => {
         "chat-1",
         "t1",
       );
-      say("settled", [{ type: "approval_card", approvalId: "a1", status: "executed" }], 2_002);
-      say("pending", [{ type: "approval_card", approvalId: "a2", status: "pending" }], 2_003);
+      const card = (approvalId: string, status: string) => ({
+        type: "approval_card",
+        approvalId,
+        actionName: "Send email",
+        preview: { title: "Email" },
+        status,
+      });
+      // An app stored this card without the fields a client needs to draw it.
+      say("malformed", [{ type: "approval_card", approvalId: "a0", status: "pending" }], 2_002);
+      say("unworded", [{ type: "text", text: "Booked." }], 2_003);
+      say("settled", [card("a1", "executed")], 2_004);
+      say("pending", [card("a2", "pending")], 2_005);
 
       expect(await reads.unread("chat-1", 10)).toEqual({ count: 2, firstId: "settled" });
+      expect(await reads.unread("chat-1", 1)).toEqual({ count: 1, firstId: "settled" });
     });
 
     it("finds a reply behind more notices than one read takes", async () => {
