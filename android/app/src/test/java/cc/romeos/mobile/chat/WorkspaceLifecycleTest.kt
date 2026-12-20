@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -216,18 +217,27 @@ class WorkspaceLifecycleTest {
         space.close()
     }
 
-    @Test fun readingAnUnreadChatRefreshesItsBadgeBeforeTheNextPoll() = runBlocking {
-        val space = workspace()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun readingAnUnreadChatRefreshesItsBadgeBeforeTheNextPoll() = runTest {
+        val api = InstanceApi(session(), callDispatcher = StandardTestDispatcher(testScheduler))
+        val space = Workspace("Mine", api, backgroundScope, front = front)
+        space.live.pause()
         listedChats = """{"chats":[{"id":"trip","unread":3},{"id":"other"}]}"""
-        space.refreshChats().join()
+        val watching = backgroundScope.launch { space.watchChatList() }
+        runCurrent()
+        assertTrue(TopicList.hasUnread(space.chats.value, besides = "other"))
+
         listedChats = """{"chats":[{"id":"trip","unread":0},{"id":"other"}]}"""
-        // Publish the current chat before the visibility collector runs, as on the main thread.
-        scope.launch { space.open("trip") }.join()
-        waitFor { space.chats.value.first().unread == 0 }
-        scope.launch { space.open("other") }.join()
+        space.open("trip")
+        runCurrent()
+        assertEquals(0, space.chats.value.first().unread)
+        space.open("other")
+        runCurrent()
         assertFalse(TopicList.hasUnread(space.chats.value, besides = "other"))
-        assertEquals(1, count("/api/chat/sessions/trip/read"))
-        assertEquals(2, count("/api/concierge/chats"))
+        val list = "/api/concierge/chats"
+        val mark = "/api/chat/sessions/trip/read"
+        assertEquals(listOf(list, mark, list), requests.map { it.url.encodedPath }.filter { it == list || it == mark })
+        watching.cancelAndJoin()
         space.close()
     }
 

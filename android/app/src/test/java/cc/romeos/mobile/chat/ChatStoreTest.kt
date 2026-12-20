@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -27,6 +28,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -121,7 +128,9 @@ class ChatStoreTest {
         const val MESSAGES = "/api/chat/sessions/c1/messages"
     }
 
-    private fun api() = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+    private fun session() = InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null })
+
+    private fun api() = InstanceApi(session())
 
     private fun store(drafts: DraftStore? = null, cache: TranscriptCache? = null): ChatStore {
         val api = api()
@@ -453,23 +462,34 @@ class ChatStoreTest {
 
     private fun reads() = requests.count { it.url.encodedPath == MESSAGES }
 
-    @Test fun onlyTheSecondFailedReadInARowShowsItsBarAndTheReadIsTriedAgainUntilItWorks() = runBlocking {
+    // The mock server answers on its own thread. Keep calls and timers on one scheduler
+    // so runCurrent finishes each response before the test advances the retry clock.
+    private fun TestScope.retryStore(): ChatStore {
+        val api = InstanceApi(session(), callDispatcher = StandardTestDispatcher(testScheduler))
+        val live = LiveEvents(api, this).apply { pause() }
+        return ChatStore("c1", api, live, this)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun onlyTheSecondFailedReadInARowShowsItsBarAndTheReadIsTriedAgainUntilItWorks() = runTest {
         answer(MESSAGES, json("{}", 503), json("{}", 503))
-        val store = store()
-        // Wide enough that a busy machine still checks before the first try.
-        store.autoRetryFirst = 600
+        val store = retryStore()
         store.start()
-        waitFor { reads() == 1 }
-        delay(100)
-        // One failure is a blip: still the spinner, no bar.
+        runCurrent()
         assertNull(store.state.value.loadError)
         assertFalse(store.state.value.loaded)
-        waitFor { store.state.value.loadError == LoadError.Failed }
+        advanceTimeBy(1_000)
+        // advanceTimeBy leaves work at the deadline queued until runCurrent.
+        assertEquals(1, reads())
+        runCurrent()
+        assertEquals(2, reads())
         assertEquals(LoadBar.Failed(busy = false), LoadBar.of(store.state.value))
-        // The next try, 1.2 s later, works: the bar goes and the chat shows.
-        waitFor { store.state.value.loaded }
-        assertNull(store.state.value.loadError)
+        advanceTimeBy(2_000)
+        assertEquals(2, reads())
+        runCurrent()
         assertEquals(3, reads())
+        assertTrue(store.state.value.loaded)
+        assertNull(store.state.value.loadError)
         store.stop()
     }
 
@@ -488,30 +508,33 @@ class ChatStoreTest {
         store.stop()
     }
 
-    @Test fun aLostSessionShowsAtOnceAndIsNotTriedAgain() = runBlocking {
-        answer(MESSAGES, *Array(5) { json("{}", 401) })
-        val store = store()
-        store.autoRetryFirst = 50
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aLostSessionShowsAtOnceAndIsNotTriedAgain() = runTest {
+        answer(MESSAGES, json("{}", 401))
+        val store = retryStore()
         store.start()
-        waitFor { store.state.value.loadError == LoadError.Failed }
-        delay(300)
+        runCurrent()
+        assertEquals(LoadError.Failed, store.state.value.loadError)
+        advanceUntilIdle()
         assertEquals(1, reads())
         store.stop()
     }
 
-    @Test fun aLostSessionDuringABackoffCancelsTheWaitingTry() = runBlocking {
-        answer(MESSAGES, json("{}", 503), *Array(5) { json("{}", 401) })
-        val store = store()
-        store.autoRetryFirst = 1_000
-        val firstPage = CountDownLatch(1)
-        holdPage = firstPage
-        scope.launch { store.start() }.join()
-        waitFor { reads() == 1 }
-        // Queue the refresh before the 503 starts the retry timer. The queued read gets the 401.
-        scope.launch { store.refresh() }.join()
-        firstPage.countDown()
-        waitFor { store.state.value.loadError == LoadError.Failed }
-        delay(1_500)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aLostSessionDuringABackoffCancelsTheWaitingTry() = runTest {
+        answer(MESSAGES, json("{}", 503), json("{}", 401))
+        val store = retryStore()
+        store.start()
+        runCurrent()
+        advanceTimeBy(store.autoRetryFirst / 2)
+        assertEquals(1, reads())
+        assertNull(store.state.value.loadError)
+
+        store.refresh()
+        runCurrent()
+        assertEquals(2, reads())
+        assertEquals(LoadError.Failed, store.state.value.loadError)
+        advanceUntilIdle()
         assertEquals(2, reads())
         store.stop()
     }
@@ -537,37 +560,41 @@ class ChatStoreTest {
         store.stop()
     }
 
-    @Test fun aChatOutOfViewFromTheStartTriesNothingAgainUntilItIsSeen() = runBlocking {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aChatOutOfViewFromTheStartTriesNothingAgainUntilItIsSeen() = runTest {
         answer(MESSAGES, json("{}", 503), json("{}", 503))
-        val store = store()
+        val store = retryStore()
         val seen = MutableStateFlow(false)
-        store.autoRetryFirst = 50
         store.start(visibility = seen)
-        // It reads once, seen or not.
-        waitFor { reads() == 1 }
-        delay(400)
+        advanceUntilIdle()
         assertEquals(1, reads())
         seen.value = true
-        // Back in front: it reads at once, tries again after the second failure, and marks the chat read.
-        waitFor { store.state.value.loaded }
-        waitFor { requests.any { it.url.encodedPath == readPath } }
+        runCurrent()
+        assertEquals(2, reads())
+        advanceUntilIdle()
+        assertEquals(3, reads())
+        assertTrue(store.state.value.loaded)
+        assertTrue(requests.any { it.url.encodedPath == readPath })
         store.stop()
     }
 
-    @Test fun offScreenNothingIsTriedAgainAndComingBackReadsAtOnce() = runBlocking {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun offScreenNothingIsTriedAgainAndComingBackReadsAtOnce() = runTest {
         answer(MESSAGES, json("{}", 503), json("{}", 503))
-        val store = store()
+        val store = retryStore()
         val seen = MutableStateFlow(true)
-        store.autoRetryFirst = 300
         store.start(visibility = seen)
-        // Only the second failure shows the bar. Leaving now must cancel the retry due in 600 ms.
-        waitFor { store.state.value.loadError == LoadError.Failed }
+        advanceTimeBy(store.autoRetryFirst)
+        runCurrent()
+        assertEquals(LoadError.Failed, store.state.value.loadError)
         seen.value = false
-        delay(800)
+        advanceUntilIdle()
         assertEquals(2, reads())
         seen.value = true
-        waitFor { store.state.value.loaded && store.state.value.loadError == null }
+        runCurrent()
         assertEquals(3, reads())
+        assertTrue(store.state.value.loaded)
+        assertNull(store.state.value.loadError)
         store.stop()
     }
 
