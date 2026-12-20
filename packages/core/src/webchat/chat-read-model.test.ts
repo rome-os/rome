@@ -911,8 +911,19 @@ describe("ChatReadModel", () => {
         .set({ lastSeenActivityAt: new Date(1_000_000) })
         .where(sql`${romeSessions.id} = 'chat-1'`);
       const lines: [string, unknown[]][] = [
-        ["error", [{ type: "error", content: "The model failed" }]],
-        ["outage", [{ type: "provider_outage", provider: "openai" }]],
+        ["error", [{ type: "error", error: "The model failed" }]],
+        [
+          "outage",
+          [
+            {
+              type: "provider_outage",
+              outageId: "o1",
+              provider: "openai",
+              reason: "down",
+              chatIds: ["chat-1"],
+            },
+          ],
+        ],
         ["blank", [{ type: "text", content: "  " }]],
         ["words", [{ type: "text", content: "Booked." }]],
         ["card", [{ type: "task_chat", chatId: "t1", title: "Flights" }]],
@@ -982,7 +993,7 @@ describe("ChatReadModel", () => {
           chat,
           from: "agent:main",
           agent: "main",
-          parts: [{ type: "error", content: "The model failed" }],
+          parts: [{ type: "error", error: "The model failed" }],
           at: new Date(2_001 * 1000),
         });
       fixture.say({
