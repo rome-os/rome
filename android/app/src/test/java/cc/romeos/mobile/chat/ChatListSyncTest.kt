@@ -2,6 +2,8 @@ package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.net.LiveEvent
+import cc.romeos.mobile.net.LiveTopic
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -38,12 +40,18 @@ class ChatListSyncTest {
     @Volatile private var row = ""
     @Volatile private var code = 200
     @Volatile private var hold: CountDownLatch? = null
+    @Volatile private var holdUpgrade: CountDownLatch? = null
+    @Volatile private var holdMark: CountDownLatch? = null
 
     @Before fun start() = runBlocking(scope.coroutineContext) {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath
-                if (path == "/api/chat/sessions/existing/read") marks.incrementAndGet()
+                if (path == "/api/chat/sessions/existing/read") {
+                    marks.incrementAndGet()
+                    holdMark?.await(5, TimeUnit.SECONDS)
+                }
+                if (path == "/ws/events") holdUpgrade?.await(5, TimeUnit.SECONDS)
                 if (path == "/ws/events") return MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         if ("chat.status" in text) {
@@ -77,11 +85,15 @@ class ChatListSyncTest {
 
     private suspend fun load() {
         space.load()
-        withTimeout(5_000) { status.await() }
+        val confirmed = CompletableDeferred<Unit>()
+        space.live.subscribe(LiveTopic.STATUS) { if (it == LiveEvent.Subscribed) confirmed.complete(Unit) }
+        withTimeout(5_000) { confirmed.await() }
     }
 
     @After fun stop() {
         hold?.countDown()
+        holdUpgrade?.countDown()
+        holdMark?.countDown()
         runBlocking(scope.coroutineContext) { space.close() }
         scope.cancel()
         server.close()
@@ -135,6 +147,34 @@ class ChatListSyncTest {
         opening.join()
         waitFor { space.chats.value.last().id == "missed" }
         assertEquals(2, reads.get())
+    }
+
+    @Test fun theFirstStatusConfirmationClosesTheGapAfterTheListOpened() = runBlocking(scope.coroutineContext) {
+        val gate = CountDownLatch(1)
+        holdUpgrade = gate
+        space.load()
+        showList()
+        row = """,{"id":"late"}"""
+        gate.countDown()
+        waitFor { space.chats.value.last().id == "late" }
+        assertEquals(3, reads.get())
+    }
+
+    @Test fun aLateReadReplyCannotClearANewerUnreadMessage() = runBlocking(scope.coroutineContext) {
+        load()
+        showList(unread = 0)
+        val gate = CountDownLatch(1)
+        holdMark = gate
+        space.open("existing")
+        waitFor { marks.get() > 0 }
+        space.open("main")
+        row = """,{"id":"existing","unread":1}"""
+        running("existing", false)
+        waitFor { space.chats.value.last().unread == 1 }
+        row = """,{"id":"existing","name":"Latest","unread":1}"""
+        gate.countDown()
+        waitFor { space.chats.value.last().name == "Latest" }
+        assertEquals(1, space.chats.value.last().unread)
     }
 
     @Test fun reconnectRestoresTheUnreadDotWithTheDrawerClosed() = runBlocking(scope.coroutineContext) {

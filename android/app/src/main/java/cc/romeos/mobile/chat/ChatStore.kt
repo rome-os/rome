@@ -143,7 +143,7 @@ class ChatStore(
     private val drafts: DraftStore? = null,
     private val make: (suspend (ChatStore) -> ChatStore)? = null,
     private val cache: TranscriptCache? = null,
-    private val onRead: (String) -> Unit = {},
+    private val onRead: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     /** A new topic chat's blank page: no chat on the server yet. */
     val blank: Boolean get() = make != null
@@ -1045,7 +1045,9 @@ class ChatStore(
                 if (openRead !== waiting) return@launch
             }
             if (!shown) return@launch
-            runCatching { api.markRead(sessionId) }.onSuccess { onRead(sessionId) }
+            runCatching { api.markRead(sessionId) }.onSuccess {
+                onRead(sessionId, shown && openRead === waiting)
+            }
         }
     }
 

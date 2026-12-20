@@ -216,6 +216,7 @@ class Workspace(
                     _agentName.value = event.name
                     keepLaunch()
                 }
+                LiveEvent.Subscribed -> if (listShown) refreshChats()
                 LiveEvent.Reconnected -> {
                     // A closed drawer still shows an unread dot on its button.
                     refreshChats()
@@ -229,8 +230,6 @@ class Workspace(
         live.subscribe(LiveTopic.ACTIVITY) { event ->
             if (event is LiveEvent.Activity) setActivity(event.chatId, event.activity, event.at)
         }
-        // The cached preview can show the list while the launch request is in flight.
-        if (listShown) refreshChats()
         readSessions()
         readAgentName()
         readVoiceInput()
@@ -318,7 +317,7 @@ class Workspace(
             closeTask()
             return
         }
-        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::noteRead))
+        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::markedRead))
     }
 
     /**
@@ -356,7 +355,7 @@ class Workspace(
         setChats(TopicList.added(_chats.value, chat))
         // The next launch, offline too, lists it.
         keepLaunch()
-        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::noteRead)
+        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::markedRead)
         // If the blank page is gone, no bubble can offer Retry. A failed send must return to the draft.
         if (_current.value === blank && !closed) show(store, empty = true) else store.stop()
         return store
@@ -607,6 +606,12 @@ class Workspace(
 
     /** Reads the archived topic chats again; returns the read. */
     fun refreshArchived(): Job = scope.launch { runCatching { api.archivedChats() }.onSuccess { _archived.value = it } }
+
+    private fun markedRead(chatId: String, stillOpen: Boolean) {
+        if (closed) return
+        // A reply can arrive after the server marked the chat read but before its answer reached us.
+        if (stillOpen) noteRead(chatId) else refreshChats()
+    }
 
     /** The chat on screen was read: its count leaves the list now, not at the next read. */
     fun noteRead(chatId: String) {
