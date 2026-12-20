@@ -277,7 +277,7 @@ describe("Older topic chats", () => {
 describe("Chats on connections", () => {
   const on = { platform: "discord", reachable: true } as const;
 
-  it("go in a collapsed Channels group before Older, counted, with no running state on it", async () => {
+  it("go in a collapsed Channels group before Older, counted, with no running state on it, and the old ones in Older", async () => {
     const user = userEvent.setup();
     topic("pinned-channel", { connection: on, pinnedAt: "2026-12-01T00:00:00.000Z" });
     topic("recent");
@@ -286,9 +286,10 @@ describe("Chats on connections", () => {
       channels: true,
       activity: { kind: "working" },
     });
-    // Old enough for Older too, a mark only clients before Channels read.
-    topic("quiet-channel", { connection: on, channels: true, older: true });
+    topic("quiet-channel", { connection: on, channels: true });
     topic("old", { older: true });
+    // An old one is in the one Older group, with the topic chats.
+    topic("stale-channel", { connection: on, older: true });
     mount();
     // A pinned one stays on top, as any pinned topic chat.
     expect(ids()).toEqual(["pinned-channel", "recent"]);
@@ -296,10 +297,20 @@ describe("Chats on connections", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.textContent).toBe("Channels · 2");
     expect(toggle.querySelector("[data-concierge-unread]")).toBeNull();
-    const older = screen.getByRole("button", { name: "Older · 1" });
+    const older = screen.getByRole("button", { name: "Older · 2" });
     expect(toggle.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(toggle);
     expect(ids()).toEqual(["pinned-channel", "recent", "busy-channel", "quiet-channel"]);
+    await user.click(older);
+    expect(ids()).toEqual([
+      "pinned-channel",
+      "recent",
+      "busy-channel",
+      "quiet-channel",
+      "old",
+      "stale-channel",
+    ]);
+    expect(screen.getAllByRole("button", { name: /Older/ })).toHaveLength(1);
   });
 
   it("remember the group's state apart from Older's", async () => {

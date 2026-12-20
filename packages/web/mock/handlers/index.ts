@@ -1578,19 +1578,45 @@ const mockConnectionChat: ChatSession = {
   canChangeSettings: true,
 };
 
+const HOUR = 60 * 60 * 1000;
+
 /**
- * Every chat on a connection mock mode lists: the Discord channel above, a
- * Slack channel and a Discord DM, so the Channels group holds a few.
+ * Every chat on a connection mock mode lists: the Discord channel above, two
+ * Slack channels, a Discord DM and another Discord channel. The two Slack
+ * channels had a message in the last day, so they are in Channels; the rest
+ * are quiet for weeks, so they are in Older with the topic chats.
  */
 const mockConnectionChats: ChatSession[] = [
   mockConnectionChat,
   {
     ...session("channel:slack_app:C42", "eng-oncall", "default", CONCIERGE_AGENT_ID),
-    activityAt: "2026-08-03T16:20:00.000Z",
+    activityAt: new Date(Date.now() - 2 * HOUR).toISOString(),
     connection: {
       platform: "slack",
       iconUrl: serviceIconUrls("brand:slack_app").iconUrl ?? undefined,
       place: "eng-oncall",
+      reachable: true,
+    },
+    canChangeSettings: true,
+  },
+  {
+    ...session("channel:slack_app:C57", "launch-review", "default", CONCIERGE_AGENT_ID),
+    activityAt: new Date(Date.now() - 20 * HOUR).toISOString(),
+    connection: {
+      platform: "slack",
+      iconUrl: serviceIconUrls("brand:slack_app").iconUrl ?? undefined,
+      place: "launch-review",
+      reachable: true,
+    },
+    canChangeSettings: true,
+  },
+  {
+    ...session("channel:discord_app:412", "random", "default", CONCIERGE_AGENT_ID),
+    activityAt: "2026-06-30T12:00:00.000Z",
+    connection: {
+      platform: "discord",
+      iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+      place: "random",
       reachable: true,
     },
     canChangeSettings: true,

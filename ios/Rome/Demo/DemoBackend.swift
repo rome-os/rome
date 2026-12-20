@@ -294,8 +294,9 @@ final class DemoBackend: RomeBackend {
         return order.map { index in
             var chat = topics[index]
             let at = chat.activityAt.flatMap(RomeDate.parse)
-            let channels = chat.connection != nil && chat.pinnedAt == nil
             let older = at.map { $0 <= cutoff } == true && chat.pinnedAt == nil && (chat.unread ?? 0) == 0
+            // An older chat on a connection is in Older, not Channels.
+            let channels = chat.connection != nil && chat.pinnedAt == nil && !older
             chat.channels = channels ? true : nil
             chat.older = older ? true : nil
             return chat

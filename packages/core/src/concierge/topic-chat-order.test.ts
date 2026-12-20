@@ -52,7 +52,7 @@ describe("orderTopicChats", () => {
     });
   });
 
-  it("puts a chat on a connection in Channels, new, old or unread, unless it is pinned, keeping its Older mark for clients before Channels", () => {
+  it("puts a chat on a connection in Channels, new or unread, unless it is pinned, and an old one in the one Older group", () => {
     const listed = orderTopicChats(
       [
         chat("topic", 30),
@@ -67,7 +67,7 @@ describe("orderTopicChats", () => {
     expect(Object.fromEntries(listed.map((c) => [c.id, [c.channels, c.older]]))).toEqual({
       topic: [false, true],
       fresh: [true, false],
-      stale: [true, true],
+      stale: [false, true],
       unread: [true, false],
       pinned: [false, false],
     });

@@ -410,7 +410,8 @@ import Testing
             ConciergeChat(id: "pinned-channel", name: "p", main: false, pinnedAt: "2026-12-01T00:00:00.000Z", connection: discord),
             ConciergeChat(id: "topic", name: "t", main: false),
             ConciergeChat(id: "busy", name: "b", main: false, unread: 4, channels: true, connection: discord),
-            // Old enough for Older too: Channels wins.
+            // Marked both, as an instance from before older chats left
+            // Channels marks an old one: Channels wins.
             ConciergeChat(id: "old", name: "o", main: false, older: true),
             ConciergeChat(id: "quiet", name: "q", main: false, older: true, channels: true, connection: discord),
         ]
@@ -421,8 +422,8 @@ import Testing
         #expect(TopicChatsStore.groups(chats, held: "busy").current.map(\.id) == ["pinned-channel", "topic", "busy"])
     }
 
-    /// A stand-in instance marks them as a real one does, however new or
-    /// unread, and still marks an old one older for builds before Channels.
+    /// A stand-in instance marks them as a real one does: Channels however
+    /// new or unread, and an old one in Older instead.
     @Test func aStandInInstanceMarksChatsOnConnections() {
         let discord = ChatConnection(platform: "discord", reachable: true)
         let now = Date.now
@@ -435,7 +436,7 @@ import Testing
             ConciergeChat(id: "topic", name: "t", main: false, activityAt: stale),
         ], now: now)
         let marks = Dictionary(uniqueKeysWithValues: listed.map { ($0.id, [$0.channels == true, $0.older == true]) })
-        #expect(marks == ["fresh": [true, false], "stale": [true, true], "pinned": [false, false], "topic": [false, true]])
+        #expect(marks == ["fresh": [true, false], "stale": [false, true], "pinned": [false, false], "topic": [false, true]])
     }
 
     /// A chat on a connection's unread replies show on its own row only: not
