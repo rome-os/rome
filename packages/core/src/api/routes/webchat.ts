@@ -3479,8 +3479,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if ("response" in continuable && !onConnection) return continuable.response;
     const session =
       onConnection?.session ?? (continuable as { session: StoredWebchatSession }).session;
-    // What a chat has unread is its owner's, as its read is. A chat on a
-    // connection keeps no read mark, so nothing in it is unread.
+    // Who is told what a chat has unread is who marks it read (POST /read): a
+    // Concierge or task chat's owner, and anyone for a common chat, whose read
+    // mark the team shares. A chat on a connection keeps no read mark, so
+    // nothing in it is unread.
     const owner = privateOwnerOf(session);
     const ownUnread = !onConnection && (owner === null || owner === (await currentChatOwner()));
     const [messageCount, stored, unreadAtOpen] = await Promise.all([

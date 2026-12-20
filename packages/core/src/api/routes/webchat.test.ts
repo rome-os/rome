@@ -318,6 +318,13 @@ describe("Webchat API", () => {
       ).unreadAtOpen;
     expect(await unreadAtOpen(visitor)).toEqual({ count: 0, firstId: null });
     expect(await unreadAtOpen(guardian)).toEqual({ count: 3, firstId: "x" });
+    // A common chat's read mark is shared, as its read is.
+    const sharedUnread = (
+      (await (
+        await runWithSessionActor(visitor, () => app.request("/chat/sessions/shared"))
+      ).json()) as { unreadAtOpen: unknown }
+    ).unreadAtOpen;
+    expect(sharedUnread).toEqual({ count: 3, firstId: "x" });
 
     const listed = async (actor: typeof guardian | typeof visitor) =>
       (
