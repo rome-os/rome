@@ -361,6 +361,53 @@ describe("ChannelConnectCard — shared frame", () => {
     );
   });
 
+  it("keeps a setup cancelled before the list named it from taking over the next Connect", async () => {
+    const starts = ["cid-a", "cid-b"];
+    const fetchMock = stubFetch((url) => {
+      if (url.endsWith("/start")) {
+        return new Response(JSON.stringify({ ...AWAITING_INPUT, cid: starts.shift() }));
+      }
+      if (url === "/api/setups/cid-a/cancel" || url === "/api/setups/cid-a") {
+        return new Response(JSON.stringify({ state: { status: "cancelled" } }));
+      }
+      if (url === "/api/setups/cid-b") {
+        return new Response(JSON.stringify({ state: AWAITING_INPUT.state }));
+      }
+      return null;
+    });
+    const card = (activeSetupCid: string | null) => (
+      <MemoryRouter>
+        <ChannelConnectCard
+          name="Discord bot"
+          config={CHANNEL_CONFIGS.discord}
+          slot={{ ...unconnected("bot"), activeSetupCid }}
+          role="primary"
+          onRefresh={() => {}}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(card(null));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Discord bot" }));
+    await screen.findByLabelText("Discord bot token");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Discord bot" }));
+    await screen.findByLabelText("Discord bot token");
+
+    // A list read from before the cancel names the first setup only now.
+    rerender(card("cid-a"));
+    fireEvent.change(screen.getByLabelText("Discord bot token"), {
+      target: { value: "bot-token-123" },
+    });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connect" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/setups/cid-b/input",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+  });
+
   it("Disconnect asks first, then DELETEs the slot's grant and refreshes", async () => {
     const fetchMock = stubFetch();
     const onRefresh = rs.fn();

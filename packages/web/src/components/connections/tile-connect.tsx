@@ -71,10 +71,10 @@ export function TileConnect({
   // Whether the guardian pressed Connect, so only their own setup opens pages
   // or the dialog.
   const [started, setStarted] = useState(resume !== undefined);
-  // A running setup the guardian closed stays closed, also across a next
-  // Connect, until the page names another one.
-  const [closedResume, setClosedResume] = useState<string | undefined>(undefined);
-  const live = resume !== closedResume ? resume : undefined;
+  // Setups the guardian closed stay closed, also across a next Connect, even
+  // when the list names one late: the list is a snapshot, not the runner.
+  const closed = useRef(new Set<string>());
+  const live = resume !== undefined && !closed.current.has(resume) ? resume : undefined;
   const [dialog, setDialog] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
@@ -154,7 +154,7 @@ export function TileConnect({
   // A setup that failed or was cancelled puts the tile back to Connect.
   const ended = state?.status === "failed" || state?.status === "cancelled";
   const failure = state?.status === "failed" ? state.reason : null;
-  const { reset } = setup;
+  const { reset, cid } = setup;
   // Puts the tile back to Connect.
   const close = useCallback(() => {
     pageAfter.current?.close();
@@ -163,9 +163,10 @@ export function TileConnect({
     setStarted(false);
     setDialog(false);
     setBlockedPage(null);
-    setClosedResume(resume);
+    if (cid) closed.current.add(cid);
+    if (resume !== undefined) closed.current.add(resume);
     reset();
-  }, [reset, resume]);
+  }, [reset, resume, cid]);
   useEffect(() => {
     if (!ended) return;
     if (failure) onFlash(failure);

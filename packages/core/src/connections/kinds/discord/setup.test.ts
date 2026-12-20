@@ -20,6 +20,21 @@ describe("discord credential setup", () => {
     expect(commit.mock.calls[0][0]).not.toHaveProperty("connectedBy");
   });
 
+  it("keeps its steps in a dialog that leaves out how-to copy, Message Content Intent among them", async () => {
+    const probeBotIdentity = rs.fn(async () => ({ botId: "42", botUsername: "rome_bot" }));
+    const session = new SetupSession({
+      fn: makeDiscordSetup({ probeBotIdentity }),
+      commit: async () => {},
+    });
+    await session.started();
+    const state = session.state;
+    if (state.status !== "awaiting-input") throw new Error(`unexpected ${state.status}`);
+    expect(state.form.stepsNeeded).toBe(true);
+    expect(state.form.steps?.some((step) => step.text.includes("Message Content Intent"))).toBe(
+      true,
+    );
+  });
+
   it("re-prompts a refused token and allows retry", async () => {
     const probeBotIdentity = rs.fn(async (token: string) => {
       if (token === "bad") throw new Error("Invalid token");
