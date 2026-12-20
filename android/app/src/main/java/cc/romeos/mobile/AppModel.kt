@@ -405,6 +405,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun connect(keepUpdate: Boolean = false, block: suspend CoroutineScope.() -> Unit) {
         val timed = _preview.value == null && !keepUpdate
         if (timed && Connectivity.offline()) {
+            opening?.cancel()
             _phase.value = Phase.Failed(AuthError.Offline)
             return
         }
