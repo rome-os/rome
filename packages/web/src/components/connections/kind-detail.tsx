@@ -4,7 +4,11 @@ import type { AccountLink } from "@rome/api-types/account-agents";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
-import { AccountActions, disconnectCost } from "@/components/connections/account-actions";
+import {
+  AccountActions,
+  disconnectCost,
+  useDisconnect,
+} from "@/components/connections/account-actions";
 import { AddAccount } from "@/components/connections/account-controls";
 import { AccountGuide } from "@/components/connections/account-guide";
 import {
@@ -174,6 +178,14 @@ function AccountRow({
 }) {
   const { t } = useTranslation("settings");
   const title = account.name ?? account.handle ?? kind.name;
+  // Two accounts can share a name, so the confirm names the handle too.
+  const name = account.name && account.handle ? `${title} (${account.handle})` : title;
+  const { disconnect, disconnecting } = useDisconnect({
+    connectionId: account.id,
+    name,
+    onDisconnected: onRefresh,
+    onFailed: onFlash,
+  });
   return (
     <ListRow className="flex-wrap">
       <ListRowContent>
@@ -184,9 +196,9 @@ function AccountRow({
         <StatusIndicator status={connectionStatus(account.status)} className="text-aux" />
       </ListRowContent>
       <AccountActions
-        connectionId={account.id}
-        // Two accounts can share a name, so the confirm names the handle too.
-        name={account.name && account.handle ? `${title} (${account.handle})` : title}
+        name={name}
+        disconnect={disconnect}
+        disconnecting={disconnecting}
         cost={disconnectCost(kind.kind, link)}
         reconnect={
           <>
@@ -210,8 +222,6 @@ function AccountRow({
             ) : null}
           </>
         }
-        onDisconnected={onRefresh}
-        onFailed={onFlash}
       />
     </ListRow>
   );

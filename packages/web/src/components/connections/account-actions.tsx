@@ -36,7 +36,7 @@ const COST_KEYS: Record<DisconnectCost, string> = {
  * Disconnects one account. On success it tells the guardian once, with core's
  * warning in place of the plain notice when the platform may still hold
  * Rome's access, then calls `onDisconnected`. On failure it calls `onFailed`
- * with core's message.
+ * with core's message. `disconnect` is null while there is no connection id.
  */
 export function useDisconnect({
   connectionId,
@@ -48,13 +48,12 @@ export function useDisconnect({
   name: string | null;
   onDisconnected: () => void | Promise<void>;
   onFailed: (message: string) => void;
-}): { disconnect: () => Promise<void>; disconnecting: boolean } {
+}): { disconnect: (() => Promise<void>) | null; disconnecting: boolean } {
   const { t } = useTranslation("settings");
   const [disconnecting, setDisconnecting] = useState(false);
-  const disconnect = async () => {
-    if (!connectionId) return;
+  const run = async (id: string) => {
     setDisconnecting(true);
-    const result = await disconnectAccount(connectionId);
+    const result = await disconnectAccount(id);
     if (!result.ok) {
       onFailed(result.error || t("channels.disconnectFailedFallback"));
     } else {
@@ -65,42 +64,36 @@ export function useDisconnect({
     }
     setDisconnecting(false);
   };
-  return { disconnect, disconnecting };
+  return { disconnect: connectionId ? () => run(connectionId) : null, disconnecting };
 }
 
 /**
  * An account's Reconnect, where the caller offers one, and its Disconnect,
  * which asks first and states what disconnecting costs. Every place that
  * shows one account (a row in a kind's list, an account's page) uses it, so
- * the same account disconnects the same way wherever the guardian is.
+ * the same account disconnects the same way wherever the guardian is. The
+ * caller owns the disconnect (`useDisconnect`), so a view that also
+ * disconnects elsewhere shares one in-flight state with it.
  */
 export function AccountActions({
-  connectionId,
   name,
   cost,
   reconnect,
-  onDisconnected,
-  onFailed,
+  disconnect,
+  disconnecting,
 }: {
-  /** The account's connection id; null draws Disconnect disabled. */
-  connectionId: string | null;
   /** The account as the guardian knows it, such as "@rome_bot"; null when
    *  Rome has no name for it. */
   name: string | null;
   cost: DisconnectCost;
   /** The caller's Reconnect button, drawn before Disconnect. */
   reconnect?: ReactNode;
-  onDisconnected: () => void | Promise<void>;
-  onFailed: (message: string) => void;
+  /** Null draws Disconnect disabled, for an account with no connection id. */
+  disconnect: (() => Promise<void>) | null;
+  disconnecting: boolean;
 }) {
   const { t } = useTranslation("settings");
   const [confirming, setConfirming] = useState(false);
-  const { disconnect, disconnecting } = useDisconnect({
-    connectionId,
-    name,
-    onDisconnected,
-    onFailed,
-  });
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {reconnect}
@@ -108,7 +101,7 @@ export function AccountActions({
         type="button"
         size="sm"
         variant="outline"
-        disabled={!connectionId || disconnecting}
+        disabled={!disconnect || disconnecting}
         onClick={() => setConfirming(true)}
       >
         {disconnecting && (
@@ -130,7 +123,7 @@ export function AccountActions({
         onCancel={() => setConfirming(false)}
         onConfirm={() => {
           setConfirming(false);
-          void disconnect();
+          void disconnect?.();
         }}
       />
     </div>

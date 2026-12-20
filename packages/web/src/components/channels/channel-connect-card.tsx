@@ -268,7 +268,7 @@ export function ChannelConnectCard({
   const identityTitle = connected
     ? (slot.identity ?? (config.identityFallbackKey ? t(config.identityFallbackKey) : null))
     : null;
-  const disconnectProps = {
+  const { disconnect, disconnecting } = useDisconnect({
     connectionId: slot.connectionId,
     // A fallback title, such as "Rome" for Discord, does not name the account.
     name: slot.identity,
@@ -281,12 +281,13 @@ export function ChannelConnectCard({
     },
     onFailed: (message: string) =>
       setError(message || t(config.disconnectFailedKey ?? "channels.disconnectFailedFallback")),
-  };
-  const { disconnect, disconnecting } = useDisconnect(disconnectProps);
+  });
 
   const accountActions = connected ? (
     <AccountActions
-      {...disconnectProps}
+      name={slot.identity}
+      disconnect={disconnect}
+      disconnecting={disconnecting}
       cost={disconnectCost(config.service, slot.link)}
       reconnect={
         broken && !activeSetup ? (
@@ -328,7 +329,7 @@ export function ChannelConnectCard({
               headerless
             />
           }
-          disconnect={() => void disconnect()}
+          disconnect={() => void disconnect?.()}
           disconnecting={disconnecting}
         />
       </div>

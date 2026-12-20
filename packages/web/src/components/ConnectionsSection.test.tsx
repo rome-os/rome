@@ -390,6 +390,28 @@ describe("ConnectionsSection — several accounts", () => {
     expect(within(confirm).getByText(/starts with no chats/)).toBeTruthy();
   });
 
+  it.each([
+    "google",
+    "microsoft",
+  ] as const)("says in a %s row's confirm that the mail Rome collected is deleted", (kind) => {
+    const mailbox = (id: string, email: string) =>
+      connection({
+        connectionKind: kind,
+        connectsThrough: "sign-in",
+        severalAccounts: true,
+        id,
+        grants: { user: "authorized" },
+        display: { user: grantDisplay({ displayName: email, email }) },
+      });
+    renderSection([mailbox(`${kind}-1`, "a@example.com"), mailbox(`${kind}-2`, "b@example.com")]);
+    fireEvent.click(screen.getByRole("button", { name: `Open ${KIND_LABELS[kind] ?? kind}` }));
+    const pane = screen.getAllByRole("dialog").at(-1)!;
+
+    fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
+    const confirm = screen.getAllByRole("dialog").at(-1)!;
+    expect(within(confirm).getByText(/mail Rome collected from it is deleted/)).toBeTruthy();
+  });
+
   it("says a disconnect failed and offers it again when the request never reaches Rome", async () => {
     const onFlash = rs.fn();
     renderSection([telegramBot("authorized", "@rome_bot"), second()], { onFlash });
