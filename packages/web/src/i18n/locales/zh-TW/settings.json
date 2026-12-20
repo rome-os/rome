@@ -664,7 +664,7 @@
     "reconnect": "重新連線",
     "disconnectConfirmTitle": "中斷連線： {{name}}？",
     "disconnectConfirmTitleUnnamed": "中斷此帳號的連線？",
-    "disconnectConfirmBody": "Rome 將失去對該帳號的存取，並停止在它的聊天中回覆。再次連線時，它會從零開始，不帶之前的聊天。",
+    "disconnectConfirmBody": "Rome 將失去對該帳號的存取，並停止在它的聊天中回覆。再次連線同一個帳號時，之前的聊天紀錄都還在。",
     "status": {
       "connected": "已連線",
       "disconnected": "未連線",

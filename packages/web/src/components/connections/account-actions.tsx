@@ -16,9 +16,10 @@ export type DisconnectCost = "chats" | "mail" | "access";
 const MAIL_KINDS = new Set(["google", "microsoft"]);
 
 /**
- * The cost of disconnecting an account of `kind`. An account an agent is
- * linked to loses its chats; a mailbox loses the mail Rome collected; any
- * other account only stops working for Rome.
+ * The cost of disconnecting an account of `kind`. Rome stops answering in
+ * the chats of an account an agent is linked to (they keep their history); a
+ * mailbox loses the mail Rome collected; any other account only stops
+ * working for Rome.
  */
 export function disconnectCost(kind: string, link: AccountLink | null | undefined): DisconnectCost {
   if (link) return "chats";

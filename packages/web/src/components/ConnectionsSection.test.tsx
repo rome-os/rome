@@ -380,14 +380,15 @@ describe("ConnectionsSection — several accounts", () => {
     expect(requests).toContain("DELETE /api/connections/conn-telegram-2");
   });
 
-  it("says in a row's confirm that an account linked to an agent loses its chats", () => {
+  it("says in a row's confirm that Rome stops answering in a linked account's chats, which keep their history", () => {
     renderSection([telegramBot("authorized", "@rome_bot"), { ...second(), link: "own_account" }]);
     fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
     const pane = screen.getByRole("dialog", { name: "Telegram bot" });
 
     fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
     const confirm = screen.getByRole("dialog", { name: "Disconnect Rome (@ops_bot)?" });
-    expect(within(confirm).getByText(/starts with no chats/)).toBeTruthy();
+    expect(within(confirm).getByText(/stops answering in its chats/)).toBeTruthy();
+    expect(within(confirm).getByText(/chats keep their history/)).toBeTruthy();
   });
 
   it.each([
