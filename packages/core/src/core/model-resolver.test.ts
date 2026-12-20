@@ -54,7 +54,7 @@ describe("ModelResolver", () => {
       model: "gpt-6.3-astra",
     });
     await expect(resolver().resolve({ kind: "tier", tier: "medium" })).resolves.toMatchObject({
-      model: "gpt-6.1-sol",
+      model: "gpt-6.2-sol",
     });
     await expect(resolver().resolve({ kind: "tier", tier: "small" })).resolves.toMatchObject({
       model: "gpt-6-luna",

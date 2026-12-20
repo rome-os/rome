@@ -1,4 +1,5 @@
 import {
+  CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_CATALOG,
   isModelSelectionId,
@@ -8,6 +9,7 @@ import {
 import type { ProviderId } from "./model-port.js";
 
 export {
+  CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   isModelSelectionId,
   canonicalModelSelection,

@@ -15,6 +15,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
+  CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_CATALOG,
   type ModelSelectionId,
@@ -993,7 +994,7 @@ const TIER_MODEL_MAPPING_FIELDS: Array<{
   placeholder: string;
 }> = [
   { provider: "openai", tier: "large", placeholder: modelIdOf(CODEX_STRONG_SELECTIONS[0]) },
-  { provider: "openai", tier: "medium", placeholder: modelIdOf("openai/gpt-6.2-sol") },
+  { provider: "openai", tier: "medium", placeholder: modelIdOf(CODEX_MEDIUM_SELECTIONS[0]) },
   { provider: "openai", tier: "small", placeholder: "gpt-6-luna" },
   { provider: "anthropic", tier: "large", placeholder: "claude-opus-5-5[1m]" },
   { provider: "anthropic", tier: "medium", placeholder: "claude-sonnet-5-5" },
