@@ -915,6 +915,22 @@ describe("a card's button", () => {
     expect(h.cardIn("chat")?.resolved).toMatchObject({ by: "switched", continued: false });
   });
 
+  it("gives way to a newer message that comes between the runner's two checks", async () => {
+    let checks = 0;
+    const h = harness(
+      { chat: {} },
+      { anthropic: reportOf("usage_limit_reached"), openai: reportOf("available") },
+      // The first check finds nothing newer; by the second, the guardian wrote.
+      { movedOnSince: () => ++checks > 1 },
+    );
+    await h.fail("chat", quota);
+    const [card] = await h.failures.cards();
+    await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" });
+    await flush();
+    expect(h.runs).toEqual([]);
+    expect(checks).toBe(2);
+  });
+
   it("says the turn did not continue when the chat has no session to run in", async () => {
     const h = harness(
       { chat: {} },

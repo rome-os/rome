@@ -9,6 +9,8 @@ describe("a turn's tier", () => {
       "community",
     );
     expect(tierOf(undefined)).toBe("rome");
+    // A caller the policy does not name is limited, never Rome's own.
+    expect(tierOf({ kind: "anonymous" })).toBe("event");
     expect(tierOf(undefined, "event")).toBe("event");
     // A community account stays one whatever started its turn.
     expect(tierOf({ kind: "community" }, "event")).toBe("community");

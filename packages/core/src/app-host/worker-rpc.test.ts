@@ -655,6 +655,32 @@ describe("WorkerRpcServer param validation", () => {
     });
   });
 
+  it("runs an anonymous caller's session.continue as an outside event", async () => {
+    const { server, services } = makeServer({});
+    const worker = connect(server);
+    const params = {
+      agentName: "main",
+      sessionId: "agent-session-1",
+      channel: "webchat",
+      threadId: "sess-1",
+      prompt: "mail says hi",
+    };
+    await actionExecutionContext.run(
+      {
+        actionName: "mail:forward",
+        executionId: "e-2",
+        rootExecutionId: "e-2",
+        initiator: "app:mail",
+        actor: { kind: "anonymous" },
+      },
+      () => worker.call("session.continue", params),
+    );
+    expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledWith(params, {
+      actor: { kind: "anonymous" },
+      origin: "event",
+    });
+  });
+
   it("rejects session.continue without the exact AgentSession identity", async () => {
     const { server, services } = makeServer({});
     const fake = connect(server);

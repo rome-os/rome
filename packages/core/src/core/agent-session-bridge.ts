@@ -3,6 +3,7 @@
 // workers over IpcRpc. Workers call `agent.session.runTurn` and consume the
 // returned `agent.turn:<turnId>` stream.
 
+import { isConciergeAgent } from "../webchat/privacy.js";
 import type { ChildProcess } from "node:child_process";
 import type { IpcRpc } from "../apps/actions/ipc.js";
 import type {
@@ -304,12 +305,18 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // The person the calling action acts for, as the IPC boundary captured
         // it: the turn's tool calls act for them too.
         const actor = ctx.callerActionContext?.actor;
+        // An app's prompt to the Concierge with no person behind it is
+        // information from outside, with limited tools (docs/design/access.md).
+        const outside =
+          (actor === undefined || actor.kind === "anonymous") &&
+          isConciergeAgent(req.key.agentName);
         const opening = setup?.opening;
         const handle = await session.submit(req.input, {
           ...(opening ? { opening } : {}),
           priority: "after",
           initiatedBy: "system",
           ...(actor ? { actor } : {}),
+          ...(outside ? { origin: "event" as const } : {}),
           threadContext: req.init?.threadContext,
           sharedContext: req.init?.sharedContext,
           romeSessionId,

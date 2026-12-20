@@ -53,7 +53,8 @@ export function sessionWorkerCalls(
       // Anything else an app sends with no person behind it, such as mail it
       // read, is information from outside: its turn's tools are limited
       // (docs/design/access.md).
-      const outside = !actor && !continues;
+      const person = actor !== undefined && actor.kind !== "anonymous";
+      const outside = !person && !continues;
       await deps.backendTurnRunner.runAndDeliver(
         turn,
         actor || continues || outside

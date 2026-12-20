@@ -330,6 +330,8 @@ export class Session {
       setup: options.setup,
     });
     successor.state.handoff = options.handoff ?? null;
+    // The work a continuation carries on goes on in the successor too.
+    successor.state.workTier = this.state.workTier ?? null;
     this.state.supersededBy = successor.id;
     this.state.supersededFor = options.reason ?? null;
     return successor;

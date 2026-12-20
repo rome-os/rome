@@ -27,7 +27,9 @@ export function tierOf(actor: TurnActor | undefined, origin?: TurnOrigin): TurnT
   // A continuation whose work is not known is limited, never full.
   if (origin === "event" || origin === "continuation") return "event";
   if (actor?.kind === "guardian" || actor?.kind === "visitor") return "team";
-  return "rome";
+  // Only work no one started is Rome's own; any other caller, such as an
+  // anonymous one, is limited.
+  return actor === undefined ? "rome" : "event";
 }
 
 /**

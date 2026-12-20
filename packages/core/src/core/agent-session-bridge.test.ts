@@ -419,12 +419,14 @@ describe("AgentSessionBridge resuming a session by its id", () => {
       );
       await repo.createSession("plain", "Plain");
       const sent: unknown[] = [];
+      const origins: unknown[] = [];
       const session = {
         key: { agentName: "core:concierge", channelThreadKey: "webchat:concierge" },
         sessionId: "guardian-runtime",
         submit: submitStartingTurn,
-        startTurn: (input: unknown) => {
+        startTurn: (input: unknown, options?: { origin?: unknown }) => {
           sent.push(input);
+          origins.push(options?.origin);
           return testTurnHandle({
             turnId: `turn-${sent.length}`,
             events: (async function* (): AsyncIterable<StreamAgentEvent> {})(),
@@ -469,6 +471,11 @@ describe("AgentSessionBridge resuming a session by its id", () => {
       summon("as-member", { kind: "visitor", accountId: "a", email: "a@example.com" });
       await rs.waitFor(() => expect(sent).toHaveLength(1));
       expect(responseTo("as-member")?.error).toBeUndefined();
+      // A member's prompt is theirs; one with no person behind it is an
+      // outside event's, with limited tools (docs/design/access.md).
+      summon("as-anonymous", { kind: "anonymous" });
+      await rs.waitFor(() => expect(sent).toHaveLength(2));
+      expect(origins).toEqual([undefined, "event"]);
     } finally {
       testDb.close();
     }
