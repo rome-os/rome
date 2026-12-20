@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 
@@ -74,9 +76,15 @@ class Workspace(
 
     /**
      * Goes up with each change to the chat list made here (a topic made, archived, restored, deleted,
-     * pinned): a read of the list that left before it is old, and is read again instead.
+     * pinned, marked read): a read of the list that left before it is old, and is read again instead.
      */
     private var listChanged = 0
+    private val listLock = Mutex()
+    private var listRead: Job? = null
+    private var readAgain = false
+    private var listShown = false
+    private val checkingTopics = mutableSetOf<String>()
+    private val nonTopics = mutableSetOf<String>()
 
     private var voiceRead: Job? = null
     private var retryVoiceRead = false
@@ -185,34 +193,30 @@ class Workspace(
 
     /** Reads the chats; opens the main Chat when no chat is on screen. Throws when the instance cannot answer. */
     suspend fun load() {
-        val changed = listChanged
-        val chats = try {
-            api.conciergeChats()
-        } finally {
-            // A late HTTP failure can outlive sign-out. It must not send the app to the retry page.
-            currentCoroutineContext().ensureActive()
-        }
-        // Closed while it read (another Rome opened, a sign-out): nothing starts.
+        readChats()
         if (closed) return
-        // A topic made or dropped while it read: the list it brought is old, and is read again.
-        if (changed == listChanged) setChats(chats) else refreshChats()
         loaded = true
         keepLaunch()
         if (_current.value == null) _chats.value.firstOrNull { it.main }?.let { open(it.id) }
         live.subscribe(LiveTopic.STATUS) { event ->
             when (event) {
-                // A chat started or stopped: a task card's state may have changed. A turn that ended
-                // in another listed chat may have left a reply there, for the drawer's counts and
-                // its button's dot, or named a topic chat.
                 is LiveEvent.Running -> {
                     readSessions()
-                    if (!event.running && event.sessionId != _current.value?.sessionId && _chats.value.any { it.id == event.sessionId }) refreshChats()
+                    val id = event.sessionId
+                    if (_chats.value.any { it.id == id }) {
+                        // A turn can change the name or unread count, even in the open chat.
+                        if (!event.running && (listShown || id != _current.value?.sessionId)) refreshChats()
+                    } else if (listShown && id !in nonTopics) {
+                        // A turn can finish while the first read is still fetching its topic.
+                        if (checkingTopics.add(id) || !event.running) refreshChats()
+                    }
                 }
                 is LiveEvent.AgentName -> {
                     _agentName.value = event.name
                     keepLaunch()
                 }
                 LiveEvent.Reconnected -> {
+                    if (listShown) refreshChats()
                     readSessions()
                     readAgentName()
                     readVoiceInput()
@@ -230,18 +234,49 @@ class Workspace(
         scope.launch { runCatching { api.account() }.onSuccess { _account.value = it } }
     }
 
-    /** Reads the chat list again; returns the read. */
-    fun refreshChats(): Job = scope.launch {
-        val changed = listChanged
-        runCatching { api.conciergeChats() }.onSuccess {
-            // A change made here while it read: the list it brought is old, and is read again.
-            if (changed != listChanged) {
-                refreshChats()
-                return@onSuccess
-            }
-            setChats(it)
-            keepLaunch()
+    fun showChatList(shown: Boolean) {
+        listShown = shown
+        if (shown && loaded) refreshChats()
+    }
+
+    /** Refreshes during a read share one follow-up. A pull waits for both. */
+    fun refreshChats(): Job {
+        listRead?.takeIf { it.isActive }?.let {
+            readAgain = true
+            return it
         }
+        return scope.launch {
+            var fetched: Boolean
+            do {
+                readAgain = false
+                fetched = runCatching { readChats() }.isSuccess
+                currentCoroutineContext().ensureActive()
+            } while (readAgain && !closed)
+            // Only the last successful response covers every status that arrived during the read.
+            if (fetched) {
+                for (id in checkingTopics) if (_chats.value.none { it.id == id }) nonTopics += id
+            }
+            checkingTopics.clear()
+        }.also { listRead = it }
+    }
+
+    // A pinned list can refresh while the cached workspace is still opening.
+    private suspend fun readChats() = listLock.withLock {
+        if (closed) return@withLock
+        val changed = listChanged
+        val chats = try {
+            api.conciergeChats()
+        } finally {
+            // A late HTTP failure can outlive sign-out. It must not send the app to the retry page.
+            currentCoroutineContext().ensureActive()
+        }
+        if (closed) return@withLock
+        if (changed != listChanged) {
+            refreshChats()
+            return@withLock
+        }
+        setChats(chats)
+        keepLaunch()
     }
 
     private fun readVoiceInput() {
@@ -568,6 +603,7 @@ class Workspace(
     /** The chat on screen was read: its count leaves the list now, not at the next read. */
     fun noteRead(chatId: String) {
         if (_chats.value.any { it.id == chatId && (it.unread ?: 0) > 0 }) {
+            listChanged += 1
             _chats.value = _chats.value.map { if (it.id == chatId) it.copy(unread = 0) else it }
         }
     }
@@ -650,6 +686,7 @@ class Workspace(
     fun close() {
         closed = true
         watchFront.cancel()
+        listRead?.cancel()
         voiceRead?.cancel()
         _chatGptLogin.value?.cancel()
         _claudeLogin.value?.stop()

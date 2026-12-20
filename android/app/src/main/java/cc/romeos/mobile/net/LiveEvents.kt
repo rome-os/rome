@@ -203,6 +203,10 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = on(current) {
                 dropped(if (response?.code == 401) token else null)
             }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                // A server-initiated close needs our reply before onClosed can start recovery.
+                webSocket.close(1000, null)
+            }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = on(current) { dropped() }
         })
         for (topic in topics) send("subscribe", topic)

@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -153,7 +154,10 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val pinnedShown = fold != null || (wide && listShown && agentPage == null)
     // The list is on screen: pinned, or the drawer open. Showing reads it again.
     val listOpen = if (wide) pinnedShown else drawer.settledValue == DrawerValue.Open
-    LaunchedEffect(listOpen) { if (listOpen) workspace.refreshChats() }
+    DisposableEffect(workspace, listOpen) {
+        if (listOpen) workspace.showChatList(true)
+        onDispose { if (listOpen) workspace.showChatList(false) }
+    }
     // The stacking game over the whole app: the "updated" line waits for it to close.
     val game by app.stackGame.collectAsStateWithLifecycle()
     // The keyboard would stay up over the drawer, as iOS has it too.
