@@ -90,12 +90,17 @@ export function OAuthConnectionSection({
   const [justConnected, setJustConnected] = useState(false);
   // The list can show the new account before the setup's last poll, which
   // swaps Connect for the connected card, so the card notices the change too.
+  // Only a connect this card started or showed counts, not one from another
+  // browser that a refresh happens to bring.
   const unconnected = useRef(slot.state === null);
+  const watched = useRef(false);
+  if (slot.activeSetupCid) watched.current = true;
   useEffect(() => {
-    if (unconnected.current && slot.state === "working" && isElectronShell()) {
+    if (unconnected.current && watched.current && slot.state === "working" && isElectronShell()) {
       setJustConnected(true);
     }
     unconnected.current = slot.state === null;
+    watched.current = false;
   }, [slot.state]);
   useEffect(() => {
     if (!justConnected) return;
@@ -127,21 +132,23 @@ export function OAuthConnectionSection({
     prominent: boolean;
     words?: string;
   }) => (
-    <TileConnect
-      service={card.service}
-      name={label}
-      start={start}
-      again={again}
-      label={words}
-      prominent={prominent}
-      resume={slot.activeSetupCid ?? undefined}
-      onConnected={() => {
-        if (isElectronShell()) setJustConnected(true);
-        onRefresh();
-      }}
-      onRefresh={onRefresh}
-      onFlash={onFlash}
-    />
+    <span className="contents" onClickCapture={() => (watched.current = true)}>
+      <TileConnect
+        service={card.service}
+        name={label}
+        start={start}
+        again={again}
+        label={words}
+        prominent={prominent}
+        resume={slot.activeSetupCid ?? undefined}
+        onConnected={() => {
+          if (isElectronShell()) setJustConnected(true);
+          onRefresh();
+        }}
+        onRefresh={onRefresh}
+        onFlash={onFlash}
+      />
+    </span>
   );
   const ownShopifyApp = (again: boolean) => (
     <div className="space-y-2">

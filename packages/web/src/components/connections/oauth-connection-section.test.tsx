@@ -838,8 +838,101 @@ describe("OAuthConnectionSection", () => {
     inDesktopShell();
     const open = rs.fn();
     rs.stubGlobal("open", open);
+    parkedAtRedirect("https://broker/authorize?state=app");
     const { rerender } = renderSection(githubAppCard("unauthorized", null));
+    fireEvent.click(screen.getByRole("button", { name: /^Connect GitHub/ }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith("https://broker/authorize?state=app"));
     rerender(sectionFor(githubAppCard("authorized", 0)));
     await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
+  });
+
+  it("stays when another browser connects the account while the desktop card is open", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    const { rerender } = renderSection(githubAppCard("unauthorized", null));
+    rerender(sectionFor(githubAppCard("authorized", 0)));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("offers a setup that replaced the clicked one before it finished as a link", async () => {
+    const open = rs.fn(() => ({ opener: window }));
+    rs.stubGlobal("open", open);
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const requested = typeof input === "string" ? input : (input as Request).url;
+      const state = requested.endsWith("/setup-other")
+        ? { status: "awaiting-redirect", url: "https://broker/authorize?state=other" }
+        : { status: "awaiting-redirect", url: "https://broker/authorize?state=mine" };
+      const body = requested.endsWith("/setup")
+        ? { cid: "setup-mine", reattached: false, state }
+        : { state };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    const display = { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null };
+    const { rerender } = renderSection(githubCard("authorized", { display }));
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect GitHub" }));
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+
+    rerender(sectionFor(githubCard("authorized", { display, activeSetupCid: "setup-other" })));
+    const link = await screen.findByRole("link", { name: "Continue in GitHub" });
+    expect(link.getAttribute("href")).toBe("https://broker/authorize?state=other");
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the new reconnect, not the finished one, on a second Reconnect", async () => {
+    rs.stubGlobal(
+      "open",
+      rs.fn(() => ({ opener: window })),
+    );
+    let starts = 0;
+    let answerSecond: (() => void) | null = null;
+    const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const requested = typeof input === "string" ? input : (input as Request).url;
+      if (requested.endsWith("/setup")) {
+        starts += 1;
+        if (starts === 2) await new Promise<void>((resolve) => (answerSecond = resolve));
+        return new Response(
+          JSON.stringify({
+            cid: `setup-${starts}`,
+            reattached: false,
+            state: { status: "awaiting-redirect", url: `https://broker/authorize?state=${starts}` },
+          }),
+          { status: 200 },
+        );
+      }
+      if (requested.endsWith("/cancel")) {
+        return new Response(JSON.stringify({ state: { status: "cancelled" } }), { status: 200 });
+      }
+      const state = requested.endsWith("/setup-1")
+        ? { status: "done", grant: { connectionId: "conn-github" } }
+        : { status: "awaiting-redirect", url: "https://broker/authorize?state=2" };
+      return new Response(JSON.stringify({ state }), { status: 200 });
+    });
+    const onRefresh = rs.fn();
+    renderSection(
+      githubCard("authorized", {
+        display: { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null },
+      }),
+      { onRefresh },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect GitHub" }));
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled(), { timeout: 4000 });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Reconnect GitHub" }));
+    // While the second start is in flight there is no Cancel aimed at the first.
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    await act(async () => answerSecond?.());
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("setup-2/cancel"))).toBe(
+        true,
+      ),
+    );
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("setup-1/cancel"))).toBe(
+      false,
+    );
   });
 });
