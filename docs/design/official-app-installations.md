@@ -76,6 +76,12 @@ If the browser comes back signed out of Rome Cloud, Rome Cloud sends it to sign 
 - R's own token proves that a request comes from R.
 - Rome's Discord bot keeps Discord's "Requires OAuth2 Code Grant" setting on, so it joins a server only at the code exchange, and a person who cancels on the screen leaves no bot behind. The setting lives in Discord's developer portal, and no code checks it.
 
+## Account links
+
+A person also shows Rome which account on a platform is theirs: their Slack account, their Discord account, or their GitHub account, which the commits Rome's agent makes for them then name as author ([ADR](../adrs/commit-author-follows-who-asked.md)). The link follows the same rule with the account in place of the place: R names the person in its request, Rome Cloud signs a `state` that names R and the person for 10 minutes, only that person's browser finishes, and anyone but R's owner first confirms on Rome Cloud's screen which Rome gets the account. Rome Cloud then tells R which account the platform named, and nothing else.
+
+A GitHub account link asks GitHub for no scope and shares the callback of the `github` connection's OAuth app. Rome Cloud reads the account, revokes that one token and stores nothing, never the person's whole authorization, so a GitHub connection they made through the same app keeps working. It signs what GitHub said for R alone, and the browser carries it back to R, which reads it with its own token. Another Rome that gets the result learns nothing from Rome Cloud.
+
 ## Accepted risks
 
 - **A person who presses Connect on the screen without reading it can give a place to a stranger's Rome.** The screen proves the person chose, not that they read.

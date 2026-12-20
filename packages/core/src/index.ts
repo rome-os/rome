@@ -370,7 +370,11 @@ import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { communities } from "./api/routes/trusted-installations.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
-import { guardianPerson, ownBrowserPerson } from "./access/session-person.js";
+import { guardianPerson, ownBrowserPerson, visitorPerson } from "./access/session-person.js";
+import { commitCreditChoices } from "./commit-credit/choices.js";
+import { githubAccounts } from "./commit-credit/github-accounts.js";
+import { romeCloudGitHubLink } from "./commit-credit/rome-cloud.js";
+import { commitCredit } from "./commit-credit/wiring.js";
 import { discordAccounts } from "./chats/connected-accounts/discord-accounts.js";
 import { slackAccounts } from "./chats/connected-accounts/slack-accounts.js";
 import { ConciergeFollowItemsRepository } from "./db/repositories/concierge-follow-items.js";
@@ -1695,9 +1699,35 @@ async function main() {
       .talker;
     return talker ? talkerChannelSurface(talker) : null;
   };
+  // Who the commits each turn makes name: the member who asked, when they
+  // showed their GitHub account, else Rome; the guardian keeps this Rome's own
+  // identity (docs/adrs/commit-author-follows-who-asked.md).
+  const commitCreditWired = commitCredit({
+    root: join(getProfileDir(), "git-identity"),
+    accounts: githubAccounts(db, accountProfilesRepo),
+    choices: commitCreditChoices(settingsRepo),
+    cloud: romeCloudGitHubLink(),
+    origin: () => getConfiguredInstanceOrigin() ?? null,
+    personOfAccount: async (accountId) => {
+      const email = (await new VisitorProfilesRepository(db).getMany([accountId])).get(
+        accountId,
+      )?.email;
+      return email ? ((await visitorPerson(db, email))?.id ?? null) : null;
+    },
+    nameOf: async (personId) => (await createIdentity(db).person(personId))?.name ?? null,
+    hasMembers: async () =>
+      (await createAccess(db).members()).some((member) => member.role !== "guardian"),
+    member: async () => {
+      const personId = await ownBrowserPerson(db, await currentSessionActor());
+      if (!personId) return null;
+      return (await createAccess(db).roleOf(personId)) === "guardian" ? null : personId;
+    },
+    requester: requestRomeCloudAccount,
+  });
   const openingFor = sessionOpeningFor({
     channelSurface,
     connectionKindOfChannel,
+    ...(commitCreditWired.gitConfigFor ? { gitConfigFor: commitCreditWired.gitConfigFor } : {}),
   });
   const turnTiers = drizzleTurnTiers(db);
   const agentSessionManager = createSessions(
@@ -1748,6 +1778,7 @@ async function main() {
       subagentSessions: (manager, parentLink, inherited) =>
         subagentSessions(manager, parentLink, webchatRepo, inherited),
       turnMiddleware,
+      ...(commitCreditWired.turnActs ? { turnActs: commitCreditWired.turnActs } : {}),
       sessionSettings: new ChatSessionSettings({
         webchatRepo,
         follow: (saved) =>
@@ -1777,6 +1808,7 @@ async function main() {
         webchatRepo,
         eventSources,
         sessionTools: (context) => buildConciergeTools(concierge, context),
+        commitCreditTools: (context) => commitCreditWired.tools(context),
         taskOwner: async (taskId) =>
           (await concierge.deps.tasks.repo.get(taskId))?.ownerKey ?? null,
         // A repeating check fires in its owner's zone, as their task schedules
@@ -3490,6 +3522,7 @@ async function main() {
       speakingChanges,
       dashboardAccessStore,
       visitorAllowListSync,
+      teamGitHubRoutes: commitCreditWired.routes,
       teamInviteDelivery: teamInviteDelivery({
         send: (mail) => mailProvider.send(mail),
         provision: () => mailProvider.provision(),

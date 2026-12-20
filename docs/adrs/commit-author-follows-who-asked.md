@@ -1,0 +1,45 @@
+# The author of an agent's commit is the person who asked for it
+
+- **Status**: Accepted
+- **Date**: 2026-12-20
+- **Concept**: [Identity](../design/identity.md), [Access](../design/access.md), [Connections](../design/connections.md)
+
+## Context
+
+A Rome has one GitHub connection, the guardian's, and every chat's shell commits with one git identity, which the connection fills in from the guardian's GitHub account. On a Rome with a team, the commits the agent makes for a member name the guardian as their author, and the member gets no credit for work they asked for. A member cannot connect their own GitHub to the guardian's Rome, and that would replace the guardian's connection anyway: a Rome holds one GitHub connection.
+
+Git itself checks nothing about an author. GitHub credits a commit to the account whose address the author or a `Co-authored-by` line names, and its noreply address `<id>+<login>@users.noreply.github.com` names an account without showing a real email. Anyone can write any address there, so Rome must know which account is a member's before it names them.
+
+## Decision
+
+The commits of a turn name, as their author, the person the turn acts for. A member is named only once they showed their GitHub account on GitHub's own page, which Identity records as theirs. Rome is the committer of those commits and their co-author. The guardian, and work no person started, keep this Rome's own git identity. A routine acts for the person who made it, so it names them as any of their turns would. Anyone else is Rome: a member who showed no GitHub account or said no, a community account, and a turn that holds several people's inputs. Pushing and opening a pull request still use the Rome's one GitHub connection, and the pull request says who asked.
+
+How it works:
+
+- **Showing a GitHub account is not a connection.** Rome Cloud asks GitHub for no scope, reads who the account is, revokes that one token and stores nothing. Rome gets no access to GitHub through it. It follows the rules of the [official apps' account links](../design/official-app-installations.md): a signed state names the instance and the person, only that person's browser finishes, and anyone but the Rome's owner first confirms which Rome gets the account. It never uses `/api/oauth/*`, which would replace the guardian's connection and sign the browser in as the guardian.
+- **Showing it is agreeing.** The panel on Settings → Team that shows the account says what it is for. A member can say no instead, or take the account away later, and Rome records the no so that it asks once.
+- **Each chat has its own git config.** Every chat's shell reads its own global config (`GIT_CONFIG_GLOBAL`), which includes the user's own config and, last, an author file. Before the model hears a turn, Rome writes the author file for whoever the turn acts for, and again when another person's input joins the turn. Git reads its config again for every command, so this holds for every model and every tool that runs git.
+- **Rome's hooks name Rome as co-author.** The author file points git at Rome's hooks, which first run the repository's own hook of each name. `prepare-commit-msg`, which runs under `--no-verify` too, adds Rome as co-author once, and drops that line when Rome is the author.
+- **The agent says who asked.** `commit_credit` tells the agent whose name the turn's commits carry. In a pull request it writes "Requested by @login through Rome." and assigns the member, who never becomes its reviewer. The first time a member's work is committed without their name, the agent shows them, once, where to add it: a card in the dashboard, the link in a chat that is theirs alone, and only the words "Settings → Team" in a chat others read.
+
+## Alternatives
+
+- **Rome as author, the member as co-author.** GitHub credits both, but many CLA checks read only the author, and the member is the one who asked for the work.
+- **A member's own GitHub connection that pushes and opens pull requests as them.** It is what Cursor and Devin do, and it gives the strongest credit. It needs a connection per person on one Rome, which [the Rome's connections being shared](a-concierge-for-each-person.md) rules out, and Rome Cloud would have to let someone other than the owner connect GitHub to another person's Rome. Left for later.
+- **The GitHub account kept on the member's Rome Cloud account, so it follows them to every Rome.** One click fewer on a second Rome, but Rome Cloud would keep a GitHub identity for people who never connected GitHub, and most members are on one Rome. Each Rome asks once instead.
+- **A member types their GitHub username or email.** Anyone could name the guardian or another member, and the commit would land in that person's contributions with Rome's name on it. Identity records only an account the person showed.
+- **Setting the author in each provider's environment, such as `GIT_AUTHOR_NAME`.** A model's shell keeps the environment it started with across turns, so a chat whose turns come from different people would name the wrong one.
+- **Asking the model to pass `--author`.** The model can forget it, and a member's name would then fall to the guardian.
+
+## Consequences
+
+A member's work carries their name in Git history and on GitHub, and the guardian's account stops collecting credit for work they did not ask for. A pull request still shows the guardian as the person who opened it, because the Rome's one connection opens it.
+
+Rome's hooks run the hooks git would run otherwise: the user's own global hooks folder when their config names one, else the repository's, server-side hooks of a repository on the same machine included. A repository that sets `core.hooksPath` in its own config keeps its hooks and gets no co-author line from Rome. `git config --global` in a chat's shell writes to that chat's config, so it reaches no other chat. A commit made with `--author` keeps that author. Each chat keeps a small folder under the profile until no turn writes it for 30 days.
+
+Future diffs must respect:
+
+- A member's name goes on a commit only from an account Identity records as theirs, never from what anyone typed.
+- Showing a GitHub account gives Rome no access to GitHub and leaves no token anywhere.
+- Rome never names one person as the author of a turn that acts for another, or for several people.
+- The guardian's own turns keep the identity the guardian set.

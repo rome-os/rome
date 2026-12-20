@@ -50,7 +50,13 @@ import {
   forkSessionTools,
 } from "../domain/session-tools.js";
 import { type ForkOpening, type ForkRequest, keepsFork, openFork } from "../domain/fork.js";
-import { type TurnFacts, type PushLevel, type TurnActor, sameActor } from "../domain/turn-facts.js";
+import {
+  type TurnFacts,
+  type PushLevel,
+  type TurnActor,
+  type TurnActsEvent,
+  sameActor,
+} from "../domain/turn-facts.js";
 import {
   isLimitedTier,
   memoryTurnTiers,
@@ -316,6 +322,9 @@ export interface SendTurnOptions {
   /** The turn's tier, once settled from `actor` and `tierSource`, or by the
    *  input queue from several inputs. */
   tier?: TurnTier;
+  /** The turn holds inputs of more than one person, so it acts for no one of
+   *  them; `actor` is then a community account's, or absent. */
+  severalPeople?: true;
   /** The Concierge task the turn reports on, which no message of the owner started (TurnFacts.reportedTask). */
   reportedTask?: string;
   /**
@@ -453,6 +462,13 @@ interface ManagerDeps {
   ) => SubagentSessions;
   /** The middleware apps put around a turn's reply. Absent, the model replies directly. */
   turnMiddleware?: TurnMiddleware;
+  /**
+   * Told who each turn of a session acts for, with the session's tools'
+   * environment, before the model hears the turn, and again when another
+   * person's input joins it. A subagent's turns, which act for their caller's,
+   * are not told. Absent, no one is told.
+   */
+  turnActs?: (event: TurnActsEvent) => Promise<void>;
   /** What each chat set for its sessions. Absent, no saved model or effort is restored. */
   sessionSettings?: SessionSettings;
   /**
@@ -2214,6 +2230,7 @@ async function openSession(
 
   impl = new AgentSessionImpl({
     key,
+    toolEnv: init.toolEnv,
     session,
     modelSession,
     deps,
@@ -2295,6 +2312,8 @@ async function openSession(
 
 interface ImplArgs {
   key: AgentSessionKey;
+  /** The environment the session's tools run with (SessionOpening.toolEnv). */
+  toolEnv?: Record<string, string | undefined>;
   /** The facts the session's own turns hand the ports behind its tools. */
   liveTurn: TurnFacts;
   /** Where the session's turns are found by id. */
@@ -2423,6 +2442,8 @@ interface TurnSink {
   actor?: TurnActor;
   /** The turn's tier, settled when it starts. */
   tier: TurnTier;
+  /** SendTurnOptions.severalPeople, and set once another person's input joins. */
+  severalPeople?: true;
   reportedTask?: string;
   /** SendTurnOptions.opening. */
   opening?: string;
@@ -2615,6 +2636,7 @@ class AgentSessionImpl implements AgentSession {
   // Captured at session open; passed through to per-turn span attrs.
   private isNewSession: boolean;
   private isSubagent: boolean;
+  private readonly toolEnv: Readonly<Record<string, string | undefined>>;
   /** What the session serves, fixed for its life. */
   readonly kind: SessionKind;
   private readonly spanAttributes: Attributes;
@@ -2690,6 +2712,8 @@ class AgentSessionImpl implements AgentSession {
       if (this.currentSink?.turnId === turnId) {
         this.taskInputEpoch++;
         this.currentSink.actor = actor;
+        this.currentSink.severalPeople = true;
+        void this.tellTurnActs(this.currentSink);
       }
     },
     // A system turn, such as an `after` input's, runs outside the queue.
@@ -2723,6 +2747,7 @@ class AgentSessionImpl implements AgentSession {
     this.sharedContext = args.sharedContext;
     this.isNewSession = args.isNewSession;
     this.isSubagent = args.isSubagent;
+    this.toolEnv = args.toolEnv ?? {};
     this.kind = args.kind;
     this.spanAttributes = args.spanAttributes ?? {};
     this.selectionId = args.selectionId;
@@ -4271,6 +4296,24 @@ class AgentSessionImpl implements AgentSession {
   }
 
   /** Starts a turn behind the running one: an `after` input's, or the input queue's. */
+  /** Tells `turnActs` who `sink`'s turn acts for. A failure never stops the turn. */
+  private async tellTurnActs(sink: TurnSink): Promise<void> {
+    const tell = this.deps.turnActs;
+    if (!tell || this.isSubagent) return;
+    try {
+      await tell({
+        toolEnv: this.toolEnv,
+        ...(sink.actor ? { actor: sink.actor } : {}),
+        severalPeople: sink.severalPeople === true,
+      });
+    } catch (error) {
+      this.log.warn("could not tell who a turn acts for", {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   private startTurn(input: AgentTurnInput, options?: SendTurnOptions): AgentTurnHandle {
     if (this.status === "closed") {
       throw new Error(`AgentSession ${this.sessionId} is closed`);
@@ -4311,6 +4354,7 @@ class AgentSessionImpl implements AgentSession {
       tier:
         options?.tier ??
         tierOf(options?.actor, options?.tierSource, (id) => this.turnTiers.tierOf(id)),
+      ...(options?.severalPeople ? { severalPeople: true as const } : {}),
       reportedTask: options?.reportedTask,
       ...(options?.opening ? { opening: options.opening } : {}),
       ...(options?.askedByGuardian ? { askedByGuardian: true as const } : {}),
@@ -4446,6 +4490,9 @@ class AgentSessionImpl implements AgentSession {
       actor: sink.actor,
       threadContext: sink.threadContext,
     });
+    // Before the model hears the turn, so its first tool call already acts
+    // for the turn's person.
+    await this.tellTurnActs(sink);
     this.currentSink = sink;
     this.currentTurnId = turnId;
     this.status = "running";

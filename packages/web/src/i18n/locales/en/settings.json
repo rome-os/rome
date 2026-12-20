@@ -815,6 +815,21 @@
       "disconnectTitle": "Disconnect your Slack account?",
       "disconnectBody": "Rome no longer knows this Slack account is yours. You can connect it again later.",
       "disconnectBodyIn": "Rome no longer knows your Slack account in {{workspace}} is yours. You can connect it again later."
+    },
+    "github": {
+      "connect": "Put my GitHub name on commits",
+      "notConnected": "Commits Rome makes for you are signed by Rome",
+      "declined": "Your name stays off commits",
+      "decline": "Keep my name off commits",
+      "disconnect": "Take my GitHub name off commits",
+      "disconnectTitle": "Take your GitHub name off commits?",
+      "disconnectBody": "Commits Rome makes for you will be signed by Rome. Commits already made keep your name. You can connect GitHub again later.",
+      "connectFailed": "Couldn't open GitHub. Try again.",
+      "declineFailed": "Couldn't save that. Try again.",
+      "linked": "Commits Rome makes for you now carry your GitHub name.",
+      "taken": "That GitHub account is already someone else's on this Rome.",
+      "failed": "Couldn't check your GitHub account. Try again.",
+      "wrong_person": "Someone else started that GitHub page. Connect GitHub again."
     }
   },
   "aiTools": {

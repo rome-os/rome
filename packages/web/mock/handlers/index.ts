@@ -2635,6 +2635,9 @@ export const handlers = [
   http.delete("/api/connections/discord-app/servers/:serverId", () =>
     HttpResponse.json({ removed: true, left: true }),
   ),
+  // Settings → Team: the GitHub row is a member's own, and the mock signs in
+  // as the guardian, who has none.
+  http.get("/api/team/github", () => HttpResponse.json({ member: false })),
   // Settings → Team: the signed-in person's Discord account and the team's.
   // Connect opens Discord's page; Disconnect clears the account, Connect brings
   // it back on the next read, so both rows of the mock can be seen.

@@ -224,6 +224,7 @@ export class AgentInputQueue {
         ...rest,
         ...(actor && { actor }),
         tier: turnTier,
+        ...(mixed && { severalPeople: true as const }),
         ...(askedByGuardian && { askedByGuardian: true as const }),
       },
     );

@@ -318,7 +318,12 @@ describe("who an input turn acts for", () => {
   const visitor = { kind: "visitor", accountId: "acct-v" };
 
   function actorSetup() {
-    const startedWith: Array<{ actor?: object; askedByGuardian?: true; tier?: string }> = [];
+    const startedWith: Array<{
+      actor?: object;
+      askedByGuardian?: true;
+      tier?: string;
+      severalPeople?: true;
+    }> = [];
     const mixed: Array<[string, TurnActor | undefined]> = [];
     const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
     const queue = new AgentInputQueue(
@@ -403,7 +408,10 @@ describe("who an input turn acts for", () => {
     await tick();
     expect(s.startedWith).toHaveLength(2);
     expect(s.startedWith[0]?.actor).toBe(guardian);
+    expect(s.startedWith[0]).not.toHaveProperty("severalPeople");
     expect(s.startedWith[1]).not.toHaveProperty("actor");
+    // Who the turn's commits name knows it holds several people's inputs.
+    expect(s.startedWith[1]).toMatchObject({ severalPeople: true });
   });
 
   it("starts a turn that bundles a community account's input as acting for that account", async () => {
