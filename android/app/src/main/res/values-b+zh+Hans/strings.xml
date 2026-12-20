@@ -180,6 +180,7 @@
 
     <string name="start_voice_input">开始语音输入</string>
     <string name="stop_voice_input">停止语音输入</string>
+    <string name="transcribing">正在转写</string>
     <string name="listening">在听</string>
     <string name="voice_error">出错，已停止收听</string>
     <string name="voice_time_limit">已达 10 分钟，已停止收听</string>

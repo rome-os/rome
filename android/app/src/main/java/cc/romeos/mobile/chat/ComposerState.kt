@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import cc.romeos.mobile.ui.ComposerFiles
 import cc.romeos.mobile.ui.Picked
+import cc.romeos.mobile.voice.VoiceWire
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -93,6 +94,18 @@ internal class ComposerState(
         if (!canEdit || value == lastSnapshot) return
         drafts?.save(chat.sessionId, value)
         lastSnapshot = value
+    }
+
+    /** A recovered send or a take-back can change the draft even while the field is read-only. */
+    fun dictationWriter(): (String) -> Boolean {
+        val base = text
+        var last = base
+        return write@{ words ->
+            if (text != last) return@write false
+            last = VoiceWire.join(base, words)
+            text = last
+            true
+        }
     }
 
     fun takeBack(previous: Draft) {

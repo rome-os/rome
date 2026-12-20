@@ -62,10 +62,14 @@ class WorkspaceLifecycleTest {
     @Volatile private var holdTopic: CountDownLatch? = null
     @Volatile private var listedChats = """{"chats":[{"id":"concierge","main":true}]}"""
     @Volatile private var tasksCode = 200
+    @Volatile private var voiceReply = json("""{"available":false}""")
+    @Volatile private var holdVoice: CountDownLatch? = null
 
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                val reply = voiceReply
+                val gate = holdVoice
                 requests += request
                 val path = request.url.encodedPath
                 if (path == "/api/concierge/chats") holdChats?.await(10, TimeUnit.SECONDS)
@@ -74,6 +78,10 @@ class WorkspaceLifecycleTest {
                     if (mainFails) return json("{}", 503)
                 }
                 return when {
+                    path == "/api/voice-input" -> {
+                        gate?.await(10, TimeUnit.SECONDS)
+                        reply
+                    }
                     path.endsWith("/tasks") -> json("""{"groups":[]}""", tasksCode)
                     request.method == "PATCH" || request.method == "DELETE" -> {
                         holdTopic?.await(10, TimeUnit.SECONDS)
@@ -96,6 +104,7 @@ class WorkspaceLifecycleTest {
     }
 
     @After fun stop() {
+        holdVoice?.countDown()
         holdChats?.countDown()
         holdMain?.countDown()
         holdTopic?.countDown()
@@ -124,6 +133,53 @@ class WorkspaceLifecycleTest {
         Workspace("Mine", InstanceApi(session), scope, covered = covered, transcripts = transcripts, front = front)
 
     private fun session(held: Boolean = false) = InstanceSession("http://127.0.0.1:${server.port}", "tok", held = held, renew = { null })
+
+    @Test fun reconnectRefreshesVoiceAfterAnOlderSuccessfulRead() = runBlocking {
+        val space = workspace()
+        val first = CountDownLatch(1)
+        holdVoice = first
+        voiceReply = json("""{"available":false}""")
+        scope.launch { space.load() }.join()
+        waitFor { count("/api/voice-input") == 1 }
+        voiceReply = json("""{"available":true}""")
+        scope.launch { repeat(2) { space.live.resume() } }.join()
+        assertEquals(1, count("/api/voice-input"))
+        first.countDown()
+        waitFor { space.voiceInput.value }
+        assertEquals(2, count("/api/voice-input"))
+        space.close()
+    }
+
+    @Test fun foregroundRecoversVoiceAfterAnOfflineLaunchAndOnlyAnExplicitFalseHidesIt() = runBlocking {
+        val space = workspace()
+        voiceReply = json("{}", 503)
+        scope.launch { space.load() }.join()
+        waitFor { count("/api/voice-input") == 1 }
+        assertFalse(space.voiceInput.value)
+        front.value = false
+        scope.launch {}.join()
+        voiceReply = json("""{"available":true}""")
+        front.value = true
+        waitFor { space.voiceInput.value }
+
+        // One reconnect arrives during a failed read. Its retry waits for that read to finish.
+        val first = CountDownLatch(1)
+        holdVoice = first
+        voiceReply = json("{}")
+        scope.launch { space.live.resume() }.join()
+        waitFor { count("/api/voice-input") == 3 }
+        scope.launch { space.live.resume() }.join()
+        assertEquals(3, count("/api/voice-input"))
+        val second = CountDownLatch(1)
+        holdVoice = second
+        voiceReply = json("""{"available":false}""")
+        first.countDown()
+        waitFor { count("/api/voice-input") == 4 }
+        assertTrue(space.voiceInput.value)
+        second.countDown()
+        waitFor { !space.voiceInput.value }
+        space.close()
+    }
 
     @Test fun rejectedTopicActionsLeaveTheDrawerAloneUntilAnExplicitRetry() = runBlocking {
         val space = workspace()

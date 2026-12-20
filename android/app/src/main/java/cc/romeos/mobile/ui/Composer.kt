@@ -90,8 +90,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import cc.romeos.mobile.R
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.PickedFile
@@ -101,7 +104,6 @@ import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.voice.Dictation
 import cc.romeos.mobile.voice.VoiceStop
-import cc.romeos.mobile.voice.VoiceWire
 import coil3.compose.AsyncImage
 import java.io.File
 import java.text.SimpleDateFormat
@@ -155,7 +157,6 @@ fun Composer(
     var notice by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
     var dictation by remember { mutableStateOf<Dictation?>(null) }
-    var dictationBase by remember { mutableStateOf("") }
     // Send's place (SendPlace): whether it took room as listening began, the last send until its
     // turn's Stop shows, and the last tap on it.
     var roomAtListen by remember { mutableStateOf(false) }
@@ -228,7 +229,7 @@ fun Composer(
     // photos, as on iOS; text that comes with them is pasted as usual, the text of a picture's
     // own clip item too.
     val receiver = ReceiveContentListener { content ->
-        if (!canEdit || !content.hasMediaType(MediaType.Image)) return@ReceiveContentListener content
+        if (!canEdit || dictation != null || !content.hasMediaType(MediaType.Image)) return@ReceiveContentListener content
         val uris = mutableListOf<Uri>()
         val texts = mutableListOf<CharSequence>()
         val rest = content.consume { item ->
@@ -242,14 +243,15 @@ fun Composer(
         rest
     }
 
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val startDictation = start@{
-        if (!composer.canEdit) return@start
+        if (!composer.canEdit || dictation != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@start
         notice = null
-        dictationBase = text
+        val write = composer.dictationWriter()
         val session = Dictation(
             api = workspace.api,
             scope = scope,
-            onWords = { words -> text = VoiceWire.join(dictationBase, words) },
+            onWords = { words -> if (!write(words)) dictation?.cancel() },
             onEnd = { stop ->
                 dictation = null
                 notice = stop?.let(::voiceNotice)
@@ -263,7 +265,8 @@ fun Composer(
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startDictation() else notice = R.string.voice_mic_blocked
     }
-    // Leaving the chat ends listening; the words heard stay in the field.
+    // Leaving the chat or the app keeps the words already in the field.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { dictation?.cancel() }
     DisposableEffect(store.sessionId) { onDispose { dictation?.cancel() } }
 
     val takePhoto = {
@@ -296,11 +299,13 @@ fun Composer(
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     var fieldWidth by remember { mutableIntStateOf(0) }
-    val voiceInput by workspace.voiceInput.collectAsStateWithLifecycle()
+    val voiceAvailable by workspace.voiceInput.collectAsStateWithLifecycle()
     // A picture still being read counts: Send shows, and waits for it.
     val hasDraft = text.isNotBlank() || picked.isNotEmpty() || files.preparing
-    val canSend = composer.canSend
     val listening = dictation != null
+    val canSend = composer.canSend && !listening
+    val finishing = dictation?.finishing == true
+    val voiceInput = voiceAvailable || listening
     val holds = SendPlace.holds(hasDraft, running, listening)
     val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
     LaunchedEffect(running) { if (running) sentAt = null }
@@ -331,8 +336,7 @@ fun Composer(
     // more lines, photos or dictation, the text takes the full width and the controls a row below.
     val rows = focused || multiline || '\n' in text || picked.isNotEmpty() || files.preparing || dictation != null
     val send = send@{
-        if (!composer.send()) return@send
-        dictation?.cancel()
+        if (dictation != null || !composer.send()) return@send
         sentAt = SystemClock.uptimeMillis()
         notice = null
         onSent()
@@ -361,6 +365,7 @@ fun Composer(
                     BasicTextField(
                         state = field,
                         enabled = canEdit,
+                        readOnly = listening,
                         textStyle = textStyle,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (expanded) EXPANDED_LINES else FOLDED_LINES),
@@ -370,7 +375,8 @@ fun Composer(
                                     Text(
                                         stringResource(
                                             when {
-                                                dictation != null -> R.string.listening
+                                                finishing -> R.string.transcribing
+                                                listening -> R.string.listening
                                                 inThread -> R.string.message_in_thread
                                                 else -> R.string.message
                                             },
@@ -439,11 +445,17 @@ fun Composer(
                                 // Folded, Send's place can have just left from under the finger:
                                 // the second tap of a double tap on it lands here.
                                 onClick = { if (placeRoom) press() else tapPlace(SendPlace.Control.Listen, press) },
-                                enabled = canEdit,
-                                label = stringResource(if (listening) R.string.stop_voice_input else R.string.start_voice_input),
+                                enabled = canEdit && !finishing,
+                                label = stringResource(when {
+                                    finishing -> R.string.transcribing
+                                    listening -> R.string.stop_voice_input
+                                    else -> R.string.start_voice_input
+                                }),
                                 fill = if (listening) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                             ) {
-                                if (listening) {
+                                if (finishing) {
+                                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                                } else if (listening) {
                                     Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
                                 } else {
                                     Icon(RomeIcons.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
@@ -509,7 +521,7 @@ internal object SendPlace {
     const val DOUBLE_TAP_MS = 600L
 
     /**
-     * Send once there is something to send, while listening too; otherwise Stop while a turn
+     * Send shows with a draft and waits for dictation to finish. Otherwise Stop while a turn
      * runs. While listening, the field's stop is voice input's, so an empty field holds nothing.
      */
     fun holds(hasDraft: Boolean, running: Boolean, listening: Boolean): Control? = when {
