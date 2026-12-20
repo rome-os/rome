@@ -74,9 +74,9 @@ export function useDisconnect({
  * shows one account (a row in a kind's list, an account's page) uses it, so
  * the same account disconnects the same way wherever the guardian is. The
  * caller owns the disconnect (`useDisconnect`), so a view that also
- * disconnects elsewhere shares one in-flight state with it. Confirming runs
- * the `disconnect` the guardian opened the confirm with, so a refresh that
- * swaps the account underneath does not retarget it.
+ * disconnects elsewhere shares one in-flight state with it. The open
+ * confirm keeps the account it was opened for (its `disconnect`, name and
+ * cost), so a refresh that swaps the account underneath does not retarget it.
  */
 export function AccountActions({
   name,
@@ -96,8 +96,12 @@ export function AccountActions({
   disconnecting: boolean;
 }) {
   const { t } = useTranslation("settings");
-  // The disconnect the open confirm runs; null while it is closed.
-  const [confirming, setConfirming] = useState<{ run: () => Promise<void> } | null>(null);
+  // The account the open confirm is for; null while it is closed.
+  const [confirming, setConfirming] = useState<{
+    run: () => Promise<void>;
+    name: string | null;
+    cost: DisconnectCost;
+  } | null>(null);
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {reconnect}
@@ -106,7 +110,7 @@ export function AccountActions({
         size="sm"
         variant="outline"
         disabled={!disconnect || disconnecting}
-        onClick={() => disconnect && setConfirming({ run: disconnect })}
+        onClick={() => disconnect && setConfirming({ run: disconnect, name, cost })}
       >
         {disconnecting && (
           <Spinner data-icon="inline-start" size="sm" label={t("common.disconnecting")} />
@@ -117,11 +121,11 @@ export function AccountActions({
         open={confirming !== null}
         destructive
         title={
-          name
-            ? t("channels.disconnectConfirmTitle", { name })
+          confirming?.name
+            ? t("channels.disconnectConfirmTitle", { name: confirming.name })
             : t("channels.disconnectConfirmTitleUnnamed")
         }
-        description={t(COST_KEYS[cost])}
+        description={confirming ? t(COST_KEYS[confirming.cost]) : undefined}
         confirmLabel={t("common.disconnect")}
         confirmDisabled={disconnecting}
         onCancel={() => setConfirming(null)}

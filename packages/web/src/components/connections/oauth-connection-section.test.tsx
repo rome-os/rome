@@ -442,7 +442,10 @@ describe("OAuthConnectionSection", () => {
     const { rerender } = render(sectionFor(card));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
 
-    const swapped = { ...card, slots: [{ ...card.slots[0]!, connectionId: "conn-github-2" }] };
+    const swapped = {
+      ...card,
+      slots: [{ ...card.slots[0]!, connectionId: "conn-github-2", identity: "Grace Hopper" }],
+    };
     rerender(sectionFor(swapped));
     const dialog = screen.getByRole("dialog", { name: "Disconnect Ada Lovelace?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
