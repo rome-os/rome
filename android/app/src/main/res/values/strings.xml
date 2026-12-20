@@ -34,6 +34,7 @@
     <string name="error_session_rejected">Sign-in did not finish</string>
     <string name="error_network">Could not reach Rome Cloud</string>
     <string name="error_invalid_response">Invalid sign-in response</string>
+    <string name="error_connection_timeout">Connection timed out</string>
     <string name="error_instance_unreachable">Can\'t reach your Rome</string>
 
     <string name="chat">Chat</string>

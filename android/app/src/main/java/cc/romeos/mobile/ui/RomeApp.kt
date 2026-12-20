@@ -78,7 +78,7 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                 // The Rome open, or, while it opens, what this phone kept of it: one place, so the
                 // preview becomes the open Rome with its scroll, drafts and chat on screen as they are.
                 val preview by model.preview.collectAsStateWithLifecycle()
-                val shown = (phase as? Phase.Ready)?.workspace ?: preview?.takeIf { phase == Phase.Starting || phase == Phase.Connecting }
+                val shown = (phase as? Phase.Ready)?.workspace ?: preview?.takeIf { phase == Phase.Starting || phase is Phase.Connecting }
                 if (shown != null) {
                     // Before Chat, once per account: nothing reaches the AI companies until the guardian agrees.
                     val agreed by model.aiConsent.given.collectAsStateWithLifecycle()
@@ -86,7 +86,7 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                         if (given) PictureViewerHost { ChatShell(shown, app = model) } else AiConsentPage(shown, model)
                     }
                 } else when (val current = phase) {
-                    Phase.Starting, Phase.Connecting -> Opening()
+                    Phase.Starting, is Phase.Connecting -> Opening()
                     is Phase.SignedOut -> SignIn(error = current.error, busy = false, onSignIn = onSignIn)
                     Phase.SigningIn -> SignIn(error = null, busy = true, onSignIn = onSignIn)
                     is Phase.Choosing -> Instances(current, onOpen = model::open, onSignOut = model::signOut)
@@ -130,6 +130,8 @@ fun errorText(error: AuthError?): Int = when (error) {
     AuthError.NotOwner -> R.string.error_not_owner
     AuthError.SessionRejected -> R.string.error_session_rejected
     AuthError.Network -> R.string.error_network
+    AuthError.Offline -> R.string.load_offline
+    AuthError.TimedOut -> R.string.error_connection_timeout
     AuthError.InvalidResponse -> R.string.error_invalid_response
 }
 

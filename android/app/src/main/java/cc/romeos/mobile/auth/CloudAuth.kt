@@ -14,6 +14,8 @@ import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -35,7 +37,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 /** Why a sign-in did not finish. */
 enum class AuthError {
     Cancelled, SignOutFailed, StorageUnavailable, ResetFailed, CloudUnauthorized, InstanceNotReady,
-    AccessDenied, NotOwner, SessionRejected, Network, InvalidResponse,
+    AccessDenied, NotOwner, SessionRejected, Network, Offline, TimedOut, InvalidResponse,
 }
 
 class AuthException(val error: AuthError) : Exception(error.name)
@@ -326,6 +328,7 @@ class CloudAuth(
         try {
             return send(request)
         } finally {
+            currentCoroutineContext().ensureActive()
             if (credential?.deviceSessionId != id) throw CancellationException("Account changed")
         }
     }
