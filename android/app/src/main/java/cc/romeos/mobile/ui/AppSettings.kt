@@ -64,6 +64,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
@@ -79,6 +81,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import androidx.navigationevent.NavigationEvent
 import cc.romeos.mobile.AppModel
 import cc.romeos.mobile.BuildConfig
 import cc.romeos.mobile.R
@@ -125,20 +128,7 @@ fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) 
         canDrag = pages.size <= 1,
     ) { shownPages ->
         CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
-            SettingsPages(workspace, app, shownPages)
-        }
-    }
-}
-
-@Composable
-private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
-    NavDisplay(
-        backStack = pages,
-        onBack = workspace::settingsBack,
-        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-        // Every page comes in the same way; one entry for them all, whatever the page's class.
-        entryProvider = { page ->
-            NavEntry(page, metadata = ScreenMotion.page) {
+            SettingsPages(shownPages, onBack = workspace::settingsBack) { page ->
                 when (page) {
                     SettingsPage.Main -> SettingsMain(workspace, app)
                     SettingsPage.Instances -> InstancesPage(workspace, app)
@@ -153,7 +143,29 @@ private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<Setti
                     SettingsPage.SharedLinks -> SharedLinksPage(workspace)
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsPages(pages: List<SettingsPage>, onBack: () -> Unit, content: @Composable (SettingsPage) -> Unit) {
+    val end = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    NavDisplay(
+        backStack = pages,
+        transitionSpec = { ScreenMotion.settings(forward = true, direction = end) },
+        popTransitionSpec = { ScreenMotion.settings(forward = false, direction = end) },
+        predictivePopTransitionSpec = { edge ->
+            val direction = when (edge) {
+                NavigationEvent.EDGE_LEFT -> 1
+                NavigationEvent.EDGE_RIGHT -> -1
+                else -> end
+            }
+            ScreenMotion.settings(forward = false, direction = direction, gesture = true)
         },
+        modifier = Modifier.background(settingsColors().page),
+        onBack = onBack,
+        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+        entryProvider = { page -> NavEntry(page, content = content) },
     )
 }
 

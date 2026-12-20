@@ -10,6 +10,7 @@ import {
   asChatSettings,
   chatRuleDefaults,
   DISCORD_CHAT_RULES,
+  EMAIL_CHAT_RULES,
   effectiveChatRules,
   FEISHU_CHAT_RULES,
   type KindChatRules,
@@ -22,7 +23,7 @@ const CHAT_RULES: Record<string, KindChatRules> = {
   discord: DISCORD_CHAT_RULES,
   feishu: FEISHU_CHAT_RULES,
   telegram: SESSION_RESET_ONLY_CHAT_RULES,
-  email: SESSION_RESET_ONLY_CHAT_RULES,
+  email: EMAIL_CHAT_RULES,
   whatsapp: SESSION_RESET_ONLY_CHAT_RULES,
   linkedin: SESSION_RESET_ONLY_CHAT_RULES,
 };

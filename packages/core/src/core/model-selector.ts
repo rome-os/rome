@@ -11,7 +11,6 @@ import {
 // selection. The shared directory supplies exact identities; the agent context
 // resolves them. "auto" leaves the choice to the resolver.
 
-export const ENABLE_MODEL_SELECTOR_SETTING_KEY = "enableModelSelector";
 export const WEBCHAT_LARGE_MODEL_SETTING_KEY = "webchatLargeModel";
 export const WEBCHAT_REASONING_EFFORT_SETTING_KEY = "webchatReasoningEffort";
 

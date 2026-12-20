@@ -44,7 +44,7 @@ import type {
   ProfileRecord,
   Talker,
 } from "../../types.js";
-import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
+import { EMAIL_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 // The `inbox` grant's profile — the non-secret provisioned identity (the
 // `<slug>@romeos.cc` address Rome Cloud minted). Declared next to the material
@@ -270,9 +270,8 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
     reviveProfile: (record) => reviveEmailProfile(record),
     accountIdOf: (record) => (typeof record.address === "string" && record.address) || null,
     grant: "inbox",
-    // Today's behaviour, stated: chats wake on every message the platform
-    // delivers, and only the session reset is the guardian's to set.
-    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
+    // Every email wakes the agent, and no rule is the guardian's to set.
+    chatRules: EMAIL_CHAT_RULES,
     auth: inboxScheme,
     capabilities: {
       talker: {

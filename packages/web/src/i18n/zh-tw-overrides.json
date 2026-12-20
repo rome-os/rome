@@ -479,9 +479,17 @@
     "zhCN": "时长单位",
     "zhTW": "時間單位"
   },
+  "settings:channels.conversationSettings.summary.resetDaily": {
+    "zhCN": "每天 {{time}} UTC 开始新会话",
+    "zhTW": "每天 {{time}} UTC 開始新工作階段"
+  },
   "settings:channels.conversationSettings.summary.resetIdle": {
-    "zhCN": "闲置 {{duration}}后重置",
-    "zhTW": "閒置 {{duration}} 後重設"
+    "zhCN": "闲置 {{duration}}后开始新会话",
+    "zhTW": "閒置 {{duration}} 後開始新工作階段"
+  },
+  "settings:channels.conversationSettings.summary.resetNever": {
+    "zhCN": "从不开始新会话",
+    "zhTW": "從不開始新工作階段"
   },
   "settings:channels.conversationSettings.summary.thread": {
     "zhCN": "在话题中回复",
