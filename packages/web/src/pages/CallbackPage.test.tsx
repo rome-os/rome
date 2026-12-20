@@ -152,7 +152,8 @@ describe("CallbackPage return-leg routing", () => {
     );
   });
 
-  it("returns the guardian to the connected service's own page, not the retired Integrations tab", async () => {
+  it("ends a dashboard tab's connect on the page, leaving the outcome to the Rome tab that started it", async () => {
+    const toast = rs.spyOn(sonner, "toast").mockImplementation(() => "t");
     stubFetch({
       setupReturn: () =>
         new Response(
@@ -161,78 +162,18 @@ describe("CallbackPage return-leg routing", () => {
             cid: "setup-gh",
             connectionKind: "github",
             accepted: true,
-            state: { status: "presenting", view: { progress: true } },
+            state: { status: "done", grant: { connectionId: "conn-2", ended: "conn-1" } },
           }),
           { status: 200 },
         ),
     });
     renderCallbackAndTrackLanding("?handoff=h-gh&state=s-gh-live");
 
-    // The connection detail page is the only surface that re-attaches to the
-    // still-redeeming setup and settles it to connected.
-    const landed = await screen.findByTestId("landed-on");
-    expect(landed.textContent).toBe("/settings/connections/github");
-  });
-
-  it("tells the guardian a fix ended the connection when it reached another account", async () => {
-    const toast = rs.spyOn(sonner, "toast").mockImplementation(() => "t");
-    stubFetch({
-      setupReturn: () =>
-        new Response(
-          JSON.stringify({
-            matched: true,
-            cid: "setup-gh",
-            connectionKind: "github",
-            accepted: true,
-            state: { status: "done", grant: { connectionId: "conn-2", ended: "conn-1" } },
-          }),
-          { status: 200 },
-        ),
-    });
-    renderCallbackAndTrackLanding("?handoff=h-gh&state=s-gh-ended");
-
-    const landed = await screen.findByTestId("landed-on");
-    expect(landed.textContent).toBe("/settings/connections/github");
-    expect(toast).toHaveBeenCalledTimes(1);
-    expect(String(toast.mock.calls[0]![0])).toContain("Rome ended the connection");
-  });
-
-  it("follows a setup still redeeming and tells the guardian once it ended the connection", async () => {
-    const toast = rs.spyOn(sonner, "toast").mockImplementation(() => "t");
-    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = typeof input === "string" ? input : (input as Request).url;
-      if (url.includes("/api/setups/return")) {
-        return new Response(
-          JSON.stringify({
-            matched: true,
-            cid: "setup-follow",
-            connectionKind: "github",
-            accepted: true,
-            state: { status: "presenting", view: { progress: true } },
-          }),
-          { status: 200 },
-        );
-      }
-      if (url.includes("/api/setups/setup-follow")) {
-        return new Response(
-          JSON.stringify({
-            state: { status: "done", grant: { connectionId: "conn-2", ended: "conn-1" } },
-          }),
-          { status: 200 },
-        );
-      }
-      if (url.includes("/api/auth/me")) {
-        return new Response(JSON.stringify({ kind: "guardian" }), { status: 200 });
-      }
-      return new Response("{}", { status: 200 });
-    });
-    renderCallbackAndTrackLanding("?handoff=h-gh&state=s-gh-follow");
-
-    const landed = await screen.findByTestId("landed-on");
-    expect(landed.textContent).toBe("/settings/connections/github");
+    // Every connect opens this page in a tab of its own: no second Settings.
+    expect(await screen.findByText("Authorization received")).toBeTruthy();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+    // The tab that started the connect hears how it ended, ended connection too.
     expect(toast).not.toHaveBeenCalled();
-    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1), { timeout: 3000 });
-    expect(toast.mock.calls[0]![1]).toEqual({ id: "setup-ended:conn-1" });
   });
 
   it("tells the guardian when a connect through the redeem ended the connection", async () => {
@@ -249,25 +190,6 @@ describe("CallbackPage return-leg routing", () => {
     const landed = await screen.findByTestId("landed-on");
     expect(landed.textContent).toBe("/settings/connections/shopify");
     expect(toast).toHaveBeenCalledTimes(1);
-  });
-
-  it("lands on the connections list when the matched setup names no connection kind", async () => {
-    stubFetch({
-      setupReturn: () =>
-        new Response(
-          JSON.stringify({
-            matched: true,
-            cid: "setup-anon",
-            accepted: true,
-            state: { status: "presenting", view: { progress: true } },
-          }),
-          { status: 200 },
-        ),
-    });
-    renderCallbackAndTrackLanding("?handoff=h-anon&state=s-anon-live");
-
-    const landed = await screen.findByTestId("landed-on");
-    expect(landed.textContent).toBe("/settings/connections");
   });
 
   it("falls back to the legacy redeem when no setup awaits the state (definitive 404)", async () => {
@@ -420,24 +342,17 @@ describe("CallbackPage identity routing", () => {
       { status: 200 },
     );
 
-  it("brings a same-tab connect back to the connection's page on the origin it started from", async () => {
-    // The connection page's own Connect navigated this tab away from
-    // 127.0.0.1, so the return lands on the public origin with no session.
+  it("ends on the page when the connect started on another origin, whose tab is still open", async () => {
     stubFetch({
       setupReturn: matchedFrom("http://127.0.0.1:4141"),
       identity: identity("anonymous"),
     });
-    const close = rs.spyOn(window, "close");
     const replace = rs.fn();
     rs.stubGlobal("location", { ...window.location, replace });
     renderCallbackAndTrackLanding("?handoff=h-same&state=s-same");
 
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith("http://127.0.0.1:4141/settings/connections/github"),
-    );
-    expect(screen.queryByText("Authorization received")).toBeNull();
-    // Never closed: this may be the guardian's only Rome tab.
-    expect(close).not.toHaveBeenCalled();
+    expect(await screen.findByText("Authorization received")).toBeTruthy();
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it("keeps the message when the connect started on this same origin", async () => {
@@ -455,23 +370,14 @@ describe("CallbackPage identity routing", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it("still returns a guardian to the connection's own page", async () => {
-    stubFetch({ setupReturn: matchedGithubSetup, identity: identity("guardian") });
-    renderCallbackAndTrackLanding("?handoff=h-guard&state=s-guard");
-
-    const landed = await screen.findByTestId("landed-on");
-    expect(landed.textContent).toBe("/settings/connections/github");
-  });
-
   it("treats a visitor as a dashboard session too", async () => {
     // The check reads `!== "anonymous"` rather than enumerating the kinds that
-    // count: a visitor is as much a browser session as a guardian, and an
-    // enumeration would strand them on the terminal page.
-    stubFetch({ setupReturn: matchedGithubSetup, identity: identity("visitor") });
+    // count: a visitor is as much a browser session as a guardian.
+    stubFetch({ setupReturn: failedGithubSetup, identity: identity("visitor") });
     renderCallbackAndTrackLanding("?handoff=h-vis&state=s-vis");
 
-    const landed = await screen.findByTestId("landed-on");
-    expect(landed.textContent).toBe("/settings/connections/github");
+    expect(await screen.findByText(/Authorization was declined/i)).toBeTruthy();
+    expect(screen.getByText("Return to login")).toBeTruthy();
   });
 
   const failedGithubSetup = () =>
@@ -616,25 +522,25 @@ describe("CallbackPage after connecting Rome's GitHub App", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
-  it("lands on the card when the account already has the app installed", async () => {
+  it("ends on the page when the account already has the app installed", async () => {
     const assign = rs.fn();
     rs.stubGlobal("location", { ...window.location, assign });
     stubGithubAppConnect([2]);
     renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-some");
 
-    const landed = await screen.findByTestId("landed-on");
-    expect(landed.textContent).toBe("/settings/connections/github_app");
+    expect(await screen.findByText("Authorization received", {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
     expect(assign).not.toHaveBeenCalled();
   });
 
-  it("lands on the card when the connections cannot be read", async () => {
+  it("ends on the page when the connections cannot be read", async () => {
     const assign = rs.fn();
     rs.stubGlobal("location", { ...window.location, assign });
     stubGithubAppConnect(["fail"]);
     renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-fail");
 
-    const landed = await screen.findByTestId("landed-on");
-    expect(landed.textContent).toBe("/settings/connections/github_app");
+    expect(await screen.findByText("Authorization received", {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
     expect(assign).not.toHaveBeenCalled();
   });
 });
