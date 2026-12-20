@@ -37,7 +37,7 @@ for (const width of [390, 1440]) {
       if (tab === "advanced") {
         // Developer settings is always open, so its switches show without a click.
         await expect(
-          page.getByRole("switch", { name: "Enable model selector in chat" }),
+          page.getByRole("switch", { name: "Show Claude and ChatGPT usage" }),
         ).toBeVisible();
       }
       await page.evaluate(() => document.fonts.ready);

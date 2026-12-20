@@ -627,6 +627,7 @@
         "title": "聊天規則"
       },
       "otherChats": "群組聊天預設：",
+      "allChats": "所有聊天預設：",
       "addChat": "新增聊天",
       "noMatches": "沒有符合條件的聊天",
       "findChats": "Rome 在某個聊天中收到訊息後，該聊天會出現在這裡。",
@@ -643,9 +644,9 @@
         "thread": "在討論串中回覆",
         "inline": "直接回覆",
         "agent": "由 {{agent}} 回答",
-        "resetNever": "從不重設",
-        "resetDaily": "每天 {{time}} UTC 重設",
-        "resetIdle": "閒置 {{duration}} 後重設",
+        "resetNever": "從不開始新工作階段",
+        "resetDaily": "每天 {{time}} UTC 開始新工作階段",
+        "resetIdle": "閒置 {{duration}} 後開始新工作階段",
         "minutes_one": "{{count}} 分鐘",
         "minutes_other": "{{count}} 分鐘",
         "hours_one": "{{count}} 小時",
@@ -1032,10 +1033,6 @@
         "small": "Claude small 模型 ID"
       },
       "save": "儲存對應"
-    },
-    "modelSelector": {
-      "title": "模型選擇器",
-      "toggleLabel": "在聊天中啟用模型選擇器"
     },
     "aiToolUsage": {
       "title": "AI 工具用量",
