@@ -769,4 +769,77 @@ describe("OAuthConnectionSection", () => {
       expect(open).toHaveBeenCalledWith("https://broker/authorize?state=shop", "_blank"),
     );
   });
+  it("leaves the store dialog for the wait, with the page as a link when the browser blocks it", async () => {
+    rs.stubGlobal(
+      "open",
+      rs.fn(() => null),
+    );
+    const asksForStore = {
+      status: "awaiting-input",
+      form: { fields: [{ name: "shop", label: "Store address", secret: false }] },
+    };
+    const handOff = { status: "awaiting-redirect", url: "https://broker/authorize?state=shop" };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const requested = typeof input === "string" ? input : (input as Request).url;
+      const body = requested.endsWith("/input")
+        ? { accepted: true, state: handOff }
+        : requested.endsWith("/setup")
+          ? { cid: "setup-shop", reattached: false, state: asksForStore }
+          : { state: handOff };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    renderSection(shopifyCard("unauthorized"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Use your own Shopify app" }));
+    fireEvent.change(await screen.findByLabelText("Store address"), {
+      target: { value: "acme" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+    const link = await screen.findByRole("link", { name: "Continue in Shopify" });
+    expect(link.getAttribute("href")).toBe("https://broker/authorize?state=shop");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("does not open a setup found later on its own after a reconnect finished", async () => {
+    const open = rs.fn(() => ({ opener: window }));
+    rs.stubGlobal("open", open);
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const requested = typeof input === "string" ? input : (input as Request).url;
+      if (requested.endsWith("/setup")) {
+        return new Response(
+          JSON.stringify({
+            cid: "setup-mine",
+            reattached: false,
+            state: { status: "awaiting-redirect", url: "https://broker/authorize?state=mine" },
+          }),
+          { status: 200 },
+        );
+      }
+      const state = requested.endsWith("/setup-mine")
+        ? { status: "done", grant: { connectionId: "conn-github" } }
+        : { status: "awaiting-redirect", url: "https://broker/authorize?state=other" };
+      return new Response(JSON.stringify({ state }), { status: 200 });
+    });
+    const display = { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null };
+    const onRefresh = rs.fn();
+    const { rerender } = renderSection(githubCard("authorized", { display }), { onRefresh });
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect GitHub" }));
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled(), { timeout: 4000 });
+
+    rerender(sectionFor(githubCard("authorized", { display, activeSetupCid: "setup-other" })));
+    expect(await screen.findByRole("link", { name: "Continue in GitHub" })).toBeTruthy();
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on to the install page when the list shows the account before the setup's last poll, in the desktop shell", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    const { rerender } = renderSection(githubAppCard("unauthorized", null));
+    rerender(sectionFor(githubAppCard("authorized", 0)));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
+  });
 });

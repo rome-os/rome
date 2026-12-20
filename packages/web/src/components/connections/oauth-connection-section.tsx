@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
@@ -88,6 +88,15 @@ export function OAuthConnectionSection({
   // reads of an unknown count: a late answer must not pull the guardian off a
   // page they are by then using.
   const [justConnected, setJustConnected] = useState(false);
+  // The list can show the new account before the setup's last poll, which
+  // swaps Connect for the connected card, so the card notices the change too.
+  const unconnected = useRef(slot.state === null);
+  useEffect(() => {
+    if (unconnected.current && slot.state === "working" && isElectronShell()) {
+      setJustConnected(true);
+    }
+    unconnected.current = slot.state === null;
+  }, [slot.state]);
   useEffect(() => {
     if (!justConnected) return;
     const expire = setTimeout(() => setJustConnected(false), INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS);

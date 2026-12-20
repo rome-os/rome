@@ -97,6 +97,8 @@ export function TileConnect({
 
   // The setup connected: tell the guardian and the page.
   const finished = (connectionId: string | null) => {
+    // A setup found running later was not started by this click.
+    clicked.current = false;
     setStarted(false);
     setDialog(false);
     setBlockedPage(null);
@@ -157,9 +159,13 @@ export function TileConnect({
   }, [platformPage, followable]);
 
   const asks = state !== null && asksHere(state);
+  // A form answered with a page to go to (Shopify's store, then its sign-in)
+  // leaves the dialog for the wait beside the button, which offers the page
+  // when the browser would not open it. The setup keeps running.
   useEffect(() => {
     if (asks) setDialog(true);
-  }, [asks]);
+    else if (platformPage) setDialog(false);
+  }, [asks, platformPage]);
 
   // A setup that failed or was cancelled puts the tile back to Connect.
   const ended = state?.status === "failed" || state?.status === "cancelled";
