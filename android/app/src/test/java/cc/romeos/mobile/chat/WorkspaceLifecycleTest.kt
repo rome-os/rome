@@ -134,6 +134,25 @@ class WorkspaceLifecycleTest {
 
     private fun session(held: Boolean = false) = InstanceSession("http://127.0.0.1:${server.port}", "tok", held = held, renew = { null })
 
+    private suspend fun returnToForeground() {
+        front.value = false
+        scope.launch {}.join()
+        front.value = true
+        scope.launch {}.join()
+    }
+
+    @Test fun foregroundRefreshesTheVisibleChatEvenWithoutASocketConfirmation() = runBlocking {
+        val space = workspace()
+        scope.launch { space.load() }.join()
+        waitFor { count(MAIN_READ) > 0 && count("/api/chat/sessions") > 0 }
+        val pages = count(MAIN_PAGE)
+        val sessions = count("/api/chat/sessions")
+        returnToForeground()
+        waitFor { count(MAIN_PAGE) > pages }
+        assertEquals(sessions, count("/api/chat/sessions"))
+        space.close()
+    }
+
     @Test fun reconnectRefreshesVoiceAfterAnOlderSuccessfulRead() = runBlocking {
         val space = workspace()
         val first = CountDownLatch(1)
@@ -142,7 +161,7 @@ class WorkspaceLifecycleTest {
         scope.launch { space.load() }.join()
         waitFor { count("/api/voice-input") == 1 }
         voiceReply = json("""{"available":true}""")
-        scope.launch { repeat(2) { space.live.resume() } }.join()
+        repeat(2) { returnToForeground() }
         assertEquals(1, count("/api/voice-input"))
         first.countDown()
         waitFor { space.voiceInput.value }
@@ -166,9 +185,9 @@ class WorkspaceLifecycleTest {
         val first = CountDownLatch(1)
         holdVoice = first
         voiceReply = json("{}")
-        scope.launch { space.live.resume() }.join()
+        returnToForeground()
         waitFor { count("/api/voice-input") == 3 }
-        scope.launch { space.live.resume() }.join()
+        returnToForeground()
         assertEquals(3, count("/api/voice-input"))
         val second = CountDownLatch(1)
         holdVoice = second

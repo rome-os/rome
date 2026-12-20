@@ -515,7 +515,7 @@ class Workspace(
      * from the new process, and the live socket starts over. Settings' version is read again.
      */
     fun restarted() {
-        if (front.value) live.resume()
+        if (front.value) live.resume(afterUpgrade = true)
         refreshChats()
         refreshArchived()
         scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
@@ -526,6 +526,7 @@ class Workspace(
         if (on) {
             // Back from a connect's page in the browser.
             connections.returned()
+            if (loaded) readVoiceInput()
             live.resume()
             refreshChats()
         } else {

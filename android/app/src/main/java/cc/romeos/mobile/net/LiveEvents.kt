@@ -132,7 +132,9 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
         val token = Any()
         val isNew = subscriptions.values.none { it.topic == topic }
         subscriptions[token] = Subscription(topic, handler)
-        if (socket == null) connect() else if (isNew) send("subscribe", topic)
+        if (socket == null) {
+            if (reconnect?.isActive != true) connect()
+        } else if (isNew) send("subscribe", topic)
         return token
     }
 
@@ -147,12 +149,14 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
         disconnect()
     }
 
-    /** The app is back: every listener refetches, and the socket starts over. */
-    fun resume() {
+    /** On foreground the visible chat already reads on entry. An upgrade has no such entry. */
+    fun resume(afterUpgrade: Boolean = false) {
         paused = false
         if (subscriptions.isEmpty()) return
         owed += subscriptions.values.map { it.topic }
-        for (sub in subscriptions.values.toList()) sub.handler(LiveEvent.Reconnected)
+        if (afterUpgrade) {
+            for (sub in subscriptions.values.toList()) sub.handler(LiveEvent.Reconnected)
+        }
         connect()
     }
 
@@ -164,15 +168,26 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
     private fun connect() {
         if (paused) return
         disconnect()
+        reconnect = scope.launch {
+            // Wait for a cached launch to pick the session before signing the upgrade.
+            if (runCatching { api.session.ready() }.isSuccess && subscriptions.isNotEmpty()) openSocket()
+        }
+    }
+
+    private fun openSocket() {
         val current = ++generation
-        val request = api.signed(Request.Builder().url(api.url("").newBuilder().encodedPath("/ws/events").build())).build()
+        val token = api.session.token
+        val url = api.url("").newBuilder().encodedPath("/ws/events").build()
+        val request = api.signed(Request.Builder().url(url), token).build()
         socket = api.http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) = on(current) { attempt = 0 }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val frame = LiveFrame.parse(text) ?: return
                 on(current) { deliver(frame) }
             }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = on(current) { dropped() }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = on(current) {
+                dropped(if (response?.code == 401) token else null)
+            }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = on(current) { dropped() }
         })
         for (topic in subscriptions.values.map { it.topic }.toSet()) send("subscribe", topic)
@@ -191,15 +206,16 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
         }
     }
 
-    private fun dropped() {
+    private fun dropped(refused: String? = null) {
         socket = null
         owed += subscriptions.values.map { it.topic }
         if (paused || subscriptions.isEmpty()) return
         attempt += 1
         val wait = min(30.0, 2.0.pow(min(attempt, 5)) * 0.5)
         reconnect = scope.launch {
+            if (refused != null) runCatching { api.session.renewed(refused) }
             delay((wait * 1000).toLong())
-            connect()
+            if (subscriptions.isNotEmpty()) connect()
         }
     }
 
