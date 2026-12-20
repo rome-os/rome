@@ -136,9 +136,9 @@ function codexAllows(terms: CodexTerms, model: string): boolean {
 /** Large runs Codex's strong model and medium its Sol; small Luna, else Terra. */
 function codexTierModel(tier: ModelTier, terms: CodexTerms): string {
   const allows = (model: string) => codexAllows(terms, model);
-  if (tier === "large") return MODEL_SELECTIONS[firstAllowedSelection(CODEX_STRONG_SELECTIONS, allows)].model;
-  if (tier === "medium") return MODEL_SELECTIONS[firstAllowedSelection(CODEX_MEDIUM_SELECTIONS, allows)].model;
-  return allows(CODEX_LUNA_MODEL) ? CODEX_LUNA_MODEL : CODEX_TERRA_MODEL;
+  if (tier === "small") return allows(CODEX_LUNA_MODEL) ? CODEX_LUNA_MODEL : CODEX_TERRA_MODEL;
+  const models = tier === "large" ? CODEX_STRONG_SELECTIONS : CODEX_MEDIUM_SELECTIONS;
+  return MODEL_SELECTIONS[firstAllowedSelection(models, allows)].model;
 }
 
 function tierModel(

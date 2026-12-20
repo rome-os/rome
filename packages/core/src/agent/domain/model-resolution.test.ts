@@ -23,7 +23,9 @@ const limited: ModelAccountReport = {
 };
 const restricted: ModelAccountReport = {
   ...available,
-  account: { ...available.account, modelsDenied: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna"],
+  account: {
+    ...available.account,
+    modelsDenied: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna"],
   },
 };
 const noAstra: ModelAccountReport = {
