@@ -22,6 +22,8 @@
 
 import { shownSql, TASK_CHAT_TRIGGER_KIND } from "./privacy.js";
 import { type SQL, sql } from "drizzle-orm";
+import type { TranscriptPart } from "@rome/api-types/chat";
+import { wellFormedParts } from "@rome/api-types/transcript-parts";
 import { automatedSource } from "./automated-source.js";
 import type { AgentInputState, ChatId } from "@rome-os/app-runtime";
 import { CHAT_MESSAGES, CHATS } from "../chats/storage/messages-sql.js";
@@ -496,7 +498,7 @@ export class ChatReadModel {
     const [mark] = await this.db.all<{ at: number | null }>(sql`
       SELECT last_seen_activity_at AS at FROM rome_sessions WHERE id = ${sessionId}
     `);
-    if (!speaker || mark?.at == null) return none;
+    if (!speaker || mark?.at == null || cap <= 0) return none;
     const { place } = speaker;
     // A line an agent posted as a turn's prompt reads as the guardian's, not
     // as a reply. Lines are read in batches until `cap` replies are found.
@@ -571,46 +573,30 @@ type UnreadLine = { key: string; parts: string; at: number; seq: number };
 const UNREAD_BATCH = 500;
 
 /**
- * The parts that make a line from Rome a reply the guardian has not read, and
- * the fields each needs to be drawn: words, a task card, an approval or
- * question, a widget, a routine draft, a connect card. Apps can store parts
- * as given, and a client drops one without these fields (the web's
- * `parse-entries.ts`), so such a part is no reply. Errors, provider and model
- * notices, reply marks, comments, turn recaps and the record of an answered
- * question are not replies. A card counts by its arrival, whether or not it
- * was settled since, so settling one elsewhere changes no count. Every client
- * shows this one count, so the sidebar and the chat agree.
+ * The parts that make a line from Rome a reply the guardian has not read:
+ * words, a task card, an approval or question, a widget, a routine draft, a
+ * connect card, each only when clients can draw it (`wellFormedParts`).
+ * Errors, provider and model notices, reply marks, comments, turn recaps and
+ * the record of an answered question are not replies. A card counts by its
+ * arrival, whether or not it was settled since, so settling one elsewhere
+ * changes no count. Every client shows this one count, so the sidebar and the
+ * chat agree.
  */
-const UNREAD_PARTS: Readonly<Record<string, Record<string, "string" | "object">>> = {
-  text: { content: "string" },
-  task_chat: { chatId: "string", title: "string" },
-  approval_card: {
-    approvalId: "string",
-    actionName: "string",
-    preview: "object",
-    status: "string",
-  },
-  pending_interaction: { toolUseId: "string", appId: "string", render: "object" },
-  widget: { toolUseId: "string", appId: "string", text: "string" },
-  routine_draft_card: { toolUseId: "string", draft: "object" },
-  connect_card: { service: "string", label: "string", connect: "object" },
-};
+const REPLY_PARTS: ReadonlySet<TranscriptPart["type"]> = new Set([
+  "text",
+  "task_chat",
+  "approval_card",
+  "pending_interaction",
+  "widget",
+  "routine_draft_card",
+  "connect_card",
+]);
 
 function isReply(part: unknown): boolean {
-  if (!part || typeof part !== "object") return false;
-  const p = part as Record<string, unknown>;
-  const required = typeof p.type === "string" ? UNREAD_PARTS[p.type] : undefined;
-  if (!required || !Object.hasOwn(UNREAD_PARTS, p.type as string)) return false;
-  for (const [field, kind] of Object.entries(required)) {
-    const value = p[field];
-    if (kind === "object" ? !value || typeof value !== "object" : typeof value !== kind)
-      return false;
-  }
-  if (p.type === "text") return (p.content as string).trim() !== "";
-  // A widget is one of the app's components or a card described as data.
-  if (p.type === "widget")
-    return typeof p.componentId === "string" || (!!p.ui && typeof p.ui === "object");
-  return true;
+  return wellFormedParts(part).some(
+    (drawn) =>
+      REPLY_PARTS.has(drawn.type) && (drawn.type !== "text" || drawn.content.trim() !== ""),
+  );
 }
 
 /** Whether a line from Rome with `parts` (JSON) counts as unread. */

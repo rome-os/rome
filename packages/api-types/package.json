@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./bootstrap": "./src/bootstrap.ts",
     "./chat": "./src/chat.ts",
+    "./transcript-parts": "./src/transcript-parts.ts",
     "./release-notes": "./src/release-notes.ts",
     "./task-list": "./src/task-list.ts",
     "./task-link": "./src/task-link.ts",

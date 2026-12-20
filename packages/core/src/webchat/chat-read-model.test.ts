@@ -967,6 +967,7 @@ describe("ChatReadModel", () => {
 
       expect(await reads.unread("chat-1", 10)).toEqual({ count: 2, firstId: "settled" });
       expect(await reads.unread("chat-1", 1)).toEqual({ count: 1, firstId: "settled" });
+      expect(await reads.unread("chat-1", 0)).toEqual({ count: 0, firstId: null });
     });
 
     it("finds a reply behind more notices than one read takes", async () => {
