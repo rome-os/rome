@@ -193,9 +193,12 @@ extension LinkedFile: Identifiable {
     }
 
     /// The picture viewer's page for it, read through the session.
-    var viewerImage: ViewerImage {
+    var viewerImage: ViewerImage { viewerImage(position: 0) }
+
+    /// Its page at `position` among several, so each page has an id of its own.
+    func viewerImage(position: Int) -> ViewerImage {
         let src = "/api" + apiPath + (query.map { "?" + $0 } ?? "")
-        return .markdown(ImageSource(src: src), alt: name, src: src, position: 0)
+        return .markdown(ImageSource(src: src), alt: name, src: src, position: position)
     }
 }
 

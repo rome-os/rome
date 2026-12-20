@@ -78,6 +78,16 @@ enum ViewerFiles {
         return try? await pictures.head(path, query)
     }
 
+    /// Whether the instance serves a smaller copy of `source` for the viewer:
+    /// its asset routes do, a file's own route, such as an output's content,
+    /// does not, so the viewer shows that one's original whatever its size.
+    static func makesCopies(of source: ImageSource) -> Bool {
+        guard let original = ImageFetch.request(source, width: nil),
+              let copy = ImageFetch.request(source, width: ImageThumbnailWidths.viewer)
+        else { return false }
+        return copy.query != original.query
+    }
+
     /// `source` at `width`, or its original for nil, in a temporary file the caller owns.
     static func file(_ source: ImageSource, width: Int?, pictures: InstancePictures) async throws -> URL {
         guard let (path, query) = ImageFetch.request(source, width: width) else { throw APIError.notFound }
