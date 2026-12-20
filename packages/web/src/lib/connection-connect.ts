@@ -59,13 +59,3 @@ export async function runComposioLogin(options?: {
   // Timed out waiting for the browser leg — not an error, just unconfirmed.
   return { ok: true };
 }
-
-/** Composio ACCOUNT logout. */
-export async function runComposioLogout(): Promise<ComposioActionResult> {
-  const response = await fetch("/api/integrations/composio/logout", { method: "POST" });
-  const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-  if (!response.ok) {
-    return { ok: false, error: payload?.error || "Failed to disconnect Composio." };
-  }
-  return { ok: true };
-}

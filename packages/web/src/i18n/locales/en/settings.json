@@ -248,9 +248,7 @@
       }
     },
     "composio": {
-      "unavailable": "Composio is not available on this host.",
-      "disconnectTitle": "Disconnect Composio?",
-      "disconnectBody": "Rome signs out of Composio and can no longer use the services connected through it until you connect it again."
+      "unavailable": "Composio is not available on this host."
     },
     "cards": {
       "telegram": {

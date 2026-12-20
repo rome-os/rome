@@ -97,10 +97,10 @@ describe("ComposioConnectionSection", () => {
     expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
   });
 
-  it("renders ✓ bullets and a Disconnect action when logged in", () => {
+  it("renders ✓ bullets and no sign-in control when logged in", () => {
     renderSection(status({ loggedIn: true }), { card: composioCard(status({ loggedIn: true })) });
     expect(screen.getByText("This connection lets your agent")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
   });
 
@@ -224,29 +224,6 @@ describe("ComposioConnectionSection", () => {
     renderSection(status({ loggedIn: true }), { card: composioCard(status({ loggedIn: true })) });
 
     expect(await screen.findByRole("combobox", { name: "Composio project" })).toBeTruthy();
-  });
-
-  it("Disconnect asks first, then posts to the composio logout endpoint and refreshes", async () => {
-    const fetchMock = rs
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async () => new Response("{}", { status: 200 }));
-    const onRefresh = rs.fn();
-    renderSection(status({ loggedIn: true }), {
-      card: composioCard(status({ loggedIn: true })),
-      onRefresh,
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    const dialog = screen.getByRole("dialog", { name: "Disconnect Composio?" });
-    expect(fetchMock).not.toHaveBeenCalledWith(
-      "/api/integrations/composio/logout",
-      expect.anything(),
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
-    await waitFor(() => expect(onRefresh).toHaveBeenCalled());
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/integrations/composio/logout",
-      expect.objectContaining({ method: "POST" }),
-    );
   });
 
   it("Connect opens the login URL and refreshes after the account signs in", async () => {

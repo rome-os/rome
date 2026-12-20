@@ -1,27 +1,14 @@
-import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { Readable } from "node:stream";
-import { KeyedMutex } from "../../lib/keyed-mutex.js";
 
 const COMPOSIO_INSTALL_PATHS = ["/home/rome/.composio", "/usr/local/lib/composio"];
 const LOGIN_URL_RE = /https:\/\/dashboard\.composio\.dev\/\?[^\s"'<>]*cliKey=[^\s"'<>]+/i;
 const MAX_LOGIN_OUTPUT_LENGTH = 20_000;
 // How long the /login request waits for the CLI to print its authorize URL.
 const LOGIN_URL_TIMEOUT_MS = 15_000;
-
-/**
- * Serializes every credential-mutating Composio ceremony on one key so login and
- * logout can never interleave their `~/.composio` writes. The login ceremony
- * (spawn `composio login`, then `composio login --poll`) holds the lock for its
- * whole life; `logoutComposio` aborts any in-flight ceremony first (so cancel is
- * responsive) and then takes the same lock, guaranteeing `composio logout` runs
- * only after the aborted ceremony has torn down. Same primitive the connections
- * registry uses for grant/section ceremonies.
- */
-const loginMutex = new KeyedMutex();
-const LOGIN_LOCK_KEY = "composio-login";
 
 interface ComposioUserData {
   api_key?: unknown;
@@ -42,15 +29,13 @@ export interface ComposioCliStatus {
 }
 
 /**
- * A single in-flight browser-login ceremony. It owns an {@link AbortController}
- * that logout (or a superseding login) trips to kill the `login`/`--poll`
- * children promptly, and surfaces its authorize URL to the /login request via
- * `urlWaiters` while the poll keeps running under the mutex. `active` stays true
- * until the whole ceremony (login + poll) settles; `error` captures a terminal
- * failure so status can report it instead of silently reading "not logged in".
+ * A single in-flight browser-login ceremony. It surfaces its authorize URL to
+ * the /login request via `urlWaiters` while the poll keeps running. `active`
+ * stays true until the whole ceremony (login + poll) settles; `error` captures a
+ * terminal failure so status can report it instead of silently reading "not
+ * logged in".
  */
 interface LoginCeremony {
-  controller: AbortController;
   output: string;
   loginUrl: string | null;
   active: boolean;
@@ -169,30 +154,6 @@ export function extractComposioLoginUrl(output: string): string | null {
   const stripped = output.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, "");
   const match = stripped.match(LOGIN_URL_RE);
   return match ? normalizeUrlCandidate(match[0]) : null;
-}
-
-function execComposio(
-  args: string[],
-  timeout = 10_000,
-): Promise<{ stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      "composio",
-      args,
-      {
-        env: getComposioEnv(),
-        timeout,
-        maxBuffer: 1024 * 1024,
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve({ stdout, stderr });
-      },
-    );
-  });
 }
 
 async function composioCliInstalled(): Promise<boolean> {
@@ -321,31 +282,18 @@ function waitForCeremonyUrl(c: LoginCeremony, timeoutMs: number): Promise<string
   });
 }
 
-/** Await a child's exit code, killing it if `signal` aborts and rejecting on a
- *  spawn error. The abort path is how logout tears the ceremony's processes down. */
+/** Await a child's exit code, rejecting on a spawn error. */
 function waitForChildExit(
   child: ChildProcessByStdio<null, Readable, Readable>,
-  signal: AbortSignal,
 ): Promise<number | null> {
   return new Promise((resolve, reject) => {
-    const onAbort = () => child.kill("SIGTERM");
-    if (signal.aborted) child.kill("SIGTERM");
-    else signal.addEventListener("abort", onAbort, { once: true });
-    const cleanup = () => signal.removeEventListener("abort", onAbort);
-    child.once("error", (err) => {
-      cleanup();
-      reject(err);
-    });
-    child.once("exit", (code) => {
-      cleanup();
-      resolve(code);
-    });
+    child.once("error", reject);
+    child.once("exit", resolve);
   });
 }
 
 /**
- * The full browser-login ceremony, run under the login mutex so it never
- * interleaves with logout. Two CLI contracts are handled in one flow:
+ * The full browser-login ceremony. Two CLI contracts are handled in one flow:
  *
  *   - **Legacy CLI (<=0.2.27):** `composio login` blocks until the guardian
  *     authorizes and persists the key itself, so once it exits with a URL seen
@@ -356,14 +304,10 @@ function waitForChildExit(
  *     the guardian authorizes but nothing collects the result and status reads
  *     "not logged in" forever — the hang this fixes.
  *
- * Both children are killed promptly if the ceremony's abort signal trips (logout
- * or a superseding login). A terminal failure throws; the caller records it on
- * the ceremony so status can surface it.
+ * A terminal failure throws; the caller records it on the ceremony so status
+ * can surface it.
  */
 async function runLoginCeremony(c: LoginCeremony): Promise<void> {
-  const { signal } = c.controller;
-  if (signal.aborted) return;
-
   // Step 1 — mint the authorize URL.
   const login = spawn("composio", ["login", "--no-browser", "-y", "--no-skill-install"], {
     env: getComposioEnv(),
@@ -371,8 +315,7 @@ async function runLoginCeremony(c: LoginCeremony): Promise<void> {
   });
   login.stdout.on("data", (chunk: Buffer) => appendCeremonyOutput(c, chunk));
   login.stderr.on("data", (chunk: Buffer) => appendCeremonyOutput(c, chunk));
-  const loginExit = await waitForChildExit(login, signal);
-  if (signal.aborted) return;
+  const loginExit = await waitForChildExit(login);
 
   if (!c.loginUrl) {
     throw new Error(
@@ -383,7 +326,6 @@ async function runLoginCeremony(c: LoginCeremony): Promise<void> {
 
   // Legacy CLI already persisted the key by the time `login` returned.
   if (hasStoredApiKey(await readStoredUserData())) return;
-  if (signal.aborted) return;
 
   // Step 2 — the current CLI's completer.
   const poll = spawn("composio", ["login", "--poll", "-y", "--no-skill-install"], {
@@ -398,8 +340,7 @@ async function runLoginCeremony(c: LoginCeremony): Promise<void> {
   };
   poll.stdout.on("data", capturePoll);
   poll.stderr.on("data", capturePoll);
-  const pollExit = await waitForChildExit(poll, signal);
-  if (signal.aborted) return;
+  const pollExit = await waitForChildExit(poll);
 
   // A poll that exits without a key on disk is a completion failure — surface it
   // instead of leaving status silently "not logged in".
@@ -414,14 +355,11 @@ async function runLoginCeremony(c: LoginCeremony): Promise<void> {
 }
 
 /**
- * Create a ceremony and kick it off detached under the login mutex. We hold the
- * lock across the whole login → poll (so logout can't interleave), but only
- * `await` the URL in `startComposioLogin`; the poll keeps running here until it
- * completes, fails, or is aborted.
+ * Create a ceremony and kick it off detached. Only the URL is awaited in
+ * `startComposioLogin`; the poll keeps running here until it completes or fails.
  */
 function startLoginCeremony(): LoginCeremony {
   const c: LoginCeremony = {
-    controller: new AbortController(),
     output: "",
     loginUrl: null,
     active: true,
@@ -430,8 +368,7 @@ function startLoginCeremony(): LoginCeremony {
   };
   ceremony = c;
 
-  void loginMutex
-    .runExclusive(LOGIN_LOCK_KEY, () => runLoginCeremony(c))
+  void runLoginCeremony(c)
     .catch((err: unknown) => {
       c.error = getErrorMessage(err);
     })
@@ -464,23 +401,4 @@ export async function startComposioLogin(): Promise<{
     loginUrl,
     status: await getComposioStatus(),
   };
-}
-
-export async function logoutComposio(): Promise<ComposioCliStatus> {
-  // Interrupt any in-flight login ceremony first so cancel is responsive and no
-  // `--poll` can persist a key after logout. Aborting kills its children; the
-  // ceremony then releases the login lock.
-  ceremony?.controller.abort();
-  ceremony = null;
-
-  // Take the same lock so `composio logout` runs only after the aborted ceremony
-  // has fully torn down — never interleaving credential writes with a live poll.
-  return loginMutex.runExclusive(LOGIN_LOCK_KEY, async () => {
-    try {
-      await execComposio(["logout"], 10_000);
-    } catch (error) {
-      throw new Error(getErrorMessage(error));
-    }
-    return getComposioStatus();
-  });
 }

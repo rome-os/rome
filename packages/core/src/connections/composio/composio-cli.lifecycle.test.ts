@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-// Mock the process + fs surface composio-cli.ts touches so the login/logout
+// Mock the process + fs surface composio-cli.ts touches so the login
 // ceremony can be driven deterministically. (Kept in a separate file from
 // composio-cli.test.ts, whose executableExistsOnPath test needs the real fs.)
 const cp = rs.hoisted(() => ({ spawn: rs.fn(), execFile: rs.fn() }));
@@ -14,25 +14,19 @@ rs.mock("node:fs/promises", () => ({
   access: fsp.access,
 }));
 
-import { getComposioStatus, logoutComposio, startComposioLogin } from "./composio-cli.js";
+import { getComposioStatus, startComposioLogin } from "./composio-cli.js";
 
 const LOGIN_URL = "https://dashboard.composio.dev/?cliKey=abc-00000000-0000-4000-8000-000000000000";
 
 interface FakeChild extends EventEmitter {
   stdout: EventEmitter;
   stderr: EventEmitter;
-  kill: ReturnType<typeof rs.fn>;
 }
 
 function makeChild(): FakeChild {
   const child = new EventEmitter() as FakeChild;
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
-  // Killing a child (how logout tears the ceremony down) makes it exit.
-  child.kill = rs.fn(() => {
-    queueMicrotask(() => child.emit("exit", null));
-    return true;
-  });
   return child;
 }
 
@@ -94,8 +88,7 @@ describe("composio login ceremony lifecycle", () => {
   });
 
   afterEach(async () => {
-    // Reset module state (ceremony) between tests.
-    await logoutComposio().catch(() => {});
+    // Every test ends with its ceremony settled, so the next login starts fresh.
     await flush(2);
   });
 
@@ -143,31 +136,6 @@ describe("composio login ceremony lifecycle", () => {
       ["login", "--no-browser", "-y", "--no-skill-install"],
     ]);
     expect((await getComposioStatus()).loggedIn).toBe(true);
-  });
-
-  it("logout aborts an in-flight ceremony: kills --poll and logs out serially", async () => {
-    // The poll never completes on its own — it only exits when killed.
-    onPollSpawn = () => {};
-
-    const { loginUrl } = await startComposioLogin();
-    expect(loginUrl).toBe(LOGIN_URL);
-    await flush();
-
-    const poll = spawned.find((s) => s.args.includes("--poll"));
-    expect(poll).toBeTruthy();
-
-    await logoutComposio();
-
-    expect(poll?.child.kill).toHaveBeenCalled();
-    expect(cp.execFile).toHaveBeenCalledWith(
-      "composio",
-      ["logout"],
-      expect.anything(),
-      expect.any(Function),
-    );
-    const status = await getComposioStatus();
-    expect(status.loggedIn).toBe(false);
-    expect(status.loginPending).toBe(false);
   });
 
   it("surfaces a completion failure when --poll exits without saving a key", async () => {

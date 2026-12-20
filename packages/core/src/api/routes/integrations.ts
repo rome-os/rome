@@ -1,11 +1,7 @@
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { isEnabledOAuthProvider } from "../../connections/oauth/oauth-providers.js";
-import {
-  getComposioStatus,
-  logoutComposio,
-  startComposioLogin,
-} from "../../connections/composio/composio-cli.js";
+import { getComposioStatus, startComposioLogin } from "../../connections/composio/composio-cli.js";
 import {
   RELAY_SETTING_KEY,
   buildRelayStatus,
@@ -135,20 +131,6 @@ export function integrationsRoutes(deps: ApiDeps): Hono {
       return c.json({ loginUrl, composio: status });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to start Composio login.";
-      return c.json({ error: message }, 500);
-    }
-  });
-
-  app.post("/integrations/composio/logout", async (c) => {
-    if (!isSameOriginMutationRequest(c.req.raw)) {
-      return c.json({ error: "Cross-site requests are not allowed." }, 403);
-    }
-
-    try {
-      c.header("Cache-Control", "no-store");
-      return c.json({ composio: await logoutComposio() });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to log out of Composio.";
       return c.json({ error: message }, 500);
     }
   });

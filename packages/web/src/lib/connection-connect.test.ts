@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { runComposioLogin, runComposioLogout } from "@/lib/connection-connect";
+import { runComposioLogin } from "@/lib/connection-connect";
 
 // Connect and reconnect run through the setup (`useSetup`), while
 // disconnect is a registry-native grant revoke. Only the Composio account
@@ -99,34 +99,5 @@ describe("runComposioLogin — endpoint contracts", () => {
 
     const result = await login();
     expect(result).toEqual({ ok: true });
-  });
-});
-
-describe("runComposioLogout — endpoint contracts", () => {
-  const fetchMock = rs.fn();
-
-  beforeEach(() => {
-    rs.stubGlobal("fetch", fetchMock);
-    fetchMock.mockReset();
-  });
-  afterEach(() => {
-    rs.unstubAllGlobals();
-  });
-
-  it("POSTs to the logout endpoint and returns ok on success", async () => {
-    fetchMock.mockResolvedValue(new Response("{}", { status: 200 }));
-
-    const result = await runComposioLogout();
-    expect(result).toEqual({ ok: true });
-    expect(fetchMock).toHaveBeenCalledWith("/api/integrations/composio/logout", { method: "POST" });
-  });
-
-  it("surfaces the server error on failure", async () => {
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ error: "logout failed" }), { status: 500 }),
-    );
-
-    const result = await runComposioLogout();
-    expect(result).toEqual({ ok: false, error: "logout failed" });
   });
 });

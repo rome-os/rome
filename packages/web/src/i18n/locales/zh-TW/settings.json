@@ -248,9 +248,7 @@
       }
     },
     "composio": {
-      "unavailable": "此主機上無法使用 Composio。",
-      "disconnectTitle": "中斷 Composio 連線？",
-      "disconnectBody": "Rome 會退出 Composio，在重新連線之前，無法再使用通過它連線的服務。"
+      "unavailable": "此主機上無法使用 Composio。"
     },
     "cards": {
       "telegram": {
