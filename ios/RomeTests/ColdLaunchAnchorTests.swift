@@ -351,6 +351,15 @@ private struct AppearHost: View {
         #expect(abs(after - before) < 1, "\(anchorId) moved from \(before) to \(after)")
     }
 
+    private final class PagingHost: UIHostingController<AppearHost> {
+        private(set) var appeared = false
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            appeared = true
+        }
+    }
+
     /// A drag that stops a status-bar scroll short of the top: UIKit never
     /// reports the top reached, and older pages still load after it.
     @Test func aDragAfterAStatusBarTapStillLoadsOlderPages() async throws {
@@ -359,9 +368,13 @@ private struct AppearHost: View {
             ChatMessage(id: "m\(index)", sessionId: "chat-1", turnId: "t\(index / 2)", role: index.isMultiple(of: 2) ? "user" : "assistant", content: "Message \(index), long enough to fill a line or two of the bubble.", createdAt: RomeDate.string(Date(timeIntervalSince1970: 1_800_000_000 + Double(index * 60))))
         }
         let store = TranscriptStore(sessionId: "chat-1", kind: .concierge, backend: backend)
-        store.start()
-        for _ in 0..<100 where !store.loaded { try await Task.sleep(for: .milliseconds(10)) }
-        let host = UIHostingController(rootView: AppearHost(store: store, seen: Appearances()))
+        // The first page can trigger a prefetch. Put both pages in the
+        // first snapshot so a late prepend cannot move the drag off the top.
+        await store.reload()
+        await store.loadOlder()
+        let held = store.messages.count
+        try #require(held == 2 * TranscriptStore.pageSize && store.hasOlder)
+        let host = PagingHost(rootView: AppearHost(store: store, seen: Appearances()))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
@@ -373,9 +386,19 @@ private struct AppearHost: View {
             window.windowScene = nil
             store.stop()
         }
-        try await Task.sleep(for: .milliseconds(800))
-        let scroll = try #require(ColdLaunchAnchorTests.transcript(in: host.view))
-        let held = store.messages.count
+        var ready: UIScrollView?
+        for _ in 0..<400 {
+            window.layoutIfNeeded()
+            if host.appeared, let list = ColdLaunchAnchorTests.transcript(in: host.view),
+               list.contentOffset.y + list.adjustedContentInset.top > 1,
+               abs(list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.maxY) < 1 {
+                ready = list
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let scroll = try #require(ready)
+        try #require(store.messages.count == held && !store.loadingOlder)
 
         // The tap starts the scroll; a drag stops it before the top.
         #expect(scroll.delegate?.scrollViewShouldScrollToTop?(scroll) == true)
