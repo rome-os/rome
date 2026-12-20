@@ -226,7 +226,7 @@ describe("OAuthConnectionSection", () => {
     expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
   });
 
-  it("marks a degraded grant as expired and promotes Reconnect to the primary action", () => {
+  it("marks a degraded grant as expired and offers Reconnect beside Disconnect, as channels do", () => {
     // The old client-side tokenExpiresAt clock is gone — "expired" is now the
     // grant ledger's own `degraded` state on the slot.
     renderSection(
@@ -246,7 +246,7 @@ describe("OAuthConnectionSection", () => {
     expect(summary?.classList.contains("max-w-md")).toBe(true);
     const reconnect = screen.getByRole("button", { name: "Reconnect GitHub" });
     expect(summary?.contains(reconnect)).toBe(true);
-    expect(reconnect.getAttribute("data-variant")).toBe("default");
+    expect(reconnect.getAttribute("data-size")).toBe("sm");
     expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
     expect(summary?.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });

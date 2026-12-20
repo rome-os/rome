@@ -202,7 +202,7 @@ export function OAuthConnectionSection({
         </a>
       </Button>
     ) : (
-      connect({ again: true, prominent: expired })
+      connect({ again: true, prominent: false })
     );
 
   return (
