@@ -306,6 +306,7 @@ rs.mock("@/components/chat/MessageList", () => ({
         />
       ) : null}
       <div data-testid="agent-anchor" data-timeline-anchor="a1 a2" />
+      {unreadFrom ? <div data-concierge-unread-divider /> : null}
       <div data-concierge-transcript ref={contentRef} />
       <ReplyJump />
       <button
@@ -1203,14 +1204,24 @@ describe("Chat unread divider", () => {
       messages: transcript.slice(0, 3),
       nextCursor: null,
     });
-    await act(async () => pill()?.click());
-    await waitFor(() =>
-      expect(listSessionMessagePage).toHaveBeenLastCalledWith(
-        "concierge",
-        expect.objectContaining({ before: "a4", through: "a3" }),
-      ),
-    );
-    await waitFor(() => expect(unreadFrom()).toBe("a3"));
+    // jsdom has no layout, so Element has no scrollTo to call.
+    const scrollTo = rs.fn();
+    const original = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = scrollTo as typeof Element.prototype.scrollTo;
+    try {
+      await act(async () => pill()?.click());
+      await waitFor(() =>
+        expect(listSessionMessagePage).toHaveBeenLastCalledWith(
+          "concierge",
+          expect.objectContaining({ before: "a4", through: "a3" }),
+        ),
+      );
+      await waitFor(() => expect(unreadFrom()).toBe("a3"));
+      await waitFor(() => expect(scrollTo).toHaveBeenCalled());
+      expect(toast.error).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollTo = original;
+    }
   });
 
   it("does no pre-read work, and waits for nothing, without loadUnreadAtOpen", async () => {
