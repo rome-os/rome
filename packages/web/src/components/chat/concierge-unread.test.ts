@@ -16,15 +16,25 @@ const page = [agent("a1"), agent("a2"), agent("a3")];
 
 describe("summarizeUnread", () => {
   it("divides at the first unread message when it is loaded", () => {
-    expect(summarizeUnread(page, { count: 2, firstId: "a2" })).toEqual({ firstId: "a2", count: 2 });
+    expect(summarizeUnread(page, { count: 2, firstId: "a2" }, false)).toEqual({
+      firstId: "a2",
+      count: 2,
+    });
   });
 
   it("has no line yet while the first unread message is on an older page", () => {
-    expect(summarizeUnread(page, { count: 5, firstId: "a0" })).toEqual({ firstId: null, count: 5 });
+    expect(summarizeUnread(page, { count: 5, firstId: "a0" }, true)).toEqual({
+      firstId: null,
+      count: 5,
+    });
+  });
+
+  it("offers nothing when the first unread message is neither loaded nor on an older page", () => {
+    expect(summarizeUnread(page, { count: 5, firstId: "a0" }, false)).toBeNull();
   });
 
   it("shows nothing when nothing was unread", () => {
-    expect(summarizeUnread(page, { count: 0, firstId: null })).toBeNull();
+    expect(summarizeUnread(page, { count: 0, firstId: null }, true)).toBeNull();
   });
 });
 

@@ -18,10 +18,19 @@ export interface UnreadSummary {
   count: number;
 }
 
-/** Where the "New messages" line goes among the loaded `messages`, and the count its pill shows. */
-export function summarizeUnread(messages: ChatMessage[], open: UnreadAtOpen): UnreadSummary | null {
+/**
+ * Where the "New messages" line goes among the loaded `messages`, and the
+ * count its pill shows. Null when nothing was unread, or when its first
+ * message is neither loaded nor on an older page, so no jump could find it.
+ */
+export function summarizeUnread(
+  messages: ChatMessage[],
+  open: UnreadAtOpen,
+  hasOlder: boolean,
+): UnreadSummary | null {
   if (open.count === 0) return null;
   const loaded = open.firstId !== null && messages.some((message) => message.id === open.firstId);
+  if (!loaded && !hasOlder) return null;
   return { firstId: loaded ? open.firstId : null, count: open.count };
 }
 

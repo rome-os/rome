@@ -938,12 +938,15 @@ export function Chat({
     [messages, mainSessionId, mainIdentity],
   );
   const { displayMessages, identityBySession, interactionResults } = view;
+  const olderRemains = mainSessionId ? hasOlder(mainSessionId) : false;
   // Placed once the newest page is in: before it, a first reply not yet
   // loaded would read as one on an older page.
   const unread = useMemo(
     () =>
-      unreadAtOpen && newestPageLoaded ? summarizeUnread(displayMessages, unreadAtOpen) : null,
-    [displayMessages, unreadAtOpen, newestPageLoaded],
+      unreadAtOpen && newestPageLoaded
+        ? summarizeUnread(displayMessages, unreadAtOpen, olderRemains)
+        : null,
+    [displayMessages, unreadAtOpen, newestPageLoaded, olderRemains],
   );
   // The main session's id, empty while a draft has none. Keys the running turn
   // and live stream (send, stop, reattach, live trace, onSessionMessage).
