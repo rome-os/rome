@@ -74,7 +74,9 @@ export function useDisconnect({
  * shows one account (a row in a kind's list, an account's page) uses it, so
  * the same account disconnects the same way wherever the guardian is. The
  * caller owns the disconnect (`useDisconnect`), so a view that also
- * disconnects elsewhere shares one in-flight state with it.
+ * disconnects elsewhere shares one in-flight state with it. Confirming runs
+ * the `disconnect` the guardian opened the confirm with, so a refresh that
+ * swaps the account underneath does not retarget it.
  */
 export function AccountActions({
   name,
@@ -94,7 +96,8 @@ export function AccountActions({
   disconnecting: boolean;
 }) {
   const { t } = useTranslation("settings");
-  const [confirming, setConfirming] = useState(false);
+  // The disconnect the open confirm runs; null while it is closed.
+  const [confirming, setConfirming] = useState<{ run: () => Promise<void> } | null>(null);
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {reconnect}
@@ -103,7 +106,7 @@ export function AccountActions({
         size="sm"
         variant="outline"
         disabled={!disconnect || disconnecting}
-        onClick={() => setConfirming(true)}
+        onClick={() => disconnect && setConfirming({ run: disconnect })}
       >
         {disconnecting && (
           <Spinner data-icon="inline-start" size="sm" label={t("common.disconnecting")} />
@@ -111,7 +114,7 @@ export function AccountActions({
         {t("common.disconnect")}
       </Button>
       <RomeConfirmDialog
-        open={confirming}
+        open={confirming !== null}
         destructive
         title={
           name
@@ -121,10 +124,11 @@ export function AccountActions({
         description={t(COST_KEYS[cost])}
         confirmLabel={t("common.disconnect")}
         confirmDisabled={disconnecting}
-        onCancel={() => setConfirming(false)}
+        onCancel={() => setConfirming(null)}
         onConfirm={() => {
-          setConfirming(false);
-          void disconnect?.();
+          const run = confirming?.run;
+          setConfirming(null);
+          void run?.();
         }}
       />
     </div>

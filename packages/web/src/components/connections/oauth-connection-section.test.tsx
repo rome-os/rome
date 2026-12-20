@@ -432,6 +432,30 @@ describe("OAuthConnectionSection", () => {
     );
   });
 
+  it("disconnects the account the confirm was opened for when a refresh swaps it", async () => {
+    const fetchMock = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("{}", { status: 200 }));
+    const card = githubCard("authorized", {
+      display: { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null },
+    });
+    const { rerender } = render(sectionFor(card));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+
+    const swapped = { ...card, slots: [{ ...card.slots[0]!, connectionId: "conn-github-2" }] };
+    rerender(sectionFor(swapped));
+    const dialog = screen.getByRole("dialog", { name: "Disconnect Ada Lovelace?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/connections/conn-github",
+        expect.objectContaining({ method: "DELETE" }),
+      ),
+    );
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/connections/conn-github-2", expect.anything());
+  });
+
   it("warns that a mailbox's collected mail is deleted when Gmail or Outlook disconnects", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(
       async () => new Response("{}", { status: 200 }),
