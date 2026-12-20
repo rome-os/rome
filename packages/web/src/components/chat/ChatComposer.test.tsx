@@ -1247,7 +1247,7 @@ describe("composer model picker in an open chat", () => {
         showModelSelector: true,
         chatModelSelection: { value: "openai/gpt-6-luna", onChange },
       },
-      { settings: { enableModelSelector: true, webchatLargeModel: "claude-opus-5-5" } },
+      { settings: { webchatLargeModel: "claude-opus-5-5" } },
     );
 
     const trigger = await screen.findByRole("button", { name: "Model" });
@@ -1273,7 +1273,7 @@ describe("composer model picker in an open chat", () => {
     const onSend = rs.fn().mockResolvedValue(undefined);
     renderComposer(
       { onSend, showModelSelector: true },
-      { settings: { enableModelSelector: true, webchatLargeModel: "claude-opus-5-5" } },
+      { settings: { webchatLargeModel: "claude-opus-5-5" } },
     );
     const trigger = await screen.findByRole("button", { name: "Model" });
     await waitFor(() => expect(trigger.textContent).toContain("Opus 5.5"));

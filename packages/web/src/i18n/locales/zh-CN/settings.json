@@ -1034,10 +1034,6 @@
       },
       "save": "保存映射"
     },
-    "modelSelector": {
-      "title": "模型选择器",
-      "toggleLabel": "在聊天中启用模型选择器"
-    },
     "aiToolUsage": {
       "title": "AI 工具用量",
       "toggleLabel": "显示 Claude 和 ChatGPT 用量"
