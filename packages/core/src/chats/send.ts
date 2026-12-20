@@ -24,8 +24,9 @@ export interface Body {
   /** Skill for a dashboard turn. Other platforms send only the text. */
   skillName?: string;
   /** What the agent that answers reads ahead of the text, for this message
-   *  only: the chat never shows or stores it. Only a dashboard turn reads it;
-   *  other platforms send only the text. */
+   *  only: the chat never shows it or stores it with the message, though the
+   *  turn's trace keeps it with the whole prompt. Only a dashboard turn reads
+   *  it; other platforms send only the text. */
   agentNote?: string;
 }
 
