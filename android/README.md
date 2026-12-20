@@ -12,7 +12,9 @@ Rome previews UTF-8 text up to 1 MiB. Markdown longer than 131,072 UTF-16 code u
 
 Pictures open in the picture viewer. Swipe sideways through PDF pages and pinch or double-tap to zoom. Audio and video stream from the instance. Sharing a stream downloads the original first.
 
-If Rome cannot preview a PDF or play a recording, choose Open in another app. Word and Excel files go straight to Android to open in another app. If no app can open the file, Android offers to share it. HTML and SVG go straight to the share sheet. Downloads are limited to 100 MiB.
+If Rome cannot preview a picture or PDF, or the device cannot play an audio or video track, choose Open in another app. Word and Excel files go straight to Android to open in another app. If no app can open the file, Android offers to share it. HTML and SVG go straight to the share sheet. Downloads are limited to 100 MiB.
+
+Each download gets its own folder so opening a new revision leaves shared copies unchanged. When the workspace opens, Rome clears downloads older than 24 hours. Signing out clears them all.
 
 ## Updating the Rome
 

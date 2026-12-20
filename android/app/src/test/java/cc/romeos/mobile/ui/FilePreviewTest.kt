@@ -1,7 +1,9 @@
 package cc.romeos.mobile.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -27,5 +29,29 @@ class FilePreviewTest {
         assertNull(readPreview(file))
         file.writeText("a".repeat(1024 * 1024 + 1))
         assertNull(readPreview(file))
+    }
+
+    @Test fun longLinesStayBoundedWithoutSplittingEmojiOrCrLf() {
+        val text = "a".repeat(4095) + "🍵" + "b".repeat(4094) + "\r\n" + "x".repeat(1_040_000)
+        val blocks = plainBlocks(text)
+        assertEquals(text, blocks.joinToString(""))
+        assertTrue(blocks.all { it.length <= 4096 && !it.last().isHighSurrogate() && !it.endsWith('\r') })
+        assertEquals(256, plainBlocks("a".repeat(1024 * 1024)).size)
+    }
+
+    @Test fun cleanupLeavesRecentDownloadsAndOtherCachesAlone() {
+        val now = System.currentTimeMillis()
+        val old = outputFile(temp.root, "file.pdf")
+        val recent = outputFile(temp.root, "file.pdf")
+        val unrelated = temp.newFile()
+        for (file in listOf(old, recent)) {
+            file.parentFile!!.mkdirs()
+            file.writeText(file.name)
+        }
+        old.parentFile!!.setLastModified(now - 25 * 60 * 60 * 1000L)
+        pruneOutputs(temp.root, now)
+        assertFalse(old.exists())
+        assertTrue(recent.exists())
+        assertTrue(unrelated.exists())
     }
 }

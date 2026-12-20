@@ -3,6 +3,7 @@ package cc.romeos.mobile.ui
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,9 +34,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -48,11 +52,12 @@ import kotlinx.coroutines.delay
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun MediaPreview(api: InstanceApi, source: LinkedFile, onFailure: () -> Unit) {
+internal fun MediaPreview(api: InstanceApi, source: LinkedFile, onFailure: () -> Unit, onOpen: () -> Unit, downloading: Boolean) {
     val context = LocalContext.current
     var currentPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var position by remember(source) { mutableLongStateOf(0L) }
     var play by remember(source) { mutableStateOf(true) }
+    var warning by remember(source) { mutableStateOf<Int?>(null) }
     LifecycleStartEffect(api, source) {
         val url = api.fileUrl(source.link)
         val factory = OkHttpDataSource.Factory(api.mediaClient(url))
@@ -62,6 +67,10 @@ internal fun MediaPreview(api: InstanceApi, source: LinkedFile, onFailure: () ->
             setHandleAudioBecomingNoisy(true)
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) = onFailure()
+
+                override fun onTracksChanged(tracks: Tracks) {
+                    warning = unsupportedTrack(tracks)
+                }
             })
             setMediaSource(media, position)
             playWhenReady = play
@@ -76,23 +85,45 @@ internal fun MediaPreview(api: InstanceApi, source: LinkedFile, onFailure: () ->
         }
     }
     val active = currentPlayer ?: return
-    if (source.opening == FileOpening.Audio) {
-        AudioControls(active)
-    } else {
-        AndroidView(
-            factory = {
-                PlayerView(it).apply {
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                    setShowNextButton(false)
-                    setShowPreviousButton(false)
-                    player = active
-                    showController()
-                }
-            },
-            update = { it.player = active },
-            onRelease = { it.player = null },
-            modifier = Modifier.fillMaxSize().background(Color.Black),
-        )
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            if (source.opening == FileOpening.Audio) {
+                AudioControls(active)
+            } else {
+                AndroidView(
+                    factory = {
+                        PlayerView(it).apply {
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                            setShowNextButton(false)
+                            setShowPreviousButton(false)
+                            player = active
+                            showController()
+                        }
+                    },
+                    update = { it.player = active },
+                    onRelease = { it.player = null },
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                )
+            }
+        }
+        warning?.let {
+            Text(stringResource(it), modifier = Modifier.padding(top = 8.dp))
+            TextButton(onClick = onOpen, enabled = !downloading) { Text(stringResource(R.string.open_in_another_app)) }
+        }
+    }
+}
+
+/** A playable track can keep the player running even when another track type cannot play. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun unsupportedTrack(tracks: Tracks): Int? {
+    fun unsupported(type: Int) = tracks.containsType(type) && !tracks.isTypeSupported(type, true)
+    val video = unsupported(C.TRACK_TYPE_VIDEO)
+    val audio = unsupported(C.TRACK_TYPE_AUDIO)
+    return when {
+        video && audio -> R.string.preview_unavailable
+        video -> R.string.video_unsupported
+        audio -> R.string.audio_unsupported
+        else -> null
     }
 }
 

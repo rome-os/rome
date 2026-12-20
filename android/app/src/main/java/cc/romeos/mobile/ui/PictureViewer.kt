@@ -171,7 +171,7 @@ private data class PageState(val drawn: Boolean, val largeSize: Long?)
  * As ios/Rome/Features/Chat/Images.swift `PhotoViewer`.
  */
 @Composable
-private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Unit) {
+internal fun PictureViewer(pictures: List<Picture>, start: Int, download: FilePreview? = null, onClose: () -> Unit) {
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -200,7 +200,14 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
         // The files earlier shares left; a share in progress elsewhere has had its time.
         LaunchedEffect(Unit) { withContext(Dispatchers.IO) { PictureFiles.folder(context).deleteRecursively() } }
 
+        fun sendFile(item: FilePreview, share: Boolean) {
+            openInApp(context, item.source, item.file, share)?.let(say)
+        }
         val share: (Int) -> Unit = share@{ index ->
+            if (download != null) {
+                sendFile(download, share = true)
+                return@share
+            }
             if (sharing != null) return@share
             sharing = index
             scope.launch {
@@ -250,6 +257,7 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
                     current = index == pager.currentPage,
                     wantsOriginal = index in wantsOriginal,
                     onState = { pages[index] = it },
+                    openOriginal = download?.let { item -> { sendFile(item, share = false) } },
                     onZoomed = { zoomed = it },
                 )
             }
@@ -271,7 +279,7 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
                                 CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                             }
                         }
-                    } else if (page?.drawn == true) {
+                    } else if (page?.drawn == true || download != null) {
                         ViewerButton(RomeIcons.Share, stringResource(R.string.share)) { share(current) }
                     }
                 }
@@ -365,6 +373,7 @@ private fun ViewerPage(
     current: Boolean,
     wantsOriginal: Boolean,
     onState: (PageState) -> Unit,
+    openOriginal: (() -> Unit)?,
     onZoomed: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -430,6 +439,13 @@ private fun ViewerPage(
             }
         }
         when {
+            failed && openOriginal != null -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(stringResource(R.string.preview_unavailable), color = Color.White)
+                Pill(stringResource(R.string.open_in_another_app), openOriginal)
+            }
             failed -> Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp)) {
                 Pill(stringResource(R.string.try_again)) {
                     failed = false

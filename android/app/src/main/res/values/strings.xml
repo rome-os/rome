@@ -289,6 +289,8 @@
     <string name="show_preview">Show preview</string>
     <string name="empty_file">This file is empty.</string>
     <string name="play_media">Play</string>
+    <string name="audio_unsupported">This device cannot play the audio.</string>
+    <string name="video_unsupported">This device cannot play the video.</string>
     <string name="preview_unavailable">Preview unavailable</string>
     <string name="open_in_another_app">Open in another app</string>
     <string name="pdf_page">Page %1$d of %2$d</string>

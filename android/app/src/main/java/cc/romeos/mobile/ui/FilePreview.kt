@@ -21,8 +21,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -46,7 +49,9 @@ import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.model.rememberMarkdownState
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** A stream only needs its cache file when shared or handed to another app. */
 internal class FilePreview(val source: LinkedFile, val file: File, val text: String? = null)
@@ -68,20 +73,23 @@ internal fun readPreview(file: File): String? {
 @Composable
 internal fun rememberFilePreview(api: InstanceApi): (FilePreview) -> Unit {
     val context = LocalContext.current
-    val pictures = LocalPictureViewer.current
-    var preview by remember(api) { mutableStateOf<FilePreview?>(null) }
-    FullScreenSheet(shown = preview, onDismiss = { preview = null }) { file ->
-        FileViewer(file, api, onClose = { preview = null })
+    LaunchedEffect(api) {
+        withContext(Dispatchers.IO) { pruneOutputs(context.cacheDir, System.currentTimeMillis()) }
     }
-    return { item ->
-        if (item.source.opening == FileOpening.Picture) {
-            // The path is reused when the instance rewrites a picture.
-            val uri = fileUri(context, item.file).buildUpon().appendQueryParameter("v", item.file.lastModified().toString()).build().toString()
-            pictures(listOf(Picture(uri, uri, item.file.name)), 0)
-        } else {
-            preview = item
+    var preview by remember(api) { mutableStateOf<FilePreview?>(null) }
+    val picture = preview
+    if (picture != null && picture.source.opening == FileOpening.Picture) {
+        val pictures = remember(picture) {
+            val uri = fileUri(context, picture.file).toString()
+            listOf(Picture(uri, uri, picture.file.name))
+        }
+        PictureViewer(pictures, 0, download = picture, onClose = { preview = null })
+    } else {
+        FullScreenSheet(shown = preview, onDismiss = { preview = null }) { file ->
+            key(file) { FileViewer(file, api, onClose = { preview = null }) }
         }
     }
+    return { preview = it }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -101,9 +109,10 @@ private fun FileViewer(item: FilePreview, api: InstanceApi, onClose: () -> Unit)
         if (downloading) return
         downloading = true
         scope.launch {
-            val error = if (source.streaming) downloadFile(api, source, item.file) else null
+            val file = if (source.streaming) outputFile(context.cacheDir, source.name) else item.file
+            val error = if (source.streaming) downloadFile(api, source, file) else null
             downloading = false
-            val notice = error ?: openInApp(context, source, item.file, share)
+            val notice = error ?: openInApp(context, source, file, share)
             if (notice != null) notices.showSnackbar(resources.getString(notice))
         }
     }
@@ -137,7 +146,7 @@ private fun FileViewer(item: FilePreview, api: InstanceApi, onClose: () -> Unit)
                         Text(stringResource(R.string.open_in_another_app))
                     }
                 }
-                source.streaming -> MediaPreview(api, source, onFailure = { failed = true })
+                source.streaming -> MediaPreview(api, source, onFailure = { failed = true }, onOpen = { send(false) }, downloading = downloading)
                 source.opening == FileOpening.Pdf -> PdfPreview(item.file, onFailure = { failed = true })
                 text.isNullOrEmpty() -> Text(stringResource(R.string.empty_file), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> SelectionContainer {
@@ -185,10 +194,28 @@ private fun MarkdownFile(text: String) {
 
 @Composable
 private fun PlainFile(text: String) {
-    val lines = remember(text) { text.lines() }
+    val blocks by produceState(emptyList<String>(), text) {
+        value = withContext(Dispatchers.Default) { plainBlocks(text) }
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Layout.PagePadding)) {
-        items(lines.size) {
-            Text(lines[it], style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+        items(blocks.size) {
+            val block = if (it == blocks.lastIndex) blocks[it] else blocks[it].removeSuffix("\n").removeSuffix("\r")
+            Text(block, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
         }
+    }
+}
+
+/** Bound both paragraph layout and the number of items for dense logs. Keep CRLF and surrogate pairs together. */
+internal fun plainBlocks(text: String): List<String> = buildList {
+    var start = 0
+    while (start < text.length) {
+        var end = minOf(start + 4096, text.length)
+        if (end < text.length) {
+            val newline = (end - 1 downTo start).firstOrNull { text[it] == '\n' }
+            if (newline != null) end = newline + 1
+            else if (text[end - 1].isHighSurrogate() || (text[end - 1] == '\r' && text[end] == '\n')) end--
+        }
+        add(text.substring(start, end))
+        start = end
     }
 }
