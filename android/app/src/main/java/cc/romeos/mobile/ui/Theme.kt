@@ -163,7 +163,6 @@ fun RomeTheme(content: @Composable () -> Unit) {
  */
 class DrawerColors(
     val board: Color,
-    val page: Color,
     val field: Color,
     val selected: Color,
     val hair: Color,
@@ -172,7 +171,6 @@ class DrawerColors(
 )
 
 internal val LightDrawer = DrawerColors(
-    page = Color(0xFFE4DED4),
     board = Color(0xFFECE7DF),
     field = Color(0xFFE3DCD1),
     selected = LightSurfaces.elevated,
@@ -182,7 +180,6 @@ internal val LightDrawer = DrawerColors(
 )
 
 internal val DarkDrawer = DrawerColors(
-    page = Color(0xFF151210),
     board = Color(0xFF050404),
     field = Color(0xFF1E1A17),
     selected = DarkSurfaces.elevated,

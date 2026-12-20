@@ -24,12 +24,10 @@ class ThemeTest {
         assertEquals(Color(0xFF191513), DarkSurfaces.elevated)
     }
 
-    @Test fun theOpenDrawerKeepsThePageDistinctFromTheBoardAndBubbles() {
-        assertEquals(Color(0xFFE4DED4), LightDrawer.page)
-        assertEquals(Color(0xFF151210), DarkDrawer.page)
-        assertTrue(LightDrawer.page.luminance() < LightDrawer.board.luminance())
+    @Test fun theChatPageStaysDistinctFromTheDrawerAndBubbles() {
+        assertTrue(LightDrawer.board.luminance() < Light.background.luminance())
+        assertTrue(Light.surfaceContainerHigh.luminance() < Light.background.luminance())
         assertTrue(DarkDrawer.board.luminance() < Dark.background.luminance())
-        assertTrue(Dark.background.luminance() < DarkDrawer.page.luminance())
-        assertTrue(DarkDrawer.page.luminance() < Dark.surfaceContainerHigh.luminance())
+        assertTrue(Dark.background.luminance() < Dark.surfaceContainerHigh.luminance())
     }
 }
