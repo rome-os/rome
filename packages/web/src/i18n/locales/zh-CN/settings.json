@@ -227,13 +227,15 @@
         "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。"
       },
       "githubApp": {
+        "settings": {
+          "install": "在仓库上安装 Rome 的 GitHub App",
+          "personal": "批准 {{login}} 的新权限",
+          "organization": "{{login}} 的组织所有者批准新权限后才能用"
+        },
         "install": "去 GitHub 安装 / 选仓库",
         "newPermissions": {
-          "personal": "Rome 的 GitHub App 在 {{login}} 上申请了新权限，去 GitHub 批准后才能用。",
-          "organization": "Rome 的 GitHub App 在 {{login}} 上申请了新权限，需要 {{login}} 的组织所有者在 GitHub 批准。",
-          "review": "去 GitHub 批准权限"
+          "review": "去 GitHub 批准 {{login}} 的权限"
         },
-        "noRepositories": "已连接，但还没选仓库：去 GitHub 安装 Rome 的 GitHub App，选好允许 Rome 使用的仓库。",
         "repositories": {
           "all": "{{login}}：全部",
           "picked": "{{login}}：{{names}}",

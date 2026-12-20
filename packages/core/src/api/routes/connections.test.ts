@@ -740,7 +740,7 @@ describe("GET /connections, Rome's GitHub App", () => {
           {
             id: "github-app.permissions.organization",
             params: { login: "acme" },
-            text: "Approve the new permissions for acme",
+            text: "An owner of acme approves its new permissions",
             url: "https://github.com/organizations/acme/settings/installations/1",
           },
           {

@@ -227,13 +227,15 @@
         "github": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
       },
       "githubApp": {
+        "settings": {
+          "install": "在儲存庫上安裝 Rome 的 GitHub App",
+          "personal": "核准 {{login}} 的新權限",
+          "organization": "{{login}} 的組織所有者核准新權限後才能用"
+        },
         "install": "去 GitHub 安裝 / 選儲存庫",
         "newPermissions": {
-          "personal": "Rome 的 GitHub App 在 {{login}} 上申請了新權限，去 GitHub 核准後才能用。",
-          "organization": "Rome 的 GitHub App 在 {{login}} 上申請了新權限，需要 {{login}} 的組織所有者在 GitHub 核准。",
-          "review": "去 GitHub 核准權限"
+          "review": "去 GitHub 核准 {{login}} 的權限"
         },
-        "noRepositories": "已連線，但還沒選儲存庫：去 GitHub 安裝 Rome 的 GitHub App，選好允許 Rome 使用的儲存庫。",
         "repositories": {
           "all": "{{login}}：全部",
           "picked": "{{login}}：{{names}}",

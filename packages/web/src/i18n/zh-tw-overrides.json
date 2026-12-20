@@ -615,9 +615,9 @@
     "zhCN": "去 GitHub 安装 / 选仓库",
     "zhTW": "去 GitHub 安裝 / 選儲存庫"
   },
-  "settings:connections.oauth.githubApp.noRepositories": {
-    "zhCN": "已连接，但还没选仓库：去 GitHub 安装 Rome 的 GitHub App，选好允许 Rome 使用的仓库。",
-    "zhTW": "已連線，但還沒選儲存庫：去 GitHub 安裝 Rome 的 GitHub App，選好允許 Rome 使用的儲存庫。"
+  "settings:connections.oauth.githubApp.settings.install": {
+    "zhCN": "在仓库上安装 Rome 的 GitHub App",
+    "zhTW": "在儲存庫上安裝 Rome 的 GitHub App"
   },
   "settings:connections.oauth.githubApp.repositories.unlisted": {
     "zhCN": "{{login}}：部分仓库",

@@ -71,7 +71,13 @@ export function OAuthConnectionSection({
       : [],
   );
   const githubPage = (url: string, words: string, variant: "default" | "outline") => (
-    <Button asChild variant={variant} size="sm">
+    // A long installation name wraps rather than overflow a narrow pane.
+    <Button
+      asChild
+      variant={variant}
+      size="sm"
+      className="h-auto min-h-[var(--control-h-sm)] max-w-full whitespace-normal wrap-anywhere py-1"
+    >
       <a href={url} target="_blank" rel="noreferrer">
         {words}
       </a>
@@ -237,30 +243,19 @@ export function OAuthConnectionSection({
         <p className="text-ui text-muted-foreground">{unavailableReason}</p>
       ) : shopifyInstallUrl ? (
         ownShopifyApp(true)
-      ) : awaitingApproval.length > 0 || noRepositories || githubAppInstallUrl ? (
-        <div className="space-y-2">
+      ) : awaitingApproval.length > 0 || githubAppInstallUrl ? (
+        // The header says what GitHub still needs; here are only the pages
+        // where it is done.
+        <div className="flex flex-wrap gap-2">
           {awaitingApproval.map((account) => (
-            <div key={account.login} className="space-y-2">
-              <p className="text-ui text-warning-fg">
-                {t(
-                  account.organization
-                    ? "connections.oauth.githubApp.newPermissions.organization"
-                    : "connections.oauth.githubApp.newPermissions.personal",
-                  { login: account.login },
-                )}
-              </p>
+            <span key={account.login} className="min-w-0 max-w-full">
               {githubPage(
                 account.settingsUrl,
-                t("connections.oauth.githubApp.newPermissions.review"),
+                t("connections.oauth.githubApp.newPermissions.review", { login: account.login }),
                 "default",
               )}
-            </div>
+            </span>
           ))}
-          {noRepositories && (
-            <p className="text-ui text-warning-fg">
-              {t("connections.oauth.githubApp.noRepositories")}
-            </p>
-          )}
           {githubAppInstallUrl &&
             githubPage(
               githubAppInstallUrl,
