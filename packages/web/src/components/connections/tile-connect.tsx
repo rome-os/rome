@@ -97,6 +97,10 @@ export function TileConnect({
 
   // The setup connected: tell the guardian and the page.
   const finished = (connectionId: string | null) => {
+    // A setup found running later was not started by this click, and a next
+    // Connect must not reach this one.
+    clicked.current = false;
+    setup.reset();
     setStarted(false);
     setDialog(false);
     setBlockedPage(null);
@@ -152,14 +156,22 @@ export function TileConnect({
     opened.current = platformPage;
     // A setup shown again without a click offers its page as a link: only a
     // click may open a page by itself.
-    if (!clicked.current || !openPlatformPage(platformPage)) setBlockedPage(platformPage);
+    // The click opens one page: a setup that replaced this one meanwhile
+    // (another tab's Reconnect) is offered as a link.
+    const mine = clicked.current;
+    clicked.current = false;
+    if (!mine || !openPlatformPage(platformPage)) setBlockedPage(platformPage);
     else if (!followable) setHandedOff(true);
   }, [platformPage, followable]);
 
   const asks = state !== null && asksHere(state);
+  // A form answered with a page to go to (Shopify's store, then its sign-in)
+  // leaves the dialog for the wait beside the button, which offers the page
+  // when the browser would not open it. The setup keeps running.
   useEffect(() => {
     if (asks) setDialog(true);
-  }, [asks]);
+    else if (platformPage) setDialog(false);
+  }, [asks, platformPage]);
 
   // A setup that failed or was cancelled puts the tile back to Connect.
   const ended = state?.status === "failed" || state?.status === "cancelled";
@@ -300,7 +312,12 @@ export function TileConnect({
               state={setup.state}
               busy={setup.busy}
               error={setup.error}
-              onSubmit={setup.submit}
+              onSubmit={(answers) => {
+                // An answer is the guardian's own step, so the page it leads
+                // to opens by itself.
+                clicked.current = true;
+                return setup.submit(answers);
+              }}
               onCancel={stop}
               onRetry={() => setup.start(true)}
               labels={{ submit: t("common.connect") }}

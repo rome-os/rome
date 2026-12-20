@@ -333,7 +333,9 @@ describe("ConnectionDetailBody — GitHub's other way under Advanced", () => {
     expect(
       screen.getByText("Work with the repositories where you install Rome's GitHub App, as you"),
     ).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Connect GitHub (by repository)" })).toHaveLength(
+      1,
+    );
     const advanced = screen.getByRole("button", { name: "Advanced" });
     expect(advanced.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText(/Connect your whole account with OAuth/)).toBeNull();
@@ -347,7 +349,7 @@ describe("ConnectionDetailBody — GitHub's other way under Advanced", () => {
         "Work with your repositories, issues, pull requests, and project boards as you",
       ),
     ).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /^Connect GitHub/ })).toHaveLength(2);
   });
 
   it("opens Advanced by itself when the other way is the one connected", () => {

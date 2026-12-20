@@ -296,7 +296,7 @@ describe("ConnectionDetailPage — load failure", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(await screen.findByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Connect GitHub" })).toBeTruthy();
     expect(connectionRequests).toBe(2);
   });
 });
@@ -376,7 +376,7 @@ describe("ConnectionDetailPage — OAuth service (github)", () => {
     mockApi([...minimalConnections(), oauth("github", "authorized")]);
     renderDetail("github");
 
-    expect(await screen.findByRole("button", { name: "Reconnect" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Reconnect GitHub" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
 });
