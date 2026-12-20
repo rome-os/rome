@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ConciergeConnectEntry } from "@rome/api-types/concierge";
 import { conciergeConnectorsQuery } from "@/hooks/use-concierge-connectors";
@@ -88,6 +88,11 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
+/** Where the app is, so a test sees a page opened in the app itself. */
+function Here() {
+  return <output aria-label="Location">{useLocation().pathname}</output>;
+}
+
 function renderCard(
   connect: ConciergeConnectEntry = OAUTH,
   icon: string | null = "glyph:gmail",
@@ -97,6 +102,7 @@ function renderCard(
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
+        <Here />
         {Array.from({ length: count }, (_, i) => (
           <ConnectCard
             key={i}
@@ -333,6 +339,21 @@ describe("ConnectCard in the Mac app", () => {
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(screen.queryByText("Pop-up blocked")).toBeNull();
     expect(open).toHaveBeenCalledWith("https://cloud.test/connect/code");
+  });
+
+  it("opens Settings in the app, where the guardian is signed in", async () => {
+    window.rome = {};
+    const open = rs.spyOn(window, "open").mockReturnValue(null);
+    fresh = { kind: "dashboard" };
+    renderCard({ kind: "dashboard" });
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(screen.getByRole("status", { name: "Location" }).textContent).toBe(
+      "/settings/connections",
+    );
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("starts Rome's own connect in the app, where the guardian is signed in", async () => {
