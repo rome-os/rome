@@ -60,7 +60,7 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
     @Test func anUnknownPartIsJustACard() {
         #expect(parts([["type": "poll_card", "question": "?"]]) == [.webOnly(.unknown)])
         #expect(rows([["type": "poll_card"]]) == [.webOnly(id: "m:0", kind: .unknown)])
-        #expect(MessagePart.WebOnlyKind.unknown.title() == "A card")
+        #expect(MessagePart.WebOnlyKind.unknown.title() == "View on the web")
     }
 }
 

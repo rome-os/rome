@@ -18,41 +18,52 @@ struct ProviderFailureCardView: View {
 
     var body: some View {
         let kind = part.kind
-        // A turn that waits or needs the guardian stands out; a model change
-        // does not. Never red: red is for what cannot recover.
-        let accented = kind != .model
-        // A member answers the card too, in any chat they open.
         let actions = ProviderFailureAction.of(part, now: now, member: isVisitor)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
+        let detail = part.detail.flatMap { $0.isEmpty ? nil : $0 }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Image(systemName: Self.symbol(kind))
-                    .romeFont(12, .semibold)
-                Text(verbatim: ProviderFailureCopy.status(part, now: now))
-                    .romeFont(CardScale.label, .medium)
-            }
-            .foregroundStyle(accented ? Palette.warningText : Palette.sub)
-            Text(verbatim: ProviderFailureCopy.reason(part, now: now))
-                .romeFont(CardScale.body)
-                .foregroundStyle(Palette.fg)
-                .fixedSize(horizontal: false, vertical: true)
-            if pending {
-                HStack(spacing: 8) {
-                    Spinner(size: 14, color: Palette.sub)
-                    Text("Continuing…").romeFont(CardScale.caption).foregroundStyle(Palette.sub)
+                    .romeFont(CardScale.iconGlyph, .medium)
+                    .foregroundStyle(kind == .model ? Palette.sub : Palette.warningText)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: ProviderFailureCopy.reason(part, now: now))
+                        .romeFont(CardScale.title, .semibold)
+                        .foregroundStyle(Palette.fg)
+                    if kind == .wait {
+                        Text(verbatim: ProviderFailureCopy.status(part, now: now))
+                            .romeFont(CardScale.caption)
+                            .foregroundStyle(Palette.sub)
+                    }
                 }
-                .padding(.top, 6)
-                .transition(.opacity)
-            } else if !actions.isEmpty {
-                buttons(actions)
-                    .padding(.top, 6)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    if detail != nil { CardDetailsButton(expanded: $showsDetail) }
+                    Spacer(minLength: 0)
+                    controls(actions)
+                }
+                VStack(alignment: .trailing, spacing: 8) {
+                    controls(actions)
+                    if detail != nil { CardDetailsButton(expanded: $showsDetail) }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             if let failed = store.failureErrors[messageId], !pending {
                 Text(failed.switchBody == nil ? "Could not continue" : "Could not switch")
                     .romeFont(CardScale.caption, .medium)
                     .foregroundStyle(Palette.destructive)
             }
-            if let detail = part.detail, !detail.isEmpty {
-                details(detail)
+            if showsDetail, let detail {
+                Text(verbatim: detail)
+                    .romeFont(12, design: .monospaced)
+                    .foregroundStyle(Palette.sub)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Palette.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
         // A quota's Continue comes once its reset passes: one wait, no timer.
@@ -63,16 +74,8 @@ struct ProviderFailureCardView: View {
         }
         .fillsBubbleWidth()
         .cardPadding()
-        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.groupRadius, style: .continuous))
-        .overlay(alignment: .leading) {
-            if accented {
-                UnevenRoundedRectangle(topLeadingRadius: Metrics.groupRadius, bottomLeadingRadius: Metrics.groupRadius, style: .continuous)
-                    .fill(Palette.warning)
-                    .frame(width: 3)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: Metrics.groupRadius, style: .continuous))
-        .hairline(radius: Metrics.groupRadius)
+        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+        .hairline(radius: Metrics.cardRadius)
         .animation(.easeOut(duration: 0.2), value: pending)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("provider-failure-\(kind.rawValue)")
@@ -86,70 +89,59 @@ struct ProviderFailureCardView: View {
         }
     }
 
-    /// One row when they fit, else one under another.
-    private func buttons(_ actions: [ProviderFailureAction]) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { buttonList(actions) }
-            VStack(alignment: .leading, spacing: 8) { buttonList(actions) }
-        }
-    }
-
     @ViewBuilder
-    private func buttonList(_ actions: [ProviderFailureAction]) -> some View {
-        ForEach(Array(actions.enumerated()), id: \.element) { index, action in
-            let primary = index == 0
-            Button {
-                if action == .logIn, part.provider.account == nil {
-                    // Rome credits used up: any account logs in, on the AI Tools page.
-                    model.openAIModel()
-                } else {
-                    store.press(action, part: part, messageId: messageId)
-                }
-            } label: {
-                Text(verbatim: action.title(in: part))
-                    .romeFont(CardScale.actionFont, primary ? .semibold : .medium)
-                    .foregroundStyle(primary ? Color.white : Palette.fg)
-                    .lineLimit(1)
-                    .padding(.horizontal, 14)
-                    .frame(height: CardScale.actionHeight)
-                    .background(primary ? Palette.primary : Palette.fill, in: Capsule())
-                    .fixedSize()
+    private func controls(_ actions: [ProviderFailureAction]) -> some View {
+        if pending {
+            HStack(spacing: 8) {
+                Spinner(size: 14, color: Palette.sub)
+                Text("Continuing…").romeFont(CardScale.caption).foregroundStyle(Palette.sub)
             }
-            .buttonStyle(PressScaleStyle())
-            .disabled(pending)
+            .frame(minHeight: CardScale.actionHeight)
+        } else {
+            ForEach(Array(actions.enumerated()), id: \.element) { index, action in
+                let primary = index == 0 && action != .retry
+                Button {
+                    if action == .logIn, part.provider.account == nil {
+                        model.openAIModel()
+                    } else {
+                        store.press(action, part: part, messageId: messageId)
+                    }
+                } label: {
+                    Text(verbatim: action.title(in: part))
+                        .romeFont(CardScale.actionFont, primary ? .semibold : .medium)
+                        .foregroundStyle(primary ? Color.white : action == .retry ? Palette.primaryText : Palette.fg)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: CardScale.actionHeight)
+                        .background(primary ? Palette.primary : Palette.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(PressScaleStyle())
+            }
         }
     }
+}
 
-    private func details(_ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(.easeOut(duration: 0.2)) { showsDetail.toggle() }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.right")
-                        .romeFont(10, .semibold)
-                        .rotationEffect(.degrees(showsDetail ? 90 : 0))
-                    Text("Details").romeFont(CardScale.caption)
-                }
-                .foregroundStyle(Palette.sub)
-                .frame(minHeight: 32)
-                .contentShape(Rectangle())
+struct CardDetailsButton: View {
+    @Binding var expanded: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.right")
+                    .romeFont(10, .semibold)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                Text("Details").romeFont(CardScale.caption)
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(showsDetail ? Text("Expanded") : Text("Collapsed"))
-            if showsDetail {
-                Text(verbatim: detail)
-                    .romeFont(12, design: .monospaced)
-                    .foregroundStyle(Palette.sub)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(Palette.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
+            .foregroundStyle(Palette.sub)
+            .frame(minHeight: CardScale.actionHeight)
+            .contentShape(Rectangle())
         }
-        .padding(.top, 2)
+        .buttonStyle(.plain)
+        .accessibilityValue(expanded ? Text("Expanded") : Text("Collapsed"))
     }
 }
 

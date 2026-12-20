@@ -866,7 +866,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 额度用完了"
+            "value" : "%@ 额度已用完"
           }
         }
       }
@@ -1275,12 +1275,22 @@
         }
       }
     },
-    "A card" : {
+    "Select all that apply" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "一张卡片"
+            "value" : "可多选"
+          }
+        }
+      }
+    },
+    "View on the web" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在网页版查看"
           }
         }
       }
@@ -5488,7 +5498,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已暂停，到 %@"
+            "value" : "已暂停，%@ 后可继续"
           }
         }
       }
@@ -5498,7 +5508,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已暂停，到 %@ %@"
+            "value" : "已暂停，%@ %@ 后可继续"
           }
         }
       }
@@ -5508,7 +5518,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已暂停，到明天 %@"
+            "value" : "已暂停，明天 %@ 后可继续"
           }
         }
       }

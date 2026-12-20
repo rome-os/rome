@@ -543,9 +543,11 @@ struct WebOnlyCard: View {
                 Text(verbatim: title)
                     .romeFont(CardScale.body)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(done ? "Done" : "Shown only on the web")
-                    .romeFont(CardScale.caption)
-                    .foregroundStyle(Palette.sub)
+                if done || kind != .unknown {
+                    Text(done ? "Done" : "Shown only on the web")
+                        .romeFont(CardScale.caption)
+                        .foregroundStyle(Palette.sub)
+                }
             }
             Spacer(minLength: 0)
             Button("Open") {

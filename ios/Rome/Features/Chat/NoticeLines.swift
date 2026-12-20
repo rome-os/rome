@@ -25,6 +25,7 @@ enum SourceCopy {
 /// A faint line under a Concierge reply: where its turn came from. Not tappable.
 struct SourceLabelLine: View {
     let text: String
+    var inset: CGFloat = 6
 
     var body: some View {
         Text(verbatim: text)
@@ -34,7 +35,7 @@ struct SourceLabelLine: View {
             .truncationMode(.tail)
             .frame(maxWidth: 260, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 6)
+            .padding(.leading, inset)
             .accessibilityLabel(Text(verbatim: text))
     }
 }
