@@ -2973,11 +2973,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
   };
 
-  /**
-   * Persist + emit terminal events for a stream task. Centralizes the
-   * try/catch/finally shape used by both /chat/send and enqueueSessionTask
-   * so they can't drift on cleanup, error formatting, or the done payload.
-   */
   /** Keeps the tier of a turn that never started, for its card's retry. A
    *  failed write leaves the retry limited, never the card unshown. */
   const keepTier = (turnId: string, sessionId: string, tier: () => TurnTier) => {
@@ -2988,6 +2983,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
   };
 
+  /**
+   * Persist + emit terminal events for a stream task. Centralizes the
+   * try/catch/finally shape used by both /chat/send and enqueueSessionTask
+   * so they can't drift on cleanup, error formatting, or the done payload.
+   */
   const runOnStream = async (
     stream: ActiveWebchatStream,
     label: string,
