@@ -50,10 +50,18 @@ export function sessionWorkerCalls(
       // A wake-up the chat set carries on its own work: a message sent
       // meanwhile is steered into it.
       const continues = context?.callerActionName === RESUME_SESSION_ACTION;
+      // Anything else an app sends with no person behind it, such as mail it
+      // read, is information from outside: its turn's tools are limited
+      // (docs/design/access.md).
+      const outside = !actor && !continues;
       await deps.backendTurnRunner.runAndDeliver(
         turn,
-        actor || continues
-          ? { ...(actor ? { actor } : {}), ...(continues ? { continues: true as const } : {}) }
+        actor || continues || outside
+          ? {
+              ...(actor ? { actor } : {}),
+              ...(continues ? { continues: true as const } : {}),
+              ...(outside ? { origin: "event" as const } : {}),
+            }
           : undefined,
       );
       return { ok: true };

@@ -115,6 +115,6 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 
 - **A community account may pass words on to a task its chat started.** The task runs with every tool, as the team member who started it asked.
 
-- **A few paths can still give a limited turn's work more tools.** A continuation reads its session's one record of the last work, so a team member's message that starts before an alert's retry runs gives that retry the team's tier. Codex's own image reader and ChatGPT's apps stay on in a dashboard chat whose recovery runs limited. A turn an app starts through Rome's backend runner is not marked as an outside event. Each is left for later.
+- **Two paths can still give a limited turn's work more tools.** A continuation reads its session's one record of the last work, so a team member's message that starts before an alert's retry runs gives that retry the team's tier. Codex's own image reader and ChatGPT's apps stay on in a dashboard chat whose recovery runs limited.
 
 - **An open live connection is asked about once, when it opens.** A member who is removed while the dashboard is open keeps that connection until it closes.

@@ -175,6 +175,9 @@ function harness(
       // `shouldRun` once more and runs only if it still should.
       runAndReport: async (params, runOptions) => {
         await options.queue;
+        // The production path asks twice: in the backend runner, then in the
+        // agent runner right before it submits.
+        if (runOptions?.shouldRun && !runOptions.shouldRun()) return "completed";
         if (runOptions?.shouldRun && !runOptions.shouldRun()) return "completed";
         runs.push({
           threadId: params.threadId,

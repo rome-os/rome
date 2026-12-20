@@ -484,6 +484,8 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     clicked?: CardClick,
   ): Promise<void> => {
     const asked = now().getTime();
+    /** Whether this recovery was let run, once its first check decided. */
+    let admitted: boolean | undefined;
     const sessionId = await deps.runtimeOf(chatId, agentName).catch(() => null);
     if (!sessionId) {
       log.warn("provider recovery has no session to run in", { chatId });
@@ -506,14 +508,19 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         origin: "continuation",
         ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),
         shouldRun: () => {
+          // The runner asks more than once before the turn starts. This
+          // recovery is decided at the first ask, and a later ask only
+          // learns whether Rome stopped meanwhile: its own claim never refuses it.
+          if (admitted !== undefined) return admitted && !stopped;
           // A restart cuts it: the card stays as it is, for a click or a message.
           // The usage-limit continuation runs the turn already: its outcome settles the card.
-          if (stopped || resuming.has(chatId)) return false;
+          if (stopped || resuming.has(chatId)) return (admitted = false);
           // Another recovery ran it meanwhile, or a newer failure replaced the card.
-          if (forCard && openCardOf.get(chatId) !== forCard) return false;
+          if (forCard && openCardOf.get(chatId) !== forCard) return (admitted = false);
           const runs = !(deps.movedOnSince?.(chatId, asked) ?? false);
           if (runs) resuming.add(chatId);
           void decided?.(runs).catch(() => undefined);
+          admitted = runs;
           return runs;
         },
       },
