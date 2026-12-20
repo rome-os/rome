@@ -350,6 +350,7 @@
     "connectedTo": "已连接 {{name}}。",
     "reconnectService": "重新连接 {{name}}",
     "openPlatform": "前往 {{name}} 继续",
+    "cancelFailed": "没能取消，它可能仍会连上。",
     "sections": {
       "attention": "需要处理",
       "connected": "已连接 · {{count}}",

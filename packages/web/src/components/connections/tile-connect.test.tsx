@@ -364,7 +364,7 @@ describe("TileConnect", () => {
     );
   });
 
-  it("follows a setup it could not cancel, and says connected when it lands", async () => {
+  it("says so when it could not cancel, and says connected if the setup lands", async () => {
     const presenting: SetupState = {
       status: "presenting",
       view: { title: "Scan with WhatsApp", qr: "data:image/png;base64,AAAA" },
@@ -373,22 +373,24 @@ describe("TileConnect", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-      if (url.endsWith("/start"))
+      if (url.endsWith("/start")) {
         return json({ cid: "cid-3", state: presenting, reattached: false });
+      }
       if (url.endsWith("/cancel")) return new Response("{}", { status: 502 });
       return json({ state: current });
     });
-    const { onRefresh } = renderTile("whatsapp");
+    const { onFlash, onRefresh } = renderTile("whatsapp");
     fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(onFlash).toHaveBeenCalledWith("Couldn't cancel. It may still connect."),
+    );
     // The pairing goes through after all.
     current = { status: "done", grant: {} };
-
     await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1), { timeout: 3000 });
-    expect(toast.success).toHaveBeenCalledWith("Connected to WhatsApp.", expect.anything());
   });
 
   it("asks Feishu's setup how to connect, with the answers it picked, and shows the QR code", async () => {

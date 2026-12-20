@@ -408,6 +408,37 @@ describe("ChannelConnectCard — shared frame", () => {
     );
   });
 
+  it("offers a resumed setup's platform page as a link, never opening it unasked", async () => {
+    stubFetch((url) =>
+      url === "/api/setups/live-cid"
+        ? new Response(
+            JSON.stringify({
+              state: { status: "awaiting-redirect", url: "https://slack.test/ok" },
+            }),
+          )
+        : null,
+    );
+    const open = rs.spyOn(window, "open");
+    const card = (activeSetupCid: string | null) => (
+      <MemoryRouter>
+        <ChannelConnectCard
+          name="Discord bot"
+          config={CHANNEL_CONFIGS.discord}
+          slot={{ ...unconnected("bot"), activeSetupCid }}
+          role="primary"
+          onRefresh={() => {}}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(card(null));
+    // Found by a later refresh, as when the guardian comes back to the page.
+    rerender(card("live-cid"));
+
+    const link = await screen.findByRole("link", { name: "Continue in Discord bot" });
+    expect(link.getAttribute("href")).toBe("https://slack.test/ok");
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("Disconnect asks first, then DELETEs the slot's grant and refreshes", async () => {
     const fetchMock = stubFetch();
     const onRefresh = rs.fn();

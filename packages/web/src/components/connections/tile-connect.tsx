@@ -71,6 +71,8 @@ export function TileConnect({
   // Whether the guardian pressed Connect, so only their own setup opens pages
   // or the dialog.
   const [started, setStarted] = useState(resume !== undefined);
+  // Whether this setup began with the guardian's own click on Connect.
+  const clicked = useRef(false);
   // Setups the guardian closed stay closed, also across a next Connect, even
   // when the list names one late: the list is a snapshot, not the runner.
   const closed = useRef(new Set<string>());
@@ -142,7 +144,9 @@ export function TileConnect({
   useEffect(() => {
     if (!platformPage || opened.current === platformPage) return;
     opened.current = platformPage;
-    if (!openPlatformPage(platformPage)) setBlockedPage(platformPage);
+    // A setup shown again without a click offers its page as a link: only a
+    // click may open a page by itself.
+    if (!clicked.current || !openPlatformPage(platformPage)) setBlockedPage(platformPage);
     else if (!followable) setHandedOff(true);
   }, [platformPage, followable]);
 
@@ -160,6 +164,7 @@ export function TileConnect({
     pageAfter.current?.close();
     pageAfter.current = undefined;
     opened.current = null;
+    clicked.current = false;
     setStarted(false);
     setDialog(false);
     setBlockedPage(null);
@@ -198,6 +203,7 @@ export function TileConnect({
     // a server); Reconnect skips it, as the detail page does.
     if (after && !again) pageAfter.current = after.reserve();
     opened.current = null;
+    clicked.current = true;
     setBlockedPage(null);
     setStarted(true);
     setup.start(again);
@@ -206,34 +212,33 @@ export function TileConnect({
   // goes around the runner, so its late answer cannot land on a next Connect.
   // Connect waits for it: a start that reached the server first would rejoin
   // the setup being cancelled, and the cancel would then end it.
-  const cancel = () => {
-    if (cid) {
-      setCancelling(true);
-      void cancelSetup(cid)
-        .catch(() => null)
-        // The setup can connect before the cancel reaches it, as when a QR
-        // was scanned since the last poll. The runner was reset, so this is
-        // the only place that hears it.
-        .then((ended) => {
-          if (ended === null) {
-            // Not known to be cancelled: it may still connect, so follow it
-            // and say so if it does. A setup the server no longer has ends
-            // the follow at its first poll.
-            void followToEnd(
-              cid,
-              () => finished(null),
-              () => {},
-            );
-            return;
-          }
-          if (ended.status !== "done") return;
-          noticeEnded(ended, t("connections.accounts.endedAnother"));
-          finished(ended.grant?.connectionId ?? null);
-        })
-        .finally(() => setCancelling(false));
-    }
+  const cancel = async () => {
     close();
+    if (!cid) return;
+    setCancelling(true);
+    // A failed cancel is read back: the setup may be gone, over, or still live.
+    const ended =
+      (await cancelSetup(cid).catch(() => null)) ??
+      (await getSetupState(cid).catch(() => undefined));
+    setCancelling(false);
+    if (ended === undefined || (ended !== null && !isTerminalSetup(ended))) {
+      // Not cancelled: it may still connect, so say so, follow it, and say
+      // connected if it does.
+      onFlash(t("connections.cancelFailed"));
+      void followToEnd(
+        cid,
+        () => finished(null),
+        () => {},
+      );
+      return;
+    }
+    // The setup can connect before the cancel reaches it, as when a QR was
+    // scanned since the last poll. The runner was reset, so this hears it.
+    if (ended?.status !== "done") return;
+    noticeEnded(ended, t("connections.accounts.endedAnother"));
+    finished(ended.grant?.connectionId ?? null);
   };
+  const stop = () => void cancel();
 
   const waiting = started && !dialog && (setup.busy || (state !== null && !asks));
   return (
@@ -250,7 +255,7 @@ export function TileConnect({
             <Spinner size="sm" label={t("common.connecting")} />
           )}
           {setup.cid || blockedPage ? (
-            <Button type="button" size="sm" variant="outline" onClick={cancel}>
+            <Button type="button" size="sm" variant="outline" onClick={stop}>
               {t("common.cancel")}
             </Button>
           ) : null}
@@ -274,8 +279,8 @@ export function TileConnect({
           {after && !again && <ArrowUpRight data-icon="inline-end" aria-hidden />}
         </Button>
       )}
-      <Dialog open={dialog} onClose={cancel} size="sm">
-        <DialogHeader onClose={cancel} closeLabel={t("common.close")}>
+      <Dialog open={dialog} onClose={stop} size="sm">
+        <DialogHeader onClose={stop} closeLabel={t("common.close")}>
           <div className="flex items-center gap-3">
             <ConnectionBrandBadge connection={service} />
             <DialogTitle>
@@ -292,7 +297,7 @@ export function TileConnect({
               busy={setup.busy}
               error={setup.error}
               onSubmit={setup.submit}
-              onCancel={cancel}
+              onCancel={stop}
               onRetry={() => setup.start(true)}
               labels={{ submit: t("common.connect") }}
               plain
