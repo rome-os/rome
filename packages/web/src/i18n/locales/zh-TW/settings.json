@@ -199,7 +199,7 @@
       "finishSetup": "完成設定",
       "finishSetupOf": "完成設定 {{name}}",
       "openShort": "開啟",
-      "disconnectConfirm": "斷開 {{name}}",
+      "disconnectConfirm": "中斷連線：{{name}}",
       "disconnected": "已斷開 {{name}}。",
       "disconnectedUnnamed": "已斷開這個帳號。"
     },

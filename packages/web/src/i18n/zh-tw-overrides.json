@@ -591,6 +591,10 @@
     "zhCN": "你的代码",
     "zhTW": "你的驗證碼"
   },
+  "settings:connections.accounts.disconnectConfirm": {
+    "zhCN": "断开 {{name}}",
+    "zhTW": "中斷連線：{{name}}"
+  },
   "settings:connections.advanced.github_app": {
     "zhCN": "高级",
     "zhTW": "進階"
