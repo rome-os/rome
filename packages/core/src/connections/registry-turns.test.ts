@@ -99,6 +99,30 @@ describe("ConnectionRegistry.inGroupTurn", () => {
     }
   });
 
+  it("refuses the turns queued in every group when Connections stop", async () => {
+    const db = createTestDb();
+    const registry = new ConnectionRegistry({
+      repository: new DrizzleConnectionsRepository(db.db),
+    });
+    const { descriptor } = makePasteTalk();
+    const kinds = ["a", "b", "c", "d"];
+    for (const kind of kinds) registry.register({ ...descriptor, connectionKind: kind });
+    try {
+      const ran: string[] = [];
+      const turns = kinds.map((kind) =>
+        registry.inGroupTurn(kind, async () => {
+          ran.push(kind);
+        }),
+      );
+      await registry.stopAll();
+      const settled = await Promise.allSettled(turns);
+      expect(settled.map((s) => s.status)).toEqual(kinds.map(() => "rejected"));
+      expect(ran).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("puts kinds that exclusions chain together in one group", async () => {
     const db = createTestDb();
     const registry = new ConnectionRegistry({

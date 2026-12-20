@@ -870,7 +870,7 @@ describe("custody follows grant state", () => {
 describe("a renewal waiting on the platform holds up nothing", () => {
   function slowRenewal() {
     const { ledger, close } = makeLedger();
-    const { descriptor } = makeCustodyGrant();
+    const { descriptor, custody } = makeCustodyGrant();
     let finishRenewal: ((cred: Credential) => void) | undefined;
     const registry = new ConnectionRegistry({ repository: ledger });
     registry.register({
@@ -895,8 +895,97 @@ describe("a renewal waiting on the platform holds up nothing", () => {
     };
     const finish = () =>
       finishRenewal?.({ material: { accessToken: "renewed-token" }, expiresAt: "never" });
-    return { registry, ledger, close, started, finish };
+    return { registry, ledger, custody, close, started, finish };
   }
+
+  it("drops the answer of a renewal whose connection was removed meanwhile", async () => {
+    const { registry, custody, close, started, finish } = slowRenewal();
+    try {
+      const { conn, renewal } = await started();
+      await registry.remove(conn.id);
+      finish();
+      await renewal;
+      expect(custody.syncs.map((sync) => sync.material)).not.toContainEqual({
+        accessToken: "renewed-token",
+      });
+    } finally {
+      finish();
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("lets the renewal pass go when a new grant replaces the credential, without waiting for the platform", async () => {
+    const { registry, close, started, finish } = slowRenewal();
+    try {
+      const { conn, renewal } = await started();
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "new-grant-token" },
+        expiresAt: "never",
+      });
+      await renewal;
+    } finally {
+      finish();
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("breaks the grant when a capability rejects the credential again during a timed renewal, after its one renewal", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    let renewals = 0;
+    let talker: ReturnType<typeof makeFakeTalker> | undefined;
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      auth: {
+        ...descriptor.auth,
+        renew: () => {
+          renewals += 1;
+          // The fault's renewal answers; the timed one never does.
+          if (renewals === 1) {
+            return Promise.resolve<Credential>({
+              material: { accessToken: "renewed-token" },
+              expiresAt: new Date(Date.now() + 1_000),
+            });
+          }
+          return new Promise<Credential>(() => {});
+        },
+      },
+      capabilities: {
+        talker: {
+          build(cred) {
+            talker = makeFakeTalker(cred);
+            return talker;
+          },
+        },
+      },
+    });
+    try {
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "old-token" },
+        expiresAt: "never",
+      });
+      talker?.state.fault?.(new CredentialRejected());
+      await rs.waitFor(() => expect(conn.auth.grants().user).toBe("authorized"));
+      await rs.waitFor(() => expect(renewals).toBe(1));
+      await rs.waitFor(async () =>
+        expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+          kind: "inline",
+          record: { accessToken: "renewed-token" },
+        }),
+      );
+      void registry.renewExpiring(60_000);
+      await rs.waitFor(() => expect(renewals).toBe(2));
+      talker?.state.fault?.(new CredentialRejected());
+      await rs.waitFor(() => expect(conn.auth.grants().user).toBe("degraded"));
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
 
   it("lets a disconnect end the connection while the renewal still waits", async () => {
     const { registry, close, started, finish } = slowRenewal();
