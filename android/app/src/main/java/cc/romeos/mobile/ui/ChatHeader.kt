@@ -153,14 +153,16 @@ fun FloatingChatHeader(
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterStart) {
-                val label = stringResource(R.string.open_menu)
-                val unread = stringResource(R.string.unread_elsewhere)
-                GlassCircleButton(onClick = onMenu, label = if (menuDot) "$label, $unread" else label) {
-                    if (opening) {
-                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        BadgedBox(badge = { if (menuDot) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
-                            Icon(RomeIcons.Menu, contentDescription = null)
+                if (LocalFold.current == null) {
+                    val label = stringResource(R.string.open_menu)
+                    val unread = stringResource(R.string.unread_elsewhere)
+                    GlassCircleButton(onClick = onMenu, label = if (menuDot) "$label, $unread" else label) {
+                        if (opening) {
+                            androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            BadgedBox(badge = { if (menuDot) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
+                                Icon(RomeIcons.Menu, contentDescription = null)
+                            }
                         }
                     }
                 }

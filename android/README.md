@@ -44,7 +44,11 @@ The release app is `cc.romeos.mobile`, named "Rome". The debug app `cc.romeos.mo
 
 ## On a foldable or a tablet
 
-Layout goes by the window's width, never by the device, as the iOS app does on an iPad (`ui/Layout.kt`). From Material's medium width (600 dp: an unfolded foldable, a tablet, a wide window) the chat list is pinned beside the page, and the header's menu button slides it away and back; it steps aside while the Agent page is open. A narrower window (a phone, a foldable's outer screen, half of a split screen) slides the list out as a drawer. Both widths are one tree in `ChatShell` that only changes widths, and the activity handles size changes itself, so folding, unfolding and resizing keep the open page, the keyboard and the text being typed. A conversation keeps one centered column of `Layout.ReadableWidth` (720 dp) at most, Settings and a chat's Settings rise as a sheet over the chat, which stays as it was under it, with their own back stack inside; on a wide window the sheet keeps Material's widest sheet width, centered. A phone stays in portrait, as the iPhone app does; a screen whose shorter side is 600 dp or more turns freely. Check a layout change on a foldable (`pixel_9_pro_fold`, `adb emu fold` and `adb emu unfold`) and a tablet (`pixel_tablet`) emulator too.
+A flat window pins the chat list from 840 dp wide and 480 dp tall. The menu button hides it or brings it back. Smaller windows use the drawer. Phones and both screens of a foldable follow system rotation.
+
+When Android reports a fold that separates the window or blocks pixels, the list and the open page each take one side. In book posture the list goes at the start. In tabletop posture the page stays above the fold so the keyboard can open below the composer. Settings opens on the same side as the page. The chat stays in one place in the Compose tree as the window changes, keeping the draft and keyboard focus.
+
+Check the drawer and pinned list on a Pixel Tablet emulator. On an English Pixel 9 Pro Fold emulator (API 36, default size, auto-rotate and software keyboard on), start unfolded in portrait with the debug APK installed. Run `ANDROID_SERIAL=emulator-5592 python3 Tools/test_foldable.py` with its serial. Also type a draft and switch screens with `adb emu fold` and `adb emu unfold` to check that the editor keeps its text and focus.
 
 ## Run on an emulator
 

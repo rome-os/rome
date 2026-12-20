@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -131,24 +132,29 @@ internal fun ChatDrawer(
     }
     val unread = topics.sumOf { (it.unread ?: 0).coerceAtLeast(0) }
 
-    DrawerContainer(colors) {
+    DrawerContainer(colors) { short ->
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {
-            DrawerItem(
-                title = stringResource(R.string.chat),
-                selected = main != null && main.id == currentId,
-                unread = if (main == null || main.id == currentId) 0 else main.unread ?: 0,
-                onClick = { main?.let { onOpen(it.id) } },
-            ) { tint -> Icon(RomeIcons.Home, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
-            Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp).fillMaxWidth().height(0.5.dp).background(colors.hair))
-            TopicsHeader(
-                folded = folded,
-                unread = unread,
-                onToggle = {
-                    folded = !folded
-                    fold.folded = folded
-                },
-                onNewChat = onNewChat,
-            )
+            // On short screens scroll Chat and the heading with the topics. Settings stays
+            // reachable even with a long list and an update offered.
+            val header: @Composable () -> Unit = {
+                DrawerItem(
+                    title = stringResource(R.string.chat),
+                    selected = main != null && main.id == currentId,
+                    unread = if (main == null || main.id == currentId) 0 else main.unread ?: 0,
+                    onClick = { main?.let { onOpen(it.id) } },
+                ) { tint -> Icon(RomeIcons.Home, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
+                Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp).fillMaxWidth().height(0.5.dp).background(colors.hair))
+                TopicsHeader(
+                    folded = folded,
+                    unread = unread,
+                    onToggle = {
+                        folded = !folded
+                        fold.folded = folded
+                    },
+                    onNewChat = onNewChat,
+                )
+            }
+            if (!short) header()
             Refreshable(
                 onRefresh = {
                     workspace.refreshArchived()
@@ -156,16 +162,17 @@ internal fun ChatDrawer(
                 },
                 modifier = Modifier.weight(1f),
             ) {
-                // A row that moves to the top (a pin, a new chat) shows there while the list is at its top:
-                // the list keeps its first row in place otherwise, which would leave the new top row above it.
+                // Keep the top visible when rotation adds the heading or a chat moves up.
+                // Further down, let the list keep the first visible topic in place.
                 val list = rememberLazyListState()
-                val top = if (folded) null else current.firstOrNull()?.id
-                val lastTop = remember { arrayOfNulls<String>(1) }
+                val top = short to (if (folded) null else current.firstOrNull()?.id)
+                val lastTop = remember { arrayOfNulls<Pair<Boolean, String?>>(1) }
                 if (top != lastTop[0]) {
                     if (lastTop[0] != null && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
                     lastTop[0] = top
                 }
                 LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (short) item(key = "header") { Column { header() } }
                     val row: LazyListScope.(List<ConciergeChat>, Boolean) -> Unit = { list, isArchived ->
                         items(list, key = { (if (isArchived) "a:" else "t:") + it.id }) { chat ->
                             TopicRow(
@@ -219,10 +226,12 @@ internal fun ChatDrawer(
 }
 
 @Composable
-private fun DrawerContainer(colors: DrawerColors, content: @Composable () -> Unit) {
+private fun DrawerContainer(colors: DrawerColors, content: @Composable (short: Boolean) -> Unit) {
     val border = if (LocalWide.current) Modifier.border(0.5.dp, colors.hair) else Modifier
     Surface(color = colors.board, modifier = Modifier.fillMaxSize().then(border)) {
-        Box(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets)) { content() }
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets).readableColumn()) {
+            content(maxHeight < 360.dp)
+        }
     }
 }
 
