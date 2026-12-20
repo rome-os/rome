@@ -462,17 +462,11 @@ export async function buildConciergeTools(
     !onConnection ||
     (service.deps.reactInChat !== undefined &&
       (service.deps.takesReaction?.(context.getThreadContext()?.channel ?? "") ?? true));
-  // What the running turn's tools may reach (docs/design/access.md). A
-  // community account's turn, or one an outside event started, reads only
-  // this chat's tasks and changes nothing about the Concierge.
+  // What the running turn's tools may reach (docs/design/access.md). Which
+  // tools a turn with limited tools may call is checked before any runs; those
+  // it may call read only this chat's tasks.
   const turnTier = () => context.getTurnTier?.() ?? "rome";
-  const refuseLimited = (what: string) => {
-    if (isLimitedTier(turnTier())) {
-      throw new Error(
-        `Not ${what}: a turn a community account or an outside event started cannot do that. Say so in one short line.`,
-      );
-    }
-  };
+  const limited = () => isLimitedTier(turnTier());
 
   // The connection chat this session is in, for a turn whose thread does not
   // name it, as a task's report does.
@@ -627,6 +621,18 @@ export async function buildConciergeTools(
         `Task chat ${chatId} belongs to another Concierge chat (${other.name}). ` +
           "Start a task here with chat_start; read that chat with chat_read first to reuse what it found.",
       );
+    }
+    return chat;
+  };
+
+  // A task chat this chat started, by the row that says so, for a turn with
+  // limited tools. Any other chat is refused alike, naming none.
+  const requireTaskOfThisChat = async (chatId: string) => {
+    const { chatId: here } = currentTurn();
+    const found = await tasks.repo.getWithChat(chatId);
+    const chat = found?.conciergeChat.id === here ? await webchatRepo.getSession(chatId) : null;
+    if (chat?.triggerKind !== TASK_CHAT_TRIGGER_KIND) {
+      throw new Error(`No task chat ${chatId} started from this chat. chat_list lists them.`);
     }
     return chat;
   };
@@ -1382,7 +1388,6 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("brief_configure", input, async (args) => {
-          refuseLimited("changed");
           if (briefRunId())
             throw new Error("A proactive input cannot change the owner's notification consent");
           const { chatId } = currentTurn();
@@ -1637,7 +1642,6 @@ export async function buildConciergeTools(
           // Read before any await: a message merged into the turn may change
           // who it acts for.
           const actor = context.getTurnActor?.();
-          if (turnTier() === "event") refuseLimited("started");
           const turn = currentTurn();
           // One request splits into one task per independent part, but a
           // turn that starts many is merging or over-splitting.
@@ -1865,12 +1869,11 @@ export async function buildConciergeTools(
       handler: (input) =>
         runTool("chat_send", input, async (args) => {
           const sender = context.captureTaskInput?.();
-          // A community account may pass words on to this chat's tasks; what
-          // an outside event says never reaches a task as a request.
-          if (turnTier() === "event") refuseLimited("sent");
           currentTurn();
           const chatId = requireString(args, "chatId");
-          const chat = await requireOwnTaskChat(chatId);
+          const chat = limited()
+            ? await requireTaskOfThisChat(chatId)
+            : await requireOwnTaskChat(chatId);
           const task = await tasks.repo.findBySession(chatId);
           const text = requireString(args, "text");
           // The guardian message whose words go on. It shows working while
@@ -2007,8 +2010,8 @@ export async function buildConciergeTools(
         runTool("chat_read", input, async (args) => {
           const chatId = requireString(args, "chatId");
           // A turn with limited tools reads only the tasks this chat started.
-          const chat = isLimitedTier(turnTier())
-            ? await requireOwnTaskChat(chatId)
+          const chat = limited()
+            ? await requireTaskOfThisChat(chatId)
             : await requireReadableChat(chatId);
           const limit =
             typeof args.last === "number"
@@ -2099,9 +2102,9 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("chat_stop", input, async (args) => {
-          if (turnTier() === "event") refuseLimited("stopped");
           const chatId = requireString(args, "chatId");
-          await requireOwnTaskChat(chatId);
+          if (limited()) await requireTaskOfThisChat(chatId);
+          else await requireOwnTaskChat(chatId);
           // The task ends stopped, whether or not it was running.
           return { stopped: await stopTask(chatId) };
         }),
@@ -2144,7 +2147,6 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("chat_update", input, async (args) => {
-          refuseLimited("changed");
           const chatId = requireString(args, "chatId");
           await requireOwnTaskChat(chatId);
           const name = args.name === undefined ? undefined : requireChatName(args, "name");
@@ -2267,10 +2269,7 @@ export async function buildConciergeTools(
         runTool("chat_list", input, async (args) => {
           // A turn with limited tools lists only the tasks this chat started,
           // and so does a turn on a connection unless it asks for every chat.
-          const onlyHere =
-            args.here === true ||
-            isLimitedTier(turnTier()) ||
-            (onConnection && args.here !== false);
+          const onlyHere = args.here === true || limited() || (onConnection && args.here !== false);
           const wanted = CONCIERGE_TASK_STATUSES.find((status) => status === args.status);
           const { chatId: here } = currentTurn();
           const owner = await ownerHere();
@@ -2357,7 +2356,6 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("topic_start", input, async (args) => {
-          refuseLimited("started");
           currentTurn();
           const chat = await service.startTopicChat(await ownerHere(), requireString(args, "name"));
           const link = onConnection
@@ -2455,7 +2453,6 @@ export async function buildConciergeTools(
             args.notes !== undefined ||
             args.addDecisions !== undefined ||
             args.removeDecisions !== undefined;
-          refuseLimited("changed");
           // Several team members' messages in one turn act for no one, but
           // are still the team's own words (docs/design/access.md).
           const byTeam = isPerson(actor) || (actor === undefined && turnTier() === "team");
@@ -2618,8 +2615,6 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("connect_card", input, async (args) => {
-          // What is connected is the guardian's to know.
-          refuseLimited("shown");
           assertPublication();
           const wanted = requireString(args, "service");
           const { chatId, turnId } = currentTurn();

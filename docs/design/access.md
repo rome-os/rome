@@ -69,7 +69,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 13. **Its answer for a message also gives the tier of the turn that message starts.** The guardian and a member give team, a community account gives community. Rome names the tier of a turn it starts itself, event when something from outside started it. Partly checked: the event turns that Rome names are the Concierge's mail alerts, digests and briefs, and what an app or another agent sends into a Concierge chat.
 14. **In a turn with limited tools, the shell, file writes and file reads are refused before they run.** The one file read it may make is of a file someone sent in its own chat, and a page it fetches is never this machine or its network. On Codex, every command is refused, so the turn reads no file at all.
 15. **A turn with limited tools calls only its tier's short list of actions.** Every other action reads as unknown to it, the personal-data and device actions included.
-16. **A turn with limited tools starts no task, changes no settings and sets no check.** A community turn may pass words on to a task its own chat started, and an event turn may not.
+16. **A turn with limited tools calls only its tier's list of Rome's own tools, checked before any runs.** So it starts no task, changes no settings, sets no check and shows no connect card, and a refusal names nothing. A community turn may pass words on to a task its own chat started, and an event turn may not.
 17. **A turn of several team members' messages counts as the team's own words.** It acts for no one, but it may change a chat's settings as one member's message may.
 
 ## What it uses

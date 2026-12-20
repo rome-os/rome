@@ -19,6 +19,12 @@ import { askUserTools, type DeferTool } from "./ask-user-tools.js";
 import { romeToolRunner } from "./rome-tool-runner.js";
 import { skillTools } from "./skill-tools.js";
 import { subagentTools } from "./subagent-tools.js";
+import { mayCallRomeTool } from "../domain/turn-tier.js";
+
+/** What a turn with limited tools hears for a tool it may not call. It names
+ *  nothing, so a refusal tells nothing. */
+const LIMITED_REFUSAL =
+  "Refused: a turn a community account or an outside event started cannot use this tool. Say in one short line that you can't do that here.";
 
 export interface RomeToolsOptions {
   /** The turns the tools serve. */
@@ -77,6 +83,10 @@ export function createRomeTools(options: RomeToolsOptions): RomeTools {
           content: [{ type: "text", text: `Unknown tool: ${name}` }],
           isError: true,
         };
+      }
+      // One check before any tool runs, so a refused one reads nothing.
+      if (!mayCallRomeTool(turn.tier(), name)) {
+        return { content: [{ type: "text", text: LIMITED_REFUSAL }], isError: true };
       }
       return await tool.handler(input, context);
     },

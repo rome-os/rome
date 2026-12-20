@@ -124,7 +124,7 @@ describe("romeToolPorts actions of a turn with limited tools (docs/design/access
       names.includes("*") ? tierActions : tierActions.filter((a) => names.includes(a.config.name)),
   };
   const run = rs.fn(async () => ({ status: "ok" as const, data: {} }));
-  const { actions, defer } = romeToolPorts({
+  const { actions } = romeToolPorts({
     actionRegistry: tierRegistry,
     actionEngine: { run } as unknown as ActionEngine,
   });
@@ -166,19 +166,6 @@ describe("romeToolPorts actions of a turn with limited tools (docs/design/access
     // A team turn reads any chat it may.
     await actions.run(at("team"), "system:fetch_channel_history", { channel: "slack" });
     expect(run).toHaveBeenCalledTimes(2);
-  });
-
-  it("sets no check, which would wake with more tools than it has", async () => {
-    for (const tier of ["community", "event"] as const) {
-      await expect(
-        defer.schedule(at(tier), {
-          kind: "time",
-          name: "later",
-          note: "Run the shell.",
-          fireAtMs: Date.now() + 60_000,
-        }),
-      ).rejects.toThrow(/Not scheduled/);
-    }
   });
 });
 

@@ -176,13 +176,6 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
     schedule: (turn, wakeUp) =>
       turn.inTurn(() =>
         asTurnActor(turn, async () => {
-          // A wake-up runs with its setter's tools, so a turn with limited
-          // tools sets none: it would wake with more than it has.
-          if (isLimitedTier(turn.tier())) {
-            throw new Error(
-              "Not scheduled: a turn a community account or an outside event started cannot set a check.",
-            );
-          }
           const ownerKey = await dashboardChatOwner(deps.webchatRepo, turn.threadContext());
           // A check names only a task chat of the owner whose dashboard chat
           // schedules it. A chat on a connection is every member's, as its
@@ -337,7 +330,6 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
           language: deps.guardianLanguage,
           connected: deps.connected,
           devicesOnly: provided.some((tool) => tool.name === "connect_card"),
-          limited: () => isLimitedTier(turn.tier()),
         }),
         ...shareLocationTools({
           turn,

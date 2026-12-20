@@ -11,15 +11,20 @@ export interface ChatHistory {
 }
 
 /** The chat reads Rome hands this app. Dream reads chats only through them,
- *  so a host that offers none fails the run rather than reading nothing. */
+ *  so a host that offers none fails the run rather than reading nothing.
+ *  What someone outside the team said is left out of every transcript here,
+ *  so no reader of Dream's ever takes it into memory
+ *  (docs/design/access.md). */
 export function chatReadsOf(appContext: Pick<RomeAppContext, "repositories">): ChatReads {
   const chats = appContext.repositories?.chats;
   if (!chats?.recentChats || !chats.transcript || !chats.traces) {
     throw new Error("Dream reads chats through Chats, and this host offers no chat reads");
   }
+  const transcript = chats.transcript.bind(chats);
   return {
     recentChats: chats.recentChats.bind(chats),
-    transcript: chats.transcript.bind(chats),
+    transcript: async (sessionId, input) =>
+      (await transcript(sessionId, input)).filter((line) => line.fromTeam !== false),
     traces: chats.traces.bind(chats),
   };
 }

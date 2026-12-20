@@ -25,7 +25,7 @@ import {
 } from "../core/hook-recursion.js";
 import { createLogger, type Logger } from "../logger.js";
 import { wrapHookSpan } from "../telemetry.js";
-import type { TurnLifecycle, TurnLifecycleListener } from "../agent/index.js";
+import type { EndedAgentTurn, TurnLifecycle, TurnLifecycleListener } from "../agent/index.js";
 
 const log = createLogger("agent-lifecycle");
 
@@ -98,8 +98,15 @@ export class AppTurnHooks implements TurnLifecycleListener {
     return dispatchToAppHooks(this.startedHooks, event, getCurrentOrCreateHookInvocationContext());
   }
 
-  ended(event: AgentTurnFinishedEvent): HookDispatchResult {
-    return dispatchToAppHooks(this.finishedHooks, event, getCurrentOrCreateHookInvocationContext());
+  ended(event: EndedAgentTurn): HookDispatchResult {
+    // What Rome adds for itself stays in Rome: an app hears the SDK's event,
+    // never whom a limited turn acted for.
+    const { handedOn: _handedOn, limited: _limited, ...forApps } = event;
+    return dispatchToAppHooks(
+      this.finishedHooks,
+      forApps,
+      getCurrentOrCreateHookInvocationContext(),
+    );
   }
 }
 

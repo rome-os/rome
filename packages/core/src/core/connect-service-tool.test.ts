@@ -36,26 +36,6 @@ describe("connect_service", () => {
     expect(result.content[0]!.text).toContain("Settings › Connections");
   });
 
-  it("tells a turn with limited tools nothing of what is connected", async () => {
-    const connected = rs.fn(() => true);
-    const deviceState = rs.fn(() => undefined);
-    const [tool] = connectServiceTools({
-      widgets: "plain_text",
-      hasSpeaker: true,
-      connected,
-      deviceState,
-      devices: [{ kind: "apple_health", label: "Apple Health" }],
-      limited: () => true,
-    });
-    for (const kind of ["github", "apple_health"]) {
-      const result = await tool!.handler({ kind });
-      expect(result.isError).toBe(true);
-      expect(result.content[0]!.text).toContain("Refused");
-    }
-    expect(connected).not.toHaveBeenCalled();
-    expect(deviceState).not.toHaveBeenCalled();
-  });
-
   it("refuses a kind Rome does not connect itself", async () => {
     const { result } = await call("card", { kind: "notion" });
     expect(result.isError).toBe(true);

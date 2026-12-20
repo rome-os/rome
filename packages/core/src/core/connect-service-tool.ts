@@ -55,9 +55,6 @@ export function connectServiceTools(input: {
   devicesOnly?: boolean;
   /** Whether a connection of `kind` gives Rome access, working or broken. */
   connected?: (kind: string) => boolean;
-  /** Whether the running turn's tools are limited (docs/design/access.md):
-   *  then it tells nothing of what is connected. */
-  limited?: () => boolean;
 }): RomeTool[] {
   const widgetsShow = input.widgets === "card";
   const devices = input.devices ?? [];
@@ -86,17 +83,6 @@ export function connectServiceTools(input: {
         if (!input.hasSpeaker) {
           return {
             content: [{ type: "text", text: "connect_service is unavailable in a forked turn." }],
-            isError: true,
-          };
-        }
-        if (input.limited?.()) {
-          return {
-            content: [
-              {
-                type: "text",
-                text: "Refused: a turn a community account or an outside event started cannot connect a service. Say so in one short line.",
-              },
-            ],
             isError: true,
           };
         }

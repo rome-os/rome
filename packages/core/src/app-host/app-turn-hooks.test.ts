@@ -93,6 +93,26 @@ describe("AppTurnHooks", () => {
     expect(calls[0].actor).toBeUndefined();
   });
 
+  it("hands an app the SDK's event, without what Rome keeps for itself", async () => {
+    const observer = await createHookDir("observer");
+    const dispatcher = new AppTurnHooks();
+    await dispatcher.loadFromCatalog(
+      catalogWithHooks([hookRef("app.observer", "agent-turn-finished", observer)]),
+    );
+    dispatcher.ended({
+      ...finishedEvent(),
+      handedOn: true,
+      limited: {
+        tier: "community",
+        actor: { kind: "community", account: { platform: "discord", id: "tao" } },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const [heard] = (globalThis as LifecycleHookGlobal).__agentLifecycleHookEvents ?? [];
+    expect(heard?.event).not.toHaveProperty("limited");
+    expect(heard?.event).not.toHaveProperty("handedOn");
+  });
+
   it("isolates lifecycle payload mutations between app hooks", async () => {
     const mutator = await createHookDir(
       "mutator",

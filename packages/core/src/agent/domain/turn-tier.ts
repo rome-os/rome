@@ -34,6 +34,46 @@ export function isLimitedTier(tier: TurnTier): tier is "community" | "event" {
   return tier === "community" || tier === "event";
 }
 
+/** The tools that find and call actions, whose own list a limited turn reads. */
+const ACTION_TOOLS = ["list_actions", "read_action", "search_actions", "execute_action"];
+
+/**
+ * The Rome tools a turn with limited tools may call; it may call no other.
+ * Each that reads anything holds the turn to its own chat. A community
+ * account may pass words on to this chat's tasks; an outside event may not,
+ * and may publish the brief it carries.
+ */
+const LIMITED_ROME_TOOLS: Readonly<Record<"community" | "event", ReadonlySet<string>>> = {
+  community: new Set([
+    ...ACTION_TOOLS,
+    "say",
+    "react",
+    "ask_question",
+    "show_card",
+    "card_forward",
+    "chat_list",
+    "chat_read",
+    "chat_send",
+    "chat_stop",
+  ]),
+  event: new Set([
+    ...ACTION_TOOLS,
+    "say",
+    "react",
+    "ask_question",
+    "show_card",
+    "card_forward",
+    "chat_list",
+    "chat_read",
+    "brief_publish",
+  ]),
+};
+
+/** Whether a turn of `tier` may call Rome tool `name`. Every tool, unless its tools are limited. */
+export function mayCallRomeTool(tier: TurnTier, name: string): boolean {
+  return !isLimitedTier(tier) || LIMITED_ROME_TOOLS[tier].has(name);
+}
+
 /** Whether inputs of tiers `a` and `b` run with the same tools, so one may join a turn of the other. */
 export function sameTools(a: TurnTier, b: TurnTier): boolean {
   return isLimitedTier(a) || isLimitedTier(b) ? a === b : true;
