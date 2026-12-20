@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -370,6 +372,9 @@ fun ChatScreen(
     val main = chats.any { it.main && it.id == store.sessionId }
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
+    // On a landscape cover screen the keyboard can push the editor under the header.
+    val compact = LocalWindowInfo.current.containerDpSize.height < WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp
+    val compactEditing = compact && WindowInsets.isImeVisible
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
         // The composer floats over the transcript's foot, as on iOS: the transcript runs on under
         // it, seen blurred through its glass, and its last row rests above it.
@@ -489,7 +494,9 @@ fun ChatScreen(
             }
             Box(Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).onSizeChanged { composerHeight = with(density) { it.height.toDp() } }) {
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                    Column {
+                    // Keep the field and Send at the bottom. Scroll up to attachments and replies.
+                    val previews = if (compactEditing) Modifier.verticalScroll(rememberScrollState(), reverseScrolling = true) else Modifier
+                    Column(previews) {
                         notice?.invoke()
                         if (footer != null) footer() else Composer(
                             store = store,
@@ -497,6 +504,7 @@ fun ChatScreen(
                             running = state.running,
                             stopping = state.stopping,
                             inThread = layer != null,
+                            compactEditing = compactEditing,
                             onSent = {
                                 // The guardian's own message brings the list to it. Under a reply chain the
                                 // chat stays where it is; the chain shows the send at its end.
@@ -516,9 +524,6 @@ fun ChatScreen(
     reporting?.let { target ->
         key(target) { ReportSheet(target, send = { note -> store.sendReport(target, note) }, onDismiss = store::endReport) }
     }
-    // On a landscape cover screen the keyboard can push the editor under the header.
-    val compact = LocalWindowInfo.current.containerDpSize.height < WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp
-    val compactEditing = compact && WindowInsets.isImeVisible
     val content = if (compactEditing) Modifier.fillMaxSize().statusBarsPadding() else Modifier.fillMaxSize()
     if (header == null) {
         Scaffold(

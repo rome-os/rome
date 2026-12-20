@@ -142,6 +142,7 @@ fun Composer(
     stopping: Boolean = false,
     /** A reply chain is in focus: a send with no reply picked goes to it. */
     inThread: Boolean = false,
+    compactEditing: Boolean = false,
     onSent: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -331,10 +332,10 @@ fun Composer(
         text.isNotEmpty() && width > 0 && measurer.measure(text, textStyle, constraints = Constraints(maxWidth = width)).lineCount > FOLDED_LINES
     }
     LaunchedEffect(overflows) { if (!overflows) expanded = false }
-    val showsExpansion = (overflows || expanded) && !listening
+    val showsExpansion = (overflows || expanded) && !listening && !compactEditing
     // As on iOS: one line with + and Send beside the text while it rests; once it has focus,
     // more lines, photos or dictation, the text takes the full width and the controls a row below.
-    val rows = focused || multiline || '\n' in text || picked.isNotEmpty() || files.preparing || dictation != null
+    val rows = !compactEditing && (focused || multiline || '\n' in text || picked.isNotEmpty() || files.preparing || dictation != null)
     val send = send@{
         if (dictation != null || !composer.send()) return@send
         sentAt = SystemClock.uptimeMillis()
@@ -368,7 +369,11 @@ fun Composer(
                         readOnly = listening,
                         textStyle = textStyle,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (expanded) EXPANDED_LINES else FOLDED_LINES),
+                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = when {
+                            compactEditing -> 2
+                            expanded -> EXPANDED_LINES
+                            else -> FOLDED_LINES
+                        }),
                         decorator = TextFieldDecorator { inner ->
                             Box {
                                 if (text.isEmpty()) {

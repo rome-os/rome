@@ -12,7 +12,7 @@ class FoldableTest(ChatFixture):
         self.assertIn("Open menu", self.chat)
         self.addCleanup(adb, "shell", "cmd", "device_state", "state", "reset")
         adb("shell", "cmd", "device_state", "state", "1")
-        book = screen("Chat", "Message", "Local Rome, settings")
+        book = screen("Chat", "Message", "Local Rome, settings", ready=lambda items: "Open menu" not in items)
         self.assertNotIn("Open menu", book)
         self.assertLessEqual(book["Chat"][0][2], width // 2)
         self.assertGreaterEqual(book["Message"][0][0], width // 2)
@@ -28,7 +28,7 @@ class FoldableTest(ChatFixture):
         screen("Saturday", "Send")
         adb("emu", "sensor", "set", "acceleration", "9.77:0:0")
         # The former width is the height after rotation.
-        tabletop = screen("Chat", "Saturday", "Send")
+        tabletop = screen("Chat", "Saturday", "Send", ready=lambda items: items["Chat"][0][1] >= width // 2)
         self.assertGreaterEqual(tabletop["Chat"][0][1], width // 2)
         self.assertLessEqual(tabletop["Send"][0][3], width // 2)
         self.assertIn("mInputShown=true", adb("shell", "dumpsys", "input_method"))

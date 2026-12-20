@@ -67,7 +67,7 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, timeout=15).strip()
 
 
-def screen(*labels):
+def screen(*labels, ready=lambda items: True):
     deadline = time.monotonic() + 12
     items = {}
     while True:
@@ -79,7 +79,7 @@ def screen(*labels):
                 label = node.get("text") or node.get("content-desc")
                 if label:
                     items.setdefault(label, []).append(tuple(map(int, re.findall(r"-?\d+", node.get("bounds")))))
-            if all(label in items for label in labels):
+            if all(label in items for label in labels) and ready(items):
                 return items
         if time.monotonic() >= deadline:
             raise AssertionError(f"Expected {labels} on screen, found {list(items)}")
