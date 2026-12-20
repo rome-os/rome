@@ -40,6 +40,7 @@ export function TileConnect({
   resume,
   onConnected,
   cancelOnLeave = false,
+  chatId,
   onRefresh,
   onFlash,
 }: {
@@ -64,6 +65,8 @@ export function TileConnect({
   /** Cancel the setup when the tile goes away, so a new account cannot
    *  connect after the guardian left the pane that asked for it. */
   cancelOnLeave?: boolean;
+  /** The chat that asked for the account, which Rome tells once it connects. */
+  chatId?: string;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
@@ -92,6 +95,7 @@ export function TileConnect({
     startAt: start,
     activeCid: live,
     cancelOnLeave,
+    chatId,
     onDone: (connectionId) => finished(connectionId),
   });
 
@@ -195,13 +199,14 @@ export function TileConnect({
     if (failure) onFlash(failure);
     close();
   }, [ended, failure, onFlash, close]);
-  // The tile goes back to Connect, and the list reads again when the guardian
-  // returns from the page.
+  // The tile goes back to Connect, and the page reads its list again, as it
+  // learns of the connection only from there.
   useEffect(() => {
     if (!handedOff) return;
     setHandedOff(false);
     close();
-  }, [handedOff, close]);
+    onRefresh();
+  }, [handedOff, close, onRefresh]);
   // A setup the server lost (a restart, say) leaves the runner empty.
   const lost = started && !setup.busy && !setup.cid && !setup.state && !setup.error;
   useEffect(() => {
@@ -263,7 +268,15 @@ export function TileConnect({
         <span className="flex shrink-0 items-center gap-2">
           {blockedPage ? (
             <Button asChild size="sm" variant="outline">
-              <a href={blockedPage} target="_blank" rel="noreferrer">
+              <a
+                href={blockedPage}
+                target="_blank"
+                rel="noreferrer"
+                // A page with no setup behind it is handed off once followed.
+                onClick={() => {
+                  if (!followable) setHandedOff(true);
+                }}
+              >
                 {t("connections.openPlatform", { name })}
               </a>
             </Button>

@@ -23,10 +23,22 @@ export function refreshConciergeConnectors(client: QueryClient) {
   return client.invalidateQueries({ queryKey: CONCIERGE_CONNECTORS_QUERY_KEY });
 }
 
-/** `service`'s entry in the list, or undefined while the list is not read or has none. */
+/**
+ * The entry a card for `service` is about, or undefined while the list is not
+ * read or has none. With `origin`, only that provider's rows (Rome's own or
+ * Composio's) count. Of several
+ * accounts it is about the first that does not work, as the server picks it for
+ * a card; the first once all work.
+ */
 export function connectorOf(
   list: ConciergeConnectorsResponse | undefined,
   service: string,
+  origin?: ConciergeConnectorDto["origin"],
 ): ConciergeConnectorDto | undefined {
-  return list?.connectors.find((entry) => entry.service === service);
+  const rows =
+    list?.connectors.filter(
+      (entry) => entry.service === service && (!origin || entry.origin === origin),
+    ) ?? [];
+  const broken = rows.filter((entry) => entry.state !== "working");
+  return broken.find((entry) => entry.origin === "connection") ?? broken[0] ?? rows[0];
 }
