@@ -88,8 +88,8 @@ sealed interface Row {
      */
     data class TaskAsk(override val key: String, val chatId: String, val title: String, val card: JsonObject?, val latest: Boolean) : Row
     data class Approval(override val key: String, val part: ApprovalPart) : Row
-    /** A card described as data; one the agent waits on folds to a [Settled] line once answered. */
-    data class Widget(override val key: String, val messageId: String, val part: WidgetPart) : Row
+    /** A card described as data. A connect card keeps its contents and shows the answer below them. */
+    data class Widget(override val key: String, val messageId: String, val part: WidgetPart, val answer: JsonElement? = null) : Row
     /** A routine the Chat proposed: Turn it on makes it here. */
     data class RoutineDraft(override val key: String, val part: RoutineDraftPart) : Row
     /** A question card that was answered or dismissed, folded to one line. */
@@ -219,11 +219,12 @@ object Transcript {
                     }
                     is Part.Approval -> rows += Row.Approval(key, part.part)
                     is Part.Widget -> {
-                        val answer = answers[message.id] ?: answers[part.part.toolUseId]
-                        rows += if (part.part.waits && answer != null) {
-                            Row.Settled(key, part.part.question ?: part.part.text, outcome(answer))
+                        val widget = part.part
+                        val answer = if (widget.waits) answers[message.id] ?: answers[widget.toolUseId] else null
+                        rows += if (answer != null && widget.componentId != "connect-card") {
+                            Row.Settled(key, widget.question ?: widget.text, outcome(answer))
                         } else {
-                            Row.Widget(key, message.id, part.part)
+                            Row.Widget(key, message.id, widget, answer)
                         }
                     }
                     is Part.RoutineDraft -> rows += Row.RoutineDraft(key, part.part)

@@ -283,6 +283,7 @@ fun WidgetRow(row: TranscriptRow.Widget, store: ChatStore) {
             ui = row.part.ui,
             bind = row.part.bind,
             waits = row.part.waits,
+            answer = row.answer,
             onEvent = { name, context -> store.cardEvent(row.messageId, name, context) },
             read = { path -> store.appRead(row.part.appId, path) },
         )
