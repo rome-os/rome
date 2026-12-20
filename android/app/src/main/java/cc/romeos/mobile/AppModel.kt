@@ -33,6 +33,7 @@ import cc.romeos.mobile.update.AppUpdater
 import cc.romeos.mobile.update.ReleaseFeed
 import coil3.SingletonImageLoader
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -501,7 +502,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun failedToOpen(error: AuthError) {
         // Cloud expiry already started sign-out, including its local write and retry.
         if (error == AuthError.CloudUnauthorized) return
-        if (error == AuthError.Network && retryOpen()) return
+        if ((error == AuthError.Network || error == AuthError.ServiceUnavailable) && retryOpen()) return
         _phase.value = Phase.Failed(if (error == AuthError.Network && Connectivity.offline()) AuthError.Offline else error)
     }
 
@@ -677,15 +678,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             currentCoroutineContext().ensureActive()
-            // The Rome did not answer while its preview shows: tried again, the preview kept.
-            if (workspace === held && (e !is ApiException || e.status >= 500) && retryOpen()) {
+            val unavailable = e is ApiException && Http.isServiceUnavailable(e.status)
+            // Keep the preview and retry when the Rome is busy or unreachable.
+            if (workspace === held && (e !is ApiException || unavailable) && retryOpen()) {
                 shown = true
                 return
             }
             // Restarting into the upgrade this phone started: it opens again once the upgrade lands.
             _phase.value = when {
                 romeUpdate.status.value.isUnderway -> Phase.NoRome(Phase.NoRome.Wait.Updating)
+                unavailable -> Phase.Failed(AuthError.ServiceUnavailable)
                 e !is ApiException && Connectivity.offline() -> Phase.Failed(AuthError.Offline)
+                e is IOException && e !is ApiException -> Phase.Failed(AuthError.Network)
                 else -> Phase.Failed(null)
             }
         } finally {

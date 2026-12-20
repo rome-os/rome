@@ -31,10 +31,12 @@
     <string name="error_access_denied">你没有这个 Rome 的访问权限</string>
     <string name="error_not_owner">先在浏览器中登录一次这个 Rome，再试一次</string>
     <string name="error_session_rejected">登录未完成</string>
-    <string name="error_network">连接不上 Rome Cloud</string>
+    <string name="error_network">连接失败</string>
+    <string name="error_service_unavailable">服务暂时不可用</string>
+    <string name="try_again_later">请稍后重试</string>
     <string name="error_invalid_response">收到的登录信息无效</string>
     <string name="error_connection_timeout">连接超时</string>
-    <string name="error_instance_unreachable">无法连接你的 Rome</string>
+    <string name="error_open_rome">无法打开你的 Rome</string>
 
     <string name="chat">Chat</string>
     <string name="topic_chats">话题聊天</string>

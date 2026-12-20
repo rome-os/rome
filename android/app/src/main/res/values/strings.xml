@@ -32,10 +32,12 @@
     <string name="error_access_denied">No access to this Rome</string>
     <string name="error_not_owner">Sign in to this Rome once in a browser, then try again</string>
     <string name="error_session_rejected">Sign-in did not finish</string>
-    <string name="error_network">Could not reach Rome Cloud</string>
+    <string name="error_network">Connection failed</string>
+    <string name="error_service_unavailable">Service temporarily unavailable</string>
+    <string name="try_again_later">Try again later</string>
     <string name="error_invalid_response">Invalid sign-in response</string>
     <string name="error_connection_timeout">Connection timed out</string>
-    <string name="error_instance_unreachable">Can\'t reach your Rome</string>
+    <string name="error_open_rome">Could not open your Rome</string>
 
     <string name="chat">Chat</string>
     <string name="topic_chats">Topic chats</string>
