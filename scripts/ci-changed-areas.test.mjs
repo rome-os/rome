@@ -27,7 +27,7 @@ const TEST_CONFIGS = [
   "vitest.config.mts",
 ];
 
-test("changedFiles preserves quoted names and both sides of a move", (t) => {
+function testRepo(t) {
   const cwd = mkdtempSync(join(tmpdir(), "rome-ci-paths-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) =>
@@ -49,7 +49,60 @@ test("changedFiles preserves quoted names and both sides of a move", (t) => {
   git("init", "--quiet");
   git("config", "core.quotePath", "true");
   git("commit", "--quiet", "--allow-empty", "-m", "baseline");
+  const moduleUrl = new URL("./ci-changed-areas.mjs", import.meta.url).href;
+  const changed = (head, event = "pull_request") =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { changedFiles } from ${JSON.stringify(moduleUrl)};
+         process.stdout.write(JSON.stringify(changedFiles()));`,
+        ],
+        {
+          cwd,
+          encoding: "utf8",
+          env: { ...process.env, GITHUB_EVENT_NAME: event, CI_PR_HEAD: head },
+        },
+      ),
+    );
+  return { cwd, git, changed };
+}
+
+test("a PR excludes web changes merged into main after the event base", (t) => {
+  const { cwd, git, changed } = testRepo(t);
   const base = git("rev-parse", "HEAD").trim();
+  const ios = "ios/RomeTests/LiveResyncTests.swift";
+  mkdirSync(join(cwd, "ios/RomeTests"), { recursive: true });
+  writeFileSync(join(cwd, ios), "// test\n");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "change iOS");
+  const head = git("rev-parse", "HEAD").trim();
+  assert.deepEqual(changed(head), []);
+
+  git("checkout", "--quiet", "--detach", base);
+  mkdirSync(join(cwd, "packages/web"), { recursive: true });
+  writeFileSync(join(cwd, "packages/web/index.ts"), "export {};\n");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "change web");
+  git("merge", "--quiet", "--no-edit", head);
+
+  const files = changed(head);
+  assert.deepEqual(files, [ios]);
+  assert.equal(checksForFiles(files).web, false);
+  assert.deepEqual(changed(base), []);
+  assert.deepEqual(changed(head, "push"), []);
+});
+
+test("changedFiles preserves quoted names and both sides of a move", (t) => {
+  const { cwd, git, changed } = testRepo(t);
+  function mergeLatest() {
+    const head = git("rev-parse", "HEAD").trim();
+    git("checkout", "--quiet", "--detach", "HEAD^");
+    git("merge", "--quiet", "--no-ff", "--no-edit", head);
+    return changed(head);
+  }
   const paths = [
     "packages/web/src/中文.ts",
     "packages/web/src/tab\tname.ts",
@@ -66,29 +119,14 @@ test("changedFiles preserves quoted names and both sides of a move", (t) => {
   git("add", "--", ".");
   git("commit", "--quiet", "-m", "add paths");
 
-  const moduleUrl = new URL("./ci-changed-areas.mjs", import.meta.url).href;
-  const changed = (sha) =>
-    JSON.parse(
-      execFileSync(
-        process.execPath,
-        [
-          "--input-type=module",
-          "-e",
-          `import { changedFiles } from ${JSON.stringify(moduleUrl)};
-         process.stdout.write(JSON.stringify(changedFiles()));`,
-        ],
-        { cwd, encoding: "utf8", env: { ...process.env, CI_BASE: sha } },
-      ),
-    );
-  const files = changed(base);
+  const files = mergeLatest();
   assert.deepEqual(files.sort(), paths.sort());
   assert.deepEqual(areasForFiles(files), { core: false, web: true, rest: true });
 
-  const beforeMove = git("rev-parse", "HEAD").trim();
   mkdirSync(join(cwd, "android"));
   git("mv", paths[0], "android/Example.kt");
   git("commit", "--quiet", "-m", "move across projects");
-  assert.deepEqual(changed(beforeMove).sort(), ["android/Example.kt", paths[0]]);
+  assert.deepEqual(mergeLatest().sort(), ["android/Example.kt", paths[0]]);
   assert.deepEqual(changed("0".repeat(40)), []);
 });
 
@@ -348,8 +386,9 @@ async function workflowJobs() {
 
 test("main pushes run all workspace checks for Docker releases", async () => {
   const scope = (await workflowJobs()).get("scope");
-  assert.match(scope, /^ +CI_BASE: \$\{\{ github\.event\.pull_request\.base\.sha \}\}$/m);
-  const files = changedFiles({ GITHUB_EVENT_NAME: "push", CI_BASE: "" });
+  assert.match(scope, /^ +CI_PR_HEAD: \$\{\{ github\.event\.pull_request\.head\.sha \}\}$/m);
+  assert.match(scope, /^ +fetch-depth: 2$/m);
+  const files = changedFiles({ GITHUB_EVENT_NAME: "push", CI_PR_HEAD: "" });
   assert.deepEqual(checksForFiles(files), { ...allAreas(), lint: true, iosMinimum: false });
 });
 
