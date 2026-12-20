@@ -726,11 +726,14 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       clearNewChatDraft();
       skipNextDraftSaveRef.current = clearsOptimistically && (inputText !== "" || skill !== null);
     }
+    // The draft's change count once this send cleared it: a failed send
+    // puts its reply back only if the guardian changed nothing since.
+    let clearedAt: number | undefined;
     if (clearsOptimistically) {
       setInputText("");
       setPendingUploads([]);
       setDraftSkill(null);
-      replyDraft?.clear();
+      clearedAt = replyDraft?.clear();
     }
     setHint((current) => pickComposerHint(hints, current));
     try {
@@ -796,7 +799,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
         setPendingUploads(uploads);
         setDraftSkill(skill);
         if (snapshot.replyTo || comments.length > 0) {
-          replyDraft?.restore(snapshot.replyTo, undefined, comments);
+          replyDraft?.restore(snapshot.replyTo, clearedAt, comments);
         }
       }
       // Nothing to restore otherwise — a cancelled or failed upload never

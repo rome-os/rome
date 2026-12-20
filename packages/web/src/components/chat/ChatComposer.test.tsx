@@ -19,7 +19,7 @@ import {
   type ChatComposerSendControls,
 } from "./ChatComposer";
 import { ReplyDraftHarness } from "./reply/reply-draft-harness";
-import type { ReplyTarget } from "./reply/reply-draft";
+import { type ReplyDraft, type ReplyTarget, useReplyDraft } from "./reply/reply-draft";
 
 // The composer reads this once each time it renders.
 const composerRenders = rs.hoisted(() => ({ count: 0 }));
@@ -1287,6 +1287,11 @@ describe("composer model picker in an open chat", () => {
 
 describe("composer reply", () => {
   const reply: ReplyTarget = { messageId: "a1", author: "agent", preview: "Fly to Lisbon." };
+  let replyDraft: ReplyDraft | null = null;
+  function GrabReplyDraft() {
+    replyDraft = useReplyDraft();
+    return null;
+  }
 
   function renderWithReply(onSend: ChatComposerProps["onSend"]) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -1299,6 +1304,7 @@ describe("composer reply", () => {
         <QueryClientProvider client={queryClient}>
           <ReplyDraftHarness initial={reply}>
             <ChatComposer onSend={onSend} />
+            <GrabReplyDraft />
           </ReplyDraftHarness>
         </QueryClientProvider>
       </MemoryRouter>,
@@ -1331,6 +1337,26 @@ describe("composer reply", () => {
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("Fly to Lisbon.")).toBeTruthy();
+  });
+
+  it("leaves a reply dropped while the send was failing dropped", async () => {
+    stubCoarsePointer(false);
+    let fail: (error: Error) => void = () => {};
+    const onSend = rs.fn(() => new Promise<void>((_, reject) => (fail = reject)));
+    renderWithReply(onSend);
+    await screen.findByText("Fly to Lisbon.");
+
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "and then?" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByText("Fly to Lisbon.")).toBeNull());
+    act(() => replyDraft?.set({ messageId: "a2", author: "agent", preview: "Take the train." }));
+    act(() => replyDraft?.dropReply());
+
+    await act(async () => fail(new Error("offline")));
+
+    expect(screen.queryByText("Fly to Lisbon.")).toBeNull();
+    expect(screen.queryByText("Take the train.")).toBeNull();
   });
 
   it("drops the reply on Escape from the textarea", async () => {
