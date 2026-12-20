@@ -224,7 +224,7 @@ export function createAction(config, deps) {
     expect(forApp).toHaveBeenCalledWith("bound-app");
   });
 
-  it("keeps old runtime wiring compatible with a default-deny capability", async () => {
+  it("refuses every connection call on a host that wires no connections", async () => {
     const app = resolvedApp("old-host");
     const context = createRomeAppContext(app, {
       catalog: catalogFor(app),
@@ -234,7 +234,7 @@ export function createAction(config, deps) {
     });
 
     await expect(context.connections.list()).rejects.toMatchObject({
-      detail: { code: "access_denied" },
+      detail: { code: "capability_unavailable" },
     });
   });
 

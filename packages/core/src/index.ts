@@ -518,10 +518,9 @@ import {
 } from "./chat-settings/index.js";
 import { recordGrantAccounts } from "./connections/grant-accounts.js";
 import {
-  APP_CONNECTION_READ_APPROVAL_ACTION,
-  APP_CONNECTION_WRITE_ACTION,
   APP_CONNECTION_RETENTION_MS,
   AppConnectionBroker,
+  retireConnectionApprovals,
   createAppConnectionAccessLifecycle,
   reconcileAppConnectionAccess,
 } from "./connections/app-connections.js";
@@ -1252,22 +1251,22 @@ async function main() {
     actionEngine,
     {
       isReady: () => appConnectionAccessReady,
+      isAppActive: (appId) => {
+        const view = appCatalog.get(appId);
+        return isResolvedApp(view) && view.enabled;
+      },
     },
   );
   appConnections.registerActions(actionRegistry);
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
-  const activeAppConnectionApprovalInvocationIds = (
-    await Promise.all([
-      approvalsRepo.findActiveActionArgs(APP_CONNECTION_WRITE_ACTION),
-      approvalsRepo.findActiveActionArgs(APP_CONNECTION_READ_APPROVAL_ACTION),
-    ])
-  )
-    .flat()
-    .flatMap((args) => (typeof args.invocationId === "string" ? [args.invocationId] : []));
   const recoveredAppConnectionInvocations =
-    await appConnectionAccessRepo.recoverInterruptedInvocations(
-      activeAppConnectionApprovalInvocationIds,
-    );
+    await appConnectionAccessRepo.recoverInterruptedInvocations();
+  const retiredAppConnectionApprovals = await retireConnectionApprovals(approvalsRepo);
+  if (retiredAppConnectionApprovals > 0) {
+    appConnectionCleanupLog.warn("old App connection write approvals turned down", {
+      approvals: retiredAppConnectionApprovals,
+    });
+  }
   if (recoveredAppConnectionInvocations > 0) {
     appConnectionCleanupLog.warn("interrupted App connection invocations recovered", {
       invocations: recoveredAppConnectionInvocations,
@@ -2351,7 +2350,6 @@ async function main() {
     agentRunner,
     backendTurnRunner,
     resolveContinuationWorkingDir,
-    appConnections,
     // An approved action, and the turn it resumes, act for whoever's turn asked.
     executionRequester(actionExecutionsRepo),
   );

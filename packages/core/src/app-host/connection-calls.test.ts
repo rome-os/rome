@@ -33,10 +33,10 @@ describe("connections.app.*", () => {
 
     expect(
       await calls["connections.app.list"]({ limit: 0 }, { callerActionName: "system:x" }),
-    ).toMatchObject({ ok: false, error: { code: "access_denied" } });
+    ).toMatchObject({ ok: false, error: { code: "capability_unavailable" } });
     expect(await calls["connections.app.list"]({})).toMatchObject({
       ok: false,
-      error: { code: "access_denied" },
+      error: { code: "capability_unavailable" },
     });
   });
 
