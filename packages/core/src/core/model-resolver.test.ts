@@ -456,7 +456,7 @@ describe("ModelResolver", () => {
   it("resolves GPT-6.1 Sol selections and exact aliases with Sol access", async () => {
     await expect(
       resolver().resolve({ kind: "tier", tier: "medium", providerId: "openai" }),
-    ).resolves.toMatchObject({ modelProvider: codex, model: "gpt-6.1-sol" });
+    ).resolves.toMatchObject({ modelProvider: codex, model: "gpt-6.2-sol" });
     await expect(resolver().resolve(selected("openai/gpt-6.1-sol"))).resolves.toMatchObject({
       modelProvider: codex,
       model: "gpt-6.1-sol",
