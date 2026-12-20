@@ -4,10 +4,11 @@ import os
 let personalDataLog = Logger(subsystem: "cc.romeos.mobile", category: "PersonalData")
 
 // Runs one source's syncs: one at a time, triggers that arrive meanwhile
-// merged into one follow-up, a throttle on the foreground, batches with caps,
-// and a backoff after a failure. A sync reads nothing while the phone is
-// locked (Health is encrypted then) or while sync is off, and stops all
-// retries once the session is over, until the guardian signs in again.
+// merged into one follow-up, a throttle on the foreground and on each type
+// HealthKit names, batches with caps, and a backoff after a failure. A sync
+// reads nothing while the phone is locked (Health is encrypted then) or
+// while sync is off, and stops all retries once the session is over, until
+// the guardian signs in again.
 
 /// What the engine says while it works, for the Health page's status line.
 struct SyncActivity: Equatable, Sendable {
@@ -25,6 +26,10 @@ actor SyncEngine {
     static let maxItems = 1000
     static let maxBytes = 512 * 1024
     static let foregroundThrottle: TimeInterval = 15 * 60
+    /// How often an observer may read one type's changes.
+    static let typeThrottle: TimeInterval = 15 * 60
+    /// How long HealthKit's first callback of a wake waits for the others.
+    static let observerGather: TimeInterval = 3
     /// How long a background wake may send before it stops cleanly.
     static let backgroundBudget: TimeInterval = 25
 
@@ -41,9 +46,11 @@ actor SyncEngine {
     private let pause: @Sendable (TimeInterval) async throws -> Void
     private let onActivity: @Sendable (SyncActivity) async -> Void
     private let onLogged: @Sendable (SyncLogEntry) async -> Void
+    private let gather: TimeInterval
 
     private var running = false
     private var pending: Set<SyncTrigger> = []
+    private var pendingScope = SyncScope.empty
     /// Callers waiting for the follow-up run, by id: a background caller
     /// stops waiting when its budget runs out.
     private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
@@ -53,7 +60,20 @@ actor SyncEngine {
     /// an older generation stops before its next read or batch, and keeps
     /// nothing it read.
     private var generation = 0
+    /// When the last run that read every type began, for the foreground throttle.
     private var lastRunAt: Date?
+    /// When the last run that read every type in full began.
+    private var lastFullReadAt: Date?
+    /// When a run that named it last read each type.
+    private var lastRead: [String: Date] = [:]
+    /// Types an observer named that no run has read since, each with the
+    /// count of namings when it was last named. Kept as they arrive, so a
+    /// merge into a run that does not go loses none, and one named again
+    /// while a run reads it stays owed.
+    private var owed: [String: Int] = [:]
+    private var namings = 0
+    /// Reads the owed types once their throttle is over.
+    private var catchUpTask: Task<Void, Never>?
     private var failures = 0
     private var retryAt: Date?
     private var retryTask: Task<Void, Never>?
@@ -72,7 +92,8 @@ actor SyncEngine {
         random: @escaping @Sendable () -> Double = { Double.random(in: 0..<1) },
         pause: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         onActivity: @escaping @Sendable (SyncActivity) async -> Void = { _ in },
-        onLogged: @escaping @Sendable (SyncLogEntry) async -> Void = { _ in }
+        onLogged: @escaping @Sendable (SyncLogEntry) async -> Void = { _ in },
+        gather: TimeInterval = 0
     ) {
         self.source = source
         self.target = target
@@ -86,6 +107,7 @@ actor SyncEngine {
         self.pause = pause
         self.onActivity = onActivity
         self.onLogged = onLogged
+        self.gather = gather
     }
 
     /// 30 s, doubling to 6 h, scattered by 0.75 to 1.25.
@@ -95,32 +117,58 @@ actor SyncEngine {
 
     /// Asks for a sync and returns when one that covers it has run. A sync
     /// asked for while one runs joins the next run, which serves every
-    /// trigger that waited. `budget`: seconds a background wake may take.
-    func sync(_ trigger: SyncTrigger, budget: TimeInterval? = nil) async {
+    /// trigger that waited. `scope`: the types whose changes it reads.
+    /// `budget`: seconds a background wake may take.
+    func sync(_ trigger: SyncTrigger, scope: SyncScope = .all, budget: TimeInterval? = nil) async {
         // One deadline for the whole wake, follow-up runs included.
         let deadline = budget.map { now().addingTimeInterval($0) }
+        if case .types(let named) = scope {
+            for type in named {
+                namings += 1
+                owed[type] = namings
+            }
+        }
         if running {
             pending.insert(trigger)
+            pendingScope = pendingScope.union(scope)
         } else {
             running = true
             // The engine owns the run, so a caller with a deadline stops
             // waiting at it (HealthKit's completion is never held past the
             // wake), while the run itself stops at its next step.
-            Task { await self.drive(trigger, deadline: deadline) }
+            Task { await self.drive(trigger, scope: scope, deadline: deadline) }
         }
         await waitForFollowUp(until: deadline)
     }
 
     /// Runs syncs until no trigger waits, then lets every waiter go.
-    private func drive(_ trigger: SyncTrigger, deadline: Date?) async {
+    private func drive(_ trigger: SyncTrigger, scope: SyncScope, deadline: Date?) async {
         var triggers: Set<SyncTrigger> = [trigger]
-        while true {
+        var scope = scope
+        if trigger == .observer, gather > 0 {
+            // HealthKit calls each type's observer on its own, moments apart:
+            // the first waits for the rest, so one run reads them all.
+            let before = generation
+            try? await pause(gather)
+            // Off, Delete or sign-out meanwhile: what came before it does
+            // not run, and what came after does.
+            if generation != before {
+                triggers = []
+                scope = .empty
+            }
+            triggers.formUnion(pending)
+            scope = scope.union(pendingScope)
+            pending = []
+            pendingScope = .empty
+        }
+        while !triggers.isEmpty {
             // A follow-up the guardian is waiting on is not held to a background budget.
             let limit = triggers.isSubset(of: [.observer, .retry]) ? deadline : nil
-            await run(Self.lead(triggers), served: triggers, deadline: limit)
-            guard !pending.isEmpty else { break }
+            await run(Self.lead(triggers), served: triggers, scope: scope, deadline: limit)
             triggers = pending
+            scope = pendingScope
             pending = []
+            pendingScope = .empty
         }
         running = false
         let held = waiters
@@ -156,6 +204,10 @@ actor SyncEngine {
     func quiesce() async {
         generation += 1
         pending = []
+        pendingScope = .empty
+        owed = [:]
+        catchUpTask?.cancel()
+        catchUpTask = nil
         cancelRetries()
         guard running else { return }
         await withCheckedContinuation { idleWaiters.append($0) }
@@ -195,13 +247,21 @@ actor SyncEngine {
         if let deadline, now() >= deadline { throw Stop() }
     }
 
-    private func run(_ trigger: SyncTrigger, served: Set<SyncTrigger>, deadline: Date?) async {
+    private func run(_ trigger: SyncTrigger, served: Set<SyncTrigger>, scope: SyncScope, deadline: Date?) async {
+        var scope = scope
+        // What was named by now is what this run can cover.
+        let seen = namings
         let state = await switches()
         guard state.enabled else { return }
         let myGeneration = generation
         let started = now()
         let asked = served.contains(.manual) || served.contains(.backfill)
-        if trigger == .foreground, !asked, let lastRunAt, started.timeIntervalSince(lastRunAt) < Self.foregroundThrottle { return }
+        // A retry owes the whole failed run: a foreground it joined does not throttle it.
+        if trigger == .foreground, !asked, !served.contains(.retry), let lastRunAt, started.timeIntervalSince(lastRunAt) < Self.foregroundThrottle {
+            // The foreground waits its turn; the types an observer named do not.
+            guard !owed.isEmpty else { return }
+            scope = .empty
+        }
         if !asked, let retryAt, started < retryAt { return }
         // Only the guardian can end these: a background wake does not try.
         if signedOut, !served.contains(.manual), !served.contains(.foreground) { return }
@@ -223,11 +283,18 @@ actor SyncEngine {
             }
             return
         }
-        // Counted only once a Rome was there to sync with.
-        lastRunAt = started
+        if case .types = scope {
+            let due = Set(owed.keys).filter { type in readAt(type).map { started.timeIntervalSince($0) >= Self.typeThrottle } ?? true }
+            scheduleCatchUp(after: started)
+            guard !due.isEmpty else { return }
+            scope = .types(due)
+        } else {
+            // Counted only once a Rome was there to sync with.
+            lastRunAt = started
+        }
         await onActivity(SyncActivity(running: true, historyMonth: await source.historyCursor()))
         do {
-            try await source.beginRun(trigger: trigger, instanceId: target.instanceId, now: started)
+            try await source.beginRun(trigger: trigger, scope: scope, instanceId: target.instanceId, now: started)
             var index = 0
             while true {
                 try await checkGoing(myGeneration, deadline: deadline)
@@ -243,6 +310,19 @@ actor SyncEngine {
                 if !sent.unsupported.isEmpty { entry.outcome = .partial }
             }
             if entry.rejected > 0, entry.outcome == .ok { entry.outcome = .partial }
+            if case .types(let read) = scope {
+                for type in read {
+                    lastRead[type] = started
+                    if let named = owed[type], named <= seen { owed[type] = nil }
+                }
+            } else {
+                lastFullReadAt = started
+                owed = owed.filter { $0.value > seen }
+            }
+            if owed.isEmpty {
+                catchUpTask?.cancel()
+                catchUpTask = nil
+            }
             failures = 0
             retryAt = nil
             signedOut = false
@@ -316,6 +396,30 @@ actor SyncEngine {
         retryTask = nil
         retryAt = nil
         await sync(.retry)
+    }
+
+    /// An owed type still inside its throttle is read once the throttle is
+    /// over, even when HealthKit names it no more.
+    private func scheduleCatchUp(after started: Date) {
+        let ends = owed.keys.compactMap { readAt($0)?.addingTimeInterval(Self.typeThrottle) }.filter { $0 > started }
+        guard let first = ends.min() else { return }
+        catchUpTask?.cancel()
+        let pause = pause
+        let delay = first.timeIntervalSince(started)
+        catchUpTask = Task { [weak self] in
+            do { try await pause(delay) } catch { return }
+            await self?.catchUp()
+        }
+    }
+
+    /// When a run last read the type's changes, alone or with every type.
+    private func readAt(_ type: String) -> Date? {
+        [lastRead[type], lastFullReadAt].compactMap { $0 }.max()
+    }
+
+    private func catchUp() async {
+        catchUpTask = nil
+        await sync(.observer, scope: .empty)
     }
 
     // MARK: Sending

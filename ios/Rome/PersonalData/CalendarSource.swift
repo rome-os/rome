@@ -37,7 +37,7 @@ struct CalendarSource: PersonalDataSource {
 
     var id: String { CalendarSync.sourceId }
 
-    func beginRun(trigger: SyncTrigger, instanceId: String, now: Date) async throws {
+    func beginRun(trigger: SyncTrigger, scope: SyncScope, instanceId: String, now: Date) async throws {
         var progress = await store.load()
         if progress.instanceId != instanceId { progress = SyncProgress(instanceId: instanceId) }
         guard reader.access() == .granted else { throw SourceReadFailure(code: "calendar_denied") }

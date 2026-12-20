@@ -271,6 +271,13 @@ export interface ChatLine {
    *  `guardian` or `visitor:<id>`. Null on a line that kept no sender. */
   readonly senderId: string | null;
   readonly senderName: string | null;
+  /**
+   * Whether the sender is the guardian or a member of this Rome: false for an
+   * account that belongs to nobody, such as a community account's or a
+   * stranger's. Absent on a line with no sender, and where the host does not
+   * tell.
+   */
+  readonly fromTeam?: boolean;
   /** The line's parts as JSON. */
   readonly content: string;
   readonly createdAt: Date;

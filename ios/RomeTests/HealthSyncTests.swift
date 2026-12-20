@@ -224,12 +224,23 @@ struct SyncRig {
     let source: AppleHealthSource
     let engine: SyncEngine
 
-    /// `pause`: how the engine waits for a retry or a background deadline;
-    /// by default a retry never fires by itself in a test.
-    init(pause: @escaping @Sendable (TimeInterval) async throws -> Void = { _ in try await Task.sleep(for: .seconds(3600)) }) {
+    /// `pause`: how the engine waits for a retry, a background deadline or
+    /// a type's throttle; by default none of them ends by itself in a test.
+    /// `advancesClock`: every wait ends at once, with the clock moved past it.
+    init(
+        gather: TimeInterval = 0,
+        advancesClock: Bool = false,
+        pause: @escaping @Sendable (TimeInterval) async throws -> Void = { _ in try await Task.sleep(for: .seconds(3600)) }
+    ) {
         let calendar = calendar
         source = AppleHealthSource(reader: health, store: progress, calendar: { calendar })
         let backend = backend, flags = flags, clock = clock
+        let wait: @Sendable (TimeInterval) async throws -> Void
+        if advancesClock {
+            wait = { @Sendable seconds in clock.advance(seconds) }
+        } else {
+            wait = pause
+        }
         engine = SyncEngine(
             source: source,
             target: { PersonalDataTarget(instanceId: flags.instance, backend: backend) },
@@ -239,11 +250,17 @@ struct SyncRig {
             protectedData: { flags.unlocked },
             now: { clock.now },
             random: { 0.5 },
-            pause: pause
+            pause: wait,
+            gather: gather
         )
     }
 
     func date(_ text: String) -> Date { HealthFixtures.date(text) }
+
+    /// Keys sent after the first `count` batches.
+    func keys(after count: Int) async -> Set<String> {
+        Set(await backend.envelopes.dropFirst(count).flatMap(\.upserts).map(\.key))
+    }
 
     /// Syncs until the backfill is done, as the first turn-on would.
     func backfill() async {
@@ -723,6 +740,135 @@ struct SyncRig {
         #expect(await rig.lastEntry()?.outcome == .interrupted, "the run stops at its next step")
     }
 
+    @Test func anObserverReadsOnlyTheTypesItNames() async throws {
+        let rig = SyncRig()
+        await rig.backfill()
+        rig.clock.advance(16 * 60)
+        rig.health.add("stepCount", id: "s2", start: rig.date("2026-11-09T03:10:00Z"), value: 250)
+        rig.health.add("bodyMass", id: "m2", start: rig.date("2026-11-09T03:00:00Z"), value: 70)
+        let sent = await rig.backend.envelopes.count
+        let reads = rig.health.readCount
+        await rig.engine.sync(.observer, scope: .types(["stepCount"]))
+        #expect(rig.health.readCount - reads == 3, "the steps' changes, then their hours and days; no other type")
+        let keys = await rig.keys(after: sent)
+        #expect(keys.contains("stepCount:hour:2026-11-09T03:00:00Z"))
+        #expect(!keys.contains("bodyMass:m2"), "the weight waits for its own observer or a full sync")
+        let marks = await rig.backend.envelopes.last?.types.map(\.type)
+        #expect(marks == ["stepCount"], "only the type read says how far it has synced")
+        await rig.engine.sync(.manual)
+        #expect(await rig.backend.upserts.contains { $0.key == "bodyMass:m2" }, "its anchor stayed, so nothing is lost")
+    }
+
+    @Test func anObserverReadsATypeAtMostEveryFifteenMinutes() async throws {
+        let rig = SyncRig()
+        await rig.backfill()
+        rig.clock.advance(16 * 60)
+        await rig.engine.sync(.observer, scope: .types(["stepCount"]))
+        let runs = await rig.log.entries.count
+        rig.clock.advance(5 * 60)
+        rig.health.add("stepCount", id: "s2", start: rig.date("2026-11-09T03:10:00Z"), value: 250)
+        await rig.engine.sync(.observer, scope: .types(["stepCount"]))
+        #expect(await rig.log.entries.count == runs, "read 5 minutes ago: no run")
+        let sent = await rig.backend.envelopes.count
+        await rig.engine.sync(.observer, scope: .types(["heartRate"]))
+        #expect(await rig.log.entries.count == runs + 1, "another type is read")
+        #expect(await !rig.keys(after: sent).contains("stepCount:hour:2026-11-09T03:00:00Z"), "the steps still wait")
+        rig.clock.advance(11 * 60)
+        await rig.engine.sync(.observer, scope: .types(["heartRate"]))
+        #expect(await rig.keys(after: sent).contains("stepCount:hour:2026-11-09T03:00:00Z"), "15 minutes on, the next run reads the steps it owes")
+    }
+
+    @Test func aThrottledTypeIsReadOnceItsThrottleEnds() async throws {
+        let rig = SyncRig(advancesClock: true)
+        await rig.backfill()
+        rig.clock.advance(16 * 60)
+        await rig.engine.sync(.observer, scope: .types(["stepCount"]))
+        rig.clock.advance(5 * 60)
+        rig.health.add("stepCount", id: "s2", start: rig.date("2026-11-09T03:10:00Z"), value: 250)
+        let runs = await rig.log.entries.count
+        // No callback comes for the steps again: the engine reads them itself.
+        await rig.engine.sync(.observer, scope: .types(["stepCount"]))
+        for _ in 0..<100 {
+            if await rig.log.entries.count > runs { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await rig.backend.upserts.contains { $0.key == "stepCount:hour:2026-11-09T03:00:00Z" })
+        #expect(await rig.log.entries.last?.time == HealthFixtures.now.addingTimeInterval(31 * 60), "15 minutes after the steps were read")
+    }
+
+    @Test func aNamedTypeOutlivesAThrottledForegroundItWasMergedWith() async throws {
+        let rig = SyncRig(advancesClock: true)
+        await rig.backfill()
+        rig.clock.advance(16 * 60)
+        await rig.backend.hold()
+        let full = Task { await rig.engine.sync(.manual) }
+        await rig.waitUntilHeld()
+        // A weight comes in after the full run read it; its observer and the
+        // foreground both join the follow-up, which the foreground throttle stops.
+        rig.health.add("bodyMass", id: "m2", start: rig.date("2026-11-09T03:00:00Z"), value: 70)
+        let named = Task { await rig.engine.sync(.observer, scope: .types(["bodyMass"])) }
+        let front = Task { await rig.engine.sync(.foreground) }
+        try await Task.sleep(for: .milliseconds(100))
+        await rig.backend.release()
+        await full.value
+        await named.value
+        await front.value
+        for _ in 0..<100 {
+            if await rig.backend.upserts.contains(where: { $0.key == "bodyMass:m2" }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await rig.backend.upserts.contains { $0.key == "bodyMass:m2" }, "read once its throttle ends, with no callback again")
+    }
+
+    @Test func aRetryThatJoinsAThrottledForegroundStillReadsEveryType() async throws {
+        let rig = SyncRig()
+        await rig.backfill()
+        rig.clock.advance(16 * 60)
+        await rig.backend.hold()
+        let full = Task { await rig.engine.sync(.manual) }
+        await rig.waitUntilHeld()
+        rig.health.add("bodyMass", id: "m2", start: rig.date("2026-11-09T03:00:00Z"), value: 70)
+        // The retry of a failed full run, the foreground and a steps callback join one follow-up.
+        let retry = Task { await rig.engine.sync(.retry) }
+        let front = Task { await rig.engine.sync(.foreground) }
+        let named = Task { await rig.engine.sync(.observer, scope: .types(["stepCount"])) }
+        try await Task.sleep(for: .milliseconds(100))
+        await rig.backend.release()
+        await full.value
+        await retry.value
+        await front.value
+        await named.value
+        #expect(await rig.backend.upserts.contains { $0.key == "bodyMass:m2" }, "the retry reads every type")
+    }
+
+    @Test func aFullSyncThatReadNothingThrottlesNoType() async throws {
+        let rig = SyncRig()
+        await rig.backfill()
+        rig.clock.advance(16 * 60)
+        rig.health.failure = HealthReadError.locked
+        await rig.engine.sync(.manual)
+        #expect(await rig.lastEntry()?.errorCode == "locked")
+        rig.health.failure = nil
+        rig.health.add("stepCount", id: "s2", start: rig.date("2026-11-09T03:10:00Z"), value: 250)
+        await rig.engine.sync(.observer, scope: .types(["stepCount"]))
+        #expect(await rig.backend.upserts.contains { $0.key == "stepCount:hour:2026-11-09T03:00:00Z" }, "the failed run read nothing, so nothing waits")
+    }
+
+    @Test func theCallbacksOfOneWakeMakeOneRun() async throws {
+        let rig = SyncRig(gather: 0.2, pause: { try await Task.sleep(for: .seconds($0)) })
+        await rig.backfill()
+        rig.clock.advance(16 * 60)
+        let runs = await rig.log.entries.count
+        let reads = rig.health.readCount
+        await withTaskGroup(of: Void.self) { group in
+            for type in ["stepCount", "heartRate", "bodyMass"] {
+                group.addTask { await rig.engine.sync(.observer, scope: .types([type])) }
+            }
+        }
+        #expect(await rig.log.entries.count == runs + 1, "one run, not one and a follow-up")
+        #expect(rig.health.readCount - reads == 3, "each named type's changes once")
+    }
+
     @Test func dayBucketsAreKeyedByTheirStartInstant() {
         let calendar = HealthFixtures.calendar("Asia/Shanghai")
         let midnight = HealthFixtures.date("2026-11-08T16:00:00Z")
@@ -798,7 +944,7 @@ struct SyncRig {
     final class FakeObservers: HealthObserving, @unchecked Sendable {
         private(set) var starts = 0
         private(set) var stops = 0
-        func start(onChange: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void) { starts += 1 }
+        func start(onChange: @escaping @Sendable (String, @escaping @Sendable () -> Void) -> Void) { starts += 1 }
         func stop() { stops += 1 }
     }
 
@@ -822,6 +968,16 @@ struct SyncRig {
         #expect(rig.observers.starts == 1, "HealthKit may wake the app now")
         #expect(rig.make().isEnabled, "kept across launches")
         #expect(await rig.backend.envelopes.isEmpty == false, "turning it on starts the backfill")
+    }
+
+    @Test func launchStartsTheObserversOnlyOnce() async {
+        let rig = Rig()
+        await rig.make().setEnabled(true).value
+        let starts = rig.observers.starts
+        // The next launch: the model opens the Rome, then the app delegate launches it.
+        let settings = rig.make()
+        settings.launch()
+        #expect(rig.observers.starts == starts + 1, "HealthKit calls each observer once as it starts")
     }
 
     @Test func turningSyncOnAsksIOSOnlyWhileItHasNeverBeenAsked() async {

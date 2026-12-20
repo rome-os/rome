@@ -10,10 +10,16 @@ import type { ChatLine, ChatReads, RecentChat, SessionTrace } from "@rome-os/app
 import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { platformOf } from "@rome/api-types/platform";
 import { DASHBOARD_PLATFORM } from "../webchat/dashboard-account.js";
+import { isVisitorChat } from "../webchat/privacy.js";
 import { CHAT_MESSAGES, CHATS } from "../chats/storage/messages-sql.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import { romeAgentMessages } from "../db/schema/system.js";
+import {
+  type MemberContext,
+  memberContext,
+  memberOfAccount,
+} from "../access/application/members.js";
 import type { ChatReadModel } from "../webchat/chat-read-model.js";
 
 export interface AppChatReadsDeps {
@@ -23,6 +29,7 @@ export interface AppChatReadsDeps {
 }
 
 export function appChatReads(deps: AppChatReadsDeps): ChatReads {
+  const members = memberContext(deps.db);
   return {
     recentChats: async ({ since, where }) => recentChats(deps.db, since, where),
     async transcript(sessionId, input = {}) {
@@ -30,22 +37,69 @@ export function appChatReads(deps: AppChatReadsDeps): ChatReads {
         (await deps.reads.chatTranscript(sessionId)) ??
         (await deps.reads.sessionTranscript(sessionId));
       const since = input.since?.getTime() ?? Number.NEGATIVE_INFINITY;
-      return transcript.lines
-        .filter((line) => line.createdAt.getTime() >= since)
-        .map(
-          (line): ChatLine => ({
-            key: line.id,
-            turnId: line.turnId,
-            role: line.role,
-            senderId: line.senderAccountId,
-            senderName: line.senderName,
-            content: line.content,
-            createdAt: line.createdAt,
-          }),
-        );
+      const lines = transcript.lines.filter((line) => line.createdAt.getTime() >= since);
+      const fromTeam = await teamSenders(deps.db, members, sessionId, lines);
+      return lines.map(
+        (line): ChatLine => ({
+          key: line.id,
+          turnId: line.turnId,
+          role: line.role,
+          senderId: line.senderAccountId,
+          senderName: line.senderName,
+          ...(line.role !== "assistant" && line.senderAccountId !== null
+            ? { fromTeam: fromTeam.get(line.senderAccountId) ?? false }
+            : {}),
+          content: line.content,
+          createdAt: line.createdAt,
+        }),
+      );
     },
     traces: (sessionId) => traces(deps, sessionId),
   };
+}
+
+/**
+ * Whether each sender of `lines` is the guardian or a member, by account id.
+ * On the dashboard the sender id says so. Elsewhere Access answers for each account
+ * on the platform of the chat session `sessionId` stands in, as it is now.
+ */
+async function teamSenders(
+  db: DrizzleDb,
+  members: MemberContext,
+  sessionId: string,
+  lines: readonly { role: string; senderAccountId: string | null }[],
+): Promise<Map<string, boolean>> {
+  const senders = new Set(
+    lines.flatMap((line) =>
+      line.role !== "assistant" && line.senderAccountId !== null ? [line.senderAccountId] : [],
+    ),
+  );
+  const team = new Map<string, boolean>();
+  if (senders.size === 0) return team;
+  const session = db.get<{ platform: string; agent_name: string | null }>(sql`
+    SELECT c.platform, s.agent_name FROM rome_sessions s JOIN ${CHATS} c ON c.id = s.chat_id
+    WHERE s.id = ${sessionId}
+  `);
+  const platform = session?.platform ?? DASHBOARD_PLATFORM;
+  // A shared app's visitor writes as `visitor:<id>` too, in their visitor
+  // chat, and is on no team.
+  const visitorChat = isVisitorChat({ agentName: session?.agent_name ?? null });
+  for (const id of senders) {
+    team.set(
+      id,
+      platform === DASHBOARD_PLATFORM
+        ? !visitorChat && isTeamDashboardSender(id)
+        : (await memberOfAccount(members, { platform, accountId: id })) !== null,
+    );
+  }
+  return team;
+}
+
+/** A dashboard line's sender on the team, outside a visitor chat: the guardian
+ *  or a member signed in (`visitor:<id>`). A community account's line there names it by its own
+ *  account (`community:…`), which belongs to nobody. */
+function isTeamDashboardSender(id: string): boolean {
+  return id === "guardian" || id.startsWith("visitor:");
 }
 
 interface RecentRow {
