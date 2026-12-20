@@ -76,7 +76,7 @@ export function OAuthConnectionSection({
       asChild
       variant={variant}
       size="sm"
-      className="h-auto min-h-[var(--control-h-sm)] max-w-full whitespace-normal py-1"
+      className="h-auto min-h-[var(--control-h-sm)] max-w-full whitespace-normal wrap-anywhere py-1"
     >
       <a href={url} target="_blank" rel="noreferrer">
         {words}
@@ -248,7 +248,7 @@ export function OAuthConnectionSection({
         // where it is done.
         <div className="flex flex-wrap gap-2">
           {awaitingApproval.map((account) => (
-            <span key={account.login}>
+            <span key={account.login} className="min-w-0 max-w-full">
               {githubPage(
                 account.settingsUrl,
                 t("connections.oauth.githubApp.newPermissions.review", { login: account.login }),
