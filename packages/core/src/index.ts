@@ -360,7 +360,6 @@ import {
   type GrantAccount,
   ConnectionRegistry,
   DrizzleConnectionsRepository,
-  startExpiringCredentialRenewal,
   SetupManager,
 } from "./connections/index.js";
 import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
@@ -3148,7 +3147,7 @@ async function main() {
   connectionRegistry.startCapabilities();
   // Renew hourly OAuth tokens (Shopify) before they lapse: nothing reports a
   // token the connector reads from its custody file as rejected.
-  const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
+  const stopExpiringCredentialRenewal = connectionRegistry.startRenewal();
   const stopGithubAppWatchRenewal = startGithubAppWatchRenewal(githubAppWatches.renew);
   const stopGmailWatchRenewal = startGmailWatchRenewal(gmailWatches.renew);
   const stopOutlookWatchRenewal = startOutlookWatchRenewal(outlookWatches.renew);

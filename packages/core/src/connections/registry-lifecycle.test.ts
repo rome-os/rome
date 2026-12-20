@@ -959,6 +959,7 @@ describe("disconnect takes back access at the platform", () => {
     const { ledger, close } = makeLedger();
     const { descriptor } = makeCustodyGrant();
     let finishRenewal: (cred: Credential) => void = () => {};
+    let renewing = false;
     const taken: unknown[] = [];
     const registry = new ConnectionRegistry({
       repository: ledger,
@@ -970,6 +971,7 @@ describe("disconnect takes back access at the platform", () => {
         ...descriptor.auth,
         renew: () =>
           new Promise<Credential>((resolve) => {
+            renewing = true;
             finishRenewal = resolve;
           }),
       },
@@ -984,7 +986,8 @@ describe("disconnect takes back access at the platform", () => {
         expiresAt: new Date(Date.now() + 1_000),
       });
       const renewal = registry.renewExpiring(60_000);
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The disconnect is asked for once the renewal has reached the platform.
+      while (!renewing) await new Promise((resolve) => setTimeout(resolve, 0));
 
       const ended = registry.disconnect(conn.id);
       // Give the disconnect every chance to take back before the renewal answers.
@@ -1345,6 +1348,65 @@ describe("disconnect takes back access at the platform", () => {
       await conn.auth.revoke("user");
       expect(taken).toEqual([]);
     } finally {
+      close();
+    }
+  });
+});
+
+describe("ConnectionRegistry renewal on a timer", () => {
+  it("runs a pass at once, then one per interval, until stopped", async () => {
+    const { ledger, close } = makeLedger();
+    const registry = new ConnectionRegistry({ repository: ledger });
+    const renewExpiring = rs.spyOn(registry, "renewExpiring");
+    try {
+      const stop = registry.startRenewal({ intervalMs: 20, windowMs: 40 });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(renewExpiring).toHaveBeenCalledTimes(1);
+      expect(renewExpiring).toHaveBeenCalledWith(40);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(renewExpiring.mock.calls.length).toBeGreaterThanOrEqual(2);
+      stop();
+      const calls = renewExpiring.mock.calls.length;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(renewExpiring).toHaveBeenCalledTimes(calls);
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("leaves a connection to the renewal already running for it", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    let finishRenewal: (cred: Credential) => void = () => {};
+    let renewals = 0;
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      auth: {
+        ...descriptor.auth,
+        renew: () =>
+          new Promise<Credential>((resolve) => {
+            renewals += 1;
+            finishRenewal = resolve;
+          }),
+      },
+    });
+    try {
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "old-token" },
+        expiresAt: new Date(Date.now() + 1_000),
+      });
+      const first = registry.renewExpiring(60_000);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await registry.renewExpiring(60_000);
+      expect(renewals).toBe(1);
+      finishRenewal({ material: { accessToken: "renewed-token" }, expiresAt: "never" });
+      await first;
+      expect(renewals).toBe(1);
+    } finally {
+      await registry.stopAll();
       close();
     }
   });

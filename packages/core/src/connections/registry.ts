@@ -1,8 +1,10 @@
 // Connection lifecycle registry. Vocabulary: docs/design/connections.md.
 
+import { Effect, Layer, ManagedRuntime, Schedule } from "effect";
 import type { DrizzleTx } from "../db/index.js";
 import { KeyedMutex } from "../lib/keyed-mutex.js";
 import { createLogger, type Logger } from "../logger.js";
+import { type ActorContext, type GroupActor, startGroupActor } from "./actor/group-actor.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
 import {
   type GrantAccount,
@@ -164,6 +166,20 @@ interface RegisteredDescriptor {
  *  times this. */
 const TAKE_BACK_TIMEOUT_MS = 10 * 1000;
 
+/** How often {@link ConnectionRegistry.startRenewal} looks for credentials
+ *  nearing expiry. */
+const RENEWAL_INTERVAL_MS = 5 * 60 * 1000;
+/** Renew a credential once it expires within this window. Twice the interval, so
+ *  a credential gets at least two attempts before it lapses (Shopify's hourly
+ *  token renews around its 50-minute mark). */
+const RENEWAL_WINDOW_MS = 2 * RENEWAL_INTERVAL_MS;
+
+/** What a connection group's actor handles. `done` settles once the pass
+ *  that the event started has finished. */
+type GroupEvent =
+  | { type: "renewal-due"; withinMs: number; done: () => void }
+  | { type: "renewal-finished"; connectionIds: ConnectionId[]; done: () => void };
+
 /** Thrown by {@link ConnectionRegistry.ingest} for a connection that has
  *  opened no ingress: it is starting, or it is not running. */
 export class IngressUnavailable extends Error {
@@ -216,6 +232,10 @@ export class ConnectionRegistry {
     (request: MailboxDelivery) => Promise<MailboxRead>
   >();
   private capabilityActivationPaused = false;
+  /** Runs every Effect in Connections. It holds no services yet. */
+  private readonly runtime = ManagedRuntime.make(Layer.empty);
+  /** One actor per connection group: a kind plus the kinds it excludes. */
+  private readonly groups = new Map<string, GroupActor<GroupEvent>>();
 
   constructor(deps: ConnectionRegistryDeps) {
     this.store = deps.repository;
@@ -367,6 +387,8 @@ export class ConnectionRegistry {
    *  the long-poll finish) completes before the process moves on to telemetry
    *  flush and exit. */
   async stopAll(): Promise<void> {
+    for (const actor of this.groups.values()) await actor.stop();
+    this.groups.clear();
     for (const conn of this.connections.values()) await conn.teardownAllAwaiting();
   }
 
@@ -659,18 +681,93 @@ export class ConnectionRegistry {
    *  lapses. A credential nothing reports as rejected (an OAuth token a separate
    *  process reads from its custody file) never reaches the fault-driven renew, so
    *  without this it would expire in place. Connections renew independently: one
-   *  failure never stops the others. */
+   *  failure never stops the others. A connection whose renewal from an earlier
+   *  call is still running is left to it. Resolves once this call's renewals end. */
   async renewExpiring(withinMs: number): Promise<void> {
+    const kinds = new Set([...this.connections.values()].map((conn) => conn.connectionKind));
+    const groups = new Set([...kinds].map((kind) => this.groupOf(kind)));
     await Promise.all(
-      [...this.connections.values()].map((conn) =>
-        conn.renewExpiring(withinMs).catch((err) => {
-          this.log.error("expiring-credential renewal failed", {
-            connectionId: conn.id,
-            error: errMsg(err),
-          });
-        }),
+      [...groups].map(
+        (actor) => new Promise<void>((done) => actor.post({ type: "renewal-due", withinMs, done })),
       ),
     );
+  }
+
+  /** Renew expiring credentials every few minutes, ahead of their expiry. The
+   *  first pass runs at once, so a credential expiring right after boot (or one
+   *  boot couldn't renew) doesn't wait a full interval. Passes never overlap: a
+   *  slow pass delays the next one. Returns a stop function for shutdown. */
+  startRenewal(opts: { intervalMs?: number; windowMs?: number } = {}): () => void {
+    const windowMs = opts.windowMs ?? RENEWAL_WINDOW_MS;
+    const pass = Effect.promise(() => this.renewExpiring(windowMs));
+    const fiber = this.runtime.runFork(
+      Effect.repeat(pass, Schedule.spaced(opts.intervalMs ?? RENEWAL_INTERVAL_MS)),
+    );
+    return () => {
+      fiber.interruptUnsafe();
+    };
+  }
+
+  /** The actor of the group `connectionKind` belongs to, started on first use. */
+  private groupOf(connectionKind: string): GroupActor<GroupEvent> {
+    const excludes = this.descriptors.get(connectionKind)?.descriptor.excludes ?? [];
+    const members = [connectionKind, ...excludes].sort();
+    const key = members.join("+");
+    let actor = this.groups.get(key);
+    if (!actor) {
+      // Only this group's actor reads or writes `renewing`.
+      const renewing = new Set<ConnectionId>();
+      actor = startGroupActor<GroupEvent>(
+        this.runtime,
+        (event, ctx) => this.handleGroupEvent(members, renewing, event, ctx),
+        (cause) =>
+          this.log.error("connection group actor failed", { group: key, cause: String(cause) }),
+      );
+      this.groups.set(key, actor);
+    }
+    return actor;
+  }
+
+  private handleGroupEvent(
+    members: string[],
+    renewing: Set<ConnectionId>,
+    event: GroupEvent,
+    ctx: ActorContext<GroupEvent>,
+  ): Effect.Effect<void> {
+    switch (event.type) {
+      case "renewal-due": {
+        const due = [...this.connections.values()].filter(
+          (conn) => members.includes(conn.connectionKind) && !renewing.has(conn.id),
+        );
+        for (const conn of due) renewing.add(conn.id);
+        // The renewals run beside the mailbox, each under its grant's lock.
+        const renew = Effect.forEach(
+          due,
+          (conn) =>
+            Effect.promise(() =>
+              conn.renewExpiring(event.withinMs).catch((err) => {
+                this.log.error("expiring-credential renewal failed", {
+                  connectionId: conn.id,
+                  error: errMsg(err),
+                });
+              }),
+            ),
+          { concurrency: "unbounded", discard: true },
+        );
+        return ctx.spawn(
+          Effect.as(renew, {
+            type: "renewal-finished",
+            connectionIds: due.map((conn) => conn.id),
+            done: event.done,
+          }),
+        );
+      }
+      case "renewal-finished":
+        return Effect.sync(() => {
+          for (const id of event.connectionIds) renewing.delete(id);
+          event.done();
+        });
+    }
   }
 
   /** Run a composite lifecycle ceremony inside the registry-owned critical
