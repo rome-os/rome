@@ -60,12 +60,18 @@ actor SyncEngine {
     /// an older generation stops before its next read or batch, and keeps
     /// nothing it read.
     private var generation = 0
-    /// When the last run that read every type began.
+    /// When the last run that read every type began, for the foreground throttle.
     private var lastRunAt: Date?
+    /// When the last run that read every type in full began.
+    private var lastFullReadAt: Date?
     /// When a run that named it last read each type.
     private var lastRead: [String: Date] = [:]
-    /// Types an observer named that no run has read since.
-    private var owed: Set<String> = []
+    /// Types an observer named that no run has read since, each with the
+    /// count of namings when it was last named. Kept as they arrive, so a
+    /// merge into a run that does not go loses none, and one named again
+    /// while a run reads it stays owed.
+    private var owed: [String: Int] = [:]
+    private var namings = 0
     /// Reads the owed types once their throttle is over.
     private var catchUpTask: Task<Void, Never>?
     private var failures = 0
@@ -116,6 +122,12 @@ actor SyncEngine {
     func sync(_ trigger: SyncTrigger, scope: SyncScope = .all, budget: TimeInterval? = nil) async {
         // One deadline for the whole wake, follow-up runs included.
         let deadline = budget.map { now().addingTimeInterval($0) }
+        if case .types(let named) = scope {
+            for type in named {
+                namings += 1
+                owed[type] = namings
+            }
+        }
         if running {
             pending.insert(trigger)
             pendingScope = pendingScope.union(scope)
@@ -193,7 +205,7 @@ actor SyncEngine {
         generation += 1
         pending = []
         pendingScope = .empty
-        owed = []
+        owed = [:]
         catchUpTask?.cancel()
         catchUpTask = nil
         cancelRetries()
@@ -236,15 +248,19 @@ actor SyncEngine {
     }
 
     private func run(_ trigger: SyncTrigger, served: Set<SyncTrigger>, scope: SyncScope, deadline: Date?) async {
-        // A type an observer named stays owed until a run reads it, so a
-        // run skipped below (locked, no Rome, a backoff) loses none.
-        if case .types(let named) = scope { owed.formUnion(named) }
+        var scope = scope
+        // What was named by now is what this run can cover.
+        let seen = namings
         let state = await switches()
         guard state.enabled else { return }
         let myGeneration = generation
         let started = now()
         let asked = served.contains(.manual) || served.contains(.backfill)
-        if trigger == .foreground, !asked, let lastRunAt, started.timeIntervalSince(lastRunAt) < Self.foregroundThrottle { return }
+        if trigger == .foreground, !asked, let lastRunAt, started.timeIntervalSince(lastRunAt) < Self.foregroundThrottle {
+            // The foreground waits its turn; the types an observer named do not.
+            guard !owed.isEmpty else { return }
+            scope = .empty
+        }
         if !asked, let retryAt, started < retryAt { return }
         // Only the guardian can end these: a background wake does not try.
         if signedOut, !served.contains(.manual), !served.contains(.foreground) { return }
@@ -266,9 +282,8 @@ actor SyncEngine {
             }
             return
         }
-        var scope = scope
         if case .types = scope {
-            let due = owed.filter { type in readAt(type).map { started.timeIntervalSince($0) >= Self.typeThrottle } ?? true }
+            let due = Set(owed.keys).filter { type in readAt(type).map { started.timeIntervalSince($0) >= Self.typeThrottle } ?? true }
             scheduleCatchUp(after: started)
             guard !due.isEmpty else { return }
             scope = .types(due)
@@ -295,10 +310,15 @@ actor SyncEngine {
             }
             if entry.rejected > 0, entry.outcome == .ok { entry.outcome = .partial }
             if case .types(let read) = scope {
-                owed.subtract(read)
-                for type in read { lastRead[type] = started }
+                for type in read {
+                    lastRead[type] = started
+                    if let named = owed[type], named <= seen { owed[type] = nil }
+                }
             } else {
-                owed = []
+                lastFullReadAt = started
+                owed = owed.filter { $0.value > seen }
+            }
+            if owed.isEmpty {
                 catchUpTask?.cancel()
                 catchUpTask = nil
             }
@@ -380,7 +400,7 @@ actor SyncEngine {
     /// An owed type still inside its throttle is read once the throttle is
     /// over, even when HealthKit names it no more.
     private func scheduleCatchUp(after started: Date) {
-        let ends = owed.compactMap { readAt($0)?.addingTimeInterval(Self.typeThrottle) }.filter { $0 > started }
+        let ends = owed.keys.compactMap { readAt($0)?.addingTimeInterval(Self.typeThrottle) }.filter { $0 > started }
         guard let first = ends.min() else { return }
         catchUpTask?.cancel()
         let pause = pause
@@ -393,7 +413,7 @@ actor SyncEngine {
 
     /// When a run last read the type's changes, alone or with every type.
     private func readAt(_ type: String) -> Date? {
-        [lastRead[type], lastRunAt].compactMap { $0 }.max()
+        [lastRead[type], lastFullReadAt].compactMap { $0 }.max()
     }
 
     private func catchUp() async {

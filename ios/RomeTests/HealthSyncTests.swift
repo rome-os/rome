@@ -795,6 +795,43 @@ struct SyncRig {
         #expect(await rig.log.entries.last?.time == HealthFixtures.now.addingTimeInterval(31 * 60), "15 minutes after the steps were read")
     }
 
+    @Test func aNamedTypeOutlivesAThrottledForegroundItWasMergedWith() async throws {
+        let rig = SyncRig(advancesClock: true)
+        await rig.backfill()
+        rig.clock.advance(16 * 60)
+        await rig.backend.hold()
+        let full = Task { await rig.engine.sync(.manual) }
+        await rig.waitUntilHeld()
+        // A weight comes in after the full run read it; its observer and the
+        // foreground both join the follow-up, which the foreground throttle stops.
+        rig.health.add("bodyMass", id: "m2", start: rig.date("2026-11-09T03:00:00Z"), value: 70)
+        let named = Task { await rig.engine.sync(.observer, scope: .types(["bodyMass"])) }
+        let front = Task { await rig.engine.sync(.foreground) }
+        try await Task.sleep(for: .milliseconds(100))
+        await rig.backend.release()
+        await full.value
+        await named.value
+        await front.value
+        for _ in 0..<100 {
+            if await rig.backend.upserts.contains(where: { $0.key == "bodyMass:m2" }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await rig.backend.upserts.contains { $0.key == "bodyMass:m2" }, "read once its throttle ends, with no callback again")
+    }
+
+    @Test func aFullSyncThatReadNothingThrottlesNoType() async throws {
+        let rig = SyncRig()
+        await rig.backfill()
+        rig.clock.advance(16 * 60)
+        rig.health.failure = HealthReadError.locked
+        await rig.engine.sync(.manual)
+        #expect(await rig.lastEntry()?.errorCode == "locked")
+        rig.health.failure = nil
+        rig.health.add("stepCount", id: "s2", start: rig.date("2026-11-09T03:10:00Z"), value: 250)
+        await rig.engine.sync(.observer, scope: .types(["stepCount"]))
+        #expect(await rig.backend.upserts.contains { $0.key == "stepCount:hour:2026-11-09T03:00:00Z" }, "the failed run read nothing, so nothing waits")
+    }
+
     @Test func theCallbacksOfOneWakeMakeOneRun() async throws {
         let rig = SyncRig(gather: 0.2, pause: { try await Task.sleep(for: .seconds($0)) })
         await rig.backfill()

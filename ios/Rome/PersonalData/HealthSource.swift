@@ -298,7 +298,8 @@ actor AppleHealthSource: PersonalDataSource {
         }
         // Every change up to now is in only once every type was read.
         if scope == .all { chunk.commit.deltaThrough = now }
-        Self.trimSleepMap(&chunk.commit, now: now, calendar: calendar)
+        // Only once sleep's own deletions are placed: the map names their nights.
+        if scope.contains("sleep") { Self.trimSleepMap(&chunk.commit, now: now, calendar: calendar) }
         return chunk
     }
 
