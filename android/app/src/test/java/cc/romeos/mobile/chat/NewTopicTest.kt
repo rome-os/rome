@@ -87,5 +87,7 @@ class NewTopicTest {
         )
         assertEquals(listOf("alpha", "zeta"), AppChoice.offered(apps).map { it.id })
         assertEquals(listOf("zeta"), AppChoice.offered(apps, " ZE ").map { it.id })
+        assertEquals(AppChoice.offered(apps), AppChoice.offered(apps, "   "))
+        assertTrue(AppChoice.offered(apps, "zzzz").isEmpty())
     }
 }

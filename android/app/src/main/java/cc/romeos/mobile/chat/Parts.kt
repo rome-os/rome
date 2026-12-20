@@ -56,6 +56,7 @@ data class WidgetPart(
     val ui: JsonObject,
     val bind: Map<String, String>,
     val waits: Boolean,
+    val componentId: String?,
     /** The question card's questions, joined: its title once answered. */
     val question: String?,
 )
@@ -119,8 +120,9 @@ sealed interface Part {
             if (components.none { (it as? JsonObject)?.str("id") == "root" }) return null
             val render = value.obj("render")
             // The location card shares the phone's position, which this version does not send.
-            if (render?.str("componentId") == LOCATION_CARD) return null
-            val question = if (render?.str("componentId") == "question-card") {
+            val componentId = render?.str("componentId")
+            if (componentId == LOCATION_CARD) return null
+            val question = if (componentId == "question-card") {
                 render.obj("props")?.arr("questions")?.mapNotNull { (it as? JsonObject)?.str("question") }?.joinToString(" · ")
             } else {
                 null
@@ -132,6 +134,7 @@ sealed interface Part {
                 ui = ui,
                 bind = bind?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
                 waits = waits,
+                componentId = componentId,
                 question = question,
             )
         }

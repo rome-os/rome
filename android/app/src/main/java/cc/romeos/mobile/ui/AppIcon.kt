@@ -122,7 +122,12 @@ fun AppPicker(workspace: Workspace, onDismiss: () -> Unit, onPick: (InstalledApp
             } else {
                 val offered = AppChoice.offered(list, search)
                 LazyColumn(Modifier.fillMaxWidth()) {
-                    if (offered.isEmpty()) item { PickerNote(stringResource(R.string.no_apps_with_page)) }
+                    if (offered.isEmpty()) item {
+                        PickerNote(
+                            if (search.isBlank()) stringResource(R.string.no_apps_with_page)
+                            else stringResource(R.string.nothing_matches, search.trim()),
+                        )
+                    }
                     items(offered, key = { it.id }) { app ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable {
