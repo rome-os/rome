@@ -495,7 +495,7 @@ fun ChatScreen(
             }
             // Measure the room below the header in this pane after the keyboard opens.
             // Keep the field and Send at the bottom and let long previews scroll above them.
-            val room = (maxHeight - chatTop).coerceAtLeast(0.dp)
+            val room = Layout.composerLimit((maxHeight - chatTop).coerceAtLeast(0.dp), newTopic = store.blank)
             Box(
                 Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).heightIn(max = room)
                     .onSizeChanged { composerHeight = with(density) { it.height.toDp() } },
