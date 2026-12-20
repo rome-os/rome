@@ -46,6 +46,8 @@ const COMPOSIO = (needsLogin: boolean): ConciergeConnectEntry => ({
 let working: boolean;
 /** The service has an account that lost its access. */
 let broken: boolean;
+/** More rows the list answers, such as another account of the service. */
+let moreRows: unknown[];
 /** The connector list's entry for the service now, which a click acts on. */
 let fresh: ConciergeConnectEntry;
 /** How the connector list answers: false is a failed read. */
@@ -58,6 +60,7 @@ let routes: Record<string, () => unknown>;
 beforeEach(() => {
   working = false;
   broken = false;
+  moreRows = [];
   fresh = COMPOSIO(false);
   routes = {};
   listReadable = true;
@@ -75,9 +78,11 @@ beforeEach(() => {
           connectors: [
             {
               service: "mail",
+              origin: "connection",
               state: working ? "working" : broken ? "broken" : null,
               connect: working ? null : fresh,
             },
+            ...moreRows,
           ],
         }),
       );
@@ -481,7 +486,8 @@ describe("ConnectCard for a Rome connection", () => {
     routes["GET /api/setups/setup-4"] = () => ({
       state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
     });
-    renderCard({ kind: "dashboard" });
+    const saved: ConciergeConnectEntry = { ...OAUTH, start: undefined };
+    renderCard(saved);
     const user = userEvent.setup();
     const first = await screen.findByRole("button", { name: "Connect" });
     listReadable = true;
@@ -491,5 +497,23 @@ describe("ConnectCard for a Rome connection", () => {
     await user.click(await screen.findByRole("button", { name: "Connect" }));
 
     await waitFor(() => expect(calls.some((call) => call.key === `POST ${START}`)).toBe(true));
+  });
+
+  it("points to Settings for a service with no setup to run", async () => {
+    fresh = { kind: "dashboard" };
+    renderCard({ kind: "dashboard" });
+
+    const link = await screen.findByRole("link", { name: "Settings" });
+    expect(link.getAttribute("href")).toBe("/settings/connections");
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+  });
+
+  it("points to Settings when the service has several accounts, which it tells apart", async () => {
+    fresh = OAUTH;
+    moreRows = [{ service: "mail", origin: "connection", state: "broken", connect: OAUTH }];
+    renderCard(OAUTH);
+
+    expect(await screen.findByRole("link", { name: "Settings" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
   });
 });

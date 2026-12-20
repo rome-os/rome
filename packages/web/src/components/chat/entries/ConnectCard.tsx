@@ -171,7 +171,15 @@ export function ConnectCard({
   // A Rome connection runs its setup here, as Settings does; Rome tells the
   // chat itself once it connects.
   const entry = connectorOf(connectors, service)?.connect ?? connect;
-  const setupStart = entry.kind !== "composio" ? entry.start : undefined;
+  // Several accounts of one kind, or a service with no setup to run: Settings
+  // shows which account needs what.
+  const accounts =
+    connectors?.connectors.filter(
+      (each) => each.service === service && each.origin === "connection",
+    ) ?? [];
+  const settingsOnly =
+    !checking && (accounts.length > 1 || (entry.kind === "dashboard" && !entry.start));
+  const setupStart = entry.kind !== "composio" && !settingsOnly ? entry.start : undefined;
   const unavailable =
     entry.kind === "rome_oauth" && !entry.available
       ? (entry.unavailableReason ?? t("concierge.connect.unavailable"))
@@ -197,7 +205,7 @@ export function ConnectCard({
           <Check className="size-4" aria-hidden />
           {t("concierge.connect.connected")}
         </span>
-      ) : unavailable || phase.kind === "blocked" ? (
+      ) : unavailable || phase.kind === "blocked" || settingsOnly ? (
         <Button asChild variant="ghost" size="sm" className="shrink-0">
           <Link to={SETTINGS_CONNECTIONS_PATH}>{t("concierge.connect.settings")}</Link>
         </Button>
