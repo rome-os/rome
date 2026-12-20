@@ -246,7 +246,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话的账号已不再连接，仍可阅读记录。"
+            "value" : "这个聊天的账号已不再连接，仍可阅读记录。"
           }
         }
       }
@@ -321,16 +321,6 @@
         }
       }
     },
-    "Main chat" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "主对话"
-          }
-        }
-      }
-    },
     "These settings can't be changed from here." : {
       "localizations" : {
         "zh-Hans" : {
@@ -386,7 +376,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话最多记 20 条，删掉一条才能再记。"
+            "value" : "这个聊天最多记 20 条，删掉一条才能再记。"
           }
         }
       }
@@ -3938,7 +3928,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你在对话中分享的链接会显示在这里。"
+            "value" : "你在聊天中分享的链接会显示在这里。"
           }
         }
       }
@@ -4438,7 +4428,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "挪回这个对话"
+            "value" : "挪回这个聊天"
           }
         }
       }
@@ -5298,7 +5288,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开任务对话"
+            "value" : "打开任务聊天"
           }
         }
       }
@@ -5328,7 +5318,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开任务对话来回答"
+            "value" : "打开任务聊天来回答"
           }
         }
       }
@@ -5728,7 +5718,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在查看对话"
+            "value" : "正在查看聊天"
           }
         }
       }
@@ -6478,7 +6468,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "分享的对话"
+            "value" : "分享的聊天"
           }
         }
       }
@@ -6888,7 +6878,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在开启话题对话"
+            "value" : "正在开启话题聊天"
           }
         }
       }
@@ -7478,7 +7468,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话已归档"
+            "value" : "这个聊天已归档"
           }
         }
       }
@@ -7588,7 +7578,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话会被永久删除。"
+            "value" : "这个聊天会被永久删除。"
           }
         }
       }
@@ -7598,7 +7588,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话会被永久删除。其中有："
+            "value" : "这个聊天会被永久删除。其中有："
           }
         }
       }
@@ -7608,7 +7598,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话会被永久删除。它的关注和未完成的任务会转到 Chat。"
+            "value" : "这个聊天会被永久删除。它的关注和未完成的任务会转到 Chat。"
           }
         }
       }
@@ -7618,7 +7608,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话会被归档。其中有："
+            "value" : "这个聊天会被归档。其中有："
           }
         }
       }
@@ -8068,7 +8058,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "其他对话有未读消息"
+            "value" : "其他聊天有未读消息"
           }
         }
       }
@@ -8606,7 +8596,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话归档时，以下关注转到了 Chat："
+            "value" : "这个聊天归档时，以下关注转到了 Chat："
           }
         }
       }
@@ -8706,7 +8696,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在给任务对话发消息"
+            "value" : "正在给任务聊天发消息"
           }
         }
       }

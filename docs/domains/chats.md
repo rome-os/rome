@@ -6,6 +6,7 @@ Who said what, where, and as whom. Chats follows the definitions in [Connections
 
 A place where people and agents talk: a group, a direct message, the chat built into the dashboard. The code and the dashboard call it a conversation, a deprecated alias for the same thing.
 
+- In Simplified Chinese, the iOS and Android apps call a chat “聊天”, a topic chat “话题聊天” and a task chat “任务聊天”. A voice conversation is “语音对话”.
 - A chat is known by its platform and the platform's own id for it. Whether it is a group or a direct message is something about the chat, not part of what it is known by.
 - A group is named by the platform's own id for it, so one group is one chat however many of Rome's accounts are in it.
 - A direct message is named by its two ends, the other account and the one of Rome's accounts it writes to, so a colleague writing to Sales and to Support is two chats, whatever id the platform gives the two. Where the platform gives a direct message no id of its own across Rome's accounts, Rome derives one from the two ends.
@@ -201,7 +202,7 @@ A dashboard chat where its owner talks with their Concierge: a [main chat](#main
 The one Concierge chat each owner always has.
 
 - The main chat exists while the Concierge is on, and it is never archived or deleted. The dashboard offers neither.
-- Its **Settings** hold the same as a topic chat's, its [working folders](#working-folder) and its [instructions](#chat-instructions), and its name, "Main chat", which shows greyed out and never changes. The dashboard opens them from the main chat header's ⋯ menu, and the iOS and Android apps from the ⋯ (⋮ on Android) at the top right of the main Chat's header.
+- Its **Settings** show its [working folders](#working-folder), [instructions](#chat-instructions) and a name nobody can edit. The dashboard calls it "Main chat". The iOS and Android apps call it "Chat" in both the drawer and Settings, including in Simplified Chinese. Open Settings from the header's ⋯ menu (⋮ on Android).
 - The dashboard's home page opens the main chat while the [chat list](#chat-list) is in Concierge mode, and so does its Chat entry until another Concierge chat is opened. When the main chat cannot be loaded, the dashboard says so rather than opening a blank chat.
 - Its entry in the [chat list](#chat-list) counts its unread messages, as a topic chat's row does, except while it is the open chat. The dashboard puts the count on the entry's icon. The iOS drawer puts it at the end of the Chat row, and the count clears as soon as the phone shows the chat.
 - The dashboard opens it at `/message`, for the guardian and for each visitor alike. A topic chat is at `/chat/<id>`. The old `/chat/concierge` address redirects to `/message`.

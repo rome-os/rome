@@ -385,7 +385,6 @@
     <string name="start_failed_reason">Couldn\'t start the chat · %1$s</string>
     <string name="save">Save</string>
     <string name="settings_name">Name</string>
-    <string name="main_chat">Main chat</string>
     <string name="working_folders">Working folders</string>
     <string name="working_folders_footer">Rome starts this chat\'s tasks in one of these folders.</string>
     <string name="remove_folder">Remove %1$s</string>
