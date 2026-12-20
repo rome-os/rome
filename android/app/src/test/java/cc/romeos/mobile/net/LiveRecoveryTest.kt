@@ -89,14 +89,14 @@ class LiveRecoveryTest {
         withContext(scope.coroutineContext) {
             live.subscribe(LiveTopic.chat("c1")) {
                 if (it == LiveEvent.Reconnected) reads.incrementAndGet()
-                if (it is LiveEvent.Writing) delivered.countDown()
+                if (it is LiveEvent.Running) delivered.countDown()
             }
         }
         proceed.complete(Unit)
         assertEquals("rome_session=fresh", cookie())
         val socket = List(2) { subscriptions.poll(5, TimeUnit.SECONDS)!! }.first()
         repeat(2) { socket.send("""{"type":"subscribed","topic":"chat.session:c1"}""") }
-        socket.send("""{"type":"event","topic":"chat.session:c1","event":"message_writing","data":{"sessionId":"c1","writing":true}}""")
+        socket.send("""{"type":"event","topic":"chat.session:c1","event":"session_running","data":{"sessionId":"c1","running":true}}""")
         assertTrue(delivered.await(5, TimeUnit.SECONDS))
         assertEquals(1, reads.get())
         assertEquals(1, renewals.get())
