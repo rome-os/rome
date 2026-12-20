@@ -2,16 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Button } from "@/components/ui/button";
-import { useConfirm } from "@/components/rome-confirm-dialog";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ConnectionSlotCard, SlotCeremonyFrame } from "@/components/connection-slot-card";
 import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
-import { warnIfAccessKept } from "@/components/connections/access-kept-warning";
 import {
-  INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
-  revokeConnectionGrant,
-} from "@/lib/connections-api";
+  AccountActions,
+  disconnectCost,
+  useDisconnect,
+} from "@/components/connections/account-actions";
+import { INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS } from "@/lib/connections-api";
 import { isElectronShell } from "@/lib/electron-shell";
 import {
   connectionIdentitySubtitle,
@@ -84,8 +84,6 @@ export function OAuthConnectionSection({
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const [disconnecting, setDisconnecting] = useState(false);
-  const { confirm, dialog } = useConfirm();
 
   const label = card.label;
   const shopifyInstallUrl = card.service === "shopify" ? (card.connect?.url ?? null) : null;
@@ -141,6 +139,17 @@ export function OAuthConnectionSection({
       void onRefresh();
     },
   });
+  const { disconnect, disconnecting } = useDisconnect({
+    connectionId: slot.connectionId,
+    name: slot.identity ?? card.label,
+    // Drop any stale terminal setup state so the unconnected card offers a
+    // fresh Connect instead of the previous "done"/"cancelled" view.
+    onDisconnected: () => {
+      setup.reset();
+      onRefresh();
+    },
+    onFailed: onFlash,
+  });
 
   // Only auto-forward a redirect the guardian just initiated THIS session (the
   // click set `initiated`). A passive reattach to a parked `awaiting-redirect`
@@ -179,22 +188,6 @@ export function OAuthConnectionSection({
       initiatedRef.current = false;
     }
   }, [setup.error, setup.state]);
-
-  async function handleDisconnect() {
-    if (!slot.connectionId || !slot.grant) return;
-    setDisconnecting(true);
-    const result = await revokeConnectionGrant(slot.connectionId, slot.grant);
-    if (!result.ok) {
-      onFlash(result.error || t("channels.disconnectFailedFallback"));
-    } else {
-      // Drop any stale terminal setup state so the unconnected card offers a
-      // fresh Connect instead of the previous "done"/"cancelled" view.
-      setup.reset();
-      onRefresh();
-      warnIfAccessKept(result);
-    }
-    setDisconnecting(false);
-  }
 
   // Shown wherever a setup is parked at `awaiting-redirect` — the unconnected
   // card AND the connected one, because Reconnect parks there too and the
@@ -309,35 +302,6 @@ export function OAuthConnectionSection({
   const expired = slot.status?.state === "broken";
   const accountLine = slot.identity ?? label;
 
-  const disconnectAction = (
-    <Button
-      variant="destructive"
-      size="sm"
-      disabled={disconnecting}
-      aria-label={disconnecting ? t("common.disconnecting") : undefined}
-      onClick={() =>
-        confirm(
-          {
-            title: t("channels.disconnectConfirmTitle", { name: accountLine }),
-            // A mailbox's collected mail is deleted with the connection, and
-            // connecting again does not bring it back.
-            description:
-              card.service === "google" || card.service === "microsoft"
-                ? t("channels.disconnectConfirmBodyMail")
-                : t("channels.disconnectConfirmBodyAccess"),
-            confirmLabel: t("common.disconnect"),
-          },
-          () => void handleDisconnect(),
-        )
-      }
-    >
-      {disconnecting && (
-        <Spinner data-icon="inline-start" size="sm" label={t("common.disconnecting")} />
-      )}
-      {t("common.disconnect")}
-    </Button>
-  );
-
   const connectedSubtitle = connectionIdentitySubtitle(slot.display, accountLine);
 
   const inputState = setup.state?.status === "awaiting-input" ? setup.state : null;
@@ -372,17 +336,15 @@ export function OAuthConnectionSection({
       identityTitle={accountLine}
       connectedSubtitle={connectedSubtitle}
       action={
-        canStartReconnect ? (
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {reconnectAction}
-            {disconnectAction}
-          </div>
-        ) : (
-          disconnectAction
-        )
+        <AccountActions
+          name={accountLine}
+          disconnect={disconnect}
+          disconnecting={disconnecting}
+          cost={disconnectCost(card.service, slot.link)}
+          reconnect={canStartReconnect ? reconnectAction : undefined}
+        />
       }
     >
-      {dialog}
       {expired && unavailableReason === null && (
         <p className="text-ui text-warning-fg">{t("connections.oauth.accessExpired")}</p>
       )}
