@@ -109,6 +109,16 @@ describe("ConciergeUnreadPill", () => {
     expect(screen.getByRole("button", { name: "1 new message" })).toBeTruthy();
   });
 
+  it("reads 99+ at the server's cap, as the sidebar badge does", async () => {
+    const { unmount } = render(<Harness count={99} />);
+    await settle();
+    expect(screen.getByRole("button", { name: "99 new messages" })).toBeTruthy();
+    unmount();
+    render(<Harness count={100} />);
+    await settle();
+    expect(screen.getByRole("button", { name: "99+ new messages" })).toBeTruthy();
+  });
+
   it("speaks Chinese", async () => {
     await i18n.changeLanguage("zh-CN");
     render(<Harness count={3} />);

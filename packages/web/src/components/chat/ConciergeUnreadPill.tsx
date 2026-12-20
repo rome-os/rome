@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { unreadLabel } from "@/hooks/use-concierge";
 
 /** How long the divider must stay in view at the bottom before the pill gives up on it. */
 const SETTLE_MS = 600;
@@ -86,7 +87,7 @@ export function ConciergeUnreadPill({
   }, [scroller, content, anchored, phase]);
 
   if (phase !== "shown") return null;
-  const label = String(count);
+  const label = unreadLabel(count);
   return (
     <Button
       variant="outline"

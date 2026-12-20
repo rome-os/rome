@@ -1176,6 +1176,28 @@ describe("Chat unread divider", () => {
     expect(markSessionRead).not.toHaveBeenCalled();
   });
 
+  it("places nothing until the newest page is in, though the unread count came first", async () => {
+    let page!: (value: { messages: typeof transcript; nextCursor: null }) => void;
+    rs.mocked(listSessionMessagePage).mockReturnValueOnce(
+      new Promise((resolve) => {
+        page = resolve;
+      }) as never,
+    );
+    renderChat(
+      <Chat
+        sessionId="concierge"
+        variant="concierge"
+        loadUnreadAtOpen={() => Promise.resolve(UNREAD)}
+      />,
+    );
+    await act(idle);
+    expect(screen.queryByTestId("message-list")?.getAttribute("data-unread-from") ?? "").toBe("");
+    expect(screen.queryByRole("button", { name: /new message/ })).toBeNull();
+
+    await act(async () => page({ messages: transcript, nextCursor: null }));
+    await waitFor(() => expect(unreadFrom()).toBe("a3"));
+  });
+
   it("does no pre-read work, and waits for nothing, without loadUnreadAtOpen", async () => {
     renderChat(<Chat sessionId="session-1" />);
     await waitFor(() => expect(markSessionRead).toHaveBeenCalledWith("session-1"));

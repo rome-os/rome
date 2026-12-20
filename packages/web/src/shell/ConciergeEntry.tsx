@@ -38,7 +38,7 @@ import { findScrollableYAncestor } from "@/lib/scroll-container";
 import { Badge } from "@/components/ui/badge";
 import {
   CONCIERGE_SESSION_QUERY_KEY,
-  CONCIERGE_UNREAD_CAP,
+  unreadLabel,
   useConciergeUnread,
   useRefreshTopicChats,
   useTopicChats,
@@ -99,7 +99,7 @@ export function ConciergeEntry({ chatId, active }: { chatId: string; active: boo
   );
   useSessionsChanged(recount);
   const count = active ? 0 : unread;
-  const label = count >= CONCIERGE_UNREAD_CAP ? "99+" : String(count);
+  const label = unreadLabel(count);
   return (
     <div className="mb-[var(--row-gap)] flex items-center">
       <Link
@@ -333,7 +333,7 @@ function ConciergeTopicEntry({
   const connection = chat.connection;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const count = active ? 0 : chat.unread;
-  const label = count >= CONCIERGE_UNREAD_CAP ? "99+" : String(count);
+  const label = unreadLabel(count);
   // An archived chat is never shown pinned.
   const pinned = Boolean(chat.pinnedAt) && !chat.archived;
   const togglePin = async () => {
