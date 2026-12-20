@@ -618,6 +618,10 @@ final class TranscriptStore {
         if next != messages {
             takeShownApprovals(next)
             messages = next
+            // The first unread reply can come live after the open read it.
+            if let first = openUnread?.firstId, unread?.firstId != first, messages.contains(where: { $0.id == first }) {
+                summarizeUnread()
+            }
         }
         let stored = Set(messages.map(\.id))
         if pending.contains(where: { stored.contains($0.id) }) {

@@ -874,6 +874,28 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         store.stop()
     }
 
+    @Test func theLineComesWithAFirstUnreadReplyThatArrivesLive() async {
+        let backend = FakeBackend()
+        backend.stored = [chatMessage(0, role: "user"), chatMessage(1)]
+        // The server counted a reply that the newest page did not hold yet.
+        backend.unreadValue = UnreadAtOpen(count: 1, firstId: "m5")
+        let store = TranscriptStore(sessionId: "task", kind: .concierge, backend: backend)
+        store.beginOpen()
+        store.markRead()
+        store.start()
+        for _ in 0..<100 where backend.reads.isEmpty || !store.loaded {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.unread == nil)
+
+        backend.bus.emit(LiveTopic.chat("task"), .messageInsert(chatMessage(5)))
+        for _ in 0..<100 where store.unreadFrom == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.unreadFrom == "m5")
+        store.stop()
+    }
+
     @Test func thePillPagesOlderMessagesInUntilTheLineIsDrawnThenGoesToIt() async {
         let backend = FakeBackend()
         backend.stored = (0..<60).map { chatMessage($0, role: $0 == 0 ? "user" : "assistant") }
