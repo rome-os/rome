@@ -82,8 +82,8 @@ fun MascotAvatar(size: Dp, busy: Boolean, modifier: Modifier = Modifier, pokes: 
 
 /** The line under the name while the Concierge does something in the chat. */
 @Composable
-fun activityText(line: ActivityLine): String = when (line) {
-    is ActivityLine.Tasks -> if (line.more > 0) "${line.title} +${line.more}" else line.title
+private fun activityTitle(line: ActivityLine): String = when (line) {
+    is ActivityLine.Tasks -> line.title
     is ActivityLine.Known -> stringResource(
         when (line.key) {
             "needsYou" -> R.string.status_needs_you
@@ -205,7 +205,8 @@ fun GlassCircleButton(onClick: () -> Unit, label: String, content: @Composable (
  */
 @Composable
 fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = null, onOpen: () -> Unit) {
-    val status = line?.let { activityText(it) }
+    val title = line?.let { activityTitle(it) }
+    val count = if (line is ActivityLine.Tasks && line.more > 0) " +${line.more}" else ""
     // Each tap pokes the mascot as the Agent page opens, as on iOS.
     var pokes by remember { mutableIntStateOf(0) }
     // One element for TalkBack, as on iOS: "name, status", a button that opens the Agent page.
@@ -217,7 +218,7 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
                 onOpen()
             }
             .clearAndSetSemantics {
-                contentDescription = listOfNotNull(name, status).joinToString(", ")
+                contentDescription = if (title == null) name else "$name, $title$count"
                 role = Role.Button
                 heading()
                 onClick { onOpen(); true }
@@ -238,7 +239,7 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
                 modifier = Modifier.widthIn(max = 120.dp).padding(horizontal = 8.dp, vertical = 2.dp),
             )
         }
-        if (line != null) {
+        if (line != null && title != null) {
             val busy = line.busy
             val pulse = if (busy) {
                 rememberInfiniteTransition(label = "status").animateFloat(0.55f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse").value
@@ -246,14 +247,19 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
                 1f
             }
             Capsule(Modifier.offset(y = (-2).dp)) {
-                Text(
-                    status.orEmpty(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = pulse),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 260.dp).padding(horizontal = 10.dp, vertical = 4.dp),
-                )
+                val style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = pulse))
+                Row(Modifier.widthIn(max = 260.dp).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Text(
+                        title,
+                        modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
+                        style = style,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (count.isNotEmpty()) {
+                        Text(count, modifier = Modifier.alignByBaseline(), style = style, maxLines = 1)
+                    }
+                }
             }
         }
     }
