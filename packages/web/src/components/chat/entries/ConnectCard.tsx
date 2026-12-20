@@ -174,9 +174,10 @@ export function ConnectCard({
 
   // A Rome connection runs its setup here, as Settings does; Rome tells the
   // chat itself once it connects. An entry with no setup to run goes to Settings.
-  const entry = (readNow && row?.connect) || connect;
-  const settingsOnly = !checking && readNow && !!row && entry.kind !== "composio" && !entry.start;
-  const setupStart = readNow && entry.kind !== "composio" ? entry.start : undefined;
+  const live = readNow ? row?.connect : undefined;
+  const entry = live ?? connect;
+  const settingsOnly = !checking && !!live && live.kind !== "composio" && !live.start;
+  const setupStart = live && live.kind !== "composio" ? live.start : undefined;
   // A Rome account that lost its access, named so the guardian knows which.
   const again = readNow && row?.origin === "connection" && row.state === "broken";
   const unavailable =

@@ -71,7 +71,7 @@ beforeEach(() => {
   rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
     const key = `${init?.method ?? "GET"} ${String(input)}`;
     calls.push({ key, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    if (key === "GET /api/concierge/connectors") {
+    if (key === "GET /api/concierge/connectors" && !routes[key]) {
       if (!listReadable) return new Response("{}", { status: 502 });
       return new Response(
         JSON.stringify({
@@ -570,5 +570,15 @@ describe("ConnectCard for a Rome connection", () => {
     renderCard(OAUTH);
 
     expect(await screen.findByText("Connected")).toBeTruthy();
+  });
+  it("runs no setup from the stored card when the list no longer has the service", async () => {
+    fresh = OAUTH;
+    routes["GET /api/concierge/connectors"] = () => ({ connectors: [] });
+    renderCard(OAUTH);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() => expect(tab.close).toHaveBeenCalled());
+    expect(calls.some((call) => call.key === `POST ${START}`)).toBe(false);
   });
 });
