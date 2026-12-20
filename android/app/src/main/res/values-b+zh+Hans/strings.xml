@@ -33,6 +33,7 @@
     <string name="error_session_rejected">登录未完成</string>
     <string name="error_network">连接不上 Rome Cloud</string>
     <string name="error_invalid_response">收到的登录信息无效</string>
+    <string name="error_connection_timeout">连接超时</string>
     <string name="error_instance_unreachable">无法连接你的 Rome</string>
 
     <string name="chat">Chat</string>

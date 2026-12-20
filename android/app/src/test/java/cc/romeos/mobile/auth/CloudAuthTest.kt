@@ -1,6 +1,7 @@
 package cc.romeos.mobile.auth
 
 import cc.romeos.mobile.net.CloudInstance
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineStart
@@ -16,6 +17,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -272,6 +274,31 @@ class CloudAuthTest {
         assertTrue(renewal.isCancelled)
         assertTrue(store.get("cloud.pendingSignIn") != null)
         assertEquals(1, cloud.requestCount)
+    }
+
+    @Test fun aLateNetworkFailureCannotReplaceTheStartupTimeout() = runBlocking {
+        signedIn()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val http = OkHttpClient.Builder().addInterceptor {
+            started.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            throw IOException("late failure")
+        }.build()
+        val auth = CloudAuth(instanceOrigin.toHttpUrl(), store, http).apply { restoreCredential() }
+        var error: AuthError? = null
+        val startup = async(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                auth.listInstances()
+            } catch (e: AuthException) {
+                error = e.error
+            }
+        }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        startup.cancel()
+        release.countDown()
+        startup.join()
+        assertNull(error)
     }
 
     @Test fun settingsExpiryEndsTheSessionEvenWhileStartupIsWaiting() = runBlocking {

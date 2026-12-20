@@ -118,7 +118,7 @@ internal fun FailedPage(phase: Phase.Failed, model: AppModel) {
         alive = false,
         title = errorText(phase.error),
         hint = when (phase.error) {
-            null, AuthError.Network -> R.string.check_network_hint
+            null, AuthError.Network, AuthError.Offline, AuthError.TimedOut -> R.string.check_network_hint
             AuthError.StorageUnavailable -> R.string.sign_in_storage_hint
             else -> null
         },
