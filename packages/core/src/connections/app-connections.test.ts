@@ -70,7 +70,6 @@ function harness(
     rateWindowMs?: number;
     now?: () => number;
     operations?: readonly OperationDescriptor[];
-    isReady?: () => boolean;
   } = {},
 ) {
   const { db, close } = createTestDb();
@@ -175,32 +174,6 @@ async function connect(h: ReturnType<typeof harness>, label: string, another = f
 }
 
 describe("App connection broker", () => {
-  it("stays unavailable until startup reconciliation succeeds", async () => {
-    let ready = false;
-    const h = harness({ isReady: () => ready });
-    try {
-      const connection = await connect(h, "docs");
-      const facade = h.broker.forApp("app-a");
-      await expect(facade.list()).rejects.toMatchObject({
-        detail: { code: "capability_unavailable", retryable: false },
-      });
-      await expect(
-        facade.invoke({
-          connectionId: connection.id,
-          identity: "account",
-          operation: "documents.get",
-          input: { workspaceId: "one", documentId: "doc" },
-        }),
-      ).rejects.toMatchObject({ detail: { code: "capability_unavailable" } });
-      expect(h.invocations).toHaveLength(0);
-
-      ready = true;
-      expect((await facade.list()).connections).toHaveLength(1);
-    } finally {
-      h.close();
-    }
-  });
-
   it("lets every App use every connection, with no grant", async () => {
     const h = harness();
     try {
@@ -482,7 +455,6 @@ describe("App connection broker", () => {
           .digest("hex"),
         input,
         sideEffects: "write",
-        accessRevision: 0,
       });
       await h.access.transitionInvocation("running-write", ["ready"], "running");
       const readyRequestId = "request-ready-write";
@@ -499,23 +471,7 @@ describe("App connection broker", () => {
           .digest("hex"),
         input: readyInput,
         sideEffects: "write",
-        accessRevision: 0,
       });
-      for (const id of ["active-pending-write", "orphaned-pending-write"]) {
-        h.access.createOrGetInvocation({
-          id,
-          appId: "app-a",
-          connectionId: connection.id,
-          identity: "account",
-          operation: "documents.create",
-          requestIdHash: createHash("sha256").update(id).digest("hex"),
-          inputHash: createHash("sha256").update(`${id}-input`).digest("hex"),
-          input: { workspaceId: "one", title: id, body: "private" },
-          sideEffects: "write",
-          accessRevision: 0,
-        });
-        await h.access.transitionInvocation(id, ["ready"], "pending_approval");
-      }
       const request = {
         connectionId: connection.id,
         identity: "account",
@@ -527,7 +483,7 @@ describe("App connection broker", () => {
       await expect(h.broker.forApp("app-a").invoke(request)).rejects.toMatchObject({
         detail: { code: "request_in_progress", retryable: true },
       });
-      expect(await h.access.recoverInterruptedInvocations(["active-pending-write"])).toBe(3);
+      expect(await h.access.recoverInterruptedInvocations()).toBe(2);
       expect(await h.broker.forApp("app-a").invoke(request)).toEqual({
         status: "outcome_unknown",
         executionId: "running-write",
@@ -552,44 +508,6 @@ describe("App connection broker", () => {
         status: "failed",
         input: null,
       });
-      expect(await h.access.getInvocation("active-pending-write")).toMatchObject({
-        status: "pending_approval",
-        input: expect.any(Object),
-      });
-      expect(await h.access.getInvocation("orphaned-pending-write")).toMatchObject({
-        status: "failed",
-        errorCode: "capability_unavailable",
-        input: null,
-      });
-      const recoveryAudit = (await h.access.listAuditForApp("app-a")).map((entry) => ({
-        approval: entry.approval,
-        executionId: entry.executionId,
-        requestIdHash: entry.requestIdHash,
-        status: entry.status,
-      }));
-      expect(recoveryAudit).toHaveLength(3);
-      expect(recoveryAudit).toEqual(
-        expect.arrayContaining([
-          {
-            approval: "not_required",
-            executionId: "running-write",
-            requestIdHash: createHash("sha256").update(requestId).digest("hex"),
-            status: "outcome_unknown",
-          },
-          {
-            approval: "not_required",
-            executionId: "ready-write",
-            requestIdHash: createHash("sha256").update(readyRequestId).digest("hex"),
-            status: "capability_unavailable",
-          },
-          {
-            approval: "pending",
-            executionId: "orphaned-pending-write",
-            requestIdHash: createHash("sha256").update("orphaned-pending-write").digest("hex"),
-            status: "capability_unavailable",
-          },
-        ]),
-      );
     } finally {
       h.close();
     }

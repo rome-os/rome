@@ -15,7 +15,6 @@ import { AppConnectionError } from "@rome-os/app-runtime";
 import type { ActionEngine, ActionRunContext } from "../apps/actions/engine.js";
 import type { ActionRegistryImpl } from "../apps/actions/registry.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
-import type { CatalogEvent } from "../apps/state.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
 import type {
   AppConnectionAccessRepository,
@@ -84,33 +83,6 @@ function failure(
   return { ok: false, error: { code, message, retryable, ...(reason ? { reason } : {}) } };
 }
 
-function brokerUnavailable(): AppConnectionBrokerResult<never> {
-  return failure(
-    "capability_unavailable",
-    "App connection access is unavailable until App startup reconciliation succeeds.",
-  );
-}
-
-export function createAppConnectionAccessLifecycle(
-  access: Pick<AppConnectionAccessRepository, "revokeApp">,
-): (event: CatalogEvent) => Promise<void> {
-  return async (event) => {
-    if (event.change === "removed" || (event.current !== null && !event.current.enabled)) {
-      await access.revokeApp(event.appId);
-    }
-  };
-}
-
-export async function reconcileAppConnectionAccess(
-  catalog: { get(appId: string): { enabled: boolean } | null },
-  access: Pick<AppConnectionAccessRepository, "listUnrevokedAppIds" | "revokeApp">,
-): Promise<void> {
-  for (const appId of await access.listUnrevokedAppIds()) {
-    const current = catalog.get(appId);
-    if (!current || !current.enabled) await access.revokeApp(appId);
-  }
-}
-
 function expose<T>(result: AppConnectionBrokerResult<T>): T {
   if (!result.ok) throw new AppConnectionError(result.error);
   return result.value;
@@ -162,7 +134,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   private readonly invokeLimit: number;
   private readonly rateWindowMs: number;
   private readonly now: () => number;
-  private readonly isReady: () => boolean;
 
   constructor(
     private readonly registry: ConnectionRegistry,
@@ -172,13 +143,11 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
       invokeLimit?: number;
       rateWindowMs?: number;
       now?: () => number;
-      isReady?: () => boolean;
     } = {},
   ) {
     this.invokeLimit = options.invokeLimit ?? DEFAULT_INVOKE_LIMIT;
     this.rateWindowMs = options.rateWindowMs ?? DEFAULT_RATE_WINDOW_MS;
     this.now = options.now ?? Date.now;
-    this.isReady = options.isReady ?? (() => true);
   }
 
   forApp(appId: string): AppConnectionsCapability {
@@ -194,7 +163,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     _appId: string,
     input: { cursor?: string; limit?: number } = {},
   ): Promise<AppConnectionBrokerResult<AppConnectionPage>> {
-    if (!this.isReady()) return brokerUnavailable();
     const page = parsePage(input);
     if (!page.ok) return page;
     const usable = this.registry
@@ -223,7 +191,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     _appId: string,
     input: { connectionId: string; identity: string },
   ): Promise<AppConnectionBrokerResult<AppConnectionDescription>> {
-    if (!this.isReady()) return brokerUnavailable();
     const connection = this.findConnection(input.connectionId);
     const grant = connection ? await this.registry.grantOf(connection.id) : null;
     if (!connection || !grant) {
@@ -247,7 +214,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     appId: string,
     input: { connectionId: string; identity: string; cursor?: string; limit?: number },
   ): Promise<AppConnectionBrokerResult<AppConnectionOperationsPage>> {
-    if (!this.isReady()) return brokerUnavailable();
     const page = parsePage(input);
     if (!page.ok) return page;
     const described = await this.describe(appId, input);
@@ -282,7 +248,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     },
     context?: AppConnectionInvocationContext,
   ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult>> {
-    if (!this.isReady()) return brokerUnavailable();
     if (!this.takeInvokeSlot(appId)) {
       return failure("rate_limited", "The App connection rate limit was reached.", true);
     }
@@ -327,7 +292,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
       inputHash: digest(normalized.value.canonical),
       input: normalized.value.input,
       sideEffects,
-      accessRevision: 0,
     });
     if (!stored.created)
       return this.duplicate(stored.invocation, normalized.value.canonical, input);
@@ -385,7 +349,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     invocationId: string,
     expectedEffect: "read-only" | "write",
   ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult>> {
-    if (!this.isReady()) return brokerUnavailable();
     const invocation = await this.access.getInvocation(invocationId);
     if (!invocation || invocation.sideEffects !== expectedEffect) {
       return failure("invalid_input", "The connection invocation is invalid.");
