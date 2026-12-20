@@ -220,20 +220,29 @@ export function ConciergeChats({
   useSessionsChanged(refresh);
   // The open chat stays in the group it was in when it was first found in the
   // list, so opening or reading it never moves its row: one outside both
-  // groups stays outside while it is open, even once reading it makes it older.
+  // groups stays outside while it is open, even once reading it makes it older,
+  // and one in Channels stays there once it is a week old.
   const activeChat = topics.find((chat) => chat.id === activeSessionId);
-  const outside = activeChat ? !activeChat.channels && !activeChat.older : null;
-  const [held, setHeld] = useState(() => ({ id: activeSessionId, outside }));
-  if (held.id !== activeSessionId || (held.outside === null && outside !== null)) {
-    setHeld({ id: activeSessionId, outside });
+  const place = activeChat
+    ? activeChat.channels
+      ? "channels"
+      : activeChat.older
+        ? "older"
+        : "outside"
+    : null;
+  const [held, setHeld] = useState(() => ({ id: activeSessionId, place }));
+  if (held.id !== activeSessionId || (held.place === null && place !== null)) {
+    setHeld({ id: activeSessionId, place });
   }
-  const heldOutside = held.id === activeSessionId && held.outside === true;
+  const heldOutside = held.id === activeSessionId && held.place === "outside";
+  const heldInChannels = held.id === activeSessionId && held.place === "channels";
   const channels: ConciergeChatDto[] = [];
   const older: ConciergeChatDto[] = [];
   const current: ConciergeChatDto[] = [];
   for (const chat of topics) {
     if (heldOutside && chat.id === activeSessionId) current.push(chat);
-    else if (chat.channels) channels.push(chat);
+    else if (chat.channels || (heldInChannels && chat.id === activeSessionId && chat.older))
+      channels.push(chat);
     else if (chat.older) older.push(chat);
     else current.push(chat);
   }

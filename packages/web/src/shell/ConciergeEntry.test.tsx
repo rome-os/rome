@@ -363,6 +363,33 @@ describe("Chats on connections", () => {
     expect(screen.getByRole("link", { name: "open" }).getAttribute("aria-current")).toBe("page");
   });
 
+  it("keep an open one in Channels when it turns a week old", () => {
+    topic("recent");
+    topic("open", { connection: on, channels: true });
+    topic("old", { older: true });
+    const view = mount("open");
+    expect(ids()).toEqual(["recent", "open"]);
+    // A week after its last message the server marks it older, not channels.
+    state.chats[1] = {
+      id: "open",
+      name: "open",
+      main: false,
+      unread: 0,
+      pinnedAt: null,
+      connection: on,
+      older: true,
+    };
+    view.update();
+    expect(ids()).toEqual(["recent", "open"]);
+    expect(screen.getByRole("button", { name: "Channels · 1" })).toBeTruthy();
+    const older = screen.getByRole("button", { name: "Older · 1" });
+    expect(older.getAttribute("aria-expanded")).toBe("false");
+    // Once another chat opens, it goes where the server puts it.
+    view.openChat(null);
+    expect(screen.queryByRole("button", { name: /Channels/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Older · 2" })).toBeTruthy();
+  });
+
   it("open the group for one opened from a link while it is closed", () => {
     topic("recent");
     topic("open", { connection: on, channels: true });
