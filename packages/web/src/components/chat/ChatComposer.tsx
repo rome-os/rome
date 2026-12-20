@@ -347,10 +347,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const { data: settings } = useSettings();
   const signedInProviders = useSignedInProviders();
   const invalidateSettings = useInvalidateSettings();
-  const modelSelectorEnabled = settings?.enableModelSelector === true;
-  const toolbarRail = useHorizontalScrollRail(
-    `${showProjectSelector}:${showModelSelector && modelSelectorEnabled}`,
-  );
+  const toolbarRail = useHorizontalScrollRail(`${showProjectSelector}:${showModelSelector}`);
   // Persisted preferences are seeded from settings on first load, then owned
   // locally so the picker reflects the user's in-session choice immediately
   // (the save round-trip + invalidation lands afterwards).
@@ -539,9 +536,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
 
   // Only a draft's first send carries the pick; an open chat has stored it.
   const draftModelSelection =
-    showModelSelector && modelSelectorEnabled && !chatModelSelection
-      ? largeModelSelection
-      : undefined;
+    showModelSelector && !chatModelSelection ? largeModelSelection : undefined;
 
   const updateLargeModelSelection = useCallback(
     async (next: string) => {
@@ -1143,7 +1138,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 <Paperclip aria-hidden />
               </Button>
             )}
-            {showModelSelector && modelSelectorEnabled && (
+            {showModelSelector && (
               <ModelSelectorMenu
                 open={modelMenuOpen}
                 onOpenChange={setModelMenuOpen}

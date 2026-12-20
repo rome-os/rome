@@ -3390,6 +3390,13 @@ describe("Webchat API", () => {
       });
     });
 
+    it("starts a task chat with no model unpinned, whatever the dashboard's default", async () => {
+      await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6-luna");
+      const { runtime } = createWebchatRuntime(deps);
+      const id = await runtime.startChat({}, "guardian");
+      expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBeNull();
+    });
+
     it("starts a task chat in a device folder, and says why a folder cannot be used", async () => {
       mockDevices(async (_deviceId, path) =>
         path === "/gone" ? { ok: false, code: "offline" } : { ok: true, folder },
@@ -5571,7 +5578,6 @@ describe("Webchat API", () => {
     });
 
     it("stores one qualified key, freezes legacy picks, and retains unknown saved values", async () => {
-      await deps.settingsRepo.set("enableModelSelector", true);
       const app = createWebchatRuntime(deps).routes;
       const id = await newSession(app);
       const pick = (value: string) =>
@@ -5597,8 +5603,36 @@ describe("Webchat API", () => {
       });
     });
 
+    it("applies the saved default when a chat is created, and keeps Auto picked before its first turn", async () => {
+      await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6-luna");
+      mockScriptedManager();
+      const app = createWebchatRuntime(deps).routes;
+      const sessionId = await newSession(app);
+      expect((await deps.webchatRepo.getSession(sessionId))?.largeModelSelection).toBe(
+        "openai/gpt-6-luna",
+      );
+      const cleared = await app.request(`/chat/sessions/${sessionId}/model`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ largeModelSelection: "auto" }),
+      });
+      expect(cleared.status).toBe(200);
+      await drainTurn(
+        app,
+        await app.request(`/chat/sessions/${sessionId}/turns`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: "first" }),
+        }),
+      );
+      expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ selectionId: null }),
+      );
+      expect((await deps.webchatRepo.getSession(sessionId))?.largeModelSelection).toBeNull();
+    });
+
     it("keeps the same qualified key through JSON creation and multipart validation", async () => {
-      await deps.settingsRepo.set("enableModelSelector", true);
       const app = createWebchatRuntime(deps).routes;
       const created = await app.request("/chat/sessions", {
         method: "POST",
@@ -5626,7 +5660,6 @@ describe("Webchat API", () => {
     });
 
     it("stores an open chat's model pick and hands it to the next turn's acquire", async () => {
-      await deps.settingsRepo.set("enableModelSelector", true);
       mockScriptedManager();
       const app = createWebchatRuntime(deps).routes;
       const sessionId = await newSession(app);
@@ -5670,8 +5703,6 @@ describe("Webchat API", () => {
 
       expect((await pick("gpt-99")).status).toBe(400);
       expect((await pick(null)).status).toBe(400);
-      await deps.settingsRepo.set("enableModelSelector", false);
-      expect((await pick("openai/gpt-6-luna")).status).toBe(409);
       await deps.webchatRepo.createSession("concierge", "Concierge");
       const conciergePick = await app.request("/chat/sessions/concierge/model", {
         method: "PATCH",
@@ -5686,7 +5717,6 @@ describe("Webchat API", () => {
         largeModelSelection: null,
       });
       // A fork chat promoted to a chat keeps the model it branched with.
-      await deps.settingsRepo.set("enableModelSelector", true);
       await deps.webchatRepo.ensureRomeSession({
         id: "promoted-fork-chat",
         parentSessionId: sessionId,
@@ -8384,7 +8414,6 @@ describe("Webchat API", () => {
     });
 
     it("runs a branch's own stored selection on its next send, not the first message's", async () => {
-      await deps.settingsRepo.set("enableModelSelector", true);
       await deps.webchatRepo.updateSessionLargeModelSelection(
         PROMOTED_ID,
         "openai/gpt-6-luna",
@@ -8424,10 +8453,7 @@ describe("Webchat API", () => {
     it("resumes a branch under its persisted key even when a selection is sent", async () => {
       // `persistForkThread` stored the row without a model-selection suffix. If
       // a follow-up ever recomputed a suffixed key, `open` would open a
-      // fresh model thread and lose the branch history with no error. The
-      // selector setting must be ON or the selection is discarded before the
-      // pin and this proves nothing.
-      await deps.settingsRepo.set("enableModelSelector", true);
+      // fresh model thread and lose the branch history with no error.
       rs.spyOn(deps.sessionRepository, "current").mockResolvedValue(withThread(PROMOTED_ID));
       let acquiredKey: unknown;
       deps.agentSessionManager = fakeSessionManager(async (key) => {

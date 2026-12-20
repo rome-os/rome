@@ -115,13 +115,13 @@ describe("SettingsPage Advanced autosave", () => {
     const user = userEvent.setup();
     renderAdvancedSettings();
 
-    await user.click(await screen.findByRole("switch", { name: "Enable model selector in chat" }));
+    await user.click(await screen.findByRole("switch", { name: "Show Claude and ChatGPT usage" }));
 
     await waitFor(() =>
       expect(calls).toContainEqual({
         url: "/api/settings",
         method: "PUT",
-        body: { enableModelSelector: true },
+        body: { showAiToolUsage: false },
       }),
     );
   });

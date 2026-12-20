@@ -430,6 +430,7 @@ One thing a guardian can set on a chat, for each of Rome's accounts in it. There
 - A chat runs on the kind's fixed value, else the guardian's choice where the kind offers the rule, else the default. A choice stored for a rule the kind does not offer is ignored.
 - A direct message offers only when its session starts afresh, and every message in it wakes the agent.
 - An official app offers no chat rule, so every one is at its default: the account's own agent answers, only when addressed.
+- An email inbox offers no chat rule. Each email thread is a direct message, every email wakes the agent, and a thread's session starts afresh after a week with no email.
 - The dashboard shows a connection's chat rules on that connection's page, and only the rules its kind offers.
 
 ## Reply rule
