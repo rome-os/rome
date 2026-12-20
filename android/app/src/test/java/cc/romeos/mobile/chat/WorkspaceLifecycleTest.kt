@@ -238,7 +238,8 @@ class WorkspaceLifecycleTest {
         holdChats = gate
         space.refreshChats()
         waitFor { count("/api/concierge/chats") == 2 }
-        space.open("trip")
+        // As on the main thread, publish the current chat before its visibility collector runs.
+        scope.launch { space.open("trip") }.join()
         waitFor { count("/api/chat/sessions/trip/read") > 0 }
         listedChats = """{"chats":[{"id":"trip","unread":1}]}"""
         gate.countDown()

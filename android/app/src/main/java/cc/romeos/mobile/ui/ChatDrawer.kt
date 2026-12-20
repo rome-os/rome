@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -252,7 +253,7 @@ private class OpenHold {
 
 /** Chat and the drawer's other first-level items: a bigger row whose icon takes Rome's color when selected. */
 @Composable
-private fun DrawerItem(title: String, selected: Boolean, unread: Int, onClick: () -> Unit, icon: @Composable (Color) -> Unit) {
+internal fun DrawerItem(title: String, selected: Boolean, unread: Int, onClick: () -> Unit, icon: @Composable (Color) -> Unit) {
     val unreadText = if (unread > 0) pluralStringResource(R.plurals.unread_count, unread, unread) else null
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -495,7 +496,8 @@ private fun UnreadBadge(count: Int) {
     // least as wide: one digit makes a circle, more a capsule, as on iOS and the web.
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.height(20.dp).widthIn(min = 20.dp).clip(CircleShape).background(drawerColors().unread).padding(horizontal = 6.dp),
+        modifier = Modifier.height(20.dp).widthIn(min = 20.dp).clip(CircleShape).background(drawerColors().unread)
+            .padding(horizontal = 6.dp).clearAndSetSemantics { },
     ) {
         Text(
             "$count",
