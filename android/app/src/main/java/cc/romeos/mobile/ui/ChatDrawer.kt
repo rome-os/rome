@@ -92,8 +92,6 @@ private val ROW_SHAPE = RoundedCornerShape(14.dp)
 internal fun ChatDrawer(
     workspace: Workspace,
     actions: TopicActions,
-    /** Whether the drawer is open: opening it reads the archived chats again. */
-    open: Boolean,
     /** The chat on screen. */
     currentId: String?,
     onOpen: (String) -> Unit,
@@ -115,10 +113,6 @@ internal fun ChatDrawer(
     var archivedOpen by remember(fold) { mutableStateOf(fold.archivedOpen) }
     val hold = remember(workspace) { OpenHold() }
 
-    LaunchedEffect(open) { if (open) workspace.refreshArchived() }
-    // The chat on screen is read as it shows: its count leaves the list now.
-    LaunchedEffect(currentId, chats) { currentId?.let(workspace::noteRead) }
-
     val main = chats.firstOrNull { it.main }
     val topics = chats.filter { !it.main }
     val held = hold.decide(currentId, topics)
@@ -130,7 +124,7 @@ internal fun ChatDrawer(
         if (inOlder && !olderOpen) olderOpen = true.also { fold.olderOpen = true }
         if (inArchived && !archivedOpen) archivedOpen = true.also { fold.archivedOpen = true }
     }
-    val unread = topics.sumOf { (it.unread ?: 0).coerceAtLeast(0) }
+    val unread = topics.sumOf { if (it.id == currentId) 0 else (it.unread ?: 0).coerceAtLeast(0) }
 
     DrawerContainer(colors) { short ->
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {
@@ -156,10 +150,7 @@ internal fun ChatDrawer(
             }
             if (!short) header()
             Refreshable(
-                onRefresh = {
-                    workspace.refreshArchived()
-                    workspace.refreshChats()
-                },
+                onRefresh = workspace::refreshChats,
                 modifier = Modifier.weight(1f),
             ) {
                 // Keep the top visible when rotation adds the heading or a chat moves up.

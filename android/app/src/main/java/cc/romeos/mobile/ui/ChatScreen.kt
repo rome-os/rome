@@ -153,7 +153,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val pinnedShown = fold != null || (wide && listShown && agentPage == null)
     // The list is on screen: pinned, or the drawer open. Showing reads it again.
     val listOpen = if (wide) pinnedShown else drawer.settledValue == DrawerValue.Open
-    LaunchedEffect(listOpen) { if (listOpen) workspace.refreshChats() }
+    LaunchedEffect(workspace, listOpen) { if (listOpen) workspace.watchChatList() }
     // The stacking game over the whole app: the "updated" line waits for it to close.
     val game by app.stackGame.collectAsStateWithLifecycle()
     // The keyboard would stay up over the drawer, as iOS has it too.
@@ -172,7 +172,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
         ChatDrawer(
             workspace = workspace,
             actions = actions,
-            open = listOpen,
             currentId = store?.sessionId,
             onOpen = { id ->
                 workspace.open(id)
