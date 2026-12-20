@@ -40,6 +40,8 @@
     <string name="topic_chats">Topic chats</string>
     <string name="new_chat">New chat</string>
     <string name="open_menu">Open menu</string>
+    <string name="chat_menu">Chat menu</string>
+    <string name="close_menu">Close navigation menu</string>
     <string name="message">Message</string>
     <string name="message_in_thread">Message in thread</string>
     <string name="close_reply_chain">Close reply chain</string>
