@@ -1,4 +1,3 @@
-import { ConnectionAppAccess } from "@/components/connections/ConnectionAppAccess";
 import { AvailableToAddLabel, SoleSlotScope } from "@/components/connection-slot-card";
 import { OAuthConnectionSection } from "@/components/connections/oauth-connection-section";
 import { ComposioConnectionSection } from "@/components/connections/composio-connection-section";
@@ -89,11 +88,6 @@ export function ConnectionDetailBody({
         onFlash={onFlash}
         onOpenAccount={onOpenAccount}
       />
-      {card.slots.map((slot) =>
-        slot.connectionId ? (
-          <ConnectionAppAccess key={slot.connectionId} connectionId={slot.connectionId} />
-        ) : null,
-      )}
       {chatRuleSlots.map((slot) => (
         <ConnectionChatRules
           key={slot.connectionId}

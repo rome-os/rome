@@ -2,7 +2,6 @@ import { aboutLanguageFromHeader, composioAbout } from "@rome/api-types/connecti
 import { readModelSelectionInput } from "@rome/api-types/models";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
-import { appConnectionAccessHandlers } from "./app-connection-access";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
 import type { Question } from "@rome/api-types/question-card";
@@ -2027,7 +2026,6 @@ const MOCK_SERVER_ICON = `data:image/svg+xml;utf8,${encodeURIComponent(
 )}`;
 
 export const handlers = [
-  ...appConnectionAccessHandlers,
   // The fixture pictures, at any thumbnail width. Any other asset falls through
   // to the proxy, or to strict E2E mode's catch-all.
   http.get("/api/assets/:name", ({ params }) => {
