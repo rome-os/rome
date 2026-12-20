@@ -580,13 +580,14 @@ struct ServiceConnectionScreen: View {
             } else if store.kinds == nil {
                 Spinner(size: 20, color: Palette.sub).frame(maxWidth: .infinity).padding(.top, 80)
             } else {
-                // A retired kind leaves the list once its last account goes,
-                // here or in a browser.
+                // A retired kind leaves the list once its last account goes.
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Disconnected")
-                        .romeFont(28, .bold)
-                        .foregroundStyle(Palette.fg)
-                        .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+                    if store.afterDisconnect[key] != nil {
+                        Text("Disconnected")
+                            .romeFont(28, .bold)
+                            .foregroundStyle(Palette.fg)
+                            .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+                    }
                     afterDisconnectNote
                 }
                     .padding(.horizontal, 16)
@@ -598,6 +599,13 @@ struct ServiceConnectionScreen: View {
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .task { await store.keepFresh() }
+        // The kind left the list without a disconnect from this page, as
+        // after one in a browser, or a read that could not list Composio's
+        // services: back a page, rather than say what is not known. A
+        // disconnect made here leaves the page by its own rule (`leavesPage`).
+        .onChange(of: store.kind(kindId) != nil) { was, now in
+            if was, !now, store.kinds != nil, store.disconnecting.isEmpty, store.afterDisconnect[key] == nil { dismiss() }
+        }
         // Back from the platform's page, where a setting may have changed.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await store.load() }

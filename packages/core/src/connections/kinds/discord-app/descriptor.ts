@@ -276,9 +276,11 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               const bindings = await deps.cloud.bindings();
               bound = bindings.servers.length > 0 || bindings.users.length > 0;
               read = bindings.servers;
+              // A name Discord gave before stands until it gives another.
+              const known = new Map(servers.map((server) => [server.id, server.name]));
               servers = read.map((server) => ({
                 id: server.serverId,
-                name: server.serverName || server.serverId,
+                name: known.get(server.serverId) || server.serverName || server.serverId,
               }));
             } catch (error) {
               log.warn("discord bindings read failed; keeping the last answer", {

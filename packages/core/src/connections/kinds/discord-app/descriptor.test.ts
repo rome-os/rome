@@ -393,6 +393,51 @@ describe("Rome's Discord bot connection", () => {
     }
   });
 
+  it("keeps a name Discord gave while the next lookup is pending", async () => {
+    const kit = {
+      connectionId: "conn-1",
+      persist: async () => {},
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    let lookups = 0;
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({
+        bindings: async () => ({
+          servers: [{ serverId: "5", serverName: "Old name", createdAt: 1 }],
+          users: [],
+        }),
+        servers: () =>
+          ++lookups === 1
+            ? Promise.resolve([{ id: "5", name: "Wall Street", icon: null }])
+            : new Promise(() => {}),
+      }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    let now = 1_000_000;
+    const clock = rs.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      talker.start(
+        () => Promise.resolve(),
+        () => {},
+      );
+      await rs.waitFor(() =>
+        expect(talker.communities?.()).toEqual([{ id: "5", name: "Wall Street" }]),
+      );
+      now += SERVERS_RECHECK_MS + 1;
+      talker.neededSettings?.();
+      await rs.waitFor(() => expect(lookups).toBe(2));
+      expect(talker.communities?.()).toEqual([{ id: "5", name: "Wall Street" }]);
+    } finally {
+      clock.mockRestore();
+      await talker.stop();
+    }
+  });
+
   it("is being checked until the Worker first says where it is bound", async () => {
     const kit = {
       connectionId: "conn-1",
