@@ -226,6 +226,7 @@ export function makeTelegramUserSetup(deps: {
     let credError: string | undefined;
     for (;;) {
       const answers = await interact.prompt({
+        instructionsNeeded: true,
         instructions:
           "Create an app at my.telegram.org/apps to get your API ID and API hash, then enter the phone number of the Telegram account to connect (country code first).",
         fields: [
@@ -256,6 +257,7 @@ export function makeTelegramUserSetup(deps: {
       let codeError: string | undefined;
       for (;;) {
         const answers = await interact.prompt({
+          instructionsNeeded: true,
           instructions: isCodeViaApp
             ? "Telegram sent a login code to your Telegram app. Enter it below."
             : "Telegram sent a login code by SMS. Enter it below.",
@@ -285,6 +287,7 @@ export function makeTelegramUserSetup(deps: {
         let passwordError: string | undefined;
         for (;;) {
           const answers = await interact.prompt({
+            instructionsNeeded: true,
             instructions: passwordHint
               ? `Enter your Telegram two-step verification password (hint: ${passwordHint}).`
               : "Enter your Telegram two-step verification password.",

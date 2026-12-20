@@ -303,7 +303,9 @@ describe("ChannelConnectCard — shared frame", () => {
 
   it("shows a live setup a later refresh discovers, without a click", async () => {
     stubFetch((url) =>
-      url === "/api/setups/live-cid" ? new Response(JSON.stringify({ state: AWAITING_INPUT.state })) : null,
+      url === "/api/setups/live-cid"
+        ? new Response(JSON.stringify({ state: AWAITING_INPUT.state }))
+        : null,
     );
     const card = (activeSetupCid: string | null) => (
       <MemoryRouter>
@@ -322,6 +324,41 @@ describe("ChannelConnectCard — shared frame", () => {
     rerender(card("live-cid"));
 
     expect(await screen.findByLabelText("Discord bot token")).toBeTruthy();
+  });
+
+  it("keeps a live setup the guardian cancelled from taking over the next Connect", async () => {
+    const fetchMock = stubFetch((url) =>
+      url === "/api/setups/live-cid"
+        ? new Response(JSON.stringify({ state: AWAITING_INPUT.state }))
+        : url === "/api/setups/live-cid/cancel"
+          ? new Response(JSON.stringify({ state: { status: "cancelled" } }))
+          : null,
+    );
+    renderCard(
+      <ChannelConnectCard
+        name="Discord bot"
+        config={CHANNEL_CONFIGS.discord}
+        slot={{ ...unconnected("bot"), activeSetupCid: "live-cid" }}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+    await screen.findByLabelText("Discord bot token");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+
+    // The list has not refreshed, so the card still names the cancelled setup.
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Discord bot" }));
+    fireEvent.change(await screen.findByLabelText("Discord bot token"), {
+      target: { value: "bot-token-123" },
+    });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connect" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/setups/cid-1/input",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
   });
 
   it("Disconnect asks first, then DELETEs the slot's grant and refreshes", async () => {

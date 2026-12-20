@@ -10,9 +10,8 @@ import {
 } from "@/components/connections/account-actions";
 import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connection-cards";
 import { startPath } from "@rome/api-types/connection-kind-entries";
-import { reservePlatformPage, type PlatformPage } from "@/lib/external-page";
 import { TileConnect } from "@/components/connections/tile-connect";
-import { DiscordAppView, openDiscordPage } from "@/components/connections/discord-app-view";
+import { DiscordAppView } from "@/components/connections/discord-app-view";
 import { SlackAppView } from "@/components/connections/slack-app-view";
 
 // Every Talk channel connects through the setup, driven by `TileConnect` as
@@ -53,15 +52,6 @@ export interface ChannelConnectConfig {
   blurbKey?: string;
   /** Copy key of the connect button; defaults to `common.connect`. */
   connectLabelKey?: string;
-  /** A page to open once connecting is done, such as Discord's page that adds
-   *  Rome's bot to a server: one click connects and opens it. `reserve` runs
-   *  in the click (null when the browser blocked it), `open` after the
-   *  connect; `failedKey` words an `open` that failed. */
-  pageAfterConnect?: {
-    reserve: () => PlatformPage | null;
-    open: (page: PlatformPage | null) => Promise<void>;
-    failedKey: string;
-  };
 }
 
 /** The personal-account glyph — a muted user circle instead of the brand badge,
@@ -113,11 +103,6 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
     connectedView: DiscordAppView,
     blurbKey: "channels.discordApp.blurb",
     connectLabelKey: "channels.discordApp.link",
-    pageAfterConnect: {
-      reserve: reservePlatformPage,
-      open: openDiscordPage,
-      failedKey: "channels.discordApp.addFailed",
-    },
   },
   agents: {
     service: "agents",

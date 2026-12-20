@@ -4,11 +4,11 @@ import { ArrowUpRight } from "lucide-react";
 import { toast } from "sonner";
 import { Spinner } from "@rome-os/ui/spinner";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { CHANNEL_CONFIGS } from "@/components/channels/channel-connect-card";
 import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { PAGE_AFTER_CONNECT } from "@/components/connections/page-after-connect";
 import { openPlatformPage, type PlatformPage } from "@/lib/external-page";
 import { cancelSetup, getSetupState, isTerminalSetup, type SetupState } from "@/lib/setup-api";
 
@@ -62,7 +62,7 @@ export function TileConnect({
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const config = CHANNEL_CONFIGS[service];
+  const after = PAGE_AFTER_CONNECT[service];
   // A page to open once connecting is done (Discord's page that adds Rome's
   // bot to a server), reserved in the click so the browser allows it.
   const pageAfter = useRef<PlatformPage | null | undefined>(undefined);
@@ -71,6 +71,10 @@ export function TileConnect({
   // Whether the guardian pressed Connect, so only their own setup opens pages
   // or the dialog.
   const [started, setStarted] = useState(resume !== undefined);
+  // A running setup the guardian closed stays closed, also across a next
+  // Connect, until the page names another one.
+  const [closedResume, setClosedResume] = useState<string | undefined>(undefined);
+  const live = resume !== closedResume ? resume : undefined;
   const [dialog, setDialog] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
@@ -78,7 +82,7 @@ export function TileConnect({
     idOrKind: service,
     grant: "",
     startAt: start,
-    activeCid: resume,
+    activeCid: live,
     cancelOnLeave,
     onDone: (connectionId) => {
       setStarted(false);
@@ -93,8 +97,8 @@ export function TileConnect({
   // A running setup the page learned of after the tile mounted shows too,
   // once the runner takes it up (it skips one the guardian closed).
   useEffect(() => {
-    if (resume !== undefined && setup.cid === resume) setStarted(true);
-  }, [resume, setup.cid]);
+    if (live !== undefined && setup.cid === live) setStarted(true);
+  }, [live, setup.cid]);
 
   // Says the account connected, and opens the page that follows connecting.
   // Runs once the tile is gone too, so it reads nothing of the tile's state.
@@ -106,13 +110,11 @@ export function TileConnect({
     });
     const tab = pageAfter.current;
     pageAfter.current = undefined;
-    if (tab !== undefined && config?.pageAfterConnect) {
-      config.pageAfterConnect
+    if (tab !== undefined && after) {
+      after
         .open(tab)
         .catch((cause: unknown) =>
-          onFlash(
-            (cause instanceof Error && cause.message) || t(config.pageAfterConnect!.failedKey),
-          ),
+          onFlash((cause instanceof Error && cause.message) || t(after.failedKey)),
         );
     }
   };
@@ -158,8 +160,9 @@ export function TileConnect({
     setStarted(false);
     setDialog(false);
     setBlockedPage(null);
+    setClosedResume(resume);
     reset();
-  }, [reset]);
+  }, [reset, resume]);
   useEffect(() => {
     if (!ended) return;
     if (failure) onFlash(failure);
@@ -189,7 +192,7 @@ export function TileConnect({
   const connect = () => {
     // The page after connecting is for a first connect only (Discord's add to
     // a server); Reconnect skips it, as the detail page does.
-    if (config?.pageAfterConnect && !again) pageAfter.current = config.pageAfterConnect.reserve();
+    if (after && !again) pageAfter.current = after.reserve();
     opened.current = null;
     setBlockedPage(null);
     setStarted(true);
@@ -245,9 +248,7 @@ export function TileConnect({
           }
         >
           {label ?? (again ? t("channels.reconnect") : t("common.connect"))}
-          {config?.pageAfterConnect && !again && (
-            <ArrowUpRight data-icon="inline-end" aria-hidden />
-          )}
+          {after && !again && <ArrowUpRight data-icon="inline-end" aria-hidden />}
         </Button>
       )}
       <Dialog open={dialog} onClose={cancel} size="sm">

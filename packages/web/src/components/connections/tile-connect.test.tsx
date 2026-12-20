@@ -276,6 +276,25 @@ describe("TileConnect", () => {
     );
   });
 
+  it("shows a form's instructions when the answer depends on them", async () => {
+    fakeSetups({
+      status: "awaiting-input",
+      form: {
+        instructions: "Telegram sent a login code by SMS. Enter it below.",
+        instructionsNeeded: true,
+        fields: [{ name: "code", label: "Login code", secret: false }],
+      },
+    });
+    renderTile("telegram_user");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Connect / }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("Telegram sent a login code by SMS. Enter it below."),
+    ).toBeTruthy();
+  });
+
   it("shows a QR code with its one line, and cancels from the dialog", async () => {
     const server = fakeSetups({
       status: "presenting",
