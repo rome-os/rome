@@ -85,7 +85,7 @@ class Workspace(
     private var readAgain = false
     private var listShown = false
     private val checkingTopics = mutableSetOf<String>()
-    private val nonTopics = mutableSetOf<String>()
+    private val unlisted = mutableSetOf<String>()
 
     private var voiceRead: Job? = null
     private var retryVoiceRead = false
@@ -207,7 +207,7 @@ class Workspace(
                     if (_chats.value.any { it.id == id }) {
                         // A turn can change the name or unread count, even in the open chat.
                         if (!event.running && (listShown || id != _current.value?.sessionId)) refreshChats()
-                    } else if (listShown && id !in nonTopics) {
+                    } else if (listShown && (id !in unlisted || _archived.value.any { it.id == id })) {
                         // A turn can finish while the first read is still fetching its topic.
                         if (checkingTopics.add(id) || !event.running) refreshChats()
                     }
@@ -257,7 +257,11 @@ class Workspace(
             } while (readAgain && !closed)
             // Only the last successful response covers every status that arrived during the read.
             if (fetched) {
-                for (id in checkingTopics) if (_chats.value.none { it.id == id }) nonTopics += id
+                for (id in checkingTopics) {
+                    // Archived topics can return on another device without a local restore.
+                    if (_chats.value.any { it.id == id } || _archived.value.any { it.id == id }) unlisted -= id
+                    else unlisted += id
+                }
             }
             checkingTopics.clear()
         }.also { listRead = it }

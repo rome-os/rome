@@ -39,6 +39,7 @@ class ChatListSyncTest {
     private lateinit var space: Workspace
     private var sequence = 0
     @Volatile private var row = ""
+    @Volatile private var archived = ""
     @Volatile private var code = 200
     @Volatile private var hold: CountDownLatch? = null
     @Volatile private var holdUpgrade: CountDownLatch? = null
@@ -70,6 +71,9 @@ class ChatListSyncTest {
                         webSocket.close(1000, null)
                     }
                 }).build()
+                if (path == "/api/concierge/chats" && request.url.queryParameter("status") == "archived") {
+                    return MockResponse.Builder().body("""{"chats":[$archived]}""").build()
+                }
                 if (path == "/api/concierge/chats" && request.url.query == null) {
                     val response = MockResponse.Builder().code(code).body("""{"chats":[{"id":"main","main":true}$row]}""").build()
                     val gate = hold
@@ -235,6 +239,23 @@ class ChatListSyncTest {
         status.await().close(1000, null)
         waitFor { space.chats.value.last().id == "missed" }
         assertEquals(3, reads.get())
+    }
+
+    @Test fun aTurnEndingWhileArchivedCannotHideARemotelyRestoredTopic() = runBlocking(scope.coroutineContext) {
+        load()
+        showList()
+        running("existing", true)
+        archived = """{"id":"existing","archived":true}"""
+        assertTrue(space.archiveTopic("existing", stoppingWork = false))
+        row = """,{"id":"other"}"""
+        running("existing", false)
+        waitFor { space.chats.value.last().id == "other" }
+        archived = ""
+        row += """,{"id":"existing","unread":1}"""
+        running("existing", true)
+        waitFor { space.chats.value.last().id == "existing" }
+        assertEquals(1, space.chats.value.last().unread)
+        assertTrue(TopicList.archivedRows(space.chats.value, space.archived.value).isEmpty())
     }
 
     @Test fun onlyASuccessfulLookupRulesOutATaskChat() = runBlocking(scope.coroutineContext) {
