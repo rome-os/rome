@@ -498,6 +498,28 @@ describe("ConnectCard for a Rome connection", () => {
     expect(screen.queryByText("@other_bot")).toBeNull();
   });
 
+  it("clears the last failure when the guardian tries again", async () => {
+    fresh = { kind: "dashboard", start: START };
+    let attempt = 0;
+    routes[`POST ${START}`] = () =>
+      ++attempt === 1
+        ? { cid: "setup-1", reattached: false, state: { status: "failed", reason: "Bad token" } }
+        : { cid: "setup-2", reattached: false, state: asksPhone };
+    routes["GET /api/setups/setup-1"] = () => ({
+      state: { status: "failed", reason: "Bad token" },
+    });
+    routes["GET /api/setups/setup-2"] = () => ({ state: asksPhone });
+    renderCard({ kind: "dashboard" });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("Bad token")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await screen.findByLabelText("Phone number");
+    expect(screen.queryByText("Bad token")).toBeNull();
+  });
+
   it("opens a sign-in setup's page in a new tab", async () => {
     fresh = OAUTH;
     routes[`POST ${START}`] = () => ({

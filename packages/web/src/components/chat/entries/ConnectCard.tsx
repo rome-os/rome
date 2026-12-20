@@ -231,30 +231,38 @@ export function ConnectCard({
           <Spinner size="sm" />
         </span>
       ) : setupStart ? (
-        <TileConnect
-          service={service}
-          name={label}
-          start={setupStart}
-          again={again}
-          chatId={chatId}
-          label={
-            phase.kind === "failed"
-              ? t("concierge.connect.retry")
-              : again
-                ? undefined
-                : t("concierge.connect.action")
-          }
-          onConnected={() => {
-            setPhase({ kind: "connected" });
-            void refreshConciergeConnectors(queryClient);
+        // A new attempt clears the last one's failure.
+        <span
+          className="contents"
+          onClickCapture={() => {
+            if (phase.kind === "failed") setPhase({ kind: "idle" });
           }}
-          onRefresh={() => void watchHandOff()}
-          onFlash={(reason) =>
-            setPhase((now) =>
-              now.kind === "connected" ? { ...now, note: reason } : { kind: "failed", reason },
-            )
-          }
-        />
+        >
+          <TileConnect
+            service={service}
+            name={label}
+            start={setupStart}
+            again={again}
+            chatId={chatId}
+            label={
+              phase.kind === "failed"
+                ? t("concierge.connect.retry")
+                : again
+                  ? undefined
+                  : t("concierge.connect.action")
+            }
+            onConnected={() => {
+              setPhase({ kind: "connected" });
+              void refreshConciergeConnectors(queryClient);
+            }}
+            onRefresh={() => void watchHandOff()}
+            onFlash={(reason) =>
+              setPhase((now) =>
+                now.kind === "connected" ? { ...now, note: reason } : { kind: "failed", reason },
+              )
+            }
+          />
+        </span>
       ) : (
         <Button size="sm" className="shrink-0" onClick={() => void start()}>
           {phase.kind === "failed" ? t("concierge.connect.retry") : t("concierge.connect.action")}
