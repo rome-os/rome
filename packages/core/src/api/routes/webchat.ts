@@ -185,7 +185,12 @@ import type {
   BackendTurnOptions,
 } from "../../app-host/backend-turn.js";
 import { z } from "zod";
-import { commentsSection, currentMessageSection, replyContextSection } from "../../agent/index.js";
+import {
+  commentsSection,
+  currentMessageSection,
+  replyContextSection,
+  senderNote,
+} from "../../agent/index.js";
 import {
   answersFromQuestionCard,
   parseAskQuestionInput,
@@ -4559,6 +4564,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       onTurn?: (turn: Promise<AgentTurnHandle>) => void;
       /** The voice conversation's note for a spoken input, after the spoken note. */
       spokenNote?: string;
+      /** What the agent reads ahead of the message, for this input only, as
+       *  another agent's send gives it. The chat never shows it or stores it
+       *  with the message; the turn's trace keeps it with the whole prompt. */
+      agentNote?: string;
     } = {},
   ): Promise<RouteAnswer> => {
     try {
@@ -4912,10 +4921,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ...(comments ? commentsSection(comments.prompt) : []),
       ...currentMessageSection(turnPrompt, writer),
     ].join("\n");
+    // The sender's note rides this input's prompt, outside the message, so
+    // the chat shows only the message.
+    const notedPrompt = said.agentNote
+      ? `${senderNote(said.agentNote)}\n\n${quotedPrompt}`
+      : quotedPrompt;
     const repliedPrompt =
       body.spoken === true
-        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${quotedPrompt}`
-        : quotedPrompt;
+        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${notedPrompt}`
+        : notedPrompt;
     // A Concierge turn opens with the chat it runs in and the person whose
     // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)
@@ -6170,7 +6184,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         handleChatSend(
           chatId,
           { inputId, text: body.text, skillName: body.skillName },
-          { saidBy: as, taskActor, taskInput: claim },
+          {
+            saidBy: as,
+            taskActor,
+            taskInput: claim,
+            ...(body.agentNote ? { agentNote: body.agentNote } : {}),
+          },
         ),
       );
       if (sent.status >= 400) {

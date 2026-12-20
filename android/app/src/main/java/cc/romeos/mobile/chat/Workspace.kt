@@ -22,7 +22,9 @@ import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -74,9 +76,10 @@ class Workspace(
 
     /**
      * Goes up with each change to the chat list made here (a topic made, archived, restored, deleted,
-     * pinned): a read of the list that left before it is old, and is read again instead.
+     * pinned or read): a read of the list that left before it is old, and is read again instead.
      */
     private var listChanged = 0
+    private var listRead: Deferred<Result<Unit>>? = null
 
     private var voiceRead: Job? = null
     private var retryVoiceRead = false
@@ -185,17 +188,8 @@ class Workspace(
 
     /** Reads the chats; opens the main Chat when no chat is on screen. Throws when the instance cannot answer. */
     suspend fun load() {
-        val changed = listChanged
-        val chats = try {
-            api.conciergeChats()
-        } finally {
-            // A late HTTP failure can outlive sign-out. It must not send the app to the retry page.
-            currentCoroutineContext().ensureActive()
-        }
-        // Closed while it read (another Rome opened, a sign-out): nothing starts.
+        readChats().await().getOrThrow()
         if (closed) return
-        // A topic made or dropped while it read: the list it brought is old, and is read again.
-        if (changed == listChanged) setChats(chats) else refreshChats()
         loaded = true
         keepLaunch()
         if (_current.value == null) _chats.value.firstOrNull { it.main }?.let { open(it.id) }
@@ -226,22 +220,39 @@ class Workspace(
         readSessions()
         readAgentName()
         readVoiceInput()
-        refreshArchived()
         scope.launch { runCatching { api.account() }.onSuccess { _account.value = it } }
     }
 
-    /** Reads the chat list again; returns the read. */
-    fun refreshChats(): Job = scope.launch {
-        val changed = listChanged
-        runCatching { api.conciergeChats() }.onSuccess {
-            // A change made here while it read: the list it brought is old, and is read again.
-            if (changed != listChanged) {
-                refreshChats()
-                return@onSuccess
-            }
-            setChats(it)
-            keepLaunch()
+    /** The drawer or pinned list owns this loop only while it is visible. */
+    internal suspend fun watchChatList() {
+        while (!closed) {
+            if (front.value) refreshChats().join()
+            delay(60_000)
         }
+    }
+
+    fun refreshChats(): Job = readChats()
+
+    // Startup, pull and silent refresh share one request. Only startup surfaces a failure.
+    private fun readChats(): Deferred<Result<Unit>> {
+        listRead?.takeIf { it.isActive }?.let { return it }
+        return scope.async {
+            runCatching {
+                while (!closed) {
+                    val changed = listChanged
+                    val chats = api.conciergeChats()
+                    currentCoroutineContext().ensureActive()
+                    if (closed) break
+                    // A local edit made while the request ran invalidates its snapshot.
+                    if (changed != listChanged) continue
+                    val (archived, active) = chats.partition { it.archived }
+                    _archived.value = archived
+                    setChats(active)
+                    if (loaded) keepLaunch()
+                    break
+                }
+            }
+        }.also { listRead = it }
     }
 
     private fun readVoiceInput() {
@@ -269,13 +280,20 @@ class Workspace(
         transcripts?.keepLaunch(TranscriptCache.Launch(_chats.value.map { it.copy(activity = null) }, _voiceInput.value, _agentName.value))
     }
 
+    private fun onRead(chatId: String) {
+        if (_chats.value.none { it.id == chatId && (it.unread ?: 0) > 0 }) return
+        // A request started before the read mark can still carry the old count.
+        listChanged += 1
+        refreshChats()
+    }
+
     fun open(chatId: String) {
         if (_current.value?.sessionId == chatId) {
             closeAgentPage()
             closeTask()
             return
         }
-        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts))
+        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead))
     }
 
     /**
@@ -313,7 +331,7 @@ class Workspace(
         setChats(TopicList.added(_chats.value, chat))
         // The next launch, offline too, lists it.
         keepLaunch()
-        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts)
+        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
         // If the blank page is gone, no bubble can offer Retry. A failed send must return to the draft.
         if (_current.value === blank && !closed) show(store, empty = true) else store.stop()
         return store
@@ -534,7 +552,6 @@ class Workspace(
         pendingUpgrade = !front.value
         if (!pendingUpgrade) live.resume(afterUpgrade = true)
         refreshChats()
-        refreshArchived()
         scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
     }
 
@@ -559,16 +576,6 @@ class Workspace(
             // Drafts and the chats' newest messages are written before the app may be killed.
             drafts?.writeNow()
             transcripts?.flush()
-        }
-    }
-
-    /** Reads the archived topic chats again; returns the read. */
-    fun refreshArchived(): Job = scope.launch { runCatching { api.archivedChats() }.onSuccess { _archived.value = it } }
-
-    /** The chat on screen was read: its count leaves the list now, not at the next read. */
-    fun noteRead(chatId: String) {
-        if (_chats.value.any { it.id == chatId && (it.unread ?: 0) > 0 }) {
-            _chats.value = _chats.value.map { if (it.id == chatId) it.copy(unread = 0) else it }
         }
     }
 
@@ -613,7 +620,7 @@ class Workspace(
         if (!changeTopic { api.archiveChat(chatId, stoppingWork) }) return false
         dropTopic(chatId)
         _archived.value = listOf((chat ?: ConciergeChat(chatId)).copy(archived = true, pinnedAt = null, unread = 0)) + _archived.value.filter { it.id != chatId }
-        refreshArchived()
+        refreshChats()
         return true
     }
 
@@ -650,6 +657,7 @@ class Workspace(
     fun close() {
         closed = true
         watchFront.cancel()
+        listRead?.cancel()
         voiceRead?.cancel()
         _chatGptLogin.value?.cancel()
         _claudeLogin.value?.stop()

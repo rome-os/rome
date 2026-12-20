@@ -359,7 +359,6 @@ async function buildHarness(
     agentRunner,
     backendTurnRunner,
     undefined,
-    undefined,
     executionRequester(repos.actionExecutions),
   );
 

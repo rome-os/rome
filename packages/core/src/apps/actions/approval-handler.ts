@@ -37,10 +37,6 @@ export function executionRequester(executions: {
     ((await executions.findById(rootExecutionId))?.actor as SessionActor | null) ?? undefined;
 }
 
-export interface ActionApprovalResolutionObserver {
-  approvalRejected(actionName: string, args: Record<string, unknown>): Promise<void> | void;
-}
-
 /** What the agent reads when an approved action finally runs. */
 export function formatResultForAgent(result: ActionResult): string {
   if (result.status === "error") {
@@ -94,7 +90,6 @@ export class ApprovalHandler {
      * default project and the per-cwd transcript resume fails with "No
      * conversation found". Undefined ⇒ keep the default-dir fallback. */
     private resolveWorkingDir?: (channel: string, threadId: string) => Promise<string | undefined>,
-    private resolutionObserver?: ActionApprovalResolutionObserver,
     /**
      * The person the turn that asked for the approval acted for, read from the
      * approval's root execution. The approved action and the resumed turn act
@@ -366,18 +361,6 @@ export class ApprovalHandler {
     if (!approval) return;
 
     const payload = approval.payload as ApprovalPayload | null;
-
-    if (payload?.actionName && payload.args) {
-      try {
-        await this.resolutionObserver?.approvalRejected(payload.actionName, payload.args);
-      } catch (err) {
-        log.error("approval rejection observer failed", {
-          approvalId,
-          actionName: payload.actionName,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
 
     if (payload?.sessionId) {
       try {

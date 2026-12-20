@@ -441,7 +441,7 @@ function connectedSetup(connectionId: string) {
  *  capability a grant backs is the registry's to know; every connection here
  *  holds exactly one grant, so losing it locks them all. Capabilities the
  *  service never offered stay `unsupported`. */
-export function lockCapabilities(connection: ApiConnection, grant: string) {
+function lockCapabilities(connection: ApiConnection, grant: string) {
   for (const [capability, status] of Object.entries(connection.capabilities)) {
     if (status.state !== "unlocked") continue;
     connection.capabilities[capability as Capability] = {

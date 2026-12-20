@@ -273,7 +273,7 @@ describe("WorkerRpcServer App connection identity", () => {
       appIdForAction: () => null,
     });
     const result = await connect(server).call("connections.app.list", {});
-    expect(result).toMatchObject({ ok: false, error: { code: "access_denied" } });
+    expect(result).toMatchObject({ ok: false, error: { code: "capability_unavailable" } });
     expect(list).not.toHaveBeenCalled();
   });
 });

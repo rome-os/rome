@@ -63,6 +63,13 @@ class LiveRecoveryTest {
         server.close()
     }
 
+    @Test fun theClientAnswersAServerInitiatedClose() {
+        connect()
+        live.subscribe(LiveTopic.STATUS) {}
+        subscriptions.poll(5, TimeUnit.SECONDS)!!.close(1000, null)
+        assertTrue(closed.await(5, TimeUnit.SECONDS))
+    }
+
     @Test fun refusedUpgradeRenewsTheCookieActuallySentAfterACachedLaunch() {
         val session = connect(401, held = true)
         live.subscribe(LiveTopic.STATUS) {}

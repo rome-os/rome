@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, type NavigateFunction, useNavigate } from "react-router-dom";
 import type { ConciergeConnectEntry } from "@rome/api-types/concierge";
 import { Spinner } from "@rome-os/ui/spinner";
 import { ConnectorIcon } from "@/components/brand-icons/connector-icon";
@@ -14,12 +14,28 @@ import {
 } from "@/hooks/use-concierge-connectors";
 import {
   notifyServiceConnected,
-  openPendingTab,
   readConnector,
   SETTINGS_CONNECTIONS_PATH,
   startConnect,
   waitForService,
 } from "@/lib/connect-card";
+import { isElectronShell } from "@/lib/electron-shell";
+import { type PlatformPage, reservePlatformPage } from "@/lib/external-page";
+
+/**
+ * The Mac app's system browser is not signed in to this Rome, so there a page
+ * of this Rome's own, such as Settings, opens in the app over the chat.
+ */
+function openingOwnPagesHere(page: PlatformPage, navigate: NavigateFunction): PlatformPage {
+  return {
+    go: (url) => {
+      const link = new URL(url, window.location.origin);
+      if (link.origin === window.location.origin) navigate(`${link.pathname}${link.search}`);
+      else page.go(url);
+    },
+    close: () => page.close(),
+  };
+}
 
 type Phase =
   | { kind: "idle" }
@@ -65,6 +81,7 @@ export function ConnectCard({
   const told = useRef(false);
 
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   // The cached list may be from before a disconnect, so a card reads it again as
   // it opens (cards opening together share the read) and goes by that read only.
   // A failed read keeps the cached list, so it does not count.
@@ -90,11 +107,12 @@ export function ConnectCard({
     const controller = new AbortController();
     run.current = controller;
     // Opened on the click, before any request, so the browser does not take it for a pop-up.
-    const tab = openPendingTab();
-    if (!tab) {
+    const page = reservePlatformPage();
+    if (!page) {
       setPhase({ kind: "blocked" });
       return;
     }
+    const tab = isElectronShell() ? openingOwnPagesHere(page, navigate) : page;
     setPhase({ kind: "connecting" });
     // Rome tells the chat itself of a connect its own start link carried the chat on.
     const connectedNow = (romeTells = false) => {
@@ -137,7 +155,7 @@ export function ConnectCard({
       if (controller.signal.aborted) return;
       setPhase({ kind: "failed", reason: err instanceof Error ? err.message : String(err) });
     }
-  }, [service, chatId, t, queryClient]);
+  }, [service, chatId, t, queryClient, navigate]);
 
   const unavailable =
     connect.kind === "rome_oauth" && (!connect.available || !connect.url)

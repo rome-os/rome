@@ -267,9 +267,10 @@ describe("the switch on a Slack connection's page", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Remove Rome from T2?")).toBeTruthy();
     expect(within(dialog).getByText(/This disconnects Slack/)).toBeTruthy();
-    expect(calls).not.toContain("DELETE /api/connections/slack-app-1/grants/bot");
+    expect(within(dialog).getByText(/its chats keep their history/)).toBeTruthy();
+    expect(calls).not.toContain("DELETE /api/connections/slack-app-1");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(calls).toContain("DELETE /api/connections/slack-app-1/grants/bot"));
+    await waitFor(() => expect(calls).toContain("DELETE /api/connections/slack-app-1"));
   });
 
   it("offers no switch while no workspace Rome Cloud lists is the connection's", async () => {

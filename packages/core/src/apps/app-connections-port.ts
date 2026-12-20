@@ -15,12 +15,12 @@ export interface AppConnectionsContextFactory {
   forApp(appId: string): AppConnectionsCapability;
 }
 
-/** `ctx.connections` for an app with no connection access: every call is refused. */
+/** `ctx.connections` on a host that wires no connections: every call is refused. */
 export class DeniedAppConnections implements AppConnectionsCapability {
   private denied(): never {
     throw new AppConnectionError({
-      code: "access_denied",
-      message: "This App has no connection access.",
+      code: "capability_unavailable",
+      message: "This host gives Apps no connections.",
       retryable: false,
     });
   }

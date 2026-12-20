@@ -7,6 +7,7 @@ import { useConfirm } from "@/components/rome-confirm-dialog";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ConnectionSlotCard } from "@/components/connection-slot-card";
 import { runComposioLogin, runComposioLogout } from "@/lib/connection-connect";
+import { openPlatformPage } from "@/lib/external-page";
 import type { ConnectionCard, ConnectionSlot } from "@/lib/connection-cards";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 
@@ -21,10 +22,6 @@ import type { ComposioCliStatus } from "@/lib/provider-types";
  * This surface may be retired soon; the conversion is intentionally minimal —
  * behaviour is unchanged from the original inline section.
  */
-function openLogin(url: string) {
-  const popup = window.open(url, "_blank", "noopener,noreferrer");
-  if (popup) popup.opener = null;
-}
 
 export function ComposioConnectionSection({
   card,
@@ -58,7 +55,7 @@ export function ComposioConnectionSection({
       const result = await runComposioLogin({
         onLoginUrl: (url) => {
           setLoginUrl(url);
-          openLogin(url);
+          openPlatformPage(url, { noReferrer: true });
         },
       });
       if (!result.ok) {
@@ -154,7 +151,10 @@ export function ComposioConnectionSection({
             {t("common.connect")}
           </Button>
           {loginUrl ? (
-            <Button variant="outline" onClick={() => openLogin(loginUrl)}>
+            <Button
+              variant="outline"
+              onClick={() => openPlatformPage(loginUrl, { noReferrer: true })}
+            >
               {t("connections.composioServices.openTab")}
             </Button>
           ) : null}

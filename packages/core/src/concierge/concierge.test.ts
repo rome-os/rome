@@ -3851,7 +3851,8 @@ describe("Concierge tools", () => {
       expect(header).toContain(
         `<chat_instructions chat="concierge">\nnotes: Discuss with me before changing code.\ndecisions:\n- [${decision.id}] authorization: May merge my PRs once CI is green (from: "CI 绿了就帮我合"; ${decision.at.slice(0, 10)})\n</chat_instructions>`,
       );
-      // The task reads them, and a follow-up carries them only once they change.
+      // The task reads them, and a follow-up carries them only once they
+      // change, in a note only the task reads: its chat shows the text alone.
       const task = await s.service.taskChatInstructions(chatId);
       expect(task).toContain("Their notes: Discuss with me before changing code.");
       expect(task).toContain("- authorization: May merge my PRs once CI is green");
@@ -3863,19 +3864,22 @@ describe("Concierge tools", () => {
       );
       await s.tool("topic_update", { removeDecisions: [decision.id] });
       await s.tool("chat_send", { chatId, text: "And the lint" });
-      expect(s.send.mock.lastCall?.[1].text).toMatch(
-        /^And the lint\n\n## Instructions of the chat this task came from\n[\s\S]*Their notes: Discuss with me before changing code\.$/,
+      expect(s.send.mock.lastCall?.[1].text).toBe("And the lint");
+      expect(s.send.mock.lastCall?.[1].agentNote).toMatch(
+        /^## Instructions of the chat this task came from\n[\s\S]*Their notes: Discuss with me before changing code\.$/,
       );
       // A decision taken out already, such as by a change made meanwhile, is done.
       expect((await s.tool("topic_update", { removeDecisions: ["nope"] })).isError).toBeFalsy();
       // Cleared, a follow-up says so once, and then carries nothing.
       await s.tool("topic_update", { notes: "" });
       await s.tool("chat_send", { chatId, text: "And the docs" });
-      expect(s.send.mock.lastCall?.[1].text).toBe(
-        "And the docs\n\n## Instructions of the chat this task came from\n\nThey were cleared: none apply now.",
-      );
+      expect(s.send.mock.lastCall?.[1]).toEqual({
+        text: "And the docs",
+        agentNote:
+          "## Instructions of the chat this task came from\n\nThey were cleared: none apply now.",
+      });
       await s.tool("chat_send", { chatId, text: "And the changelog" });
-      expect(s.send.mock.lastCall?.[1].text).toBe("And the changelog");
+      expect(s.send.mock.lastCall?.[1]).toEqual({ text: "And the changelog" });
     });
 
     it("tells a follow-up after the task ended that its chat's instructions were cleared", async () => {
@@ -3894,9 +3898,11 @@ describe("Concierge tools", () => {
       // The session stays open, so the change reaches it with the follow-up.
       await s.tool("topic_update", { notes: "" });
       await s.tool("chat_send", { chatId, text: "One more thing" });
-      expect(s.send.mock.lastCall?.[1].text).toBe(
-        "One more thing\n\n## Instructions of the chat this task came from\n\nThey were cleared: none apply now.",
-      );
+      expect(s.send.mock.lastCall?.[1]).toEqual({
+        text: "One more thing",
+        agentNote:
+          "## Instructions of the chat this task came from\n\nThey were cleared: none apply now.",
+      });
     });
 
     it("forgets a task's milestones once it ends", async () => {
@@ -4499,6 +4505,7 @@ describe("Concierge tools", () => {
       "plus only what this conversation settled that the task cannot find itself",
     );
     expect(brief).toContain("The task does not see this conversation");
+    expect(brief).toContain("reads memory and this chat's instructions itself");
     expect(brief).not.toContain("delivery form");
   });
 

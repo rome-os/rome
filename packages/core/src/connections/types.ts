@@ -186,8 +186,8 @@ export interface OperationDescriptor {
     sideEffects: "read-only" | "write";
     requiredScopes?: string[];
     requiredScopeGroups?: string[][];
-    /** Safe fields Core may show when a guardian approves this operation. A
-     * write operation must declare this contract before an App can use it. */
+    /** Safe fields that describe a call. No longer shown to anyone; kept until
+     * the descriptors that declare it drop it. */
     approvalPreview?: {
       summary: string;
       fields?: readonly {

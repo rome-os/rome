@@ -734,10 +734,15 @@ export async function buildConciergeTools(
     chatId: string,
     text: string,
     skillName?: string,
+    agentNote?: string,
   ) => {
     const asking = askingDeviceOf(context.getThreadContext());
     if (asking) await webchatRepo.setAskingDevice(chatId, asking);
-    const body = { text, ...(skillName ? { skillName } : {}) };
+    const body = {
+      text,
+      ...(skillName ? { skillName } : {}),
+      ...(agentNote ? { agentNote } : {}),
+    };
     const send = () => service.dashboard.send(taskChatPlace(chatId), body, CONCIERGE_ACCOUNT);
     const sent = sender ? await sender(chatId, body, send) : await send();
     if (!sent.ok) throw new Error(refusal(sent));
@@ -1610,7 +1615,7 @@ export async function buildConciergeTools(
           brief: {
             type: "string",
             description:
-              "The guardian's request, in their language, plus only what this conversation settled that the task cannot find itself. The task does not see this conversation.",
+              "The guardian's request, in their language, plus only what this conversation settled that the task cannot find itself. The task does not see this conversation, but reads memory and this chat's instructions itself.",
           },
           skill: {
             type: "string",
@@ -1880,7 +1885,7 @@ export async function buildConciergeTools(
           text: {
             type: "string",
             description:
-              "The message for the other agent, written by the rule for a brief, adding only facts settled in this conversation and none from memory.",
+              "The message for the other agent, written by the rule for a brief, adding only facts settled in this conversation, none from memory or this chat's instructions, which the task reads itself.",
           },
           answers: {
             type: "string",
@@ -1938,12 +1943,13 @@ export async function buildConciergeTools(
           // follow-up is: it links and moves no start message (below).
           const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
           // Instructions of its chat that changed since the task read them
-          // ride this follow-up: its session read them when it opened.
+          // ride this follow-up as a note only the task reads, as its session
+          // read them in its system prompt when it opened: the task chat shows
+          // only the Concierge's words.
           const changed = await service.changedTaskInstructions(chatId);
-          const sent = changed ? `${text}\n\n${changed.section}` : text;
           let landing: SendLanding | undefined;
           const deliver = async () => {
-            landing = await sendInput(sender, chatId, sent);
+            landing = await sendInput(sender, chatId, text, undefined, changed?.section);
           };
           let waits: FollowUpWait | null = null;
           try {
