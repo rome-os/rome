@@ -135,30 +135,40 @@ export async function startConnect(
 }
 
 /** The connector list's entry for `service` as it is now, or null when the list cannot be read or has none. */
-export async function readConnector(service: string): Promise<ConciergeConnectorDto | null> {
+export async function readConnector(
+  service: string,
+  origin?: ConciergeConnectorDto["origin"],
+): Promise<ConciergeConnectorDto | null> {
   try {
     const res = await fetch("/api/concierge/connectors", {
       credentials: "include",
       cache: "no-store",
     });
     if (!res.ok) return null;
-    return connectorOf((await res.json()) as ConciergeConnectorsResponse, service) ?? null;
+    return connectorOf((await res.json()) as ConciergeConnectorsResponse, service, origin) ?? null;
   } catch {
     return null;
   }
 }
 
 /** Whether `service` works now, by the Concierge's connector list. A failed read counts as not yet. */
-export async function isServiceWorking(service: string): Promise<boolean> {
-  return (await readConnector(service))?.state === "working";
+export async function isServiceWorking(
+  service: string,
+  origin?: ConciergeConnectorDto["origin"],
+): Promise<boolean> {
+  return (await readConnector(service, origin))?.state === "working";
 }
 
 /** Waits for `service` to work, for a bounded time. */
-export async function waitForService(service: string, signal: AbortSignal): Promise<boolean> {
+export async function waitForService(
+  service: string,
+  signal: AbortSignal,
+  origin?: ConciergeConnectorDto["origin"],
+): Promise<boolean> {
   for (let attempt = 0; attempt < CONNECT_POLL_ATTEMPTS && !signal.aborted; attempt++) {
     await sleep(CONNECT_POLL_INTERVAL_MS);
     if (signal.aborted) return false;
-    if (await isServiceWorking(service)) return true;
+    if (await isServiceWorking(service, origin)) return true;
   }
   return false;
 }

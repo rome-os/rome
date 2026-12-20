@@ -465,7 +465,7 @@ describe("ConnectCard for a Rome connection", () => {
     });
     renderCard(OAUTH);
 
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Reconnect Mail" }));
 
     await waitFor(() =>
       expect(calls.find((call) => call.key === `POST ${START}`)?.body).toMatchObject({
@@ -516,6 +516,7 @@ describe("ConnectCard for a Rome connection", () => {
         service: "mail",
         origin: "connection",
         state: "broken",
+        account: "@second_bot",
         connect: { ...OAUTH, start: other },
       },
     ];
@@ -529,7 +530,8 @@ describe("ConnectCard for a Rome connection", () => {
     });
     renderCard(OAUTH);
 
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("@second_bot")).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Reconnect Mail" }));
 
     expect(screen.queryByText("Connected")).toBeNull();
     await waitFor(() =>
@@ -551,5 +553,22 @@ describe("ConnectCard for a Rome connection", () => {
       expect(calls.some((call) => call.key === "POST /api/apps/connector/connectors")).toBe(true),
     );
     expect(notices()).toEqual([]);
+  });
+  it("runs no setup from the stored card when the list cannot be read", async () => {
+    listReadable = false;
+    renderCard(OAUTH);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() => expect(screen.getByText("Could not check the connection")).toBeTruthy());
+    expect(calls.some((call) => call.key === `POST ${START}`)).toBe(false);
+  });
+
+  it("stays with Rome's own connection once it works, whatever Composio has", async () => {
+    working = true;
+    moreRows = [{ service: "mail", origin: "composio", state: null, connect: COMPOSIO(false) }];
+    renderCard(OAUTH);
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
   });
 });

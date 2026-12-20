@@ -78,8 +78,12 @@ export function ConnectCard({
     ...conciergeConnectorsQuery,
     refetchOnMount: "always",
   });
-  const row = connectorOf(connectors, service);
-  const workingNow = isFetchedAfterMount && !isError && row?.state === "working";
+  // The card stays with the provider it was drawn for.
+  const origin = connect.kind === "composio" ? "composio" : "connection";
+  const row = connectorOf(connectors, service, origin);
+  // A setup runs only from a list read now, never from the stored card.
+  const readNow = isFetchedAfterMount && !isError;
+  const workingNow = readNow && row?.state === "working";
   const connected = phase.kind === "connected" || (phase.kind === "idle" && workingNow);
   // Until that read lands, no button: most cards in a chat's history work, and a
   // click on an old one would wake the Concierge.
@@ -107,7 +111,7 @@ export function ConnectCard({
       }
     };
     try {
-      const fresh = await readConnector(service);
+      const fresh = await readConnector(service, origin);
       if (controller.signal.aborted) return;
       if (!fresh) {
         tab.close();
@@ -133,7 +137,7 @@ export function ConnectCard({
         controller.signal,
       );
       const connected =
-        started.kind === "connected" || (await waitForService(service, controller.signal));
+        started.kind === "connected" || (await waitForService(service, controller.signal, origin));
       if (controller.signal.aborted) return;
       if (!connected) {
         setPhase({ kind: "failed", reason: null });
@@ -145,7 +149,7 @@ export function ConnectCard({
       if (controller.signal.aborted) return;
       setPhase({ kind: "failed", reason: err instanceof Error ? err.message : String(err) });
     }
-  }, [service, chatId, t, queryClient]);
+  }, [service, origin, chatId, t, queryClient]);
 
   // A start with no setup behind it (Shopify's install page) is watched by the
   // list, and the card tells the chat, as Rome cannot.
@@ -154,7 +158,7 @@ export function ConnectCard({
     const controller = new AbortController();
     run.current = controller;
     setPhase({ kind: "connecting" });
-    const connected = await waitForService(service, controller.signal);
+    const connected = await waitForService(service, controller.signal, origin);
     if (controller.signal.aborted) return;
     if (!connected) {
       setPhase({ kind: "failed", reason: null });
@@ -166,13 +170,15 @@ export function ConnectCard({
       told.current = true;
       void notifyServiceConnected(chatId, service);
     }
-  }, [service, chatId, queryClient]);
+  }, [service, origin, chatId, queryClient]);
 
   // A Rome connection runs its setup here, as Settings does; Rome tells the
   // chat itself once it connects. An entry with no setup to run goes to Settings.
-  const entry = row?.connect ?? connect;
-  const settingsOnly = !checking && !!row && entry.kind !== "composio" && !entry.start;
-  const setupStart = entry.kind !== "composio" ? entry.start : undefined;
+  const entry = (readNow && row?.connect) || connect;
+  const settingsOnly = !checking && readNow && !!row && entry.kind !== "composio" && !entry.start;
+  const setupStart = readNow && entry.kind !== "composio" ? entry.start : undefined;
+  // A Rome account that lost its access, named so the guardian knows which.
+  const again = readNow && row?.origin === "connection" && row.state === "broken";
   const unavailable =
     entry.kind === "rome_oauth" && !entry.available
       ? (entry.unavailableReason ?? t("concierge.connect.unavailable"))
@@ -191,6 +197,8 @@ export function ConnectCard({
           <span className="text-aux text-destructive">
             {phase.reason ?? t("concierge.connect.notConnected")}
           </span>
+        ) : again && row?.account ? (
+          <span className="truncate text-aux text-muted-foreground">{row.account}</span>
         ) : null}
       </div>
       {connected ? (
@@ -216,10 +224,14 @@ export function ConnectCard({
           service={service}
           name={label}
           start={setupStart}
-          again={row?.state === "broken"}
+          again={again}
           chatId={chatId}
           label={
-            phase.kind === "failed" ? t("concierge.connect.retry") : t("concierge.connect.action")
+            phase.kind === "failed"
+              ? t("concierge.connect.retry")
+              : again
+                ? undefined
+                : t("concierge.connect.action")
           }
           onConnected={() => {
             setPhase({ kind: "connected" });
