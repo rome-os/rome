@@ -281,7 +281,7 @@ final class DemoBackend: RomeBackend {
     /// pinned ones first, the latest pinned on top, then the rest, latest
     /// activity first, each marked older after seven days with no new
     /// message, unless it is pinned or unread, and a chat on a connection that
-    /// is not pinned marked channels too (docs/domains/chats.md#topic-chat).
+    /// is neither pinned nor older marked channels (docs/domains/chats.md#topic-chat).
     nonisolated static func listedAsInstance(_ topics: [ConciergeChat], now: Date = .now) -> [ConciergeChat] {
         let pin = { (chat: ConciergeChat) in chat.pinnedAt.flatMap(RomeDate.parse) ?? .distantPast }
         let time = { (chat: ConciergeChat) in chat.activityAt.flatMap(RomeDate.parse) ?? .distantFuture }
