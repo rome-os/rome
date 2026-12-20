@@ -259,6 +259,36 @@ describe("App connection broker", () => {
     }
   });
 
+  it("offers a write that declares no approval preview", async () => {
+    const h = harness({
+      operations: [
+        {
+          name: "notes.append",
+          description: "Append a note.",
+          inputSchema: { type: "object" },
+          appAccess: { sideEffects: "write" },
+        },
+      ],
+    });
+    try {
+      const connection = await connect(h, "notes");
+      const facade = h.broker.forApp("app-a");
+      expect((await facade.list()).connections).toHaveLength(1);
+      expect(
+        await facade.invoke({
+          connectionId: connection.id,
+          identity: "account",
+          operation: "notes.append",
+          requestId: "request-note-append",
+          input: {},
+        }),
+      ).toMatchObject({ status: "ok" });
+      expect(h.invocations).toHaveLength(1);
+    } finally {
+      h.close();
+    }
+  });
+
   it("hides a connection that offers Apps no operations", async () => {
     const h = harness({ operations: operations.filter((entry) => !entry.appAccess) });
     try {
