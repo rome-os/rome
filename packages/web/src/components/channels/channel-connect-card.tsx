@@ -17,7 +17,7 @@ import {
 import { useSetup } from "@/components/setup/use-setup";
 import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connection-cards";
 import { startPath } from "@rome/api-types/connection-kind-entries";
-import { reservePageTab } from "@/lib/external-page";
+import { reservePlatformPage, type PlatformPage } from "@/lib/external-page";
 import { DiscordAppView, openDiscordPage } from "@/components/connections/discord-app-view";
 import { SlackAppView } from "@/components/connections/slack-app-view";
 
@@ -98,11 +98,11 @@ export interface ChannelConnectConfig {
   connectLabelKey?: string;
   /** A page to open once connecting is done, such as Discord's page that adds
    *  Rome's bot to a server: one click connects and opens it. `reserve` runs
-   *  in the click (a tab, or null where the shell opens pages itself), `open`
-   *  after the connect; `failedKey` words an `open` that failed. */
+   *  in the click (null when the browser blocked it), `open` after the
+   *  connect; `failedKey` words an `open` that failed. */
   pageAfterConnect?: {
-    reserve: () => Window | null;
-    open: (tab: Window | null) => Promise<void>;
+    reserve: () => PlatformPage | null;
+    open: (page: PlatformPage | null) => Promise<void>;
     failedKey: string;
   };
 }
@@ -158,7 +158,7 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
     blurbKey: "channels.discordApp.blurb",
     connectLabelKey: "channels.discordApp.link",
     pageAfterConnect: {
-      reserve: reservePageTab,
+      reserve: reservePlatformPage,
       open: openDiscordPage,
       failedKey: "channels.discordApp.addFailed",
     },
@@ -209,9 +209,9 @@ export function ChannelConnectCard({
   const [error, setError] = useState<string | null>(null);
 
   // A connect started from a click that also opens a page: whether the page is
-  // wanted, and the tab reserved for it in the click (null where the shell
-  // opens pages itself).
-  const page = useRef<{ tab: Window | null } | null>(null);
+  // wanted, and the page reserved for it in the click (null when the browser
+  // blocked it).
+  const page = useRef<{ tab: PlatformPage | null } | null>(null);
   const begin = (again = false) => {
     page.current = config.pageAfterConnect ? { tab: config.pageAfterConnect.reserve() } : null;
     setup.start(again);

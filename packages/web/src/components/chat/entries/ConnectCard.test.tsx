@@ -313,6 +313,26 @@ describe("ConnectCard acts on the connector list as it is at the click", () => {
   });
 });
 
+describe("ConnectCard in the Mac app", () => {
+  afterEach(() => {
+    delete window.rome;
+  });
+
+  it("hands the link to the system browser instead of reporting a blocked pop-up", async () => {
+    window.rome = {};
+    // The Mac app opens no window of its own: it denies every open and
+    // forwards a web link to the system browser.
+    const open = rs.spyOn(window, "open").mockReturnValue(null);
+    renderCard();
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(screen.queryByText("Pop-up blocked")).toBeNull();
+    expect(open).toHaveBeenCalledWith("https://cloud.test/connect/code");
+  });
+});
+
 describe("ConnectCard when the browser blocks the tab", () => {
   it("starts nothing and points to Settings", async () => {
     rs.spyOn(window, "open").mockReturnValue(null);

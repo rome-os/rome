@@ -7,7 +7,7 @@ import { SlackIcon } from "@/components/brand-icons/slack-icon";
 import { AccountPanel } from "@/components/team-platforms";
 import { IconButton } from "@/components/ui/icon-button";
 import { useConfirm } from "@/components/rome-confirm-dialog";
-import { openReservedPage, reservePageTab } from "@/lib/external-page";
+import { openReservedPage, reservePlatformPage } from "@/lib/external-page";
 import { fetchJson } from "@/lib/fetch-json";
 
 // Each person's Slack account, in a panel under their line on Settings → Team,
@@ -122,7 +122,7 @@ function SlackPanel({
   const where = named && workspace.teamName ? workspace.teamName : null;
 
   async function connect() {
-    const tab = reservePageTab();
+    const tab = reservePlatformPage();
     setBusy(true);
     try {
       await openReservedPage(tab, () => slackAccountLink(workspace.teamId));

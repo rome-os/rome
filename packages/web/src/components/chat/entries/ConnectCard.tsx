@@ -14,12 +14,12 @@ import {
 } from "@/hooks/use-concierge-connectors";
 import {
   notifyServiceConnected,
-  openPendingTab,
   readConnector,
   SETTINGS_CONNECTIONS_PATH,
   startConnect,
   waitForService,
 } from "@/lib/connect-card";
+import { reservePlatformPage } from "@/lib/external-page";
 
 type Phase =
   | { kind: "idle" }
@@ -90,7 +90,7 @@ export function ConnectCard({
     const controller = new AbortController();
     run.current = controller;
     // Opened on the click, before any request, so the browser does not take it for a pop-up.
-    const tab = openPendingTab();
+    const tab = reservePlatformPage();
     if (!tab) {
       setPhase({ kind: "blocked" });
       return;

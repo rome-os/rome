@@ -6,8 +6,8 @@ import {
   readConnector,
   notifyServiceConnected,
   startConnect,
-  type PendingTab,
 } from "./connect-card";
+import type { PlatformPage } from "@/lib/external-page";
 
 afterEach(() => rs.restoreAllMocks());
 
@@ -35,7 +35,7 @@ function mockApi(routes: Record<string, () => Response>) {
 function fakeTab() {
   const opened: string[] = [];
   let closed = false;
-  const tab: PendingTab = { go: (url) => opened.push(url), close: () => (closed = true) };
+  const tab: PlatformPage = { go: (url) => opened.push(url), close: () => (closed = true) };
   return { tab, opened, wasClosed: () => closed };
 }
 

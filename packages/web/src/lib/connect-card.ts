@@ -3,6 +3,7 @@ import type {
   ConciergeConnectorDto,
   ConciergeConnectorsResponse,
 } from "@rome/api-types/concierge";
+import type { PlatformPage } from "@/lib/external-page";
 
 // The client side of a Concierge connect card: start a service's connection from
 // the `connect` entry the Concierge's connector list gave it, then watch that
@@ -63,20 +64,6 @@ const linkOf = (body: Record<string, unknown>) =>
 const errorOf = (body: Record<string, unknown>, fallback: string) =>
   typeof body.message === "string" && body.message ? body.message : fallback;
 
-/** A tab opened on the click itself, so a link that arrives later is not taken for a pop-up. */
-export interface PendingTab {
-  go(url: string): void;
-  close(): void;
-}
-
-export function openPendingTab(): PendingTab | null {
-  const tab = window.open("", "_blank");
-  if (!tab) return null;
-  // The tab reaches Rome Cloud or the service, which must not reach back.
-  tab.opener = null;
-  return { go: (url) => void (tab.location.href = url), close: () => tab.close() };
-}
-
 /**
  * Signs the guardian in to the service's broker when the entry says it needs
  * that first. The sign-in answers a link and a key; the key's completion call
@@ -85,7 +72,7 @@ export function openPendingTab(): PendingTab | null {
  */
 async function signIn(
   login: { method: string; path: string },
-  tab: PendingTab | null,
+  tab: PlatformPage | null,
   signal: AbortSignal,
 ): Promise<void> {
   const start = apiPath(login.path);
@@ -131,7 +118,7 @@ function withChat(url: string, chatId: string | undefined): string {
  */
 export async function startConnect(
   connect: ConciergeConnectEntry,
-  tab: PendingTab | null,
+  tab: PlatformPage | null,
   signal: AbortSignal,
   chatId?: string,
 ): Promise<StartResult> {
