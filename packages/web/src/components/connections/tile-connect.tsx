@@ -242,6 +242,9 @@ export function TileConnect({
   const stop = () => void cancel();
 
   const waiting = started && !dialog && (setup.busy || (state !== null && !asks));
+  // A setup taken up again offers no start until its first state lands, so a
+  // click cannot start a second one beside it.
+  const resuming = started && setup.cid !== null && state === null && !setup.busy;
   return (
     <>
       {waiting ? (
@@ -268,7 +271,7 @@ export function TileConnect({
           variant={prominent ? "default" : "outline"}
           className="shrink-0"
           onClick={connect}
-          disabled={cancelling}
+          disabled={cancelling || resuming}
           aria-label={
             label ??
             (again

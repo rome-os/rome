@@ -477,6 +477,24 @@ describe("ChannelConnectCard — shared frame", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it("waits on a resumed setup's first read instead of offering another start", async () => {
+    stubFetch((url) =>
+      url === "/api/setups/slow-cid" ? (new Promise(() => {}) as unknown as Response) : null,
+    );
+    renderCard(
+      <ChannelConnectCard
+        name="Discord bot"
+        config={CHANNEL_CONFIGS.discord}
+        slot={{ ...unconnected("bot"), activeSetupCid: "slow-cid" }}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+
+    const connect = await screen.findByRole("button", { name: "Connect Discord bot" });
+    expect(connect.hasAttribute("disabled")).toBe(true);
+  });
+
   it("Disconnect asks first, then DELETEs the slot's grant and refreshes", async () => {
     const fetchMock = stubFetch();
     const onRefresh = rs.fn();
