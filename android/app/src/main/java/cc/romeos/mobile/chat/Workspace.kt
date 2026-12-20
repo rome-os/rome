@@ -76,10 +76,11 @@ class Workspace(
 
     /**
      * Goes up with each change to the chat list made here (a topic made, archived, restored, deleted,
-     * pinned, marked read): a read of the list that left before it is old, and is read again instead.
+     * pinned): a read of the list that left before it is old, and is read again instead.
      */
     private var listChanged = 0
     private val listLock = Mutex()
+    private val readDuringList = mutableSetOf<String>()
     private var listRead: Job? = null
     private var readAgain = false
     private var listShown = false
@@ -216,7 +217,8 @@ class Workspace(
                     keepLaunch()
                 }
                 LiveEvent.Reconnected -> {
-                    if (listShown) refreshChats()
+                    // A closed drawer still shows an unread dot on its button.
+                    refreshChats()
                     readSessions()
                     readAgentName()
                     readVoiceInput()
@@ -227,6 +229,8 @@ class Workspace(
         live.subscribe(LiveTopic.ACTIVITY) { event ->
             if (event is LiveEvent.Activity) setActivity(event.chatId, event.activity, event.at)
         }
+        // The cached preview can show the list while the launch request is in flight.
+        if (listShown) refreshChats()
         readSessions()
         readAgentName()
         readVoiceInput()
@@ -264,6 +268,7 @@ class Workspace(
     private suspend fun readChats() = listLock.withLock {
         if (closed) return@withLock
         val changed = listChanged
+        readDuringList.clear()
         val chats = try {
             api.conciergeChats()
         } finally {
@@ -275,7 +280,10 @@ class Workspace(
             refreshChats()
             return@withLock
         }
-        setChats(chats)
+        // A successful read mark can be newer than this snapshot even if the old count was zero.
+        setChats(if (readDuringList.isEmpty()) chats else chats.map {
+            if (it.id in readDuringList) it.copy(unread = 0) else it
+        })
         keepLaunch()
     }
 
@@ -310,7 +318,7 @@ class Workspace(
             closeTask()
             return
         }
-        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts))
+        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::noteRead))
     }
 
     /**
@@ -348,7 +356,7 @@ class Workspace(
         setChats(TopicList.added(_chats.value, chat))
         // The next launch, offline too, lists it.
         keepLaunch()
-        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts)
+        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::noteRead)
         // If the blank page is gone, no bubble can offer Retry. A failed send must return to the draft.
         if (_current.value === blank && !closed) show(store, empty = true) else store.stop()
         return store
@@ -602,8 +610,9 @@ class Workspace(
 
     /** The chat on screen was read: its count leaves the list now, not at the next read. */
     fun noteRead(chatId: String) {
+        if (closed) return
+        if (listLock.isLocked) readDuringList += chatId
         if (_chats.value.any { it.id == chatId && (it.unread ?: 0) > 0 }) {
-            listChanged += 1
             _chats.value = _chats.value.map { if (it.id == chatId) it.copy(unread = 0) else it }
         }
     }

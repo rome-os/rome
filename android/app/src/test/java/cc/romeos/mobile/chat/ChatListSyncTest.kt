@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
@@ -31,6 +32,7 @@ class ChatListSyncTest {
     private val server = MockWebServer()
     private val status = CompletableDeferred<WebSocket>()
     private val reads = AtomicInteger()
+    private val marks = AtomicInteger()
     private lateinit var space: Workspace
     private var sequence = 0
     @Volatile private var row = ""
@@ -41,6 +43,7 @@ class ChatListSyncTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath
+                if (path == "/api/chat/sessions/existing/read") marks.incrementAndGet()
                 if (path == "/ws/events") return MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         if ("chat.status" in text) {
@@ -70,9 +73,11 @@ class ChatListSyncTest {
         server.start()
         val session = InstanceSession("http://127.0.0.1:${server.port}", "test", renew = { null })
         space = Workspace("Test", InstanceApi(session), scope)
+    }
+
+    private suspend fun load() {
         space.load()
         withTimeout(5_000) { status.await() }
-        Unit
     }
 
     @After fun stop() {
@@ -95,13 +100,14 @@ class ChatListSyncTest {
         waitFor { space.agentName.value == name }
     }
 
-    private suspend fun showList() {
-        row = """,{"id":"existing","unread":3}"""
+    private suspend fun showList(unread: Int = 3) {
+        row = """,{"id":"existing","unread":$unread}"""
         space.showChatList(true)
         waitFor { space.chats.value.size == 2 }
     }
 
     @Test fun aTopicStartedElsewhereAppearsWithoutReopeningTheList() = runBlocking(scope.coroutineContext) {
+        load()
         running("hidden", true)
         assertEquals(1, reads.get())
         showList()
@@ -118,7 +124,48 @@ class ChatListSyncTest {
         assertEquals(4, reads.get())
     }
 
+    @Test fun showingTheListDuringLaunchCatchesUpAfterTheFirstSnapshot() = runBlocking(scope.coroutineContext) {
+        val gate = CountDownLatch(1)
+        hold = gate
+        val opening = launch { load() }
+        waitFor { reads.get() == 1 }
+        space.showChatList(true)
+        row = """,{"id":"missed"}"""
+        gate.countDown()
+        opening.join()
+        waitFor { space.chats.value.last().id == "missed" }
+        assertEquals(2, reads.get())
+    }
+
+    @Test fun reconnectRestoresTheUnreadDotWithTheDrawerClosed() = runBlocking(scope.coroutineContext) {
+        row = """,{"id":"existing","unread":0}"""
+        load()
+        row = """,{"id":"existing","unread":1}"""
+        status.await().close(1000, null)
+        waitFor { TopicList.hasUnread(space.chats.value, "main") }
+        assertEquals(2, reads.get())
+    }
+
+    @Test fun aServerReadMarkProtectsAZeroBadgeAcrossAChatSwitch() = runBlocking(scope.coroutineContext) {
+        load()
+        showList(unread = 0)
+        val gate = CountDownLatch(1)
+        hold = gate
+        row = """,{"id":"existing","name":"Updated","unread":1}"""
+        running("existing", false)
+        waitFor { reads.get() == 3 }
+        space.open("existing")
+        waitFor { marks.get() > 0 }
+        delay(200)
+        space.open("main")
+        gate.countDown()
+        waitFor { space.chats.value.last().name == "Updated" }
+        assertEquals(0, space.chats.value.last().unread)
+        assertEquals(3, reads.get())
+    }
+
     @Test fun aConfirmedReconnectCatchesUpThePinnedListWithoutAnotherTurn() = runBlocking(scope.coroutineContext) {
+        load()
         showList()
         row = """,{"id":"missed"}"""
         status.await().close(1000, null)
@@ -127,6 +174,7 @@ class ChatListSyncTest {
     }
 
     @Test fun onlyASuccessfulLookupRulesOutATaskChat() = runBlocking(scope.coroutineContext) {
+        load()
         showList()
         code = 503
         running("task", true)
@@ -143,6 +191,7 @@ class ChatListSyncTest {
     }
 
     @Test fun aRepeatedStartSharesTheLookupButAnEndCatchesUpOnItsUnreadCount() = runBlocking(scope.coroutineContext) {
+        load()
         showList()
         val gate = CountDownLatch(1)
         hold = gate
@@ -159,12 +208,14 @@ class ChatListSyncTest {
     }
 
     @Test fun aLateListCannotBringBackAnUnreadBadgeEvenIfTheFollowUpFails() = runBlocking(scope.coroutineContext) {
+        load()
         showList()
         val gate = CountDownLatch(1)
         hold = gate
         val read = space.refreshChats()
         waitFor { reads.get() == 3 }
         space.noteRead("existing")
+        space.refreshChats()
         code = 503
         gate.countDown()
         read.join()
@@ -173,6 +224,7 @@ class ChatListSyncTest {
     }
 
     @Test fun overlappingReadsShareOneFollowUpAndCannotUndoALocalRead() = runBlocking(scope.coroutineContext) {
+        load()
         showList()
         val gate = CountDownLatch(1)
         hold = gate
