@@ -152,6 +152,23 @@ describe("resolveModel", () => {
       "gpt-6.1-sol",
     ],
     [
+      "GPT-6.1 Sol for a medium tier on credits before the gateway lists its models",
+      medium,
+      facts({ reports: reports(unauthorized, unauthorized), logins: { openai: credits() } }),
+      "openai",
+      "gpt-6.1-sol",
+    ],
+    [
+      "GPT-6.2 Sol for a medium tier on credits once the gateway lists it",
+      medium,
+      facts({
+        reports: reports(unauthorized, unauthorized),
+        logins: { openai: credits(["gpt-6.2-sol", "gpt-6.1-sol", "gpt-5.6-terra"]) },
+      }),
+      "openai",
+      "gpt-6.2-sol",
+    ],
+    [
       "GPT-6.1 Sol for a medium tier on credits when the gateway serves no GPT-6.2 Sol",
       medium,
       facts({
