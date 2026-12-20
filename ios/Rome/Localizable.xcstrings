@@ -9493,22 +9493,22 @@
         }
       }
     },
-    "Sent through Rome Cloud to its speech provider to turn it into text and speak replies. The text then goes to %@." : {
+    "Sent through Rome Cloud to its speech provider, with a list of names and terms from your memory, to turn it into text and speak replies. The text then goes to %@." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "经 Rome Cloud 发送给它的语音服务商，用来转成文字和朗读回复。转出的文字再发送给 %@。"
+            "value" : "连同记忆里的专有名词和术语清单，经 Rome Cloud 发送给它的语音服务商，用来转成文字和朗读回复。转出的文字再发送给 %@。"
           }
         }
       }
     },
-    "Sent through Rome Cloud to %@ to turn it into text and speak replies. The text then goes to %@." : {
+    "Sent through Rome Cloud to %@, with a list of names and terms from your memory, to turn it into text and speak replies. The text then goes to %@." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "经 Rome Cloud 发送给 %@，用来转成文字和朗读回复。转出的文字再发送给 %@。"
+            "value" : "连同记忆里的专有名词和术语清单，经 Rome Cloud 发送给 %@，用来转成文字和朗读回复。转出的文字再发送给 %@。"
           }
         }
       }

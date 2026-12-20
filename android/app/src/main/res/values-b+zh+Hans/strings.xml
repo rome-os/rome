@@ -539,8 +539,8 @@
     <string name="ai_data_either">%1$s 或 %2$s（以你的 Rome 实际使用的为准）</string>
     <string name="ai_data_both">%1$s 和 %2$s</string>
     <string name="ai_data_messages_line">发送给 %1$s，用来生成你的 Agent 的回复。</string>
-    <string name="ai_data_voice_line">经 Rome Cloud 发送给它的语音服务商，用来转成文字。转出的文字再发送给 %1$s。</string>
-    <string name="ai_data_voice_line_named">经 Rome Cloud 发送给 %1$s，用来转成文字。转出的文字再发送给 %2$s。</string>
+    <string name="ai_data_voice_line">连同记忆里的专有名词和术语清单，经 Rome Cloud 发送给它的语音服务商，用来转成文字。转出的文字再发送给 %1$s。</string>
+    <string name="ai_data_voice_line_named">连同记忆里的专有名词和术语清单，经 Rome Cloud 发送给 %1$s，用来转成文字。转出的文字再发送给 %2$s。</string>
     <string name="ai_data_card">Rome 发送什么、发给谁</string>
     <string name="ai_data_messages">消息和照片</string>
     <string name="ai_data_voice">你的语音</string>
