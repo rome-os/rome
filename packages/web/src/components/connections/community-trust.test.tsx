@@ -238,6 +238,7 @@ describe("the switch on a Slack connection's page", () => {
       <QueryClientProvider client={client}>
         <ChannelConnectCard
           config={CHANNEL_CONFIGS.slack_app!}
+          name="Slack"
           slot={slot}
           role="primary"
           onRefresh={() => {}}

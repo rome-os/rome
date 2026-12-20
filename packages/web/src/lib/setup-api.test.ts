@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import {
   cancelSetup,
+  readSetupState,
   getSetupState,
   isTerminalSetup,
   startSetup,
@@ -119,6 +120,17 @@ describe("cancelSetup", () => {
       "/api/setups/c1/cancel",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+});
+
+describe("readSetupState", () => {
+  it("tells a setup the server has not from one it could not read", async () => {
+    stubFetch(() => new Response("{}", { status: 404 }));
+    expect(await readSetupState("gone")).toBeNull();
+    stubFetch(() => new Response("{}", { status: 502 }));
+    expect(await readSetupState("unknown")).toBeUndefined();
+    stubFetch(() => new Response(JSON.stringify({ state: { status: "cancelled" } })));
+    expect(await readSetupState("c1")).toEqual({ status: "cancelled" });
   });
 });
 

@@ -350,6 +350,7 @@
     "connectedTo": "Connected to {{name}}.",
     "reconnectService": "Reconnect {{name}}",
     "openPlatform": "Continue in {{name}}",
+    "cancelFailed": "Couldn't cancel. It may still connect.",
     "sections": {
       "attention": "Needs attention",
       "connected": "Connected · {{count}}",

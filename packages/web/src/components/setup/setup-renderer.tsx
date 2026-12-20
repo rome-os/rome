@@ -203,7 +203,9 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
   const submit = () => props.onSubmit(values);
   const { plain } = props;
   const instructions =
-    form.instructions && !plain ? translateFormText("instructions", form.instructions) : undefined;
+    form.instructions && (!plain || form.instructionsNeeded)
+      ? translateFormText("instructions", form.instructions)
+      : undefined;
   const note = form.note && !plain ? translateFormText("note", form.note) : undefined;
 
   return (
