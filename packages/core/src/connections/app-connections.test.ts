@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, rs } from "@rstest/core";
+import { eq } from "drizzle-orm";
 import type { ChatId } from "@rome-os/app-runtime";
 import { ActionEngine } from "../apps/actions/engine.js";
 import { sendApprovalCard } from "../apps/actions/approval-card.js";
@@ -225,6 +226,98 @@ describe("App connection broker", () => {
       });
       expect(h.approvalRequests).toHaveLength(0);
       expect(h.invocations).toHaveLength(1);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("hides a connection that offers Apps no operations", async () => {
+    const h = harness({ operations: operations.filter((entry) => !entry.appAccess) });
+    try {
+      const connection = await connect(h, "core-only");
+      const facade = h.broker.forApp("app-a");
+      expect((await facade.list()).connections).toEqual([]);
+      await expect(
+        facade.describe({ connectionId: connection.id, identity: "account" }),
+      ).rejects.toMatchObject({ detail: { code: "capability_unavailable" } });
+    } finally {
+      h.close();
+    }
+  });
+
+  it("fails an old approval replay for a write that recovery already ended", async () => {
+    const h = harness();
+    try {
+      const connection = await connect(h, "docs");
+      h.access.createOrGetInvocation({
+        id: "legacy-write",
+        appId: "app-a",
+        connectionId: connection.id,
+        identity: "account",
+        operation: "documents.create",
+        requestIdHash: createHash("sha256").update("legacy").digest("hex"),
+        inputHash: createHash("sha256").update("legacy-input").digest("hex"),
+        input: { workspaceId: "one", title: "Legacy", body: "private" },
+        sideEffects: "write",
+      });
+      await h.access.transitionInvocation(
+        "legacy-write",
+        ["ready"],
+        "failed",
+        "capability_unavailable",
+      );
+
+      const result = await h.engine.run(
+        "core:app_connection_write",
+        { invocationId: "legacy-write" },
+        { executionId: "legacy-replay", initiator: "app:app-a", callerAppId: "app-a" },
+      );
+
+      expect(result.status).toBe("error");
+      expect(h.invocations).toHaveLength(0);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("answers a failed requestId stored with an old code using a code the SDK knows", async () => {
+    const h = harness();
+    try {
+      const connection = await connect(h, "docs");
+      const request = {
+        connectionId: connection.id,
+        identity: "account",
+        operation: "documents.create",
+        requestId: "request-old-code",
+        input: { workspaceId: "one", title: "Old", body: "body" },
+      } as const;
+      h.access.createOrGetInvocation({
+        id: "old-code-write",
+        appId: "app-a",
+        connectionId: connection.id,
+        identity: "account",
+        operation: "documents.create",
+        requestIdHash: createHash("sha256").update(request.requestId).digest("hex"),
+        inputHash: createHash("sha256")
+          .update(JSON.stringify({ body: "body", title: "Old", workspaceId: "one" }))
+          .digest("hex"),
+        input: request.input,
+        sideEffects: "write",
+      });
+      // A failed row stored before the SDK dropped access_denied keeps that code.
+      h.db
+        .update(appConnectionInvocations)
+        .set({ status: "failed", errorCode: "access_denied" })
+        .where(eq(appConnectionInvocations.id, "old-code-write"))
+        .run();
+
+      expect(await h.broker.forApp("app-a").invoke(request)).toEqual({
+        status: "duplicate",
+        executionId: "old-code-write",
+        outcome: "failed",
+        errorCode: "capability_unavailable",
+      });
+      expect(h.invocations).toHaveLength(0);
     } finally {
       h.close();
     }

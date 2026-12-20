@@ -340,7 +340,14 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
         if (typeof args.invocationId !== "string") {
           return { status: "error", error: "Missing connection invocation id." };
         }
-        return { status: "ok", data: await this.execute(args.invocationId, sideEffects) };
+        const result = await this.execute(args.invocationId, sideEffects);
+        // An approval card left from before approvals were removed can replay this
+        // action for an invocation that recovery already ended. Report it as a
+        // failure so the card is not marked as a successful write.
+        if (result === "not_runnable") {
+          return { status: "error", error: "The connection invocation is no longer runnable." };
+        }
+        return { status: "ok", data: result };
       },
     };
   }
@@ -348,7 +355,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   private async execute(
     invocationId: string,
     expectedEffect: "read-only" | "write",
-  ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult>> {
+  ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult> | "not_runnable"> {
     const invocation = await this.access.getInvocation(invocationId);
     if (!invocation || invocation.sideEffects !== expectedEffect) {
       return failure("invalid_input", "The connection invocation is invalid.");
@@ -358,7 +365,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
       return failure("invalid_input", "The connection invocation belongs to another App.");
     }
     if (!(await this.access.transitionInvocation(invocation.id, ["ready"], "running"))) {
-      return failure("request_in_progress", "The connection invocation is not runnable.");
+      return "not_runnable";
     }
     const fail = (code: AppConnectionErrorBody["code"], retryable = false) =>
       this.failInvocation(invocation, code, retryable);
@@ -448,15 +455,14 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
       return { ok: true, value: { status: "outcome_unknown", executionId: invocation.id } };
     }
     if (invocation.status === "succeeded" || invocation.status === "failed") {
+      const errorCode = invocation.errorCode ? supportedErrorCode(invocation.errorCode) : undefined;
       return {
         ok: true,
         value: {
           status: "duplicate",
           executionId: invocation.id,
           outcome: invocation.status === "succeeded" ? "succeeded" : "failed",
-          ...(invocation.errorCode
-            ? { errorCode: invocation.errorCode as AppConnectionErrorBody["code"] }
-            : {}),
+          ...(errorCode ? { errorCode } : {}),
         },
       };
     }
@@ -581,16 +587,16 @@ export function appAccessibleOperations(
   if (descriptor.grant !== identity) {
     return failure("identity_not_found", "The identity cannot be isolated for App access.");
   }
-  const operations = descriptor.capabilities.actor.operations ?? [];
-  return {
-    ok: true,
-    value: operations.filter(
-      (operation) =>
-        operation.appAccess &&
-        (operation.appAccess.sideEffects === "read-only" ||
-          operation.appAccess.approvalPreview !== undefined),
-    ),
-  };
+  const operations = (descriptor.capabilities.actor.operations ?? []).filter(
+    (operation) =>
+      operation.appAccess &&
+      (operation.appAccess.sideEffects === "read-only" ||
+        operation.appAccess.approvalPreview !== undefined),
+  );
+  if (operations.length === 0) {
+    return failure("capability_unavailable", "This connection offers Apps no operations.");
+  }
+  return { ok: true, value: operations };
 }
 
 function summary(connection: Connection, identity: string) {
@@ -732,21 +738,29 @@ function isBrokerResult(
   );
 }
 
+const ERROR_MESSAGES: Record<AppConnectionErrorBody["code"], string> = {
+  connection_not_found: "The connection is unavailable.",
+  identity_not_found: "The identity is unavailable.",
+  operation_not_found: "The operation is unavailable.",
+  capability_unavailable: "The connection cannot run operations.",
+  authorization_required: "The connection needs authorization.",
+  connection_unhealthy: "The connection is unhealthy.",
+  invalid_input: "The operation input is invalid.",
+  request_id_required: "The write operation requires a request id.",
+  request_id_conflict: "The request id belongs to another request.",
+  request_in_progress: "The original request is still in progress.",
+  rate_limited: "The App connection rate limit was reached.",
+  outcome_unknown: "The write outcome is unknown and will not be retried.",
+  provider_error: "The connection provider rejected the operation.",
+};
+
 function messageFor(code: AppConnectionErrorBody["code"]): string {
-  const messages: Record<AppConnectionErrorBody["code"], string> = {
-    connection_not_found: "The connection is unavailable.",
-    identity_not_found: "The identity is unavailable.",
-    operation_not_found: "The operation is unavailable.",
-    capability_unavailable: "The connection cannot run operations.",
-    authorization_required: "The connection needs authorization.",
-    connection_unhealthy: "The connection is unhealthy.",
-    invalid_input: "The operation input is invalid.",
-    request_id_required: "The write operation requires a request id.",
-    request_id_conflict: "The request id belongs to another request.",
-    request_in_progress: "The original request is still in progress.",
-    rate_limited: "The App connection rate limit was reached.",
-    outcome_unknown: "The write outcome is unknown and will not be retried.",
-    provider_error: "The connection provider rejected the operation.",
-  };
-  return messages[code];
+  return ERROR_MESSAGES[code];
+}
+
+/** Maps a stored error code, which may predate the current SDK, to one the SDK knows. */
+function supportedErrorCode(code: string): AppConnectionErrorBody["code"] {
+  return Object.hasOwn(ERROR_MESSAGES, code)
+    ? (code as AppConnectionErrorBody["code"])
+    : "capability_unavailable";
 }
