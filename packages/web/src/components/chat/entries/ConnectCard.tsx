@@ -114,6 +114,14 @@ export function ConnectCard({
         setPhase({ kind: "failed", reason: t("concierge.connect.checkFailed") });
         return;
       }
+      // A card drawn before the list could be read: the fresh entry runs its
+      // setup in the card, which draws it once the list reads again.
+      if (fresh.connect && fresh.connect.kind !== "composio" && fresh.connect.start) {
+        tab.close();
+        setPhase({ kind: "idle" });
+        void refreshConciergeConnectors(queryClient);
+        return;
+      }
       if (fresh.state === "working") {
         tab.close();
         connectedNow();

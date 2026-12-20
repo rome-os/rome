@@ -194,6 +194,12 @@ describe("mergeConnectors, how a client starts a connection", () => {
     });
   });
 
+  it("starts a record a disconnect left with no access at its kind", () => {
+    expect(connectOf({ id: "c-2", state: null, connect: hint } as never)).toMatchObject({
+      start: "/api/connections/github/start",
+    });
+  });
+
   it("names no start for a connection this Rome cannot make", () => {
     const entry = connectOf({
       connect: { url: null, available: false, unavailableReason: "Not set up" },

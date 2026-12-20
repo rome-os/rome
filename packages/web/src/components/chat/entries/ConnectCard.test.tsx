@@ -469,4 +469,27 @@ describe("ConnectCard for a Rome connection", () => {
       }),
     );
   });
+
+  it("takes up the setup once the list reads again, for a card drawn when it could not", async () => {
+    listReadable = false;
+    fresh = { kind: "dashboard", start: START };
+    routes[`POST ${START}`] = () => ({
+      cid: "setup-4",
+      reattached: false,
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    routes["GET /api/setups/setup-4"] = () => ({
+      state: { status: "awaiting-redirect", url: "https://cloud.test/authorize" },
+    });
+    renderCard({ kind: "dashboard" });
+    const user = userEvent.setup();
+    const first = await screen.findByRole("button", { name: "Connect" });
+    listReadable = true;
+
+    await user.click(first);
+    await waitFor(() => expect(tab.close).toHaveBeenCalled());
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+
+    await waitFor(() => expect(calls.some((call) => call.key === `POST ${START}`)).toBe(true));
+  });
 });

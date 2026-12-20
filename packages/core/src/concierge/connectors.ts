@@ -96,7 +96,9 @@ function accountOf(view: ConnectionView): string | null {
 function connectOfView(view: ConnectionView): ConciergeConnectEntry | null {
   if (view.state === "working") return null;
   if (view.connect && !view.connect.available) return { kind: "rome_oauth", ...view.connect };
-  const start = startPath(view.id ?? view.connectionKind);
+  // An account to fix starts at itself; a record a disconnect left with no
+  // access counts as none, as Settings has it, and starts at its kind.
+  const start = startPath(view.state && view.id ? view.id : view.connectionKind);
   return view.connect
     ? { kind: "rome_oauth", ...view.connect, start }
     : { kind: "dashboard", start };
