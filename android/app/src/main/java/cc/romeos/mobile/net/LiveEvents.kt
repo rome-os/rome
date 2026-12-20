@@ -43,8 +43,6 @@ sealed interface LiveEvent {
     data class Activity(val chatId: String, val activity: JsonObject?, val at: Double?) : LiveEvent
     /** The guardian renamed the Concierge (null: no name). */
     data class AgentName(val name: String?) : LiveEvent
-    /** Events sent before the first confirmation can be missing from the initial HTTP snapshot. */
-    data object Subscribed : LiveEvent
     /** The topic is confirmed again after a drop: what was said meanwhile was missed. */
     data object Reconnected : LiveEvent
 }
@@ -122,9 +120,7 @@ object LiveTopic {
  * missed events, so they refetch. Handlers run on `scope`'s dispatcher.
  */
 class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope) {
-    private class Subscription(val topic: String, val handler: (LiveEvent) -> Unit) {
-        var confirmed = false
-    }
+    private class Subscription(val topic: String, val handler: (LiveEvent) -> Unit)
 
     private val subscriptions = mutableMapOf<Any, Subscription>()
     private var socket: WebSocket? = null
@@ -208,7 +204,7 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
                 dropped(if (response?.code == 401) token else null)
             }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                // A server-initiated close needs our reply before onClosed can start recovery.
+                // Reply to a server-initiated close so onClosed can start recovery.
                 webSocket.close(1000, null)
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = on(current) { dropped() }
@@ -235,11 +231,8 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
             }
             is LiveFrame.Subscribed -> {
                 retries.remove(frame.topic)?.job?.cancel()
-                val recovering = owed.remove(frame.topic)
-                for (sub in subscriptions.values.toList()) {
-                    if (sub.topic != frame.topic || (sub.confirmed && !recovering)) continue
-                    sub.confirmed = true
-                    sub.handler(if (recovering) LiveEvent.Reconnected else LiveEvent.Subscribed)
+                if (owed.remove(frame.topic)) {
+                    for (sub in subscriptions.values.toList()) if (sub.topic == frame.topic) sub.handler(LiveEvent.Reconnected)
                 }
             }
             is LiveFrame.Event -> for (sub in subscriptions.values.toList()) if (sub.topic == frame.topic) sub.handler(frame.event)

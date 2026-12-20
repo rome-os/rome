@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -24,8 +25,12 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -35,6 +40,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -153,6 +159,61 @@ class WorkspaceLifecycleTest {
         scope.launch {}.join()
         front.value = true
         scope.launch {}.join()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun theVisibleListPicksUpNewTopicsWithoutEventsAndPausesInTheBackground() = runTest {
+        val space = Workspace("Mine", InstanceApi(session()), backgroundScope, front = front)
+        val watching = backgroundScope.launch { space.watchChatList() }
+        space.chats.first { it.isNotEmpty() }
+        runCurrent()
+        listedChats = """{"chats":[{"id":"concierge","main":true},{"id":"trip","unread":3}]}"""
+        advanceTimeBy(59_999)
+        assertEquals(1, count("/api/concierge/chats"))
+        advanceTimeBy(1)
+        val chats = space.chats.first { it.size == 2 }
+        assertEquals("trip", chats.last().id)
+        assertEquals(3, chats.last().unread)
+        front.value = false
+        runCurrent()
+        advanceTimeBy(120_001)
+        assertEquals(2, count("/api/concierge/chats"))
+        watching.cancelAndJoin()
+        front.value = true
+        space.refreshChats().join()
+        runCurrent()
+        val reads = count("/api/concierge/chats")
+        advanceTimeBy(120_001)
+        assertEquals(reads, count("/api/concierge/chats"))
+        space.close()
+    }
+
+    @Test fun launchAndOverlappingRefreshesShareOneListRequest() = runBlocking {
+        val space = workspace()
+        val gate = CountDownLatch(1)
+        holdChats = gate
+        val opening = scope.launch { space.load() }
+        waitFor { count("/api/concierge/chats") == 1 }
+        val read = space.refreshChats()
+        repeat(4) { assertSame(read, space.refreshChats()) }
+        gate.countDown()
+        opening.join()
+        read.join()
+        assertEquals(1, requests.count { it.url.encodedPath == "/api/concierge/chats" && it.url.query == null })
+        space.close()
+    }
+
+    @Test fun aFailedSilentRefreshKeepsTheListAndTheNextReadUsesTheServerCounts() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"trip","unread":3}]}"""
+        space.refreshChats().join()
+        listedChats = "invalid"
+        space.refreshChats().join()
+        assertEquals(3, space.chats.value.single().unread)
+        listedChats = """{"chats":[{"id":"trip","unread":0}]}"""
+        space.refreshChats().join()
+        assertEquals(0, space.chats.value.single().unread)
+        space.close()
     }
 
     @Test fun foregroundRefreshesTheVisibleChatEvenWithoutASocketConfirmation() = runBlocking {

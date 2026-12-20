@@ -22,7 +22,9 @@ import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -33,8 +35,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 
@@ -79,13 +79,7 @@ class Workspace(
      * pinned): a read of the list that left before it is old, and is read again instead.
      */
     private var listChanged = 0
-    private val listLock = Mutex()
-    private val readDuringList = mutableSetOf<String>()
-    private var listRead: Job? = null
-    private var readAgain = false
-    private var listShown = false
-    private val checkingTopics = mutableSetOf<String>()
-    private val unlisted = mutableSetOf<String>()
+    private var listRead: Deferred<Result<Unit>>? = null
 
     private var voiceRead: Job? = null
     private var retryVoiceRead = false
@@ -194,32 +188,25 @@ class Workspace(
 
     /** Reads the chats; opens the main Chat when no chat is on screen. Throws when the instance cannot answer. */
     suspend fun load() {
-        readChats()
+        readChats().await().getOrThrow()
         if (closed) return
         loaded = true
         keepLaunch()
         if (_current.value == null) _chats.value.firstOrNull { it.main }?.let { open(it.id) }
         live.subscribe(LiveTopic.STATUS) { event ->
             when (event) {
+                // A chat started or stopped: a task card's state may have changed. A turn that ended
+                // in another listed chat may have left a reply there, for the drawer's counts and
+                // its button's dot, or named a topic chat.
                 is LiveEvent.Running -> {
                     readSessions()
-                    val id = event.sessionId
-                    if (_chats.value.any { it.id == id }) {
-                        // A turn can change the name or unread count, even in the open chat.
-                        if (!event.running && (listShown || id != _current.value?.sessionId)) refreshChats()
-                    } else if (listShown && (id !in unlisted || _archived.value.any { it.id == id })) {
-                        // A turn can finish while the first read is still fetching its topic.
-                        if (checkingTopics.add(id) || !event.running) refreshChats()
-                    }
+                    if (!event.running && event.sessionId != _current.value?.sessionId && _chats.value.any { it.id == event.sessionId }) refreshChats()
                 }
                 is LiveEvent.AgentName -> {
                     _agentName.value = event.name
                     keepLaunch()
                 }
-                LiveEvent.Subscribed -> if (listShown) refreshChats()
                 LiveEvent.Reconnected -> {
-                    // A closed drawer still shows an unread dot on its button.
-                    refreshChats()
                     readSessions()
                     readAgentName()
                     readVoiceInput()
@@ -237,57 +224,34 @@ class Workspace(
         scope.launch { runCatching { api.account() }.onSuccess { _account.value = it } }
     }
 
-    fun showChatList(shown: Boolean) {
-        listShown = shown
-        if (shown && loaded) refreshChats()
+    /** The drawer or pinned list owns this loop only while it is visible. */
+    internal suspend fun watchChatList() {
+        while (!closed) {
+            if (front.value) refreshChats().join()
+            delay(60_000)
+        }
     }
 
-    /** Refreshes during a read share one follow-up. A pull waits for both. */
-    fun refreshChats(): Job {
-        listRead?.takeIf { it.isActive }?.let {
-            readAgain = true
-            return it
-        }
-        return scope.launch {
-            var fetched: Boolean
-            do {
-                readAgain = false
-                fetched = runCatching { readChats() }.isSuccess
-                currentCoroutineContext().ensureActive()
-            } while (readAgain && !closed)
-            // Only the last successful response covers every status that arrived during the read.
-            if (fetched) {
-                for (id in checkingTopics) {
-                    // Archived topics can return on another device without a local restore.
-                    if (_chats.value.any { it.id == id } || _archived.value.any { it.id == id }) unlisted -= id
-                    else unlisted += id
+    fun refreshChats(): Job = readChats()
+
+    // Startup, pull and silent refresh share one request. Only startup surfaces a failure.
+    private fun readChats(): Deferred<Result<Unit>> {
+        listRead?.takeIf { it.isActive }?.let { return it }
+        return scope.async {
+            runCatching {
+                while (!closed) {
+                    val changed = listChanged
+                    val chats = api.conciergeChats()
+                    currentCoroutineContext().ensureActive()
+                    if (closed) break
+                    // A local edit made while the request ran invalidates its snapshot.
+                    if (changed != listChanged) continue
+                    setChats(chats)
+                    if (loaded) keepLaunch()
+                    break
                 }
             }
-            checkingTopics.clear()
         }.also { listRead = it }
-    }
-
-    // A pinned list can refresh while the cached workspace is still opening.
-    private suspend fun readChats() = listLock.withLock {
-        if (closed) return@withLock
-        val changed = listChanged
-        readDuringList.clear()
-        val chats = try {
-            api.conciergeChats()
-        } finally {
-            // A late HTTP failure can outlive sign-out. It must not send the app to the retry page.
-            currentCoroutineContext().ensureActive()
-        }
-        if (closed) return@withLock
-        if (changed != listChanged) {
-            refreshChats()
-            return@withLock
-        }
-        // A successful read mark can be newer than this snapshot even if the old count was zero.
-        setChats(if (readDuringList.isEmpty()) chats else chats.map {
-            if (it.id in readDuringList) it.copy(unread = 0) else it
-        })
-        keepLaunch()
     }
 
     private fun readVoiceInput() {
@@ -321,7 +285,7 @@ class Workspace(
             closeTask()
             return
         }
-        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::markedRead))
+        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts))
     }
 
     /**
@@ -359,7 +323,7 @@ class Workspace(
         setChats(TopicList.added(_chats.value, chat))
         // The next launch, offline too, lists it.
         keepLaunch()
-        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::markedRead)
+        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts)
         // If the blank page is gone, no bubble can offer Retry. A failed send must return to the draft.
         if (_current.value === blank && !closed) show(store, empty = true) else store.stop()
         return store
@@ -610,20 +574,6 @@ class Workspace(
 
     /** Reads the archived topic chats again; returns the read. */
     fun refreshArchived(): Job = scope.launch { runCatching { api.archivedChats() }.onSuccess { _archived.value = it } }
-
-    private fun markedRead(chatId: String, stillOpen: Boolean) {
-        if (closed) return
-        // A reply can arrive after the server marked the chat read but before its answer reached us.
-        if (!stillOpen) {
-            refreshChats()
-            return
-        }
-        if (listLock.isLocked) readDuringList += chatId
-        if (_chats.value.any { it.id == chatId && (it.unread ?: 0) > 0 }) {
-            _chats.value = _chats.value.map { if (it.id == chatId) it.copy(unread = 0) else it }
-            keepLaunch()
-        }
-    }
 
     /**
      * Pins or unpins a topic chat atop the drawer's list. The row moves now; the list is read
