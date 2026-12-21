@@ -957,7 +957,11 @@ export function AiToolsPanel({
     const refresh = () =>
       void fetchStatus({ shared: true, reportFailure: true, refreshDefault: false });
     window.addEventListener("rome:ai-tools-changed", refresh);
-    return () => window.removeEventListener("rome:ai-tools-changed", refresh);
+    window.addEventListener("rome:ai-tools-status-refreshed", refresh);
+    return () => {
+      window.removeEventListener("rome:ai-tools-changed", refresh);
+      window.removeEventListener("rome:ai-tools-status-refreshed", refresh);
+    };
   }, [fetchStatus]);
 
   useEffect(() => {
@@ -1167,13 +1171,7 @@ export function AiToolsPanel({
           (status?.loggedIn === undefined && typeof status?.quotaExhausted === "boolean"),
       );
       if (!hasToolStates) throw new Error(fallback);
-      statusRequest.current++;
-      setToolStatus({ claude: data.claude, codex: data.codex });
-      setLoadingStatus(false);
-      setStatusLoaded(true);
-      setStatusRefreshFailed(false);
       const anthropicCompatible = data.claude?.anthropicCompatible;
-      if (anthropicCompatible !== undefined) setConfiguredAnthropicProvider(anthropicCompatible);
       // /refresh nests the summary, while shared status readers expect it at the top level.
       patchAiToolsStatus({
         claude: data.claude,
@@ -1181,6 +1179,8 @@ export function AiToolsPanel({
         ...(anthropicCompatible === undefined ? {} : { anthropicCompatible }),
       });
       void invalidateDefaultProvider({ cancelInFlight: true });
+      // A different panel may be mounted when the refresh completes.
+      window.dispatchEvent(new Event("rome:ai-tools-status-refreshed"));
     } catch (error) {
       if (isCurrent()) setRefreshError(error instanceof FetchJsonError ? error.message : fallback);
     } finally {

@@ -1025,7 +1025,10 @@ describe("AI Tools refresh", () => {
     });
   });
 
-  it("uses the newest manual Refresh when General remounts with cached status", async () => {
+  it.each([
+    false,
+    true,
+  ])("applies the current manual Refresh when General remounts (second Refresh=%s)", async (startSecondRefresh) => {
     const first = Promise.withResolvers<Response>();
     const second = Promise.withResolvers<Response>();
     const initial = { claude: { loggedIn: false }, codex: { loggedIn: true } };
@@ -1050,14 +1053,21 @@ describe("AI Tools refresh", () => {
     fireEvent.click(screen.getByRole("link", { name: "General" }));
     await screen.findByText("Connected");
     expect(statusReads).toBe(1);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(refreshes).toBe(2);
 
-    await act(async () => first.resolve(ok(older)));
-    expect(await readAiToolsStatus(client, { fresh: false })).toEqual(initial);
-    await act(async () => second.resolve(ok(newer)));
+    if (startSecondRefresh) {
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      expect(refreshes).toBe(2);
+      await act(async () => first.resolve(ok(older)));
+      expect(await readAiToolsStatus(client, { fresh: false })).toEqual(initial);
+      await act(async () => second.resolve(ok(newer)));
+    } else {
+      expect(refreshes).toBe(1);
+      await act(async () => first.resolve(ok(newer)));
+    }
     expect(screen.queryByText("Connected")).toBeNull();
+    expect(screen.getAllByText("Not connected")).toHaveLength(2);
     expect(await readAiToolsStatus(client, { fresh: false })).toEqual(newer);
+    expect(statusReads).toBe(1);
   });
 
   it("keeps a web logout after an earlier manual Refresh and a return to General", async () => {
