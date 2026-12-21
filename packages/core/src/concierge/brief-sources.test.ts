@@ -457,6 +457,47 @@ it("expires stale skipped mail without losing unoffered important items and boun
     "new-120",
   ]);
 });
+const mailRow = (eventId: string, decision: "important" | "digest") => ({
+  eventId,
+  source: "google",
+  target: "me",
+  kind: "new_mail",
+  decision,
+  reason: decision === "important" ? "urgent" : "ordinary",
+  line: eventId,
+});
+it("keeps important mail offered at arrival, and leaves old ordinary mail out of the oldest places", async () => {
+  const s = setup();
+  s.deps.legacyCutoff = 0;
+  await s.mail.add(
+    [mailRow("old-ordinary", "digest"), mailRow("digest-only-important", "important")],
+    new Date(NOW - 2 * 86400000),
+  );
+  await s.mail.markOffered(
+    (await s.mail.owedToDigest("guardian"))
+      .filter((row) => row.eventId === "digest-only-important")
+      .map((row) => row.id),
+    new Date(NOW - 2 * 86400000),
+  );
+  await s.mail.add(
+    Array.from({ length: 100 }, (_, index) => mailRow(`new-${index}`, "digest")),
+    new Date(NOW - 3600000),
+  );
+  const ids = (await s.collect()).map((row) => row.id);
+  expect(ids).toContain("mail:digest-only-important");
+  expect(ids).toContain("mail:new-0");
+  expect(ids).not.toContain("mail:old-ordinary");
+});
+it("reaches a new important mail behind a backlog of older ones", async () => {
+  const s = setup();
+  await s.mail.add(
+    Array.from({ length: 100 }, (_, index) => mailRow(`backlog-${index}`, "important")),
+    new Date(NOW - 2 * 86400000),
+  );
+  await s.mail.add([mailRow("today", "important")], new Date(NOW - 3600000));
+  const rows = await s.mail.briefItems("guardian");
+  expect(rows.some((row) => row.eventId === "today")).toBe(true);
+});
 it("persists calendar first-seen per active version without scanning prior run snapshots", async () => {
   const s = setup();
   s.deps.calendar = async () => [
