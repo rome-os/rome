@@ -25,6 +25,7 @@ import {
   type SlackAppWorkspace,
 } from "./rome-cloud.js";
 import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
+import { isDepositedFor } from "./deposit.js";
 import { SlackAppAdapter, type SlackAppAdapterConfig } from "./slack-app.js";
 import { romeCloudUnavailable, type SlackAppWebApi } from "./web-api.js";
 import type { SetupFn } from "../../setup/types.js";
@@ -520,7 +521,17 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               unregister = kit.registerMailboxReader(async (request) => {
                 await cached;
                 const read = await adapter.read(request);
-                return read === "not_mine" && !keyConfirmed ? "not_yet" : read;
+                // Only a frame the key in hand does not verify waits; one for
+                // another workspace is another connection's.
+                const unverified =
+                  read === "not_mine" &&
+                  !keyConfirmed &&
+                  !isDepositedFor({
+                    headers: request.headers,
+                    body: request.body ?? new Uint8Array(0),
+                    depositKey,
+                  });
+                return unverified ? "not_yet" : read;
               });
               // Last, so the first frame the mailbox delivers finds the ingress.
               releaseMailbox = deps.claimMailbox?.() ?? null;

@@ -540,6 +540,31 @@ describe("the Slack app talker", () => {
     await talker?.stop();
   });
 
+  it("passes on a deposit for another workspace while Rome Cloud has not said the key", async () => {
+    const c = cloud({ connect: rs.fn(() => new Promise<never>(() => {})) });
+    const k = kit();
+    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
+      { material: MATERIAL, expiresAt: "never" },
+      k.kit,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    const body = new TextEncoder().encode(
+      JSON.stringify({ type: "event_callback", team_id: "T_B", event_id: "Ev7", event: {} }),
+    );
+    const reader = k.reader();
+    if (!reader) throw new Error("no mailbox reader");
+    expect(
+      await reader({
+        headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-1") },
+        body,
+      }),
+    ).toBe("not_mine");
+    await talker?.stop();
+  });
+
   it("asks Rome Cloud again until it says the key, and reads the deposits kept meanwhile", async () => {
     rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
