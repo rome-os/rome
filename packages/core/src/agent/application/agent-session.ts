@@ -2362,8 +2362,8 @@ interface TurnSink {
   carriesHandoff?: boolean;
   /** The headers the thread has read once this turn returns a result. */
   sentHeaders?: Map<string, string>;
-  /** The provider compacted the thread while the turn ran. */
-  contextCompacted?: boolean;
+  /** How many times the provider compacted the thread while the turn ran. */
+  contextCompactions?: number;
   /** The turn carries a device folder's rules file that a compaction dropped. */
   carriesDeviceRules?: boolean;
   /** Prompt that opened the turn; carried on the turn_start event. */
@@ -3074,7 +3074,18 @@ class AgentSessionImpl implements AgentSession {
           continue;
         }
         if (event.type === "model_context_compacted") {
-          sink.contextCompacted = true;
+          sink.contextCompactions = (sink.contextCompactions ?? 0) + 1;
+          // Owed even when the turn then fails: the thread stays compacted.
+          this.deviceRulesDropped = true;
+          // A compaction before the turn's first model request comes with no
+          // size from Codex: the thread is still where its last turn left it.
+          const beforeTokens = event.beforeTokens ?? this.lastContextTokens;
+          this.logCompaction(
+            beforeTokens === undefined ? event : { ...event, beforeTokens },
+            session,
+            this.sessionId,
+            sink.turnId,
+          );
           continue;
         }
         const { msg, reasoningEffort, position } = splitProviderFacts(event);
@@ -3217,7 +3228,7 @@ class AgentSessionImpl implements AgentSession {
               used !== undefined &&
               this.lastContextTokens !== undefined &&
               used < this.lastContextTokens;
-            if (sink.contextCompacted || shrank) {
+            if (sink.contextCompactions || shrank) {
               this.sentHeaders = new Map();
               this.deviceRulesDropped = true;
             }
@@ -3261,6 +3272,23 @@ class AgentSessionImpl implements AgentSession {
       this.emitStatus();
       this.onClosed();
     }
+  }
+
+  private logCompaction(
+    event: ModelContextCompactedEvent,
+    session: Pick<ModelSession, "providerId" | "model">,
+    sessionId: string,
+    turnId: string,
+  ): void {
+    this.log.info("provider_session.compacted", {
+      sessionId,
+      agentName: this.key.agentName,
+      turnId,
+      provider: session.providerId,
+      model: session.model,
+      ...(event.beforeTokens !== undefined ? { beforeTokens: event.beforeTokens } : {}),
+      ...(event.afterTokens !== undefined ? { afterTokens: event.afterTokens } : {}),
+    });
   }
 
   /** The context the thread was left at by the last turn that reported one. */
@@ -3472,6 +3500,9 @@ class AgentSessionImpl implements AgentSession {
           isSubagent: this.isSubagent,
           hit: (u.cacheReadTokens ?? 0) > 0,
         });
+      }
+      if (sink.contextCompactions) {
+        modelSpan.setAttribute("context_compactions", sink.contextCompactions);
       }
       if (outbound.type === "error") {
         modelSpan.setStatus({ code: SpanStatusCode.ERROR, message: outbound.error });
@@ -3993,7 +4024,10 @@ class AgentSessionImpl implements AgentSession {
                 forkModelTurnId = event.modelTurnId;
                 continue;
               }
-              if (event.type === "model_context_compacted") continue;
+              if (event.type === "model_context_compacted") {
+                if (forkSession) this.logCompaction(event, forkSession, forkSessionId, turnId);
+                continue;
+              }
               const { msg, reasoningEffort } = splitProviderFacts(event);
               if (msg.type === "result" || msg.type === "error") {
                 forkReasoningEffort = reasoningEffort;

@@ -81,6 +81,13 @@ export interface ModelTurnStartedEvent {
  */
 export interface ModelContextCompactedEvent {
   type: "model_context_compacted";
+  /** The thread's context, in tokens, as the provider compacted it. Absent when the provider did not say. */
+  beforeTokens?: number;
+  /**
+   * The thread's context, in tokens, once compacted. Absent when the provider
+   * did not say, or when the turn ended before its next model request.
+   */
+  afterTokens?: number;
 }
 
 /** A turn finished: how it ran, and where it left the thread. */

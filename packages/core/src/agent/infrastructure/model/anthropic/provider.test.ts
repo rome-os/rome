@@ -429,7 +429,7 @@ describe("AnthropicProvider", () => {
         yield {
           type: "system",
           subtype: "compact_boundary",
-          compact_metadata: { trigger: "auto", pre_tokens: 180_000 },
+          compact_metadata: { trigger: "auto", pre_tokens: 380_000, post_tokens: 42_000 },
         };
         yield say("Done", prompt.uuid);
         yield result("Done", [prompt.uuid], "human");
@@ -439,8 +439,32 @@ describe("AnthropicProvider", () => {
       const turn = await nextTurn(session.events[Symbol.asyncIterator]());
       await session.close();
 
-      expect(turn.filter((m) => m.type === "model_context_compacted")).toHaveLength(1);
+      expect(turn.filter((m) => m.type === "model_context_compacted")).toEqual([
+        { type: "model_context_compacted", beforeTokens: 380_000, afterTokens: 42_000 },
+      ]);
       expect(turn.at(-1)).toMatchObject({ type: "result", content: "Done" });
+    });
+
+    it("reports a compaction without the size the SDK left out", async () => {
+      scripted(async function* (sent) {
+        const prompt = await sent();
+        yield { ...prompt, isReplay: true };
+        yield {
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "auto", pre_tokens: 380_000 },
+        };
+        yield say("Done", prompt.uuid);
+        yield result("Done", [prompt.uuid], "human");
+      });
+      const session = await new AnthropicProvider().openSession(buildParams());
+      await session.sendUserInput({ text: "go on", inputId: p });
+      const turn = await nextTurn(session.events[Symbol.asyncIterator]());
+      await session.close();
+
+      expect(turn.filter((m) => m.type === "model_context_compacted")).toEqual([
+        { type: "model_context_compacted", beforeTokens: 380_000 },
+      ]);
     });
 
     it("keeps a turn the SDK starts while idle out of Rome's next turn", async () => {
@@ -1922,6 +1946,33 @@ describe("AnthropicProvider", () => {
             }),
           }),
         }),
+      );
+    });
+
+    it("compacts at the window Rome sets, over an inherited one", async () => {
+      const provider = new AnthropicProvider({
+        env: { PATH: "/usr/bin", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000" },
+        autoCompactWindowTokens: 400_000,
+      });
+
+      const session = await provider.openSession(buildParams());
+      await collectEvents(session);
+      await session.close();
+
+      expect(queryMock.mock.calls[0]![0].options.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe(
+        "400000",
+      );
+    });
+
+    it("leaves the compact window to Claude Code when Rome sets none", async () => {
+      const provider = new AnthropicProvider({ env: { PATH: "/usr/bin" } });
+
+      const session = await provider.openSession(buildParams());
+      await collectEvents(session);
+      await session.close();
+
+      expect(queryMock.mock.calls[0]![0].options.env).not.toHaveProperty(
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
       );
     });
 

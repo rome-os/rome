@@ -238,6 +238,7 @@ export function turnToolOverrides(
 function buildThreadConfigurationOverrides(
   params: ModelSessionParams,
   model: string,
+  autoCompactTokenLimit: number | undefined,
 ): ThreadConfigurationOverrides {
   const tools = codexToolOverrides(
     params.config.builtinTools,
@@ -252,6 +253,9 @@ function buildThreadConfigurationOverrides(
     "tools.update_plan.enabled": true,
     ...tools.config,
   };
+  if (autoCompactTokenLimit !== undefined) {
+    config.model_auto_compact_token_limit = autoCompactTokenLimit;
+  }
   if (
     params.config.externalMcpServers &&
     Object.keys(params.config.externalMcpServers).length > 0
@@ -283,9 +287,10 @@ function buildThreadConfig(
   params: ModelSessionParams,
   model: string,
   romeTools: RomeDynamicTools,
+  autoCompactTokenLimit: number | undefined,
 ): ThreadStartParams {
   return {
-    ...buildThreadConfigurationOverrides(params, model),
+    ...buildThreadConfigurationOverrides(params, model, autoCompactTokenLimit),
     historyMode: "paginated",
     dynamicTools: romeTools.definitions.length > 0 ? [...romeTools.definitions] : null,
   };
@@ -438,6 +443,22 @@ function updateTurnUsage(turn: ActiveTurn, update: ThreadTokenUsage): void {
     : last;
   turn.requestUsages.push(last);
   turn.context = codexContextUsage(last.inputTokens, update.modelContextWindow) ?? turn.context;
+  settleCompaction(turn, last.inputTokens > 0 ? last.inputTokens : undefined);
+}
+
+/**
+ * Reports the turn's pending compaction, if any, with the context it left.
+ * Call before the turn's terminal block: the agent session drops what comes after it.
+ */
+function settleCompaction(turn: ActiveTurn, afterTokens: number | undefined): void {
+  const compaction = turn.compaction;
+  if (!compaction) return;
+  turn.compaction = undefined;
+  turn.sink.push({
+    type: "model_context_compacted",
+    ...(compaction.beforeTokens !== undefined ? { beforeTokens: compaction.beforeTokens } : {}),
+    ...(afterTokens !== undefined ? { afterTokens } : {}),
+  });
 }
 
 function calculateTurnCostUsd(usages: TokenUsageBreakdown[], model: string): number | undefined {
@@ -466,6 +487,12 @@ interface ActiveTurn {
   requestUsages: TokenUsageBreakdown[];
   /** How full the context window was at the turn's latest model request. */
   context?: AgentContextUsage;
+  /**
+   * A compaction in this turn that no model request has followed yet, with
+   * the context it compacted. Codex reports the compacted context only with
+   * that next request.
+   */
+  compaction?: { beforeTokens: number | undefined };
   finalText: string;
   startedAt: number;
   /** Resolves when turn/completed (or a terminal error) lands. */
@@ -510,6 +537,11 @@ interface CodexAppServerProviderOptions {
   warmup?: boolean;
   /** The login kind Codex runs on now. AgentSession reads it when it sends each turn. */
   loginKind?: () => ModelLoginKind | undefined;
+  /**
+   * The context, in tokens, Codex compacts a thread at. Codex holds it to 90%
+   * of the model's window. Absent, Codex compacts at that 90%.
+   */
+  autoCompactTokenLimit?: number;
 }
 
 interface CodexFailureClassification {
@@ -826,7 +858,10 @@ export class CodexAppServerProvider implements ModelProvider {
         return;
       }
       if (item.type === "contextCompaction") {
-        if (lifecycle === "completed") turnSink.push({ type: "model_context_compacted" });
+        // Item notifications reach here only while a turn is active.
+        if (lifecycle !== "completed" || !activeTurn) return;
+        settleCompaction(activeTurn, undefined);
+        activeTurn.compaction = { beforeTokens: activeTurn.context?.usedTokens };
         return;
       }
       const turnImageTraceCtx = activeTurn?.imageTraceCtx ?? imageTraceCtx;
@@ -1165,7 +1200,12 @@ export class CodexAppServerProvider implements ModelProvider {
       },
     };
 
-    let threadConfig = buildThreadConfig(params, modelName, romeTools);
+    let threadConfig = buildThreadConfig(
+      params,
+      modelName,
+      romeTools,
+      this.options.autoCompactTokenLimit,
+    );
     if (inheritedFork?.isolated) threadConfig = constrainIsolatedFork(threadConfig);
 
     const openedThread = await this.appServerManager.openThread(
@@ -1321,6 +1361,7 @@ export class CodexAppServerProvider implements ModelProvider {
         // closes the turn sink on the first result/error, so anything pushed
         // after it is dropped.
         await Promise.allSettled(turn.pending);
+        settleCompaction(turn, undefined);
         try {
           for (const m of await runtime.imageTracker.collectTraceMessages(runtime.imageTraceCtx)) {
             runtime.sink.push(m);
@@ -1403,6 +1444,7 @@ export class CodexAppServerProvider implements ModelProvider {
         // tells clients to act on, such as auth_revoked.
         if (recorded) await Promise.allSettled(turn.pending);
         if (!closed && !runtime.isClosed()) {
+          settleCompaction(turn, undefined);
           runtime.sink.push(
             recorded
               ? codexErrorEvent(recorded, turnErrorInfo(turn), failedTurnAccounting(turn))
@@ -1640,6 +1682,7 @@ export class CodexAppServerProvider implements ModelProvider {
         let forkThreadConfiguration = buildThreadConfigurationOverrides(
           openParams,
           stripLegacyReasoningSuffix(openParams.config.model),
+          this.options.autoCompactTokenLimit,
         );
         if (isolated) {
           forkThreadConfiguration = constrainIsolatedFork(forkThreadConfiguration);

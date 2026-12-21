@@ -1361,6 +1361,7 @@ describe("AgentRunner", () => {
       sourceModelThreadId?: string;
       onBranch?: (branch: BranchStart) => void;
       appCatalog?: Pick<AppCatalog, "get">;
+      log?: Parameters<typeof createSessions>[0]["log"];
     } = {},
   ): Promise<AgentEvent[]> {
     const agentName = opts.agentName ?? "test-main";
@@ -1372,6 +1373,7 @@ describe("AgentRunner", () => {
     const runner = createRunner(provider, undefined, {
       keepAliveAcrossTurns: true,
       appCatalog: opts.appCatalog,
+      log: opts.log,
     });
     const first = await collectMessages(
       runner.run({
@@ -1399,6 +1401,38 @@ describe("AgentRunner", () => {
   }
 
   describe("forked turn bracketing", () => {
+    it("logs a compaction in a forked turn under the fork's session and turn", async () => {
+      const log = { info: rs.fn(), warn: rs.fn(), error: rs.fn() };
+      const messages = await runForkAgainstLiveSession(
+        () =>
+          forkSessionStub({
+            events: (async function* (): AsyncIterable<ModelSessionEvent> {
+              yield { type: "model_context_compacted", beforeTokens: 380_000, afterTokens: 42_000 };
+              yield { type: "result", reasoningEffort: "high", content: "Fork complete" };
+            })(),
+          }),
+        { log },
+      );
+
+      const start = messages.find((m) => m.type === "turn_start") as {
+        sessionId: string;
+        turnId: string;
+      };
+      const compacted = log.info.mock.calls.filter(
+        ([message]) => message === "provider_session.compacted",
+      );
+      expect(compacted.map(([, data]) => data)).toEqual([
+        expect.objectContaining({
+          sessionId: start.sessionId,
+          turnId: start.turnId,
+          provider: "mock",
+          model: "mock-model",
+          beforeTokens: 380_000,
+          afterTokens: 42_000,
+        }),
+      ]);
+    });
+
     it("drops an exact fork's tool input previews for subagent calls", async () => {
       // Only an exact fork keeps the source's subagent tools.
       const messages = await runForkAgainstLiveSession(
@@ -2419,6 +2453,7 @@ describe("AgentRunner", () => {
       sessionTools?: Parameters<typeof romeToolPorts>[0]["sessionTools"];
       stickyHeaders?: readonly string[];
       turnOpening?: TurnOpening;
+      log?: Parameters<typeof createSessions>[0]["log"];
     } = {},
   ): AgentRunner {
     const active = provider ?? mockProvider;
@@ -2428,6 +2463,7 @@ describe("AgentRunner", () => {
     const manager = createSessions(
       {
         ...managerDeps(modelResolver, turnLifecycle, options.appCatalog),
+        ...(options.log ? { log: options.log } : {}),
         ...(options.turnLinks ? { promptFacts: options.turnLinks } : {}),
         ...(options.stickyHeaders ? { stickyHeaders: options.stickyHeaders } : {}),
         ...(options.sessionTools
@@ -4449,6 +4485,80 @@ describe("AgentRunner", () => {
         ]);
       });
 
+      it("logs each compaction the provider reports, with the context before and after it", async () => {
+        const provider = threadedProvider(1);
+        provider["responses"][0] = [
+          {
+            type: "model_context_compacted",
+            beforeTokens: 380_000,
+            afterTokens: 42_000,
+          } as unknown as AgentEvent,
+          { type: "model_context_compacted", beforeTokens: 390_000 } as unknown as AgentEvent,
+          { type: "result", content: "ok" },
+        ];
+        const log = { info: rs.fn(), warn: rs.fn(), error: rs.fn() };
+        const runner = renewingRunner(provider, undefined, { log });
+        await collectMessages(
+          runner.run({ agentName: "test-renewing", prompt: "one", channelThreadKey: key }),
+        );
+
+        const compacted = log.info.mock.calls.filter(
+          ([message]) => message === "provider_session.compacted",
+        );
+        expect(compacted).toHaveLength(2);
+        expect(compacted[0]![1]).toMatchObject({
+          agentName: "core:test-renewing",
+          beforeTokens: 380_000,
+          afterTokens: 42_000,
+        });
+        expect(compacted[1]![1]).toMatchObject({ beforeTokens: 390_000 });
+        expect(compacted[1]![1]).not.toHaveProperty("afterTokens");
+      });
+
+      it("logs a compaction the provider sized no context for at where the resumed thread was left", async () => {
+        const provider = threadedProvider(2);
+        provider["responses"][0] = [
+          {
+            type: "result",
+            content: "ok",
+            accounting: {
+              provider: "mock",
+              model: "mock",
+              usage: {
+                inputTokens: 120_000,
+                outputTokens: 1,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+              },
+              context: { usedTokens: 120_000 },
+              costUsd: 0,
+            },
+          },
+        ];
+        // Compacted before its first model request, on the thread resumed after an eviction.
+        provider["responses"][1] = [
+          { type: "model_context_compacted", afterTokens: 42_000 } as unknown as AgentEvent,
+          { type: "result", content: "ok" },
+        ];
+        const log = { info: rs.fn(), warn: rs.fn(), error: rs.fn() };
+        const runner = renewingRunner(provider, undefined, { log });
+        const say = (text: string) =>
+          collectMessages(
+            runner.run({ agentName: "test-renewing", prompt: text, channelThreadKey: key }),
+          );
+        await say("one");
+        await evict(runner);
+        await say("two");
+
+        expect(provider.sessions[1]?.thread).toEqual({ kind: "resume", modelThreadId: "thread-1" });
+        const compacted = log.info.mock.calls.filter(
+          ([message]) => message === "provider_session.compacted",
+        );
+        expect(compacted.map(([, data]) => data)).toEqual([
+          expect.objectContaining({ beforeTokens: 120_000, afterTokens: 42_000 }),
+        ]);
+      });
+
       it("sends a device folder's rules file on the thread's first turn and again after a compaction", async () => {
         const provider = threadedProvider(4);
         const result = (usedTokens: number) => ({
@@ -4552,6 +4662,40 @@ describe("AgentRunner", () => {
           true,
           false,
           true,
+          true,
+        ]);
+      });
+
+      it("sends a device folder's rules file again after a turn that compacted and then failed", async () => {
+        const provider = threadedProvider(3);
+        provider["responses"][0] = [{ type: "result", content: "ok" }];
+        provider["responses"][1] = [
+          { type: "model_context_compacted", beforeTokens: 380_000 } as unknown as AgentEvent,
+          { type: "error", error: "provider failed" },
+        ];
+        provider["responses"][2] = [{ type: "result", content: "ok" }];
+        const runner = renewingRunner(provider);
+        const deviceFolder = {
+          deviceId: "mac-1",
+          deviceName: "mac",
+          platform: "macos",
+          path: "/code/rome",
+          rules: { file: "AGENTS.md", text: "Use pnpm." },
+        };
+        for (const text of ["one", "two", "three"]) {
+          await collectMessages(
+            runner.run({
+              agentName: "test-renewing",
+              prompt: text,
+              channelThreadKey: key,
+              threadContext: { channel: "webchat", threadId: "chat-1", deviceFolder },
+            }),
+          );
+        }
+        const prompts = provider.calls.map((call) => call.prompt);
+        expect(prompts.map((prompt) => prompt.includes('<rules file="AGENTS.md">'))).toEqual([
+          true,
+          false,
           true,
         ]);
       });
