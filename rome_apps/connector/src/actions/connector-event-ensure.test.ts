@@ -50,7 +50,7 @@ describe("connector_event_ensure action", () => {
     });
   });
 
-  it("subscribes a Google Calendar event through the connected account, with no filter", async () => {
+  it("says why a Google Calendar event cannot be subscribed when core cannot list the accounts", async () => {
     const result = await createAction(config, deps).execute({
       eventName: "provider:event:googlecalendar.googlecalendar_event_starting_soon_trigger",
       filter: [],
