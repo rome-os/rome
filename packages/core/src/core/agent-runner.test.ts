@@ -4666,6 +4666,40 @@ describe("AgentRunner", () => {
         ]);
       });
 
+      it("sends a device folder's rules file again after a turn that compacted and then failed", async () => {
+        const provider = threadedProvider(3);
+        provider["responses"][0] = [{ type: "result", content: "ok" }];
+        provider["responses"][1] = [
+          { type: "model_context_compacted", beforeTokens: 380_000 } as unknown as AgentEvent,
+          { type: "error", error: "provider failed" },
+        ];
+        provider["responses"][2] = [{ type: "result", content: "ok" }];
+        const runner = renewingRunner(provider);
+        const deviceFolder = {
+          deviceId: "mac-1",
+          deviceName: "mac",
+          platform: "macos",
+          path: "/code/rome",
+          rules: { file: "AGENTS.md", text: "Use pnpm." },
+        };
+        for (const text of ["one", "two", "three"]) {
+          await collectMessages(
+            runner.run({
+              agentName: "test-renewing",
+              prompt: text,
+              channelThreadKey: key,
+              threadContext: { channel: "webchat", threadId: "chat-1", deviceFolder },
+            }),
+          );
+        }
+        const prompts = provider.calls.map((call) => call.prompt);
+        expect(prompts.map((prompt) => prompt.includes('<rules file="AGENTS.md">'))).toEqual([
+          true,
+          false,
+          true,
+        ]);
+      });
+
       it("sends a device folder's rules file owed after a compaction once the session reopens", async () => {
         const provider = threadedProvider(3);
         const result = (usedTokens: number) => ({

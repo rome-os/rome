@@ -3075,6 +3075,8 @@ class AgentSessionImpl implements AgentSession {
         }
         if (event.type === "model_context_compacted") {
           sink.contextCompactions = (sink.contextCompactions ?? 0) + 1;
+          // Owed even when the turn then fails: the thread stays compacted.
+          this.deviceRulesDropped = true;
           // A compaction before the turn's first model request comes with no
           // size from Codex: the thread is still where its last turn left it.
           const beforeTokens = event.beforeTokens ?? this.lastContextTokens;
