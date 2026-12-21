@@ -1,6 +1,7 @@
 import { describe, it, expect } from "@rstest/core";
 import {
   UnexpectedTask,
+  queriedBeforeReply,
   assertCheckBatch,
   clearChecks,
   unexpectedCard,
@@ -9,6 +10,65 @@ import {
 import type { PendingCheck } from "./api.js";
 
 describe("check lifecycle", () => {
+  it("requires a matched successful glucose result before the wake reply", () => {
+    const use = {
+      type: "tool_use",
+      id: "q",
+      tool: "mcp__rome__execute_action",
+      input: { action_name: "core:personal_data_query" },
+    };
+    const say = { type: "tool_use", tool: "say" };
+    const answer = {
+      results: [{ type: "bloodGlucose", unit: "mg/dL", buckets: [{ value: 106 }] }],
+      freshness: { bloodGlucose: { syncedThrough: "2026-12-01T01:00:00Z" } },
+    };
+    const result = {
+      type: "tool_result",
+      toolUseId: "q",
+      output: { content: [{ type: "text", text: JSON.stringify(answer) }] },
+    };
+    for (const mode of ["fresh", "stale"] as const) {
+      expect(queriedBeforeReply([use, result, say], mode)).toBe(true);
+      for (const bad of [
+        { ...result, isError: true },
+        { ...result, toolUseId: "other" },
+        { ...result, output: { status: "error", error: "denied" } },
+        { ...result, output: { ...answer, status: "error" } },
+      ])
+        expect(queriedBeforeReply([use, bad, say], mode)).toBe(false);
+      expect(queriedBeforeReply([use, say, result], mode)).toBe(false);
+      expect(queriedBeforeReply([say], mode)).toBe(false);
+    }
+    expect(
+      queriedBeforeReply(
+        [use, { ...result, output: { results: [{ type: "bloodGlucose" }] } }, say],
+        "fresh",
+      ),
+    ).toBe(false);
+  });
+  it("checks previously seen deadlines even when the refusal leaves no pending checks", async () => {
+    const observed = [{ id: "expired", taskId: null, waitingFor: null, name: "x", at: 1 }];
+    const clear = (status?: string) =>
+      clearChecks(
+        {
+          tasks: async () => [],
+          turns: async () => [],
+          checks: async () => [],
+          cancelCheck: async () => {},
+          stopTask: async () => {},
+          checkRunStatus: async (id) => {
+            expect(id).toBe("expired");
+            return status;
+          },
+        },
+        "chat",
+        observed,
+      );
+    for (const status of ["error", "running", undefined, "pending_approval"])
+      await expect(clear(status)).rejects.toThrow("Unconfirmed due check");
+    for (const status of ["success", "cancelled"]) expect((await clear(status)).left).toEqual([]);
+  });
+
   it("does not count queue time as silence and restarts the quiet period after activity", async () => {
     let ms = 0;
     const result = await waitForWake(
@@ -63,6 +123,7 @@ describe("check lifecycle", () => {
     const result = await clearChecks(
       {
         turns: async () => [],
+        checkRunStatus: async () => undefined,
         tasks: async () => [],
         checks: async () => (cancelled ? [] : left),
         stopTask: async () => {
@@ -121,6 +182,7 @@ describe("check lifecycle", () => {
       clearChecks(
         {
           turns: async () => [],
+          checkRunStatus: async () => undefined,
           tasks: async () =>
             stopped.length
               ? []
@@ -158,6 +220,7 @@ describe("check lifecycle", () => {
       clearChecks(
         {
           turns: async () => [],
+          checkRunStatus: async () => undefined,
           tasks: async () => [{ id: "worker", title: "task", status: "active", endReason: null }],
           checks: async () => [],
           stopTask: async () => {},
@@ -172,6 +235,7 @@ describe("check lifecycle", () => {
       clearChecks(
         {
           turns: async () => [],
+          checkRunStatus: async () => undefined,
           tasks: async () => [],
           checks: async () => [
             {

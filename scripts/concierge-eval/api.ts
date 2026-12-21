@@ -278,6 +278,17 @@ export class Api {
     return this.call("GET", `/api/chat/sessions/${encodeURIComponent(chatId)}/messages`);
   }
 
+  turnTrace(chatId: string, turnId: string): Promise<unknown> {
+    return this.call(
+      "GET",
+      "/api/sessions/" +
+        encodeURIComponent(chatId) +
+        "/turns/" +
+        encodeURIComponent(turnId) +
+        "/trace.json",
+    );
+  }
+
   /** Turns running or queued in a chat; empty when it is quiet. */
   turns(chatId: string): Promise<unknown[]> {
     return this.call("GET", `/api/chat/sessions/${encodeURIComponent(chatId)}/turns`);

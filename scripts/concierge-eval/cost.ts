@@ -24,8 +24,6 @@ export interface CostRow {
   turn: string;
   /** The provider accounted for the turn; a turn that failed before any usage was not. */
   accounted: boolean;
-  /** End of a successful personal data query, for the checks row. */
-  queriedAt?: number;
 }
 
 export interface Tokens {
@@ -211,32 +209,11 @@ SELECT TraceId AS trace, SpanName AS name,
   ${num("num_turns")} AS calls,
   toFloat64OrZero(SpanAttributes['estimated_cost_usd']) AS costUsd,
   SpanAttributes['turn.id'] AS turn,
-  toUnixTimestamp64Milli(Timestamp) + intDiv(Duration, 1000000) AS endedMs,
   mapContains(SpanAttributes, 'input_tokens') AS accounted
 FROM default.otel_traces
 WHERE TraceId IN (SELECT TraceId FROM traces)
-  AND (SpanName = 'model.turn' OR SpanName LIKE 'agent:%'
-    OR (SpanName = 'action:core:personal_data_query' AND lower(StatusCode) = 'ok'
-        AND NOT mapContains(SpanAttributes, 'rome.action.approval_required')))
+  AND (SpanName = 'model.turn' OR SpanName LIKE 'agent:%')
 FORMAT JSONEachRow`;
-}
-
-/** A query in the first answer, another chat or after the wake message proves nothing. */
-export function queriedBeforeWakeReply(
-  rows: CostRow[],
-  chatId: string,
-  turnId: string,
-  saidAt: number,
-): boolean {
-  return rows.some(
-    (r) =>
-      r.queriedAt !== undefined &&
-      r.queriedAt > 0 &&
-      r.queriedAt <= saidAt &&
-      r.turn === turnId &&
-      !!turnId &&
-      r.thread === "webchat:" + chatId,
-  );
 }
 
 /** Reads the cost rows of the chats from rome-obs. */
@@ -270,7 +247,6 @@ export async function readCostRows(
         costUsd: Number(row.costUsd),
         turn: String(row.turn ?? ""),
         accounted: Boolean(Number(row.accounted)),
-        queriedAt: row.name === "action:core:personal_data_query" ? Number(row.endedMs) : undefined,
       };
     });
 }

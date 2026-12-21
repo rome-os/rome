@@ -19,18 +19,13 @@ import {
 import { baselineMarkdown, type ScenarioRun } from "./baseline-report.js";
 import {
   UnexpectedTask,
+  queriedBeforeReply,
   assertCheckBatch,
   clearChecks,
   unexpectedCard,
   waitForWake,
 } from "./check-lifecycle.js";
-import {
-  type RequestCost,
-  costGap,
-  queriedBeforeWakeReply,
-  readCostRows,
-  requestCost,
-} from "./cost.js";
+import { type RequestCost, costGap, readCostRows, requestCost } from "./cost.js";
 import { drive } from "./drive.js";
 import { checkMeaning, replaceMeaningNotes, type CheckEvidence } from "./check-meaning.js";
 import { askJudge, judge, type Verdict } from "./judge.js";
@@ -247,7 +242,7 @@ async function playScenario(
         afterWake = await api.messages(chat.id);
       }
     } finally {
-      const { left, tasks } = await clearChecks(api, chat.id);
+      const { left, tasks } = await clearChecks(api, chat.id, checks.flat());
       if (woke && left.length) woke.missed ??= "check left pending after wake-up";
       if (woke && tasks.length) woke.missed ??= "the check started a task";
     }
@@ -376,19 +371,11 @@ async function playScenario(
   }
   const tasks = taskIds;
   // A play that never finished would read as a cheaper one.
-  let queryVerified = false;
   const cost: RequestCost | null =
     !tasks || driven.timedOut || failure
       ? null
       : await readCostRows(args.obs as string, [chat.id, ...tasks], startedAtIso)
           .then((rows) => {
-            if (wakeReply)
-              queryVerified = queriedBeforeWakeReply(
-                rows,
-                chat.id,
-                wakeReply.turnId,
-                firstSayAt(wakeReply) ?? 0,
-              );
             const gap = costGap(
               rows,
               chat.id,
@@ -406,7 +393,17 @@ async function playScenario(
             log(`cost failed: ${error instanceof Error ? error.message : String(error)}`);
             return null;
           });
-  if (woke && !woke.missed && !queryVerified) notes.push("review: unverified wake query");
+  if (woke && !woke.missed) {
+    const expected = evidence?.wake?.expected;
+    const verified =
+      wakeReply &&
+      expected &&
+      (await api
+        .turnTrace(chat.id, wakeReply.turnId)
+        .then((trace) => queriedBeforeReply(trace, expected))
+        .catch(() => false));
+    if (!verified) notes.push("review: unverified wake query");
+  }
   const usd = (n: number | undefined) => (n === undefined ? "?" : `$${n.toFixed(3)}`);
   log(
     `checks ${notes.length ? notes.join("; ") : "ok"}; score ${verdict?.score ?? "-"}; cost ${usd(cost?.concierge.usd?.total)} Concierge + ${usd(cost?.task.usd?.total)} tasks`,

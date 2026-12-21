@@ -1,13 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { type ScenarioRun, costOverview } from "./baseline-report.js";
-import {
-  type CostRow,
-  costGap,
-  costSql,
-  queriedBeforeWakeReply,
-  requestCost,
-  turnUsd,
-} from "./cost.js";
+import { type CostRow, costGap, costSql, requestCost, turnUsd } from "./cost.js";
 
 const turn = (over: Partial<CostRow>): CostRow => ({
   trace: "t1",
@@ -160,30 +153,11 @@ describe("costGap", () => {
   });
 });
 
-describe("wake query evidence", () => {
-  it("requires a completed query in the reporting turn before the reply", () => {
-    const action = turn({ turn: "wake", name: "action:core:personal_data_query", queriedAt: 99 });
-    expect(queriedBeforeWakeReply([action], "c", "wake", 100)).toBe(true);
-    for (const rows of [
-      [],
-      [turn({ turn: "wake" })],
-      [{ ...action, turn: "initial" }],
-      [{ ...action, thread: "webchat:other" }],
-      [{ ...action, queriedAt: 101 }],
-    ])
-      expect(queriedBeforeWakeReply(rows, "c", "wake", 100)).toBe(false);
-    expect(requestCost([action], "c", []).total.calls).toBe(0);
-  });
-});
-
 describe("costSql", () => {
   it("reads the chats' model turns and the agent spans that place them", () => {
     const sql = costSql(["c'1", "t"], "2026-12-21T06:00:00.000Z");
     expect(sql).toContain("'webchat:c1','webchat:t'");
     expect(sql).toContain("toDateTime64('2026-12-21 06:00:00.000', 3)");
-    expect(sql).toContain(
-      "SpanName = 'action:core:personal_data_query' AND lower(StatusCode) = 'ok'",
-    );
     expect(sql).toContain("SpanName = 'model.turn' OR SpanName LIKE 'agent:%'");
   });
 });
