@@ -282,9 +282,6 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.293
         version: 0.3.293(@anthropic-ai/sdk@0.123.0(zod@4.3.6))(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))(zod@4.3.6)
-      '@composio/client':
-        specifier: 0.1.0-alpha.73
-        version: 0.1.0-alpha.73
       '@hono/node-server':
         specifier: ^1.19.14
         version: 1.19.14(hono@4.12.14)
@@ -1185,9 +1182,6 @@ importers:
 
   rome_apps/connector:
     dependencies:
-      '@composio/client':
-        specifier: 0.1.0-alpha.73
-        version: 0.1.0-alpha.73
       '@octokit/rest':
         specifier: ^22.0.1
         version: 22.0.1
@@ -1828,9 +1822,6 @@ packages:
   '@colors/colors@1.6.0':
     resolution: {integrity: sha512-Ir+AOibqzrIsL6ajt3Rz3LskB7OiMVHqltZmspbW/TJuTVuyOMirVqAkjfY6JISiLHgyNqicAC8AyHHGzNd/dA==}
     engines: {node: '>=0.1.90'}
-
-  '@composio/client@0.1.0-alpha.73':
-    resolution: {integrity: sha512-tG7qJOqymqPC2PwHcB8iqZUdAVj2R3RtUXO6o+wS4PCMt8yk9ysPH54luEsnLIObeMSnp9kA87BzTBGoRHelOA==}
 
   '@cryptography/aes@0.1.1':
     resolution: {integrity: sha512-PcYz4FDGblO6tM2kSC+VzhhK62vml6k6/YAkiWtyPvrgJVfnDRoHGDtKn5UiaRRUrvUTTocBpvc2rRgTCqxjsg==}
@@ -12815,8 +12806,6 @@ snapshots:
     optional: true
 
   '@colors/colors@1.6.0': {}
-
-  '@composio/client@0.1.0-alpha.73': {}
 
   '@cryptography/aes@0.1.1': {}
 
