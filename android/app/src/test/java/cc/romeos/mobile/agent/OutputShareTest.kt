@@ -8,11 +8,16 @@ import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.OutputShare
 import cc.romeos.mobile.net.RomeJson
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -37,6 +42,8 @@ class OutputShareTest {
     @Volatile private var shareStatus = 201
     @Volatile private var shareBody = """{"id":"tok","url":"/share/tok","title":"plan.md","updated":false}"""
     @Volatile private var revokeStatus = 200
+    /** Held until released, so a test can let the screen that asked go first. */
+    @Volatile private var shareGate: CountDownLatch? = null
     private val requests = CopyOnWriteArrayList<String>()
 
     @Before fun start() {
@@ -45,7 +52,7 @@ class OutputShareTest {
                 val path = request.url.encodedPath
                 requests += "${request.method} $path ${request.body?.utf8().orEmpty()}".trim()
                 return when {
-                    path.endsWith("/share") -> MockResponse.Builder().code(shareStatus).body(shareBody).build()
+                    path.endsWith("/share") -> shareGate?.await(5, TimeUnit.SECONDS).let { MockResponse.Builder() }.code(shareStatus).body(shareBody).build()
                     request.method == "DELETE" -> MockResponse.Builder().code(revokeStatus).body("{}").build()
                     path.endsWith("/chat/shares") -> MockResponse.Builder().code(200).body(SHARES).build()
                     else -> MockResponse.Builder().code(listStatus).body(list).build()
@@ -108,7 +115,7 @@ class OutputShareTest {
         list = outputs(output())
         val store = store()
         store.read().await()
-        val url = store.share(store.state.value.outputs.single(), update = false)
+        val url = store.share(store.state.value.outputs.single(), update = false).await()
         assertEquals("http://127.0.0.1:${server.port}/share/tok", url)
         assertTrue(requests.any { it == """POST /api/chat/sessions/c1/outputs/o1/share {"update":false}""" })
         assertTrue(store.state.value.sharing.isEmpty())
@@ -122,11 +129,11 @@ class OutputShareTest {
         val store = store()
         store.read().await()
         val output = store.state.value.outputs.single()
-        assertEquals("http://127.0.0.1:${server.port}/share/b", store.share(output, update = false))
+        assertEquals("http://127.0.0.1:${server.port}/share/b", store.share(output, update = false).await())
         // To Share latest version, or without a link, a 409 fails.
-        assertNull(store.share(output, update = true))
+        assertNull(store.share(output, update = true).await())
         shareBody = """{"error":"Try again"}"""
-        assertNull(store.share(output, update = false))
+        assertNull(store.share(output, update = false).await())
     }
 
     @Test fun sharingTheLatestVersionKeepsTheAddress() = runBlocking {
@@ -136,7 +143,7 @@ class OutputShareTest {
         val store = store()
         store.read().await()
         list = outputs(output(share = """{"id":"tok","url":"/share/tok","stale":false}"""))
-        assertEquals("http://127.0.0.1:${server.port}/share/tok", store.share(store.state.value.outputs.single(), update = true))
+        assertEquals("http://127.0.0.1:${server.port}/share/tok", store.share(store.state.value.outputs.single(), update = true).await())
         assertTrue(requests.any { it.endsWith("""{"update":true}""") })
         assertEquals(listOf(OutputShareAction.CopyLink, OutputShareAction.Stop), Outputs.shareActions(store.state.value.outputs.single()))
     }
@@ -147,12 +154,33 @@ class OutputShareTest {
         val store = store()
         store.read().await()
         listStatus = 503
-        store.share(store.state.value.outputs.single(), update = false)
+        store.share(store.state.value.outputs.single(), update = false).await()
         val shared = store.state.value.outputs.single()
         assertEquals(OutputShare("tok", "/share/tok", stale = false), shared.share)
-        assertTrue(store.stopSharing(shared))
+        assertTrue(store.stopSharing(shared).await())
         assertNull(store.state.value.outputs.single().share)
         assertTrue(requests.any { it == "DELETE /api/chat/shares/tok" })
+    }
+
+    /**
+     * A share runs in the store's scope: the screen that asked can go while it is on its way
+     * (its scope cancelled), and the row still gets the link.
+     */
+    @Test fun aShareEndsAfterTheScreenThatAskedGoes() = runBlocking {
+        list = outputs(output())
+        val store = store()
+        store.read().await()
+        val gate = CountDownLatch(1)
+        shareGate = gate
+        val screen = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val request = store.share(store.state.value.outputs.single(), update = false)
+        screen.launch { request.await() }
+        assertEquals(setOf("o1"), store.state.value.sharing)
+        screen.cancel()
+        list = outputs(output(share = """{"id":"tok","url":"/share/tok","stale":false}"""))
+        gate.countDown()
+        withTimeout(5_000) { while (store.state.value.sharing.isNotEmpty()) delay(20) }
+        assertEquals("tok", store.state.value.outputs.single().share?.id)
     }
 
     /** A link the instance no longer knows was revoked already; any other failure keeps it. */
@@ -162,10 +190,10 @@ class OutputShareTest {
         store.read().await()
         val output = store.state.value.outputs.single()
         revokeStatus = 500
-        assertFalse(store.stopSharing(output))
+        assertFalse(store.stopSharing(output).await())
         assertEquals("tok", store.state.value.outputs.single().share?.id)
         revokeStatus = 404
-        assertTrue(store.stopSharing(output))
+        assertTrue(store.stopSharing(output).await())
     }
 
     /** Settings lists chat and file links and leaves out a kind this build does not know. */

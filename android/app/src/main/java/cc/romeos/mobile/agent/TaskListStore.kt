@@ -10,6 +10,7 @@ import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.TaskGroup
 import cc.romeos.mobile.net.TaskRow
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -273,10 +274,15 @@ class OutputsStore(
      * Makes the file's link, or with `update` gives its link a copy of the file as it is now,
      * then reads the list again; answers the link, absolute, or null when it failed. A file
      * that got a link since the list was read answers that link as it is, as the web does. The
-     * row shows the link at once, so a read that fails keeps it.
+     * row shows the link at once, so a read that fails keeps it. It runs in the store's scope,
+     * so it ends and the row follows even when the screen that asked has gone.
      */
-    suspend fun share(output: ChatOutput, update: Boolean): String? {
+    fun share(output: ChatOutput, update: Boolean): Deferred<String?> {
         _state.update { it.copy(sharing = it.sharing + output.id) }
+        return scope.async { shareNow(output, update) }
+    }
+
+    private suspend fun shareNow(output: ChatOutput, update: Boolean): String? {
         try {
             val result = try {
                 api.shareOutput(chatId, output.id, update)
@@ -292,10 +298,17 @@ class OutputsStore(
         }
     }
 
-    /** Revokes the file's link, then reads the list again. A link the instance no longer knows was revoked already. */
-    suspend fun stopSharing(output: ChatOutput): Boolean {
-        val link = output.share ?: return false
+    /**
+     * Revokes the file's link, then reads the list again. A link the instance no longer knows was
+     * revoked already. It runs in the store's scope, as `share` does.
+     */
+    fun stopSharing(output: ChatOutput): Deferred<Boolean> {
+        val link = output.share ?: return CompletableDeferred(false)
         _state.update { it.copy(sharing = it.sharing + output.id) }
+        return scope.async { stopSharingNow(output, link) }
+    }
+
+    private suspend fun stopSharingNow(output: ChatOutput, link: OutputShare): Boolean {
         try {
             val stopped = try {
                 api.revokeShare(link.id)

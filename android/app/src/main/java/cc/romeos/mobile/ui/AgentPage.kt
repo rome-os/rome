@@ -655,13 +655,18 @@ private class OutputSharing(
         }
     }
 
+    /**
+     * The request and the row's change run in the store's scope, so they finish even when the
+     * tab goes meanwhile; only the copy and the notice wait here, with the tab.
+     */
     private fun answer(action: OutputShareAction, output: ChatOutput) {
         asking = null
-        scope.launch {
-            when (action) {
-                OutputShareAction.Share, OutputShareAction.Update -> {
-                    val before = clipChanges
-                    val url = store.share(output, update = action == OutputShareAction.Update)
+        when (action) {
+            OutputShareAction.Share, OutputShareAction.Update -> {
+                val before = clipChanges
+                val request = store.share(output, update = action == OutputShareAction.Update)
+                scope.launch {
+                    val url = request.await()
                     when {
                         url == null -> say(R.string.output_share_failed)
                         // Something else was copied meanwhile: it stays on the clipboard.
@@ -672,9 +677,12 @@ private class OutputSharing(
                         }
                     }
                 }
-                OutputShareAction.Stop -> say(if (store.stopSharing(output)) R.string.output_share_stopped else R.string.output_stop_failed)
-                OutputShareAction.CopyLink -> Unit
             }
+            OutputShareAction.Stop -> {
+                val request = store.stopSharing(output)
+                scope.launch { say(if (request.await()) R.string.output_share_stopped else R.string.output_stop_failed) }
+            }
+            OutputShareAction.CopyLink -> Unit
         }
     }
 
