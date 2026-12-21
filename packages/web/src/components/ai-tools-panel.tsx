@@ -955,10 +955,10 @@ export function AiToolsPanel({
   }, [invalidateDefaultProvider, prerendering]);
 
   useEffect(() => {
-    if (prerendering || loadingStatus || !retryStatusOnReveal.current) return;
+    if (prerendering || loadingStatus || refreshPending || !retryStatusOnReveal.current) return;
     retryStatusOnReveal.current = false;
     if (!statusLoaded) void fetchStatus();
-  }, [fetchStatus, loadingStatus, prerendering, statusLoaded]);
+  }, [fetchStatus, loadingStatus, prerendering, refreshPending, statusLoaded]);
 
   useEffect(() => {
     if (
@@ -1118,6 +1118,7 @@ export function AiToolsPanel({
         codex: data.codex,
         ...(anthropicCompatible === undefined ? {} : { anthropicCompatible }),
       });
+      void invalidateDefaultProvider({ cancelInFlight: true });
     } catch (error) {
       if (isCurrent())
         setRefreshError(error instanceof Error ? error.message : t("aiTools.refreshFailed"));

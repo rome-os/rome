@@ -82,6 +82,58 @@ describe("AI Tools refresh", () => {
     expect(reads).toBe(failed ? 2 : 1);
   });
 
+  it("keeps a manual refresh after a warm failure and updates the logout decision", async () => {
+    preparePhoneSettings();
+    const warm = Promise.withResolvers<Response>();
+    const manual = Promise.withResolvers<Response>();
+    const staleDecision = Promise.withResolvers<Response>();
+    const before = {
+      provider: "anthropic",
+      signedIn: { anthropic: true, openai: false, rome_credits: false },
+      followingChats: 1,
+    };
+    const after = { ...before, signedIn: { ...before.signedIn, openai: true } };
+    let statusReads = 0;
+    let staleSignal: AbortSignal | null | undefined;
+    let opened = false;
+    let refreshed = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        return ++statusReads === 1 ? warm.promise : ok({});
+      }
+      if (url === "/api/ai-tools/refresh") return manual.promise;
+      if (url === "/api/ai-tools/default") {
+        if (refreshed) return ok({ defaultProvider: after });
+        if (!opened) return ok({ defaultProvider: before });
+        staleSignal = init?.signal;
+        return staleDecision.promise;
+      }
+      return ok({});
+    });
+    const { client } = render(<AiToolsPanel />);
+    await waitFor(() => expect(client.getQueryData(["ai-tools", "default"])).toEqual(before));
+    opened = true;
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    await waitFor(() => expect(staleSignal?.aborted).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    await act(async () => warm.resolve(new Response(null, { status: 503 })));
+    expect(statusReads).toBe(1);
+    refreshed = true;
+    await act(async () =>
+      manual.resolve(ok({ claude: { loggedIn: true }, codex: { loggedIn: true } })),
+    );
+    await waitFor(() => expect(staleSignal?.aborted).toBe(true));
+    await act(async () => staleDecision.resolve(ok({ defaultProvider: before })));
+
+    const [logout] = await screen.findAllByRole("button", { name: "Log out" });
+    fireEvent.click(logout);
+    const dialog = within(screen.getByRole("dialog", { name: "Log out of Claude?" }));
+    expect(await dialog.findByRole("checkbox", { name: "Move existing chats too" })).toBeTruthy();
+    expect(dialog.getByRole("button", { name: "Log out" }).hasAttribute("disabled")).toBe(false);
+  });
+
   it.each([
     false,
     true,
