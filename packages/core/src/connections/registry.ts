@@ -502,12 +502,13 @@ export class ConnectionRegistry {
    *  kind the kind's own; another account of a kind starts beside them. An
    *  account a disconnect left behind is removed first, so a setup that names
    *  it is refused: it connects again as a new account. "stuck" when that
-   *  removal fails. */
+   *  removal fails. While Rome stops, no setup starts. */
   async admitSetup(target: {
     connectionKind: string;
     connectionId?: ConnectionId;
     another?: boolean;
   }): Promise<"admitted" | "gone" | "disconnecting" | "stuck"> {
+    if (this.stopping) throw new Error("Rome is stopping, so it changes no connection now.");
     if (!target.connectionId) {
       if (target.another) return "admitted";
       const own = this.find(target.connectionKind)[0] as ConnectionImpl | undefined;
