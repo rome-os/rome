@@ -119,7 +119,7 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 
 - **Unfollowing removes the Concierge's routines and leaves the subscription at the source.** One subscription, such as a repository's webhook, may serve several consumers, and the connection does not count them yet, so nothing releases one ([#1658](https://github.com/rome-os/rome/issues/1658)).
 - **The Concierge resubscribes its follows after boot and at a fixed interval,** restoring one another consumer removed.
-- **A Rome uses one pinned Composio project,** which its Composio connections, triggers and webhook all address. The account's default project never moves it. A project has one webhook, so two Romes on one account both get events only when each pins its own. A Rome whose project delivers to another Rome reports its Composio sources not ready, with the reason, until it takes the webhook back or picks its own project ([#1719](https://github.com/rome-os/rome/issues/1719)).
+- **Each Rome gets only its own Composio events.** Every Rome reaches Composio through Rome Cloud's Composio gateway, which takes the one webhook of Rome's Composio project and passes each event on to the Rome whose trigger it is, signed with the secret that Rome gave it. Arming a follow gives the gateway this Rome's mailbox and secret again, so a changed mailbox is repaired.
 - **A follow whose subscription at the source is gone says so.** The connection names each kind missing one, and a follow with such a kind on reports itself unavailable with that reason until followed again. Reading this never arms a subscription.
 
 ### The Concierge reaches following through actions
