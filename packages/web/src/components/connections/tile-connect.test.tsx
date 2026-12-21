@@ -275,6 +275,25 @@ describe("TileConnect", () => {
     expect(requests.filter((each) => each.startsWith("POST"))).toEqual([]);
   });
 
+  it("starts over on a Reconnect after the setup it found was cancelled", async () => {
+    running.cid = "cid-1";
+    const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    renderTile("google", true);
+    await screen.findByRole("button", { name: "Continue in Gmail" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(server.requests).toContain("POST /api/setups/cid-1/cancel"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Reconnect/ }));
+
+    await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
+    const calls = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit?][] } })
+      .mock.calls;
+    const start = calls.find(
+      ([url, init]) => url === startPath("google") && init?.method === "POST",
+    );
+    expect(JSON.parse(String(start?.[1]?.body)).force).toBe(true);
+  });
+
   it("puts Continue back to Connect once the setup it shows ends elsewhere", async () => {
     running.cid = "cid-1";
     const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });

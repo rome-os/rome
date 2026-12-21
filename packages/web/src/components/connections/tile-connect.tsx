@@ -139,6 +139,9 @@ function TileConnectAt({
       found && !isTerminalSetup(found.state) ? found.cid : null,
     );
     void lookup.current.then((cid) => {
+      // Read once: what it found is `running` from here on, and a later
+      // Reconnect starts over once that has ended.
+      lookup.current = Promise.resolve(null);
       if (!current || acted.current || !cid) return;
       setRunning(cid);
       onRunningRef.current?.(true);
