@@ -3,9 +3,8 @@
 //
 // Fake descriptors mirror the canonical connection kinds. Each holds one grant:
 //   pasteTalk       — telegram-like: one tokenPaste grant → Talker
-//   botAll          — discord-like: one tokenPaste grant → talker+watcher+actor
+//   botAll          — discord-like: one tokenPaste grant → talker+actor
 //   renewableAct    — github-like: one renewable grant → Actor (N renewals, then fix)
-//   gatedWatch      — github-like: one grant → Watcher with subscriptionGated:true
 //   externalCustody — Composio-like: scheme with resolveExternal; no secrets in ledger
 //
 // All factories produce plain objects — no singletons, safe to call per test.
@@ -26,8 +25,6 @@ import type {
   ProfileRecord,
   SecretRecord,
   Talker,
-  Watcher,
-  WatchEvent,
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
 import { tokenPaste } from "./schemes.js";
@@ -179,46 +176,7 @@ export function makeFakeActor(cred: Credential): FakeActor {
   return actor;
 }
 
-// Fake Watcher
-
-export interface FakeWatcherState {
-  /** The `emit` callback passed to start(). Null until start() is called. */
-  emit: ((event: WatchEvent) => void) | null;
-  /** The `fault` callback passed to start(). Null until start() is called. */
-  fault: ((err: CredentialRejected | Disconnected) => void) | null;
-  /** Every start() call recorded with the credential. */
-  starts: Array<{ cred: Credential }>;
-  stopCount: number;
-}
-
-export interface FakeWatcher extends Watcher {
-  readonly state: FakeWatcherState;
-}
-
-export function makeFakeWatcher(cred: Credential): FakeWatcher {
-  const state: FakeWatcherState = {
-    emit: null,
-    fault: null,
-    starts: [],
-    stopCount: 0,
-  };
-
-  const watcher: FakeWatcher = {
-    state,
-    start(emit, fault) {
-      state.emit = emit;
-      state.fault = fault;
-      state.starts.push({ cred });
-    },
-    stop() {
-      state.stopCount++;
-    },
-  };
-
-  return watcher;
-}
-
-// FakeTalkerFactory / FakeActorFactory / FakeWatcherFactory
+// FakeTalkerFactory / FakeActorFactory
 
 // Factories that remember every instance built so tests can reach into them.
 // Each factory.instances[n] is the nth fake created (in build() call order).
@@ -253,23 +211,6 @@ export function makeFakeActorFactory(): FakeActorFactory {
       const a = makeFakeActor(cred);
       instances.push(a);
       return a;
-    },
-  };
-}
-
-export interface FakeWatcherFactory {
-  readonly instances: FakeWatcher[];
-  build(cred: Credential): FakeWatcher;
-}
-
-export function makeFakeWatcherFactory(): FakeWatcherFactory {
-  const instances: FakeWatcher[] = [];
-  return {
-    instances,
-    build(cred) {
-      const w = makeFakeWatcher(cred);
-      instances.push(w);
-      return w;
     },
   };
 }
@@ -334,7 +275,7 @@ export function makeFakeRenewableScheme(opts?: {
   return scheme;
 }
 
-// Helpers for building a Connections message / WatchEvent in tests
+// Helpers for building a Connections message in tests
 
 export function makeInboundMessage(overrides?: Partial<connections.Message>): connections.Message {
   const attachments: Attachment[] = [];
@@ -416,15 +357,6 @@ export function legacyMessage(
   };
 }
 
-export function makeWatchEvent(overrides?: Partial<WatchEvent>): WatchEvent {
-  return {
-    eventId: "event-1",
-    eventType: "push",
-    payload: {},
-    ...overrides,
-  };
-}
-
 // Descriptor: pasteTalk (telegram-like)
 //
 // One tokenPaste grant "bot" → Talker. validate is a no-op (always valid).
@@ -470,12 +402,11 @@ export function makePasteTalk(opts?: FakeTalkerOptions): PasteTalkFixture {
 
 // Descriptor: botAll (discord-like)
 //
-// One tokenPaste grant "bot" → talker + watcher + actor.
+// One tokenPaste grant "bot" → talker + actor.
 
 export interface BotAllFixture {
   descriptor: ConnectionDescriptor;
   talkerFactory: FakeTalkerFactory;
-  watcherFactory: FakeWatcherFactory;
   actorFactory: FakeActorFactory;
   botScheme: AuthScheme; // tokenPaste — renew is always "needs-fix"
   /** Valid credential for the "bot" grant. */
@@ -484,7 +415,6 @@ export interface BotAllFixture {
 
 export function makeBotAll(): BotAllFixture {
   const talkerFactory = makeFakeTalkerFactory();
-  const watcherFactory = makeFakeWatcherFactory();
   const actorFactory = makeFakeActorFactory();
 
   const botScheme = tokenPaste({
@@ -504,11 +434,6 @@ export function makeBotAll(): BotAllFixture {
           return talkerFactory.build(cred);
         },
       },
-      watcher: {
-        build(cred) {
-          return watcherFactory.build(cred);
-        },
-      },
       actor: {
         build(cred) {
           return actorFactory.build(cred);
@@ -522,7 +447,7 @@ export function makeBotAll(): BotAllFixture {
     expiresAt: "never",
   });
 
-  return { descriptor, talkerFactory, watcherFactory, actorFactory, botScheme, botCredential };
+  return { descriptor, talkerFactory, actorFactory, botScheme, botCredential };
 }
 
 // Descriptor: renewableAct (github-like)
@@ -564,44 +489,6 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
   });
 
   return { descriptor, actorFactory, userScheme, userCredential };
-}
-
-// Descriptor: gatedWatch (github-like)
-//
-// One tokenPaste grant "user" → a Watcher with subscriptionGated:true. Once the
-// grant is held it stays "needs-subscription" until
-// registry.setWatchSubscribed(id, true).
-
-export interface GatedWatchFixture {
-  descriptor: ConnectionDescriptor;
-  watcherFactory: FakeWatcherFactory;
-  /** Valid credential for the "user" grant. */
-  userCredential: () => Credential;
-}
-
-export function makeGatedWatch(): GatedWatchFixture {
-  const watcherFactory = makeFakeWatcherFactory();
-
-  const descriptor: ConnectionDescriptor = {
-    connectionKind: "fake-github-watch",
-    grant: "user",
-    auth: tokenPaste({ label: "Fake GitHub token", validate: async () => {} }),
-    capabilities: {
-      watcher: {
-        subscriptionGated: true,
-        build(cred) {
-          return watcherFactory.build(cred);
-        },
-      },
-    },
-  };
-
-  const userCredential = (): Credential => ({
-    material: { token: "fake-github-token" },
-    expiresAt: "never",
-  });
-
-  return { descriptor, watcherFactory, userCredential };
 }
 
 // Descriptor: externalCustody (Composio-like)

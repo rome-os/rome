@@ -17,7 +17,6 @@ import { tokenPaste } from "../../connections/schemes.js";
 import {
   makeBotAll,
   makeCustodyGrant,
-  makeGatedWatch,
   makePasteTalk,
   makeRenewableAct,
   updateGrant,
@@ -303,28 +302,6 @@ describe("GET /connections", () => {
     expect(d.capabilities.act).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
   });
 
-  it("surfaces needs-subscription for a gated watch with no active subscription", async () => {
-    const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const gated = makeGatedWatch();
-    registry.register(gated.descriptor);
-    const conn = await registry.connect("fake-github-watch");
-    await registry.giveGrant(conn.connectionKind, conn.id, "user", gated.userCredential());
-
-    const app = makeApp(registry);
-    let res = await app.request("/connections");
-    let body = await res.json();
-    expect(body.connections[0].capabilities.watch).toEqual({ state: "needs-subscription" });
-
-    // The detail view carries the same needs-subscription context.
-    const detail = await (await app.request(`/connections/${conn.id}`)).json();
-    expect(detail.connection.capabilities.watch).toEqual({ state: "needs-subscription" });
-
-    await registry.setWatchSubscribed(conn.id, true);
-    res = await app.request("/connections");
-    body = await res.json();
-    expect(body.connections[0].capabilities.watch).toEqual({ state: "unlocked" });
-  });
-
   it("lists an offerable placeholder for a registered service with no connection row", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const telegram = makePasteTalkWithProfile();
@@ -360,7 +337,7 @@ describe("GET /connections", () => {
       capabilities: {
         chat: { state: "needs-auth", missingGrants: ["bot"] },
         act: { state: "needs-auth", missingGrants: ["bot"] },
-        watch: { state: "needs-auth", missingGrants: ["bot"] },
+        watch: { state: "unsupported" },
       },
       connect: null,
       connectsThrough: "setup",

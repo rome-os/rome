@@ -151,7 +151,7 @@ export type TalkFeatures = { [K in TalkFeatureName]?: TalkFeatureMap[K] };
 
 export type ConnectionId = string; // opaque; minted with crypto.randomUUID()
 export type GrantName = string;
-export type Capability = "chat" | "act" | "watch";
+export type Capability = "chat" | "act";
 export type SecretRecord = Record<string, string>;
 /**
  * The non-secret half of a grant's grant outcome. Like SecretRecord, this
@@ -203,17 +203,6 @@ export interface OperationDescriptor {
 export interface Act {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
-}
-
-export interface WatchEvent {
-  eventId: string;
-  eventType: string;
-  payload: Record<string, unknown>;
-}
-
-/** Caller-facing Watch handle. Fire-and-forget. */
-export interface Watch {
-  onEvent(handler: (event: WatchEvent) => void): void;
 }
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
@@ -305,7 +294,6 @@ export interface CapabilityDegradation {
 export type CapabilityStatus =
   | { state: "unlocked"; degradation?: CapabilityDegradation }
   | { state: "needs-auth"; missingGrants: GrantName[] }
-  | { state: "needs-subscription" }
   | { state: "unsupported" };
 
 /**
@@ -315,7 +303,7 @@ export type CapabilityStatus =
  */
 export type ConnectionState = "working" | "broken";
 
-/** One connection kind, one grant, up to three capabilities. */
+/** One connection kind, one grant, up to two capabilities. */
 export interface Connection {
   readonly id: ConnectionId;
   readonly connectionKind: string;
@@ -348,7 +336,6 @@ export interface Connection {
   hearTalker(handler: (message: Message) => Promise<void>): (() => void) | null;
   /** A typed handle iff unlocked, else null — presence IS the runtime check. */
   get act(): Act | null;
-  get watch(): Watch | null;
 }
 
 /** What every push from the remote service looks like. Raw bytes + headers stay intact
@@ -483,14 +470,6 @@ export interface Actor {
   /** Cancel work retained beyond one invocation when this credential epoch is
    * torn down. Stateless actors may omit it. */
   stop?(): void | Promise<void>;
-}
-
-/** Builder-side Watch implementation. Long-lived; faults are REPORTED not thrown. */
-export interface Watcher {
-  start(emit: (event: WatchEvent) => void, fault: (err: StreamFault) => void): void;
-  /** Stop the transport. May return a promise the runtime awaits on graceful
-   *  shutdown (`ConnectionRegistry.stopAll`); relock teardown does NOT await it. */
-  stop(): void | Promise<void>;
 }
 
 export type StreamFault = CredentialRejected | Disconnected;
@@ -673,10 +652,6 @@ export interface ConnectionDescriptor {
        * operation opts into `appAccess`. */
       operations?: readonly OperationDescriptor[];
       build(cred: Credential, kit: RuntimeKit): Actor;
-    };
-    watcher: {
-      subscriptionGated?: boolean;
-      build(cred: Credential, kit: RuntimeKit): Watcher;
     };
   }>;
 }

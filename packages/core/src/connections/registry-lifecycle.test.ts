@@ -15,9 +15,8 @@ import { createTestDb } from "../test/db.js";
 import {
   CredentialRejected,
   makeCustodyGrant,
+  makeFakeActor,
   makeFakeTalker,
-  makeFakeWatcher,
-  makeGatedWatch,
   makePasteTalk,
   makeRenewableAct,
   makeExternalCustody,
@@ -32,139 +31,6 @@ function makeLedger(): { ledger: ConnectionsRepository; close: () => void } {
   const { db, close } = createTestDb();
   return { ledger: new DrizzleConnectionsRepository(db), close };
 }
-
-// Scenario 11 — Subscription gating (both directions)
-
-describe("Scenario 11 — subscription gating", () => {
-  // Gated watcher is needs-subscription until setWatchSubscribed(true),
-  // then unlocked + onUnlocked fires; (false) → relocked.
-
-  it("gated watch stays needs-subscription until subscribed", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, watcherFactory, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      // Before subscription: needs-subscription, watch is null
-      expect(conn.status().watch).toEqual({ state: "needs-subscription" });
-      expect(conn.watch).toBeNull();
-      expect(watcherFactory.instances).toHaveLength(0);
-    } finally {
-      close();
-    }
-  });
-
-  it("setWatchSubscribed(true) → unlocked + onUnlocked fires + watcher instance built", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, watcherFactory, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      const unlockFired: string[] = [];
-      registry.onUnlocked("watch", (c) => unlockFired.push(c.id));
-
-      await registry.setWatchSubscribed(conn.id, true);
-
-      expect(conn.status().watch).toEqual({ state: "unlocked" });
-      expect(conn.watch).not.toBeNull();
-      expect(watcherFactory.instances).toHaveLength(1);
-      expect(unlockFired).toContain(conn.id);
-    } finally {
-      close();
-    }
-  });
-
-  it("setWatchSubscribed(false) after subscribed → relocked, watch null", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, watcherFactory, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      await registry.setWatchSubscribed(conn.id, true);
-      expect(conn.watch).not.toBeNull();
-      const watchHandle = conn.watch!;
-
-      await registry.setWatchSubscribed(conn.id, false);
-
-      expect(conn.status().watch).toEqual({ state: "needs-subscription" });
-      expect(conn.watch).toBeNull();
-      // The watcher instance must have been stopped
-      expect(watcherFactory.instances[0].state.stopCount).toBe(1);
-      // The old handle must be dead (relocked)
-      expect(() => watchHandle.onEvent(() => {})).toThrow(/relocked/);
-    } finally {
-      close();
-    }
-  });
-
-  it("setWatchSubscribed(true) after (false) → re-unlocked + onUnlocked re-fires", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, watcherFactory, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      const unlockCount: number[] = [];
-      registry.onUnlocked("watch", () => unlockCount.push(unlockCount.length));
-
-      await registry.setWatchSubscribed(conn.id, true);
-      await registry.setWatchSubscribed(conn.id, false);
-      await registry.setWatchSubscribed(conn.id, true);
-
-      expect(unlockCount).toHaveLength(2); // fired at t=true and t=true-again
-      expect(conn.watch).not.toBeNull();
-      // Two watcher instances built (first was stopped, second is fresh)
-      expect(watcherFactory.instances).toHaveLength(2);
-    } finally {
-      close();
-    }
-  });
-
-  it("gated watch with its grant held but not subscribed → needs-subscription", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      // talk/act: unsupported (not in gatedWatch descriptor)
-      expect(conn.status().chat).toEqual({ state: "unsupported" });
-      expect(conn.status().act).toEqual({ state: "unsupported" });
-      // watch: needs-subscription (grant held, but subscriptionGated)
-      expect(conn.status().watch).toEqual({ state: "needs-subscription" });
-    } finally {
-      close();
-    }
-  });
-});
 
 // Scenario 12 — Rehydration (drizzle ledger only per spec)
 
@@ -468,33 +334,6 @@ describe("remove(id) — teardown and cascade", () => {
       // Connection is no longer in registry
       expect(() => registry.get(conn.id)).toThrow(/unknown connection/);
       expect(registry.all()).toHaveLength(0);
-    } finally {
-      close();
-    }
-  });
-
-  it("remove stops watcher instance for gated watch", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, watcherFactory, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      // Subscribe so the watcher builds
-      await registry.setWatchSubscribed(conn.id, true);
-      expect(watcherFactory.instances).toHaveLength(1);
-      const watcher = watcherFactory.instances[0];
-      expect(watcher.state.stopCount).toBe(0);
-
-      await registry.remove(conn.id);
-
-      expect(watcher.state.stopCount).toBe(1);
-      expect(() => registry.get(conn.id)).toThrow(/unknown connection/);
     } finally {
       close();
     }
@@ -1262,7 +1101,7 @@ describe("disconnect takes back access at the platform", () => {
   async function withTransport(
     stop: () => Promise<void>,
     events: string[],
-    watcherStop?: () => void,
+    actorStop?: () => void,
   ) {
     const { ledger, close } = makeLedger();
     const { descriptor, userCredential } = makeCustodyGrant();
@@ -1274,8 +1113,8 @@ describe("disconnect takes back access at the platform", () => {
       ...descriptor,
       capabilities: {
         talker: { build: (cred) => ({ ...makeFakeTalker(cred), stop }) },
-        ...(watcherStop
-          ? { watcher: { build: (cred) => ({ ...makeFakeWatcher(cred), stop: watcherStop }) } }
+        ...(actorStop
+          ? { actor: { build: (cred) => ({ ...makeFakeActor(cred), stop: actorStop }) } }
           : {}),
       },
       onDisconnect: async () => {
@@ -1336,13 +1175,13 @@ describe("disconnect takes back access at the platform", () => {
       },
       events,
       () => {
-        events.push("watch stopped");
+        events.push("act stopped");
       },
     );
     try {
       await registry.disconnect(conn.id);
-      // The watch stops while the chat still drains, and both before the take-back.
-      expect(events).toEqual(["watch stopped", "chat drained", "taken back"]);
+      // The act stops while the chat still drains, and both before the take-back.
+      expect(events).toEqual(["act stopped", "chat drained", "taken back"]);
     } finally {
       close();
     }

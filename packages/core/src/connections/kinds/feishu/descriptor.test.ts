@@ -206,7 +206,6 @@ describe("feishu descriptor shape", () => {
         expect(pointers.has(`/${key}`)).toBe(true);
       }
     }
-    expect(desc.capabilities.watcher).toBeUndefined();
   });
 
   it("requests permission to add and remove processing reactions", () => {
