@@ -51,12 +51,12 @@
         }
       }
     },
-    "Link updated and copied" : {
+    "Latest version shared, link copied" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已更新并复制链接"
+            "value" : "已分享最新版本，链接已复制"
           }
         }
       }
@@ -111,12 +111,12 @@
         }
       }
     },
-    "The copy shared earlier is out of date: this file changed after it was shared. Updating gives the link the latest version. The link stays the same." : {
+    "People with the link still see the version shared earlier, and this file changed since. They'll see the latest version instead, at the same link." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "之前分享的快照已经过期：这个文件在分享后改过。更新后链接不变，打开看到的是最新版本。"
+            "value" : "拿到链接的人看到的还是之前分享的版本，这个文件之后改过。确认后，他们用同一个链接打开就是最新版本。"
           }
         }
       }
@@ -131,32 +131,22 @@
         }
       }
     },
-    "Update and copy link" : {
+    "Share latest version" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更新并复制链接"
+            "value" : "分享最新版本"
           }
         }
       }
     },
-    "Update share link" : {
+    "Share the latest version of %@?" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更新分享链接"
-          }
-        }
-      }
-    },
-    "Update the shared copy of %@?" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更新 %@ 的分享副本？"
+            "value" : "分享 %@ 的最新版本？"
           }
         }
       }

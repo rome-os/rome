@@ -68,7 +68,7 @@ final class OutputsTabTests: XCTestCase {
 
     /// A row's "…" offers its file's share link entries, as the web's menu
     /// does, and each but Copy share link asks first. The demo's itinerary
-    /// changed since it was shared, so it offers Update share link; the
+    /// changed since it was shared, so it offers Share latest version; the
     /// reading notes have no link yet.
     @MainActor
     func testARowsMenuSharesItsFile() {
@@ -78,21 +78,21 @@ final class OutputsTabTests: XCTestCase {
         plan.tap()
         XCTAssertTrue(app.buttons["Copy share link"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Stop sharing"].exists)
-        let update = app.buttons["Update share link"]
+        let update = app.buttons["Share latest version"]
         XCTAssertTrue(update.exists, "a stale link offers no Update")
         keep("outputs-menu-stale-link")
         update.tap()
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 5), "Update asks no question")
-        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The copy shared earlier is out of date")).firstMatch.exists, "the question does not say the copy is out of date")
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "People with the link still see the version shared earlier")).firstMatch.exists, "the question does not say the copy is out of date")
         keep("outputs-update-question")
-        alert.buttons["Update and copy link"].tap()
-        XCTAssertTrue(app.staticTexts["Link updated and copied"].waitForExistence(timeout: 10))
+        alert.buttons["Share latest version"].tap()
+        XCTAssertTrue(app.staticTexts["Latest version shared, link copied"].waitForExistence(timeout: 10))
 
         // Updated, the file matches its copy: no Update any more.
         plan.tap()
         XCTAssertTrue(app.buttons["Copy share link"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Update share link"].exists)
+        XCTAssertFalse(app.buttons["Share latest version"].exists)
         app.buttons["Copy share link"].tap()
         XCTAssertTrue(app.staticTexts["Link copied"].waitForExistence(timeout: 10))
 
