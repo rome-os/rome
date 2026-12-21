@@ -287,7 +287,8 @@ class DraftStoreTest {
 
     @Test fun aBlockedDraftFollowsItsRomeAndSignOutRemovesTheOnlyCopy() = runBlocking {
         var warnings = 0
-        val first = DraftStore(root, "rome.example.com", this, shown) { warnings++ }
+        val ui = StandardTestDispatcher()
+        val first = DraftStore(root, "rome.example.com", CoroutineScope(ui), shown) { warnings++ }
         val file = first.workingFile()!!.apply { writeText("camera") }
         val photo = PickedFile(OutgoingFile("shot.jpg", "image/jpeg", file), "file://$file")
         val live = File(folder("chat-1"), "live")
@@ -300,6 +301,8 @@ class DraftStoreTest {
         val next = store("new.example.com")
         val restored = next.live("chat-1")!!
         assertEquals("camera", restored.files.single().file.content.readText())
+        // live() waits for the disk queue. The failure notice runs on the UI queue.
+        ui.scheduler.runCurrent()
         assertEquals(1, warnings)
         next.discard(restored.files)
         next.close()

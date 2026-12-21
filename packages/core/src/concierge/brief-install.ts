@@ -13,13 +13,7 @@ import { actingActor } from "../apps/actions/context.js";
 import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { ConciergeBriefRuntime } from "./brief-runtime.js";
 import { HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
-import {
-  ConciergeBriefSchedules,
-  BRIEF_ACTION,
-  briefRoutineKey,
-  briefRoutineTimes,
-  canResumeBriefTimes,
-} from "./brief-schedules.js";
+import { ConciergeBriefSchedules, BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
 import { parseFollowRules } from "./following.js";
 import { collectBriefSources, type BriefSourceDeps } from "./brief-sources.js";
 import { localBriefContext } from "./brief-time.js";
@@ -43,31 +37,6 @@ export interface BriefInstallDeps {
   stoppedChats?: BriefSourceDeps["stoppedChats"];
 }
 
-async function askAboutPausedBriefs(
-  service: ConciergeService,
-  settings: BriefInstallDeps["settings"],
-  canResume: boolean,
-) {
-  const key = "conciergeBriefPauseAsked:guardian";
-  if (await settings.get(key)) return;
-  const chatId = await service.ensureChatId("guardian");
-  const id = "brief-pause-question:1:guardian";
-  // A restart can fall between the message and the flag, even across a language change.
-  if (!(await service.deps.webchatRepo.getReplyTarget(chatId, id))) {
-    const language = await service.language();
-    const chinese = language?.startsWith("zh");
-    const content = canResume
-      ? chinese
-        ? "每日简报目前已暂停。要按原来的时间开启吗？回复「开启每日简报」即可。不回复就保持暂停。"
-        : "Daily briefs are paused. Want to turn them on at the same times? Reply “Turn on daily briefs” or leave them paused by doing nothing."
-      : chinese
-        ? "每日简报目前已暂停。要开启的话，请选一个上午的时间，也可以再选一个晚间时间。不回复就保持暂停。"
-        : "Daily briefs are paused. To turn them on, choose one morning time and, if you like, one evening time. If you don’t reply, they’ll stay paused.";
-    await service.sayAsRome(chatId, { type: "text", content }, id);
-  }
-  await settings.set(key, true);
-}
-
 /** Installs only proactive briefs. Dream and a shared external-data layer are outside this feature. */
 export async function prepareConciergeBriefs(
   service: ConciergeService,
@@ -87,6 +56,7 @@ export async function prepareConciergeBriefs(
   // Everyone else, admins included, gets a routine when they turn briefs on.
   // Owners of legacy digests are found by prepare itself.
   const migratedDigest = Boolean(await deps.settings.get("conciergeBriefMigrationIntro:guardian"));
+  // A past question can be the only record of a pause. It is not a request to resume.
   const askedAboutPause = Boolean(await deps.settings.get("conciergeBriefPauseAsked:guardian"));
   const { digestTimes } = parseFollowRules(await deps.settings.get("conciergeFollowing"));
   const migration = await schedules.prepare(
@@ -336,22 +306,6 @@ export async function prepareConciergeBriefs(
         await runtime.reconcile(
           localBriefContext(owner, "morning", await deps.timezone(owner), Date.now()),
         );
-      }
-      const guardian = state.owners.guardian;
-      if (
-        !migratedDigest &&
-        guardian?.phase === "active" &&
-        !guardian.old.length &&
-        !guardian.pausedByOwner
-      ) {
-        const row = await deps.routines.findByKey(briefRoutineKey("guardian"));
-        const times =
-          row?.actionName === BRIEF_ACTION && !row.enabled ? briefRoutineTimes(row) : null;
-        if (times?.length) {
-          await askAboutPausedBriefs(service, deps.settings, canResumeBriefTimes(times)).catch(
-            (error) => log.warn("could not ask about paused briefs", { error: String(error) }),
-          );
-        }
       }
       for (const [owner, migration] of Object.entries(state.owners)) {
         if (migration.phase !== "active" || migration.old.length === 0) continue;

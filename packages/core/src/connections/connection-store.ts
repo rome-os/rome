@@ -6,7 +6,7 @@ import type { DrizzleTx, SqliteExec } from "../db/index.js";
 import type { Logger } from "../logger.js";
 import type { GrantAccount } from "./grant.js";
 import type { ConnectionsRepository, StoredConnection } from "./repository.js";
-import type { ConnectionId, GrantCustody } from "./types.js";
+import type { ConnectionId, GrantCustody, SecretRecord } from "./types.js";
 
 /**
  * Connections as the registry keeps them: the repository, plus the copies of a
@@ -51,6 +51,10 @@ export class ConnectionStore implements ConnectionsRepository {
   reaching = (account: GrantAccount, exceptId: ConnectionId) =>
     this.repository.reaching(account, exceptId);
   heldWithoutAccount = (exceptId?: ConnectionId) => this.repository.heldWithoutAccount(exceptId);
+  privateStateOf = (id: ConnectionId, grantEpoch: string | null) =>
+    this.repository.privateStateOf(id, grantEpoch);
+  savePrivateState = (id: ConnectionId, grantEpoch: string | null, state: SecretRecord) =>
+    this.repository.savePrivateState(id, grantEpoch, state);
 
   /** Runs `fn` in one transaction and brings the copies of the kinds it saved
    *  in step without waiting for them; {@link commit} waits. */
@@ -177,8 +181,7 @@ export class ConnectionStore implements ConnectionsRepository {
       const kept = (await this.repository.all()).filter((c) => sharing.includes(c.connectionKind));
       const holder = kept.find((c) => c.grant.state === "authorized" && c.grant.credential);
       const material = holder?.grant.credential?.material;
-      if (holder && material?.kind === "external") return;
-      if (holder && material?.kind === "inline") {
+      if (holder && material) {
         await this.custodyOf(holder.connectionKind)?.sync(
           material.record,
           holder.grant.profile ?? {},
@@ -202,8 +205,10 @@ function sharingOf(connectionKind: string): readonly string[] {
   return [connectionKind, ...(KIND_EXCLUDES[connectionKind] ?? [])].sort();
 }
 
+/** Whether the copies may show `connection`: only a working grant's are
+ *  written. */
 function isHeld(connection: StoredConnection): boolean {
-  return connection.grant.state !== "unauthorized";
+  return connection.grant.state === "authorized";
 }
 
 /** True when the copies read nothing that differs between `a` and `b`. */

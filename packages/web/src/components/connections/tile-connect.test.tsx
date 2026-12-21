@@ -203,6 +203,7 @@ describe("TileConnect", () => {
   it("asks for a bot token in a dialog, and closes it once connected", async () => {
     fakeSetups({
       status: "awaiting-input",
+      step: 1,
       form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
     });
     const { onRefresh } = renderTile("telegram");
@@ -224,6 +225,7 @@ describe("TileConnect", () => {
   it("shows the fields and links of a form, without its instructions", async () => {
     fakeSetups({
       status: "awaiting-input",
+      step: 1,
       form: {
         instructions: "Create a Telegram bot with @BotFather, then paste its token below.",
         steps: [{ text: "Open Telegram and start a chat with @BotFather." }],
@@ -254,6 +256,7 @@ describe("TileConnect", () => {
   it("shows a form's steps when the fields cannot be filled without them", async () => {
     fakeSetups({
       status: "awaiting-input",
+      step: 1,
       form: {
         steps: [
           {
@@ -280,6 +283,7 @@ describe("TileConnect", () => {
   it("shows a form's instructions when the answer depends on them", async () => {
     fakeSetups({
       status: "awaiting-input",
+      step: 1,
       form: {
         instructions: "Telegram sent a login code by SMS. Enter it below.",
         instructionsNeeded: true,
@@ -391,6 +395,7 @@ describe("TileConnect", () => {
   it("asks Feishu's setup how to connect, with the answers it picked, and shows the QR code", async () => {
     const modeForm: SetupState = {
       status: "awaiting-input",
+      step: 1,
       form: {
         id: "feishu.mode",
         fields: [
@@ -447,6 +452,7 @@ describe("TileConnect", () => {
   it("keeps Feishu's mode form with the error when its answer is refused", async () => {
     const modeForm: SetupState = {
       status: "awaiting-input",
+      step: 1,
       form: {
         id: "feishu.mode",
         fields: [
@@ -478,6 +484,7 @@ describe("TileConnect", () => {
   it("keeps a refused answer in the dialog, and closing it still works once the setup is gone", async () => {
     fakeSetups({
       status: "awaiting-input",
+      step: 1,
       form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
     });
     const { onFlash } = renderTile("telegram");
@@ -498,6 +505,7 @@ describe("TileConnect", () => {
   it("drops an answer to a closed dialog, so it cannot end the next Connect", async () => {
     const form: SetupState = {
       status: "awaiting-input",
+      step: 1,
       form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
     };
     let answerOld: (response: Response) => void = () => {};
@@ -680,6 +688,7 @@ describe("TileConnect", () => {
 
     const TOKEN_FORM: SetupState = {
       status: "awaiting-input",
+      step: 1,
       form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
     };
     const started = () =>

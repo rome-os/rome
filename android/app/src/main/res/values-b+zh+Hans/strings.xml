@@ -308,6 +308,10 @@
     <string name="status_tidyingUp">整理上下文…</string>
     <string name="just_now">刚刚</string>
     <string name="new_topic_chat">新的话题聊天</string>
+    <string name="channels">频道</string>
+    <string name="channel_chat_note">大家在 %1$s 上和 Rome 对话。请在那里回复。</string>
+    <string name="channel_chat_their_platform">原平台</string>
+    <string name="channel_chat_unreachable">这个聊天的账号已不再连接，仍可阅读记录。</string>
     <string name="older">更早</string>
     <string name="archived">已归档</string>
     <string name="expanded">已展开</string>
@@ -565,6 +569,23 @@
     <string name="shared_links_load_failed">无法加载链接。</string>
     <string name="shared_chat">分享的聊天</string>
     <string name="shared_links_actions">%1$s 的操作</string>
+    <string name="shared_file">分享的文件</string>
+    <string name="shared_link_file">文件</string>
+    <string name="shared_link_chat">聊天</string>
+    <string name="output_copy_link">复制分享链接</string>
+    <string name="output_update_link">分享最新版本</string>
+    <string name="output_share_title">分享 %1$s？</string>
+    <string name="output_share_body">拿到链接的任何人都能免登录打开这个文件当前版本的副本。之后修改文件不会影响这份副本。</string>
+    <string name="output_share_confirm">分享并复制链接</string>
+    <string name="output_update_title">分享 %1$s 的最新版本？</string>
+    <string name="output_update_body">拿到链接的人看到的还是之前分享的版本，这个文件之后改过。确认后，他们用同一个链接打开就是最新版本。</string>
+    <string name="output_stop_title">停止分享 %1$s？</string>
+    <string name="output_stop_body">拿到链接的人都将无法再打开，副本也会删除。再次分享会生成新链接。</string>
+    <string name="output_link_copied">已复制链接</string>
+    <string name="output_link_updated">已分享最新版本，链接已复制</string>
+    <string name="output_share_stopped">已停止分享</string>
+    <string name="output_share_failed">无法分享这个文件。</string>
+    <string name="output_stop_failed">无法停止分享这个文件。</string>
 
     <!-- The app's update from its GitHub releases (ui/UpdateSheet.kt). -->
     <string name="update_title">Rome %1$s</string>
@@ -663,6 +684,13 @@
     <string name="retry">重试</string>
     <string name="loading">加载中</string>
     <string name="check_network_hint">检查网络后再试一次</string>
+    <string name="search">搜索</string>
+    <string name="search_messages">搜索消息</string>
+    <string name="search_hint">搜索 Chat 和任务里的消息</string>
+    <string name="search_none">没有找到相关消息</string>
+    <string name="search_none_hint">换个词再试试。</string>
+    <string name="search_failed">搜索失败</string>
+
     <!-- Routine card (iOS RoutineDraftCardView) -->
     <string name="routine_kind_schedule">定时例程</string>
     <string name="routine_kind_event">事件例程</string>

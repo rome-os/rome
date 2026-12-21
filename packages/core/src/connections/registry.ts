@@ -3,9 +3,10 @@
 import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { Effect } from "effect";
 import type { DrizzleTx } from "../db/index.js";
-import { KeyedMutex } from "../lib/keyed-mutex.js";
+import type { ConnectOrigin } from "./connect-origins.js";
 import { createLogger, type Logger } from "../logger.js";
 import { GroupActors } from "./actor/group-actor.js";
+import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
 import { ConnectionStore } from "./connection-store.js";
@@ -22,12 +23,12 @@ import {
 import {
   accountOf,
   brokenGrant,
+  disconnectingGrant,
   givenGrant,
   reachedAccount,
   reachesAnotherAccount,
   renewedGrant,
   sameAccount,
-  toPersisted,
 } from "./connection.js";
 import type { ConnectionEventHandler } from "./events.js";
 import type { ConnectionRecord, ConnectionsRepository } from "./repository.js";
@@ -37,6 +38,7 @@ import {
   CredentialRejected,
   Disconnected,
   DuplicateKindConnectionsError,
+  GrantNotWanted,
 } from "./errors.js";
 import { DeliveryRefused, RecordingStopped } from "./types.js";
 import type {
@@ -60,34 +62,45 @@ import type {
   OperationResult,
   ProfileRecord,
   RuntimeKit,
-  SecretRecord,
   StreamFault,
   Talker,
-  Watch,
-  WatchEvent,
-  Watcher,
 } from "./types.js";
 
-type CapabilityKind = "talker" | "actor" | "watcher";
+type CapabilityKind = "talker" | "actor";
 
 const KIND_OF: Record<Capability, CapabilityKind> = {
   chat: "talker",
   act: "actor",
-  watch: "watcher",
 };
+
+/** Whether a setup may start, and the connection it grants into when one
+ *  exists, or why it may not. */
+export type SetupAdmission =
+  | { admitted: true }
+  | { admitted: false; why: "gone" | "disconnecting" | "stuck" | "held" };
 
 /** How {@link ConnectionRegistry.giveGrant} writes. */
 export interface GiveGrantOptions {
   /** A participant run in the grant's transaction (an own-account connect's write). */
   inTx?: (tx: DrizzleTx) => void;
-  /** Mint another account of the connection kind rather than fill its first one. Only
-   *  read when no connection id is addressed. */
-  another?: boolean;
+  /** Connect a new connection of the connection kind rather than fill its
+   *  first one. Only read when no connection id is addressed. A kind that
+   *  holds one account takes none while it holds a connection. */
+  newConnection?: boolean;
   /** The grant comes from signing in to Rome. A sign-in never disturbs a
    *  connection (docs/adrs/sign-in-links-separate-from-provider-connections.md),
    *  so one that reaches another account grants nothing and leaves the
    *  connection as it is. */
   signIn?: boolean;
+  /** Read first in the grant's turn: when it answers false, nothing is
+   *  granted and the grant rejects with {@link GrantNotWanted}. A setup's
+   *  commit checks here that it was not cancelled. It runs inside the turn,
+   *  so it may read and write the database but must call no registry
+   *  command, which would wait for the turn it runs in. */
+  wanted?: () => boolean | Promise<boolean>;
+  /** Where the connect that gives this grant started, read in the grant's
+   *  turn and carried by the event it raises. */
+  origin?: () => ConnectOrigin | undefined;
 }
 
 export interface ConnectionRegistryDeps {
@@ -110,17 +123,8 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Rehydrate a live Credential from a persisted envelope. Inline custody hands
- *  back the stored record; external custody re-wraps `resolveExternal` — never
- *  grants. A `{ kind: "external" }` row without a resolver is a descriptor bug. */
-function fromPersisted(persisted: PersistedCredential, scheme: AuthScheme): Credential {
-  if (persisted.material.kind === "external") {
-    const resolve = scheme.resolveExternal;
-    if (!resolve) {
-      throw new Error("external-custody credential has no resolveExternal on its scheme");
-    }
-    return { material: resolve, expiresAt: persisted.expiresAt };
-  }
+/** Rehydrate a live Credential from a persisted envelope. */
+function fromPersisted(persisted: PersistedCredential): Credential {
   return { material: persisted.material.record, expiresAt: persisted.expiresAt };
 }
 
@@ -129,11 +133,14 @@ function fromPersisted(persisted: PersistedCredential, scheme: AuthScheme): Cred
  *  Disconnected backoff rebuild can swap the instance while callers keep the
  *  same handle; a relock (grant change) discards the whole epoch. */
 interface Epoch {
-  /** The ticket of the credential it was built on: its rejections and
-   *  rotations carry it. */
+  /** The ticket of the credential it was built on: its rejections carry it. */
   readonly token: number;
+  /** The credential it was built on, which a backoff rebuild uses again. */
+  readonly credential: Credential;
+  /** The kit it was built with, which a backoff rebuild gets again. */
+  readonly kit: RuntimeKit;
   /** The current built instance (swapped by backoff rebuild). */
-  instance: Talker | Actor | Watcher;
+  instance: Talker | Actor;
   /** True once the epoch has been torn down; wrapper calls then throw. */
   dead: boolean;
   /** In-flight Disconnected backoff generation; cancels superseded loops. */
@@ -149,13 +156,11 @@ interface CapabilitySlot {
   readonly cap: Capability;
   readonly kind: CapabilityKind;
   readonly needs: readonly GrantName[];
-  readonly subscriptionGated: boolean;
   readonly degradation?: (instance: Talker) => import("./types.js").CapabilityDegradation | null;
   epoch: Epoch | null;
-  /** Talk/Act/Watch handler registrations for the CURRENT epoch — dropped on
+  /** Talk handler registrations for the CURRENT epoch — dropped on
    *  relock so no duplicate listeners survive across epochs. */
   messageHandlers: Array<(msg: Message) => Promise<void>>;
-  eventHandlers: Array<(event: WatchEvent) => void>;
 }
 
 /** A registered descriptor plus its precomputed capability metadata. */
@@ -163,11 +168,13 @@ interface RegisteredDescriptor {
   readonly descriptor: ConnectionDescriptor;
 }
 
-/** How long a disconnect's operation waits for each of its two timed steps:
- *  the transports' drain, and the take-back at the platform. It runs beside
- *  the group's mailbox, so nothing else waits for it but the guardian who
- *  disconnects. */
-const TAKE_BACK_TIMEOUT_MS = 10 * 1000;
+/** How long a disconnect's operation waits for the transports' drain, and
+ *  for each try of the take-back at the platform. It runs beside the group's
+ *  mailbox, so nothing else waits for it but the guardian who disconnects,
+ *  whose request the iOS and Android apps give up on after 30 s: the drain,
+ *  three tries and the 1 and 2 s between them end within 26 s. */
+const DRAIN_TIMEOUT_MS = 5 * 1000;
+const TAKE_BACK_TIMEOUT_MS = 6 * 1000;
 
 /** What a guardian's disconnect answers: why the platform may still hold the
  *  access, when taking it back failed. */
@@ -202,15 +209,7 @@ export class ConnectionRegistry {
   private readonly unlockHandlers: Record<Capability, Array<(conn: Connection) => void>> = {
     chat: [],
     act: [],
-    watch: [],
   };
-  /** Per-(connection kind, grant) critical-section chains for composite ROUTE ceremonies
-   *  — a mutex keyed by `${connectionKind}\u0000${grant}`.
-   *  See {@link withGrantSection}. This is the registry-owned home of the
-   *  serialization the two hand-rolled route mutexes (email, telegram-user) used
-   *  to own; keys are bounded by the registered connection kinds × their grants and
-   *  evicted when idle. */
-  private readonly sectionMutex = new KeyedMutex();
   /** One mailbox per connection group: a kind and the kinds it excludes.
    *  Every change to a connection is a turn of its group's mailbox
    *  (docs/design/connections-state-machine.md). */
@@ -318,8 +317,8 @@ export class ConnectionRegistry {
 
   /** Mint a new Connection from a registered descriptor. Persists the record
    *  and makes sure its grant row exists ("unauthorized"). Refuses a connection kind
-   *  that already holds a Connection; a grant asked for another account
-   *  (`grant` with `another`) adds a second. */
+   *  that already holds a Connection; a grant asked for a new connection
+   *  (`giveGrant` with `newConnection`) adds a second. */
   async connect(connectionKind: string, label?: string): Promise<Connection> {
     return this.command(connectionKind, async () => {
       const existing = this.find(connectionKind);
@@ -381,11 +380,11 @@ export class ConnectionRegistry {
   /** Stop every live capability instance across every connection WITHOUT
    *  deleting connections or touching grant state — the graceful-shutdown
    *  counterpart to the adapter `stop()` loop. Commands are refused from the
-   *  start and no capability starts again; events still run, so a capability
-   *  whose `stop()` saves its last rotated material gets it saved. Each
-   *  Talker/Watcher `stop()` is AWAITED, so a transport that drains
-   *  asynchronously (grammy's `bot.stop()`) completes before the process moves
-   *  on. Then the mailboxes stop, and work running beside them is dropped: a
+   *  start and no capability starts again, nor is one rebuilt after a dropped
+   *  connection; events still run. Each Talker `stop()` is AWAITED,
+   *  so a transport that drains asynchronously (grammy's `bot.stop()`) and a
+   *  capability's last save of its own state complete before the process
+   *  moves on. Then the mailboxes stop, and work running beside them is dropped: a
    *  renewal's answer that comes later is as if none came. The store is
    *  untouched, so the next boot's `load()` rehydrates. */
   async stopAll(): Promise<void> {
@@ -406,41 +405,49 @@ export class ConnectionRegistry {
     await this.command(conn.connectionKind, async () => {
       const current = this.connections.get(id);
       if (!current) throw new Error(`unknown connection "${id}"`);
-      this.store.transaction((tx) => {
-        this.store.remove(tx, id);
-        this.raise(tx, {
-          kind: "disconnected",
-          connection: { id, connectionKind: current.connectionKind },
-        });
-        opts.inTx?.(tx);
-      });
-      current.end();
-      this.connections.delete(id);
+      this.removeInTurn(current, opts.inTx);
     });
     await this.store.settledFor(conn.connectionKind);
   }
 
+  /** In a turn: delete `current` with no disconnect operation. */
+  private removeInTurn(current: ConnectionImpl, inTx?: (tx: DrizzleTx) => void): void {
+    const { id } = current;
+    this.store.transaction((tx) => {
+      this.store.remove(tx, id);
+      this.raise(tx, {
+        kind: "disconnected",
+        connection: { id, connectionKind: current.connectionKind },
+      });
+      inTx?.(tx);
+    });
+    current.end();
+    this.connections.delete(id);
+  }
+
   /** End a connection, whatever its kind: it stops its capabilities and runs
-   *  the kind's disconnect operation, then is deleted. Runs in the grant's
-   *  section, so it never interleaves with a setup's terminal write. Answers
+   *  the kind's disconnect operation, then is deleted. Answers
    *  why the platform may still hold the access, when taking it back failed;
    *  the connection ends either way. A second disconnect while one runs waits
-   *  for the same end. */
-  async disconnect(id: ConnectionId): Promise<DisconnectOutcome> {
+   *  for the same end. `disconnecting` runs in the turn that marks it
+   *  disconnecting, such as to end the setups still running on it. */
+  async disconnect(
+    id: ConnectionId,
+    opts: { disconnecting?: () => void } = {},
+  ): Promise<DisconnectOutcome> {
     const conn = this.connections.get(id);
     if (!conn) throw new Error(`unknown connection "${id}"`);
     const { connectionKind } = conn;
-    const grant = conn.descriptor.grant;
-    // The section orders the disconnect against a setup's terminal write;
-    // the end is waited for outside it, so a second disconnect joins this one.
-    const { ended } = await this.withGrantSection(connectionKind, grant, () =>
-      this.command(connectionKind, async () => {
-        // A disconnect that ran while this one waited may have removed it.
-        const current = this.connections.get(id);
-        if (!current) return { ended: Promise.resolve({}) };
-        return current.requestDisconnect();
-      }),
-    );
+    // The end is waited for outside the turn, so a second disconnect joins
+    // this one.
+    const { ended } = await this.command(connectionKind, async () => {
+      // A disconnect that ran while this one waited may have removed it.
+      const current = this.connections.get(id);
+      if (!current) return { ended: Promise.resolve({}) };
+      const requested = await current.requestDisconnect();
+      opts.disconnecting?.();
+      return requested;
+    });
     const outcome = await ended;
     await this.store.settledFor(connectionKind);
     return outcome;
@@ -461,9 +468,10 @@ export class ConnectionRegistry {
    *  `connectionId` addresses an existing connection (fails if it vanished
    *  mid-setup rather than resurrecting into `find()[0]`); omit it for an
    *  offerable placeholder (reuse the first existing connection of the connection kind,
-   *  else mint one), or omit it with `opts.another` to mint another account of
-   *  the connection kind whether or not it holds one. Refused while the
-   *  connection, or a kind it excludes, is still disconnecting, and when it
+   *  else mint one), or omit it with `opts.newConnection` to mint a new
+   *  connection of the kind. Refused while the
+   *  connection, or a kind it excludes, is still disconnecting (a sign-in
+   *  then grants nothing and is not refused), and when it
    *  reaches another account than the connection it fills. A connection
    *  holds one grant, so the grant's name changes nothing. */
   async giveGrant(
@@ -479,6 +487,41 @@ export class ConnectionRegistry {
     );
     await this.store.settledFor(connectionKind);
     return conn;
+  }
+
+  /** In the turn of a setup's start: whether what it would grant into takes
+   *  it. A start by kind connects a new connection, which a kind that holds
+   *  one account takes only while it holds none, one being disconnected
+   *  included ("held"). A start by id fixes that connection: an account a
+   *  disconnect left behind is removed first, so a setup that names it is
+   *  refused, and it connects again as a new one; "stuck" when that removal
+   *  fails. While Rome stops, no setup starts. */
+  async admitSetup(target: {
+    connectionKind: string;
+    connectionId?: ConnectionId;
+  }): Promise<SetupAdmission> {
+    if (this.stopping) throw new Error("Rome is stopping, so it changes no connection now.");
+    if (!target.connectionId) {
+      const held = this.holding(target.connectionKind);
+      if (!held) return { admitted: true };
+      return { admitted: false, why: held.phase === "disconnecting" ? "disconnecting" : "held" };
+    }
+    const current = this.connections.get(target.connectionId);
+    if (!current) return { admitted: false, why: "gone" };
+    if (current.phase === "disconnecting") return { admitted: false, why: "disconnecting" };
+    try {
+      if (!(await isUnconnectedAccount(this, current))) {
+        return { admitted: true };
+      }
+      this.removeInTurn(current);
+    } catch (error) {
+      this.log.warn("could not remove a disconnected account before its setup", {
+        connectionId: current.id,
+        error: errMsg(error),
+      });
+      return { admitted: false, why: "stuck" };
+    }
+    return { admitted: false, why: "gone" };
   }
 
   /** Run `work` as a turn of the mailbox of `connectionKind`'s group, once
@@ -508,6 +551,18 @@ export class ConnectionRegistry {
     if (this.connections.get(conn.id) === conn) this.connections.delete(conn.id);
   }
 
+  /** The connection that keeps `connectionKind` from taking a new one: any
+   *  it holds, one being disconnected included, when the kind holds one
+   *  account. A kind that holds one keeps its stores under one channel, and
+   *  some (Slack's and Discord's apps) give the whole of Rome back to the
+   *  platform when one is disconnected. */
+  private holding(connectionKind: string): ConnectionImpl | undefined {
+    if (this.descriptors.get(connectionKind)?.descriptor.severalAccounts) return undefined;
+    return (this.find(connectionKind) as ConnectionImpl[]).find(
+      (conn) => conn.phase !== "unauthorized",
+    );
+  }
+
   /** The Connection a placeholder grant fills: the connection kind's own, unless
    *  that is an account a failed removal left behind, which a connecting
    *  account must not inherit, so a fresh one is minted beside it. */
@@ -523,6 +578,7 @@ export class ConnectionRegistry {
     profile: ProfileRecord | undefined,
     opts: GiveGrantOptions,
   ): Promise<Connection> {
+    if (opts.wanted && !(await opts.wanted())) throw new GrantNotWanted();
     const registered = this.descriptors.get(connectionKind);
     const label = (kind: string) => this.descriptors.get(kind)?.descriptor.label ?? kind;
     // A kind it excludes holds its grant until its disconnect is deleted.
@@ -537,9 +593,19 @@ export class ConnectionRegistry {
         `${label(excluding.connectionKind)} is connected, and only one of it and ${label(connectionKind)} can be. Disconnect it in Settings → Connections first.`,
       );
     }
+    const beingDisconnected = new Error(
+      `${label(connectionKind)} is being disconnected. Connect it again once that finishes.`,
+    );
+    const held = !connectionId && opts.newConnection ? this.holding(connectionKind) : undefined;
+    if (held?.phase === "disconnecting") throw beingDisconnected;
+    if (held) {
+      throw new Error(
+        `This Rome already has a ${label(connectionKind)} connection. Fix it, or disconnect it first.`,
+      );
+    }
     let conn: ConnectionImpl | undefined = connectionId
       ? this.connections.get(connectionId)
-      : opts.another
+      : opts.newConnection
         ? undefined
         : await this.placeholderTarget(connectionKind);
     if (connectionId && !conn) {
@@ -564,9 +630,6 @@ export class ConnectionRegistry {
         conn = undefined;
       }
     }
-    const beingDisconnected = new Error(
-      `${label(connectionKind)} is being disconnected. Connect it again once that finishes.`,
-    );
     const minting = !conn;
     if (minting && !registered) {
       throw new Error(`no registered descriptor for connection kind "${connectionKind}"`);
@@ -592,13 +655,15 @@ export class ConnectionRegistry {
 
     // One transaction spanning every durable write of the grant: mint (if a
     // placeholder), the credential/profile, and the caller's participant.
+    const origin = opts.origin?.();
+    const from = origin ? { origin } : {};
     const write = (tx: DrizzleTx) => {
       this.store.save(tx, { ...record, grant: grantValue });
       this.raise(
         tx,
         minting
-          ? { kind: "connected", connection: record, profile, account, granted: true }
-          : { kind: "fixed", connection: { id, connectionKind }, profile, account },
+          ? { kind: "connected", connection: record, profile, account, granted: true, ...from }
+          : { kind: "fixed", connection: { id, connectionKind }, profile, account, ...from },
       );
       opts.inTx?.(tx);
     };
@@ -608,12 +673,18 @@ export class ConnectionRegistry {
     if (minting) this.connections.set(id, target);
     let reply: Reply;
     try {
-      reply = await target.grant(credential, () => this.store.transaction(write));
+      reply = await target.grant(credential, grantValue.grantEpoch ?? null, () =>
+        this.store.transaction(write),
+      );
     } catch (err) {
       if (minting) this.connections.delete(id);
       throw err;
     }
-    if (reply === "refused-disconnecting") throw beingDisconnected;
+    if (reply === "refused-disconnecting") {
+      // A sign-in to Rome never disturbs a connection, so it grants nothing.
+      if (opts.signIn) return target;
+      throw beingDisconnected;
+    }
     return target;
   }
 
@@ -655,15 +726,6 @@ export class ConnectionRegistry {
     return null;
   }
 
-  /** In-memory subscription gate for subscription-gated Watchers (phase 6
-   *  persists real subscription state). Transitions build/teardown the watch
-   *  epoch and fire onUnlocked exactly like a grant change. */
-  async setWatchSubscribed(connectionId: ConnectionId, subscribed: boolean): Promise<void> {
-    const conn = this.connections.get(connectionId);
-    if (!conn) throw new Error(`unknown connection "${connectionId}"`);
-    await this.inGroup(conn.connectionKind, async () => conn.setWatchSubscribed(subscribed));
-  }
-
   /** Renew every authorized credential that expires within `withinMs`, before it
    *  lapses. A credential nothing reports as rejected (an OAuth token a separate
    *  process reads from its custody file) never reaches the fault-driven renew, so
@@ -688,40 +750,12 @@ export class ConnectionRegistry {
     );
   }
 
-  /** Run a composite lifecycle ceremony inside the registry-owned critical
-   *  section for `(connection kind, grant)`: it starts only once every previously
-   *  enqueued section on the SAME (connection kind, grant) has settled, so overlapping
-   *  route ceremonies queue (FIFO) instead of interleaving. This is the scoped
-   *  primitive channel routes wrap a multi-step sequence in — consume a pending
-   *  login attempt then grant; write a settings row, giveGrant,
-   *  and compensate on failure.
-   *
-   *  It is keyed by (connection kind, grant), not by connection id, on purpose: a connect
-   *  ceremony mints its connection *inside* the section (`find(connectionKind)[0] ??
-   *  connect()`), so there is no id to key on until the section has already run,
-   *  and two overlapping connects must serialize through the SAME chain to
-   *  converge on exactly one connection. Different grants of one connection kind — and
-   *  different connection kinds — hold independent chains and never serialize against
-   *  each other.
-   *
-   *  Composition is deadlock-free by construction: a registry grant mutation
-   *  invoked from inside the section (`grant`) is a turn of the group's
-   *  mailbox, which never waits on a section.
-   *
-   *  A ceremony that rejects neither poisons the next ceremony on the section
-   *  nor surfaces as an unhandled rejection (the keyed mutex releases either
-   *  way); the original result/rejection is returned to THIS caller unchanged. */
-  withGrantSection<T>(connectionKind: string, grant: GrantName, fn: () => Promise<T>): Promise<T> {
-    const key = `${connectionKind}\u0000${grant}`;
-    return this.sectionMutex.runExclusive(key, fn);
-  }
-
   /** Register an unlock handler. Fires immediately for every already-unlocked
    *  connection, then for every future unlock epoch (connect, load,
-   *  grant, fix after degrade, subscription arrival).
+   *  grant, fix after degrade).
    *
    *  Delivery guarantee: only handlers a caller registers SYNCHRONOUSLY inside
-   *  the onUnlocked callback (via `conn.hearTalker` / `conn.watch.onEvent`)
+   *  the onUnlocked callback (via `conn.hearTalker`)
    *  are guaranteed to see the epoch's FIRST deliveries. For a fresh unlock epoch
    *  the registry fires onUnlocked before the capability's stream starts, so a
    *  synchronous registration is wired before start() runs; a handler attached
@@ -839,6 +873,8 @@ class ConnectionImpl implements Connection {
   private machine: MachineState = { phase: "unauthorized" };
   /** The credential in use, while the grant is working or renewing. */
   private cred: Credential | undefined;
+  /** The grant held, which the capabilities' own state belongs to. */
+  private grantEpoch: string | null = null;
   /** Those waiting for the disconnect running to be deleted. */
   private ending: Waiters<DisconnectOutcome> | undefined;
   /** How many times the disconnect running has started. */
@@ -849,7 +885,6 @@ class ConnectionImpl implements Connection {
   private readonly retiring = new Set<Promise<void>>();
 
   private readonly slots = new Map<Capability, CapabilitySlot>();
-  private watchSubscribed = false;
 
   readonly id: ConnectionId;
   readonly connectionKind: string;
@@ -866,21 +901,17 @@ class ConnectionImpl implements Connection {
     this.connectionKind = record.connectionKind;
     this.label = record.label;
     this.createdAt = record.createdAt;
-    for (const cap of ["chat", "act", "watch"] as const) {
+    for (const cap of ["chat", "act"] as const) {
       const kind = KIND_OF[cap];
       const capDef = descriptor.capabilities[kind];
       if (!capDef) continue;
-      const gated =
-        kind === "watcher" && descriptor.capabilities.watcher?.subscriptionGated === true;
       this.slots.set(cap, {
         cap,
         kind,
         needs: [descriptor.grant],
-        subscriptionGated: gated,
         degradation: kind === "talker" ? descriptor.capabilities.talker?.degradation : undefined,
         epoch: null,
         messageHandlers: [],
-        eventHandlers: [],
       });
     }
     this.auth = new AuthStateImpl(this);
@@ -919,10 +950,17 @@ class ConnectionImpl implements Connection {
     if (rec.state === "authorized" && rec.credential) {
       // An expired credential loads as it is: load reads only the store, and
       // the renewal pass that starts at boot renews it.
-      this.cred = fromPersisted(rec.credential, this.descriptor.auth);
+      this.cred = fromPersisted(rec.credential);
+      this.grantEpoch = rec.grantEpoch ?? null;
       this.machine = { phase: "working", credential: this.registry.issueTicket() };
     } else if (rec.state === "unauthorized") {
       this.machine = { phase: "unauthorized" };
+    } else if (rec.state === "disconnecting") {
+      // A disconnect a stop cut short: boot runs its operation again, and a
+      // guardian's disconnect meanwhile waits for the same end.
+      this.machine = { phase: "disconnecting" };
+      this.ending = new Waiters();
+      this.disconnectTries = 0;
     } else {
       // Degraded, or authorized without a credential, which only a bug keeps.
       this.machine = { phase: "broken" };
@@ -936,7 +974,7 @@ class ConnectionImpl implements Connection {
   activateAvailableCapabilities(): void {
     if (!this.registry.capabilitiesMayActivate()) return;
     for (const slot of this.slots.values()) {
-      if (this.unlocked(slot) && !slot.epoch) this.buildEpoch(slot, /* fire */ true);
+      if (this.unlocked() && !slot.epoch) this.buildEpoch(slot, /* fire */ true);
     }
   }
 
@@ -999,14 +1037,16 @@ class ConnectionImpl implements Connection {
     return renewing;
   }
 
-  /** In a turn: grant `credential`, saved by `save`. */
-  async grant(credential: Credential, save: () => void): Promise<Reply> {
+  /** In a turn: grant `credential` as the grant `grantEpoch`, saved by
+   *  `save`. */
+  async grant(credential: Credential, grantEpoch: string | null, save: () => void): Promise<Reply> {
     const { reply } = await this.handle(
       { type: "grant" },
       {
         "save-credential": () => {
           save();
           this.cred = credential;
+          this.grantEpoch = grantEpoch;
         },
       },
     );
@@ -1025,7 +1065,10 @@ class ConnectionImpl implements Connection {
   /** In a turn: the guardian disconnects. Answers the end to wait for
    *  outside the turn. */
   async requestDisconnect(): Promise<{ ended: Promise<DisconnectOutcome> }> {
-    await this.handle({ type: "disconnect" });
+    await this.handle(
+      { type: "disconnect" },
+      { "save-disconnecting": () => this.replaceGrant(disconnectingGrant) },
+    );
     return { ended: this.ending?.promise ?? Promise.resolve({}) };
   }
 
@@ -1105,21 +1148,6 @@ class ConnectionImpl implements Connection {
     );
   }
 
-  /** In a turn: a capability built on the credential `ticket` rotated its
-   *  material. Saved in place: no capability is rebuilt. */
-  private async rotate(ticket: number, material: SecretRecord): Promise<void> {
-    await this.handle(
-      { type: "rotated", ticket },
-      {
-        "save-material": async () => {
-          const next: Credential = { material, expiresAt: this.cred?.expiresAt ?? "never" };
-          await this.replaceGrant((current) => ({ ...current, credential: toPersisted(next) }));
-          this.cred = next;
-        },
-      },
-    );
-  }
-
   /** A capability built on the credential `ticket` was told the platform
    *  rejected it. */
   private reportRejected(ticket: number): void {
@@ -1156,9 +1184,9 @@ class ConnectionImpl implements Connection {
         this.connectionKind,
         Effect.andThen(
           Effect.sleep(waitMs),
-          Effect.promise(async () => {
-            await done(await this.disconnectOperation());
-          }),
+          Effect.flatMap(this.disconnectOperation(), (notTakenBack) =>
+            Effect.promise(() => done(notTakenBack)),
+          ),
         ),
       )
       .catch(() => {});
@@ -1183,18 +1211,24 @@ class ConnectionImpl implements Connection {
   }
 
   /** The kind's disconnect operation: once its transports have drained (at
-   *  most {@link TAKE_BACK_TIMEOUT_MS}), it takes back at the platform what
-   *  the grant gave. What that covers past Rome, such as a token a renewal
-   *  still running mints, is the kind's business: a gateway lets go of every
-   *  token it gave this instance. Answers why the take-back failed, or null. */
-  private async disconnectOperation(): Promise<string | null> {
-    if (this.descriptor.onDisconnect === undefined) return null;
-    if (!(await within(Promise.all([...this.retiring]), TAKE_BACK_TIMEOUT_MS))) {
-      this.log.warn("a transport did not stop in time; taking back access anyway", {
-        connectionId: this.id,
-      });
-    }
-    return this.takeBack();
+   *  most {@link DRAIN_TIMEOUT_MS}), it takes back at the platform what
+   *  the grant gave, in a limited number of tries. What that covers past
+   *  Rome, such as a token a renewal still running mints, is the kind's
+   *  business: a gateway lets go of every token it gave this instance.
+   *  Answers why the last try failed, or null. */
+  private disconnectOperation(): Effect.Effect<string | null> {
+    if (this.descriptor.onDisconnect === undefined) return Effect.succeed(null);
+    const drained = Effect.promise(async () => {
+      if (!(await within(Promise.all([...this.retiring]), DRAIN_TIMEOUT_MS))) {
+        this.log.warn("a transport did not stop in time; taking back access anyway", {
+          connectionId: this.id,
+        });
+      }
+    });
+    return Effect.andThen(
+      drained,
+      disconnectOperation(() => this.takeBack(), this.registry.getBackoff().baseMs),
+    );
   }
 
   /** The grant's state as the API reads it. */
@@ -1203,12 +1237,9 @@ class ConnectionImpl implements Connection {
     return this.machine.phase === "broken" ? "degraded" : "unauthorized";
   }
 
-  /** unlocked(cap) ⇔ implemented AND needs ⊆ liveGrants AND (not a gated
-   *  watcher OR subscribed). */
-  private unlocked(slot: CapabilitySlot): boolean {
-    if (this.grantState() !== "authorized") return false;
-    if (slot.cap === "watch" && slot.subscriptionGated && !this.watchSubscribed) return false;
-    return true;
+  /** Whether every implemented capability should be live: the grant is authorized. */
+  private unlocked(): boolean {
+    return this.grantState() === "authorized";
   }
 
   isUnlocked(cap: Capability): boolean {
@@ -1226,7 +1257,6 @@ class ConnectionImpl implements Connection {
     return {
       chat: this.capStatus("chat"),
       act: this.capStatus("act"),
-      watch: this.capStatus("watch"),
     };
   }
 
@@ -1235,9 +1265,6 @@ class ConnectionImpl implements Connection {
     if (!slot) return { state: "unsupported" };
     const missing = this.grantState() === "authorized" ? [] : [...slot.needs];
     if (missing.length > 0) return { state: "needs-auth", missingGrants: missing };
-    if (cap === "watch" && slot.subscriptionGated && !this.watchSubscribed) {
-      return { state: "needs-subscription" };
-    }
     if (cap === "chat" && slot.epoch) {
       const degradation = slot.degradation?.(slot.epoch.instance as Talker);
       if (degradation) return { state: "unlocked", degradation };
@@ -1277,11 +1304,6 @@ class ConnectionImpl implements Connection {
     if (!slot || !slot.epoch) return null;
     return this.actWrapper(slot, slot.epoch);
   }
-  get watch(): Watch | null {
-    const slot = this.slots.get("watch");
-    if (!slot || !slot.epoch) return null;
-    return this.watchWrapper(slot, slot.epoch);
-  }
 
   private actWrapper(slot: CapabilitySlot, epoch: Epoch): Act {
     return {
@@ -1301,15 +1323,6 @@ class ConnectionImpl implements Connection {
     };
   }
 
-  private watchWrapper(slot: CapabilitySlot, epoch: Epoch): Watch {
-    return {
-      onEvent: (handler) => {
-        this.assertLive(epoch);
-        slot.eventHandlers.push(handler);
-      },
-    };
-  }
-
   private assertLive(epoch: Epoch): void {
     if (epoch.dead) {
       throw new Error("capability relocked; re-acquire via onUnlocked");
@@ -1317,12 +1330,12 @@ class ConnectionImpl implements Connection {
   }
 
   /** Build a fresh epoch for an unlocked capability: instantiate the builder,
-   *  wire deliver/fault (Talker/Watcher), fire onUnlocked (when `fire`), THEN
+   *  wire deliver/fault (Talker), fire onUnlocked (when `fire`), THEN
    *  start it. The prior epoch (if any) must already be torn down.
    *
    *  Ordering matters: onUnlocked fires BEFORE startInstance so that handlers a
    *  caller registers SYNCHRONOUSLY inside its onUnlocked callback are wired
-   *  into the slot before the stream starts. A Talker/Watcher whose start()
+   *  into the slot before the stream starts. A Talker whose start()
    *  delivers synchronously (e.g. flushing buffered inbound) would otherwise send
    *  into empty handler arrays and drop its first delivery. The instance already
    *  exists when onUnlocked fires, so an onUnlocked handler may send through
@@ -1337,12 +1350,14 @@ class ConnectionImpl implements Connection {
       });
       return;
     }
-    const kit = this.makeKit(ticket);
+    const kit = this.makeKit(this.grantEpoch);
     const capDef = this.descriptor.capabilities[slot.kind];
     if (!capDef) return;
     const instance = capDef.build(cred, kit);
     const epoch: Epoch = {
       token: ticket,
+      credential: cred,
+      kit,
       instance,
       dead: false,
       backoffGen: 0,
@@ -1350,7 +1365,6 @@ class ConnectionImpl implements Connection {
     };
     slot.epoch = epoch;
     slot.messageHandlers = [];
-    slot.eventHandlers = [];
     // Fire onUnlocked BEFORE starting the instance so handlers registered
     // synchronously in the callback are wired when the stream starts (see the
     // method doc). A handler may also send through withTalker here — the
@@ -1439,9 +1453,9 @@ class ConnectionImpl implements Connection {
     return run;
   }
 
-  /** Start a long-lived instance (Talker/Watcher), wiring deliver/emit into the
+  /** Start a long-lived instance (Talker), wiring deliver into the
    *  current epoch's handler list and fault into the runtime decoration. Actor
-   *  has no start(). Delivery/emit route through the SLOT so a backoff rebuild
+   *  has no start(). Delivery routes through the SLOT so a backoff rebuild
    *  (new instance, same epoch/wrapper) keeps existing handlers wired. */
   private startInstance(slot: CapabilitySlot, epoch: Epoch): void {
     const fault = (err: StreamFault) => this.handleFault(slot, err, epoch);
@@ -1452,20 +1466,6 @@ class ConnectionImpl implements Connection {
         // Nobody waits on it (Talker.start): the catch leaves no unhandled
         // rejection.
         this.accept(slot, epoch, msg).catch(() => {});
-      }, fault);
-    } else if (slot.kind === "watcher") {
-      (epoch.instance as Watcher).start((event) => {
-        epoch.disconnectStreak = 0; // a successful delivery ends any backoff run
-        for (const handler of slot.eventHandlers) {
-          try {
-            handler(event);
-          } catch (err) {
-            this.log.error("Watch onEvent handler threw", {
-              connectionId: this.id,
-              error: errMsg(err),
-            });
-          }
-        }
       }, fault);
     }
   }
@@ -1480,7 +1480,6 @@ class ConnectionImpl implements Connection {
     this.stopInstance(slot, epoch);
     slot.epoch = null;
     slot.messageHandlers = [];
-    slot.eventHandlers = [];
   }
 
   private stopInstance(slot: CapabilitySlot, epoch: Epoch): void {
@@ -1492,7 +1491,7 @@ class ConnectionImpl implements Connection {
       const ret =
         slot.kind === "actor"
           ? (epoch.instance as Actor).stop?.()
-          : (epoch.instance as Talker | Watcher).stop();
+          : (epoch.instance as Talker).stop();
       if (ret instanceof Promise) {
         // A disconnect that takes back access waits for this drain too.
         const draining: Promise<void> = ret
@@ -1512,7 +1511,7 @@ class ConnectionImpl implements Connection {
       if (slot.kind === "actor") {
         await (epoch.instance as Actor).stop?.();
       } else {
-        await (epoch.instance as Talker | Watcher).stop();
+        await (epoch.instance as Talker).stop();
       }
     } catch (err) {
       this.warnStopThrew(slot, err);
@@ -1544,18 +1543,16 @@ class ConnectionImpl implements Connection {
       await this.stopInstanceAwaiting(slot, epoch);
       slot.epoch = null;
       slot.messageHandlers = [];
-      slot.eventHandlers = [];
     }
   }
 
   /** Re-evaluate every capability. Locked→unlocked builds a fresh epoch
    *  (fires onUnlocked); unlocked→locked tears down; still-unlocked rebuilds
-   *  on the new credential (stop then build, fires). A rotation does not
-   *  come here: it never rebuilds. */
+   *  on the new credential (stop then build, fires). */
   private reconcile(): void {
     if (!this.registry.capabilitiesMayActivate()) return;
     for (const slot of this.slots.values()) {
-      const shouldBeUnlocked = this.unlocked(slot);
+      const shouldBeUnlocked = this.unlocked();
       const isUnlocked = slot.epoch !== null;
       if (shouldBeUnlocked && !isUnlocked) {
         this.buildEpoch(slot, /* fire */ true);
@@ -1568,15 +1565,18 @@ class ConnectionImpl implements Connection {
     }
   }
 
-  /** The kit a capability built on the credential `ticket` gets. persist
-   *  saves rotated material as a turn of the group's mailbox. */
-  private makeKit(ticket: number): RuntimeKit {
+  /** The kit a capability built on the grant `grantEpoch` gets. Its own
+   *  state is written by it alone, outside the mailbox: the grant never
+   *  changes with it. */
+  private makeKit(grantEpoch: string | null): RuntimeKit {
     return {
       connectionId: this.id,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
-      persist: (material: SecretRecord) =>
-        this.registry.inGroup(this.connectionKind, () => this.rotate(ticket, material)),
+      privateState: {
+        load: () => this.store.privateStateOf(this.id, grantEpoch),
+        save: (state) => this.store.savePrivateState(this.id, grantEpoch, state),
+      },
     };
   }
 
@@ -1587,9 +1587,8 @@ class ConnectionImpl implements Connection {
   }
 
   /** Null when the kind took back the access or holds nothing to take back;
-   *  otherwise why it failed or did not answer in time, which is logged. The
-   *  time limit covers resolving the material too. A take-back that runs out
-   *  of time never calls the kind later, and the kind's signal aborts, so it
+   *  otherwise why it failed or did not answer in time, which is logged. A
+   *  take-back that runs out of time never calls the kind later, and the kind's signal aborts, so it
    *  changes nothing at the platform once the connection is gone. */
   private async takeBack(): Promise<string | null> {
     const onDisconnect = this.descriptor.onDisconnect;
@@ -1599,15 +1598,11 @@ class ConnectionImpl implements Connection {
     try {
       const held = await this.store.grantOf(this.id);
       if (!held?.credential) return null;
-      const { material } = fromPersisted(held.credential, this.descriptor.auth);
-      const taking = (async () => {
-        const resolved = typeof material === "function" ? await material() : material;
-        if (stop.signal.aborted) return;
-        await onDisconnect(
-          { material: resolved, profile: held.profile ?? {} },
-          { signal: stop.signal },
-        );
-      })();
+      const { material } = fromPersisted(held.credential);
+      const taking = onDisconnect(
+        { material, profile: held.profile ?? {} },
+        { signal: stop.signal },
+      );
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           stop.abort();
@@ -1628,20 +1623,7 @@ class ConnectionImpl implements Connection {
     }
   }
 
-  async setWatchSubscribed(subscribed: boolean): Promise<void> {
-    if (this.watchSubscribed === subscribed) return;
-    this.watchSubscribed = subscribed;
-    // Only the watch slot is affected; reconcile all (grant=undefined) is fine —
-    // non-watch slots never depend on the subscription, so they no-op.
-    const slot = this.slots.get("watch");
-    if (!slot) return;
-    const shouldBeUnlocked = this.unlocked(slot);
-    const isUnlocked = slot.epoch !== null;
-    if (shouldBeUnlocked && !isUnlocked) this.buildEpoch(slot, true);
-    else if (!shouldBeUnlocked && isUnlocked) this.teardownEpoch(slot);
-  }
-
-  /** Faults reported through a Talker/Watcher start() fault channel. */
+  /** Faults reported through a Talker start() fault channel. */
   private handleFault(slot: CapabilitySlot, err: StreamFault, source: Epoch): void {
     if (err instanceof Disconnected) {
       // A fault callback can outlive its epoch: transports fire terminal
@@ -1668,11 +1650,10 @@ class ConnectionImpl implements Connection {
   }
 
   /** Disconnected: never touches grant state. Backoff, then rebuild the SAME
-   *  epoch's instance with the grant's CURRENT live credentials (so a
-   *  kit.persist that happened mid-run is reflected), swapping the
+   *  epoch's instance on the credential it was built on, swapping the
    *  current-instance slot so the public wrapper survives. No onUnlocked
    *  re-fire. Backoff resets on the next successful build+start after a full
-   *  wait. */
+   *  wait. Once Rome stops, nothing is rebuilt. */
   private async handleDisconnected(slot: CapabilitySlot, _err: Disconnected): Promise<void> {
     const epoch = slot.epoch;
     if (!epoch || epoch.dead) return;
@@ -1689,25 +1670,11 @@ class ConnectionImpl implements Connection {
     this.stopInstance(slot, epoch);
     await this.registry.doSleep(waitMs);
     if (epoch.dead || epoch.backoffGen !== gen) return; // superseded/relocked
+    if (this.registry.isStopping()) return;
     try {
       const capDef = this.descriptor.capabilities[slot.kind];
       if (!capDef) return;
-      const kit = this.makeKit(epoch.token);
-      // Read the CURRENT live credential, not the frozen epoch's: kit.persist
-      // replaces it in place (no epoch rebuild), so a backoff rebuild must
-      // pick up the post-persist material — otherwise write-through custody
-      // (Baileys key rotation) is defeated on the next reconnect.
-      const cred = this.cred;
-      if (!cred) {
-        // The grant went away under us (relock raced the wait) — abandon this
-        // rebuild; the relock already tore the epoch down.
-        this.log.warn("Disconnected rebuild missing live credential; abandoning", {
-          connectionId: this.id,
-          capability: slot.cap,
-        });
-        return;
-      }
-      const instance = capDef.build(cred, kit);
+      const instance = capDef.build(epoch.credential, epoch.kit);
       epoch.instance = instance;
       this.startInstance(slot, epoch);
     } catch (err) {

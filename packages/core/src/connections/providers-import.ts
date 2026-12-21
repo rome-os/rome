@@ -128,13 +128,11 @@ export function grantProfileFromBundle(
 /**
  * Grant the bundle on the provider's connection, making the connection on the
  * first redeem; later redeems fix the one that exists. Like every grant, a
- * redeem for an account other than the one the connection reaches ends that
- * connection and starts one to the other account, and it refuses an account
- * another connection holds (`AccountAlreadyConnectedError`). A redeem that
- * signs in to Rome never disturbs a connection: one for another account grants
- * nothing and leaves the connection as it is. It runs in
- * the grant's section, so it never interleaves with a disconnect or a setup's
- * terminal write.
+ * redeem for an account other than the one the connection reaches is refused,
+ * and so is an account another connection holds (`AccountAlreadyConnectedError`)
+ * and a connection still disconnecting. A redeem that signs in to Rome never
+ * disturbs a connection: one for another account grants nothing and leaves the
+ * connection as it is.
  *
  * A no-op (returns `false`) when the bundle has no usable token, or when the
  * registry doesn't declare the provider's descriptor (a test wiring a subset of
@@ -160,18 +158,16 @@ export async function importProviderBundle(
   const profile =
     account !== undefined ? grantProfileFromBundle(provider, bundle, account) : undefined;
   const grant = OAUTH_PROVIDER_GRANTS[provider];
-  // In the grant's section, like every other grant, so a disconnect
-  // running at the same time finishes before this redeem starts and the redeem
-  // makes a fresh connection, rather than restoring custody to one going away.
-  await registry.withGrantSection(provider, grant, () =>
-    registry.giveGrant(
-      provider,
-      undefined,
-      grant,
-      credential,
-      profile,
-      opts.signIn ? { signIn: true } : {},
-    ),
+  // A turn of the kind's mailbox like every other grant: refused while a
+  // disconnect of the connection runs, a fresh connection once it is deleted.
+  // A sign-in during that disconnect grants nothing and is not refused.
+  await registry.giveGrant(
+    provider,
+    undefined,
+    grant,
+    credential,
+    profile,
+    opts.signIn ? { signIn: true } : {},
   );
   return true;
 }

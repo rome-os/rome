@@ -14,5 +14,5 @@ export type { Command, CommandOptionSpec, CommandSpec, Commands } from "./comman
 export { reachedAccount } from "./connection.js";
 export { disconnectConnection } from "./disconnect.js";
 export { startExpiringCredentialRenewal } from "./expiring-renewal.js";
-export { anotherAccountKey, SetupManager } from "./setup/manager.js";
+export { SetupManager } from "./setup/manager.js";
 export { type SetupStartOutcome, startConnectionSetup } from "./setup/start.js";

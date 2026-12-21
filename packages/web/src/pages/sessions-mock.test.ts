@@ -11,7 +11,12 @@
 // @rstest-environment jsdom
 import { afterAll, beforeAll, expect, test } from "@rstest/core";
 import { setupServer } from "msw/node";
-import type { RomeSessionDetail, RomeSessionsPageResult } from "@rome/api-types/sessions";
+import type {
+  RomeSessionDetail,
+  RomeSessionsPageResult,
+  SessionMetricsRequest,
+  SessionMetricsResponse,
+} from "@rome/api-types/sessions";
 import type { ChatMessage } from "@/lib/chat-types";
 import { sessionQueryHandlers } from "../../mock/handlers/sessions";
 
@@ -19,6 +24,7 @@ const CHAT = {
   id: "chat-leak",
   name: "Leak follow-up with Dana",
   createdAt: new Date().toISOString(),
+  activityAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 } as never;
 
@@ -69,4 +75,56 @@ test("a seeded chat serves its own transcript, and an unknown id is a 404", asyn
 
   expect((await fetch(`${BASE}/api/sessions/nope/messages`)).status).toBe(404);
   expect((await fetch(`${BASE}/api/sessions/nope`)).status).toBe(404);
+});
+
+async function metrics(ids: string[], range: "7d" | "30d" = "7d") {
+  const body: SessionMetricsRequest = {
+    scope: { time: { kind: "preset", value: range }, timeZone: "UTC", sessions: { ids } },
+    projections: [{ id: "breakdown", groupBy: "app", interval: "none", rankBy: "runs", limit: 50 }],
+  };
+  const response = await fetch(`${BASE}/api/sessions/metrics`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(response.status).toBe(200);
+  return (await response.json()) as SessionMetricsResponse;
+}
+
+test("counts only selected sessions active in the overview window", async () => {
+  const { totals, projections } = await metrics([
+    "ses-whatsapp-dana",
+    "ses-telegram-ines",
+    "ses-email-invoice",
+  ]);
+  expect(projections).toEqual([
+    { id: "breakdown", groupBy: "app", interval: "none", rankBy: "runs", groups: [], buckets: [] },
+  ]);
+  expect(totals).toMatchObject({
+    sessionCount: 2,
+    runCount: 10,
+    outcomes: { completed: 9, interrupted: 1 },
+    usage: { totalTokens: 158360, costedRunCount: 10 },
+  });
+  expect(totals.usage.costUsd).toBeCloseTo(0.3);
+});
+
+test("a chat without recorded runs contributes no sessions or cost", async () => {
+  const { totals } = await metrics(["chat-leak"]);
+  expect(totals).toMatchObject({ sessionCount: 0, runCount: 0, usage: { costUsd: null } });
+});
+
+test("keeps an unknown cost distinct from zero for an empty overview", async () => {
+  const { totals } = await metrics(["missing"]);
+  expect(totals).toMatchObject({ sessionCount: 0, runCount: 0, usage: { costUsd: null } });
+});
+
+test("unpriced runs count toward activity without changing the known cost", async () => {
+  const unpriced = await metrics(["ses-ledger-sync"], "30d");
+  expect(unpriced.totals).toMatchObject({
+    runCount: 2,
+    usage: { costUsd: null, costedRunCount: 0 },
+  });
+  const mixed = await metrics(["ses-whatsapp-dana", "ses-ledger-sync"], "30d");
+  expect(mixed.totals).toMatchObject({ runCount: 8, usage: { costUsd: 0.19, costedRunCount: 6 } });
 });

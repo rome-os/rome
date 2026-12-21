@@ -310,6 +310,10 @@
     <string name="status_tidyingUp">Tidying up context…</string>
     <string name="just_now">now</string>
     <string name="new_topic_chat">New topic chat</string>
+    <string name="channels">Channels</string>
+    <string name="channel_chat_note">People talk with Rome here on %1$s. Reply there.</string>
+    <string name="channel_chat_their_platform">their platform</string>
+    <string name="channel_chat_unreachable">This chat\'s account is no longer connected. You can still read it.</string>
     <string name="older">Older</string>
     <string name="archived">Archived</string>
     <string name="expanded">Expanded</string>
@@ -570,6 +574,23 @@
     <string name="shared_links_load_failed">Could not load the links.</string>
     <string name="shared_chat">Shared chat</string>
     <string name="shared_links_actions">Actions for %1$s</string>
+    <string name="shared_file">Shared file</string>
+    <string name="shared_link_file">File</string>
+    <string name="shared_link_chat">Chat</string>
+    <string name="output_copy_link">Copy share link</string>
+    <string name="output_update_link">Share latest version</string>
+    <string name="output_share_title">Share %1$s?</string>
+    <string name="output_share_body">Anyone with the link can open a copy of this file as it is now, without signing in. Later changes to the file do not reach the copy.</string>
+    <string name="output_share_confirm">Share and copy link</string>
+    <string name="output_update_title">Share the latest version of %1$s?</string>
+    <string name="output_update_body">People with the link still see the version shared earlier, and this file changed since. They will see the latest version instead, at the same link.</string>
+    <string name="output_stop_title">Stop sharing %1$s?</string>
+    <string name="output_stop_body">The link stops working for everyone who has it, and its copy is deleted. Sharing the file again makes a new link.</string>
+    <string name="output_link_copied">Link copied</string>
+    <string name="output_link_updated">Latest version shared, link copied</string>
+    <string name="output_share_stopped">Stopped sharing</string>
+    <string name="output_share_failed">Could not share this file.</string>
+    <string name="output_stop_failed">Could not stop sharing this file.</string>
 
     <!-- The app's update from its GitHub releases (ui/UpdateSheet.kt). -->
     <string name="update_title">Rome %1$s</string>
@@ -671,6 +692,13 @@
     <string name="retry">Retry</string>
     <string name="loading">Loading</string>
     <string name="check_network_hint">Check the network and try again</string>
+    <string name="search">Search</string>
+    <string name="search_messages">Search messages</string>
+    <string name="search_hint">Search messages in Chat and tasks</string>
+    <string name="search_none">No matching messages</string>
+    <string name="search_none_hint">Try a different word.</string>
+    <string name="search_failed">Could not search messages</string>
+
     <!-- Routine card (iOS RoutineDraftCardView) -->
     <string name="routine_kind_schedule">Scheduled routine</string>
     <string name="routine_kind_event">Event routine</string>

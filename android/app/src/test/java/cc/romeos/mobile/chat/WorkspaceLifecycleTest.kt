@@ -4,6 +4,7 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.net.AiAccount
 import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
@@ -314,6 +315,48 @@ class WorkspaceLifecycleTest {
         gate.countDown()
         waitFor { space.chats.value.single().unread == 1 }
         assertEquals(3, count("/api/concierge/chats"))
+        space.close()
+    }
+
+    @Test fun searchNeverMovesTopicsBetweenDrawerListsOrRecreatesADeletedRow() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"concierge","main":true},{"id":"active"},{"id":"archived","archived":true}]}"""
+        space.load()
+        val active = space.chats.value
+        val archived = space.archived.value
+        for (id in listOf("active", "archived", "deleted")) {
+            space.openSearch()
+            val old = ChatSession(id, kind = "topic", archivedAt = if (id == "archived") null else "2026-12-01T00:00:00Z")
+            space.openSearchHit(old)
+            assertEquals(id, space.current.value?.sessionId)
+            assertNull(space.search.value)
+            assertEquals(active, space.chats.value)
+            assertEquals(archived, space.archived.value)
+        }
+        space.close()
+    }
+
+    @Test fun searchAndItsTaskKeepTheCoveredChatUnreadUntilItOpens() = runBlocking {
+        val space = workspace()
+        holdMain = CountDownLatch(1)
+        space.load()
+        waitFor { count(MAIN_PAGE) == 1 }
+        space.openSearch()
+        val search = space.search.value!!
+        listedChats = """{"chats":[{"id":"concierge","main":true,"unread":2}]}"""
+        space.refreshChats().join()
+        holdMain!!.countDown()
+        waitFor { space.current.value!!.state.value.loaded }
+        space.openSearchHit(ChatSession("task", kind = "task"))
+        assertEquals("task", space.task.value?.sessionId)
+        space.back()
+        assertSame(search, space.search.value)
+        assertNull(space.task.value)
+        assertEquals(2, space.chats.value.single().unread)
+        assertEquals(0, count(MAIN_READ))
+        space.openSearchHit(ChatSession("concierge", kind = "main"))
+        assertNull(space.search.value)
+        waitFor { count(MAIN_READ) > 0 }
         space.close()
     }
 

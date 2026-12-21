@@ -10,9 +10,8 @@
 // transport already speaks the channel's record, so inbound and send pass
 // through without a projection.
 //
-// The `app` grant is granted by pasting the two fields (`credentialsPaste`);
-// `validate` mints a tenant-access-token via a transient connect so a bad
-// appId/appSecret is refused at grant time.
+// The `app` grant comes from the Feishu setup, which probes the pasted app
+// id and secret before it saves them.
 //
 // Fault mapping: a tenant-access-token auth failure
 // (`isFeishuAuthError`) is a CredentialRejected{ grant: "app" }; every other
@@ -38,7 +37,7 @@ import { createFeishuActor, FEISHU_OPERATIONS } from "./actor.js";
 import { feishuAppAccessGuidance } from "./documents.js";
 import type { FeishuDocumentRequest, FeishuRequest } from "./transport.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import { credentialsPaste } from "../../schemes.js";
+import { pasted } from "../../schemes.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";
 import type { ChannelActivity } from "@rome-os/app-runtime";
 import type { ChatId, TalkDirectory, TalkFeatures } from "../../types.js";
@@ -530,36 +529,10 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
   const probeCredentials = deps.probeCredentials ?? probeFeishuCredentials;
   const registerAgentApp = deps.registerAgentApp ?? registerFeishuAgentApp;
   const fetchBotName = deps.fetchBotName ?? fetchFeishuBotName;
-  const appScheme = credentialsPaste({
-    instructions: "Paste your Feishu/Lark custom-app App ID and App Secret.",
-    fields: [
-      { name: "appId", label: "App ID", secret: false },
-      { name: "appSecret", label: "App secret", secret: true },
-      { name: "domain", label: "Domain", secret: false, options: FEISHU_DOMAIN_OPTIONS },
-    ],
-    // A transient connect mints the tenant-access-token; a bad appId/appSecret
-    // rejects here so grant refuses invalid credentials.
-    validate: async (material) => {
-      const channel = createChannel({
-        appId: material.appId,
-        appSecret: material.appSecret,
-        domain: material.domain === "lark" ? "lark" : "feishu",
-      });
-      try {
-        await channel.connect();
-      } finally {
-        await channel.disconnect().catch(() => {});
-      }
-    },
-  });
-  // The Feishu setup: mode + domain prompt, then either the
-  // manual credential probe or the agent-ready registerApp QR dance, then the
-  // before the single terminal write of credential and profile.
-  appScheme.setup = makeFeishuSetup({
-    probeCredentials,
-    registerAgentApp,
-    fetchBotName,
-  });
+  // The Feishu setup: mode + domain prompt, then either the manual credential
+  // probe or the agent-ready registerApp QR dance, before the single terminal
+  // write of credential and profile.
+  const appScheme = pasted(makeFeishuSetup({ probeCredentials, registerAgentApp, fetchBotName }));
 
   return {
     connectionKind: "feishu",
@@ -604,7 +577,7 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
       talker: {
         build(cred, kit): Talker {
           // Inline material for the `app` grant (never an external resolver for
-          // a Talk grant); credentialsPaste packs these fields.
+          // a Talk grant); the setup packs these fields.
           const app = cred.material as unknown as FeishuAppMaterial;
           let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
           const routeFault = (err: unknown): void => {

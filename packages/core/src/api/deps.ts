@@ -18,7 +18,7 @@ import type { ConciergeService } from "../concierge/service.js";
 import type { ActionLoader } from "../apps/actions/loader.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { GithubAppInstall } from "../connections/github-app/install.js";
-import type { ComposioConnections } from "../connections/composio/index.js";
+import type { ConnectionSource } from "./connection-source.js";
 import type { Person } from "../identity/identity.js";
 import type {
   Channels,
@@ -352,8 +352,9 @@ export interface ApiDeps {
   githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
   /** The card for a link in a chat, shown while the pointer rests on it. */
   linkPreviews?: LinkPreviews;
-  /** The services Composio connects for Rome, listed beside Rome's own kinds. */
-  composio?: ComposioConnections;
+  /** Connections kept outside Connections, such as Composio's, listed
+   *  beside Rome's own kinds. */
+  connectionSources?: readonly ConnectionSource[];
 }
 
 export interface ApiHandle {

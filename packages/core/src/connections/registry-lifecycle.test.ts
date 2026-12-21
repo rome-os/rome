@@ -3,10 +3,8 @@
 // Covers:
 //   Scenario 11 — Subscription gating (both directions)
 //   Scenario 12 — Rehydration on DrizzleConnectionsRepository
-//   Scenario 13 — kit.persist write-through
+//   Scenario 13 — a capability's own state
 //   Extra: remove(id) stops instances and cascades the connection's grants
-//   Extra: externalCustody — ledger row kind "external", no secret, build
-//          receives resolver-produced material; also after rehydration.
 
 import { describe, it, expect, rs } from "@rstest/core";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -15,16 +13,14 @@ import { createTestDb } from "../test/db.js";
 import {
   CredentialRejected,
   makeCustodyGrant,
+  makeFakeActor,
   makeFakeTalker,
-  makeFakeWatcher,
-  makeGatedWatch,
   makePasteTalk,
   makeRenewableAct,
-  makeExternalCustody,
   makeRecordingSleep,
 } from "./test-fixtures.js";
 import type { ConnectionsRepository } from "./repository.js";
-import type { Credential } from "./types.js";
+import type { Credential, RuntimeKit } from "./types.js";
 
 // Ledger factory — a fresh drizzle-backed ledger per test
 
@@ -32,139 +28,6 @@ function makeLedger(): { ledger: ConnectionsRepository; close: () => void } {
   const { db, close } = createTestDb();
   return { ledger: new DrizzleConnectionsRepository(db), close };
 }
-
-// Scenario 11 — Subscription gating (both directions)
-
-describe("Scenario 11 — subscription gating", () => {
-  // Gated watcher is needs-subscription until setWatchSubscribed(true),
-  // then unlocked + onUnlocked fires; (false) → relocked.
-
-  it("gated watch stays needs-subscription until subscribed", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, watcherFactory, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      // Before subscription: needs-subscription, watch is null
-      expect(conn.status().watch).toEqual({ state: "needs-subscription" });
-      expect(conn.watch).toBeNull();
-      expect(watcherFactory.instances).toHaveLength(0);
-    } finally {
-      close();
-    }
-  });
-
-  it("setWatchSubscribed(true) → unlocked + onUnlocked fires + watcher instance built", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, watcherFactory, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      const unlockFired: string[] = [];
-      registry.onUnlocked("watch", (c) => unlockFired.push(c.id));
-
-      await registry.setWatchSubscribed(conn.id, true);
-
-      expect(conn.status().watch).toEqual({ state: "unlocked" });
-      expect(conn.watch).not.toBeNull();
-      expect(watcherFactory.instances).toHaveLength(1);
-      expect(unlockFired).toContain(conn.id);
-    } finally {
-      close();
-    }
-  });
-
-  it("setWatchSubscribed(false) after subscribed → relocked, watch null", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, watcherFactory, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      await registry.setWatchSubscribed(conn.id, true);
-      expect(conn.watch).not.toBeNull();
-      const watchHandle = conn.watch!;
-
-      await registry.setWatchSubscribed(conn.id, false);
-
-      expect(conn.status().watch).toEqual({ state: "needs-subscription" });
-      expect(conn.watch).toBeNull();
-      // The watcher instance must have been stopped
-      expect(watcherFactory.instances[0].state.stopCount).toBe(1);
-      // The old handle must be dead (relocked)
-      expect(() => watchHandle.onEvent(() => {})).toThrow(/relocked/);
-    } finally {
-      close();
-    }
-  });
-
-  it("setWatchSubscribed(true) after (false) → re-unlocked + onUnlocked re-fires", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, watcherFactory, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      const unlockCount: number[] = [];
-      registry.onUnlocked("watch", () => unlockCount.push(unlockCount.length));
-
-      await registry.setWatchSubscribed(conn.id, true);
-      await registry.setWatchSubscribed(conn.id, false);
-      await registry.setWatchSubscribed(conn.id, true);
-
-      expect(unlockCount).toHaveLength(2); // fired at t=true and t=true-again
-      expect(conn.watch).not.toBeNull();
-      // Two watcher instances built (first was stopped, second is fresh)
-      expect(watcherFactory.instances).toHaveLength(2);
-    } finally {
-      close();
-    }
-  });
-
-  it("gated watch with its grant held but not subscribed → needs-subscription", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      // talk/act: unsupported (not in gatedWatch descriptor)
-      expect(conn.status().chat).toEqual({ state: "unsupported" });
-      expect(conn.status().act).toEqual({ state: "unsupported" });
-      // watch: needs-subscription (grant held, but subscriptionGated)
-      expect(conn.status().watch).toEqual({ state: "needs-subscription" });
-    } finally {
-      close();
-    }
-  });
-});
 
 // Scenario 12 — Rehydration (drizzle ledger only per spec)
 
@@ -299,140 +162,143 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
   });
 });
 
-// Scenario 13 — kit.persist write-through
+// Scenario 13 — a capability's own state
 
-describe("Scenario 13 — kit.persist write-through", () => {
-  it("kit.persist updates ledger in place without stop/build or onUnlocked", async () => {
+/** A fake chat kind whose every capability build hands its kit to `kits`. */
+function keepingKits() {
+  const kits: RuntimeKit[] = [];
+  const fx = makePasteTalk();
+  const build = fx.descriptor.capabilities.talker!.build.bind(fx.descriptor.capabilities.talker!);
+  fx.descriptor.capabilities.talker = {
+    ...fx.descriptor.capabilities.talker!,
+    build(cred, kit) {
+      kits.push(kit);
+      return build(cred, kit);
+    },
+  };
+  return { ...fx, kits };
+}
+
+describe("Scenario 13 — a capability's own state", () => {
+  it("keeps it beside the grant, which it neither changes nor restarts", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, talkerFactory, validCredential } = makePasteTalk();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
+      const { descriptor, talkerFactory, validCredential, kits } = keepingKits();
+      const registry = new ConnectionRegistry({ repository: ledger });
       registry.register(descriptor);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+      const granted = await ledger.grantOf(conn.id);
 
+      await kits[0]!.privateState.save({ session: "moved-on" });
+
+      expect(await kits[0]!.privateState.load()).toEqual({ session: "moved-on" });
+      expect(await ledger.grantOf(conn.id)).toEqual(granted);
       expect(talkerFactory.instances).toHaveLength(1);
-      const talker = talkerFactory.instances[0];
-      const initialStopCount = talker.state.stopCount;
-      const initialBuilds = talkerFactory.instances.length;
-
-      const unlockCount: number[] = [];
-      registry.onUnlocked("chat", () => unlockCount.push(1));
-      // The above handler fires immediately for the already-unlocked connection
-      const initialUnlockCount = unlockCount.length;
-
-      // The talker's kit.persist is called through start() — we need to
-      // extract kit from the build call. The easiest way: kit is passed to
-      // build() in the descriptor. We can test this via the talker's start
-      // capture. But kit is not exposed directly.
-      //
-      // Alternative approach: use the registry's grant to get a
-      // connection, then check that the talker built from the descriptor
-      // has access to kit. The kit is passed to build(). We need to capture it.
-      //
-      // The cleanest approach: capture kit inside build() using a custom descriptor.
-      let capturedKit: import("./types.js").RuntimeKit | null = null;
-      const { descriptor: desc2, talkerFactory: tf2, validCredential: vc2 } = makePasteTalk();
-      const originalBuild = desc2.capabilities.talker!.build.bind(desc2.capabilities.talker!);
-      desc2.capabilities.talker = {
-        ...desc2.capabilities.talker!,
-        build(cred, kit) {
-          capturedKit = kit;
-          return originalBuild(cred, kit);
-        },
-      };
-      // Need a fresh service name since "fake-telegram" is already registered
-      const desc2patched = { ...desc2, connectionKind: "fake-telegram-persist" };
-
-      const registry2 = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry2.register(desc2patched);
-      const conn2 = await registry2.connect("fake-telegram-persist");
-      await registry2.giveGrant(conn2.connectionKind, conn2.id, "bot", vc2());
-      expect(tf2.instances).toHaveLength(1);
-      expect(capturedKit).not.toBeNull();
-
-      const stopsBeforePersist = tf2.instances[0].state.stopCount;
-      const buildsBeforePersist = tf2.instances.length;
-      const unlocksBefore: number[] = [];
-      registry2.onUnlocked("chat", () => unlocksBefore.push(1));
-      const unlockCountBefore = unlocksBefore.length;
-
-      await capturedKit!.persist({ token: "new-persisted-token" });
-
-      // No stop/rebuild happened
-      expect(tf2.instances[0].state.stopCount).toBe(stopsBeforePersist);
-      expect(tf2.instances.length).toBe(buildsBeforePersist);
-      // No additional onUnlocked fires
-      expect(unlocksBefore.length).toBe(unlockCountBefore);
-
-      // Ledger was updated: the grant's credential has the new material
-      const grantRow = await ledger.grantOf(conn2.id);
-      expect(grantRow).not.toBeNull();
-      expect(grantRow!.credential).not.toBeNull();
-      expect(grantRow!.credential!.material).toEqual({
-        kind: "inline",
-        record: { token: "new-persisted-token" },
-      });
-
-      // Suppress unused vars
-      void talker;
-      void initialStopCount;
-      void initialBuilds;
-      void initialUnlockCount;
-      void unlockCount;
+      expect(talkerFactory.instances[0]!.state.stopCount).toBe(0);
     } finally {
       close();
     }
   });
 
-  it("next build after kit.persist sees new material", async () => {
+  it("is there again after a restart", async () => {
     const { ledger, close } = makeLedger();
     try {
-      let capturedKit: import("./types.js").RuntimeKit | null = null;
-      const { descriptor, talkerFactory, validCredential } = makePasteTalk();
-      const originalBuild = descriptor.capabilities.talker!.build.bind(
-        descriptor.capabilities.talker!,
-      );
-      descriptor.capabilities.talker = {
-        ...descriptor.capabilities.talker!,
+      const first = keepingKits();
+      const registryA = new ConnectionRegistry({ repository: ledger });
+      registryA.register(first.descriptor);
+      const conn = await registryA.connect("fake-telegram");
+      await registryA.giveGrant(conn.connectionKind, conn.id, "bot", first.validCredential());
+      await first.kits[0]!.privateState.save({ session: "moved-on" });
+      await registryA.stopAll();
+
+      const second = keepingKits();
+      const registryB = new ConnectionRegistry({ repository: ledger });
+      registryB.register(second.descriptor);
+      await registryB.load();
+
+      expect(await second.kits[0]!.privateState.load()).toEqual({ session: "moved-on" });
+    } finally {
+      close();
+    }
+  });
+
+  it("keeps it through a renewal of the same grant", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const kits: RuntimeKit[] = [];
+      const { descriptor } = makeRenewableAct({ successCount: 1 });
+      const build = descriptor.capabilities.actor!.build.bind(descriptor.capabilities.actor!);
+      descriptor.capabilities.actor = {
+        ...descriptor.capabilities.actor!,
         build(cred, kit) {
-          capturedKit = kit;
-          return originalBuild(cred, kit);
+          kits.push(kit);
+          return build(cred, kit);
         },
       };
-
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
+      const registry = new ConnectionRegistry({ repository: ledger });
+      registry.register(descriptor);
+      const conn = await registry.connect(descriptor.connectionKind);
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { token: "expiring" },
+        expiresAt: new Date(Date.now() + 1_000),
       });
+      await kits[0]!.privateState.save({ session: "moved-on" });
+
+      await registry.renewExpiring(60_000);
+
+      expect(kits).toHaveLength(2);
+      expect(await kits[1]!.privateState.load()).toEqual({ session: "moved-on" });
+    } finally {
+      close();
+    }
+  });
+
+  it("starts a new grant without it, whatever the last grant's capability saves late", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { descriptor, validCredential, kits } = keepingKits();
+      const registry = new ConnectionRegistry({ repository: ledger });
       registry.register(descriptor);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
-      expect(capturedKit).not.toBeNull();
+      const [old] = kits;
+      await old!.privateState.save({ session: "old" });
 
-      // Persist new material
-      const newMaterial = { token: "persisted-bot-token" };
-      await capturedKit!.persist(newMaterial);
-
-      // A new grant triggers a fresh build
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
-        material: { token: "re-imported-token" },
+        material: { token: "paired-again" },
         expiresAt: "never",
       });
+      const fresh = kits.at(-1)!;
+      expect(fresh).not.toBe(old);
+      expect(await fresh.privateState.load()).toBeNull();
 
-      // The latest build should have been called again
-      expect(talkerFactory.instances).toHaveLength(2);
-      const secondInstance = talkerFactory.instances[1];
-      // The second build received the fixed credentials (from grant),
-      // not the persisted ones — persist only updates in-memory for next build
-      // but re-importing overrides it. This confirms rebuild DID happen.
-      expect(secondInstance.state.starts).toHaveLength(1);
+      // The old capability's last save lands before and after the new one's.
+      await old!.privateState.save({ session: "old, stopping" });
+      expect(await fresh.privateState.load()).toBeNull();
+      await fresh.privateState.save({ session: "new" });
+      await old!.privateState.save({ session: "old, later still" });
+      expect(await fresh.privateState.load()).toEqual({ session: "new" });
+    } finally {
+      close();
+    }
+  });
+
+  it("goes with its connection, and a late save brings none back", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { descriptor, validCredential, kits } = keepingKits();
+      const registry = new ConnectionRegistry({ repository: ledger });
+      registry.register(descriptor);
+      const conn = await registry.connect("fake-telegram");
+      await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+      await kits[0]!.privateState.save({ session: "moved-on" });
+
+      await registry.remove(conn.id);
+      await kits[0]!.privateState.save({ session: "late" });
+
+      expect(await kits[0]!.privateState.load()).toBeNull();
+      expect(await ledger.get(conn.id)).toBeNull();
     } finally {
       close();
     }
@@ -465,33 +331,6 @@ describe("remove(id) — teardown and cascade", () => {
       // Connection is no longer in registry
       expect(() => registry.get(conn.id)).toThrow(/unknown connection/);
       expect(registry.all()).toHaveLength(0);
-    } finally {
-      close();
-    }
-  });
-
-  it("remove stops watcher instance for gated watch", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, watcherFactory, userCredential } = makeGatedWatch();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github-watch");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-
-      // Subscribe so the watcher builds
-      await registry.setWatchSubscribed(conn.id, true);
-      expect(watcherFactory.instances).toHaveLength(1);
-      const watcher = watcherFactory.instances[0];
-      expect(watcher.state.stopCount).toBe(0);
-
-      await registry.remove(conn.id);
-
-      expect(watcher.state.stopCount).toBe(1);
-      expect(() => registry.get(conn.id)).toThrow(/unknown connection/);
     } finally {
       close();
     }
@@ -542,153 +381,6 @@ describe("stopAll() awaits each transport drain", () => {
       expect(talker.state.stopResolved).toBe(0);
       await done;
       expect(talker.state.stopResolved).toBe(1);
-    } finally {
-      close();
-    }
-  });
-});
-
-// Extra: external custody fixture
-
-describe("external custody", () => {
-  it("ledger row has kind='external' with no secret material", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, externalCredential } = makeExternalCustody();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-composio");
-
-      // Import an external credential (function-valued material)
-      await registry.giveGrant(conn.connectionKind, conn.id, "account", externalCredential());
-
-      const grantRow = await ledger.grantOf(conn.id);
-      expect(grantRow).not.toBeNull();
-      expect(grantRow!.credential).not.toBeNull();
-      expect(grantRow!.credential!.material.kind).toBe("external");
-      // No secret material stored
-      const mat = grantRow!.credential!.material;
-      if (mat.kind === "external") {
-        // Type guard: external has no 'record' field
-        expect((mat as Record<string, unknown>)["record"]).toBeUndefined();
-      }
-    } finally {
-      close();
-    }
-  });
-
-  it("build() receives resolver-produced material (not the function itself)", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const {
-        descriptor,
-        actorFactory,
-        externalMaterial,
-        externalCredential,
-        resolveExternalCallCount,
-      } = makeExternalCustody();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-composio");
-
-      await registry.giveGrant(conn.connectionKind, conn.id, "account", externalCredential());
-
-      // Actor was built with the external credential
-      expect(actorFactory.instances).toHaveLength(1);
-      const actor = actorFactory.instances[0];
-      // The registry passes the raw credential (including function material)
-      // to build() — it does not resolve it. FakeActor records the credential
-      // on each invoke(), so invoke and check.
-      const act = conn.act;
-      expect(act).not.toBeNull();
-      await act!.invoke({ operation: "test" });
-
-      // The invocation creds should have the external resolver as material
-      expect(actor.state.invocations).toHaveLength(1);
-      const accountCred = actor.state.invocations[0].cred;
-      // The credential's material is the resolver function
-      expect(typeof accountCred.material).toBe("function");
-
-      // When resolved, it returns the external material
-      const resolved = await (
-        accountCred.material as () => Promise<import("./types.js").SecretRecord>
-      )();
-      expect(resolved).toMatchObject(externalMaterial);
-      expect(resolveExternalCallCount()).toBeGreaterThanOrEqual(1);
-    } finally {
-      close();
-    }
-  });
-
-  it("after rehydration (drizzle): external credential is re-wrapped with resolveExternal", async () => {
-    // Rehydration over the same db exercises the fromPersisted code path.
-    const { db, close } = createTestDb();
-    try {
-      const {
-        descriptor,
-        actorFactory: af1,
-        externalCredential,
-        externalMaterial,
-        resolveExternalCallCount,
-      } = makeExternalCustody();
-
-      // Registry A: connect + import external cred
-      const ledgerA = new DrizzleConnectionsRepository(db);
-      const registryA = new ConnectionRegistry({ repository: ledgerA });
-      registryA.register(descriptor);
-      const connA = await registryA.connect("fake-composio");
-      await registryA.giveGrant(connA.connectionKind, connA.id, "account", externalCredential());
-      const connAId = connA.id;
-
-      const rowBeforeReload = await ledgerA.grantOf(connAId);
-      expect(rowBeforeReload!.credential!.material.kind).toBe("external");
-
-      // Registry B: rehydrate
-      const ledgerB = new DrizzleConnectionsRepository(db);
-      const {
-        descriptor: desc2,
-        actorFactory: af2,
-        externalMaterial: em2,
-        resolveExternalCallCount: rc2,
-      } = makeExternalCustody();
-      const registryB = new ConnectionRegistry({ repository: ledgerB });
-      registryB.register(desc2);
-      await registryB.load();
-
-      const connB = registryB.get(connAId);
-      expect(connB).toBeDefined();
-      // Act should be unlocked (external cred was rehydrated)
-      expect(connB.act).not.toBeNull();
-      expect(connB.status().act).toEqual({ state: "unlocked" });
-
-      // The actor was built with an external-custody credential
-      expect(af2.instances).toHaveLength(1);
-
-      // Invoke to get the creds
-      await connB.act!.invoke({ operation: "rehydrated-op" });
-      const accountCred = af2.instances[0].state.invocations[0].cred;
-      expect(typeof accountCred.material).toBe("function");
-
-      // Resolved material matches
-      const resolved = await (
-        accountCred.material as () => Promise<import("./types.js").SecretRecord>
-      )();
-      expect(resolved).toMatchObject(em2);
-      expect(rc2()).toBeGreaterThanOrEqual(1);
-
-      // No grant was called (rehydration must not grant)
-      // Since scheme2.materialHistory would only grow on `obtain()`, check it stays at 0
-      // (external custody grant was overridden in the fixture to return resolver-backed cred)
-      // The key invariant: resolveExternal was used, not grant
-      void af1;
-      void externalMaterial;
-      void resolveExternalCallCount;
     } finally {
       close();
     }
@@ -899,12 +591,11 @@ describe("disconnect takes back access at the platform", () => {
 
   it("gives a second disconnect the outcome of the one already running", async () => {
     let release: () => void = () => {};
-    const { registry, conn, taken, close } = await connected(
-      () =>
-        new Promise<void>((_, reject) => {
-          release = () => reject(new Error("Slack is unreachable"));
-        }),
-    );
+    const unreachable = new Promise<void>((_, reject) => {
+      release = () => reject(new Error("Slack is unreachable"));
+    });
+    unreachable.catch(() => {});
+    const { registry, conn, taken, close } = await connected(() => unreachable);
     try {
       const first = registry.disconnect(conn.id);
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -914,7 +605,8 @@ describe("disconnect takes back access at the platform", () => {
       const outcomes = await Promise.all([first, second]);
       expect(outcomes[0].notTakenBack).toBe("Slack is unreachable");
       expect(outcomes[1]).toEqual(outcomes[0]);
-      expect(taken).toHaveLength(1);
+      // One operation, in its three tries.
+      expect(taken).toHaveLength(3);
     } finally {
       close();
     }
@@ -932,12 +624,99 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  it("still ends the connection when taking back fails, and says why", async () => {
-    const { registry, conn, close } = await connected(async () => {
+  it("runs a disconnect a stop cut short again at the next boot, and a disconnect meanwhile waits for it", async () => {
+    const { db, close } = createTestDb();
+    try {
+      const { descriptor, custody, userCredential } = makeCustodyGrant();
+      const registryA = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(db),
+        backoff: { baseMs: 1, maxMs: 1 },
+      });
+      registryA.register({
+        ...descriptor,
+        capabilities: { talker: { build: (cred) => makeFakeTalker(cred) } },
+        onDisconnect: () => new Promise<void>(() => {}),
+      });
+      const conn = await registryA.connect("fake-oauth-provider");
+      await registryA.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+      expect(conn.isUnlocked("chat")).toBe(true);
+      const ending = registryA.disconnect(conn.id);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await registryA.stopAll();
+      await expect(ending).rejects.toThrow("Rome stopped before the disconnect finished.");
+      // The copies outside Rome went when the disconnect began.
+      expect(custody.clears).toBe(1);
+
+      const taken: unknown[] = [];
+      let release: () => void = () => {};
+      const answered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { descriptor: again, custody: custodyB } = makeCustodyGrant();
+      const registryB = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(db),
+        backoff: { baseMs: 1, maxMs: 1 },
+      });
+      let builds = 0;
+      registryB.register({
+        ...again,
+        capabilities: {
+          talker: {
+            build: (cred) => {
+              builds++;
+              return makeFakeTalker(cred);
+            },
+          },
+        },
+        onDisconnect: async ({ material }) => {
+          taken.push(material);
+          await answered;
+        },
+      });
+      await registryB.load();
+      registryB.startCapabilities();
+      await registryB.getRepository().settled();
+      expect(builds).toBe(0);
+      const restored = registryB.get(conn.id);
+      expect(restored?.auth.grants().user).toBe("unauthorized");
+      expect(restored?.isUnlocked("chat")).toBe(false);
+      expect(custodyB.syncs).toEqual([]);
+      await expect(
+        registryB.giveGrant(conn.connectionKind, conn.id, "user", userCredential()),
+      ).rejects.toThrow("is being disconnected");
+
+      const second = registryB.disconnect(conn.id);
+      release();
+      expect(await second).toEqual({});
+      expect(taken).toEqual([{ accessToken: "initial-user-token" }]);
+      expect(registryB.find("fake-oauth-provider")).toHaveLength(0);
+      expect(await registryB.grantOf(conn.id)).toBeNull();
+    } finally {
+      close();
+    }
+  });
+
+  it("ends the connection without a warning when a later try takes the access back", async () => {
+    let tries = 0;
+    const { registry, conn, taken, close } = await connected(async () => {
+      if (++tries === 1) throw new Error("Slack is unreachable");
+    });
+    try {
+      expect(await registry.disconnect(conn.id)).toEqual({});
+      expect(taken).toHaveLength(2);
+      expect(registry.find("fake-oauth-provider")).toHaveLength(0);
+    } finally {
+      close();
+    }
+  });
+
+  it("still ends the connection after three failed tries, and says why", async () => {
+    const { registry, conn, taken, close } = await connected(async () => {
       throw new Error("Slack is unreachable");
     });
     try {
       expect(await registry.disconnect(conn.id)).toEqual({ notTakenBack: "Slack is unreachable" });
+      expect(taken).toHaveLength(3);
       expect(registry.find("fake-oauth-provider")).toHaveLength(0);
     } finally {
       close();
@@ -957,20 +736,23 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  it("ends the connection when the kind does not answer within 10s, says so, and stops the kind", async () => {
-    let signal: AbortSignal | undefined;
+  it("ends the connection when the kind does not answer within 6s in each try, says so, and stops the kind", async () => {
+    const signals: AbortSignal[] = [];
     const { registry, conn, close } = await connected((_grant, opts) => {
-      signal = opts.signal;
+      signals.push(opts.signal);
       return new Promise<never>(() => {});
     });
     rs.useFakeTimers();
     try {
       const ended = registry.disconnect(conn.id);
-      await rs.advanceTimersByTimeAsync(9_999);
-      expect(signal?.aborted).toBe(false);
+      await rs.advanceTimersByTimeAsync(5_999);
+      expect(signals.map((s) => s.aborted)).toEqual([false]);
       await rs.advanceTimersByTimeAsync(1);
-      expect(await ended).toEqual({ notTakenBack: "no answer within 10s" });
-      expect(signal?.aborted).toBe(true);
+      expect(signals.map((s) => s.aborted)).toEqual([true]);
+      // Two more tries, 1 and 2 ms apart in this registry.
+      await rs.advanceTimersByTimeAsync(12_003);
+      expect(await ended).toEqual({ notTakenBack: "no answer within 6s" });
+      expect(signals.map((s) => s.aborted)).toEqual([true, true, true]);
       expect(registry.find("fake-oauth-provider")).toHaveLength(0);
     } finally {
       rs.useRealTimers();
@@ -1031,52 +813,6 @@ describe("disconnect takes back access at the platform", () => {
       expect(await ledger.grantOf(conn.id)).toBeNull();
       expect(custody.syncs).toHaveLength(syncsBefore);
     } finally {
-      close();
-    }
-  });
-
-  it("counts resolving the material in the 10s, and never calls the kind after", async () => {
-    const { ledger, close } = makeLedger();
-    const { descriptor, externalCredential } = makeExternalCustody();
-    let hang = false;
-    let resolveLate: (material: Record<string, string>) => void = () => {};
-    const resolveExternal = descriptor.auth.resolveExternal;
-    const taken: unknown[] = [];
-    const registry = new ConnectionRegistry({
-      repository: ledger,
-      backoff: { baseMs: 1, maxMs: 1 },
-    });
-    registry.register({
-      ...descriptor,
-      auth: {
-        ...descriptor.auth,
-        resolveExternal: () =>
-          hang
-            ? new Promise((resolve) => {
-                resolveLate = resolve;
-              })
-            : (resolveExternal?.() ?? Promise.resolve({})),
-      },
-      onDisconnect: async ({ material }) => {
-        taken.push(material);
-      },
-    });
-    try {
-      const conn = await registry.connect("fake-composio");
-      await registry.giveGrant(conn.connectionKind, conn.id, "account", externalCredential());
-      hang = true;
-      rs.useFakeTimers();
-
-      const ended = registry.disconnect(conn.id);
-      await rs.advanceTimersByTimeAsync(10_000);
-      expect(await ended).toEqual({ notTakenBack: "no answer within 10s" });
-      expect(registry.find("fake-composio")).toHaveLength(0);
-
-      resolveLate({ apiKey: "late" });
-      await rs.advanceTimersByTimeAsync(0);
-      expect(taken).toEqual([]);
-    } finally {
-      rs.useRealTimers();
       close();
     }
   });
@@ -1168,7 +904,7 @@ describe("disconnect takes back access at the platform", () => {
   async function withTransport(
     stop: () => Promise<void>,
     events: string[],
-    watcherStop?: () => void,
+    actorStop?: () => void,
   ) {
     const { ledger, close } = makeLedger();
     const { descriptor, userCredential } = makeCustodyGrant();
@@ -1180,8 +916,8 @@ describe("disconnect takes back access at the platform", () => {
       ...descriptor,
       capabilities: {
         talker: { build: (cred) => ({ ...makeFakeTalker(cred), stop }) },
-        ...(watcherStop
-          ? { watcher: { build: (cred) => ({ ...makeFakeWatcher(cred), stop: watcherStop }) } }
+        ...(actorStop
+          ? { actor: { build: (cred) => ({ ...makeFakeActor(cred), stop: actorStop }) } }
           : {}),
       },
       onDisconnect: async () => {
@@ -1242,19 +978,19 @@ describe("disconnect takes back access at the platform", () => {
       },
       events,
       () => {
-        events.push("watch stopped");
+        events.push("act stopped");
       },
     );
     try {
       await registry.disconnect(conn.id);
-      // The watch stops while the chat still drains, and both before the take-back.
-      expect(events).toEqual(["watch stopped", "chat drained", "taken back"]);
+      // The act stops while the chat still drains, and both before the take-back.
+      expect(events).toEqual(["act stopped", "chat drained", "taken back"]);
     } finally {
       close();
     }
   });
 
-  it("takes back access after 10s when a transport never stops", async () => {
+  it("takes back access after 5s when a transport never stops", async () => {
     const events: string[] = [];
     const { registry, conn, close } = await withTransport(
       () => new Promise<void>(() => {}),
@@ -1263,11 +999,41 @@ describe("disconnect takes back access at the platform", () => {
     rs.useFakeTimers();
     try {
       const ended = registry.disconnect(conn.id);
-      await rs.advanceTimersByTimeAsync(9_999);
+      await rs.advanceTimersByTimeAsync(4_999);
       expect(events).toEqual([]);
       await rs.advanceTimersByTimeAsync(1);
       expect(await ended).toEqual({});
       expect(events).toEqual(["taken back"]);
+      expect(registry.find("fake-oauth-provider")).toHaveLength(0);
+    } finally {
+      rs.useRealTimers();
+      close();
+    }
+  });
+  it("answers within the apps' 30s request limit when neither a transport nor the platform answers", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor, userCredential } = makeCustodyGrant();
+    // Rome's own waits between tries: 1 and 2 s.
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      capabilities: {
+        talker: {
+          build: (cred) => ({ ...makeFakeTalker(cred), stop: () => new Promise(() => {}) }),
+        },
+      },
+      onDisconnect: () => new Promise<void>(() => {}),
+    });
+    const conn = await registry.connect("fake-oauth-provider");
+    await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+    rs.useFakeTimers();
+    try {
+      let outcome: unknown;
+      void registry.disconnect(conn.id).then((answer) => {
+        outcome = answer;
+      });
+      await rs.advanceTimersByTimeAsync(26_000);
+      expect(outcome).toEqual({ notTakenBack: "no answer within 6s" });
       expect(registry.find("fake-oauth-provider")).toHaveLength(0);
     } finally {
       rs.useRealTimers();

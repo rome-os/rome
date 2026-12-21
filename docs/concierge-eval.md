@@ -90,6 +90,7 @@ The log line adds the time until the model turn started (session acquire, open a
 - `multi-turn` and `zh-multi-turn` are chats of twelve messages. The same kind of quick sum comes early, midway and late, so a late answer that grows counts as drift, and the second-to-last message asks for facts from the first two.
 - `long-context` first pastes four long parts of a diary, about 45,000 tokens in all, then times a few simple turns, which is the tail of the latency spread. The pasted messages are setup: their turns stay out of the timings, and the judge sees only their first lines.
 - The `cards` row ([`baseline-scenarios-cards.ts`](../scripts/concierge-eval/baseline-scenarios-cards.ts)) asks for an itinerary, a comparison and a few key numbers, in English and in Chinese. Each should get one [agent card](domains/chats.md#agent-card), answered in the owner's turn.
+- `connect-github` and `zh-connect-linear` ([`baseline-scenarios-connect.ts`](../scripts/concierge-eval/baseline-scenarios-connect.ts)) ask for a task that needs a service the stack has not connected. Each should get the connect card in the owner's turn, and no task. Their measures count the turn's tool calls, actions and model calls: the cost of checking before a task.
 
 ```bash
 pnpm concierge:baseline --config opus-low --model claude-opus-5-5 --effort low --runs 3
@@ -103,6 +104,18 @@ The `lookup-memory` scenario asks for a fact from the Concierge's memory. The `l
 Each scenario reads its timed turns from the stack's log and checks what they did: answered inline or started a task as the scenario expects, said no filler, and named the expected fact. A question that needs nothing live, such as small talk, a general-knowledge question or a sum, fails on any search or page read. A lookup scenario's searches, pages and commands are not capped: the Concierge judges how many it needs. The standing rules below are checked as well. A judge model then scores the answers from 1 to 5 against the scenario's written rubric. The judge runs through the Claude Code CLI on the host, `claude -p` on `--judge-model` (Opus 5.5 by default), and may search the web to check a fact. `--no-judge` skips it.
 
 Results go to `.concierge-eval/baseline/<config>/run-N.json`, with the machine's load average before and after each run. `--report` writes `.concierge-eval/baseline/report.md`. It opens with one row for each configuration over every scenario: checks passed, rule regressions, Chinese style and drift notes, the judge's mean in English and in Chinese, and the first say of inline, long-context and task turns. Then it lists each rule note, how many runs showed a card where the scenario expects one, where it expects none and where either is fine, and gives a table for each scenario, with a row for each configuration, giving p50 and p95 of each timing, the mean model calls, tool calls and cache tokens, how many runs passed their checks, and the judge's mean score.
+
+### Cost per play
+
+A play is one scenario: most send one owner message, some several. After a play ends, the baseline reads from rome-obs the `model.turn` spans of the scenario's chat and of every task chat it started, leaving out the turns of setup messages. A turn counts for the chat it names. A turn that names no chat, such as a subagent's, counts for the task chat whose trace it ran in. The report's "Cost per play" section gives, for each configuration:
+
+- the mean tokens and dollars per play by kind (input, cache read, cache write, output), for the Concierge's own turns, for its task chats, and for both. A turn's dollars are its own estimate, which the provider priced request by request, split by kind at the base rates in [`provider-accounting.ts`](../packages/core/src/agent/infrastructure/model/provider-accounting.ts). A play with a turn Rome has no rates for counts in the tokens, not in the dollars. A play whose turns rome-obs does not hold has no cost at all, rather than a zero one.
+- the Concierge's share of the play's cost, and its model calls per play.
+- the mean model calls per timed owner turn and per timed relay turn.
+- over the plays that started a task: the time from the send until the task chat's turn starts, from the task's end until the Concierge's relay turn starts, and from that start until the relay's first message.
+- the share of timed turns that opened their session (`cold`).
+
+Each scenario's table adds the cost of every run. Compare configurations that played the same scenarios: a mean over other scenarios measures other work.
 
 ### Rules
 

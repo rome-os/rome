@@ -124,9 +124,6 @@ function browserSessionCredential(): Credential {
  */
 export function linkedinSessionScheme(run: RunOpencli): AuthScheme {
   return {
-    async obtain(): Promise<Credential> {
-      throw new Error("grant driven by the connection setup");
-    },
     async renew(cred: Credential): Promise<Credential | "needs-fix"> {
       try {
         parseWhoami(await run(["linkedin", "whoami"], { timeoutMs: WHOAMI_TIMEOUT_MS }));

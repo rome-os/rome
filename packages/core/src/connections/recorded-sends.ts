@@ -2,8 +2,6 @@
 // it goes through the chat adapter of the speaker at that address and is
 // recorded in Chats, as every other send Rome makes is. Contract:
 // docs/architecture/channels.md#chat-adapters.
-//
-// Nothing wraps the channels with this yet: the Chats switch does.
 
 import {
   type Channel,

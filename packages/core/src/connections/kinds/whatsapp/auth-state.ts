@@ -1,5 +1,5 @@
 // A custom Baileys auth state backed by an in-memory record with
-// `kit.persist` write-through, replacing Baileys' `useMultiFileAuthState`.
+// write-through, replacing Baileys' `useMultiFileAuthState`.
 //
 // Baileys' `AuthenticationState` is `{ creds, keys }`: `creds` is the long-lived
 // `AuthenticationCreds` object, `keys` is a `SignalKeyStore` (get/set over a
@@ -10,10 +10,9 @@
 //
 // This module keeps the exact same shape in memory and folds the whole state
 // into one credential material `{ creds, keys }` (two `BufferJSON` strings) that
-// it hands to `kit.persist("session", …)` on every mutation. The registry stores
-// that material in place — no epoch rebuild — so a restart rebuilds the identical
-// live socket from the ledger, and `flush()` on stop guarantees the final state
-// is never lost to the debounce.
+// it hands to the capability's own state (`kit.privateState`) on every
+// mutation, so a restart rebuilds the identical live socket from it, and
+// `flush()` on stop guarantees the final state is never lost to the debounce.
 
 import type {
   AuthenticationCreds,

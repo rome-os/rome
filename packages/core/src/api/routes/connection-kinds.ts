@@ -7,7 +7,7 @@ import {
   kindEntries,
 } from "@rome/api-types/connection-kind-entries";
 import type { KindEntry } from "@rome/api-types/connection-kinds";
-import { COMPOSIO_SERVICES, type ComposioAccounts } from "../../connections/composio/index.js";
+import { COMPOSIO_SERVICES, type ComposioAccounts } from "../../composio/index.js";
 
 export { kindEntries };
 

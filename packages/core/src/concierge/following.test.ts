@@ -198,6 +198,8 @@ function setup(
     catalogRef?: { current: ProviderSources };
     /** Holds every read of the sources until it settles, as a slow provider does. */
     sourcesHeld?: Promise<void>;
+    /** While on, the connector cannot answer a read of its sources. */
+    sourcesFail?: { on: boolean };
     /** While on, making a routine fails. */
     routineCreateFails?: { on: boolean };
     /** The guardian's language setting. */
@@ -357,6 +359,7 @@ function setup(
       calls.push([name, args]);
       if (name === "connector_watch_sources") {
         await options.sourcesHeld;
+        if (options.sourcesFail?.on) return { status: "error", error: "workers busy" };
         return {
           status: "ok",
           data:
@@ -534,6 +537,27 @@ describe("routine names", () => {
 });
 
 describe("following_list", () => {
+  it("lists the connected toolkits as read last, keeping them through a read that fails", async () => {
+    const sourcesFail = { on: false };
+    const s = setup({ sourcesFail });
+    // Before any read, the header says the toolkits are not read yet.
+    expect(s.following().connectedServices?.()).toBeNull();
+    await s.following().list();
+    const services = () =>
+      s
+        .following()
+        .connectedServices?.()
+        ?.map((each) => each.service);
+    expect(services()).toEqual(["gmail", "notion"]);
+    sourcesFail.on = true;
+    const failed = await s.following().list();
+    expect(services()).toEqual(["gmail", "notion"]);
+    // A read that failed confirms no toolkit, which a connect relies on.
+    expect(
+      failed.connectors.filter((entry) => entry.origin === "composio" && entry.state === "working"),
+    ).toEqual([]);
+  });
+
   it("returns every source with status, offer and follows, and the rules, in one structure", async () => {
     const s = setup({ gmailStatus: "not_connected" });
     await s.following().follow({ source: "github", target: "acme/widgets" });

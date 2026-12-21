@@ -57,9 +57,43 @@ data class ConciergeChat(
     val appMain: Boolean = false,
     /** In the drawer's Older group, as the instance decides it. */
     val older: Boolean = false,
+    /** A chat on a connection in the drawer's Channels group, as the instance decides it. It wins over [older]. */
+    val channels: Boolean = false,
     /** Archived: listed only by `GET /concierge/chats?status=archived`. */
     val archived: Boolean = false,
+    /**
+     * Where a chat on a connection is: a Discord or Slack chat the Concierge answers, read here and
+     * spoken in on its platform. Null for every other chat.
+     */
+    val connection: ChatConnection? = null,
 )
+
+/** Where a chat on a connection is, as `GET /concierge/chats` gives it. */
+@Serializable
+data class ChatConnection(
+    /** The platform, such as `discord`. */
+    val platform: String? = null,
+    /** The platform's colored tile, light and dark. */
+    val iconUrl: String? = null,
+    val iconDarkUrl: String? = null,
+    /** The platform's logo alone, in one color on nothing, which the drawer tints as a topic chat's `#`. */
+    val markUrl: String? = null,
+    /** The platform's name for the chat, such as a channel's name. */
+    val place: String? = null,
+    /** A DM, rather than a channel or a thread. */
+    val direct: Boolean? = null,
+    /** Whether the Concierge answers there now: false once its account is no longer connected. */
+    val reachable: Boolean = true,
+) {
+    /** The platform as its people name it, such as "Discord"; empty when unknown. */
+    val platformName: String
+        get() = when (val id = platform.orEmpty()) {
+            "" -> ""
+            "whatsapp" -> "WhatsApp"
+            "wechat" -> "WeChat"
+            else -> id.replace('_', ' ').split(' ').joinToString(" ") { word -> word.replaceFirstChar { it.uppercaseChar() } }
+        }
+}
 
 /**
  * `GET /concierge/chats/:id/follows-and-tasks`: what archiving or deleting a topic chat
@@ -110,10 +144,19 @@ data class ChatMessage(
 
     /** Sent in by a routine, an app or an agent, not written by the guardian. */
     val isAutomated: Boolean get() = isUser && sender?.kind == "automated"
+
+    /** Said by someone on the platform of a chat on a connection. */
+    val saidOnPlatform: Boolean get() = isUser && sender?.kind == "participant"
 }
 
 @Serializable
-data class MessageSender(val kind: String? = null, val sourceType: String? = null, val name: String? = null)
+data class MessageSender(
+    val kind: String? = null,
+    val sourceType: String? = null,
+    val name: String? = null,
+    /** For `participant`: their account on the chat's platform. */
+    val accountId: String? = null,
+)
 
 @Serializable
 data class TraceSummary(
@@ -159,6 +202,10 @@ data class ChatSession(
     val running: Boolean? = null,
     /** The chat waits on the guardian (a question or an approval) and no turn runs. */
     val awaitingGuardian: Boolean? = null,
+    val kind: String? = null,
+    val agentName: String? = null,
+    val triggerKind: String? = null,
+    val archivedAt: String? = null,
     /** The chat's read mark: an ISO time, or null when it was never read. */
     val lastSeenActivityAt: String? = null,
     /** Whether it follows the default provider; absent from an older server. */
@@ -166,6 +213,14 @@ data class ChatSession(
     /** The model it is pinned to while it does not follow the default. */
     val pinnedModel: PinnedModel? = null,
 ) {
+    /** Older servers omit the kind. Use the same fallback as the iOS drawer. */
+    fun chatKind(mainId: String?): String = kind ?: when {
+        triggerKind == "concierge" -> "task"
+        id == mainId || id == "concierge" -> "main"
+        agentName == "core:concierge" -> "topic"
+        else -> "other"
+    }
+
     /**
      * What a chat that does not follow the default is pinned to, and who pinned it
      * (docs/domains/agents.md#pinned-chat): `owner` (a pick in the model menu) or `kept`.
@@ -336,7 +391,33 @@ data class ChatOutput(
     /** `/api/...` route of the file's bytes; null when it cannot be read. */
     val contentUrl: String? = null,
     val thumbnailUrl: String? = null,
+    /**
+     * Its file may get a share link: it can be served, is not in memory, and a shown copy names
+     * the file it copied. Null from a server that shares no files.
+     */
+    val shareable: Boolean? = null,
+    /** Its file's live share link; null while it has none, and from a server that shares no files. */
+    val share: OutputShare? = null,
 )
+
+/** The live share link of an output's file. docs/domains/chats.md#share-link */
+@Serializable
+data class OutputShare(
+    /** The link's id, which `DELETE /chat/shares/:id` revokes. */
+    val id: String,
+    /** `/share/<token>`, on the instance. */
+    val url: String,
+    /** The file differs from the copy the link opens, so updating the link would show something new. */
+    val stale: Boolean = false,
+)
+
+/**
+ * The answer of `POST /chat/sessions/:id/outputs/:outputId/share`, or the link a 409 carries:
+ * the file's link, new or given a fresh copy. Only the fields the app reads; the wire type is
+ * `packages/api-types/src/shares.ts`.
+ */
+@Serializable
+data class OutputShareResult(val id: String, val url: String)
 
 @Serializable
 data class OutputFrom(val chatId: String, val name: String = "")
@@ -508,6 +589,8 @@ data class ChatSettings(
      * only the chat's own person.
      */
     val canChangeInstructions: Boolean? = null,
+    /** The chat keeps its name, a chat on a connection's, which is its platform's. */
+    val fixedName: Boolean? = null,
 )
 
 /** What a settings save sends: a null field stays as it is. */
@@ -641,7 +724,10 @@ data class RomeCreditsResponse(val credits: Credits? = null) {
 @Serializable
 data class TeamMembers(val cloudEmailAccess: List<String> = emptyList(), val joined: List<String>? = null)
 
-/** A chat's share link (`GET /chat/shares`): what it opens, its title, and the chat it was made from as named now. */
+/**
+ * A share link (`GET /chat/shares`) to some turns of a chat or to one file of its outputs: what
+ * it opens, its title (a file link's is the file's name), and the chat it was made from as named now.
+ */
 @Serializable
 data class ChatShareLink(
     val id: String,
@@ -651,4 +737,22 @@ data class ChatShareLink(
     val chatId: String? = null,
     /** The chat's name now; the main Chat's is "Chat". */
     val chatName: String? = null,
-)
+    /** `chat` or `file`; null from a server that shares chats only. */
+    val kind: String? = null,
+) {
+    /** It opens one file, not turns of a chat. */
+    val isFile: Boolean get() = kind == "file"
+
+    /** A kind this build knows, which it lists; a link of another is left out. */
+    val known: Boolean get() = kind == null || kind == "chat" || kind == "file"
+}
+
+/**
+ * One hit of `GET /chat/sessions/search`: a chat and its newest message that holds every word
+ * of the search. The server answers one hit per chat, newest first.
+ */
+@Serializable
+data class SearchHit(val session: ChatSession, val message: Snippet) {
+    @Serializable
+    data class Snippet(val id: String, val role: String = "", val snippet: String = "", val createdAt: String? = null)
+}

@@ -29,6 +29,7 @@ const granted = {
   reply: "done",
 };
 const disconnecting = {
+  write: "save-disconnecting",
   next: { phase: "disconnecting", disconnect: 9 },
   actions: [{ type: "stop-capabilities" }, { type: "start-disconnect", ticket: 9 }],
   reply: "wait-disconnect",
@@ -173,28 +174,6 @@ const TABLE: Row[] = [
   [
     "answer of another renewal",
     { type: "renewal-answer", ticket: 5, answer: "renewed" },
-    {
-      unauthorized: dropped("unauthorized"),
-      working: dropped("working"),
-      renewing: dropped("renewing"),
-      broken: dropped("broken"),
-      disconnecting: dropped("disconnecting"),
-    },
-  ],
-  [
-    "rotated, current credential",
-    { type: "rotated", ticket: 1 },
-    {
-      unauthorized: dropped("unauthorized"),
-      working: { write: "save-material", next: noAnswer, actions: [], reply: "done" },
-      renewing: { write: "save-material", next: noAnswer, actions: [], reply: "done" },
-      broken: dropped("broken"),
-      disconnecting: dropped("disconnecting"),
-    },
-  ],
-  [
-    "rotated, older credential",
-    { type: "rotated", ticket: 0 },
     {
       unauthorized: dropped("unauthorized"),
       working: dropped("working"),

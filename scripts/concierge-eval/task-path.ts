@@ -171,10 +171,15 @@ export function taskPath(
       lastTaskEnd !== null &&
       r.start >= lastTaskEnd - 1000,
   );
+  // The relay turn can share its trace with the owner's turn that started
+  // the task and with later turns, so its message is the first one said
+  // while it ran.
   const relaySay = relay
     ? tools.find(
         (t) =>
           t.trace === relay.trace &&
+          t.start >= relay.start &&
+          t.start <= relay.start + relay.ms &&
           (t.tool === "say" || t.tool === "card_forward" || t.tool === "answer_forward") &&
           t.thread === conciergeKey,
       )

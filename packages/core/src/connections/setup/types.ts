@@ -21,11 +21,7 @@ import type { Credential, ProfileRecord } from "../types.js";
 /** One selectable option on a `SetupFormField`: a bare value or a `{ value, label }` pair. */
 export type SetupFormFieldOption = string | { value: string; label: string };
 
-/**
- * One field the guardian fills in a `prompt`. Structurally identical to the
- * `GuardianInteraction.prompt` field shape so an `AuthScheme`
- * form maps straight onto a setup form.
- */
+/** One field the guardian fills in a `prompt`. */
 export interface SetupFormField {
   /** The answer key this field lands under in the returned record. */
   name: string;
@@ -145,7 +141,9 @@ export interface SetupGrant {
  * shown view, or a default working view).
  */
 export type SetupState =
-  | { status: "awaiting-input"; form: SetupForm; error?: string }
+  /** `step` numbers the forms and links of one setup, a form asked again
+   *  included, so an answer names the one it answers. */
+  | { status: "awaiting-input"; form: SetupForm; error?: string; step: number }
   | { status: "awaiting-redirect"; url: string }
   | { status: "presenting"; view: SetupView }
   | { status: "done"; grant: SetupDoneView }

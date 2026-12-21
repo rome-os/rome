@@ -13,11 +13,10 @@ import { KIND_GATES } from "../kinds-on-trial.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
-import { tokenPaste } from "../../connections/schemes.js";
+import { pasted } from "../../connections/schemes.js";
 import {
   makeBotAll,
   makeCustodyGrant,
-  makeGatedWatch,
   makePasteTalk,
   makeRenewableAct,
   updateGrant,
@@ -303,28 +302,6 @@ describe("GET /connections", () => {
     expect(d.capabilities.act).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
   });
 
-  it("surfaces needs-subscription for a gated watch with no active subscription", async () => {
-    const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const gated = makeGatedWatch();
-    registry.register(gated.descriptor);
-    const conn = await registry.connect("fake-github-watch");
-    await registry.giveGrant(conn.connectionKind, conn.id, "user", gated.userCredential());
-
-    const app = makeApp(registry);
-    let res = await app.request("/connections");
-    let body = await res.json();
-    expect(body.connections[0].capabilities.watch).toEqual({ state: "needs-subscription" });
-
-    // The detail view carries the same needs-subscription context.
-    const detail = await (await app.request(`/connections/${conn.id}`)).json();
-    expect(detail.connection.capabilities.watch).toEqual({ state: "needs-subscription" });
-
-    await registry.setWatchSubscribed(conn.id, true);
-    res = await app.request("/connections");
-    body = await res.json();
-    expect(body.connections[0].capabilities.watch).toEqual({ state: "unlocked" });
-  });
-
   it("lists an offerable placeholder for a registered service with no connection row", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const telegram = makePasteTalkWithProfile();
@@ -360,7 +337,7 @@ describe("GET /connections", () => {
       capabilities: {
         chat: { state: "needs-auth", missingGrants: ["bot"] },
         act: { state: "needs-auth", missingGrants: ["bot"] },
-        watch: { state: "needs-auth", missingGrants: ["bot"] },
+        watch: { state: "unsupported" },
       },
       connect: null,
       connectsThrough: "setup",
@@ -523,7 +500,7 @@ describe("GET /connections", () => {
         registry.register({
           connectionKind: provider,
           grant: "user",
-          auth: tokenPaste({ label: "token", validate: async () => {} }),
+          auth: pasted(),
           capabilities: {},
         });
       }
@@ -544,7 +521,7 @@ describe("GET /connections", () => {
     registry.register({
       connectionKind: "line",
       grant: "bot",
-      auth: tokenPaste({ label: "token", validate: async () => {} }),
+      auth: pasted(),
       capabilities: {},
     });
     const offered = async () => {
@@ -566,7 +543,7 @@ describe("GET /connections", () => {
       registry.register({
         connectionKind,
         grant: "bot",
-        auth: tokenPaste({ label: "token", validate: async () => {} }),
+        auth: pasted(),
         capabilities: {},
       });
     }
@@ -590,7 +567,7 @@ describe("GET /connections", () => {
       registry.register({
         connectionKind: "github",
         grant: "user",
-        auth: tokenPaste({ label: "token", validate: async () => {} }),
+        auth: pasted(),
         capabilities: {},
       });
       await registry.connect("github", "GitHub");
@@ -1033,7 +1010,7 @@ describe("GET /connections by account", () => {
       "bot",
       telegram.validCredential(),
       { id: 42 },
-      { another: true },
+      { newConnection: true },
     );
     const list = async (query = "") => {
       const res = await makeApp(registry, { db }).request(`/connections${query}`);
@@ -1175,7 +1152,10 @@ describe("DELETE /connections/:id", () => {
 
   it("takes back a kind's access at the platform, and warns when that failed", async () => {
     const ledger = makeLedger();
-    const registry = new ConnectionRegistry({ repository: ledger });
+    const registry = new ConnectionRegistry({
+      repository: ledger,
+      backoff: { baseMs: 1, maxMs: 1 },
+    });
     const fixture = makePasteTalkWithProfile();
     const taken: unknown[] = [];
     registry.register({
@@ -1194,7 +1174,7 @@ describe("DELETE /connections/:id", () => {
     });
 
     expect(res.status).toBe(200);
-    expect(taken).toHaveLength(1);
+    expect(taken).toHaveLength(3);
     expect(await res.json()).toEqual({
       ok: true,
       warning:

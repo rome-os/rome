@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -83,12 +84,13 @@ private val ICON_COLUMN = 22.dp
 private val ROW_SHAPE = RoundedCornerShape(14.dp)
 
 /**
- * The drawer, as iOS draws it (`DrawerView`): Chat, then the topic chats under a header that
- * folds them, with "+" for a new chat; each row has its mark in an icon column (`#`, a pin, or
- * the app's icon with a small pin on its corner) and its unread count at its end. Older and
- * Archived open in place under the list. A long press on a row offers Settings, Pin or Unpin,
- * Archive and Delete (an app's main chat Settings and Pin); on an archived one Unarchive and
- * Delete. The account row is last.
+ * The drawer, as iOS draws it (`DrawerView`): the Search field, Chat, then the topic chats under a header that
+ * folds them, with "+" for a new chat; each row has its mark in an icon column (`#`, a pin, the
+ * app's icon or a chat on a connection's platform mark, those two with a small pin on their
+ * corner) and its unread count at its end. Channels, Older and Archived open in place under the
+ * list. A long press on a row offers Settings, Pin or Unpin, Archive and Delete (an app's main
+ * chat and a chat on a connection Settings and Pin); on an archived one Unarchive and Delete.
+ * The account row is last.
  */
 @Composable
 internal fun ChatDrawer(
@@ -98,6 +100,8 @@ internal fun ChatDrawer(
     currentId: String?,
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
+    /** The Search field at the top: opens the Search page. */
+    onSearch: () -> Unit,
     /** The account row: the app's Settings. */
     onAppSettings: () -> Unit,
     /** A row's Settings, as its header's ⋮ opens them. */
@@ -111,18 +115,21 @@ internal fun ChatDrawer(
     val context = LocalContext.current
     val fold = remember(workspace) { TopicFold.of(context, workspace.api.originUrl.host) }
     var folded by remember(fold) { mutableStateOf(fold.folded) }
+    var channelsOpen by remember(fold) { mutableStateOf(fold.channelsOpen) }
     var olderOpen by remember(fold) { mutableStateOf(fold.olderOpen) }
     var archivedOpen by remember(fold) { mutableStateOf(fold.archivedOpen) }
     val hold = remember(workspace) { OpenHold() }
 
     val main = chats.firstOrNull { it.main }
     val topics = chats.filter { !it.main }
-    val held = hold.decide(currentId, topics)
-    val (current, older) = TopicList.groups(topics, held)
+    hold.decide(currentId, topics)
+    val (current, channels, older) = TopicList.groups(topics, hold.held, hold.heldChannel)
     // A group holding the open chat opens, so the selection shows.
+    val inChannels = channels.any { it.id == currentId }
     val inOlder = older.any { it.id == currentId }
     val inArchived = archived.any { it.id == currentId }
-    LaunchedEffect(inOlder, inArchived) {
+    LaunchedEffect(inChannels, inOlder, inArchived) {
+        if (inChannels && !channelsOpen) channelsOpen = true.also { fold.channelsOpen = true }
         if (inOlder && !olderOpen) olderOpen = true.also { fold.olderOpen = true }
         if (inArchived && !archivedOpen) archivedOpen = true.also { fold.archivedOpen = true }
     }
@@ -133,12 +140,14 @@ internal fun ChatDrawer(
             // On short screens scroll Chat and the heading with the topics. Settings stays
             // reachable even with a long list and an update offered.
             val header: @Composable () -> Unit = {
+                SearchRow(onSearch)
+                Spacer(Modifier.height(14.dp))
                 DrawerItem(
                     title = stringResource(R.string.chat),
                     selected = main != null && main.id == currentId,
                     unread = if (main == null || main.id == currentId) 0 else main.unread ?: 0,
                     onClick = { main?.let { onOpen(it.id) } },
-                ) { tint -> Icon(RomeIcons.Home, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
+                ) { tint -> Icon(RomeIcons.Chat, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
                 Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp).fillMaxWidth().height(0.5.dp).background(colors.hair))
                 TopicsHeader(
                     folded = folded,
@@ -186,6 +195,16 @@ internal fun ChatDrawer(
                         row(TopicList.foldedRows(archived, currentId), true)
                     } else {
                         row(current, false)
+                        // No unread or running state on the group's row: its chats show theirs once it opens.
+                        if (channels.isNotEmpty()) {
+                            item(key = "channels") {
+                                GroupRow(stringResource(R.string.channels), channels.size, channelsOpen, Modifier.animateItem()) {
+                                    channelsOpen = !channelsOpen
+                                    fold.channelsOpen = channelsOpen
+                                }
+                            }
+                            if (channelsOpen) row(channels, false)
+                        }
                         if (older.isNotEmpty()) {
                             item(key = "older") {
                                 GroupRow(stringResource(R.string.older), older.size, olderOpen, Modifier.animateItem()) {
@@ -228,32 +247,51 @@ private fun DrawerContainer(colors: DrawerColors, content: @Composable (short: B
     val border = if (LocalWide.current) Modifier.border(0.5.dp, colors.hair) else Modifier
     Surface(color = colors.board, modifier = Modifier.fillMaxSize().then(border)) {
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets).readableColumn()) {
-            content(maxHeight < 360.dp)
+            content(maxHeight < 418.dp)
         }
     }
 }
 
 /**
- * The open chat outside Older when it opened stays out of Older while it is open, so reading it
- * never drops it into Older under the finger, as on iOS. Decided once, when the chat is first
- * found in the list.
+ * The open chat stays in the group it was in when it opened, as on iOS: one outside Channels and
+ * Older stays out of them, so reading it never drops it into Older under the finger, and one in
+ * Channels stays there once it is older. Decided once, when the chat is first found in the list.
  */
 private class OpenHold {
     private var decidedFor: String? = null
-    private var held: String? = null
+    /** The open chat, kept out of Channels and Older. */
+    var held: String? = null
+        private set
+    /** The open chat, kept in Channels. */
+    var heldChannel: String? = null
+        private set
 
-    fun decide(openId: String?, topics: List<ConciergeChat>): String? {
-        if (openId != decidedFor) {
-            val chat = topics.firstOrNull { it.id == openId }
-            if (chat == null) {
-                decidedFor = null
-                held = null
-            } else {
-                decidedFor = openId
-                held = if (chat.older) null else openId
-            }
-        }
-        return held
+    fun decide(openId: String?, topics: List<ConciergeChat>) {
+        if (openId == decidedFor) return
+        val chat = topics.firstOrNull { it.id == openId }
+        decidedFor = chat?.id
+        held = chat?.id?.takeIf { !chat.older && !chat.channels }
+        heldChannel = chat?.id?.takeIf { chat.channels }
+    }
+}
+
+/** The Search field atop the drawer, as iOS draws it: a capsule in the drawer's field color that opens the Search page. */
+@Composable
+private fun SearchRow(onClick: () -> Unit) {
+    val sub = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(CircleShape)
+            .background(drawerColors().field)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+    ) {
+        Icon(RomeIcons.Search, contentDescription = null, tint = sub, modifier = Modifier.size(18.dp))
+        Text(stringResource(R.string.search), fontSize = 17.sp, color = sub, maxLines = 1)
     }
 }
 
@@ -374,6 +412,10 @@ private fun TopicRow(
             Box(Modifier.width(ICON_COLUMN), contentAlignment = Alignment.Center) {
                 val sub = MaterialTheme.colorScheme.onSurfaceVariant
                 when {
+                    chat.connection != null -> Box {
+                        ChannelMark(workspace, chat.connection, tinted = true)
+                        if (pinned) PinCorner(selected, Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp))
+                    }
                     chat.appId != null -> Box {
                         AppIcon(workspace, chat.appId, if (chat.appMain) chat.name else chat.appId, 20.dp)
                         if (pinned) PinCorner(selected, Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp))
@@ -385,7 +427,8 @@ private fun TopicRow(
             Text(
                 topicTitle(chat),
                 fontSize = 16.sp,
-                color = if (archived) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                // An archived chat, or one on a connection no longer connected, in the muted text color.
+                color = if (archived || chat.connection?.reachable == false) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(vertical = 10.dp),
@@ -396,7 +439,10 @@ private fun TopicRow(
     }
 }
 
-/** As the chat's header menu holds them: an app's main chat only Pin; an archived chat Unarchive and Delete. */
+/**
+ * As the chat's header menu holds them: an app's main chat and a chat on a connection, which
+ * stays while its platform has it, only Settings and Pin; an archived chat Unarchive and Delete.
+ */
 @Composable
 private fun rowActions(
     chat: ConciergeChat,
@@ -414,7 +460,7 @@ private fun rowActions(
         MenuAction(stringResource(R.string.pin), RomeIcons.Pin, enabled = enabled) { actions.pin(chat) }
     }
     val settings = MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = onSettings)
-    if (chat.appMain) return listOf(settings, pin)
+    if (chat.appMain || chat.connection != null) return listOf(settings, pin)
     return listOf(settings, pin, MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = enabled) { actions.archive(chat) }, delete)
 }
 
@@ -422,7 +468,7 @@ private fun rowActions(
 @Composable
 private fun topicTitle(chat: ConciergeChat): String = chat.name.trim().ifEmpty { stringResource(R.string.new_chat) }
 
-/** Older and Archived: a chevron in the icon column that turns as the group opens in place, then the name and how many chats it holds, muted. */
+/** Channels, Older and Archived: a chevron in the icon column that turns as the group opens in place, then the name and how many chats it holds, muted. */
 @Composable
 private fun GroupRow(title: String, count: Int, open: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
     val turn by animateFloatAsState(if (open) 90f else 0f, label = "group")

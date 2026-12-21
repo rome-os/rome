@@ -100,7 +100,9 @@ export function StandardSetupRenderer(
   const { state } = props;
   switch (state.status) {
     case "awaiting-input":
-      return <AwaitingInput {...props} labels={labels} />;
+      // Each form the setup asks, a form asked again included, starts with
+      // its own answers.
+      return <AwaitingInput key={state.step} {...props} labels={labels} />;
     case "presenting":
       if (props.plain)
         return <PlainPresenting {...props} view={state.view} cancel={labels.cancel} />;

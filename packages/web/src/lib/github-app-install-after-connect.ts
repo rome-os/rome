@@ -33,8 +33,8 @@ export type AfterConnect = { install: string } | { failed: string } | null;
  * A setup that fails while the callback waits returns its reason: the card
  * lists only setups still running, so it could no longer show it.
  *
- * Null when the setup did not end in this connection (cancelled, or a fix
- * that reached another account), when a read fails, or at the limit, even
+ * Null when the setup did not end in this connection (cancelled), when a
+ * read fails, or at the limit, even
  * with a read still pending (GitHub not answering). The card then shows the
  * count and its install button, as it always has.
  */

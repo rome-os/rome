@@ -151,7 +151,7 @@ export type TalkFeatures = { [K in TalkFeatureName]?: TalkFeatureMap[K] };
 
 export type ConnectionId = string; // opaque; minted with crypto.randomUUID()
 export type GrantName = string;
-export type Capability = "chat" | "act" | "watch";
+export type Capability = "chat" | "act";
 export type SecretRecord = Record<string, string>;
 /**
  * The non-secret half of a grant's grant outcome. Like SecretRecord, this
@@ -205,17 +205,6 @@ export interface Act {
   invoke(call: OperationCall): Promise<OperationResult>;
 }
 
-export interface WatchEvent {
-  eventId: string;
-  eventType: string;
-  payload: Record<string, unknown>;
-}
-
-/** Caller-facing Watch handle. Fire-and-forget. */
-export interface Watch {
-  onEvent(handler: (event: WatchEvent) => void): void;
-}
-
 export type GrantState = "unauthorized" | "authorized" | "degraded";
 
 /** Per-grant view of a connection's authority. */
@@ -224,30 +213,11 @@ export interface AuthState {
 }
 
 /**
- * Grant ceremonies are not implemented for `grant`; this is the minimal
- * placeholder so `AuthScheme` compiles. Headless grants (tests, settings
- * import) never call it.
- */
-export interface GuardianInteraction {
-  prompt(form: {
-    instructions?: string;
-    fields: Array<{
-      name: string;
-      label: string;
-      secret: boolean;
-      format?: "line" | "multiline" | "file";
-      options?: Array<string | { value: string; label: string }>;
-    }>;
-  }): Promise<Record<string, string>>;
-}
-
-/**
  * The credential record both sub-problems agree on. Opaque to
- * the runtime except for `expiresAt`. `material` may be a read-through resolver
- * for externally-custodied credentials (Composio's CLI session file).
+ * the runtime except for `expiresAt`.
  */
 export interface Credential {
-  material: SecretRecord | (() => Promise<SecretRecord>);
+  material: SecretRecord;
   expiresAt: Date | "never";
 }
 
@@ -269,7 +239,6 @@ export interface ProfileDisplay {
 
 /** What a builder supplies per grant. */
 export interface AuthScheme {
-  obtain(interact: GuardianInteraction): Promise<Credential>;
   /**
    * the guardian-facing setup for this grant. When present,
    * the generic setup surface (`POST
@@ -284,12 +253,6 @@ export interface AuthScheme {
   /** Renew WITHOUT the guardian, if the scheme can; "needs-fix" is the honest
    *  answer for pasted tokens and pairing sessions. Required, not optional. */
   renew(cred: Credential): Promise<Credential | "needs-fix">;
-  /**
-   * External-custody resolver. When a rehydrated credential persisted
-   * as `{ kind: "external" }`, the registry re-wraps its live `material` with
-   * this resolver — rehydration must never grant.
-   */
-  resolveExternal?: () => Promise<SecretRecord>;
 }
 
 /** A live capability can remain unlocked while its provider transport is
@@ -305,7 +268,6 @@ export interface CapabilityDegradation {
 export type CapabilityStatus =
   | { state: "unlocked"; degradation?: CapabilityDegradation }
   | { state: "needs-auth"; missingGrants: GrantName[] }
-  | { state: "needs-subscription" }
   | { state: "unsupported" };
 
 /**
@@ -315,7 +277,7 @@ export type CapabilityStatus =
  */
 export type ConnectionState = "working" | "broken";
 
-/** One connection kind, one grant, up to three capabilities. */
+/** One connection kind, one grant, up to two capabilities. */
 export interface Connection {
   readonly id: ConnectionId;
   readonly connectionKind: string;
@@ -348,7 +310,6 @@ export interface Connection {
   hearTalker(handler: (message: Message) => Promise<void>): (() => void) | null;
   /** A typed handle iff unlocked, else null — presence IS the runtime check. */
   get act(): Act | null;
-  get watch(): Watch | null;
 }
 
 /** What every push from the remote service looks like. Raw bytes + headers stay intact
@@ -380,12 +341,23 @@ export interface MailboxContents {
  *  holds nothing Rome can read, else what it holds (design issue #3322, D15). */
 export type MailboxRead = "not_mine" | "rejected" | MailboxContents;
 
+/** A capability's own state, kept beside its grant: one per grant, which
+ *  today only a talker keeps (WhatsApp's, Slack's and Discord's apps'). A
+ *  capability that keeps one awaits its last save in stop(). */
+export interface PrivateState {
+  /** What was last saved, or null. */
+  load(): Promise<SecretRecord | null>;
+  save(state: SecretRecord): Promise<void>;
+}
+
 /** The runtime services builders need, handed to build(). */
 export interface RuntimeKit {
   readonly connectionId: ConnectionId;
-  /** Write-through custody (Baileys). Updates the grant's stored credential
-   *  material IN PLACE: no epoch rebuild, no state change, no onUnlocked. */
-  persist(material: SecretRecord): Promise<void>;
+  /** What the capabilities keep for themselves while they run, such as
+   *  WhatsApp's session keys or a cached key: the grant never changes with
+   *  it. It belongs to the grant they were built on, so a new grant starts
+   *  without it, and a save once that grant is gone does nothing. */
+  readonly privateState: PrivateState;
   registerIngress(handler: (input: unknown) => Promise<unknown>): () => void;
   /** Reads this connection's requests from the instance's relay mailbox.
    *  Connections runs what a request holds and delivers its messages through
@@ -474,14 +446,6 @@ export interface Actor {
   stop?(): void | Promise<void>;
 }
 
-/** Builder-side Watch implementation. Long-lived; faults are REPORTED not thrown. */
-export interface Watcher {
-  start(emit: (event: WatchEvent) => void, fault: (err: StreamFault) => void): void;
-  /** Stop the transport. May return a promise the runtime awaits on graceful
-   *  shutdown (`ConnectionRegistry.stopAll`); relock teardown does NOT await it. */
-  stop(): void | Promise<void>;
-}
-
 export type StreamFault = CredentialRejected | Disconnected;
 
 /**
@@ -546,14 +510,16 @@ export interface ConnectionDescriptor {
    * Take back at the platform what the grant gave, when the guardian
    * disconnects: revoke a token, release a binding. It runs before the
    * connection is deleted, with the grant's material and profile, and only for
-   * a disconnect the guardian asked for, never when a grant degrades or a fix
-   * ends a connection. A rejection does not stop the disconnect: the
+   * a disconnect the guardian asked for, never when a grant degrades. A
+   * rejection on the last try does not stop the disconnect: the
    * connection still ends, and the reason comes back to the guardian, since
-   * the access may still be live at the platform. Run again after a failure,
-   * it must finish what is left. Omitted by kinds with nothing to take back.
-   * `signal` aborts when the disconnect stops waiting, after which the
-   * connection is gone and may be connected again, so the kind must change
-   * nothing more at the platform.
+   * the access may still be live at the platform. It is tried up to three
+   * times, and runs again after a restart, so a run must finish what is left
+   * and answer as done when the platform holds nothing of Rome's any more.
+   * Omitted by kinds with nothing to take back.
+   * `signal` aborts when its try runs out of time, after which another try
+   * or the delete follows, so that run must change nothing more at the
+   * platform.
    */
   onDisconnect?(
     grant: { material: SecretRecord; profile: ProfileRecord },
@@ -660,10 +626,6 @@ export interface ConnectionDescriptor {
        * operation opts into `appAccess`. */
       operations?: readonly OperationDescriptor[];
       build(cred: Credential, kit: RuntimeKit): Actor;
-    };
-    watcher: {
-      subscriptionGated?: boolean;
-      build(cred: Credential, kit: RuntimeKit): Watcher;
     };
   }>;
 }

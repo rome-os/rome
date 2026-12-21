@@ -17,6 +17,7 @@ import {
   type CheckInput,
 } from "./baseline-scenarios.js";
 import { baselineMarkdown, type ScenarioRun } from "./baseline-report.js";
+import { type RequestCost, costGap, readCostRows, requestCost } from "./cost.js";
 import { drive } from "./drive.js";
 import { judge, type Verdict } from "./judge.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
@@ -179,7 +180,7 @@ async function playScenario(
   const turns = timedTurns(logsSince(startedAtIso)).filter((t) => t.chatId === chat.id);
   const messages = await api.messages(chat.id);
 
-  const { lines, saidAfter, cardsAfter, reactions } = transcriptOf(messages);
+  const { lines, saidAfter, cardsAfter, reactions, connectsAfter } = transcriptOf(messages);
   // A pasted preload would bury the answers the judge scores, so a setup
   // message is cut short; every other line, each answer included, stays whole.
   const setupLines = new Set(
@@ -196,6 +197,7 @@ async function playScenario(
     turns,
     saidAfter,
     cardsAfter,
+    connectsAfter,
     reactions,
     said: saidAfter.flat(),
     shown: [...saidAfter.flat(), ...cardsAfter.flat()],
@@ -233,15 +235,56 @@ async function playScenario(
       return null;
     });
   }
-  // A delegated task's time, split by where it went, from the stack's traces.
-  let path: TaskPath | null = null;
-  if (turns.some((t) => (t.tools.chat_start ?? 0) > 0)) {
-    path = await taskPathOf(chat.id, startedAt, startedAtIso).catch((error: unknown) => {
-      log(`task path failed: ${error instanceof Error ? error.message : String(error)}`);
-      return null;
-    });
+  // From the stack's traces, once its spans reached rome-obs, which exports
+  // them in batches: a delegated task's time, split by where it went, and
+  // what the whole request cost, the Concierge's turns apart from its tasks'.
+  // A failed lookup leaves both unknown rather than taking the play for one
+  // with no tasks, and never costs the run its other plays.
+  let taskIds: string[] | null = null;
+  try {
+    taskIds = taskChatsOf(chat.id);
+  } catch (error) {
+    log(`task lookup failed: ${error instanceof Error ? error.message : String(error)}`);
   }
-  log(`checks ${notes.length ? notes.join("; ") : "ok"}; score ${verdict?.score ?? "-"}`);
+  const firstTask = taskIds?.[0];
+  await sleep(10_000);
+  let path: TaskPath | null = null;
+  if (firstTask && turns.some((t) => (t.tools.chat_start ?? 0) > 0)) {
+    path = await readSpans(args.obs as string, [chat.id, firstTask], startedAtIso)
+      .then((rows) => taskPath(rows, chat.id, firstTask, startedAt))
+      .catch((error: unknown) => {
+        log(`task path failed: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      });
+  }
+  const tasks = taskIds;
+  // A play that never finished would read as a cheaper one.
+  const cost: RequestCost | null =
+    !tasks || driven.timedOut || failure
+      ? null
+      : await readCostRows(args.obs as string, [chat.id, ...tasks], startedAtIso)
+          .then((rows) => {
+            const gap = costGap(
+              rows,
+              chat.id,
+              tasks,
+              turns.map((t) => t.turnId),
+              setupTurnIds,
+            );
+            if (gap) {
+              log(`cost unknown: ${gap}`);
+              return null;
+            }
+            return requestCost(rows, chat.id, tasks, setupTurnIds);
+          })
+          .catch((error: unknown) => {
+            log(`cost failed: ${error instanceof Error ? error.message : String(error)}`);
+            return null;
+          });
+  const usd = (n: number | undefined) => (n === undefined ? "?" : `$${n.toFixed(3)}`);
+  log(
+    `checks ${notes.length ? notes.join("; ") : "ok"}; score ${verdict?.score ?? "-"}; cost ${usd(cost?.concierge.usd?.total)} Concierge + ${usd(cost?.task.usd?.total)} tasks`,
+  );
   return {
     id: scenario.id,
     row: scenario.row,
@@ -261,27 +304,19 @@ async function playScenario(
     verdict,
     transcript,
     taskPath: path,
+    cost,
   };
 }
 
-/** The breakdown of the chat's first task, once its traces reached rome-obs. */
-async function taskPathOf(
-  chatId: string,
-  sentAt: number,
-  sinceIso: string,
-): Promise<TaskPath | null> {
+/** The task chats the chat started, oldest first. */
+function taskChatsOf(chatId: string): string[] {
   const [tasks] = stack.query<{ session_id: string }>([
     {
       sql: "SELECT t.session_id FROM task_chats t JOIN rome_sessions s ON s.id = t.session_id WHERE t.concierge_chat_id = ? ORDER BY s.created_at",
       params: [chatId],
     },
   ]);
-  const task = tasks?.[0]?.session_id;
-  if (!task) return null;
-  // Spans are exported in batches.
-  await sleep(10_000);
-  const rows = await readSpans(args.obs as string, [chatId, task], sinceIso);
-  return taskPath(rows, chatId, task, sentAt);
+  return (tasks ?? []).map((task) => task.session_id);
 }
 
 async function pool<T, R>(items: T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {

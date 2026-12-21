@@ -33,13 +33,11 @@ export type Message =
   | { readonly type: "rejected"; readonly ticket: number }
   /** Event: the answer of the renewal `ticket`. */
   | { readonly type: "renewal-answer"; readonly ticket: number; readonly answer: RenewalAnswer }
-  /** Event: a capability rotated the material of the credential `ticket`. */
-  | { readonly type: "rotated"; readonly ticket: number }
   /** Event: the kind's disconnect operation `ticket` finished. */
   | { readonly type: "disconnect-done"; readonly ticket: number };
 
 /** The one write a decision makes before its new state takes effect. */
-export type Write = "save-credential" | "save-material" | "save-broken" | "delete";
+export type Write = "save-credential" | "save-broken" | "save-disconnecting" | "delete";
 
 export type Action =
   /** Build every capability the credential unlocks that is not running. */
@@ -81,7 +79,7 @@ export function decide(state: MachineState, message: Message, issue: () => numbe
         return { next: state, actions: [{ type: "activate-capabilities" }], reply: "done" };
       }
       if (phase === "disconnecting") {
-        // A disconnect that a stop cut short runs again.
+        // A disconnect that a stop cut short, kept in the store, runs again.
         const ticket = issue();
         return {
           next: { phase: "disconnecting", disconnect: ticket },
@@ -104,8 +102,10 @@ export function decide(state: MachineState, message: Message, issue: () => numbe
     }
     case "disconnect": {
       if (phase === "disconnecting") return { next: state, actions: [], reply: "join-disconnect" };
+      // Saved first, so a restart runs the disconnect operation again.
       const ticket = issue();
       return {
+        write: "save-disconnecting",
         next: { phase: "disconnecting", disconnect: ticket },
         actions: [{ type: "stop-capabilities" }, { type: "start-disconnect", ticket }],
         reply: "wait-disconnect",
@@ -143,20 +143,6 @@ export function decide(state: MachineState, message: Message, issue: () => numbe
         next: { phase: "broken" },
         onWriteFailed: noAnswer,
         actions: [{ type: "stop-capabilities" }],
-        reply: "done",
-      };
-    }
-    case "rotated": {
-      if ((phase !== "working" && phase !== "renewing") || message.ticket !== state.credential) {
-        return drop(state);
-      }
-      // Rotation ends a running renewal, whose answer would overwrite the new
-      // material, but keeps the credential's ticket: the capability that
-      // rotated keeps running on it.
-      return {
-        write: "save-material",
-        next: { phase: "working", credential: state.credential },
-        actions: [],
         reply: "done",
       };
     }

@@ -9,19 +9,41 @@ import org.junit.Test
 
 class TopicListTest {
     private val main = ConciergeChat("main", main = true)
-    private fun topic(id: String, pinned: Boolean = false, older: Boolean = false, unread: Int = 0) =
-        ConciergeChat(id, name = id, pinnedAt = if (pinned) "2026-12-16T00:00:00Z" else null, older = older, unread = unread)
+    private fun topic(id: String, pinned: Boolean = false, older: Boolean = false, unread: Int = 0, channels: Boolean = false) =
+        ConciergeChat(id, name = id, pinnedAt = if (pinned) "2026-12-16T00:00:00Z" else null, older = older, unread = unread, channels = channels)
 
     @Test fun olderChatsGroupApartInTheListsOrder() {
-        val (current, older) = TopicList.groups(listOf(topic("a"), topic("o1", older = true), topic("b"), topic("o2", older = true)))
-        assertEquals(listOf("a", "b"), current.map { it.id })
-        assertEquals(listOf("o1", "o2"), older.map { it.id })
+        val groups = TopicList.groups(listOf(topic("a"), topic("o1", older = true), topic("b"), topic("o2", older = true)))
+        assertEquals(listOf("a", "b"), groups.current.map { it.id })
+        assertTrue(groups.channels.isEmpty())
+        assertEquals(listOf("o1", "o2"), groups.older.map { it.id })
     }
 
     @Test fun theHeldOpenChatStaysOutOfOlder() {
-        val (current, older) = TopicList.groups(listOf(topic("a"), topic("o1", older = true)), held = "o1")
-        assertEquals(listOf("a", "o1"), current.map { it.id })
-        assertTrue(older.isEmpty())
+        val groups = TopicList.groups(listOf(topic("a"), topic("o1", older = true)), held = "o1")
+        assertEquals(listOf("a", "o1"), groups.current.map { it.id })
+        assertTrue(groups.older.isEmpty())
+    }
+
+    @Test fun chatsOnConnectionsGroupInChannelsAndOldOnesInOlder() {
+        // Rome marks a quiet chat on a connection `older`, not `channels`: the list has one Older.
+        val list = listOf(topic("p", pinned = true), topic("c1", channels = true), topic("a"), topic("c2", channels = true), topic("o", older = true))
+        val groups = TopicList.groups(list)
+        assertEquals(listOf("p", "a"), groups.current.map { it.id })
+        assertEquals(listOf("c1", "c2"), groups.channels.map { it.id })
+        assertEquals(listOf("o"), groups.older.map { it.id })
+    }
+
+    @Test fun theOpenChannelChatStaysInChannelsOnceOlder() {
+        val groups = TopicList.groups(listOf(topic("a"), topic("c", older = true)), heldChannel = "c")
+        assertEquals(listOf("c"), groups.channels.map { it.id })
+        assertTrue(groups.older.isEmpty())
+    }
+
+    @Test fun aChannelChatPinnedHereLeavesChannels() {
+        val list = listOf(main, topic("a"), topic("c", channels = true))
+        val after = TopicList.repinned(list, "c", pinned = true, at = "2026-12-16T01:00:00Z")
+        assertEquals(listOf("c", "a"), TopicList.groups(after.drop(1)).current.map { it.id })
     }
 
     @Test fun aFoldedListKeepsOnlyTheOpenChat() {

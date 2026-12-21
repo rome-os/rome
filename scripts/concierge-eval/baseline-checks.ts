@@ -35,6 +35,8 @@ export interface CheckInput {
   saidAfter: string[][];
   /** The plain-text lines of the cards the Concierge composed after each step, in step order. */
   cardsAfter: string[][];
+  /** The services the connect cards after each step name, in step order; absent from older runs. */
+  connectsAfter?: string[][];
   /** The Concierge's reaction to each step's message, in step order; null for none. */
   reactions: (string | null)[];
   /** Every Concierge text message. */

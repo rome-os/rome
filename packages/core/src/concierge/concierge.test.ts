@@ -875,7 +875,7 @@ describe("Concierge tools", () => {
       "topic_start",
       "topic_update",
       "card_forward",
-      "connect_card",
+      "connect_service",
       "show_card",
     ]);
     expect(await buildConciergeTools(on.service, on.context("core:main"))).toEqual([]);
@@ -900,7 +900,7 @@ describe("Concierge tools", () => {
     for (const [name, args] of [
       ["show_card", { ui, text: "Injected content" }],
       ["card_forward", { cardId: "injected" }],
-      ["connect_card", { service: "github" }],
+      ["connect_service", { kind: "github" }],
     ] as const) {
       const result = await call(name, args);
       expect(result.isError).toBe(true);
@@ -1849,7 +1849,7 @@ describe("Concierge tools", () => {
         }),
       } as unknown as ConciergeFollowing);
       const result = await withOrigin(() =>
-        run(there(s, chatId), s, "connect_card", { service: "mail" }),
+        run(there(s, chatId), s, "connect_service", { kind: "mail" }),
       );
       expect(result.isError).toBe(true);
       expect(result.content[0]!.text).toContain("This chat cannot show cards");
@@ -2456,18 +2456,27 @@ describe("Concierge tools", () => {
     expect(s.send).toHaveBeenCalledWith(expect.anything(), { text: "Build it" }, CONCIERGE_ACCOUNT);
   });
 
-  it("chat_start refuses a title longer than a chat name may be, before starting anything", async () => {
+  it("chat_start cuts a title longer than a chat name may be and starts the task", async () => {
     const s = setup();
-    const title = "Folder picker: hide dotfiles, search, new folder/project";
-    const result = await s.tool("chat_start", { title, brief: "Build it" });
-    expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain("title is too long: 56 characters, at most 50");
-    expect(s.chats.startChat).not.toHaveBeenCalled();
-    expect(s.send).not.toHaveBeenCalled();
-    expect(await s.tasks.repo.listForAgent(false)).toEqual([]);
+    // An English title over 50 characters, like the one the Concierge eval lost a task to.
+    const title = "Compare gas boiler vs heat pump install costs for a 1950s house in Boston";
+    const result = await s.tool("chat_start", { title, brief: "Compare them" });
+    expect(result.isError).not.toBe(true);
+    const clipped = "Compare gas boiler vs heat pump install costs for…";
+    expect(JSON.parse(result.content[0].text)).toMatchObject({
+      chatId: "task-1",
+      link: `[${clipped}](#rome-task=task-1)`,
+    });
+    expect(s.deps.webchatRepo.updateSessionName).toHaveBeenCalledWith("task-1", clipped);
+    expect(s.send).toHaveBeenCalledWith(
+      expect.anything(),
+      { text: "Compare them" },
+      CONCIERGE_ACCOUNT,
+    );
+    expect(await s.tasks.repo.get("task-1")).toMatchObject({ title: clipped });
   });
 
-  it("chat_start keeps how the task is said aloud, and refuses one too long before starting anything", async () => {
+  it("chat_start keeps how the task is said aloud, and leaves out one too long", async () => {
     const s = setup();
     const started = await s.tool("chat_start", {
       title: "Voice bug",
@@ -2480,14 +2489,13 @@ describe("Concierge tools", () => {
       spokenName: "查语音第二句不念的事",
     });
 
-    const refused = await s.tool("chat_start", {
+    const long = await s.tool("chat_start", {
       title: "Hotels",
-      spokenName: "a".repeat(51),
+      spokenName: "找".repeat(51),
       brief: "Find a hotel",
     });
-    expect(refused.isError).toBe(true);
-    expect(refused.content[0].text).toContain("spokenName is too long: 51 characters, at most 50");
-    expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+    expect(long.isError).not.toBe(true);
+    expect(await s.tasks.repo.get("task-2")).toMatchObject({ title: "Hotels", spokenName: null });
   });
 
   it("chat_start leaves a task it gave no spoken name without one", async () => {
@@ -3587,6 +3595,26 @@ describe("Concierge tools", () => {
     expect(await s.tasks.repo.listForAgent(true)).toHaveLength(1);
   });
 
+  it("chat_start tells a failed start from another by the title as given, not as cut", async () => {
+    const s = setup();
+    const error = "The chat cannot take a message";
+    s.refuseSends({ ok: false, error, delivery: { state: "failed", error, at: new Date(0) } });
+    const boston = "Compare gas boiler vs heat pump install costs for Boston homes";
+    const denver = "Compare gas boiler vs heat pump install costs for Denver homes";
+    await s.tool("chat_start", { title: boston, brief: "Compare in Boston" });
+    // Both titles cut to the same name, but Denver is another task.
+    const other = await s.tool("chat_start", { title: denver, brief: "Compare in Denver" });
+    expect(other.content[0].text).not.toContain("already failed to start");
+    expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    // The title alone, with a new brief, is still the same start.
+    const retry = await s.tool("chat_start", {
+      title: boston,
+      brief: "Compare Boston installation costs",
+    });
+    expect(retry.content[0].text).toContain("Task chat task-1 already failed to start");
+    expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+  });
+
   it("chat_list labels each chat with its kind, and a task chat with the Concierge chat it came from", async () => {
     const s = setup();
     await s.storedChats.createSession(TOPIC_CHAT, "Calendar");
@@ -4624,6 +4652,50 @@ describe("Concierge tools", () => {
       expect(parts.find((part: { type: string }) => part.type === "text")?.content).toBe(
         "[Health](#rome-task=task-1): Which airport? (options: LIS | OPO)",
       );
+    });
+
+    const connectRow = (id: string) => ({
+      id,
+      role: "assistant",
+      turnId: "task-turn-1",
+      content: JSON.stringify([
+        {
+          type: "pending_interaction",
+          toolUseId: "task-connect-1",
+          appId: "core",
+          render: {
+            kind: "inline",
+            builtin: true,
+            componentId: "connect-card",
+            props: { kind: "github_app" },
+          },
+        },
+      ]),
+    });
+
+    it("forwards a task's connect card as the card itself, connected in either chat", async () => {
+      const s = await withRows(connectRow("connect-1"));
+      expect(text(await s.tool("card_forward", { cardId: "connect-1" }))).toMatchObject({
+        forwarded: "card",
+      });
+      expect(JSON.parse(s.messages.get(CONCIERGE_CHAT)?.at(-1)?.content ?? "[]")).toEqual([
+        {
+          type: "task_chat",
+          chatId: "task-1",
+          title: "Health",
+          show: "ask",
+          waitedOn: { kind: "question", id: "task-connect-1", messageId: "connect-1" },
+        },
+      ]);
+    });
+
+    it("leaves a connect card in its task chat where this chat cannot draw cards", async () => {
+      const s = await withRows(connectRow("connect-1"));
+      s.drawWidgets("plain_text");
+      const result = await s.tool("card_forward", { cardId: "connect-1" });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("connect it in Settings → Connections");
+      expect(stored(s).some((parts) => parts[0]?.type === "task_chat")).toBe(false);
     });
 
     it("refuses an app's own card and a card of a chat that is not its task chat", async () => {
@@ -5743,6 +5815,54 @@ describe("Concierge events", () => {
     const prompt = s.backendTurns[0].prompt;
     expect(prompt).toContain('changes="turn_end:completed question by=concierge"');
     expect(prompt).toContain("card id=ask-1: Which airport? (options: LIS | OPO) · Anything else?");
+  });
+
+  it("tells the Concierge of the Connector's own connect card, as it tells of Rome's", async () => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    // As connector:connector_connect's card is stored: the app's own card, described as data.
+    s.messages.get(chatId)?.push({
+      id: "connect-2",
+      role: "assistant",
+      content: JSON.stringify([
+        {
+          type: "pending_interaction",
+          appId: "connector",
+          render: {
+            kind: "inline",
+            ui: { components: [] },
+            bind: { "/card": "connect-card/linear" },
+          },
+        },
+      ]),
+    });
+    s.fakeTimers();
+    await finishTask(s, chatId);
+    await rs.advanceTimersByTimeAsync(2_000);
+    const prompt = s.backendTurns[0].prompt;
+    expect(prompt).toContain('changes="turn_end:completed connect by=concierge"');
+    expect(prompt).toContain("card id=connect-2: Connect linear (connector toolkit)");
+  });
+
+  it("tells the Concierge of a connect card at once, by the id card_forward takes", async () => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    s.messages.get(chatId)?.push({
+      id: "connect-1",
+      role: "assistant",
+      content: JSON.stringify([
+        {
+          type: "pending_interaction",
+          render: { builtin: true, componentId: "connect-card", props: { kind: "github_app" } },
+        },
+      ]),
+    });
+    s.fakeTimers();
+    await finishTask(s, chatId);
+    await rs.advanceTimersByTimeAsync(2_000);
+    const prompt = s.backendTurns[0].prompt;
+    expect(prompt).toContain('changes="turn_end:completed connect by=concierge"');
+    expect(prompt).toContain("card id=connect-1: Connect GitHub (kind github_app)");
   });
 
   it("tells the Concierge what the guardian said in a task chat, read from the turn's own rows", async () => {
@@ -7983,7 +8103,7 @@ describe("Concierge chats", () => {
   });
 });
 
-describe("Concierge connect_card", () => {
+describe("Concierge connect_service", () => {
   const text = (result: { content: Array<{ text: string }> }) => JSON.parse(result.content[0].text);
   const MAIL_CONNECT = {
     kind: "composio",
@@ -8008,7 +8128,7 @@ describe("Concierge connect_card", () => {
       { service: "mail", label: "Mail", icon: "glyph:gmail", state: null, connect: MAIL_CONNECT },
     ]);
 
-    const result = await s.tool("connect_card", { service: "mail" });
+    const result = await s.tool("connect_service", { kind: "mail" });
 
     expect(result.isError).toBeFalsy();
     expect(list).toHaveBeenCalledWith("guardian");
@@ -8043,7 +8163,7 @@ describe("Concierge connect_card", () => {
       },
     ]);
 
-    await s.tool("connect_card", { service: "mail" });
+    await s.tool("connect_service", { kind: "mail" });
 
     expect(s.deps.webchatRepo.addBackendMessage).toHaveBeenCalledWith(
       CONCIERGE_CHAT,
@@ -8074,7 +8194,7 @@ describe("Concierge connect_card", () => {
       { service: "code", label: "Code host", icon: "brand:code", state: "broken", connect },
     ]);
 
-    await s.tool("connect_card", { service: "code" });
+    await s.tool("connect_service", { kind: "code" });
 
     expect(cards(s)).toEqual([
       [{ type: "connect_card", service: "code", label: "Code host", icon: "brand:code", connect }],
@@ -8098,31 +8218,31 @@ describe("Concierge connect_card", () => {
 
     const s = setup();
     withServices(s, [github(null), app]);
-    await s.tool("connect_card", { service: "github" });
+    await s.tool("connect_service", { kind: "github" });
     // Shown as Settings shows it, under the service the list names it by.
     expect(cards(s)[0][0]).toMatchObject({ service: "github_app", label: "GitHub" });
 
     const asApp = setup();
     withServices(asApp, [github(null), app]);
-    await asApp.tool("connect_card", { service: "github_app" });
+    await asApp.tool("connect_service", { kind: "github_app" });
     expect(cards(asApp)[0][0]).toMatchObject({ service: "github_app", label: "GitHub" });
 
     const noCard = setup();
     noCard.drawWidgets("plain_text");
     withServices(noCard, [github(null), app]);
-    const answer = await noCard.tool("connect_card", { service: "github" });
+    const answer = await noCard.tool("connect_service", { kind: "github" });
     expect(answer.isError).toBe(true);
     expect(answer.content[0].text).toContain("connect GitHub in Settings → Connections");
     expect(answer.content[0].text).not.toContain("by repository");
 
     const broken = setup();
     withServices(broken, [github("broken"), app]);
-    await broken.tool("connect_card", { service: "github" });
+    await broken.tool("connect_service", { kind: "github" });
     expect(cards(broken)[0][0]).toMatchObject({ service: "github" });
 
     const notOffered = setup();
     withServices(notOffered, [github(null)]);
-    await notOffered.tool("connect_card", { service: "github" });
+    await notOffered.tool("connect_service", { kind: "github" });
     expect(cards(notOffered)[0][0]).toMatchObject({ service: "github" });
   });
 
@@ -8142,7 +8262,7 @@ describe("Concierge connect_card", () => {
       notion("composio", null, MAIL_CONNECT),
       notion("connection", null, romeConnect),
     ]);
-    await neither.tool("connect_card", { service: "notion" });
+    await neither.tool("connect_service", { kind: "notion" });
     expect(cards(neither)[0][0]).toMatchObject({ service: "notion", connect: romeConnect });
 
     // Rome's works: the toolkit, which following Notion needs.
@@ -8151,7 +8271,7 @@ describe("Concierge connect_card", () => {
       notion("composio", null, MAIL_CONNECT),
       notion("connection", "working", null),
     ]);
-    const shown = await romeWorks.tool("connect_card", { service: "notion" });
+    const shown = await romeWorks.tool("connect_service", { kind: "notion" });
     expect(shown.isError).toBeFalsy();
     expect(cards(romeWorks)[0][0]).toMatchObject({ service: "notion", connect: MAIL_CONNECT });
 
@@ -8161,7 +8281,7 @@ describe("Concierge connect_card", () => {
       notion("composio", "working", null),
       notion("connection", "broken", romeConnect),
     ]);
-    await romeBroken.tool("connect_card", { service: "notion" });
+    await romeBroken.tool("connect_service", { kind: "notion" });
     expect(cards(romeBroken)[0][0]).toMatchObject({ service: "notion", connect: romeConnect });
 
     // Both work: no card.
@@ -8170,7 +8290,7 @@ describe("Concierge connect_card", () => {
       notion("composio", "working", null),
       notion("connection", "working", null),
     ]);
-    expect(text(await both.tool("connect_card", { service: "notion" }))).toMatchObject({
+    expect(text(await both.tool("connect_service", { kind: "notion" }))).toMatchObject({
       connected: true,
     });
   });
@@ -8179,7 +8299,7 @@ describe("Concierge connect_card", () => {
     const s = setup();
     withServices(s, [{ service: "code", label: "Code host", state: null, connect: null }]);
 
-    await s.tool("connect_card", { service: "code" });
+    await s.tool("connect_service", { kind: "code" });
 
     expect(cards(s)[0][0].connect).toEqual({ kind: "dashboard" });
   });
@@ -8190,7 +8310,7 @@ describe("Concierge connect_card", () => {
       { service: "code", label: "Code host", icon: null, state: null, connect: null },
     ]);
 
-    await s.tool("connect_card", { service: "code" });
+    await s.tool("connect_service", { kind: "code" });
 
     expect(cards(s)[0][0].icon).toBeNull();
   });
@@ -8211,7 +8331,7 @@ describe("Concierge connect_card", () => {
       },
     ]);
 
-    await s.tool("connect_card", { service: "code" });
+    await s.tool("connect_service", { kind: "code" });
 
     expect(cards(s)[0][0]).toMatchObject({ icon: "brand:github", iconUrl, iconDarkUrl });
   });
@@ -8220,7 +8340,7 @@ describe("Concierge connect_card", () => {
     const s = setup();
     withServices(s, [{ service: "mail", label: "Mail", state: "working", connect: null }]);
 
-    const result = await s.tool("connect_card", { service: "mail" });
+    const result = await s.tool("connect_service", { kind: "mail" });
 
     expect(result.isError).toBeFalsy();
     expect(text(result)).toMatchObject({ connected: true });
@@ -8234,7 +8354,7 @@ describe("Concierge connect_card", () => {
       { service: "mail", label: "Mail", state: null, connect: MAIL_CONNECT },
     ]);
 
-    const result = await s.tool("connect_card", { service: "slack" });
+    const result = await s.tool("connect_service", { kind: "slack" });
 
     expect(result.isError).toBeFalsy();
     expect(text(result)).toMatchObject({ connected: true });
@@ -8248,7 +8368,7 @@ describe("Concierge connect_card", () => {
       { service: "slack_bot", label: "Slack", state: null, connect: null },
     ]);
 
-    const result = await s.tool("connect_card", { service: "slack" });
+    const result = await s.tool("connect_service", { kind: "slack" });
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("slack_app (working), slack_bot (not connected)");
@@ -8259,10 +8379,68 @@ describe("Concierge connect_card", () => {
     const s = setup();
     withServices(s, [{ service: "mail", label: "Mail", state: null, connect: MAIL_CONNECT }]);
 
-    const result = await s.tool("connect_card", { service: "fax" });
+    const result = await s.tool("connect_service", { kind: "fax" });
 
     expect(result.isError).toBe(true);
     expect(cards(s)).toEqual([]);
+  });
+
+  it("takes Rome's Gmail by its connector toolkit, and `service` from a thread that called connect_card", async () => {
+    const s = setup();
+    withServices(s, [{ service: "google", label: "Gmail", state: "broken", connect: null }]);
+
+    await s.tool("connect_service", { kind: "gmail" });
+    await s.tool("connect_service", { service: "google" });
+
+    expect(cards(s).map((card) => card[0].service)).toEqual(["google", "google"]);
+  });
+
+  it("takes a name two services share, such as Notion, as their service id", async () => {
+    const s = setup();
+    withServices(s, [
+      { service: "notion", label: "Notion", origin: "connection", state: "working", connect: null },
+      {
+        service: "notion",
+        label: "Notion",
+        origin: "composio",
+        state: null,
+        connect: MAIL_CONNECT,
+      },
+    ]);
+
+    await s.tool("connect_service", { kind: "Notion" });
+
+    // Following Notion still needs the toolkit once Rome's own works.
+    expect(cards(s)).toEqual([
+      [expect.objectContaining({ type: "connect_card", service: "notion" })],
+    ]);
+  });
+
+  it("describes the device kinds it connects", async () => {
+    const s = setup();
+    const tools = await buildConciergeTools(s.service, {
+      ...s.context(),
+      connectDeviceKinds: [{ kind: "apple_health", label: "Apple Health" }],
+    });
+    const tool = tools.find((each) => each.name === "connect_service")!;
+    const kind = (tool.inputSchema as { properties: { kind: { description: string } } }).properties
+      .kind.description;
+    expect(kind).toContain('"apple_health" is Apple Health');
+    expect(kind).toContain("a connector toolkit's slug");
+  });
+
+  it("hands a device kind to the card every agent shows for one", async () => {
+    const s = setup();
+    const list = withServices(s, []);
+    const device = { content: [{ type: "text" as const, text: "device card" }] };
+    const tools = await buildConciergeTools(s.service, {
+      ...s.context(),
+      connectDevice: async (kind: string) => (kind === "apple_health" ? device : null),
+    });
+    const tool = tools.find((each) => each.name === "connect_service")!;
+
+    expect(await tool.handler({ kind: "apple_health" })).toBe(device);
+    expect(list).not.toHaveBeenCalled();
   });
 });
 

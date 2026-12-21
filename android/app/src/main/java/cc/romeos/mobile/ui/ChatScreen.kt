@@ -90,6 +90,7 @@ import cc.romeos.mobile.chat.LoadBar
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
+import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -182,6 +183,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val task by workspace.task.collectAsStateWithLifecycle()
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
     val agentPage by workspace.agentPage.collectAsStateWithLifecycle()
+    val search by workspace.search.collectAsStateWithLifecycle()
     val agentName by workspace.agentName.collectAsStateWithLifecycle()
     val activity by workspace.activity.collectAsStateWithLifecycle()
     val taskList by workspace.tasks.collectAsStateWithLifecycle()
@@ -222,13 +224,17 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
         ChatDrawer(
             workspace = workspace,
             actions = actions,
-            currentId = store?.sessionId,
+            currentId = store?.sessionId.takeIf { search == null },
             onOpen = { id ->
                 workspace.open(id)
                 closeDrawer()
             },
             onNewChat = {
                 workspace.newChat()
+                closeDrawer()
+            },
+            onSearch = {
+                workspace.openSearch()
                 closeDrawer()
             },
             // Settings rise over the open drawer, which is still there when they close, as on iOS.
@@ -269,9 +275,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                 // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
                 // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
                 CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
-                    // The screens over each other, as the workspace stands: the chat, the Agent page,
-                    // a task chat. Each keeps its saved state and its ViewModel while covered.
-                    val screens = Screen.stack(store, agentPage = agentPage != null, task = task)
+                    val screens = Screen.stack(store, agentPage = agentPage != null, task = task, search = search)
                     // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
                     if (screens.isNotEmpty()) SharedTransitionLayout {
                         CompositionLocalProvider(LocalAgentZoom provides this) {
@@ -285,7 +289,11 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                 entryProvider = entryProvider {
                                     entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
                                         val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
+                                        val session = current.sessionDetails()
+                                        val isArchived = chat?.archived ?: (session?.archivedAt != null)
                                         val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
+                                        val connection = chat?.connection
+                                        if (connection != null) RereadChannelChat(current)
                                         ChatScreen(
                                             store = current,
                                             workspace = workspace,
@@ -294,7 +302,12 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                 FloatingChatHeader(
                                                     name = agentDisplayName(agentName),
                                                     line = ActivityLine.of(activity[current.sessionId]),
-                                                    topic = if (current.blank) stringResource(R.string.new_chat) else chat?.takeIf { !it.main }?.let { chatTitle(it) },
+                                                    topic = when {
+                                                        current.blank -> stringResource(R.string.new_chat)
+                                                        chat == null -> session?.name?.takeIf { it.isNotBlank() }
+                                                        chat.main -> null
+                                                        else -> chatTitle(chat)
+                                                    },
                                                     needsYou = needsYou,
                                                     onMenu = onMenu,
                                                     onAgent = workspace::openAgentPage,
@@ -302,7 +315,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     onCloseThread = onCloseThread,
                                                     modifier = modifier,
                                                     menuDot = !listOpen && TopicList.hasUnread(chats, besides = current.sessionId),
-                                                    onSettings = if (current.blank || chat?.archived == true) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
+                                                    onSettings = if (current.blank || isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
                                                     opening = opening,
                                                 )
                                             },
@@ -311,15 +324,20 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                 RomeUpdatedNotice(
                                                     updater = app.romeUpdate,
                                                     agentName = agentName,
-                                                    visible = task == null && agentPage == null && chatSettings == null &&
+                                                    visible = task == null && agentPage == null && search == null && chatSettings == null &&
                                                         appSettings.isEmpty() && !webSettingsShown && !drawerVisible && game == null,
                                                 )
                                             },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
-                                            footer = if (chat?.archived == true) {
-                                                { ArchivedBar(chat.id, actions) }
-                                            } else {
-                                                null
+                                            // A chat on a connection reads only too: its people speak on their platform.
+                                            footer = when {
+                                                isArchived -> {
+                                                    { ArchivedBar(current.sessionId, actions) }
+                                                }
+                                                connection != null -> {
+                                                    { ChannelChatNote(workspace, connection) }
+                                                }
+                                                else -> null
                                             },
                                         )
                                     }
@@ -329,11 +347,27 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         val onGame: (String) -> Unit = { name -> app.openGame(StackGameLaunch(backTo = name)) }
                                         store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab, onGame) } } ?: AgentPage(workspace, tab, onGame)
                                     }
+                                    entry<Screen.Search>(metadata = ScreenMotion.page) { (open) ->
+                                        SearchPage(
+                                            search = open,
+                                            drawerVisible = drawerVisible,
+                                            mainId = chats.firstOrNull { it.main }?.id,
+                                            onMenu = onMenu,
+                                            menuDot = !listOpen && TopicList.hasUnread(chats, besides = null),
+                                            onOpen = workspace::openSearchHit,
+                                        )
+                                    }
                                     entry<Screen.Task>(metadata = ScreenMotion.page) { (openTask) ->
+                                        val listed = sessions[openTask.sessionId]
+                                        val session = openTask.sessionDetails() ?: listed
+                                        val name = listed?.name?.takeIf { it.isNotBlank() } ?: session?.name?.takeIf { it.isNotBlank() }
                                         ChatScreen(
                                             store = openTask,
+                                            footer = if (session?.archivedAt != null) {
+                                                { Text(stringResource(R.string.chat_archived), Modifier.navigationBarsPadding().padding(16.dp)) }
+                                            } else null,
                                             workspace = workspace,
-                                            title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            title = { Text(name ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             navigation = {
                                                 IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
                                             },
@@ -350,6 +384,12 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
             }
         }
     }
+}
+
+@Composable
+private fun ChatStore.sessionDetails(): ChatSession? {
+    val current = state.collectAsStateWithLifecycle()
+    return remember(current) { derivedStateOf { current.value.chat } }.value
 }
 
 @Composable
@@ -437,7 +477,8 @@ fun ChatScreen(
             Box(Modifier.fillMaxSize().backdropSource(backdrop, page)) {
                 when {
                     // Before its first message a Concierge chat shows its blank page, resting on the composer.
-                    BlankChat.shows(state, store.concierge) -> BlankChatGreeting(
+                    // A chat that reads only has no composer to rest on: none.
+                    footer == null && BlankChat.shows(state, store.concierge) -> BlankChatGreeting(
                         headline = stringResource(if (main) R.string.blank_main_headline else R.string.blank_topic_headline),
                         account = account,
                         modifier = Modifier

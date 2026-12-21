@@ -25,11 +25,9 @@ export interface UseSetupOptions {
    *  account's `reconnect.start`). Given, it is used in place of
    *  `idOrKind` and `grant`. */
   startAt?: string;
-  /** Connect a new account of the service `idOrKind` names. */
-  another?: boolean;
   /** The chat that asked for the account, told once it connects. */
   chatId?: string;
-  /** Cancel the setup when the card unmounts. Defaults to `another`. */
+  /** Cancel the setup when the card unmounts. */
   cancelOnLeave?: boolean;
   /** A live setup id discovered on the connection response — the hook
    *  re-attaches to it (polls its state) instead of starting fresh. */
@@ -62,8 +60,8 @@ export interface SetupRunner {
 }
 
 export function useSetup(options: UseSetupOptions): SetupRunner {
-  const { idOrKind, grant, startAt, another, chatId, activeCid, onDone } = options;
-  const cancelOnLeave = options.cancelOnLeave ?? another ?? false;
+  const { idOrKind, grant, startAt, chatId, activeCid, onDone } = options;
+  const cancelOnLeave = options.cancelOnLeave ?? false;
   const [cid, setCid] = useState<string | null>(activeCid ?? null);
   const [state, setState] = useState<SetupState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -131,7 +129,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       const starting = (async () => {
         const result = startAt
           ? await startSetupAt(startAt, { force, chatId })
-          : await startSetup(idOrKind, grant, { force, another });
+          : await startSetup(idOrKind, grant, { force });
         if (unmountedRef.current) {
           // The card that asked went away first, so nothing could finish this
           // new account's setup.
@@ -156,17 +154,20 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       })();
       if (cancelOnLeave) trackCancellableSetupStart(starting);
     },
-    [idOrKind, grant, startAt, another, chatId, cancelOnLeave, settle],
+    [idOrKind, grant, startAt, chatId, cancelOnLeave, settle],
   );
 
   const submit = useCallback(
     (answers: Record<string, string>) => {
-      if (!cid) return;
+      // Answers go with the form they answer, so one that has passed by the
+      // time they arrive is refused, not given to the next.
+      if (!cid || state?.status !== "awaiting-input") return;
+      const { step } = state;
       setBusy(true);
       setError(null);
       const generation = generationRef.current;
       void (async () => {
-        const result = await submitSetupInput(cid, answers);
+        const result = await submitSetupInput(cid, answers, step);
         if (generation !== generationRef.current) return;
         setBusy(false);
         if (!result.ok) {
@@ -176,7 +177,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         settle(result.outcome.state);
       })();
     },
-    [cid, settle],
+    [cid, state, settle],
   );
 
   const cancel = useCallback(() => {

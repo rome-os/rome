@@ -6,12 +6,8 @@ import { domainOf, domainOfGrant, platformOf } from "./platform.js";
 import type { GrantAccount, GrantValue, PersistedCredential } from "./grant.js";
 import type { ConnectionDescriptor, ConnectionId, Credential, ProfileRecord } from "./types.js";
 
-/** Persist a live Credential's envelope. External-custody credentials (function
- *  material) persist as `{ kind: "external" }`, so the store keeps no secret. */
+/** Persist a live Credential's envelope. */
 export function toPersisted(cred: Credential): PersistedCredential {
-  if (typeof cred.material === "function") {
-    return { material: { kind: "external" }, expiresAt: cred.expiresAt };
-  }
   return { material: { kind: "inline", record: cred.material }, expiresAt: cred.expiresAt };
 }
 
@@ -74,6 +70,13 @@ export function renewedGrant(current: GrantValue, cred: Credential, now: Date): 
  *  credential is kept, inert, until a fix replaces it. */
 export function brokenGrant(current: GrantValue, reason: string, now: Date): GrantValue {
   return { ...current, state: "degraded", degraded: { at: now, reason } };
+}
+
+/** The grant a disconnect leaves until its operation is done: the same
+ *  grant, kept with its credential so a restart can run the operation
+ *  again. */
+export function disconnectingGrant(current: GrantValue): GrantValue {
+  return { ...current, state: "disconnecting" };
 }
 
 /** Whether two accounts are the same: the same platform and the platform's

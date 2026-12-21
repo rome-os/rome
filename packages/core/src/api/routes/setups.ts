@@ -5,16 +5,14 @@
 // `setup`, never here:
 //   POST /api/connections/:id/grants/:name/setup  — start or re-attach
 //   GET  /api/setups/:cid                          — poll state
-//   POST /api/setups/:cid/input                    — feed answers
+//   POST /api/setups/:cid/input                    — feed answers to a step
 //   POST /api/setups/:cid/cancel                   — cancel
 //
-// `:id` addresses the connection to grant. For a connection kind the guardian has
-// never connected there is no ledger row yet (the terminal grant mints it),
-// so `:id` may instead be a bare connection kind — an offerable placeholder. A
-// start naming the connection kind with `another: true` connects a new account of a
-// connection kind that offers several, minted the same way. Either way the setup is
-// keyed by (connection kind, grant); the manager enforces one active setup per grant
-// and re-attaches a duplicate start.
+// `:id` is a connection id, to fix that connection, or a bare connection kind,
+// to connect a new one, which the terminal grant mints. A kind that holds one
+// account connects a new one only while it holds none. The setup is keyed by
+// (connection id or kind, grant); the manager keeps one active setup for each
+// and re-attaches a duplicate start by the same person.
 
 import { Hono, type Context } from "hono";
 import { currentChatOwner, currentSessionActor } from "../../access/session-actor.js";
@@ -26,8 +24,7 @@ import type { ApiDeps } from "../deps.js";
 import { kindOffered } from "../kinds-on-trial.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
 import type { SetupState } from "../../connections/setup/types.js";
-import { isComposioId } from "../../connections/composio/index.js";
-import { startComposioConnection } from "./composio-connections.js";
+import { sourceOwning } from "../connection-source.js";
 
 /** The state as the wire carries it. A finished setup also carries its grant
  *  under `conferral`, the field's old name, because a dashboard tab loaded
@@ -72,11 +69,8 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
     const body = await c.req
-      .json<{ force?: unknown; another?: unknown; returnOrigin?: unknown; chatId?: unknown }>()
-      .catch(
-        () =>
-          ({}) as { force?: unknown; another?: unknown; returnOrigin?: unknown; chatId?: unknown },
-      );
+      .json<{ force?: unknown; returnOrigin?: unknown; chatId?: unknown }>()
+      .catch(() => ({}) as { force?: unknown; returnOrigin?: unknown; chatId?: unknown });
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
@@ -84,13 +78,11 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         registry: requireConnectionRegistry(deps),
         manager: requireSetupManager(deps),
         offered: kindOffered,
-        ...(deps.connectOrigins ? { origins: deps.connectOrigins } : {}),
       },
       {
         idOrKind: c.req.param("id"),
         grant: c.req.param("name"),
         force: body.force === true,
-        another: body.another === true,
         ...(startedBy ? { startedBy } : {}),
         ...(returnOrigin ? { returnOrigin } : {}),
         ...(await originOf(body.chatId)),
@@ -101,14 +93,15 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
   });
 
-  // Connect what `GET /api/connections` lists: a kind, for a new account (its
-  // first, or another), or an account, to reconnect it. The kind's descriptor
+  // Connect what `GET /api/connections` lists: a kind, for a new connection,
+  // or a connection, to fix it. The kind's descriptor
   // names the grant, so a client starts from the path it was given.
   app.post("/connections/:idOrKind/start", async (c) => {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
     const idOrKind = c.req.param("idOrKind");
-    if (isComposioId(idOrKind)) return startComposioConnection(c, deps, idOrKind);
+    const source = sourceOwning(deps.connectionSources, idOrKind);
+    if (source) return source.start(c, idOrKind);
     const registry = requireConnectionRegistry(deps);
     const account = registry.all().find((conn) => conn.id === idOrKind);
     const kind = account?.connectionKind ?? idOrKind;
@@ -138,7 +131,6 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         registry,
         manager: requireSetupManager(deps),
         offered: kindOffered,
-        ...(deps.connectOrigins ? { origins: deps.connectOrigins } : {}),
       },
       {
         ...(await originOf(body.chatId)),
@@ -146,7 +138,6 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         grant: descriptor.grant,
         // Cancels the live setup and starts over, as the grant's setup route does.
         force: body.force === true,
-        another: !account && registry.find(kind).some((conn) => conn.state() !== null),
         ...(startedBy ? { startedBy } : {}),
         ...(returnOrigin ? { returnOrigin } : {}),
       },
@@ -171,13 +162,19 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     if (blocked) return blocked;
     const manager = requireSetupManager(deps);
     const body = await c.req
-      .json<{ answers?: unknown }>()
-      .catch(() => ({}) as { answers?: unknown });
+      .json<{ answers?: unknown; step?: unknown }>()
+      .catch(() => ({}) as { answers?: unknown; step?: unknown });
     const answers =
       body.answers && typeof body.answers === "object" && !Array.isArray(body.answers)
         ? (body.answers as Record<string, string>)
         : {};
-    const pending = manager.provideInput(c.req.param("cid"), answers);
+    // The form these answers are for; a client that names none answers the
+    // one shown now.
+    if (body.step !== undefined && !Number.isInteger(body.step)) {
+      return c.json({ error: "step must be a whole number." }, 400);
+    }
+    const step = body.step as number | undefined;
+    const pending = manager.provideInput(c.req.param("cid"), answers, step);
     if (!pending) return c.json({ error: "Unknown setup." }, 404);
     const outcome = await pending;
     c.header("Cache-Control", "no-store");
@@ -236,7 +233,6 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         cid: resumed.cid,
         connectionKind: resumed.connectionKind,
         service: resumed.connectionKind,
-        ...(resumed.returnOrigin ? { returnOrigin: resumed.returnOrigin } : {}),
         ...outcome,
         state: wireState(outcome.state),
       },

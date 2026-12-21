@@ -267,9 +267,6 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
 
 function lineScheme(): AuthScheme {
   return {
-    async obtain(): Promise<Credential> {
-      throw new Error("A LINE account is connected through its setup.");
-    },
     // A refused id and secret need the guardian to paste them again.
     async renew() {
       return "needs-fix";

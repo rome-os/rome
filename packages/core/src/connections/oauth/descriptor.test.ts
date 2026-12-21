@@ -210,14 +210,12 @@ describe.each(
     // A mail Actor is built only after authorization.
     expect(conn.act).toBeNull();
     expect(conn.isUnlocked("chat")).toBe(false);
-    expect(conn.watch).toBeNull();
     expect(conn.status()).toEqual({
       chat: { state: "unsupported" },
       act:
         provider === "google" || provider === "microsoft" || provider === "notion"
           ? { state: "needs-auth", missingGrants: [grant] }
           : { state: "unsupported" },
-      watch: { state: "unsupported" },
     });
   });
 

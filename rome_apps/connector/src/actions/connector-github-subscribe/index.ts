@@ -15,7 +15,7 @@ import { resolveInstanceWebhookUrl } from "../../api/github-webhook.js";
 import { resolveRelayDepositUrl } from "../../api/relay-webhook.js";
 import { SettingsStore } from "../../api/settings-store.js";
 import { buildTopic } from "../../api/topic.js";
-import { romeManagedConnectHint } from "../../shared.js";
+import { romeManagedNotConnected } from "../../shared.js";
 import { withGithubHookLock } from "../github-hook-lock.js";
 import {
   createGithubHookClient,
@@ -174,7 +174,8 @@ export async function resolveGithubHookSetup(
   // we register the hook with the guardian's own OAuth token and verify
   // deliveries ourselves. No `connector:connector_connect`.
   const token = await readGithubOAuthToken();
-  if (!token) return { ok: false, error: romeManagedConnectHint("github") };
+  if (!token)
+    return { ok: false, error: romeManagedNotConnected("github", "github_not_connected") };
   const relayDepositUrl = await resolveRelayDepositUrl(deps.appContext.repositories.settings);
   if (!relayDepositUrl) return { ok: false, error: MISSING_RELAY_ERROR };
   return {

@@ -15,6 +15,7 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
     "agent",
     "apps",
     "chats",
+    "composio",
     "concierge",
     "connections",
     "favors",
@@ -26,6 +27,7 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   ],
   apps: ["access", "instance"],
   chats: ["access", "agent", "apps", "connections", "identity", "participation"],
+  composio: ["apps", "instance"],
   concierge: ["access", "agent", "apps", "chats", "connections", "instance", "routines", "webchat"],
   connections: ["apps", "desktops", "instance"],
   desktops: ["access", "instance"],
@@ -64,6 +66,10 @@ const REASONS: Record<string, string> = {
     "A favor request never names a chat or an account, so no file in favors/ imports chats/.",
   "favors-never-imports-connections":
     "A favor request never names a connection, so no file in favors/ imports connections/.",
+  "composio-never-imports-connections":
+    "Composio keeps its connections on Rome Cloud's gateway, apart from Connections, and the API layer lists both, so no file in composio/ imports connections/. Tracked in rome-os/rome#3802.",
+  "connections-never-imports-composio":
+    "Connections never knows Composio exists: the API layer lists Composio's services beside Rome's own kinds, so no file in connections/ imports composio/. Tracked in rome-os/rome#3802.",
   "connections-never-imports-chats":
     "A connection only translates what the platform says into its own Message. Chats records it and decides who said it, so no file in connections/ imports chats/.",
   "connections-never-imports-participation":
@@ -156,6 +162,7 @@ const CHANNEL_MESSAGE = "chats/connected-accounts/channel-message.ts";
 const CONNECTIONS_KERNEL = new Set([
   "connections/registry.ts",
   "connections/grant-machine.ts",
+  "connections/actor/disconnect-operation.ts",
   "connections/actor/group-actor.ts",
   "connections/actor/renewal.ts",
   "connections/connection.ts",
@@ -180,17 +187,6 @@ export const contextEntryRules: ImportRule[] = [
       !imp.from.startsWith("connections/") &&
       !isTest(imp.from) &&
       !imp.from.startsWith("test/"),
-  },
-  {
-    name: "effect-stays-in-connections",
-    description:
-      "Only Connections uses Effect, and only behind connections/index.ts, so no file outside connections/ imports effect or an @effect/ package, and neither does the Composio source in connections/composio/, which is not part of the core. Tracked in rome-os/rome#3802.",
-    rejects: (imp) =>
-      imp.kind === "package" &&
-      (imp.specifier === "effect" ||
-        imp.specifier.startsWith("effect/") ||
-        imp.specifier.startsWith("@effect/")) &&
-      (!imp.from.startsWith("connections/") || imp.from.startsWith("connections/composio/")),
   },
   {
     name: "channel-message-built-in-one-place",
@@ -221,18 +217,6 @@ export const contextEntryRules: ImportRule[] = [
  * with the files they import there, until ZHA-230 moves the work out.
  */
 const CONNECTIONS_PENDING: ReadonlyArray<{ from: string; to: readonly string[]; why: string }> = [
-  {
-    from: "connections/app-chats.ts",
-    to: [
-      "chats/storage/message.ts",
-      "chats/connected-accounts/connected-account.ts",
-      "chats/storage/chat.ts",
-      "chats/storage/chat-repository.ts",
-      "chats/storage/message-repository.ts",
-      "chats/storage/place.ts",
-    ],
-    why: "Listing an app's chats reads Chats' storage, until it moves to Chats.",
-  },
   {
     from: "connections/channel-chat.ts",
     to: ["chats/storage/chat-repository.ts", "chats/storage/place.ts"],

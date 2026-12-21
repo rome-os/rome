@@ -48,11 +48,10 @@ describe("scenario 1: chat unlocked by its grant", () => {
 
     expect(conn.isUnlocked("chat")).toBe(true);
     expect(conn.act).toBeNull();
-    expect(conn.watch).toBeNull();
     expect(talkerFactory.instances).toHaveLength(1);
   });
 
-  it("status reports unlocked for talk, unsupported for act/watch", async () => {
+  it("status reports unlocked for talk, unsupported for act", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
     const { descriptor, validCredential } = makePasteTalk();
@@ -64,7 +63,6 @@ describe("scenario 1: chat unlocked by its grant", () => {
 
     expect(s.chat).toEqual({ state: "unlocked" });
     expect(s.act).toEqual({ state: "unsupported" });
-    expect(s.watch).toEqual({ state: "unsupported" });
   });
 
   it("onUnlocked fires when registered before connect", async () => {
@@ -119,18 +117,6 @@ describe("scenario 2: needs-auth precision", () => {
     expect(s.chat).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
   });
 
-  it("watch status reports needs-auth with [bot] before any grant", async () => {
-    const ledger = makeLedger();
-    const reg = makeRegistry(ledger);
-    const { descriptor } = makeBotAll();
-    reg.register(descriptor);
-
-    const conn = await reg.connect("fake-discord");
-    const s = conn.status();
-
-    expect(s.watch).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
-  });
-
   it("act status reports needs-auth with [bot] before any grant", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
@@ -143,7 +129,7 @@ describe("scenario 2: needs-auth precision", () => {
     expect(s.act).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
   });
 
-  it("after bot import: talk, watch and act are unlocked", async () => {
+  it("after bot import: talk and act are unlocked", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
     const { descriptor, botCredential } = makeBotAll();
@@ -155,11 +141,10 @@ describe("scenario 2: needs-auth precision", () => {
     const s = conn.status();
 
     expect(s.chat).toEqual({ state: "unlocked" });
-    expect(s.watch).toEqual({ state: "unlocked" });
     expect(s.act).toEqual({ state: "unlocked" });
   });
 
-  it("talk, watch and act handles are non-null after bot import", async () => {
+  it("talk and act handles are non-null after bot import", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
     const { descriptor, botCredential } = makeBotAll();
@@ -169,7 +154,6 @@ describe("scenario 2: needs-auth precision", () => {
     await reg.giveGrant(conn.connectionKind, conn.id, "bot", botCredential());
 
     expect(conn.isUnlocked("chat")).toBe(true);
-    expect(conn.watch).not.toBeNull();
     expect(conn.act).not.toBeNull();
   });
 });
@@ -191,24 +175,24 @@ describe("scenario 3: import unlocks + fires onUnlocked", () => {
     expect(conn.auth.grants()["bot"]).toBe("authorized");
   });
 
-  it("onUnlocked fires for talk and watch after bot import", async () => {
+  it("onUnlocked fires for talk and act after bot import", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
     const { descriptor, botCredential } = makeBotAll();
     reg.register(descriptor);
 
     const talkFired: Connection[] = [];
-    const watchFired: Connection[] = [];
+    const actFired: Connection[] = [];
     reg.onUnlocked("chat", (c) => talkFired.push(c));
-    reg.onUnlocked("watch", (c) => watchFired.push(c));
+    reg.onUnlocked("act", (c) => actFired.push(c));
 
     const conn = await reg.connect("fake-discord");
     await reg.giveGrant(conn.connectionKind, conn.id, "bot", botCredential());
 
     expect(talkFired).toHaveLength(1);
     expect(talkFired[0].id).toBe(conn.id);
-    expect(watchFired).toHaveLength(1);
-    expect(watchFired[0].id).toBe(conn.id);
+    expect(actFired).toHaveLength(1);
+    expect(actFired[0].id).toBe(conn.id);
   });
 
   it("onUnlocked fires ONCE per cap (not twice) for a single import", async () => {

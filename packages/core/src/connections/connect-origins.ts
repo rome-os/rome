@@ -1,7 +1,9 @@
 // Where connecting a kind started: who pressed Connect, and in which chat,
-// kept from the start until its account connects, so what Rome posts once it
-// is connected goes to that person, in that chat. Kept in memory, as setups
-// are: a restart in between posts to the guardian's main chat.
+// so what Rome posts once its account connects goes to that person, in that
+// chat. A setup keeps its own and its grant's event carries it; a connect
+// through Rome Cloud's own pages leaves it here when it starts. Kept in
+// memory, as setups are: a restart in between posts to the guardian's main
+// chat.
 
 /** Who started connecting a kind, and from which chat. */
 export interface ConnectOrigin {
@@ -12,9 +14,10 @@ export interface ConnectOrigin {
 }
 
 /**
- * How long a start waits for its account. Kept by kind, the latest start
- * winning: two people connecting one kind within this window is the case it
- * gets wrong, so it is kept short.
+ * How long a connect through Rome Cloud's own pages waits for its account.
+ * Kept by kind, the latest start winning: two people connecting one kind that
+ * way within this window is the case it gets wrong, so it is kept short.
+ * A setup keeps its own and is not kept here.
  */
 const ORIGIN_TTL_MS = 10 * 60_000;
 
@@ -26,7 +29,8 @@ export class ConnectOrigins {
     this.#now = now;
   }
 
-  /** A connect of `kind` started; the latest start of a kind wins. */
+  /** A connect of `kind` through Rome Cloud's own pages started; the latest
+   *  start of a kind wins. */
   remember(kind: string, origin: ConnectOrigin): void {
     this.#byKind.set(kind, { ...origin, at: this.#now() });
   }
