@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { toast } from "sonner";
 import { takeLoginReturn } from "@/lib/login-return";
 import { submitSetupReturn } from "@/lib/setup-api";
 import { installPageAfterConnect } from "@/lib/github-app-install-after-connect";
@@ -9,8 +8,6 @@ import { installPageAfterConnect } from "@/lib/github-app-install-after-connect"
 interface OAuthRedeemPayload {
   nextPath?: string;
   error?: string;
-  /** The redeem reached another account and ended the connection. */
-  ended?: boolean;
 }
 
 /** The connections list — where a return leg lands when it cannot name the
@@ -34,9 +31,7 @@ function connectionPath(connectionKind: string | undefined): string {
  *  while it redeems, and the redeem or the grant commit can still fail —
  *  delivery is the most this page can honestly report. */
 type ReturnOutcome =
-  /** `ended` when the setup's fix reached another account, so it ended the
-   *  connection it fixed and started one to that account. */
-  | { redirect: string; ended?: boolean }
+  | { redirect: string }
   /** A connect of Rome's GitHub App that reaches no installation: GitHub's
    *  page that installs it. `redirect` is the connection's page, where Back
    *  from GitHub returns. */
@@ -137,8 +132,7 @@ function handleOAuthReturnOnce(
       // Rome's GitHub App reaches only the repositories it is installed on. A
       // connect that reaches none goes on to install it from this tab.
       if (returned.connectionKind === "github_app" && (await hasDashboardSession())) {
-        const ended = returned.state?.status === "done" && Boolean(returned.state.grant?.ended);
-        const next = ended ? null : await installPageAfterConnect(returned.cid, returned.state);
+        const next = await installPageAfterConnect(returned.cid, returned.state);
         const redirect = connectionPath(returned.connectionKind);
         if (next && "install" in next) return { install: next.install, redirect };
         // The card lists only setups still running, so a redeem that failed
@@ -167,10 +161,7 @@ function handleOAuthReturnOnce(
     // The server names "/" for a plain sign-in; the page the guardian was
     // sent to /login from wins over it. /onboard and connection pages stand.
     const nextPath = payload?.nextPath || "/";
-    return {
-      redirect: nextPath === "/" ? takeLoginReturn() : nextPath,
-      ...(payload?.ended ? { ended: true } : {}),
-    };
+    return { redirect: nextPath === "/" ? takeLoginReturn() : nextPath };
   })().catch((error) => {
     returnHandlers.delete(key);
     throw error;
@@ -276,8 +267,6 @@ export default function CallbackPage() {
           window.location.assign(outcome.install);
           return;
         }
-        // A sign-in whose redeem fixed an account ended the connection it fixed.
-        if (outcome.ended) toast(t("connections.accounts.endedAnother", { ns: "settings" }));
         navigate(outcome.redirect, { replace: true });
       } catch (returnError) {
         if (cancelled) return;

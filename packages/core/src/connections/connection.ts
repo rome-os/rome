@@ -84,7 +84,7 @@ export function sameAccount(a: GrantAccount, b: GrantAccount): boolean {
 
 /** Whether `held`, the grant a connection holds, reaches an account and
  *  `account`, the one a fix reaches, is another. A connection's account never
- *  changes, so such a fix ends the connection and starts a new one. A revoked
+ *  changes, so such a fix is refused. A revoked
  *  grant reaches none, so it never does. */
 export function reachesAnotherAccount(
   descriptor: ConnectionDescriptor,

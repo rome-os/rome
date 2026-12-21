@@ -336,34 +336,6 @@ describe("TileConnect", () => {
     expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
   });
 
-  it("says a fix reached another account when that connect lands just before Cancel", async () => {
-    // Only the cancel answers done, so no poll can be what hears it.
-    const presenting: SetupState = {
-      status: "presenting",
-      view: { title: "Scan with WhatsApp", qr: "data:image/png;base64,AAAA" },
-    };
-    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = String(input);
-      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-      if (url.endsWith("/start"))
-        return json({ cid: "cid-2", state: presenting, reattached: false });
-      if (url.endsWith("/cancel")) {
-        return json({ state: { status: "done", grant: { connectionId: "new", ended: "old" } } });
-      }
-      return json({ state: presenting });
-    });
-    rs.mocked(toast).mockClear();
-    renderTile("whatsapp", true);
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect WhatsApp" }));
-    const dialog = await screen.findByRole("dialog");
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-
-    await waitFor(() =>
-      expect(toast).toHaveBeenCalledWith(expect.any(String), { id: "setup-ended:old" }),
-    );
-  });
-
   it("says so when it could not cancel a setup that is still live", async () => {
     const presenting: SetupState = {
       status: "presenting",

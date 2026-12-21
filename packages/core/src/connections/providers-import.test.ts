@@ -333,26 +333,18 @@ describe.each(BUNDLES)("importProviderBundle [%s]", (provider, grant, bundle) =>
 });
 
 describe("a sign-in fix that reaches another account", () => {
-  it("ends the connection to the first account and starts one to the other", async () => {
+  it("refuses a connect that reaches another account, and keeps the first", async () => {
     const registry = makeRegistry(freshDb());
     await importProviderBundle(registry, "github", { accessToken: "gho-1" }, { subject: "42" });
     const [first] = registry.find("github");
 
-    const ended: string[] = [];
-    await importProviderBundle(
-      registry,
-      "github",
-      { accessToken: "gho-2" },
-      { subject: "99" },
-      { onEnded: (id) => ended.push(id) },
-    );
+    await expect(
+      importProviderBundle(registry, "github", { accessToken: "gho-2" }, { subject: "99" }),
+    ).rejects.toThrow(/connected to another account/);
 
-    expect(ended).toEqual([first!.id]);
-    const connections = registry.find("github");
-    expect(connections).toHaveLength(1);
-    expect(connections[0]!.id).not.toBe(first!.id);
+    expect(registry.find("github").map((connection) => connection.id)).toEqual([first!.id]);
     const rec = await grantProfile(registry, "github");
-    expect(rec?.profile).toMatchObject({ subject: "99" });
+    expect(rec?.profile).toMatchObject({ subject: "42" });
   });
 
   it("leaves the connection alone when a sign-in to Rome reaches another account", async () => {

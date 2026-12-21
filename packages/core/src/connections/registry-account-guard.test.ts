@@ -65,7 +65,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
-  it("ends a Connection whose fix reaches another bot, and starts one to that bot", async () => {
+  it("refuses a fix that reaches another bot, and leaves the Connection as it was", async () => {
     const db = createTestDb();
     const ledger = new DrizzleConnectionsRepository(db.db);
     const events: string[] = [];
@@ -79,67 +79,16 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
       events.length = 0;
 
-      const next = await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-9"), {
-        botId: "900",
-      });
+      await expect(
+        registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-9"), { botId: "900" }),
+      ).rejects.toThrow(/connected to another account/);
 
-      expect(next.id).not.toBe(first.id);
-      expect(events).toEqual([`disconnected:${first.id}`, `connected:${next.id}`]);
-      expect(registry.all().map((connection) => connection.id)).toEqual([next.id]);
-      await expect(ledger.grantOf(first.id)).resolves.toBeNull();
-      await expect(ledger.grantOf(next.id)).resolves.toMatchObject({
-        account: { accountId: "900" },
+      expect(events).toEqual([]);
+      expect(registry.all().map((connection) => connection.id)).toEqual([first.id]);
+      await expect(ledger.grantOf(first.id)).resolves.toMatchObject({
+        account: { accountId: "100" },
       });
-      expect(first.isUnlocked("chat")).toBe(false);
-      expect(next.isUnlocked("chat")).toBe(true);
-    } finally {
-      db.close();
-    }
-  });
-
-  it("lets a renewal in flight on the ended Connection finish, and never revives it", async () => {
-    let finishRenewal: (cred: Credential) => void = () => {};
-    const { descriptor } = { descriptor: botIdDescriptor() };
-    const slowRenew: ConnectionDescriptor = {
-      ...descriptor,
-      auth: {
-        ...descriptor.auth,
-        renew: () =>
-          new Promise<Credential>((resolve) => {
-            finishRenewal = resolve;
-          }),
-      },
-    };
-    const db = createTestDb();
-    const ledger = new DrizzleConnectionsRepository(db.db);
-    const registry = new ConnectionRegistry({ repository: ledger });
-    registry.register(slowRenew);
-    try {
-      const first = await registry.connect(SERVICE);
-      const expiring: Credential = {
-        material: { token: "t-1" },
-        expiresAt: new Date(Date.now() + 1_000),
-      };
-      await registry.giveGrant(SERVICE, first.id, "bot", expiring, { botId: "100" });
-      const renewal = registry.renewExpiring(60_000);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-
-      const fix = registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-9"), {
-        botId: "900",
-      });
-      // Give the fix every chance to commit before the renewal answers.
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      finishRenewal(credentialFor("t-1-renewed"));
-      const next = await fix;
-      await renewal;
-
-      expect(registry.all().map((connection) => connection.id)).toEqual([next.id]);
-      await expect(ledger.grantOf(first.id)).resolves.toBeNull();
-      expect(first.isUnlocked("chat")).toBe(false);
-      expect(next.isUnlocked("chat")).toBe(true);
-      await expect(ledger.grantOf(next.id)).resolves.toMatchObject({
-        account: { accountId: "900" },
-      });
+      expect(first.isUnlocked("chat")).toBe(true);
     } finally {
       db.close();
     }
@@ -150,19 +99,12 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
-      const ended: string[] = [];
 
-      const next = await registry.giveGrant(
-        SERVICE,
-        undefined,
-        "bot",
-        credentialFor("t-9"),
-        { botId: "900" },
-        { onEnded: (id) => ended.push(id) },
-      );
+      const next = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-9"), {
+        botId: "900",
+      });
 
       expect(next.id).not.toBe(first.id);
-      expect(ended).toEqual([]);
       expect(
         registry
           .all()
@@ -174,31 +116,22 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
-  it("tells the caller which Connection it ended, when it filled a single-account kind's own", async () => {
+  it("refuses a grant that addresses no Connection of a single-account kind and reaches another bot", async () => {
     const db = createTestDb();
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(db.db),
     });
     registry.register({ ...botIdDescriptor(), severalAccounts: false });
-    const close = db.close;
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
-      const ended: string[] = [];
 
-      const next = await registry.giveGrant(
-        SERVICE,
-        undefined,
-        "bot",
-        credentialFor("t-9"),
-        { botId: "900" },
-        { onEnded: (id) => ended.push(id) },
-      );
-
-      expect(next.id).not.toBe(first.id);
-      expect(ended).toEqual([first.id]);
+      await expect(
+        registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-9"), { botId: "900" }),
+      ).rejects.toThrow(/connected to another account/);
+      expect(registry.all().map((connection) => connection.id)).toEqual([first.id]);
     } finally {
-      close();
+      db.close();
     }
   });
 
@@ -320,7 +253,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
-  it("reports the Connection a fix's setup ended when it reached another bot", async () => {
+  it("fails a fix's setup that reaches another bot with the guardian-readable reason", async () => {
     const pasteBot: SetupFn = async (interact) => {
       const { token, botId } = await interact.prompt({
         fields: [
@@ -343,95 +276,13 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       const fix = await manager.start({ connectionKind: SERVICE, connectionId: first.id }, "bot");
       const outcome = await manager.provideInput(fix.cid, { token: "t-9", botId: "900" });
 
-      const [next] = registry.all();
-      expect(next!.id).not.toBe(first.id);
-      expect(outcome?.state).toEqual({
-        status: "done",
-        grant: { connectionId: next!.id, ended: first.id },
+      expect(outcome?.state).toMatchObject({
+        status: "failed",
+        reason: expect.stringMatching(/connected to another account/),
       });
+      expect(registry.all().map((connection) => connection.id)).toEqual([first.id]);
     } finally {
       close();
-    }
-  });
-
-  it("ends the connection a fix started when a disconnect waited on that fix", async () => {
-    let releaseWrite: () => void = () => {};
-    const writing = new Promise<void>((resolve) => {
-      releaseWrite = resolve;
-    });
-    let syncs = 0;
-    const db = createTestDb();
-    const registry = new ConnectionRegistry({
-      repository: new DrizzleConnectionsRepository(db.db),
-    });
-    registry.register({
-      ...botIdDescriptor(),
-      // The fix's custody writes slowly, so the fix is still running when the
-      // disconnect arrives.
-      custody: {
-        sync: () => (syncs++ === 1 ? writing : Promise.resolve()),
-        clear: async () => {},
-      },
-    });
-    try {
-      const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
-
-      const fix = registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-9"), {
-        botId: "900",
-      });
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      const disconnect = registry.disconnect(first.id);
-      releaseWrite();
-      await fix;
-      await disconnect;
-
-      expect(registry.all()).toEqual([]);
-    } finally {
-      db.close();
-    }
-  });
-
-  it("ends the last connection a run of fixes started when a disconnect waited on them", async () => {
-    let releaseWrite: () => void = () => {};
-    const writing = new Promise<void>((resolve) => {
-      releaseWrite = resolve;
-    });
-    let syncs = 0;
-    const db = createTestDb();
-    const registry = new ConnectionRegistry({
-      repository: new DrizzleConnectionsRepository(db.db),
-    });
-    registry.register({
-      ...botIdDescriptor(),
-      severalAccounts: false,
-      custody: {
-        sync: () => (syncs++ === 1 ? writing : Promise.resolve()),
-        clear: async () => {},
-      },
-    });
-    try {
-      const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
-
-      // Two grants that address no connection, as a provider redeem does, each
-      // reaching another bot: 100 is ended for 900, then 900 for 901.
-      const toSecond = registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-9"), {
-        botId: "900",
-      });
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      const toThird = registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-10"), {
-        botId: "901",
-      });
-      const disconnect = registry.disconnect(first.id);
-      releaseWrite();
-      await toSecond;
-      await toThird;
-      await disconnect;
-
-      expect(registry.all()).toEqual([]);
-    } finally {
-      db.close();
     }
   });
 
@@ -498,7 +349,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
-  it("ends a Connection the boot pass left without an account when its fix reaches another bot", async () => {
+  it("refuses a fix to another bot on a Connection the boot pass left without an account", async () => {
     const { ledger, registry, close } = setupRegistry();
     try {
       const first = await registry.connect(SERVICE);
@@ -506,11 +357,9 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       // As for the later of two connections that reached one account.
       await updateGrant(ledger, first.id, (current) => ({ ...current, account: undefined }));
 
-      const next = await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-9"), {
-        botId: "900",
-      });
-
-      expect(next.id).not.toBe(first.id);
+      await expect(
+        registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-9"), { botId: "900" }),
+      ).rejects.toThrow(/connected to another account/);
     } finally {
       close();
     }

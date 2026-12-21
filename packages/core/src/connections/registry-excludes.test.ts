@@ -72,7 +72,7 @@ describe("ConnectionRegistry.giveGrant excludes", () => {
     }
   });
 
-  it("lands a grant only after the other kind's disconnect has cleared what they share", async () => {
+  it("writes a grant's copies only after the other kind's disconnect has cleared what they share", async () => {
     const { registry, grantOf, granted, close } = setupRegistry();
     try {
       await grantOf(A);
@@ -81,7 +81,7 @@ describe("ConnectionRegistry.giveGrant excludes", () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       const granting = grantOf(B);
       await new Promise((resolve) => setTimeout(resolve, 5));
-      expect(granted(B)).toBe(false);
+      expect(order).toEqual([]);
       releaseClear();
       await disconnecting;
       await granting;

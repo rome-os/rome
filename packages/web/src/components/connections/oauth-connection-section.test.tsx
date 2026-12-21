@@ -1,7 +1,6 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import * as sonner from "sonner";
 import i18n from "@/i18n";
 import { OAuthConnectionSection } from "@/components/connections/oauth-connection-section";
 import { SoleSlotScope } from "@/components/connection-slot-card";
@@ -344,27 +343,6 @@ describe("OAuthConnectionSection", () => {
     expect(photo?.getAttribute("src")).toBe(avatarUrl);
     expect(photo?.getAttribute("alt")).toBe("");
     expect(avatar?.querySelector("[data-slot=avatar-fallback]")).toBeNull();
-  });
-
-  it("says so when a reconnect reached another account and ended the connection", async () => {
-    const toast = rs.spyOn(sonner, "toast").mockImplementation(() => "t");
-    rs.spyOn(globalThis, "fetch").mockImplementation(
-      async () =>
-        new Response(
-          JSON.stringify({
-            state: {
-              status: "done",
-              grant: { connectionId: "conn-github-2", ended: "conn-github" },
-            },
-          }),
-          { status: 200 },
-        ),
-    );
-    const onRefresh = rs.fn();
-    renderSection(githubCard("authorized", { activeSetupCid: "setup-reconnect" }), { onRefresh });
-
-    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
-    expect(toast.mock.calls[0]![0]).toContain("Rome ended the connection to the earlier account");
   });
 
   it("Disconnect asks first, then revokes the grant via the registry-native DELETE and refreshes", async () => {

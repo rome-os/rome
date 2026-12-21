@@ -155,6 +155,9 @@ const CHANNEL_MESSAGE = "chats/connected-accounts/channel-message.ts";
  */
 const CONNECTIONS_KERNEL = new Set([
   "connections/registry.ts",
+  "connections/grant-machine.ts",
+  "connections/actor/group-actor.ts",
+  "connections/actor/renewal.ts",
   "connections/connection.ts",
   "connections/grant.ts",
   "connections/connection-store.ts",
@@ -170,7 +173,7 @@ export const contextEntryRules: ImportRule[] = [
   {
     name: "connections-state-through-index",
     description:
-      "Connections keeps each connection's state behind connections/index.ts, which offers plain Promises, so code outside connections/ imports none of the files that keep it: registry, connection, grant, connection-store, repository-db, expiring-renewal, disconnect, setup/manager, setup/session and setup/start. Tests and the test kit in test/ may. Tracked in rome-os/rome#3802.",
+      "Connections keeps each connection's state behind connections/index.ts, which offers plain Promises, so code outside connections/ imports none of the files that keep it: registry, grant-machine, actor/, connection, grant, connection-store, repository-db, expiring-renewal, disconnect, setup/manager, setup/session and setup/start. Tests and the test kit in test/ may. Tracked in rome-os/rome#3802.",
     rejects: (imp) =>
       imp.kind === "file" &&
       CONNECTIONS_KERNEL.has(imp.to) &&
