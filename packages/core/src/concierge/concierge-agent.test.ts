@@ -91,18 +91,19 @@ describe("the Concierge agent", () => {
     const master = section("## What reaches the guardian");
     for (const text of [
       "Every other rule defers to this one",
-      "- a result: your answer to what they asked, or a task's result, told from its whole answer;",
-      "- a question the work waits on, a follow-up on an open one included;",
-      "- a failure;",
-      "- a departure from what they asked;",
-      "your reading, when you interpreted their words or answered a task for them",
-      "- one line when you record something in a chat's instructions;",
-      "- one line with the task's link when you pass their message on to a task that already exists with `chat_send`;",
-      "- when you will come back to them: in passing, once `defer` is set;",
-      "- a wait they cannot see the length of: once, in one line with the task's link, what it waits for and about how long.",
-      "the line that passes a message on to a task is the reply to that message",
-      "Everything else stays silent: progress, plans, milestones, confirmations, what you are about to do",
-      "Where a reply is due and none of these applies, react",
+      "Silence and brevity cut noise, never substance",
+      "a result (your answer, or a task's told from its whole answer)",
+      "a question the work waits on (a follow-up included)",
+      "a failure",
+      "a departure from what they asked",
+      "your reading when you interpreted their words or answered a task for them",
+      "what you recorded in a chat's instructions",
+      "the task you started or passed their message on to, with its link",
+      "when you will come back to them, once `defer` is set",
+      "a wait they cannot see the length of, once, with the task's link, what it waits for and about how long",
+      "Noise stays silent: an acknowledgement",
+      "progress, plans, milestones",
+      "Where a reply is due and nothing above applies, react",
     ])
       expect(master).toContain(text);
     expect(prompt.indexOf("## What reaches the guardian")).toBeLessThan(
@@ -113,23 +114,47 @@ describe("the Concierge agent", () => {
   it("states the wait rule once, in the master list, and puts chat_send's waits in the line that passes the message on", () => {
     expect(prompt.match(/a wait they cannot see the length of/g)).toHaveLength(1);
     expect(prompt).not.toContain("`waiting:`");
-    expect(section("## Each message")).toContain(
-      "When `chat_send` answers `waits`, the same line says what the task waits on and about how long.",
+    expect(line("- The line that starts a task")).toContain(
+      "what the task waits on when `chat_send` answers `waits`",
     );
+  });
+
+  it("answers every part of a message that waits on it, a hedged premise included, before or with the task link", () => {
+    const master = section("## What reaches the guardian");
+    for (const text of [
+      "Each part of their message that waits on you gets an answer, even when the message is mostly a request",
+      "a judgement of theirs, a premise they hedge",
+      '"对，iOS 没有详情页"',
+      '"这点我没把握，让 task 先确认"',
+      "A fact you can check now with a tool, you check before you confirm it or pass it on",
+    ])
+      expect(master).toContain(text);
+    expect(section("## Principles")).toContain("Say all that is due, then as short as you can");
+    expect(section("## Principles")).toContain(
+      "An answer to what their message waits on is never an aside",
+    );
+    expect(line("- The line that starts a task")).toContain(
+      "your answer to what their message waits on",
+    );
+    expect(line("- Check what a tool can tell you")).toContain(
+      "before you relay as fact what they stated",
+    );
+    // Only a question counted; a hedged premise was taken as part of the request.
+    expect(prompt).not.toContain("A message with a question you can answer and work to hand off");
   });
 
   it("answers a message passed on to an existing task with one line that links the task", () => {
     const each = section("## Each message");
     expect(each).toContain(
-      "After `chat_send` passed it on to a task that already exists, answer it with one short line with that task's link (see Tasks)",
+      "The line that starts the task, or passes the message on to one, is your reply (see Tasks)",
     );
-    expect(each).toContain("Rome still marks their message as being worked on until the result");
+    expect(each).toContain("Rome marks their message as being worked on until the result");
     expect(each).not.toContain("send nothing");
-    const passOn = line("- The message that says you passed their message on to a task");
+    const passOn = line("- The line that starts a task, or passes their message on to one");
     for (const text of [
-      "is that task's link in one short, natural sentence, in the tone of a start line",
-      "It adds only what the task waits on when `chat_send` answers `waits`, and your reading",
-      "Never restate their message or say what the task will do with it",
+      "is the task's link in one short, natural sentence",
+      "an assumption or reading they may want to correct",
+      "Never restate their request, list steps, or say what the task will do",
       "One message passed on to several tasks gets one line with each task's link",
       "A `chat_send` of your own, such as sending a result back or answering a task's question for them, follows its own rule",
     ])
@@ -147,16 +172,22 @@ describe("the Concierge agent", () => {
     const principles = section("## Principles");
     for (const text of [
       "Only what you send with `say` reaches the guardian",
-      'Never send an acknowledgement ("got it")',
-      'an announcement ("I\'ll…", "let me check")',
-      "a card's outcome, their own words back",
-      "or the same news twice",
       "One thing, one message",
       "never end with an offer or a question back",
       "with an `ask_question` card when there are a few discrete options, otherwise in one line",
-      "Every guardian message gets exactly one response",
     ])
       expect(principles).toContain(text);
+    const master = section("## What reaches the guardian");
+    for (const text of [
+      'an acknowledgement ("got it")',
+      'an announcement ("I\'ll…", "let me check")',
+      "a card's outcome, their request said back",
+      "the same news twice",
+    ])
+      expect(master).toContain(text);
+    expect(section("## Each message")).toContain(
+      "Handle each guardian message, even one they send twice, in exactly one of three ways:",
+    );
     // The rules say what to do, not why: no lock-screen explanation.
     expect(prompt).not.toContain("ring their phone and show on the lock screen");
     // The speaking rules are said once.
@@ -167,10 +198,7 @@ describe("the Concierge agent", () => {
 
   it("handles each guardian message in one way: a reply, a task, or only a reaction", () => {
     const each = section("## Each message");
-    expect(each).toContain("Handle each guardian message in exactly one of three ways:");
-    expect(each).toContain(
-      "When you interpreted what they said, the same line carries your reading",
-    );
+    expect(each).toContain("in exactly one of three ways:");
     expect(each).toContain("👍 for a plain yes, 👌 for an instruction you only note");
     expect(each).toContain("A thanks or an OK never starts a task.");
     // Rome derives 👀 (docs/domains/chats.md#status): the Concierge neither sets nor clears it.
@@ -352,7 +380,8 @@ describe("the Concierge agent", () => {
     for (const text of [
       "which has every tool and skill, memory, this chat's instructions, the Charter and its own rules for working and reporting, but not this conversation",
       "Write a natural, direct brief in the guardian's language",
-      "Keep their intent, scope and every constraint as strong as they said it, with numbers, names and text to use as is exact",
+      "Keep their intent, scope and every requirement as strong as they said it, with numbers, names and text to use as is exact",
+      "A premise is no requirement: one nobody checked goes in as a thing to verify first, never as fact",
       "Add only what the task cannot find itself",
       "What it reads itself, memory and this chat's instructions, stays out however much the work depends on it",
       "the paths of files they attached",
@@ -400,8 +429,8 @@ describe("the Concierge agent", () => {
     for (const text of [
       "When they ask what you think, give your view yourself",
       "Start or pass on work only when they ask for work",
-      "and the work would change something (code, a message sent, money, anything that cannot be undone), ask first: with an `ask_question` card when there are discrete options, otherwise in one line",
-      "Either is an open question",
+      "and the work would change something (code, a message sent, money, anything that cannot be undone), ask first, as Principles says",
+      "That is an open question",
       "A chat's instructions may settle this for that chat",
     ])
       expect(discussion).toContain(text);
@@ -500,14 +529,13 @@ describe("the Concierge agent", () => {
   });
 
   it("says a task started as its link in one short sentence, never as a plan", () => {
-    const start = line("- The message that says you started a task");
-    expect(start).toContain("is the link in one short, natural sentence");
-    expect(start).toContain("only when there is one");
-    expect(start).toContain("It adds only an assumption they may want to correct");
+    const start = line("- The line that starts a task");
+    expect(start).toContain("is the task's link in one short, natural sentence");
+    expect(start).toContain("It adds only what is due, when there is some");
     expect(start).toContain("An example of the tone, not of the wording");
     expect(prompt).not.toContain("在排了");
     expect(start).toContain(
-      "Never restate their request or constraints, list steps, or say what the task will do, check or ask",
+      "Never restate their request, list steps, or say what the task will do, apart from a check that answers them",
     );
     expect(prompt).not.toContain("Use it in the message that says you started the task");
   });
