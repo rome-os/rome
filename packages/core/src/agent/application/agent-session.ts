@@ -2737,15 +2737,18 @@ class AgentSessionImpl implements AgentSession {
         this.currentSink.actor = actor;
         this.currentSink.severalPeople = true;
         const sink = this.currentSink;
-        // A turn whose commits cannot follow the person who joined it stops.
-        void this.tellTurnActs(sink).catch((error) => {
+        // A turn whose commits cannot follow the person who joined it stops,
+        // and the input that joined waits for a turn of its own.
+        return this.tellTurnActs(sink).catch((error: unknown) => {
           this.log.warn("stopped a turn: could not tell who it acts for", {
             sessionId: this.sessionId,
             error: error instanceof Error ? error.message : String(error),
           });
           void this.stopRunning("commit-author-unwritable", sink.turnId);
+          throw error;
         });
       }
+      return undefined;
     },
     // A system turn, such as an `after` input's, runs outside the queue.
     (): boolean => {

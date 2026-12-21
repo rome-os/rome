@@ -333,7 +333,7 @@ describe("who an input turn acts for", () => {
       },
       () => ({ steerUserInput: steer }),
       rs.fn(),
-      (turnId, actor) => mixed.push([turnId, actor]),
+      (turnId, actor) => void mixed.push([turnId, actor]),
     );
     const submit = (inputId: string, actor?: TurnActor, priority?: "now") =>
       queue.submit(
@@ -342,6 +342,35 @@ describe("who an input turn acts for", () => {
       );
     return { queue, submit, startedWith, mixed, steer };
   }
+
+  it("keeps another person's input back when the turn cannot name whom it acts for", async () => {
+    const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
+    const started: string[] = [];
+    const states: string[] = [];
+    const queue = new AgentInputQueue(
+      (input) => {
+        started.push(input.prompt);
+        return fakeHandle(`turn-${started.length}`);
+      },
+      () => ({ steerUserInput: steer }),
+      rs.fn(),
+      () => Promise.reject(new Error("disk full")),
+    );
+    const a = queue.submit({ inputId: "a", prompt: "a" }, { actor: guardian });
+    await queue.beforeSend(a.turnId);
+    queue.ready(a.turnId);
+    const c = queue.submit(
+      { inputId: "c", prompt: "c" },
+      { actor: visitor, onInputStatus: (status) => void states.push(status.state) },
+    );
+    await tick();
+    expect(steer).not.toHaveBeenCalled();
+    expect(states.at(-1)).toBe("queued");
+    queue.finish(a.turnId);
+    await tick();
+    expect(started).toEqual(["a", "c"]);
+    expect((await c.turn).id).toBe("turn-2");
+  });
 
   it("marks a running turn mixed when another person's input is steered into it", async () => {
     const s = actorSetup();

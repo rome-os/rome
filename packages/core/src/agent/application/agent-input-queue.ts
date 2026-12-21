@@ -111,8 +111,15 @@ export class AgentInputQueue {
     ) => AgentTurnHandle,
     private readonly provider: () => Pick<ModelSession, "steerUserInput">,
     private readonly reportError: (error: unknown) => void,
-    /** Another person's input joined running turn `turnId`: from now on it acts for `actor`. */
-    private readonly mixActors: (turnId: string, actor?: TurnActor) => void = () => {},
+    /**
+     * Another person's input joined running turn `turnId`: from now on it
+     * acts for `actor`. A promise it returns settles before that input goes
+     * to the model; a rejection keeps the input back for a turn of its own.
+     */
+    private readonly mixActors: (
+      turnId: string,
+      actor?: TurnActor,
+    ) => void | Promise<unknown> = () => {},
     /** A turn outside the queue holds the session now, so a turn the queue starts waits behind it. */
     private readonly sessionHeld: () => boolean = () => false,
   ) {}
@@ -289,12 +296,18 @@ export class AgentInputQueue {
     if (index < 0) return;
     const [entry] = this.queued.splice(index, 1);
     const joins = entry.options.actor;
+    let mixing: Promise<boolean> | undefined;
     if (
       active.mixed ? !active.actor && joins?.kind === "community" : !sameActor(joins, active.actor)
     ) {
       active.mixed = true;
       active.actor = communityActor([{ options: { actor: active.actor } }, entry]);
-      this.mixActors(active.handle.id, active.actor);
+      const mixed = this.mixActors(active.handle.id, active.actor);
+      if (mixed)
+        mixing = mixed.then(
+          () => true,
+          () => false,
+        );
     }
     active.turn = steer(active.turn, entry);
     entry.turnId = active.handle.id;
@@ -308,6 +321,15 @@ export class AgentInputQueue {
             await this.update(entry, "queued");
             this.startNext();
           }
+          return;
+        }
+        // The turn names whom it now acts for before the input reaches the
+        // model; when it cannot, the input waits for a turn of its own.
+        if (mixing && !(await mixing)) {
+          active.turn = defer(active.turn);
+          this.queued.unshift(entry);
+          await this.update(entry, "queued");
+          if (this.active !== active && !this.active && !this.closed) this.startNext();
           return;
         }
         const result = await provider.steerUserInput!({
