@@ -485,20 +485,22 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 @MainActor
 @Observable
 final class SettingsWebPages {
+    typealias CapabilityLoader = @MainActor (URLRequest) async throws -> (Data, URLResponse)
+
     let preload = SettingsWebPage()
     private(set) var supported = false
-    private let capabilitySession: URLSession
+    private let loadCapability: CapabilityLoader
     @ObservationIgnored private var capabilityRead: Task<Bool, Never>?
     @ObservationIgnored private var presentations: [UUID: SettingsWebPage] = [:]
 
-    init(capabilitySession: URLSession = .shared) {
-        self.capabilitySession = capabilitySession
+    init(loadCapability: @escaping CapabilityLoader = { try await URLSession.shared.data(for: $0) }) {
+        self.loadCapability = loadCapability
     }
 
     func checkSupport(at origin: URL) async -> Bool {
         if let capabilityRead { return await capabilityRead.value }
-        let read = Task { [weak self, capabilitySession] in
-            let answer = await Self.readCapability(at: origin, using: capabilitySession)
+        let read = Task { [weak self, loadCapability] in
+            let answer = await Self.readCapability(at: origin, using: loadCapability)
             guard !Task.isCancelled, let self else { return false }
             if let answer { self.supported = answer }
             else { self.capabilityRead = nil }
@@ -508,12 +510,12 @@ final class SettingsWebPages {
         return await read.value
     }
 
-    private static func readCapability(at origin: URL, using session: URLSession) async -> Bool? {
+    private static func readCapability(at origin: URL, using load: CapabilityLoader) async -> Bool? {
         var request = URLRequest(url: origin.appending(path: "native-settings-prerender.txt"),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
         request.httpShouldHandleCookies = false
         request.networkServiceType = .background
-        guard let (data, response) = try? await session.data(for: request),
+        guard let (data, response) = try? await load(request),
               let response = response as? HTTPURLResponse, response.url == request.url else { return nil }
         if (200..<300).contains(response.statusCode) {
             return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "rome-settings-prerender-v1"

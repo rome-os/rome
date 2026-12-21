@@ -6,11 +6,11 @@ import Testing
 @MainActor
 @Suite struct SettingsWebPageTests {
     @Test func theNewSettingsEntryRequiresTheDashboardMarker() async {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [SettingsMarkerResponse.self]
-        let session = URLSession(configuration: configuration)
-        let legacy = SettingsWebPages(capabilitySession: session)
-        let current = SettingsWebPages(capabilitySession: session)
+        let load: SettingsWebPages.CapabilityLoader = { request in
+            try settingsMarkerResponse(to: request, supported: request.url?.host == "current.rome.test")
+        }
+        let legacy = SettingsWebPages(loadCapability: load)
+        let current = SettingsWebPages(loadCapability: load)
         #expect(!legacy.supported)
         #expect(!current.supported)
         let legacySupported = await legacy.checkSupport(at: URL(string: "https://legacy.rome.test")!)
@@ -37,17 +37,20 @@ import Testing
     }
 
     @Test func anInstanceUpgradeRechecksTheMarkerInTheSameWorkspace() async {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [SettingsMarkerResponse.self]
-        SettingsMarkerResponse.resetUpgradeReads()
-        let pages = SettingsWebPages(capabilitySession: URLSession(configuration: configuration))
+        var reads = 0
+        let pages = SettingsWebPages { request in
+            reads += 1
+            return try settingsMarkerResponse(to: request, supported: reads > 1)
+        }
         let preload = pages.preload
         let origin = URL(string: "https://upgraded.rome.test")!
         let original = await pages.checkSupport(at: origin)
         let cached = await pages.checkSupport(at: origin)
         #expect(!original && !cached)
+        #expect(reads == 1)
         await pages.refreshSupport(at: origin)
         #expect(pages.supported)
+        #expect(reads == 2)
         #expect(pages.preload === preload)
     }
 
@@ -78,7 +81,7 @@ import Testing
 
     @Test func aChatDefaultSwitchNotifiesTheObservedSettingsRevision() async throws {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [SettingsMarkerResponse.self]
+        configuration.protocolClasses = [DefaultSwitchResponse.self]
         let client = APIClient(origin: URL(string: "https://switch.rome.test")!, token: { "test" }, configuration: configuration)
         let backend = LiveBackend(client: client)
         let model = AIModelStore(backend: backend)
@@ -132,38 +135,23 @@ import Testing
     }
 }
 
-private final class SettingsMarkerResponse: URLProtocol, @unchecked Sendable {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var upgradeReads = 0
+private func settingsMarkerResponse(to request: URLRequest, supported: Bool) throws -> (Data, URLResponse) {
+    let url = try #require(request.url)
+    #expect(url.path == "/native-settings-prerender.txt")
+    let response = HTTPURLResponse(url: url, statusCode: supported ? 200 : 404, httpVersion: nil, headerFields: nil)!
+    return (Data((supported ? "rome-settings-prerender-v1\n" : "").utf8), response)
+}
 
-    static func resetUpgradeReads() {
-        lock.withLock { upgradeReads = 0 }
-    }
-
+private final class DefaultSwitchResponse: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         let url = request.url!
-        if url.host() == "switch.rome.test", url.path.hasSuffix("/provider-failures/card/switch") {
-            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: Data("{}".utf8))
-            client?.urlProtocolDidFinishLoading(self)
-            return
-        }
-        let supported: Bool
-        if url.host() == "upgraded.rome.test", url.path == "/native-settings-prerender.txt" {
-            supported = Self.lock.withLock {
-                Self.upgradeReads += 1
-                return Self.upgradeReads > 1
-            }
-        } else {
-            supported = url.host() == "current.rome.test" && url.path == "/native-settings-prerender.txt"
-        }
-        let response = HTTPURLResponse(url: url, statusCode: supported ? 200 : 404, httpVersion: nil, headerFields: nil)!
+        let isSwitch = url.host() == "switch.rome.test" && url.path.hasSuffix("/provider-failures/card/switch")
+        let response = HTTPURLResponse(url: url, statusCode: isSwitch ? 200 : 404, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data((supported ? "rome-settings-prerender-v1\n" : "").utf8))
+        client?.urlProtocol(self, didLoad: Data("{}".utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 
