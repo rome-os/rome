@@ -6,12 +6,8 @@ import { domainOf, domainOfGrant, platformOf } from "./platform.js";
 import type { GrantAccount, GrantValue, PersistedCredential } from "./grant.js";
 import type { ConnectionDescriptor, ConnectionId, Credential, ProfileRecord } from "./types.js";
 
-/** Persist a live Credential's envelope. External-custody credentials (function
- *  material) persist as `{ kind: "external" }`, so the store keeps no secret. */
+/** Persist a live Credential's envelope. */
 export function toPersisted(cred: Credential): PersistedCredential {
-  if (typeof cred.material === "function") {
-    return { material: { kind: "external" }, expiresAt: cred.expiresAt };
-  }
   return { material: { kind: "inline", record: cred.material }, expiresAt: cred.expiresAt };
 }
 

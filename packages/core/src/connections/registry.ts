@@ -123,17 +123,8 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Rehydrate a live Credential from a persisted envelope. Inline custody hands
- *  back the stored record; external custody re-wraps `resolveExternal` — never
- *  grants. A `{ kind: "external" }` row without a resolver is a descriptor bug. */
-function fromPersisted(persisted: PersistedCredential, scheme: AuthScheme): Credential {
-  if (persisted.material.kind === "external") {
-    const resolve = scheme.resolveExternal;
-    if (!resolve) {
-      throw new Error("external-custody credential has no resolveExternal on its scheme");
-    }
-    return { material: resolve, expiresAt: persisted.expiresAt };
-  }
+/** Rehydrate a live Credential from a persisted envelope. */
+function fromPersisted(persisted: PersistedCredential): Credential {
   return { material: persisted.material.record, expiresAt: persisted.expiresAt };
 }
 
@@ -959,7 +950,7 @@ class ConnectionImpl implements Connection {
     if (rec.state === "authorized" && rec.credential) {
       // An expired credential loads as it is: load reads only the store, and
       // the renewal pass that starts at boot renews it.
-      this.cred = fromPersisted(rec.credential, this.descriptor.auth);
+      this.cred = fromPersisted(rec.credential);
       this.grantEpoch = rec.grantEpoch ?? null;
       this.machine = { phase: "working", credential: this.registry.issueTicket() };
     } else if (rec.state === "unauthorized") {
@@ -1608,14 +1599,10 @@ class ConnectionImpl implements Connection {
     try {
       const held = await this.store.grantOf(this.id);
       if (!held?.credential) return null;
-      const { material } = fromPersisted(held.credential, this.descriptor.auth);
+      const { material } = fromPersisted(held.credential);
       const taking = (async () => {
-        const resolved = typeof material === "function" ? await material() : material;
         if (stop.signal.aborted) return;
-        await onDisconnect(
-          { material: resolved, profile: held.profile ?? {} },
-          { signal: stop.signal },
-        );
+        await onDisconnect({ material, profile: held.profile ?? {} }, { signal: stop.signal });
       })();
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {

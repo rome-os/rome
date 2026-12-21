@@ -181,8 +181,7 @@ export class ConnectionStore implements ConnectionsRepository {
       const kept = (await this.repository.all()).filter((c) => sharing.includes(c.connectionKind));
       const holder = kept.find((c) => c.grant.state === "authorized" && c.grant.credential);
       const material = holder?.grant.credential?.material;
-      if (holder && material?.kind === "external") return;
-      if (holder && material?.kind === "inline") {
+      if (holder && material) {
         await this.custodyOf(holder.connectionKind)?.sync(
           material.record,
           holder.grant.profile ?? {},

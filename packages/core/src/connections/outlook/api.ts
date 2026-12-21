@@ -129,8 +129,7 @@ export function outlookSendMailBody(input: OutlookSendInput) {
 /** A Core-only Actor: no appAccess, no token file, and no general-purpose authenticated proxy. */
 export function createOutlookActor(credential: Credential): Actor {
   const lifetime = new AbortController();
-  const material = async (): Promise<SecretRecord> =>
-    typeof credential.material === "function" ? credential.material() : credential.material;
+  const material = async (): Promise<SecretRecord> => credential.material;
   const request = async (
     path: string,
     query?: Record<string, string | number | boolean | undefined>,
