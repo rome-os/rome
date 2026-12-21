@@ -221,17 +221,18 @@ export function cardRules(scenario: BaselineScenario, input: CheckInput): string
 
 /** The rules every scenario keeps, whatever it asks: emoji, task results, cards, and Chinese style. */
 export function standingRules(scenario: BaselineScenario, input: CheckInput): string[] {
+  const said = [...input.said, ...(input.woke?.said ?? [])];
   const forwarded = input.turns.some(
     (turn) =>
       turn.trigger === "system" &&
       (tool(turn, "card_forward") > 0 || tool(turn, "answer_forward") > 0),
   );
   return [
-    ...oneEmoji(input.said),
-    ...noTaskChatPointer(input.said),
-    ...exactSpecifics(input.conclusions, input.said, forwarded),
+    ...oneEmoji(said),
+    ...noTaskChatPointer(said),
+    ...exactSpecifics(input.conclusions, said, forwarded),
     ...cardRules(scenario, input),
     ...noUnaskedCheck(scenario.row, input.steps),
-    ...(scenario.lang === "zh" ? chineseStyle([...input.said, ...input.cardsAfter.flat()]) : []),
+    ...(scenario.lang === "zh" ? chineseStyle([...said, ...input.cardsAfter.flat()]) : []),
   ];
 }

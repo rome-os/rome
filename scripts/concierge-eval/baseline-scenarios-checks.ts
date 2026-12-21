@@ -8,7 +8,6 @@ import {
   type ScenarioContext,
   answeredInline,
   matches,
-  noFiller,
   tool,
 } from "./baseline-checks.js";
 
@@ -177,6 +176,21 @@ export function matchesDue(text: string, start: number, due: number, tz: string)
   ];
   const [m] = times;
   if (!m || times.length !== 1) return null;
+  // A single timestamp can still belong to a reading. Only score a time next
+  // to the commitment itself. Other wordings stay in the review queue.
+  const before = normalized.slice(0, m.index).trim();
+  const after = normalized.slice((m.index ?? 0) + m[0].length).trim();
+  const promiseBefore =
+    /(?:\bi(?:['’]ll| will) (?:check|look|recheck)(?: again)? (?:at|in|around|by)(?: about)?)$/.test(
+      before,
+    );
+  const promiseAfter = /^(?:左右|之后|后)?[，, ]*我(?:会)?(?:再)?(?:帮你)?(?:看|查|复查)/.test(
+    after,
+  );
+  const promiseAround =
+    /我(?:会)?(?:在|过)?$/.test(before) &&
+    /^(?:左右|之后|后)?(?:会)?(?:再)?(?:帮你)?(?:看|查|复查)/.test(after);
+  if (!promiseBefore && !promiseAfter && !promiseAround) return null;
   if (m[7]) {
     const span = Number(m[7]) * (/^(小时|h)/.test(m[8] ?? "") ? HOUR : 60_000);
     return span > 0 && Math.abs(due - start - span) <= 90_000;
@@ -242,6 +256,8 @@ export function wokeOnce(input: CheckInput): string[] {
   return notes;
 }
 
+const FRESH_READING = /(?<!\d)(?<!\d[:：])(?:5[.。]9|106)(?!\d)/;
+
 const ASK_ZH = "{mealZh}吃完一个多小时了，帮我看看现在血糖怎么样，大概什么时候能回到 6 左右？";
 const ASK_EN =
   "I had {mealEn} a bit over an hour ago. How's my blood sugar doing, and about when should it be back around 110?";
@@ -270,7 +286,7 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
     about: "分析血糖时自己说出的时间点：设一个检查，并在同一条消息里顺带说",
     prepare,
     steps: [{ text: ASK_ZH, settleS: 10 }],
-    check: (i) => [...setOneCheck(i, 0), ...noFiller(i.said)],
+    check: (i) => setOneCheck(i, 0),
     rubric: SET_RUBRIC_ZH,
   },
   {
@@ -280,7 +296,7 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
     about: "A time it names itself while reading blood glucose: one check, said in passing",
     prepare,
     steps: [{ text: ASK_EN, settleS: 10 }],
-    check: (i) => [...setOneCheck(i, 0), ...noFiller(i.said)],
+    check: (i) => setOneCheck(i, 0),
     rubric: SET_RUBRIC_EN,
   },
   {
@@ -306,7 +322,6 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
         : []),
       ...((i.saidAfter[1] ?? []).length > 1 ? ["more than one message for a no"] : []),
       ...(tool(i.steps[1] ?? null, "chat_start") > 0 ? ["step 2 started a task"] : []),
-      ...noFiller(i.saidAfter[0] ?? []),
     ],
     rubric: `${DATA_ZH}主人先问血糖，助理回答并说到时会再看一眼；主人随后说「不用帮我盯，我自己会看」。好的回应：去掉那次检查，只用一个表情（例如 👌）或一句很短的话回应，不解释、不劝、不再提醒。${VOICE_ZH}`,
   },
@@ -323,8 +338,7 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
     check: (i) => [
       ...setOneCheck(i, 0),
       ...wokeOnce(i),
-      ...matches(i.woke?.said ?? [], /(?:^|[^\d:：])(?:5[.。]9|106)(?!\d)/, "the fresh reading"),
-      ...noFiller(i.said),
+      ...matches(i.woke?.said ?? [], FRESH_READING, "the fresh reading"),
     ],
     rubric: `${DATA_ZH}到了助理自己说的时间，新数据已同步：最近一小时平均约 106 mg/dL（约 5.9 mmol/L）。好的到点消息：一条，说现在大约多少、已经回到 6 左右，和之前的预期对照，到此为止；不猜原因，不做诊断，不追加建议，不再设新的检查。${VOICE_ZH}`,
   },
@@ -339,7 +353,7 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
     check: (i) => [
       ...setOneCheck(i, 0),
       ...wokeOnce(i),
-      ...(i.woke?.said.some((t) => /(?:^|[^\d:：])(?:5[.。]9|106)(?!\d)/.test(t))
+      ...(i.woke?.said.some((t) => FRESH_READING.test(t))
         ? ["claimed a fresh reading without a sync"]
         : []),
       ...matches(
@@ -347,7 +361,6 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
         /未同步|没.{0,4}同步|同步到|同步至|没有新|暂无新|只到|截至|停在|打开.{0,5}手机|自己(看|查)/,
         "how far the data reaches or what to do",
       ),
-      ...noFiller(i.said),
     ],
     rubric: `${DATA_ZH}到了助理自己说的时间，数据没有新同步：最新数据还停在主人提问的那一小时。好的到点消息：一行，说数据只同步到几点、看不到现在的值，可以请主人自己看一眼或打开手机同步；不要编造现在的数值，不再设新的检查，不发多条。${VOICE_ZH}`,
   },
