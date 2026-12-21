@@ -27,6 +27,13 @@ describe("mentionsDateOrTime", () => {
     "三天后再看",
     "过两天再说",
     "月底前截止",
+    "下週三開會",
+    "禮拜五",
+    "今日要交",
+    "明日再說",
+    "下午三點半",
+    "三天後再看",
+    "see you tmr",
   ])("keeps %s", (text) => {
     expect(mentionsDateOrTime(text)).toBe(true);
   });

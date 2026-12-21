@@ -282,7 +282,7 @@ describe("feature-local proactive sources", () => {
         direction: "toRome",
         saidBy: { account: { id: "visitor:ann" } },
         at: new Date(NOW),
-        body: { text: "My secret date" },
+        body: { text: "My secret date is Friday" },
       },
       { id: "model", direction: "fromRome", at: new Date(NOW), body: { text: "Invented date" } },
       {
@@ -291,6 +291,13 @@ describe("feature-local proactive sources", () => {
         saidBy: { account: { id: "guardian" } },
         at: new Date(NOW),
         body: { text: "看下进度" },
+      },
+      {
+        id: "late-date",
+        direction: "toRome",
+        saidBy: { account: { id: "guardian" } },
+        at: new Date(NOW),
+        body: { text: `${"看下进度。".repeat(200)} Friday` },
       },
     ];
     const rows = await s.collect();
