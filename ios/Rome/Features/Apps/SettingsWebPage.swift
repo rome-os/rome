@@ -30,7 +30,6 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private var phase: Phase?
     @ObservationIgnored private var attempted = false
-    @ObservationIgnored private var probe = UUID()
     @ObservationIgnored private var web: WKWebView?
     @ObservationIgnored private weak var backgroundHost: UIView?
     @ObservationIgnored private weak var sheetHost: UIView?
@@ -67,20 +66,10 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    func prepare(in session: Session) async {
-        guard !attempted, backgroundHost?.window != nil,
-              session.cookie?.name == InstanceSession.guardianCookie else { return }
+    func prepare(in session: Session) {
+        guard !attempted, backgroundHost?.window != nil, let cookie = session.cookie,
+              cookie.name == InstanceSession.guardianCookie else { return }
         attempted = true
-        let probe = self.probe
-        var capability = URLRequest(url: session.origin.appending(path: "native-settings-prerender.txt"),
-                                    cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
-        capability.httpShouldHandleCookies = false
-        capability.networkServiceType = .background
-        guard let (data, response) = try? await URLSession.shared.data(for: capability),
-              let response = response as? HTTPURLResponse, response.statusCode == 200, response.url == capability.url,
-              String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "rome-settings-prerender-v1",
-              !Task.isCancelled, self.probe == probe, backgroundHost?.window != nil,
-              let cookie = session.cookie, cookie.name == InstanceSession.guardianCookie else { return }
         self.session = session
         preparedCookie = cookie
         preparedAccountRevision = session.aiModel.accountRevision
@@ -101,7 +90,6 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard presentation != id else { return }
         let url = Self.canonical(url, origin: session.origin)
         attempted = true
-        probe = UUID()
         expiration?.cancel()
         presentation = id
         target = url
@@ -139,7 +127,6 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func reset() {
-        probe = UUID()
         dropWeb()
         session = nil
         presentation = nil
@@ -458,11 +445,49 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 }
 
-/// A workspace prepares one document. Each visible sheet owns its page until it closes.
+/// The workspace keeps its Dashboard capability and one preparation attempt.
+/// Each visible sheet owns its page until it closes.
 @MainActor
+@Observable
 final class SettingsWebPages {
     let preload = SettingsWebPage()
-    private var presentations: [UUID: SettingsWebPage] = [:]
+    private(set) var supported = false
+    private let capabilitySession: URLSession
+    @ObservationIgnored private var capabilityRead: Task<Bool, Never>?
+    @ObservationIgnored private var presentations: [UUID: SettingsWebPage] = [:]
+
+    init(capabilitySession: URLSession = .shared) {
+        self.capabilitySession = capabilitySession
+    }
+
+    func checkSupport(at origin: URL) async -> Bool {
+        if let capabilityRead { return await capabilityRead.value }
+        let read = Task { [weak self, capabilitySession] in
+            let answer = await Self.readCapability(at: origin, using: capabilitySession)
+            guard !Task.isCancelled, let self else { return false }
+            if let answer { self.supported = answer }
+            else { self.capabilityRead = nil }
+            return answer == true
+        }
+        capabilityRead = read
+        return await read.value
+    }
+
+    private static func readCapability(at origin: URL, using session: URLSession) async -> Bool? {
+        var request = URLRequest(url: origin.appending(path: "native-settings-prerender.txt"),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+        request.httpShouldHandleCookies = false
+        request.networkServiceType = .background
+        guard let (data, response) = try? await session.data(for: request),
+              let response = response as? HTTPURLResponse, response.url == request.url else { return nil }
+        if (200..<300).contains(response.statusCode) {
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "rome-settings-prerender-v1"
+        }
+        if (400..<500).contains(response.statusCode), response.statusCode != 408, response.statusCode != 429 {
+            return false
+        }
+        return nil
+    }
 
     func page(for id: UUID) -> SettingsWebPage {
         if let page = presentations[id] { return page }
@@ -476,6 +501,9 @@ final class SettingsWebPages {
     }
 
     func reset() {
+        capabilityRead?.cancel()
+        capabilityRead = nil
+        supported = false
         preload.reset()
         for page in presentations.values where page !== preload { page.reset() }
     }

@@ -18,9 +18,10 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   rs.restoreAllMocks();
+  await i18n.changeLanguage("en");
 });
 
 function connection(
@@ -534,7 +535,10 @@ describe("ConnectionDetailPage — several accounts", () => {
     expect(await screen.findByText("Feishu · Sales Bot")).toBeTruthy();
   });
 
-  it("keeps an account setup open when a mobile background poll times out", async () => {
+  it.each([
+    "background poll",
+    "locale refresh",
+  ])("keeps an account setup open when a mobile %s times out", async (refresh) => {
     const timeout = new AbortController();
     const pollStarted = Promise.withResolvers<AbortSignal | null | undefined>();
     const cancel = rs.fn();
@@ -569,12 +573,19 @@ describe("ConnectionDetailPage — several accounts", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add another account" }));
     const field = await screen.findByLabelText("Bot token");
     stall = true;
-    const poll = queryClient.refetchQueries({ queryKey: ["connection-detail", "connections"] });
+    const queryKey = ["connection-detail", "connections"];
+    if (refresh === "locale refresh") await act(() => i18n.changeLanguage("zh-CN"));
+    const poll =
+      refresh === "background poll" ? queryClient.refetchQueries({ queryKey }) : undefined;
     expect(await pollStarted.promise).toBe(timeout.signal);
     await act(async () => {
       timeout.abort(new DOMException("The request timed out", "TimeoutError"));
       await poll;
     });
+    const language = refresh === "locale refresh" ? "zh-CN" : "en";
+    await waitFor(() =>
+      expect(queryClient.getQueryState([...queryKey, language])?.status).toBe("error"),
+    );
     expect(screen.getByLabelText("Bot token")).toBe(field);
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(cancel).not.toHaveBeenCalled();

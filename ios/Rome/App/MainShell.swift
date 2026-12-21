@@ -148,8 +148,9 @@ struct MainShell: View {
             guard canPrepareSettings, let origin = workspace.backend.origin else { return }
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
+            guard await workspace.settingsWeb.checkSupport(at: origin), !Task.isCancelled else { return }
             let session = SettingsWebPage.Session(backend: workspace.backend, origin: origin, appearance: model.appearance.current, aiModel: workspace.aiModel)
-            await workspace.settingsWeb.preload.prepare(in: session)
+            workspace.settingsWeb.preload.prepare(in: session)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { workspace.settingsWeb.preload.cancelPreload() }
@@ -192,6 +193,7 @@ struct MainShell: View {
         // Taken on appear too: a tap that launched the app came before this shell.
         .onChange(of: model.settingsRequest, initial: true) {
             guard let routes = model.takeSettingsRequest() else { return }
+            webSettingsPage = nil
             agentPage = nil
             page = nil
             openApp = nil
@@ -919,7 +921,7 @@ struct MainShell: View {
                 onVoice: { settingsPath.append(.voice) },
                 onFeedback: { settingsPath.append(.feedback) },
                 onLegal: { settingsPath.append(.legal($0)) },
-                onWebSettings: workspace.isGuardian && workspace.backend.origin != nil ? {
+                onWebSettings: workspace.isGuardian && workspace.settingsWeb.supported && workspace.backend.origin != nil ? {
                     webSettingsPage = workspace.backend.origin.map(InstancePages.settings)
                 } : nil,
                 onClose: { showSettings = false }

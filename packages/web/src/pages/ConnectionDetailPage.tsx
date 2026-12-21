@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -9,7 +9,11 @@ import { SettingsContentReady, SettingsRedirect } from "@/components/settings-co
 import { useSettingsBack } from "@/hooks/use-settings-back";
 import { KindDetailPane } from "@/components/connections/kind-detail";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
-import { connectionsRefreshInterval, fetchSettingsConnectionsView } from "@/lib/connections-api";
+import {
+  type ConnectionsView,
+  connectionsRefreshInterval,
+  fetchSettingsConnectionsView,
+} from "@/lib/connections-api";
 import { useActiveLocale } from "@/hooks/use-active-locale";
 import { Measure, Page, Section } from "@rome-os/ui/page";
 
@@ -38,7 +42,6 @@ function useConnections(language: string) {
   return useQuery({
     queryKey: [...CONNECTIONS_QUERY_KEY, language],
     queryFn: () => fetchSettingsConnectionsView(language),
-    placeholderData: (previous) => previous,
     refetchInterval: (query) => refreshInterval(query.state.data?.kinds),
   });
 }
@@ -50,8 +53,12 @@ export default function ConnectionDetailPage() {
 
   const language = useActiveLocale();
   const connectionsQuery = useConnections(language);
+  // A changed locale uses a fresh query. Keep the pane and its setup mounted
+  // until that query supplies a replacement view, even if its first read fails.
+  const lastView = useRef<ConnectionsView | undefined>(undefined);
+  if (connectionsQuery.data) lastView.current = connectionsQuery.data;
+  const data = connectionsQuery.data ?? lastView.current;
 
-  const loading = connectionsQuery.isPending;
   const backToList = () => navigate(BACK_TO_LIST);
   // Registered here as well as by the pane, which is absent while loading or
   // after a failed load, so Escape steps back in those states too.
@@ -74,11 +81,11 @@ export default function ConnectionDetailPage() {
     if (route !== serviceId) navigate(`${BACK_TO_LIST}/${encodeURIComponent(route)}`);
   };
 
-  if (loading) {
+  if (!data && connectionsQuery.isPending) {
     return <DetailSkeleton />;
   }
 
-  if (connectionsQuery.isLoadingError) {
+  if (!data && connectionsQuery.isLoadingError) {
     return (
       <Page>
         <SettingsContentReady />
@@ -106,8 +113,8 @@ export default function ConnectionDetailPage() {
     );
   }
 
-  const kinds = connectionsQuery.data?.kinds ?? [];
-  const connections = connectionsQuery.data?.connections ?? [];
+  const kinds = data?.kinds ?? [];
+  const connections = data?.connections ?? [];
   // The guardian's own Telegram account had this route when it showed on the
   // Telegram bot's card.
   const requested = serviceId === "telegram-user" ? "telegram_user" : serviceId;

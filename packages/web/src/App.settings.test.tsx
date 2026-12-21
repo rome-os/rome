@@ -2,9 +2,19 @@
 import { afterEach, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { IDBFactory } from "fake-indexeddb";
 import { type ReactNode, useEffect } from "react";
 import { MemoryRouter, Outlet, useLocation } from "react-router-dom";
+import { useChatDraft } from "@/components/chat/composer/use-chat-draft";
 import { markSessionRead } from "@/lib/chat-api";
+import {
+  currentAuthEpoch,
+  forgetChatDraftsForTests,
+  loadChatDrafts,
+  resetChatDraftsForTests,
+  saveChatDraft,
+  settleChatDraftWritesForTests,
+} from "@/lib/chat-draft-storage";
 import i18n, { clearExplicitAppLanguage, selectAppLanguage } from "@/i18n";
 import { prepareSettingsPrerender } from "@/lib/settings-prerender";
 import App from "./App";
@@ -19,10 +29,16 @@ rs.mock("./shell/RomeShellLayout", () => ({ RomeShellLayout: Outlet }));
 rs.mock("./pages/free/FreePage", () => ({
   default: function MainChat() {
     const { search } = useLocation();
+    const { text } = useChatDraft("concierge");
     useEffect(() => {
       void markSessionRead("concierge");
     }, []);
-    return <output aria-label="Main Chat">{search}</output>;
+    return (
+      <>
+        <output aria-label="Main Chat">{search}</output>
+        <output aria-label="Message draft">{text}</output>
+      </>
+    );
   },
 }));
 rs.mock("./pages/SettingsDialog", () => ({
@@ -52,6 +68,7 @@ const originalLocation = window.location.href;
 
 afterEach(async () => {
   cleanup();
+  await resetChatDraftsForTests();
   window.dispatchEvent(new Event("rome:settings-open"));
   window.history.replaceState(null, "", originalLocation);
   delete document.documentElement.dataset.romeSettingsPrerender;
@@ -62,7 +79,7 @@ afterEach(async () => {
   await i18n.changeLanguage("en");
 });
 
-function openPhoneSettings(url: string) {
+function openPhoneSettings(url: string, pendingChatDrafts?: Promise<void>) {
   rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeiOS/1");
   window.history.replaceState(null, "", url);
   prepareSettingsPrerender();
@@ -79,7 +96,7 @@ function openPhoneSettings(url: string) {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[window.location.pathname + window.location.search]}>
-        <App />
+        <App pendingChatDrafts={pendingChatDrafts} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -147,4 +164,29 @@ it("saves the selected language once prepared Settings is visible", async () => 
     ),
   );
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
+});
+
+it("waits for the saved draft if prepared Settings closes before drafts load", async () => {
+  rs.stubGlobal("indexedDB", new IDBFactory());
+  forgetChatDraftsForTests();
+  await loadChatDrafts();
+  saveChatDraft("concierge", { text: "Pick this up tomorrow" }, currentAuthEpoch());
+  await settleChatDraftWritesForTests();
+  forgetChatDraftsForTests();
+  const read = Promise.withResolvers<void>();
+  const drafts = read.promise.then(loadChatDrafts);
+  const { fetch } = openPhoneSettings("/settings/general?romePrerender=1", drafts);
+  const close = await screen.findByRole("button", { name: "Close Settings" });
+  act(() => window.dispatchEvent(new Event("rome:settings-open")));
+  fireEvent.click(close);
+  expect(screen.queryByLabelText("Main Chat")).toBeNull();
+  expect(fetch).not.toHaveBeenCalledWith(
+    "/api/chat/sessions/concierge/read",
+    expect.objectContaining({ method: "POST" }),
+  );
+  await act(async () => {
+    read.resolve();
+    await drafts;
+  });
+  expect((await screen.findByLabelText("Message draft")).textContent).toBe("Pick this up tomorrow");
 });

@@ -4,6 +4,7 @@ import cc.romeos.mobile.net.Http
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -22,15 +23,24 @@ internal class SettingsWebSupport(origin: String, private val scope: CoroutineSc
     private var attempted = false
 
     suspend fun check(): Boolean {
-        val read = capabilityRead ?: scope.async {
-            withContext(Dispatchers.IO) {
+        val read = capabilityRead ?: scope.async(start = CoroutineStart.LAZY) {
+            val answer = withContext(Dispatchers.IO) {
                 try {
                     client.newCall(Request.Builder().url(capability).header("Cache-Control", "no-cache").build())
-                        .execute().use { it.isSuccessful && it.peekBody(128).string().trim() == "rome-settings-prerender-v1" }
+                        .execute().use { response ->
+                            when {
+                                response.isSuccessful -> response.peekBody(128).string().trim() == "rome-settings-prerender-v1"
+                                response.code in 400..499 && response.code != 408 && response.code != 429 -> false
+                                else -> null
+                            }
+                        }
                 } catch (_: IOException) {
-                    false
+                    null
                 }
-            }.also { _supported.value = it }
+            }
+            // The workspace finishes the probe even if its Activity stops waiting for it.
+            if (answer == null) capabilityRead = null else _supported.value = answer
+            answer == true
         }.also { capabilityRead = it }
         return read.await()
     }

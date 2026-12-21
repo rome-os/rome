@@ -4,6 +4,22 @@ import Testing
 
 @MainActor
 @Suite struct SettingsWebPageTests {
+    @Test func theNewSettingsEntryRequiresTheDashboardMarker() async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SettingsMarkerResponse.self]
+        let session = URLSession(configuration: configuration)
+        let legacy = SettingsWebPages(capabilitySession: session)
+        let current = SettingsWebPages(capabilitySession: session)
+        #expect(!legacy.supported)
+        #expect(!current.supported)
+        let legacySupported = await legacy.checkSupport(at: URL(string: "https://legacy.rome.test")!)
+        let currentSupported = await current.checkSupport(at: URL(string: "https://current.rome.test")!)
+        #expect(!legacySupported)
+        #expect(currentSupported)
+        #expect(!legacy.supported)
+        #expect(current.supported)
+    }
+
     @Test func twoPresentationsOwnIndependentPages() {
         let pages = SettingsWebPages()
         let firstID = UUID()
@@ -35,4 +51,20 @@ import Testing
         #expect(SettingsWebPage.allowsPreload(URLRequest(url: preload), origin: origin))
         #expect(!SettingsWebPage.allowsPreload(URLRequest(url: general), origin: origin))
     }
+}
+
+private final class SettingsMarkerResponse: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let supported = url.host() == "current.rome.test" && url.path == "/native-settings-prerender.txt"
+        let response = HTTPURLResponse(url: url, statusCode: supported ? 200 : 404, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data((supported ? "rome-settings-prerender-v1\n" : "").utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

@@ -37,21 +37,26 @@ trackVisualViewport();
  * behind a dynamic import (see rome-os/rome#383).
  */
 export function renderApp() {
+  // Settle an account switch before reading the drafts. Standalone Settings can
+  // render first, but the shell waits for this same work before mounting Chat.
+  const drafts = new Promise<void>((resolve) => {
+    afterSettingsPrerender(() => {
+      void settleAccountSwitch()
+        .then(loadChatDrafts)
+        .then(
+          () => resolve(),
+          () => resolve(),
+        );
+    });
+  });
   if (document.documentElement.dataset.romeSettingsPrerender === "waiting") {
-    afterSettingsPrerender(prepareChatDrafts);
-    mount();
+    mount(drafts);
     return;
   }
-  // Drafts are read before the first render, so a chat opens with its draft.
-  // An account switch is settled first, so they are never the earlier account's.
-  void prepareChatDrafts().then(mount, mount);
+  void drafts.then(() => mount());
 }
 
-function prepareChatDrafts() {
-  return settleAccountSwitch().then(loadChatDrafts);
-}
-
-function mount() {
+function mount(pendingChatDrafts?: Promise<void>) {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
@@ -59,7 +64,7 @@ function mount() {
           <DashboardScaleProvider>
             <ThemeProvider>
               <GuardianTimestampProvider>
-                <App />
+                <App pendingChatDrafts={pendingChatDrafts} />
               </GuardianTimestampProvider>
             </ThemeProvider>
           </DashboardScaleProvider>

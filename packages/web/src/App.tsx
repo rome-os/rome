@@ -2,7 +2,7 @@ import { clearAllChatDrafts } from "./lib/chat-draft-storage";
 import { clearAllPinnedMessages } from "./lib/pinned-message-storage";
 import { hasSession, useAuthStateSnapshot } from "./lib/auth-state";
 import { invalidateNewChatDrafts } from "./lib/new-chat-draft-storage";
-import { Suspense, useEffect } from "react";
+import { Suspense, use, useEffect } from "react";
 import { lazy } from "./lib/lazy-with-reload";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { Toaster } from "./components/ui/sonner";
@@ -66,7 +66,12 @@ function SettingsLanguageSync() {
   return null;
 }
 
-export default function App() {
+function DashboardShell({ pendingChatDrafts }: { pendingChatDrafts?: Promise<void> }) {
+  if (pendingChatDrafts) use(pendingChatDrafts);
+  return <RomeShellLayout />;
+}
+
+export default function App({ pendingChatDrafts }: { pendingChatDrafts?: Promise<void> }) {
   const auth = useAuthStateSnapshot();
   const prerendering = useSettingsPrerender();
   useEffect(() => {
@@ -169,7 +174,7 @@ export default function App() {
                 <></>
               ) : (
                 <AuthGate>
-                  <RomeShellLayout />
+                  <DashboardShell pendingChatDrafts={pendingChatDrafts} />
                 </AuthGate>
               )
             }

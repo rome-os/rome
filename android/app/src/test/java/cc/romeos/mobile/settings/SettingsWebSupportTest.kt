@@ -38,4 +38,17 @@ class SettingsWebSupportTest {
         assertEquals(1, server.requestCount)
         assertEquals("/native-settings-prerender.txt", server.takeRequest().url.encodedPath)
     }
+
+    @Test fun aTemporaryFailureCanRecoverOnTheNextForeground() = runBlocking {
+        server.enqueue(MockResponse.Builder().code(503).build())
+        server.enqueue(MockResponse.Builder().code(200).body("rome-settings-prerender-v1").build())
+        val support = SettingsWebSupport(server.url("/").toString(), this)
+        assertFalse(support.check())
+        assertFalse(support.claimPreparation())
+        assertTrue(support.check())
+        assertTrue(support.supported.value)
+        assertTrue(support.claimPreparation())
+        assertFalse(support.claimPreparation())
+        assertEquals(2, server.requestCount)
+    }
 }
