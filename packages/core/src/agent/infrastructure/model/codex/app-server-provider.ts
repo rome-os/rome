@@ -235,10 +235,55 @@ export function turnToolOverrides(
   };
 }
 
+/**
+ * Where Codex compacts a thread, in tokens, by how its tokens are paid for.
+ * docs/concepts/sessions.md#context-compaction
+ */
+export interface CodexCompactionLimits {
+  /** On the guardian's ChatGPT subscription, which bills no long-context rate. */
+  subscription: number;
+  /**
+   * On an API credential or Rome credits, priced per token: past 272K of
+   * input, OpenAI bills a whole request at its long-context rate.
+   */
+  apiPriced: number;
+}
+
+/**
+ * Codex's own window for the models whose 90% falls short of Rome's limit, and
+ * the most `model_context_window` may raise it to. Codex compacts at the
+ * lower of the limit and 90% of the window, so a limit above 244.8K needs a
+ * bigger window on GPT-6.3 Astra.
+ */
+const CODEX_SHORT_WINDOWS: Record<string, { window: number; max: number }> = {
+  "gpt-6.3-astra": { window: 272_000, max: 872_000 },
+};
+
+/**
+ * The thread settings that put Codex's compaction point at Rome's limit for
+ * `loginKind`: the limit, and on a subscription a window wide enough that its
+ * 90% does not undercut it, rounded up to 10K.
+ */
+export function codexCompactionConfig(
+  model: string,
+  loginKind: ModelLoginKind | undefined,
+  limits: CodexCompactionLimits | undefined,
+): Record<string, number> {
+  if (!limits) return {};
+  const apiPriced = loginKind === "api_credential" || loginKind === "rome_credits";
+  const limit = apiPriced ? limits.apiPriced : limits.subscription;
+  const short = CODEX_SHORT_WINDOWS[model];
+  if (apiPriced || !short || short.window * 0.9 >= limit) {
+    return { model_auto_compact_token_limit: limit };
+  }
+  const window = Math.min(short.max, Math.ceil(limit / 0.9 / 10_000) * 10_000);
+  return { model_auto_compact_token_limit: limit, model_context_window: window };
+}
+
 function buildThreadConfigurationOverrides(
   params: ModelSessionParams,
   model: string,
-  autoCompactTokenLimit: number | undefined,
+  compaction: Record<string, number>,
 ): ThreadConfigurationOverrides {
   const tools = codexToolOverrides(
     params.config.builtinTools,
@@ -253,9 +298,7 @@ function buildThreadConfigurationOverrides(
     "tools.update_plan.enabled": true,
     ...tools.config,
   };
-  if (autoCompactTokenLimit !== undefined) {
-    config.model_auto_compact_token_limit = autoCompactTokenLimit;
-  }
+  Object.assign(config, compaction);
   if (
     params.config.externalMcpServers &&
     Object.keys(params.config.externalMcpServers).length > 0
@@ -287,10 +330,10 @@ function buildThreadConfig(
   params: ModelSessionParams,
   model: string,
   romeTools: RomeDynamicTools,
-  autoCompactTokenLimit: number | undefined,
+  compaction: Record<string, number>,
 ): ThreadStartParams {
   return {
-    ...buildThreadConfigurationOverrides(params, model, autoCompactTokenLimit),
+    ...buildThreadConfigurationOverrides(params, model, compaction),
     historyMode: "paginated",
     dynamicTools: romeTools.definitions.length > 0 ? [...romeTools.definitions] : null,
   };
@@ -538,10 +581,10 @@ interface CodexAppServerProviderOptions {
   /** The login kind Codex runs on now. AgentSession reads it when it sends each turn. */
   loginKind?: () => ModelLoginKind | undefined;
   /**
-   * The context, in tokens, Codex compacts a thread at. Codex holds it to 90%
-   * of the model's window. Absent, Codex compacts at that 90%.
+   * The context, in tokens, Codex compacts a thread at, by how its tokens are
+   * paid for. Absent, Codex compacts at 90% of the model's window.
    */
-  autoCompactTokenLimit?: number;
+  compaction?: CodexCompactionLimits;
 }
 
 interface CodexFailureClassification {
@@ -1204,7 +1247,7 @@ export class CodexAppServerProvider implements ModelProvider {
       params,
       modelName,
       romeTools,
-      this.options.autoCompactTokenLimit,
+      codexCompactionConfig(modelName, this.options.loginKind?.(), this.options.compaction),
     );
     if (inheritedFork?.isolated) threadConfig = constrainIsolatedFork(threadConfig);
 
@@ -1681,10 +1724,11 @@ export class CodexAppServerProvider implements ModelProvider {
         // not-yet-reverted turn into the child. Contamination is
         // re-checked inside the lane because a queued snapshot would
         // otherwise run immediately after the failed revert that set it.
+        const forkModel = stripLegacyReasoningSuffix(openParams.config.model);
         let forkThreadConfiguration = buildThreadConfigurationOverrides(
           openParams,
-          stripLegacyReasoningSuffix(openParams.config.model),
-          this.options.autoCompactTokenLimit,
+          forkModel,
+          codexCompactionConfig(forkModel, this.options.loginKind?.(), this.options.compaction),
         );
         if (isolated) {
           forkThreadConfiguration = constrainIsolatedFork(forkThreadConfiguration);
