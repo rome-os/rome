@@ -1558,13 +1558,14 @@ class ConnectionImpl implements Connection {
   }
 
   /** The guardian's disconnect, under the grant lock so no renewal or fault
-   *  runs beside it. A renewal a fault started asks the platform without the
-   *  lock, so the disconnect lets it land first and takes back what it
-   *  minted. Then: stop every capability and, for a kind with a take-back,
+   *  runs beside it. For a kind with a take-back: stop every capability and
    *  let it drain (at most {@link TAKE_BACK_TIMEOUT_MS}), so a live transport
-   *  never meets the token being revoked; ask the kind to take back at the platform what the
-   *  grant gave (`onDisconnect`, at most {@link TAKE_BACK_TIMEOUT_MS}); then
-   *  remove the connection as {@link disconnect} does.
+   *  never meets the token being revoked; ask the kind to take back at the
+   *  platform what the grant gave (`onDisconnect`, at most
+   *  {@link TAKE_BACK_TIMEOUT_MS}); then remove the connection as
+   *  {@link disconnect} does. What the take-back covers past Rome, such as a
+   *  token a renewal still running mints, is the kind's business: a gateway
+   *  lets go of every token it gave this instance.
    *
    *  The take-back comes before the delete so that Rome never forgets a token
    *  the platform still honours: an instance that dies between the two keeps
@@ -1572,55 +1573,32 @@ class ConnectionImpl implements Connection {
    *  again cleanly. The cost is that a failed write, after a take-back that
    *  worked, leaves the same broken connection: it reads broken, its
    *  capabilities stay stopped, and the error is thrown. Answers why the
-   *  take-back failed or may not hold, or null. */
+   *  take-back failed, or null. */
   async disconnectTakingBack(grant: GrantName): Promise<string | null> {
-    let renewalWaitedOut = false;
-    for (;;) {
-      // Only a kind that takes back access needs what a renewal mints. It
-      // waits at most TAKE_BACK_TIMEOUT_MS; past that it takes back what it
-      // holds, and a renewal that lands later finds its epoch dead.
-      const takesBack = this.descriptor.onDisconnect !== undefined;
-      const renewal = takesBack ? this.renewalsInFlight.get(grant)?.done : undefined;
-      if (renewal && !renewalWaitedOut) {
-        renewalWaitedOut = !(await within(renewal, TAKE_BACK_TIMEOUT_MS));
+    return this.withGrantLock(grant, async () => {
+      // A kind with nothing to take back disconnects as before: the delete
+      // first, and the capabilities stop after it.
+      if (this.descriptor.onDisconnect === undefined) {
+        await this.disconnectLocked(grant, {});
+        return null;
       }
-      const ended = await this.withGrantLock(grant, async () => {
-        // A renewal applies its result under this lock, so one that started
-        // since is waited out with the lock free.
-        if (takesBack && !renewalWaitedOut && this.renewalsInFlight.has(grant)) return undefined;
-        // The kind takes back the token only once no transport uses it, so
-        // its stop() drains first. A kind with nothing to take back does not
-        // wait.
-        // A kind with nothing to take back disconnects as before: the delete
-        // first, and the capabilities stop after it.
-        if (!takesBack) {
-          await this.disconnectLocked(grant, {});
-          return { notTakenBack: null };
-        }
-        if (!(await this.teardownAllWithin(TAKE_BACK_TIMEOUT_MS))) {
-          this.log.warn("a transport did not stop in time; taking back access anyway", {
-            connectionId: this.id,
-          });
-        }
-        const failed = await this.takeBack();
-        // A renewal still running may yet mint a token the take-back never
-        // saw, so the guardian is warned even when the take-back worked.
-        const notTakenBack =
-          failed ??
-          (renewalWaitedOut
-            ? "a renewal of the token was still running, so a token it mints may still work"
-            : null);
-        try {
-          await this.disconnectLocked(grant, {});
-        } catch (err) {
-          if (failed === null) await this.keepBrokenAfterTakeBack(grant);
-          else this.reconcile(grant);
-          throw err;
-        }
-        return { notTakenBack };
-      });
-      if (ended) return ended.notTakenBack;
-    }
+      // The kind takes back the token only once no transport uses it, so its
+      // stop() drains first.
+      if (!(await this.teardownAllWithin(TAKE_BACK_TIMEOUT_MS))) {
+        this.log.warn("a transport did not stop in time; taking back access anyway", {
+          connectionId: this.id,
+        });
+      }
+      const failed = await this.takeBack();
+      try {
+        await this.disconnectLocked(grant, {});
+      } catch (err) {
+        if (failed === null) await this.keepBrokenAfterTakeBack(grant);
+        else this.reconcile(grant);
+        throw err;
+      }
+      return failed;
+    });
   }
 
   /** After a take-back that worked and a delete that failed: the connection
