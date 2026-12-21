@@ -33,22 +33,11 @@ import { useEffect } from "react";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
-import {
-  accountCard,
-  composioCard,
-  type ConnectionCard,
-  type ConnectionSlot,
-} from "@/lib/connection-cards";
+import { accountCard, type ConnectionCard, type ConnectionSlot } from "@/lib/connection-cards";
 import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-api";
 import { statusOfState } from "@/test/connection-state";
 import { KIND_LABELS } from "@/test/kind-labels";
-import type { ComposioCliStatus } from "@/lib/provider-types";
-import {
-  aboutLanguageOf,
-  accountAbout,
-  composioAbout,
-  kindAbout,
-} from "@rome/api-types/connection-about";
+import { aboutLanguageOf, accountAbout, kindAbout } from "@rome/api-types/connection-about";
 import { getActiveLocale } from "@/i18n";
 
 const noop = () => {};
@@ -160,19 +149,6 @@ const AVAILABLE_CONNECT = {
   unavailableReason: null,
 };
 
-function composioStatus(overrides: Partial<ComposioCliStatus> = {}): ComposioCliStatus {
-  return {
-    installed: true,
-    loggedIn: false,
-    loginPending: false,
-    webUrl: null,
-    orgId: null,
-    testUserId: null,
-    error: null,
-    ...overrides,
-  };
-}
-
 /** Every service offerable, nothing granted — the fresh-install placeholders. */
 const emptyConnections: ApiConnection[] = [
   apiConnection("telegram", { bot: { state: "unauthorized" } }, { placeholder: true }),
@@ -255,7 +231,6 @@ interface GalleryScenario {
   title: string;
   note?: string;
   connections: ApiConnection[];
-  composio: ComposioCliStatus | null;
   /** Restrict the section to these services (default: everything). */
   only?: string[];
 }
@@ -265,16 +240,14 @@ const SCENARIOS: GalleryScenario[] = [
     title: "Not connected",
     note: "Fresh install: every registered service listed as an offerable placeholder (id: null).",
     connections: emptyConnections,
-    composio: composioStatus(),
   },
   {
     title: "Connected",
     connections: connectedConnections,
-    composio: composioStatus({ loggedIn: true }),
   },
   {
     title: "Broken (needs attention)",
-    note: "The platform stopped accepting these grants, so their connections are broken: the Telegram personal-account session was revoked upstream, and GitHub needs its access given again. Google: provider unavailable on this host. Composio: login in flight. (Guardian-verification ceremony states — codes, polling — live in the pure-view section above; they are ceremony state, not grant state.)",
+    note: "The platform stopped accepting these grants, so their connections are broken: the Telegram personal-account session was revoked upstream, and GitHub needs its access given again. Google: provider unavailable on this host. (Guardian-verification ceremony states — codes, polling — live in the pure-view section above; they are ceremony state, not grant state.)",
     connections: [
       apiConnection("telegram", {
         bot: { state: "authorized", display: { handle: "rome_dev_bot" } },
@@ -306,8 +279,7 @@ const SCENARIOS: GalleryScenario[] = [
         },
       ),
     ],
-    composio: composioStatus({ loginPending: true }),
-    only: ["telegram", "telegram_user", "github", "google", "composio"],
+    only: ["telegram", "telegram_user", "github", "google"],
   },
 ];
 
@@ -353,15 +325,11 @@ function aboutOf(connection: ApiConnection) {
 
 function GallerySection({ scenario }: { scenario: GalleryScenario }) {
   // One dialog per connection, as an account's detail shows it.
-  const language = aboutLanguageOf(getActiveLocale()) ?? "en";
-  const cards = [
-    ...scenario.connections.map((connection) =>
+  const cards = scenario.connections
+    .map((connection) =>
       accountCard(connection, connection.id ?? connection.connectionKind, aboutOf(connection)),
-    ),
-    ...(scenario.composio?.installed
-      ? [composioCard({ ...scenario.composio, about: composioAbout(language) })]
-      : []),
-  ].filter((card) => !scenario.only || scenario.only.includes(card.service));
+    )
+    .filter((card) => !scenario.only || scenario.only.includes(card.service));
 
   return (
     <section className="space-y-4">
@@ -374,7 +342,7 @@ function GallerySection({ scenario }: { scenario: GalleryScenario }) {
           mount-time effects). */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2" inert>
         {cards.map((card) => (
-          <DialogFrame key={card.route} card={card} scenario={scenario} />
+          <DialogFrame key={card.route} card={card} />
         ))}
       </div>
     </section>
@@ -398,7 +366,7 @@ function cardStatus(card: ConnectionCard) {
  * A static dialog chrome (Dialog size="lg" + DialogHeader + DialogBody class
  * stacks) so many details can tile on one page instead of portaling a modal.
  */
-function DialogFrame({ card, scenario }: { card: ConnectionCard; scenario: GalleryScenario }) {
+function DialogFrame({ card }: { card: ConnectionCard }) {
   return (
     <div className="space-y-2">
       <p className="font-mono text-aux text-muted-foreground">{card.service}</p>
@@ -413,12 +381,7 @@ function DialogFrame({ card, scenario }: { card: ConnectionCard; scenario: Galle
           </div>
         </div>
         <div className="px-6 py-4">
-          <ConnectionDetailBody
-            card={card}
-            composio={scenario.composio}
-            onRefresh={noop}
-            onFlash={noop}
-          />
+          <ConnectionDetailBody card={card} onRefresh={noop} onFlash={noop} />
         </div>
       </div>
     </div>

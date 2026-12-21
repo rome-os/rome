@@ -44,8 +44,6 @@ const composio = (
         method: "POST" as const,
         path: "/api/apps/connector/connectors",
         body: { provider: service },
-        needsLogin: false,
-        login: { method: "POST" as const, path: "/api/apps/connector/login/start" },
       },
 });
 

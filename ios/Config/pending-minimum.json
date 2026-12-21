@@ -5,6 +5,12 @@
       "reason": "The Outputs tab's row menu shares a file by link, copies, updates and stops it, from the shareable and share fields GET /chat/sessions/:id/outputs gives each output and POST /chat/sessions/:id/outputs/:outputId/share, which instances have only from #3826. Against an older instance the rows show no menu, as before",
       "pr": 3830,
       "server": "#3826"
+    },
+    {
+      "tier": "background",
+      "reason": "Chat connect cards start a Composio service without a Composio sign-in, which instances accept only from #3842. Against an older instance whose Composio sign-in is missing, the card shows that instance's \"Log in to Composio first\"",
+      "pr": 3844,
+      "server": "#3842"
     }
   ]
 }

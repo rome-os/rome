@@ -65,7 +65,7 @@ type StartResult =
 interface CredentialStatusAdapter {
   // Whether this provider can be connected inline at all. Rome-managed providers
   // may be unavailable (Rome Cloud not configured); Composio is always available
-  // once the action's sign-in gate has passed.
+  // here, since only a supported toolkit reaches this card.
   checkAvailability(): Promise<Availability>;
   // Begin the OAuth round-trip (returns the authorize URL to open, or reports the
   // connection already exists), without opening the tab itself — the card does.
@@ -148,9 +148,8 @@ function isActiveFor(items: ConnectedAccount[], toolkit: string): boolean {
 function createComposioAdapter(slug: string): CredentialStatusAdapter {
   return {
     async checkAvailability() {
-      // Sign-in is gated by the action before this card is ever rendered, and any
-      // toolkit reaching here is in the supported catalog, so Composio connect is
-      // always available at this point.
+      // Any toolkit reaching here is in the supported catalog, so Composio
+      // connect is always available at this point.
       return { available: true, unavailableReason: null };
     },
     async start() {

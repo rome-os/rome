@@ -5,27 +5,18 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
-import {
-  ComposioAccountBanner,
-  useComposioReturnNotice,
-} from "@/components/connections/composio-services";
 import { DetailPane } from "@/components/connections/detail-pane";
-import {
-  ComposioDetailPane,
-  KindBadge,
-  KindDetailPane,
-} from "@/components/connections/kind-detail";
+import { KindBadge, KindDetailPane } from "@/components/connections/kind-detail";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { composioCard, resolveRoute, viewRoute } from "@/lib/connection-cards";
+import { resolveRoute, viewRoute } from "@/lib/connection-cards";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 import type { ApiConnection, ConnectionsView, Kind } from "@/lib/connections-api";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
 /** A tile: the kind's mark and name, and at most one thing on the right. It is
@@ -39,8 +30,6 @@ const ACTION_TILE =
 const TILE_NAME = "flex min-w-0 flex-1 items-center gap-3 text-left after:absolute after:inset-0";
 /** Keeps a tile's own actions above its stretched name. */
 const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
-/** The route of the Composio account's own detail. */
-const COMPOSIO_ROUTE = "composio";
 
 /**
  * The Connections tab: a search box, then three grids of tiles, Needs
@@ -52,7 +41,7 @@ const COMPOSIO_ROUTE = "composio";
  * its name, with a dot while one of them needs the guardian; its detail lists
  * them. A kind with no account sits under Add with its Connect. Composio's
  * kinds sit below Rome's own in More services, closed until the guardian
- * opens it, led by the Composio account they all connect through.
+ * opens it.
  *
  * Search matches names in every list, and also what a kind with no account
  * does, which its detail states. A search shows its matches in More services
@@ -61,7 +50,6 @@ const COMPOSIO_ROUTE = "composio";
 export function ConnectionsSection({
   kinds,
   connections,
-  composio,
   loading,
   error,
   onRefresh,
@@ -69,10 +57,9 @@ export function ConnectionsSection({
 }: {
   kinds: Kind[];
   connections: ApiConnection[];
-  composio: ComposioCliStatus | null;
   loading: boolean;
   error: string | null;
-  /** Re-fetch `/api/connections` + the Composio status, after a load error or a
+  /** Re-fetch `/api/connections`, after a load error or a
    *  ceremony. Resolves to the fresh lists, or null when the fetch failed. A
    *  background refresh keeps the lists on screen while it loads. */
   onRefresh: (backgroundRefresh?: boolean) => Promise<ConnectionsView | null>;
@@ -80,8 +67,8 @@ export function ConnectionsSection({
 }) {
   const { t } = useTranslation("settings");
 
-  // Which detail is open (null = closed): a kind, one account of a kind of
-  // several, or the Composio account. Track the route, not the kind, so a
+  // Which detail is open (null = closed): a kind, or one account of a kind of
+  // several. Track the route, not the kind, so a
   // refresh with the pane open shows the LIVE kind.
   const [selectedRoute, setSelectedRoute] = useState<string | null>(null);
   // Mirrors `selectedRoute` for code that resumes after an await.
@@ -90,11 +77,7 @@ export function ConnectionsSection({
     selectedRouteRef.current = route;
     setSelectedRoute(route);
   };
-  const composioOpen = selectedRoute === COMPOSIO_ROUTE;
-  const selected =
-    selectedRoute !== null && !composioOpen
-      ? resolveRoute(kinds, connections, selectedRoute)
-      : null;
+  const selected = selectedRoute !== null ? resolveRoute(kinds, connections, selectedRoute) : null;
 
   const [query, setQuery] = useState("");
   const needle = query.trim().toLocaleLowerCase();
@@ -116,14 +99,6 @@ export function ConnectionsSection({
       .toLocaleLowerCase()
       .includes(needle);
 
-  const composioInstalled = composio?.installed === true;
-  const composioSignedIn = composioInstalled && composio?.loggedIn === true;
-  useComposioReturnNotice(
-    (slug) => kinds.find((kind) => kind.kind === `composio:${slug}`)?.name,
-    !loading,
-    () => void onRefresh(true),
-  );
-
   const connectedKinds = kinds.filter((kind) => kind.accounts.length > 0);
   const needsAttention = (kind: Kind) => kind.status !== null && kind.status.state !== "working";
   const workingKinds = connectedKinds.filter((kind) => !needsAttention(kind));
@@ -138,11 +113,9 @@ export function ConnectionsSection({
     (kind) => kind.accounts.length === 0 && kind.origin === "composio",
   );
   const shownMore = moreKinds.filter((kind) => matches(kind, true));
-  // More services shows wherever Composio is installed or offers a kind, and
-  // during a search only for a match: a kind in it, or Composio itself.
-  const showMore =
-    (composioInstalled || moreKinds.length > 0) &&
-    (!needle || shownMore.length > 0 || "composio".includes(needle));
+  // More services shows while Composio offers a kind, and during a search
+  // only for a match.
+  const showMore = needle ? shownMore.length > 0 : moreKinds.length > 0;
   const [moreOpen, setMoreOpen] = useState(false);
   const nothingMatches =
     needle !== "" &&
@@ -152,7 +125,7 @@ export function ConnectionsSection({
     shownAvailable.length === 0;
 
   // The tile the open pane belongs to: its kind's, for an account too.
-  const paneTile = selected ? selected.kind.kind : composioOpen ? COMPOSIO_ROUTE : null;
+  const paneTile = selected ? selected.kind.kind : null;
 
   // The open pane hides the grids, which drops the tile's focus and scroll
   // position, so its tile takes both back once the grids show again. The tile
@@ -281,7 +254,7 @@ export function ConnectionsSection({
               </Button>
             </AlertDescription>
           </Alert>
-        ) : kinds.length === 0 && !composioInstalled ? (
+        ) : kinds.length === 0 ? (
           <EmptyState className="rounded-8 border border-dashed border-border bg-surface/50">
             <EmptyStateIcon>
               <Unplug aria-hidden />
@@ -363,20 +336,9 @@ export function ConnectionsSection({
                     open={needle !== "" || moreOpen}
                     onToggle={needle ? undefined : () => setMoreOpen((open) => !open)}
                   >
-                    {composioInstalled
-                      ? tileSlot(
-                          COMPOSIO_ROUTE,
-                          <ComposioAccountBanner
-                            signedIn={composioSignedIn}
-                            onOpen={() => select(COMPOSIO_ROUTE)}
-                          />,
-                        )
-                      : null}
-                    {shownMore.length > 0 ? (
-                      <ListCollection className={TILE_GRID}>
-                        {shownMore.map(renderTile)}
-                      </ListCollection>
-                    ) : null}
+                    <ListCollection className={TILE_GRID}>
+                      {shownMore.map(renderTile)}
+                    </ListCollection>
                   </MoreServices>
                 ) : null}
               </section>
@@ -384,21 +346,12 @@ export function ConnectionsSection({
           </div>
         )}
 
-        {composioOpen ? (
-          <ComposioDetailPane
-            composio={composio}
-            backLabel={t("tabs.Connections")}
-            onClose={() => select(null)}
-            onRefresh={refreshInBackground}
-            onFlash={onFlash}
-          />
-        ) : selected ? (
+        {selected ? (
           <KindDetailPane
             // Each opens fresh, never mid-confirmation.
             key={viewRoute(selected)}
             view={selected}
             connections={connections}
-            composio={composio}
             backLabel={t("tabs.Connections")}
             onClose={() => select(null)}
             onOpen={select}

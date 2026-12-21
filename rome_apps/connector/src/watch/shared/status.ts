@@ -16,10 +16,6 @@ export interface ComposioConnect {
   method: "POST";
   path: string;
   body: { provider: string };
-  /** Always false: Rome reaches Composio through Rome Cloud, with nothing to
-   *  sign in to. Kept with `login` while clients still read them. */
-  needsLogin: boolean;
-  login: { method: "POST"; path: string };
 }
 
 /** One Composio service, as Settings → Connections shows it. */
@@ -52,8 +48,6 @@ export interface WatchSection {
 export const NO_RELAY_REASON =
   "This Rome has no relay mailbox, so outside events cannot reach it. Connect it to Rome Cloud, or fix Relay health in Settings.";
 
-const COMPOSIO_LOGIN = { method: "POST" as const, path: "/api/apps/connector/login/start" };
-
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The Composio services, from the catalog Settings reads (`GET /catalog`) and its accounts (`GET /connectors`). */
@@ -80,8 +74,6 @@ export function composioServices(
               method: "POST",
               path: "/api/apps/connector/connectors",
               body: { provider: entry.slug },
-              needsLogin: false,
-              login: COMPOSIO_LOGIN,
             },
     };
   });

@@ -23,9 +23,19 @@ function composioEnv(deps: AppActionRuntimeDeps): ComposioEnv {
     // A check answers `active` only when every trigger is armed; arming
     // answers `created` when it armed any.
     async ensureTriggers(service, specs, dryRun) {
-      const accounts = await this.accounts().catch(() => []);
-      if (!accounts.some((a) => a.toolkit === service.toolkit && a.status === "ACTIVE"))
-        return { ok: false, error: `No ${service.label} account is connected.` };
+      // Only a list that was read says an account is missing; an unlinked
+      // Rome or a gateway failure says why instead.
+      let listed;
+      try {
+        listed = await composio.accounts();
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+      if (!listed.ready) return { ok: false, error: listed.reason };
+      const connected = listed.accounts.some(
+        (a) => a.toolkit.toLowerCase() === service.toolkit && a.status.toUpperCase() === "ACTIVE",
+      );
+      if (!connected) return { ok: false, error: `No ${service.label} account is connected.` };
       if (!(await resolveRelayDepositUrl(deps.appContext.repositories.settings))) {
         return {
           ok: false,

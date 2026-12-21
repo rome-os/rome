@@ -17,7 +17,6 @@ RUN --mount=type=cache,target=/root/.npm \
 
 FROM node:24-slim
 
-ARG COMPOSIO_CLI_VERSION=@composio/cli@0.2.32
 # Vendored standalone CLIs (see the Slack/Notion install step below).
 ARG SLACK_CLI_VERSION=4.4.0
 ARG NTN_CLI_VERSION=0.19.0
@@ -78,10 +77,6 @@ RUN --mount=type=cache,target=/root/.npm \
 COPY scripts/docker/rome-open-in-server-browser.sh /usr/local/bin/rome-open-in-server-browser
 RUN chmod 0755 /usr/local/bin/rome-open-in-server-browser
 ENV BROWSER=/usr/local/bin/rome-open-in-server-browser
-
-RUN curl -fsSL https://composio.dev/install | COMPOSIO_INSTALL_DIR=/usr/local/lib/composio bash -s -- "$COMPOSIO_CLI_VERSION" \
-    && ln -sf /usr/local/lib/composio/composio /usr/local/bin/composio \
-    && chmod -R a+rX /usr/local/lib/composio
 
 # Vendor the Slack + Notion CLIs — mirrored from the production Dockerfile so the
 # dev container's agents have the same `slack` / `ntn` binaries on PATH. See the

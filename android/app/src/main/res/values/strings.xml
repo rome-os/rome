@@ -490,8 +490,6 @@
     <string name="settings_team">Team</string>
     <string name="settings_ai_data">AI and your data</string>
     <string name="accounts_and_services">Accounts and services</string>
-    <string name="composio_ready">These connect through your Composio account.</string>
-    <string name="composio_not_ready">These connect through Composio. Set up Composio on the web first.</string>
     <string name="fewer_services">Fewer services</string>
     <string name="more_services">More services</string>
     <string name="services_load_failed">Could not load services</string>

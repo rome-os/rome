@@ -351,13 +351,6 @@ const ABOUT: Readonly<Record<string, Written>> = {
   },
 };
 
-/** The Composio account's own page, which is no kind of connection. */
-const COMPOSIO: Written = {
-  en: { lines: ["Act through the third-party apps you connect via Composio"] },
-  "zh-CN": { lines: ["通过你在 Composio 上连接的第三方应用执行操作"] },
-  "zh-TW": { lines: ["透過你在 Composio 上連線的第三方應用程式執行操作"] },
-};
-
 /** Words in `language`: its own, then Simplified Chinese for Traditional,
  *  then English. */
 function inLanguage(written: Written, language: AboutLanguage): Words {
@@ -392,11 +385,6 @@ export function accountAbout(
   if (!written || !name) return undefined;
   const words = inLanguage(written, language);
   return words.named ? aboutOf(words, words.named(name)) : undefined;
-}
-
-/** What the Composio account lets the agent do, in `language`. */
-export function composioAbout(language: AboutLanguage): KindAbout {
-  return aboutOf(inLanguage(COMPOSIO, language));
 }
 
 /** The kinds with each one's `about`, and each account's where its kind's

@@ -158,14 +158,6 @@ final class ServiceConnectionsStore {
         notConnected.filter { $0.origin == .composio }
     }
 
-    /// Whether Rome can connect a service through Composio now. While it
-    /// cannot, as before the guardian signs in to Composio on the web, the
-    /// instance answers every service there with why not, and none with a
-    /// setup to start.
-    var composioReady: Bool {
-        !moreServices.allSatisfy { if case .unavailable = $0.connect { true } else { false } }
-    }
-
     private var notConnected: [ConnectionKind] {
         (kinds ?? []).filter(\.accounts.isEmpty)
     }
@@ -358,23 +350,6 @@ struct ServiceAccountsSection: View {
                 let more = store.moreServices
                 let rows = store.needAttention + store.connected + store.available + (showsMore ? more : [])
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, kind in
-                    if showsMore, kind.id == more.first?.id {
-                        // Two literals, so each one is looked up in the catalog.
-                        Group {
-                            if store.composioReady {
-                                Text("These connect through your Composio account.")
-                            } else {
-                                Text("These connect through Composio. Set up Composio on the web first.")
-                            }
-                        }
-                            .romeFont(15)
-                            .foregroundStyle(Palette.sub)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 14)
-                            .padding(.top, 14)
-                            .padding(.bottom, 6)
-                    }
                     KindRow(kind: kind, last: more.isEmpty && index == rows.count - 1, onOpen: onService)
                 }
                 if !more.isEmpty {

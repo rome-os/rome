@@ -184,8 +184,6 @@
     "POST /api/feedback",
     "POST /api/instance/adopt",
     "POST /api/instance/enroll/start",
-    "POST /api/integrations/composio/login",
-    "POST /api/integrations/composio/logout",
     "POST /api/memory/file",
     "POST /api/oauth/:provider/start",
     "POST /api/oauth/redeem",

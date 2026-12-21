@@ -11,8 +11,6 @@ import type { PlatformPage } from "@/lib/external-page";
 
 afterEach(() => rs.restoreAllMocks());
 
-const signal = new AbortController().signal;
-
 function reply(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -39,14 +37,12 @@ function fakeTab() {
   return { tab, opened, wasClosed: () => closed };
 }
 
-const COMPOSIO = (needsLogin: boolean): ConciergeConnectEntry => ({
+const COMPOSIO: ConciergeConnectEntry = {
   kind: "composio",
   method: "POST",
   path: "/api/apps/connector/connectors",
   body: { provider: "mail" },
-  needsLogin,
-  login: { method: "POST", path: "/api/apps/connector/login/start" },
-});
+};
 
 describe("startConnect", () => {
   it("calls the entry's own request and opens the link it answers", async () => {
@@ -56,7 +52,7 @@ describe("startConnect", () => {
     });
     const { tab, opened } = fakeTab();
 
-    await expect(startConnect(COMPOSIO(false), tab, signal)).resolves.toEqual({ kind: "waiting" });
+    await expect(startConnect(COMPOSIO, tab)).resolves.toEqual({ kind: "waiting" });
 
     expect(calls).toEqual([
       { key: "POST /api/apps/connector/connectors", body: { provider: "mail" } },
@@ -71,7 +67,7 @@ describe("startConnect", () => {
     });
     const { tab, opened } = fakeTab();
 
-    await startConnect(COMPOSIO(false), tab, signal);
+    await startConnect(COMPOSIO, tab);
 
     expect(opened).toEqual(["https://composio.test/r"]);
   });
@@ -80,50 +76,11 @@ describe("startConnect", () => {
     mockApi({ "POST /api/apps/connector/connectors": () => reply({ alreadyConnected: true }) });
     const { tab, wasClosed, opened } = fakeTab();
 
-    await expect(startConnect(COMPOSIO(false), tab, signal)).resolves.toEqual({
+    await expect(startConnect(COMPOSIO, tab)).resolves.toEqual({
       kind: "connected",
     });
     expect(wasClosed()).toBe(true);
     expect(opened).toEqual([]);
-  });
-
-  it("signs in first when the entry says so, waiting while the guardian has not finished", async () => {
-    let completes = 0;
-    const calls = mockApi({
-      "POST /api/apps/connector/login/start": () =>
-        reply({ loginUrl: "https://composio.test/login", cliKey: "key-12345678" }),
-      "POST /api/apps/connector/login/complete": () =>
-        ++completes < 2 ? reply({ error: "login_not_authorized" }, 409) : reply({ ok: true }),
-      "POST /api/apps/connector/connectors": () =>
-        reply({ authorizationUrl: "https://composio.test/auth" }),
-    });
-    const { tab, opened } = fakeTab();
-    rs.useFakeTimers();
-    const started = startConnect(COMPOSIO(true), tab, signal);
-    await rs.advanceTimersByTimeAsync(5000);
-    rs.useRealTimers();
-
-    await expect(started).resolves.toEqual({ kind: "waiting" });
-    expect(opened).toEqual(["https://composio.test/login", "https://composio.test/auth"]);
-    expect(calls.map((call) => call.key)).toEqual([
-      "POST /api/apps/connector/login/start",
-      "POST /api/apps/connector/login/complete",
-      "POST /api/apps/connector/login/complete",
-      "POST /api/apps/connector/connectors",
-    ]);
-    expect(calls[1].body).toEqual({ cliKey: "key-12345678" });
-  });
-
-  it("stops at a sign-in that failed, with the reason it gave", async () => {
-    mockApi({
-      "POST /api/apps/connector/login/start": () =>
-        reply({ loginUrl: "https://composio.test/login", cliKey: "key-12345678" }),
-      "POST /api/apps/connector/login/complete": () =>
-        reply({ error: "authentication_failed", message: "Sign-in failed" }, 401),
-    });
-    const { tab } = fakeTab();
-
-    await expect(startConnect(COMPOSIO(true), tab, signal)).rejects.toThrow("Sign-in failed");
   });
 
   it("calls only paths on this Rome's own API", async () => {
@@ -132,9 +89,8 @@ describe("startConnect", () => {
 
     await expect(
       startConnect(
-        { ...(COMPOSIO(false) as object), path: "https://evil.test/x" } as ConciergeConnectEntry,
+        { ...(COMPOSIO as object), path: "https://evil.test/x" } as ConciergeConnectEntry,
         tab,
-        signal,
       ),
     ).rejects.toThrow();
     expect(calls).toEqual([]);
@@ -143,7 +99,7 @@ describe("startConnect", () => {
   it("leaves a Rome connection to the card's own setup, opening nothing", async () => {
     const { tab, opened } = fakeTab();
 
-    await expect(startConnect({ kind: "dashboard" }, tab, signal)).rejects.toThrow();
+    await expect(startConnect({ kind: "dashboard" }, tab)).rejects.toThrow();
     expect(opened).toEqual([]);
   });
 });

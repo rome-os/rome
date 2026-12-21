@@ -10,7 +10,7 @@ description: |
   up the trigger's `config` schema with connector:connector_event_schema first, then pass the
   owning toolkit slug, the trigger slug, and `config` matching that schema (pass {}
   when the trigger needs no config). Idempotent: re-subscribing the same trigger
-  returns the same instance. Fails closed: not signed in, unknown slug, or no
+  returns the same instance. Fails closed: Rome not linked to Rome Cloud, unknown slug, or no
   connected account for the toolkit all come back as an action error.
 entry: ./index.ts
 complexity: simple

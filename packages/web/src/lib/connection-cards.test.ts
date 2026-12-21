@@ -2,7 +2,6 @@ import { KIND_LABELS } from "@/test/kind-labels";
 import { describe, expect, it } from "@rstest/core";
 import {
   accountCard,
-  composioCard,
   isConnectedCard,
   kindCard,
   listedAccountCard,
@@ -198,22 +197,5 @@ describe("listsAccounts", () => {
       true,
     );
     expect(listsAccounts(kindOf("composio:gmail", { accounts: [accountOf("a")] }))).toBe(true);
-  });
-});
-
-describe("composioCard", () => {
-  it("reads the Composio sign-in as the slot's state", () => {
-    expect(composioCard(null).slots[0]?.state).toBeNull();
-    expect(
-      composioCard({
-        installed: true,
-        loggedIn: true,
-        loginPending: false,
-        webUrl: null,
-        orgId: null,
-        testUserId: null,
-        error: null,
-      }).slots[0]?.state,
-    ).toBe("working");
   });
 });

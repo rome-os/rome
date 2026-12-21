@@ -8,7 +8,7 @@ description: |
   the tool's argument schema with connector:connector_tool_schema before calling. Pass the
   owning toolkit slug, the tool slug, and `args` matching the tool's input
   schema. On success, returns the tool's raw payload as `data`. Fails closed:
-  not signed in, toolkit not connected, or a tool-level refusal (the upstream
+  Rome not linked to Rome Cloud, toolkit not connected, or a tool-level refusal (the upstream
   operation was rejected) all come back as an action error, so a rejected call
   never reads as success. While Rome's own Notion connection exists, broken
   included, Composio's Notion tools are refused: use connector:connector_proxy

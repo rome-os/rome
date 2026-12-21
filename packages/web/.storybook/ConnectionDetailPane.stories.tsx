@@ -54,13 +54,11 @@ const meta = {
   component: ConnectionDetailBody,
   parameters: { layout: "padded" },
   args: {
-    composio: null,
     onRefresh: () => undefined,
     onFlash: () => undefined,
   },
   argTypes: {
     card: { control: false },
-    composio: { control: false },
     onRefresh: { control: false },
     onFlash: { control: false },
   },

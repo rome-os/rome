@@ -98,9 +98,6 @@ class ServiceConnections(
 
         /** Composio's services with no account yet: behind More services. */
         val moreServices: List<ConnectionKind> get() = notConnected.filter { it.composio }
-
-        /** Whether Rome can connect a service through Composio now: some service has a setup to start. */
-        val composioReady: Boolean get() = !moreServices.all { it.connect is ConnectAction.Unavailable }
     }
 
     private val _state = MutableStateFlow(State())

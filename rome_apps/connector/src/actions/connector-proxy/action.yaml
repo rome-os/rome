@@ -79,7 +79,7 @@ description: |
   managed Notion connection means the existing Composio Notion path remains
   available; a broken grant never silently switches to Composio.
 
-  Fails closed: not signed in, toolkit not connected, or a non-2xx
+  Fails closed: Rome not linked to Rome Cloud, toolkit not connected, or a non-2xx
   provider response all come back as an action error, so a rejected call never
   reads as success.
 

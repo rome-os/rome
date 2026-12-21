@@ -87,28 +87,6 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(ConnectionStatus(json: .null) == nil)
     }
 
-    /// More services says to set up Composio on the web while the instance
-    /// answers every service there with why it cannot connect it.
-    @Test func composioIsReadyOnlyWhenAServiceCanStart() async {
-        let backend = FakeBackend()
-        let signIn: JSONValue = .object(["unavailable": .string("Sign in to Composio first.")])
-        backend.replies["/api/connections"] = [
-            list(
-                kind("composio:notion", "Notion", origin: "composio", connect: signIn),
-                kind("composio:linear", "Linear", origin: "composio", connect: signIn),
-            ),
-            list(
-                kind("composio:notion", "Notion", origin: "composio", connect: .object(["start": .string("/api/connections/composio:notion/start")])),
-            ),
-        ]
-        let store = store(backend)
-        await store.load()
-        #expect(store.moreServices.map(\.kind) == ["composio:notion", "composio:linear"])
-        #expect(!store.composioReady)
-        await store.load()
-        #expect(store.composioReady)
-    }
-
     /// The list is read every 30 seconds, and every half second while the
     /// instance is still checking an account, for 30 seconds at most.
     @Test func readsSoonerWhileTheInstanceChecks() async {

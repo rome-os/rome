@@ -6853,36 +6853,6 @@
         }
       }
     },
-    "Sign-in did not start" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "登录没有开始"
-          }
-        }
-      }
-    },
-    "Sign-in failed" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "登录失败"
-          }
-        }
-      }
-    },
-    "Sign-in timed out" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "登录超时"
-          }
-        }
-      }
-    },
     "Signed out of your Rome" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7839,16 +7809,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "升级在你的 Rome 服务器上进行，不在这台手机上，可能需要几分钟。你可以先离开 App，稍后再回来。"
-          }
-        }
-      }
-    },
-    "This sign-in cannot start here" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法在这里开始登录"
           }
         }
       }
@@ -9863,16 +9823,6 @@
         }
       }
     },
-    "These connect through Composio. Set up Composio on the web first." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这些服务通过 Composio 连接，请先在网页上设置 Composio。"
-          }
-        }
-      }
-    },
     "Disconnect %@?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10079,16 +10029,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "和 %@ 聊天"
-          }
-        }
-      }
-    },
-    "These connect through your Composio account." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这些服务通过你的 Composio 账户连接。"
           }
         }
       }

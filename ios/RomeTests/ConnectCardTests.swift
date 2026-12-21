@@ -20,8 +20,7 @@ private func runner(_ backend: FakeBackend, _ browser: FakeBrowser, dashboard: @
 
 private let oauth = MessagePart.ConnectEntry.romeOAuth(url: "https://romeos.cc/connect/github", available: true, unavailableReason: nil)
 private let composio = MessagePart.ConnectEntry.composio(
-    method: "POST", path: "/api/apps/connector/connect", body: .object(["provider": .string("gmail")]),
-    needsLogin: true, login: (method: "POST", path: "/api/apps/connector/login/start")
+    method: "POST", path: "/api/apps/connector/connect", body: .object(["provider": .string("gmail")])
 )
 
 @Suite @MainActor struct ConnectRunnerTests {
@@ -43,8 +42,8 @@ private let composio = MessagePart.ConnectEntry.composio(
         #expect(backend.notified.map(\.service) == ["github"])
     }
 
-    /// Composio: sign in first, asking again while it says not yet, then start and open the link it answers.
-    @Test func composioSignsInThenStarts() async {
+    /// Composio: one call on the instance, then open the link it answers.
+    @Test func composioStartsAndOpensTheLink() async {
         let backend = FakeBackend()
         let browser = FakeBrowser()
         backend.connectorReads = [
@@ -52,47 +51,33 @@ private let composio = MessagePart.ConnectEntry.composio(
             [ConnectorState(service: "gmail", state: "working", account: "lin@example.com")],
         ]
         backend.replies = [
-            "/api/apps/connector/login/start": [ConnectReply(ok: true, body: .object(["loginUrl": .string("https://composio.dev/login?x=1"), "cliKey": .string("k-9")]))],
-            "/api/apps/connector/login/complete": [
-                ConnectReply(ok: false, body: .object(["error": .string("login_not_authorized")])),
-                ConnectReply(ok: true, body: .object([:])),
-            ],
             "/api/apps/connector/connect": [ConnectReply(ok: true, body: .object(["authorizationUrl": .string("https://accounts.google.com/o/oauth2/auth?x")]))],
         ]
         let phase = await runner(backend, browser).run(service: "gmail", chatId: "c-1")
         #expect(phase == .connected(account: "lin@example.com"))
-        #expect(backend.connectCalls.map(\.path) == [
-            "/api/apps/connector/login/start",
-            "/api/apps/connector/login/complete",
-            "/api/apps/connector/login/complete",
-            "/api/apps/connector/connect",
-        ])
-        #expect(backend.connectCalls[1].body == .object(["cliKey": .string("k-9")]))
-        #expect(backend.connectCalls[3].body == .object(["provider": .string("gmail")]))
-        #expect(browser.opened.map(\.host) == ["composio.dev", "accounts.google.com"])
+        #expect(backend.connectCalls.map(\.path) == ["/api/apps/connector/connect"])
+        #expect(backend.connectCalls[0].body == .object(["provider": .string("gmail")]))
+        #expect(browser.opened.map(\.host) == ["accounts.google.com"])
     }
 
-    /// The entry read now wins over the saved one: a sign-in done since is not asked again.
-    @Test func composioAlreadySignedInAndConnected() async {
+    @Test func composioAlreadyConnected() async {
         let backend = FakeBackend()
         let browser = FakeBrowser()
-        let signedIn = MessagePart.ConnectEntry.composio(method: "POST", path: "/api/apps/connector/connect", body: .object(["provider": .string("gmail")]), needsLogin: false, login: nil)
-        backend.connectorReads = [[ConnectorState(service: "gmail", state: nil, connect: signedIn)], [ConnectorState(service: "gmail", state: "working")]]
+        backend.connectorReads = [[ConnectorState(service: "gmail", state: nil, connect: composio)], [ConnectorState(service: "gmail", state: "working")]]
         backend.replies = ["/api/apps/connector/connect": [ConnectReply(ok: true, body: .object(["alreadyConnected": .bool(true)]))]]
         #expect(await runner(backend, browser).run(service: "gmail", chatId: "c-1") == .connected(account: nil))
         #expect(backend.connectCalls.map(\.path) == ["/api/apps/connector/connect"])
         #expect(browser.opened.isEmpty)
     }
 
-    @Test func aSignInThatFailsSaysWhy() async {
+    @Test func aStartThatFailsSaysWhy() async {
         let backend = FakeBackend()
         let browser = FakeBrowser()
         backend.connectorReads = [[ConnectorState(service: "gmail", state: nil, connect: composio)]]
         backend.replies = [
-            "/api/apps/connector/login/start": [ConnectReply(ok: true, body: .object(["loginUrl": .string("https://composio.dev/login"), "cliKey": .string("k")]))],
-            "/api/apps/connector/login/complete": [ConnectReply(ok: false, body: .object(["error": .string("expired"), "message": .string("The sign-in link expired")]))],
+            "/api/apps/connector/connect": [ConnectReply(ok: false, body: .object(["error": .string("composio_failed"), "message": .string("Composio is unavailable")]))],
         ]
-        #expect(await runner(backend, browser).run(service: "gmail", chatId: nil) == .failed("The sign-in link expired"))
+        #expect(await runner(backend, browser).run(service: "gmail", chatId: nil) == .failed("Composio is unavailable"))
         #expect(browser.closed == 1)
     }
 
@@ -217,7 +202,7 @@ private let composio = MessagePart.ConnectEntry.composio(
     @Test func aScriptLinkNeverOpens() async {
         let backend = FakeBackend()
         let browser = FakeBrowser()
-        let entry = MessagePart.ConnectEntry.composio(method: "POST", path: "/api/apps/connector/connect", body: .object([:]), needsLogin: false, login: nil)
+        let entry = MessagePart.ConnectEntry.composio(method: "POST", path: "/api/apps/connector/connect", body: .object([:]))
         backend.connectorReads = [[ConnectorState(service: "x", state: nil, connect: entry)]]
         backend.replies = ["/api/apps/connector/connect": [ConnectReply(ok: true, body: .object(["redirectUrl": .string("javascript:alert(1)")]))]]
         #expect(await runner(backend, browser).run(service: "x", chatId: nil) == .failed(String(localized: "Connection did not start")))
@@ -258,7 +243,7 @@ private let composio = MessagePart.ConnectEntry.composio(
         for bad in ["javascript:alert(1)", "data:text/html,hi", "file:///etc/passwd", "rome://app/x", ""] {
             #expect(ConnectRunner.webURL(bad, origin: origin) == nil)
         }
-        // authorizationUrl, then redirectUrl, then loginUrl, as the web reads them.
+        // authorizationUrl, then redirectUrl, as the web reads them.
         #expect(ConnectRunner.linkOf(.object(["redirectUrl": .string("https://b.example"), "authorizationUrl": .string("https://a.example")]), origin: origin)?.host == "a.example")
     }
 
@@ -266,8 +251,9 @@ private let composio = MessagePart.ConnectEntry.composio(
         let card = MessagePart.parse(#"[{"type":"connect_card","service":"gmail","label":"Gmail","icon":"glyph:gmail","connect":{"kind":"composio","method":"POST","path":"/api/apps/connector/connect","body":{"provider":"gmail"},"needsLogin":true,"login":{"method":"POST","path":"/api/apps/connector/login/start"}}}]"#)
         guard case .connectCard(let part) = try #require(card.first) else { Issue.record("not a connect card"); return }
         #expect(part.service == "gmail" && part.label == "Gmail")
-        guard case .composio(_, let path, _, let needsLogin, let login) = part.connect else { Issue.record("not composio"); return }
-        #expect(path == "/api/apps/connector/connect" && needsLogin && login?.path == "/api/apps/connector/login/start")
+        // A card saved while Composio had a sign-in still reads; the sign-in fields are ignored.
+        guard case .composio(_, let path, _) = part.connect else { Issue.record("not composio"); return }
+        #expect(path == "/api/apps/connector/connect")
         // A card with no mark, and an unknown kind: the dashboard's way in.
         let old = MessagePart.parse(#"[{"type":"connect_card","service":"x","label":"X","connect":{"kind":"later"}}]"#)
         guard case .connectCard(let oldPart) = try #require(old.first) else { Issue.record("not a connect card"); return }

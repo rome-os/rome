@@ -1260,7 +1260,7 @@ final class DemoBackend: RomeBackend {
             case ("working", _): nil
             case (_, "oauth"): .romeOAuth(url: "/api/oauth/\(entry.service)/start\(state == "broken" ? "?reconnect=1" : "")", available: true, unavailableReason: nil)
             case (_, "unavailable"): .romeOAuth(url: nil, available: false, unavailableReason: demoText("Rome Cloud 还不能连接 \(entry.label)", "Rome Cloud can't connect \(entry.label) yet"))
-            case (_, "composio"): .composio(method: "POST", path: "/api/apps/connector/connectors", body: .object(["provider": .string(entry.service)]), needsLogin: false, login: nil)
+            case (_, "composio"): .composio(method: "POST", path: "/api/apps/connector/connectors", body: .object(["provider": .string(entry.service)]))
             default: .dashboard
             }
             return ConnectorState(
@@ -2165,7 +2165,7 @@ final class DemoBackend: RomeBackend {
             return .object(["type": .string("connect_card"), "service": .string(service), "label": .string(label), "icon": .string(icon), "iconUrl": urls.light.map(JSONValue.string) ?? .null, "iconDarkUrl": urls.dark.map(JSONValue.string) ?? .null, "connect": connect])
         }
         let composio: (String) -> JSONValue = { provider in
-            .object(["kind": .string("composio"), "method": .string("POST"), "path": .string("/api/apps/connector/connect"), "body": .object(["provider": .string(provider)]), "needsLogin": .bool(false), "login": .object(["method": .string("POST"), "path": .string("/api/apps/connector/login/start")])])
+            .object(["kind": .string("composio"), "method": .string("POST"), "path": .string("/api/apps/connector/connect"), "body": .object(["provider": .string(provider)])])
         }
         messages[mail] = [
             user("m1", demoText("每天早上把重要邮件整理给我，顺便看看 GitHub 上要我处理的事。", "Every morning, sum up my important emails, and check what needs me on GitHub."), at: at(10, 2), session: mail),

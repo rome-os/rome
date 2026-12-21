@@ -1,4 +1,3 @@
-import { aboutLanguageFromHeader, composioAbout } from "@rome/api-types/connection-about";
 import { readModelSelectionInput } from "@rome/api-types/models";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
@@ -34,7 +33,6 @@ import {
   type WorkingFolder,
   type WorkingFolderInput,
 } from "@rome/api-types/concierge";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 import type { SettingsMap } from "@/hooks/use-settings";
 import { CONCIERGE_AGENT_ID } from "@/hooks/use-concierge";
 import type { UpgradeStatus } from "@/hooks/use-upgrade-status";
@@ -1917,24 +1915,6 @@ const projectFileHandlers = fileBrowserHandlers({
   tree: projectsTree,
 });
 
-/**
- * The Connections tab waits on the Composio status alongside
- * `/api/connections`. In strict E2E mode, unhandled reads hit the 503 fallback
- * and leave that panel in an error state. This fixture keeps the page usable
- * without a backend.
- */
-const composioStatus: { composio: ComposioCliStatus } = {
-  composio: {
-    installed: true,
-    loggedIn: true,
-    loginPending: false,
-    webUrl: null,
-    orgId: "demo-workspace",
-    testUserId: "mock-guardian",
-    error: null,
-  },
-};
-
 const conversationDefaults: ChatSettings = CHAT_RULE_DEFAULTS;
 
 const DISCORD_FIELDS: ChatSettingField[] = [
@@ -2718,12 +2698,6 @@ export const handlers = [
     mockTrusted.delete(String(params.installationId));
     return HttpResponse.json({ installationId: params.installationId, trusted: false });
   }),
-  http.get("/api/integrations/composio/status", ({ request }) =>
-    HttpResponse.json({
-      ...composioStatus,
-      about: composioAbout(aboutLanguageFromHeader(request.headers.get("accept-language")) ?? "en"),
-    }),
-  ),
   http.get("/api/chat-settings", ({ request }) => {
     const search = new URL(request.url).searchParams;
     const connectionId = search.get("connectionId");

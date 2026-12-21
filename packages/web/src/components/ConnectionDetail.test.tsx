@@ -9,7 +9,6 @@ import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import { accountCard, kindCard, type ConnectionCard } from "@/lib/connection-cards";
 import { aboutOf, accountOf, kindOf } from "@/test/kinds";
 import type { ApiConnection, ConnectHint, GrantDisplay, GrantState } from "@/lib/connections-api";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 import { toast } from "sonner";
 import { stateOfGrants, statusOfState } from "@/test/connection-state";
 import { linkOf } from "@/test/account-links";
@@ -97,17 +96,12 @@ function cardFor(connections: ApiConnection[], service: string): ConnectionCard 
   return accountCard(connection, service, aboutOf(service, name));
 }
 
-function renderBody(card: ConnectionCard, composio: ComposioCliStatus | null = null) {
+function renderBody(card: ConnectionCard) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ConnectionDetailBody
-          card={card}
-          composio={composio}
-          onRefresh={() => {}}
-          onFlash={() => {}}
-        />
+        <ConnectionDetailBody card={card} onRefresh={() => {}} onFlash={() => {}} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -528,7 +522,6 @@ describe("ConnectionDetailBody — accounts", () => {
           <ConnectionDetailBody
             card={shown}
             addStart={handlers.addStart === undefined ? ADD_START : handlers.addStart}
-            composio={null}
             onRefresh={handlers.onRefresh ?? (() => {})}
             onFlash={handlers.onFlash ?? (() => {})}
             onOpenAccount={handlers.onOpenAccount}

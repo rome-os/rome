@@ -24,7 +24,6 @@ describe("composioServices", () => {
         kind: "composio",
         path: "/api/apps/connector/connectors",
         body: { provider: "linear" },
-        needsLogin: false,
       },
     });
   });

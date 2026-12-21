@@ -168,9 +168,8 @@ export function createAction(
       // The proxy forwards the connection's live OAuth credential to `endpoint`, so
       // an off-provider host would exfiltrate the token — reject anything that
       // isn't an https URL on one of the toolkit's own API domains. This is the
-      // gate even for a caller-supplied `host`. Fail-closed and ahead of the
-      // sign-in check, so a malicious host can never reach the credential
-      // regardless of session state.
+      // gate even for a caller-supplied `host`. Fail-closed and ahead of any
+      // call to Composio, so a malicious host can never reach the credential.
       const rejection = validateProxyEndpoint(toolkit, endpoint);
       if (rejection) {
         return { status: "error", error: `Refusing to proxy: ${rejection.message}` };
