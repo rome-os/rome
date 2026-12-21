@@ -555,33 +555,62 @@ describe("SetupManager", () => {
   });
 
   it("ends every running setup at shutdown, writes no grant, and starts none after", async () => {
+    const cleanedUp = { pairing: false, fixing: false };
     let stepSignal: AbortSignal | undefined;
-    let cleanedUp = false;
-    // Waits at a step whose wait ignores its signal, as WhatsApp's pairing does.
-    const pairingSetup: SetupFn = async (_interact, ctx) => {
+    // A new connection waits at a step whose wait ignores its signal, as
+    // WhatsApp's pairing does; a fix waits at a form.
+    const setup: SetupFn = async (interact, ctx) => {
+      const which = ctx.renewing ? "fixing" : "pairing";
       try {
-        await ctx.step("paired", (signal) => {
-          stepSignal = signal;
-          return new Promise<never>(() => {});
-        });
+        if (ctx.renewing) {
+          await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
+        } else {
+          await ctx.step("paired", (signal) => {
+            stepSignal = signal;
+            return new Promise<never>(() => {});
+          });
+        }
         return { credential: CRED };
       } finally {
-        cleanedUp = true;
+        cleanedUp[which] = true;
       }
     };
-    const { registry, imports } = fakeRegistry(pairingSetup, [mkConn("conn-A")]);
+    const { registry, imports } = fakeRegistry(setup, [mkConn("conn-A")]);
     const mgr = new SetupManager({ registry });
     const pairing = await mgr.start(PLACEHOLDER, "bot");
     const fixing = await mgr.start({ connectionKind: "discord", connectionId: "conn-A" }, "bot");
+    expect(pairing.state.status).toBe("presenting");
+    expect(fixing.state.status).toBe("awaiting-input");
 
     await mgr.stop();
 
     expect(mgr.state(pairing.cid)).toEqual({ status: "cancelled" });
     expect(mgr.state(fixing.cid)).toEqual({ status: "cancelled" });
     expect(stepSignal?.aborted).toBe(true);
-    await rs.waitFor(() => expect(cleanedUp).toBe(true));
+    await rs.waitFor(() => expect(cleanedUp).toEqual({ pairing: true, fixing: true }));
     expect(imports).toEqual([]);
     await expect(mgr.start(PLACEHOLDER, "bot")).rejects.toBeInstanceOf(SetupRefusedError);
+  });
+
+  it("refuses a start whose admission was still running when shutdown began", async () => {
+    const { registry } = fakeRegistry(discordSetup);
+    let admit!: () => void;
+    const admitted = new Promise<void>((resolve) => {
+      admit = resolve;
+    });
+    const admitting = rs.fn(async () => {
+      await admitted;
+      return { admitted: true } as const;
+    });
+    const mgr = new SetupManager({ registry: { ...registry, admitSetup: admitting } });
+    const starting = mgr.start(PLACEHOLDER, "bot");
+    await rs.waitFor(() => expect(admitting).toHaveBeenCalled());
+
+    await mgr.stop();
+    admit();
+
+    await expect(starting).rejects.toBeInstanceOf(SetupRefusedError);
+    expect(mgr.activeFor("discord", "bot")).toBeNull();
   });
 
   it("throws NoSetupError when the grant declares no setup", async () => {

@@ -207,10 +207,13 @@ export class SetupManager {
     grant: string,
     opts: SetupStartOptions,
   ): Promise<{ managed: Managed; reattached: boolean }> {
+    const admission = await this.#deps.registry.admitSetup(target);
+    // Checked after the await: `stop()` runs outside the mailbox, and from
+    // here to the session's install nothing awaits, so a stop either sees the
+    // session or this start sees the stop.
     if (this.#stopped) {
       throw new SetupRefusedError("stopping", target.connectionKind);
     }
-    const admission = await this.#deps.registry.admitSetup(target);
     if (!admission.admitted) {
       const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
       throw new SetupRefusedError(admission.why, descriptor?.label ?? target.connectionKind);

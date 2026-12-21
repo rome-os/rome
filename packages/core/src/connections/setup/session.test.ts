@@ -162,6 +162,27 @@ describe("SetupSession", () => {
     expect(stepSignal?.aborted).toBe(true);
   });
 
+  it("aborts the setup's signal on a cancel that lands while its commit runs", async () => {
+    let setupSignal: AbortSignal | undefined;
+    const committing = deferred<void>();
+    const commitStarted = deferred<void>();
+    const fn: SetupFn = async (_interact, ctx) => {
+      setupSignal = ctx.signal;
+      return { credential: CRED };
+    };
+    const session = new SetupSession({
+      fn,
+      commit: async () => {
+        commitStarted.resolve();
+        await committing.promise;
+      },
+    });
+    await commitStarted.promise;
+    await session.cancel();
+    expect(session.state).toEqual({ status: "cancelled" });
+    expect(setupSignal?.aborted).toBe(true);
+  });
+
   it("cancels a coroutine suspended at prompt, running no commit", async () => {
     const commit = rs.fn(async () => {});
     const fn: SetupFn = async (interact) => {

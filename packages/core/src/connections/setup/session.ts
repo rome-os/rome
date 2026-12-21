@@ -250,32 +250,26 @@ export class SetupSession {
       },
       redirect: (url) => this.#ask("redirect", { status: "awaiting-redirect", url }),
     };
-    const ended: Effect.Effect<SetupState, unknown> = Effect.tryPromise({
-      try: (signal) =>
-        this.#deps.fn(interact, {
+    // One signal spans the coroutine and its commit: `ctx.signal` aborts on a
+    // cancel that lands while the grant waits for its turn.
+    const ended = Effect.tryPromise({
+      try: async (signal): Promise<SetupState> => {
+        const grant = await this.#deps.fn(interact, {
           signal,
           step: (_label, fn) => this.#step(fn),
           renewing: this.#deps.renewing === true,
           ...(this.#deps.startedBy ? { startedBy: this.#deps.startedBy } : {}),
-        }),
+        });
+        // The one durable write; `done` is set only after it resolves.
+        const committed = await this.#deps.commit(grant, signal);
+        const connectionId = committed?.connectionId;
+        return {
+          status: "done",
+          grant: { summary: grant.summary, ...(connectionId ? { connectionId } : {}) },
+        };
+      },
       catch: (err) => err,
-    }).pipe(
-      Effect.flatMap((grant) =>
-        Effect.tryPromise({
-          // The one durable write; `done` is set only after it resolves.
-          try: (signal) => this.#deps.commit(grant, signal),
-          catch: (err) => err,
-        }).pipe(
-          Effect.map((committed): SetupState => {
-            const connectionId = committed?.connectionId;
-            return {
-              status: "done",
-              grant: { summary: grant.summary, ...(connectionId ? { connectionId } : {}) },
-            };
-          }),
-        ),
-      ),
-    );
+    });
     return Effect.match(ended, {
       onSuccess: (state) => this.#terminate(state),
       onFailure: (err) => this.#terminate({ status: "failed", reason: errorMessage(err) }),
