@@ -77,6 +77,7 @@ class WorkspaceLifecycleTest {
     @Volatile private var taskRunning: Boolean? = null
     @Volatile private var tasksCode = 200
     @Volatile private var voiceReply = json("""{"available":false}""")
+    @Volatile private var accountReply = json("{}", 503)
     @Volatile private var holdVoice: CountDownLatch? = null
     @Volatile private var liveListener: WebSocketListener? = null
 
@@ -95,6 +96,7 @@ class WorkspaceLifecycleTest {
                     if (mainFails) return json("{}", 503)
                 }
                 return when {
+                    path == "/api/auth/me" -> accountReply
                     path == "/api/voice-input" -> {
                         gate?.await(10, TimeUnit.SECONDS)
                         reply
@@ -166,6 +168,32 @@ class WorkspaceLifecycleTest {
         scope.launch {}.join()
         front.value = true
         scope.launch {}.join()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aForegroundRetriesAnUnknownGuardianIdentity() = runTest {
+        val api = InstanceApi(session(), callDispatcher = StandardTestDispatcher(testScheduler))
+        val space = Workspace("Mine", api, backgroundScope, front = front)
+        space.live.pause()
+        space.load()
+        runCurrent()
+        assertEquals(1, count("/api/auth/me"))
+        assertNull(space.account.value)
+
+        accountReply = json("""{"kind":"guardian"}""")
+        front.value = false
+        runCurrent()
+        front.value = true
+        runCurrent()
+        assertEquals(2, count("/api/auth/me"))
+        assertTrue(space.account.value?.guardian == true)
+
+        front.value = false
+        runCurrent()
+        front.value = true
+        runCurrent()
+        assertEquals(2, count("/api/auth/me"))
+        space.close()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

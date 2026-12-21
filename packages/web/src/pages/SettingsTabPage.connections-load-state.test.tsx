@@ -136,6 +136,32 @@ describe("Settings connections request states", () => {
     await waitFor(() => expect(connectionLoads).toBe(2));
   });
 
+  it("keeps a setup opened from the grid when a background poll fails", async () => {
+    rs.spyOn(console, "error").mockImplementation(() => {});
+    let failPoll = false;
+    const form = {
+      status: "awaiting-input",
+      form: { fields: [{ name: "email", label: "Account email" }] },
+    };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/connections") {
+        if (failPoll) throw new DOMException("The request timed out", "TimeoutError");
+        return ok({ kinds: kindsOf([EMAIL as ApiConnection]), connections: [EMAIL] });
+      }
+      if (url.endsWith("/start")) return ok({ cid: "cid-email", state: form, reattached: false });
+      return ok(url.startsWith("/api/setups/") ? { state: form } : {});
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderConnectionsSettings(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Email" }));
+    const field = await screen.findByLabelText("Account email");
+    failPoll = true;
+    await act(() => client.refetchQueries({ queryKey: ["settings-connections"] }));
+    expect(client.getQueryState(["settings-connections", "en"])?.status).toBe("error");
+    expect(screen.getByLabelText("Account email")).toBe(field);
+  });
+
   it("keeps an account setup open when the mobile tab's locale refresh times out", async () => {
     const timeout = new AbortController();
     const translated = Promise.withResolvers<AbortSignal | null | undefined>();

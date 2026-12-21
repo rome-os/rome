@@ -90,6 +90,9 @@ struct AppWebScreen: View {
                         workspace.settingsWeb.close(settingsPresentation)
                         settingsPage = nil
                     }
+                    .onChange(of: settingsPage?.closeRequested) { _, close in
+                        if close == true { dismiss() }
+                    }
                 } else {
                     AppWebView(
                         url: origin.flatMap { pageURL ?? startURL ?? AppLinks.fullURL(origin: $0, app: app) },

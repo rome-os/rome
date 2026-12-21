@@ -115,6 +115,7 @@ class Workspace(
     val agentName: StateFlow<String?> = _agentName.asStateFlow()
 
     private val _account = MutableStateFlow<AccountIdentity?>(null)
+    private var accountRead: Job? = null
     /** Who is signed in, for the blank page's greeting; null until read. */
     val account: StateFlow<AccountIdentity?> = _account.asStateFlow()
 
@@ -221,7 +222,15 @@ class Workspace(
         readSessions()
         readAgentName()
         readVoiceInput()
-        scope.launch { runCatching { api.account() }.onSuccess { _account.value = it } }
+        readAccount()
+    }
+
+    private fun readAccount() {
+        if (closed || _account.value != null || accountRead?.isActive == true) return
+        accountRead = scope.launch {
+            val identity = runCatching { api.account() }.getOrNull()
+            if (!closed && identity != null) _account.value = identity
+        }
     }
 
     /** The drawer or pinned list owns this loop only while it is visible. */
@@ -570,6 +579,7 @@ class Workspace(
         if (on) {
             // Back from a connect's page in the browser.
             connections.returned()
+            if (loaded) readAccount()
             live.resume(afterUpgrade = pendingUpgrade)
             if (!pendingUpgrade) {
                 if (loaded) readVoiceInput()
@@ -668,6 +678,7 @@ class Workspace(
         closed = true
         watchFront.cancel()
         listRead?.cancel()
+        accountRead?.cancel()
         voiceRead?.cancel()
         _chatGptLogin.value?.cancel()
         _claudeLogin.value?.stop()

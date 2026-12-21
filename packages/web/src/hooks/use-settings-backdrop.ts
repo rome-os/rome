@@ -62,11 +62,20 @@ export function useSettingsBackdrop() {
     const search = requestedHideSidebar ? "?hideSidebar=1" : "";
     if (backdrop.search !== search) behind.current = backdrop = { ...backdrop, search };
   }
+  const hideBackdrop = settingsOpen && synthetic && inPhoneAppWebView(navigator.userAgent);
   return {
     settingsOpen,
-    hideBackdrop: settingsOpen && synthetic && inPhoneAppWebView(navigator.userAgent),
+    hideBackdrop,
     backdrop: settingsOpen ? backdrop : location,
     close: () => {
+      // A host that supports dismissal owns the return to its native Chat.
+      if (hideBackdrop && /\bRomeSettings\/1\b/.test(navigator.userAgent)) {
+        navigate(
+          { pathname: location.pathname, search: location.search, hash: "#rome-close-settings" },
+          { replace: true, state: location.state },
+        );
+        return;
+      }
       const { pathname, search, hash, state } = backdrop;
       navigate({ pathname, search, hash }, { state });
     },

@@ -25,6 +25,7 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private(set) var progress: Double = 0
     private(set) var failed = false
+    private(set) var closeRequested = false
     private(set) var shownURL: URL?
     var waitingForPresentation: Bool { phase != .presented && phase != .direct }
 
@@ -132,6 +133,7 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         presentation = nil
         target = nil
         shownURL = nil
+        closeRequested = false
         progress = 0
         failed = false
     }
@@ -168,6 +170,7 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func makeWeb(in session: Session, phase: Phase) -> WKWebView {
         let configuration = AppWebView.configuration(dataStore: AppWebStore.store(origin: session.origin, account: session.backend.account),
                                                      theme: AppWebView.themeValue(session.appearance), language: session.language)
+        configuration.applicationNameForUserAgent = [configuration.applicationNameForUserAgent, "RomeSettings/1"].compactMap { $0 }.joined(separator: " ")
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -182,6 +185,10 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         urlWatch = view.observe(\.url, options: [.new]) { [weak self] view, _ in
             DispatchQueue.main.async { [weak view] in
                 guard let self, let view, self.web === view, self.phase == .presented || self.phase == .direct else { return }
+                if let url = view.url, url.fragment == "rome-close-settings", Self.contains(url, origin: session.origin) {
+                    self.closeRequested = true
+                    return
+                }
                 self.shownURL = view.url
             }
         }

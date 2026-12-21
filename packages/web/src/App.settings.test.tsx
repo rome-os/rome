@@ -53,9 +53,11 @@ rs.mock("./pages/SettingsDialog", () => ({
 }));
 rs.mock("./pages/SettingsTabPage", () => ({
   default: function SettingsSection() {
+    const { pathname, hash } = useLocation();
     return (
       <>
-        <output aria-label="Settings section">{useLocation().pathname}</output>
+        <output aria-label="Settings section">{pathname}</output>
+        <output aria-label="Settings fragment">{hash}</output>
         <button type="button" onClick={() => selectAppLanguage("zh-CN")}>
           Select Chinese
         </button>
@@ -79,8 +81,16 @@ afterEach(async () => {
   await i18n.changeLanguage("en");
 });
 
-function openPhoneSettings(url: string, pendingChatDrafts?: Promise<void>) {
-  rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeiOS/1");
+function openPhoneSettings(
+  url: string,
+  {
+    pendingChatDrafts,
+    nativeClose = false,
+  }: { pendingChatDrafts?: Promise<void>; nativeClose?: boolean } = {},
+) {
+  rs.spyOn(navigator, "userAgent", "get").mockReturnValue(
+    nativeClose ? "WebView RomeiOS/1 RomeSettings/1" : "WebView RomeiOS/1",
+  );
   window.history.replaceState(null, "", url);
   prepareSettingsPrerender();
   let settings = { guardianLanguage: "en", guardianLanguageSource: "explicit" };
@@ -175,7 +185,9 @@ it("waits for the saved draft if prepared Settings closes before drafts load", a
   forgetChatDraftsForTests();
   const read = Promise.withResolvers<void>();
   const drafts = read.promise.then(loadChatDrafts);
-  const { fetch } = openPhoneSettings("/settings/general?romePrerender=1", drafts);
+  const { fetch } = openPhoneSettings("/settings/general?romePrerender=1", {
+    pendingChatDrafts: drafts,
+  });
   const close = await screen.findByRole("button", { name: "Close Settings" });
   act(() => window.dispatchEvent(new Event("rome:settings-open")));
   fireEvent.click(close);
@@ -189,4 +201,19 @@ it("waits for the saved draft if prepared Settings closes before drafts load", a
     await drafts;
   });
   expect((await screen.findByLabelText("Message draft")).textContent).toBe("Pick this up tomorrow");
+});
+
+it.each(["direct", "prepared"])("hands a %s Settings close to the native sheet", async (mode) => {
+  const url = mode === "prepared" ? "/settings/general?romePrerender=1" : "/settings/general";
+  const { fetch } = openPhoneSettings(url, { nativeClose: true });
+  const close = await screen.findByRole("button", { name: "Close Settings" });
+  if (mode === "prepared") act(() => window.dispatchEvent(new Event("rome:settings-open")));
+  fireEvent.click(close);
+  expect(screen.getByLabelText("Settings section").textContent).toBe("/settings/general");
+  expect(screen.getByLabelText("Settings fragment").textContent).toBe("#rome-close-settings");
+  expect(screen.queryByLabelText("Main Chat")).toBeNull();
+  expect(fetch).not.toHaveBeenCalledWith(
+    "/api/chat/sessions/concierge/read",
+    expect.objectContaining({ method: "POST" }),
+  );
 });

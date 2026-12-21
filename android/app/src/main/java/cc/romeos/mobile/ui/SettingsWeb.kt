@@ -235,7 +235,7 @@ internal class SettingsWeb(
             allowFileAccess = false
             allowContentAccess = false
             setSupportMultipleWindows(true)
-            userAgentString = "$userAgentString RomeAndroid/${BuildConfig.VERSION_NAME}"
+            userAgentString = "$userAgentString RomeAndroid/${BuildConfig.VERSION_NAME} RomeSettings/1"
         }
         web.webViewClient = Client()
         web.webChromeClient = PopupClient()
@@ -542,6 +542,10 @@ internal class SettingsWeb(
             if (view !== web) return
             canGoBack = web.canGoBack()
             currentUrl = settingsUrl(url, origin)
+            if (readOnlyView !== web && shown != null && currentUrl?.fragment == "rome-close-settings") {
+                close()
+                return
+            }
             if (phase != Phase.Presented) return
             val target = currentUrl
             if (target?.encodedPath?.startsWith("/settings/connections") == true) {
