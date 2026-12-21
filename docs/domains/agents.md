@@ -224,6 +224,7 @@ How much a task chat the Concierge starts gets: **quick**, **standard** (the def
 - `chat_send`'s `depth` moves an existing task to another depth from its next turn: its effort, and its model on the provider it runs on unless its owner picked that model. The Concierge moves a task to deep when the guardian finds its result not deep or careful enough.
 - Only the model and effort are stored. A task that moves to another provider keeps its [strength](#model-strength), which maps quick between Sonnet and Sol and standard and deep between Opus and Astra. A task that follows the default resolves a new depth on the default it moves to; on Rome credits its Codex model is one the gateway serves.
 - The guardian may set a depth's model or effort per provider in the `taskDepthMappings` setting.
+- `pnpm task-depth:stats` reports, by depth, what a task costs, how often one moves up, how often its work starts again as a new task, and how often a deep task ends within a few model calls. It reads the `concierge.task_depth` log line of each start and move and the `model.turn` spans from rome-obs, and, with `--db`, task names from the instance's database ([`scripts/task-depth/`](../../scripts/task-depth/stats.ts)).
 - Not the model [tier](../concepts/agents.md#model-selection) (large, medium, small) an agent asks for, nor the access tier of a turn.
 - In code it is `TaskDepth` and `selectionOfDepth` in [`packages/core/src/agent/domain/task-depth.ts`](../../packages/core/src/agent/domain/task-depth.ts).
 
