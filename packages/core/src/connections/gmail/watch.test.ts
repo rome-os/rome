@@ -76,7 +76,7 @@ function setup(
 
 describe(GMAIL_WATCH_ACTION, () => {
   it("keeps the deposit secret out of the action history", () => {
-    expect(setup().config.secretArgs).toEqual(["depositSecret"]);
+    expect(setup().config).toMatchObject({ secretArgs: ["depositSecret"] });
   });
 
   it("watches the mailbox through the connection's Actor, and keeps the watch to renew", async () => {

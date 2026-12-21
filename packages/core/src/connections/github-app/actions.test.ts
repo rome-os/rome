@@ -85,7 +85,7 @@ const sent = (fetchImpl: ReturnType<typeof setup>["fetchImpl"]) => {
 
 describe(GITHUB_APP_WATCH_ACTION, () => {
   it("keeps the deposit secret out of the action history", () => {
-    expect(setup().config.secretArgs).toEqual(["depositSecret"]);
+    expect(setup().config).toMatchObject({ secretArgs: ["depositSecret"] });
   });
 
   it("follows a repository through the gateway with the guardian's token and the mailbox", async () => {

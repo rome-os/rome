@@ -366,6 +366,18 @@ export function recordedArgs(
   return out;
 }
 
+/**
+ * What a core action's config may add: the top-level argument names whose
+ * values are secrets, such as a signing key. The action gets them; execution
+ * records and journal rows keep `{ secret: true }` in their place. App actions
+ * cannot declare it: their config comes from `action.yaml`, which has no such
+ * field. An approval keeps the raw arguments it replays, so an action with
+ * secrets must not ask for approval or call an action that does.
+ */
+export interface SecretArgsConfig {
+  secretArgs?: readonly string[];
+}
+
 /** The arguments with each of the action's `secretArgs` replaced by a marker,
  * as every record and journal row keeps them. */
 export function withoutSecrets(
@@ -373,7 +385,7 @@ export function withoutSecrets(
   args: Record<string, unknown>,
 ): Record<string, unknown> {
   const out = { ...args };
-  for (const key of action.config.secretArgs ?? []) {
+  for (const key of (action.config as SecretArgsConfig).secretArgs ?? []) {
     if (key in out) out[key] = { secret: true };
   }
   return out;

@@ -55,7 +55,6 @@ export const ActionConfigSchema = z
     cancellable: z.boolean().optional(),
     webhook: z.boolean().optional(),
     favorRequirement: FavorRequirementSchema.optional(),
-    secretArgs: z.array(z.string().min(1)).optional(),
   })
   .strict()
   .superRefine((config, ctx) => {
@@ -64,14 +63,6 @@ export const ActionConfigSchema = z
         code: z.ZodIssueCode.custom,
         path: ["webhook"],
         message: "webhook actions cannot require approval in v1",
-      });
-    }
-    if (config.secretArgs?.length && config.requiresApproval) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["secretArgs"],
-        message:
-          "actions with secret arguments cannot require approval: the approval keeps every argument",
       });
     }
     if (config.favorRequirement && config.requiresApproval) {

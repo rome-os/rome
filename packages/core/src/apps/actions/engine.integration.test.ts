@@ -547,7 +547,10 @@ describe("Execution records and omitted arguments", () => {
           return { status: "ok" };
         },
       }),
-      makeAction("watch", { execute: watch, secretArgs: ["depositSecret"] }),
+      {
+        ...makeAction("watch", { execute: watch }),
+        config: { ...defaultConfig, name: "watch", secretArgs: ["depositSecret"] } as ActionConfig,
+      },
     );
 
     await engine.run("follow", {}, { initiator: "test", executionId: "r1" });
