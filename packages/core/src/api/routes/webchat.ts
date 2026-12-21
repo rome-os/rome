@@ -405,7 +405,7 @@ export interface ChatStart {
   model?: ModelSelectionId;
   /** Who chose `model`: Rome ("auto", the default), which follows the default provider, or its owner. */
   modelBy?: "auto" | "owner";
-  /** The effort its messages run at when they name none. */
+  /** The effort every one of its turns runs at, whatever a message names. */
   reasoningEffort?: ModelReasoningEffort;
   /** A folder on a device to work in, checked as a new chat's is. Excludes a project. */
   deviceFolder?: { deviceId: string; path: string };
@@ -2590,8 +2590,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   /**
    * The effort a turn of `session` opens at. A Concierge chat runs at its own
    * effort, the chat's or else its agent's (undefined), whatever the composer
-   * sends: its owner sets nothing. Elsewhere a turn that names no effort runs
-   * at the chat's own, as a task chat's do, else the dashboard's.
+   * sends: its owner sets nothing. A chat that stores its own effort, as a
+   * task chat stores its depth's, runs at it whatever a message names: its
+   * owner asks the Concierge for another depth instead. Elsewhere a turn runs at the effort it names, else the dashboard's.
    */
   const chatReasoningEffort = async (
     session: StoredWebchatSession,
@@ -2599,7 +2600,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   ): Promise<ModelReasoningEffort | undefined> =>
     isConciergeChat(session)
       ? ((session.reasoningEffort as ModelReasoningEffort | null) ?? undefined)
-      : resolveRequestedReasoningEffort(requested ?? session.reasoningEffort ?? undefined);
+      : resolveRequestedReasoningEffort(session.reasoningEffort ?? requested ?? undefined);
 
   /** The model `session`'s next turn runs on `agentName`, as `GET /chat/sessions/:id` names it. */
   const nextModelOf = async (

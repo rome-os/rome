@@ -28,7 +28,10 @@ import {
   DEFAULT_PROJECT_NAME,
   DEFAULT_REASONING_EFFORT,
   LARGE_MODEL_OPTIONS,
+  REASONING_EFFORT_LABEL_KEYS,
 } from "@/lib/chat-constants";
+import { modelOptionLabel } from "@/lib/model-options";
+import type { TFunction } from "i18next";
 import { getProjectDisplayName, isReasoningEffort } from "@/lib/chat-helpers";
 import type {
   AgentMention,
@@ -47,6 +50,7 @@ import { AgentMentionChip } from "./composer/AgentMentionChip";
 import { useChatDraft, useSaveDraftField } from "./composer/use-chat-draft";
 import { AgentMentionMenu } from "./composer/AgentMentionMenu";
 import { ModelSelectorMenu } from "./composer/ModelSelectorMenu";
+import { TaskRunsAt } from "./composer/TaskRunsAt";
 import { PendingUploadsList } from "./composer/PendingUploadsList";
 import { uploadsTooLarge, usePendingAttachments } from "./composer/use-pending-attachments";
 import { ReasoningEffortMenu } from "./composer/ReasoningEffortMenu";
@@ -186,6 +190,14 @@ export interface ChatComposerProps {
     onChange: (next: string) => void;
     nextModel?: string | null;
   };
+  // A task chat: its depth decides its model and effort, so they show as a
+  // plain label in place of the menus, and sends carry `effort`, the chat's
+  // own when it stores one. Unset, the menus edit the chat's model and the
+  // dashboard's effort.
+  // `model` names the model its next turn runs, when the chat's read says.
+  taskRunsAt?: { effort: ReasoningEffort; model?: string };
+  // The effort menu takes no pick, as while an open chat is still read.
+  effortLocked?: boolean;
   // Seed for the draft project name. Honored once at mount and again when it
   // changes from undefined → defined (i.e., transitioning into a new draft).
   initialProjectName?: string;
@@ -249,6 +261,18 @@ export interface ChatComposerProps {
 // unit drops the declaration and still lands on the same height.
 const TEXTAREA_MIN_HEIGHT = "1lh";
 
+/** The model a chat's next turn runs, as its model menu names it: Auto's resolved model, else Auto. */
+function runsOnModel(
+  value: string | undefined,
+  autoModelName: string | null,
+  t: TFunction<"chat">,
+): string {
+  const option = LARGE_MODEL_OPTIONS.find((o) => o.id === value);
+  if (option && option.model !== null)
+    return modelOptionLabel(option, t("modelSelector.options.auto"));
+  return autoModelName ?? t("modelSelector.options.auto");
+}
+
 const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(function ChatComposer(
   {
     persistNewChatDraft = false,
@@ -256,6 +280,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     showProjectSelector = false,
     showModelSelector = false,
     chatModelSelection,
+    taskRunsAt,
+    effortLocked = false,
     initialProjectName,
     initialDeviceFolder,
     pinnedAgentMention = null,
@@ -355,7 +381,9 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   // locally so the picker reflects the user's in-session choice immediately
   // (the save round-trip + invalidation lands afterwards).
   const [largeModelSelection, setLargeModelSelection] = useState(DEFAULT_LARGE_MODEL_SELECTION);
-  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT);
+  const [dashboardEffort, setDashboardEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT);
+  // What the menu shows and a send carries: the chat's own effort, else the dashboard's.
+  const reasoningEffort = taskRunsAt?.effort ?? dashboardEffort;
   const seededFromSettingsRef = useRef(false);
   useEffect(() => {
     if (!settings || seededFromSettingsRef.current) return;
@@ -364,7 +392,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       setLargeModelSelection(canonicalModelSelection(stored) ?? stored);
     }
     if (isReasoningEffort(settings.webchatReasoningEffort)) {
-      setReasoningEffort(settings.webchatReasoningEffort);
+      setDashboardEffort(settings.webchatReasoningEffort);
     }
     seededFromSettingsRef.current = true;
   }, [settings]);
@@ -558,7 +586,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const updateReasoningEffort = useCallback(
     async (next: ReasoningEffort) => {
       if (uploadInFlightRef.current) return;
-      setReasoningEffort(next);
+      setDashboardEffort(next);
       setComposerError(null);
       const ok = await saveSetting("webchatReasoningEffort", next).catch(() => false);
       if (!ok) {
@@ -1116,7 +1144,13 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 <Paperclip aria-hidden />
               </Button>
             )}
-            {showModelSelector && (
+            {taskRunsAt ? (
+              <TaskRunsAt
+                model={taskRunsAt.model ?? runsOnModel(chatModelSelection?.value, autoModelName, t)}
+                effort={t(REASONING_EFFORT_LABEL_KEYS[reasoningEffort])}
+              />
+            ) : null}
+            {showModelSelector && !taskRunsAt && (
               <ModelSelectorMenu
                 open={modelMenuOpen}
                 onOpenChange={setModelMenuOpen}
@@ -1131,13 +1165,13 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 autoModelName={autoModelName}
               />
             )}
-            {textOnly ? null : (
+            {textOnly || taskRunsAt ? null : (
               <ReasoningEffortMenu
                 open={reasoningMenuOpen}
                 onOpenChange={setReasoningMenuOpen}
                 value={reasoningEffort}
                 onChange={(next) => void updateReasoningEffort(next)}
-                disabled={uploadInFlight}
+                disabled={uploadInFlight || effortLocked}
               />
             )}
           </div>

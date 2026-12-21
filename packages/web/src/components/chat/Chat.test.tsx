@@ -372,6 +372,7 @@ rs.mock("@/components/chat/ChatComposer", () => ({
     onStop?: () => void;
     onSend?: (snapshot: unknown, controls: unknown) => Promise<void>;
     streamError?: string | { message: string } | null;
+    taskRunsAt?: { effort?: string };
   }) {
     renders.composer += 1;
     return (
@@ -379,6 +380,7 @@ rs.mock("@/components/chat/ChatComposer", () => ({
         data-testid="chat-composer"
         data-placeholder={props.placeholder ?? ""}
         data-streaming={props.isStreaming ? "true" : "false"}
+        data-chat-effort={props.taskRunsAt?.effort ?? ""}
       >
         {props.streamError ? (
           <div data-testid="stream-error">
@@ -724,6 +726,20 @@ describe("a pinned chat", () => {
     });
     renderChat(<Chat sessionId="session-1" />);
     expect(await screen.findByTestId("pinned-model-hint")).toBeTruthy();
+  });
+});
+
+describe("a chat with its own effort", () => {
+  it("hands the composer the effort the chat stores, once it is read", async () => {
+    mockUseSessionIdentity.mockReturnValue({
+      sessionName: "Lisbon flights",
+      pinnedAgentMention: null,
+      archivedAt: null,
+      savedReasoningEffort: "medium",
+    });
+    renderChat(<Chat sessionId="task-1" />);
+    const composer = await screen.findByTestId("chat-composer");
+    await waitFor(() => expect(composer.dataset.chatEffort).toBe("medium"));
   });
 });
 

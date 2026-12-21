@@ -5864,6 +5864,28 @@ describe("Webchat API", () => {
       expect(missing.status).toBe(404);
     });
 
+    it("runs a chat that stores its own effort at it, whatever a send names", async () => {
+      mockScriptedManager();
+      const app = createWebchatRuntime(deps).routes;
+      const sessionId = await newSession(app);
+      // As a task chat stores its depth's effort.
+      await deps.webchatRepo.updateSessionReasoningEffort(sessionId, "low");
+      const read = await app.request(`/chat/sessions/${sessionId}`);
+      await expect(read.json()).resolves.toMatchObject({ savedReasoningEffort: "low" });
+      await drainTurn(
+        app,
+        await app.request(`/chat/sessions/${sessionId}/turns`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: "first", reasoningEffort: "high" }),
+        }),
+      );
+      expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ reasoningEffort: "low" }),
+      );
+    });
+
     const parkedEvents = (toolUseId: string) =>
       async function* () {
         // Mirror the real tool_result shape: the action's JSON is
