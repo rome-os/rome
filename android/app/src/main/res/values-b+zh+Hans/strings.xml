@@ -486,8 +486,6 @@
     <string name="settings_team">团队</string>
     <string name="settings_ai_data">AI 与你的数据</string>
     <string name="accounts_and_services">账户与服务</string>
-    <string name="composio_ready">这些服务通过你的 Composio 账户连接。</string>
-    <string name="composio_not_ready">这些服务通过 Composio 连接，请先在网页上设置 Composio。</string>
     <string name="fewer_services">收起服务</string>
     <string name="more_services">更多服务</string>
     <string name="services_load_failed">无法加载服务</string>

@@ -9823,16 +9823,6 @@
         }
       }
     },
-    "These connect through Composio. Set up Composio on the web first." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这些服务通过 Composio 连接，请先在网页上设置 Composio。"
-          }
-        }
-      }
-    },
     "Disconnect %@?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10039,16 +10029,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "和 %@ 聊天"
-          }
-        }
-      }
-    },
-    "These connect through your Composio account." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这些服务通过你的 Composio 账户连接。"
           }
         }
       }
