@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { ConciergeChatConnection } from "@rome/api-types/concierge";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
-import { platformName } from "@/lib/connection-chat";
+import { ConnectionChatContext, platformName } from "@/lib/connection-chat";
 import { markChatSessionReadInCache } from "@/hooks/use-chat-sessions";
 import { CONCIERGE_CHAT_ID, markConciergeChatReadInCache } from "@/hooks/use-concierge";
 import {
@@ -3439,46 +3439,48 @@ export function Chat({
                             {hasOlder(mainSessionId) ? (
                               <div ref={olderSentinelRef} aria-hidden className="h-px shrink-0" />
                             ) : null}
-                            <MessageList
-                              rows={rows}
-                              live={{
-                                isStreaming: displayedStreaming,
-                                runningTurnId,
-                                quiet: activeSessionStream?.quiet,
-                                writing: liveWriting.get(activeSessionId) ?? null,
-                                snapshot: currentSnapshot,
-                                textStore: liveTextStore,
-                                blockIx: activeSessionStream?.assistantBlockIx,
-                                textThroughOrdinal: activeSessionStream?.textThroughOrdinal,
-                                identity: mainIdentity,
-                              }}
-                              selection={
-                                shareMode
-                                  ? {
-                                      selectedTurns: selectedShareTurns,
-                                      selectableSessionId: mainSessionId,
-                                      onToggleTurn: toggleShareTurn,
-                                    }
-                                  : undefined
-                              }
-                              contentRef={attachContent}
-                              onOpenLiveTrace={openLiveTraceDrawer}
-                              onOpenStoredTrace={openStoredTraceDrawer}
-                              onOpenSubagentTrace={openSubagentTraceDrawer}
-                              activeTraceTarget={traceDrawerTarget}
-                              subagentIconByName={subagentIconByName}
-                              actions={blockActions}
-                              feedback={!onConnection}
-                              fork={forkable}
-                              variant={variant}
-                              unreadFrom={unread?.firstId ?? null}
-                              tail={
-                                <>
-                                  {voiceHeard ? <VoiceHeardBubble text={voiceHeard} /> : null}
-                                  {pinnedHint}
-                                </>
-                              }
-                            />
+                            <ConnectionChatContext.Provider value={connection}>
+                              <MessageList
+                                rows={rows}
+                                live={{
+                                  isStreaming: displayedStreaming,
+                                  runningTurnId,
+                                  quiet: activeSessionStream?.quiet,
+                                  writing: liveWriting.get(activeSessionId) ?? null,
+                                  snapshot: currentSnapshot,
+                                  textStore: liveTextStore,
+                                  blockIx: activeSessionStream?.assistantBlockIx,
+                                  textThroughOrdinal: activeSessionStream?.textThroughOrdinal,
+                                  identity: mainIdentity,
+                                }}
+                                selection={
+                                  shareMode
+                                    ? {
+                                        selectedTurns: selectedShareTurns,
+                                        selectableSessionId: mainSessionId,
+                                        onToggleTurn: toggleShareTurn,
+                                      }
+                                    : undefined
+                                }
+                                contentRef={attachContent}
+                                onOpenLiveTrace={openLiveTraceDrawer}
+                                onOpenStoredTrace={openStoredTraceDrawer}
+                                onOpenSubagentTrace={openSubagentTraceDrawer}
+                                activeTraceTarget={traceDrawerTarget}
+                                subagentIconByName={subagentIconByName}
+                                actions={blockActions}
+                                feedback={!onConnection}
+                                fork={forkable}
+                                variant={variant}
+                                unreadFrom={unread?.firstId ?? null}
+                                tail={
+                                  <>
+                                    {voiceHeard ? <VoiceHeardBubble text={voiceHeard} /> : null}
+                                    {pinnedHint}
+                                  </>
+                                }
+                              />
+                            </ConnectionChatContext.Provider>
                           </div>
                         )
                       ) : null}

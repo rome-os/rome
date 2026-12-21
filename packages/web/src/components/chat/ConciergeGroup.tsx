@@ -1,7 +1,7 @@
 import { SourceLabel } from "@/components/chat/reply/SourceLabel";
 import { QuotedReply } from "@/components/chat/reply/QuotedReply";
 import type { ReplyDrawing } from "@/components/chat/reply/reply-drawing";
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useContext, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import Markdown from "@/components/chat/ChatMarkdown";
@@ -22,8 +22,11 @@ import { isSettledUserMessage } from "@/components/chat/reply/reply-source";
 import type { ArrivalProps } from "@/components/chat/use-bubble-arrivals";
 import type { ChatMessage, TranscriptPart } from "@/lib/chat-types";
 import { cn } from "@/lib/utils";
-import { SenderAvatar, sentByViewer } from "@/components/chat/SenderAvatar";
-import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
+import { SenderAvatar } from "@/components/chat/SenderAvatar";
+import { ServiceMark } from "@/components/brand-icons/connector-icon";
+import { ConnectionChatContext, platformName } from "@/lib/connection-chat";
+import type { ConciergeChatConnection } from "@rome/api-types/concierge";
+import { Globe } from "lucide-react";
 
 // Room every guardian bubble keeps above it for its reaction, whose badge
 // stands 14px above the bubble's top-left corner (reaction.tsx).
@@ -240,14 +243,10 @@ export const ConciergeGroup = memo(function ConciergeGroup({
   drawings?: ReadonlyMap<string, ReplyDrawing>;
 }) {
   const { t } = useTranslation("chat");
-  const { data: viewer } = useDashboardIdentity();
+  const connection = useContext(ConnectionChatContext);
   const first = group.entries[0]?.message.sender;
-  const named =
-    first &&
-    (group.sender === "participant" ||
-      (group.sender === "guardian" && !sentByViewer(first, viewer)))
-      ? first
-      : undefined;
+  // On a chat on a connection, each person who said it on the platform.
+  const said = first?.kind === "participant" ? first : undefined;
   return (
     <div
       className={cn(
@@ -257,24 +256,26 @@ export const ConciergeGroup = memo(function ConciergeGroup({
         group.sender === "guardian" ? "items-end" : "items-start",
       )}
     >
-      {/* Someone else is named over their messages, with their picture: a
-          person on the platform, or a teammate on the team's side. */}
-      {named ? (
+      {/* Everyone on the platform is named over their messages, with their
+          picture, the team and the reader too. Someone not on the team also
+          carries the platform's mark. */}
+      {said ? (
         <span
           data-sender-label
-          className={cn(
-            "-mb-3 flex max-w-full items-center gap-1.5 px-1",
-            group.sender === "guardian" && "flex-row-reverse",
-          )}
+          className="-mb-3 flex max-w-full flex-row-reverse items-center gap-2 px-1"
         >
-          <SenderAvatar sender={named} size="sm" />
-          <span
-            {...(group.sender === "participant" ? { "data-participant-name": true } : {})}
-            className="min-w-0 truncate text-aux text-muted-foreground"
-          >
-            {named.name?.trim() ||
-              t(group.sender === "participant" ? "senderParticipant" : "senderGuardian")}
+          <SenderAvatar sender={said} size="sm" />
+          <span data-participant-name className="min-w-0 truncate text-aux text-muted-foreground">
+            {said.name?.trim() || t("senderParticipant")}
           </span>
+          {said.team ? null : (
+            <OutsideMark
+              connection={connection}
+              label={t("senderOutside", {
+                platform: platformName(connection?.platform) || t("connectionChat.platform"),
+              })}
+            />
+          )}
         </span>
       ) : null}
       {group.entries.map((entry) => {
@@ -344,3 +345,43 @@ export const ConciergeGroup = memo(function ConciergeGroup({
     </div>
   );
 });
+
+/** Marks a person who said it on the platform and is not on the team: the
+ *  platform's mark, in the muted color of the name beside it. */
+function OutsideMark({
+  connection,
+  label,
+}: {
+  connection: ConciergeChatConnection | undefined;
+  label: string;
+}) {
+  return (
+    <span
+      data-outside-mark
+      title={label}
+      className="flex shrink-0 items-center text-subtle-foreground"
+    >
+      {connection?.markUrl ? (
+        <span
+          aria-hidden
+          className="size-3"
+          style={{
+            backgroundColor: "currentColor",
+            maskImage: `url("${connection.markUrl}")`,
+            maskSize: "contain",
+            maskRepeat: "no-repeat",
+            maskPosition: "center",
+          }}
+        />
+      ) : (
+        <ServiceMark
+          iconUrl={connection?.iconUrl}
+          iconDarkUrl={connection?.iconDarkUrl}
+          className="size-3 rounded-4"
+          fallback={<Globe aria-hidden className="size-3" />}
+        />
+      )}
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}

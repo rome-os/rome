@@ -161,7 +161,7 @@ describe("resolveConnectionSenders", () => {
   });
   afterEach(() => testDb.close());
 
-  it("reads the guardian and a member as themselves, and anyone else as a participant with their picture", async () => {
+  it("reads everyone as a participant, the guardian and a member on the team with their Rome name and picture", async () => {
     const ctx = memberContext(testDb.db);
     const guardian = await guardianSeatCreated(ctx, {
       accounts: [{ platform: ROME_CLOUD_EMAIL_PLATFORM, accountId: "ray@example.com" }],
@@ -207,12 +207,19 @@ describe("resolveConnectionSenders", () => {
       ]),
     );
 
-    expect(senders.get("1")).toEqual({ kind: "guardian", name: "Ray", avatarUrl: null });
+    expect(senders.get("1")).toEqual({
+      kind: "participant",
+      accountId: "g-1",
+      name: "Ray",
+      avatarUrl: null,
+      team: "guardian",
+    });
     expect(senders.get("2")).toEqual({
-      kind: "visitor",
-      accountId: "cloud-eric",
+      kind: "participant",
+      accountId: "m-1",
       name: "eric_on_discord",
       avatarUrl: "https://cloud.example/eric.png",
+      team: "member",
     });
     expect(senders.get("3")).toEqual({
       kind: "participant",

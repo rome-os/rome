@@ -92,11 +92,10 @@ async function guardianSender(
 
 /**
  * Who said each message a person said on the platform of a chat on a
- * connection (docs/domains/chats.md#chat-on-a-connection). An account of the
- * guardian's is the guardian, and a member's is that member as the dashboard
- * knows them, so both read as said from the team's side. Anyone else is a
- * participant. Names and pictures come from the platform's account profile
- * when Rome holds none of its own for the person.
+ * connection (docs/domains/chats.md#chat-on-a-connection): a participant, by
+ * their account there. An account of the guardian's or a member's says so in
+ * `team`, and reads with the name and picture Rome holds for that person.
+ * Anyone else reads with the platform's account profile.
  */
 export async function resolveConnectionSenders(
   deps: Pick<ApiDeps, "db" | "settingsRepo" | "accountNames">,
@@ -129,6 +128,7 @@ export async function resolveConnectionSenders(
     const platformName = named ?? speaker.name ?? profile?.handle ?? null;
     const platformAvatar = profile?.avatarUrl ?? null;
     i += 1;
+    const said = { kind: "participant", accountId: speaker.accountId } as const;
     const person = await members.identity.personOf({
       platform: speaker.platform,
       accountId: speaker.accountId,
@@ -137,29 +137,26 @@ export async function resolveConnectionSenders(
     if (person && role === "guardian") {
       guardian ??= await guardianSender(deps);
       byAccount.set(key, {
-        ...guardian,
+        ...said,
+        name: guardian.name ?? platformName,
         avatarUrl: guardian.avatarUrl ?? person.avatarUrl ?? platformAvatar,
+        team: "guardian",
       });
     } else if (person && role) {
+      // The member's dashboard picture, when they signed in there.
       const email = (await members.identity.accountsOf(person.id)).find(
         (account) => account.platform === ROME_CLOUD_EMAIL_PLATFORM,
       )?.accountId;
       const accountId = email ? await visitors.accountIdOf(email) : null;
       const signedIn = accountId ? (await visitors.getMany([accountId])).get(accountId) : undefined;
       byAccount.set(key, {
-        kind: "visitor",
-        // A member who never signed in to the dashboard has no account there.
-        accountId: accountId ?? `person:${person.id}`,
+        ...said,
         name: person.name ?? platformName ?? email ?? null,
         avatarUrl: signedIn?.avatarUrl ?? person.avatarUrl ?? platformAvatar,
+        team: "member",
       });
     } else {
-      byAccount.set(key, {
-        kind: "participant",
-        accountId: speaker.accountId,
-        name: platformName,
-        avatarUrl: platformAvatar,
-      });
+      byAccount.set(key, { ...said, name: platformName, avatarUrl: platformAvatar });
     }
   }
   for (const [messageId, speaker] of speakers) {

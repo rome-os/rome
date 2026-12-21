@@ -1396,12 +1396,19 @@ const connectionPeople = {
   },
   ben: { kind: "participant", accountId: "discord:ben", name: "Ben", avatarUrl: null },
   mei: {
-    kind: "visitor",
-    accountId: "cloud:mei",
+    kind: "participant",
+    accountId: "discord:mei",
     name: "Mei",
     avatarUrl: connectionAvatar("#eb459e"),
+    team: "member",
   },
-  guardian: { kind: "guardian", name: "Rome Demo", avatarUrl: null },
+  guardian: {
+    kind: "participant",
+    accountId: "discord:demo",
+    name: "Rome Demo",
+    avatarUrl: null,
+    team: "guardian",
+  },
 } satisfies Record<string, NonNullable<ChatMessage["sender"]>>;
 const connectionLine = (
   id: string,
