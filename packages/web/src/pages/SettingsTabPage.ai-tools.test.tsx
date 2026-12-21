@@ -36,6 +36,25 @@ function render(ui: ReactElement) {
   };
 }
 
+function renderGeneralWithConnections() {
+  return render(
+    <MemoryRouter initialEntries={["/settings/general"]}>
+      <Routes>
+        <Route
+          path="/settings/general"
+          element={
+            <>
+              <AiToolsPanel showUsage />
+              <Link to="/settings/connections">Connections</Link>
+            </>
+          }
+        />
+        <Route path="/settings/connections" element={<Link to="/settings/general">General</Link>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
@@ -198,6 +217,35 @@ describe("AI Tools refresh", () => {
     expect(manual).toHaveBeenCalledTimes(1);
     await act(async () => status.resolve(ok({ codex: { loggedIn: false } })));
     expect(screen.queryByText("Connected")).toBeNull();
+  });
+
+  it("waits for manual Refresh before enabling Retry after a native account change", async () => {
+    const manual = Promise.withResolvers<Response>();
+    let statusReads = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/refresh") return manual.promise;
+      if (url === "/api/ai-tools/status") {
+        return ++statusReads === 1
+          ? ok({ codex: { loggedIn: true } })
+          : new Response(null, { status: 503 });
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    await screen.findByText("Connected");
+    act(() => window.dispatchEvent(new Event("rome:ai-tools-changed")));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(retry.hasAttribute("disabled")).toBe(true);
+    await userEvent.click(retry);
+    expect(statusReads).toBe(2);
+
+    await act(async () =>
+      manual.resolve(ok({ claude: { loggedIn: false }, codex: { loggedIn: false } })),
+    );
+    expect(screen.queryByText("Connected")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it.each([
@@ -769,25 +817,7 @@ describe("AI Tools refresh", () => {
       return ok({});
     }) as typeof fetch);
 
-    const { client } = render(
-      <MemoryRouter initialEntries={["/settings/general"]}>
-        <Routes>
-          <Route
-            path="/settings/general"
-            element={
-              <>
-                <AiToolsPanel showUsage />
-                <Link to="/settings/connections">Connections</Link>
-              </>
-            }
-          />
-          <Route
-            path="/settings/connections"
-            element={<Link to="/settings/general">General</Link>}
-          />
-        </Routes>
-      </MemoryRouter>,
-    );
+    const { client } = renderGeneralWithConnections();
     const user = userEvent.setup();
     const refresh = await screen.findByRole("button", { name: "Refresh" });
     await user.click(refresh);
@@ -832,6 +862,41 @@ describe("AI Tools refresh", () => {
       ...refreshed,
       anthropicCompatible: configured,
     });
+  });
+
+  it("uses the newest manual Refresh when General remounts with cached status", async () => {
+    const first = Promise.withResolvers<Response>();
+    const second = Promise.withResolvers<Response>();
+    const initial = { claude: { loggedIn: false }, codex: { loggedIn: true } };
+    const older = { claude: { loggedIn: true }, codex: { loggedIn: true } };
+    const newer = { claude: { loggedIn: false }, codex: { loggedIn: false } };
+    let statusReads = 0;
+    let refreshes = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        statusReads++;
+        return ok(initial);
+      }
+      if (url === "/api/ai-tools/refresh")
+        return ++refreshes === 1 ? first.promise : second.promise;
+      return ok({ defaultProvider: null });
+    });
+    const { client } = renderGeneralWithConnections();
+    await screen.findByText("Connected");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("link", { name: "Connections" }));
+    fireEvent.click(screen.getByRole("link", { name: "General" }));
+    await screen.findByText("Connected");
+    expect(statusReads).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(refreshes).toBe(2);
+
+    await act(async () => first.resolve(ok(older)));
+    expect(await readAiToolsStatus(client, { fresh: false })).toEqual(initial);
+    await act(async () => second.resolve(ok(newer)));
+    expect(screen.queryByText("Connected")).toBeNull();
+    expect(await readAiToolsStatus(client, { fresh: false })).toEqual(newer);
   });
 
   it("shows a usage probe failure instead of an old percentage and recovers on refresh", async () => {

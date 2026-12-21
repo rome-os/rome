@@ -5,6 +5,7 @@ import { useInvalidateDefaultProvider } from "./use-default-provider";
 
 const AI_TOOLS_STATUS_QUERY_KEY = ["ai-tools-status"] as const;
 const statusRevisions = new WeakMap<QueryClient, number>();
+const refreshRequests = new WeakMap<QueryClient, number>();
 
 function supersedeStatusReads(queryClient: QueryClient) {
   statusRevisions.set(queryClient, (statusRevisions.get(queryClient) ?? 0) + 1);
@@ -88,9 +89,16 @@ export function useReadAiToolsStatus() {
   );
 }
 
-export function useAiToolsStatusRevision() {
+export function useStartAiToolsStatusRefresh() {
   const queryClient = useQueryClient();
-  return useCallback(() => statusRevisions.get(queryClient), [queryClient]);
+  return useCallback(() => {
+    const request = (refreshRequests.get(queryClient) ?? 0) + 1;
+    const revision = statusRevisions.get(queryClient);
+    refreshRequests.set(queryClient, request);
+    // A remounted panel can start another Refresh before the earlier request answers.
+    return () =>
+      refreshRequests.get(queryClient) === request && statusRevisions.get(queryClient) === revision;
+  }, [queryClient]);
 }
 
 /** Puts a status read another way (the Refresh button's POST) into the cache. */

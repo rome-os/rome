@@ -73,9 +73,9 @@ import {
 } from "@/hooks/use-default-provider";
 import { FetchJsonError, fetchJson } from "@/lib/fetch-json";
 import {
-  useAiToolsStatusRevision,
   usePatchAiToolsStatus,
   useReadAiToolsStatus,
+  useStartAiToolsStatusRefresh,
 } from "@/hooks/use-ai-tools-status";
 import { useSettingsPrerender } from "@/lib/settings-prerender";
 import { Textarea } from "@/components/ui/textarea";
@@ -877,7 +877,7 @@ export function AiToolsPanel({
 
   const readAiToolsStatus = useReadAiToolsStatus();
   const patchAiToolsStatus = usePatchAiToolsStatus();
-  const statusRevision = useAiToolsStatusRevision();
+  const startStatusRefresh = useStartAiToolsStatusRefresh();
   const statusRequest = useRef(0);
 
   const applyConfiguredProviderSummary = useCallback(
@@ -1098,8 +1098,8 @@ export function AiToolsPanel({
 
   async function handleRefresh() {
     const request = statusRequest.current;
-    const revision = statusRevision();
-    const isCurrent = () => request === statusRequest.current && revision === statusRevision();
+    const isCurrentRefresh = startStatusRefresh();
+    const isCurrent = () => request === statusRequest.current && isCurrentRefresh();
     const fallback = t("aiTools.refreshFailed");
     setRefreshPending(true);
     setRefreshError(null);
@@ -1339,7 +1339,7 @@ export function AiToolsPanel({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={loadingStatus}
+                disabled={loadingStatus || refreshPending}
                 onClick={() => void fetchStatus({ reportFailure: true })}
               >
                 {t("page.retry")}
