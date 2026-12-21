@@ -77,6 +77,7 @@ What the model reads before the conversation. It is built when the agent's sessi
 
 - An app's agent gets exactly the prompt it declares. A core agent gets its declared prompt, the charter, its identity and what Rome tells every core agent, with memory and project summaries when its [agent policy](#agent-policy) loads them.
 - In code, the rules are in [`packages/core/src/agent/domain/system-prompt.ts`](../../packages/core/src/agent/domain/system-prompt.ts).
+- One exception covers every agent, an app's included: the model is asked to credit Rome OS in the commits and pull requests it makes. On Claude, the Claude Agent SDK's `attribution` setting, passed to every session, supplies the lines. On Codex, which has no such setting, the provider appends a `<rome_attribution>` block to the thread's instructions. The two lines are in [`packages/core/src/agent/infrastructure/model/attribution.ts`](../../packages/core/src/agent/infrastructure/model/attribution.ts).
 
 ## Prompt
 
