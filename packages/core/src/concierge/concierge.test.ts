@@ -2219,6 +2219,373 @@ describe("Concierge tools", () => {
       return { ...started, ack };
     };
 
+    /** What `chat_start` answers, parsed. */
+    const startOf = async (s: ReturnType<typeof setup>, args: Record<string, unknown>) =>
+      JSON.parse((await s.tool("chat_start", args)).content[0].text) as {
+        chatId: string;
+        link: string;
+        alreadyStarted?: string;
+      };
+
+    it("shows a turn run again the tasks an earlier turn made for its message, until it says its start is other work", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      // The turn was cut short and runs again.
+      s.inTurn("again");
+      s.service.handOnPrompts(CONCIERGE_CHAT, ["g0"]);
+      const shown = await s.tool("chat_start", { title: "Flight search", brief: "Find flights" });
+      expect(shown.isError).toBe(true);
+      expect(shown.content[0].text).toContain(`[Flights](#rome-task=${chatId}) · active`);
+      expect(shown.content[0].text).toContain("otherWork: true");
+      // One after another, each start without it is shown them again.
+      expect((await s.tool("chat_start", { title: "Hotels", brief: "Find hotels" })).isError).toBe(
+        true,
+      );
+      const hotels = await startOf(s, { title: "Hotels", brief: "Find hotels", otherWork: true });
+      expect(hotels.chatId).not.toBe(chatId);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows the earlier tasks to starts called side by side in a turn run again", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      s.inTurn("again");
+      s.service.handOnPrompts(CONCIERGE_CHAT, ["g0"]);
+      const both = await Promise.all([
+        s.tool("chat_start", { title: "Hotels", brief: "Find hotels" }),
+        s.tool("chat_start", { title: "Flight search", brief: "Find flights" }),
+      ]);
+      expect(both.map((r) => r.isError)).toEqual([true, true]);
+      expect(both[1].content[0].text).toContain(`#rome-task=${chatId}`);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for an earlier turn's start under way before a renamed start for its message", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Find flights");
+      const startChat = rs.mocked(s.chats.startChat);
+      const create = startChat.getMockImplementation();
+      let release!: () => void;
+      const created = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      startChat.mockImplementationOnce(async (...call: Parameters<typeof startChat>) => {
+        await created;
+        if (!create) throw new Error("startChat has no implementation");
+        return create(...call);
+      });
+      const first = s.tool("chat_start", {
+        title: "Flights",
+        brief: "Find flights",
+        answers: "g0",
+      });
+      for (let i = 0; i < 100 && startChat.mock.calls.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      s.inTurn("again");
+      const renamed = s.tool("chat_start", {
+        title: "Flight search",
+        brief: "Find flights",
+        answers: "g0",
+      });
+      release();
+      const { chatId } = JSON.parse((await first).content[0].text) as { chatId: string };
+      const again = await renamed;
+      expect(again.isError).toBe(true);
+      expect(again.content[0].text).toContain(`#rome-task=${chatId}`);
+      expect(startChat).toHaveBeenCalledTimes(1);
+    });
+
+    it("still shows an earlier task whose follow-up for another message failed", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      s.inTurn("next");
+      guardianSays(s, { id: "g1", turnId: "next" }, "Make it Saturday");
+      s.refuseSends({
+        ok: false,
+        error: "down",
+        delivery: { state: "failed", error: "down", at: new Date(0) },
+      });
+      expect(
+        (await s.tool("chat_send", { chatId, text: "Make it Saturday", answers: "g1" })).isError,
+      ).toBe(true);
+      s.refuseSends(null);
+      const again = await s.tool("chat_start", {
+        title: "Flights",
+        brief: "Find flights",
+        answers: "g0",
+      });
+      expect(again.isError).toBe(true);
+      expect(again.content[0].text).toContain(`#rome-task=${chatId}`);
+    });
+
+    it("lets a sibling start wait for a split part's first input instead of refusing it", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Plan the trip");
+      let release!: () => void;
+      const delivered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const sent = rs.mocked(s.send);
+      const deliver = sent.getMockImplementation();
+      sent.mockImplementationOnce(async (...call: Parameters<typeof sent>) => {
+        await delivered;
+        if (!deliver) throw new Error("send has no implementation");
+        return deliver(...call);
+      });
+      const flights = s.tool("chat_start", { title: "Flights", brief: "Flights", answers: "g0" });
+      for (let i = 0; i < 100 && sent.mock.calls.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const hotels = s.tool("chat_start", { title: "Hotels", brief: "Hotels", answers: "g0" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      release();
+      expect((await flights).isError).toBeFalsy();
+      expect((await hotels).isError).toBeFalsy();
+      expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("reads a message's links only once a follow-up that moved them has landed or failed", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      s.inTurn("next");
+      guardianSays(s, { id: "g1", turnId: "next" }, "Make it Saturday");
+      let fail!: () => void;
+      const failed = new Promise<void>((resolve) => {
+        fail = resolve;
+      });
+      let entered!: () => void;
+      const inSend = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      rs.mocked(s.send).mockImplementationOnce(async () => {
+        entered();
+        await failed;
+        return {
+          ok: false,
+          error: "down",
+          delivery: { state: "failed", error: "down", at: new Date(0) },
+        } as never;
+      });
+      const followUp = s.tool("chat_send", { chatId, text: "Make it Saturday", answers: "g1" });
+      // The follow-up has moved the task's link to g1 and waits in its send.
+      await inSend;
+      expect(s.taskRepo.liveLinkOf(chatId)?.messageKey).toBe("g1");
+      // The first start's turn runs again while the follow-up is on its way.
+      s.inTurn("again");
+      const replay = s.tool("chat_start", {
+        title: "Flight search",
+        brief: "Find flights",
+        answers: "g0",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fail();
+      expect((await followUp).isError).toBe(true);
+      const again = await replay;
+      expect(again.isError).toBe(true);
+      expect(again.content[0].text).toContain(`#rome-task=${chatId}`);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+    });
+
+    it("finishes a split part and a renamed run again that start beside each other", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Plan the trip");
+      let entered!: () => void;
+      const inSend = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      let release!: () => void;
+      const delivered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const sent = rs.mocked(s.send);
+      const deliver = sent.getMockImplementation();
+      sent.mockImplementationOnce(async (...call: Parameters<typeof sent>) => {
+        entered();
+        await delivered;
+        if (!deliver) throw new Error("send has no implementation");
+        return deliver(...call);
+      });
+      const flights = s.tool("chat_start", { title: "Flights", brief: "Flights", answers: "g0" });
+      await inSend;
+      const hotels = s.tool("chat_start", { title: "Hotels", brief: "Hotels", answers: "g0" });
+      // Hotels is under way in its own turn, waiting for the lock.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      s.inTurn("again");
+      const renamed = s.tool("chat_start", {
+        title: "Flight search",
+        brief: "Flights",
+        answers: "g0",
+      });
+      release();
+      const [a, b, c] = await Promise.all([flights, hotels, renamed]);
+      expect(a.isError).toBeFalsy();
+      expect(b.isError).toBeFalsy();
+      expect(c.isError).toBe(true);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("answers a turn's own exact repeat after another turn's start for the same arguments", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      // A turn cut short and run again starts the same thing after it, refused.
+      s.inTurn("again");
+      expect(
+        (await s.tool("chat_start", { title: "Flights", brief: "Find flights", answers: "g0" }))
+          .isError,
+      ).toBe(true);
+      // The first turn's own repeat still answers its task.
+      s.inTurn("ask");
+      expect(await startOf(s, { title: "Flights", brief: "Find flights" })).toMatchObject({
+        chatId,
+        alreadyStarted: expect.stringContaining("Nothing new started"),
+      });
+    });
+
+    it("keeps two titles that clip alike apart", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Two searches");
+      const long = "Flights ".repeat(40);
+      const a = await startOf(s, { title: `${long}A`, brief: "Find flights", answers: "g0" });
+      const b = await startOf(s, { title: `${long}B`, brief: "Find flights", answers: "g0" });
+      expect(b.alreadyStarted).toBeUndefined();
+      expect(b.chatId).not.toBe(a.chatId);
+    });
+
+    it("counts only the starts that make a chat toward a turn's limit", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Plan the trip");
+      const start = (title: string) => s.tool("chat_start", { title, brief: title, answers: "g0" });
+      const results = await Promise.all(["A", "A", "B", "C", "D"].map(start));
+      expect(results.filter((r) => r.isError)).toEqual([]);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(4);
+    });
+
+    it("keeps a start's task with the turn it came in when a newer turn begins meanwhile", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Find flights");
+      const args = { title: "Flights", brief: "Find flights", answers: "g0" };
+      // The start waits in chat creation while the next turn begins.
+      const startChat = rs.mocked(s.chats.startChat);
+      const create = startChat.getMockImplementation();
+      let release!: () => void;
+      const created = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      startChat.mockImplementationOnce(async (...call: Parameters<typeof startChat>) => {
+        await created;
+        if (!create) throw new Error("startChat has no implementation");
+        return create(...call);
+      });
+      const pending = s.tool("chat_start", args);
+      for (let i = 0; i < 100 && startChat.mock.calls.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      s.inTurn("next");
+      release();
+      const first = JSON.parse((await pending).content[0].text) as { chatId: string };
+      // The newer turn did not make it, so it is shown it before starting it again.
+      const retry = await s.tool("chat_start", args);
+      expect(retry.isError).toBe(true);
+      expect(retry.content[0].text).toContain(`#rome-task=${first.chatId}`);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+    });
+
+    it("splits one guardian message into several tasks in one turn, and answers only an exact repeat", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      const hotels = await startOf(s, { title: "Hotels", brief: "Find hotels" });
+      expect(hotels.alreadyStarted).toBeUndefined();
+      expect(hotels.chatId).not.toBe(chatId);
+      expect(await startOf(s, { title: "Flights", brief: "Find flights" })).toMatchObject({
+        chatId,
+        alreadyStarted: expect.stringContaining("Nothing new started"),
+      });
+      // The same title and brief started another way is other work.
+      const elsewhere = await startOf(s, {
+        title: "Flights",
+        brief: "Find flights",
+        model: "fast",
+      });
+      expect(elsewhere.alreadyStarted).toBeUndefined();
+      expect(s.chats.startChat).toHaveBeenCalledTimes(3);
+    });
+
+    it("keeps one turn's starts for two guardian messages apart, even under one title", async () => {
+      const s = setup({ said: false });
+      s.inTurn("two");
+      guardianSays(s, { id: "g1", turnId: "two" }, "Flights to Paris");
+      guardianSays(s, { id: "g2", turnId: "two" }, "Flights to Tokyo");
+      const args = { title: "Flights", brief: "Find flights" };
+      const paris = await startOf(s, { ...args, answers: "g1" });
+      const tokyo = await startOf(s, { ...args, answers: "g2" });
+      expect(tokyo.alreadyStarted).toBeUndefined();
+      expect(tokyo.chatId).not.toBe(paris.chatId);
+      // Each one's repeat answers its own task.
+      expect(await startOf(s, { ...args, answers: "g1" })).toMatchObject({ chatId: paris.chatId });
+      expect(await startOf(s, { ...args, answers: "g2" })).toMatchObject({ chatId: tokyo.chatId });
+      expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("starts one task for the same start called side by side", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Find flights");
+      const sendsBefore = s.send.mock.calls.length;
+      const [first, second] = await Promise.all([
+        startOf(s, { title: "Flights", brief: "Find flights", answers: "g0" }),
+        startOf(s, { title: "Flights", brief: "Find flights", answers: "g0" }),
+      ]);
+      expect(second.chatId).toBe(first.chatId);
+      expect([first, second].filter((r) => r.alreadyStarted)).toHaveLength(1);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+      expect(s.send.mock.calls.length - sendsBefore).toBe(1);
+    });
+
+    it("starts scheduled tasks beside an immediate one, and at two times, with the same brief", async () => {
+      const s = setup({ said: false });
+      const schedules = {
+        set: rs.fn(async () => {}),
+        remove: rs.fn(async () => true),
+        of: rs.fn(async () => null),
+        takeSkip: rs.fn(async () => false),
+      };
+      (s.deps as { schedules?: unknown }).schedules = schedules;
+      await startTask(s);
+      for (const at of ["08:00", "18:00"]) {
+        const daily = await startOf(s, {
+          title: "Daily flights",
+          brief: "Find flights",
+          schedule: { at, report: "every_run" },
+        });
+        expect(daily.alreadyStarted).toBeUndefined();
+      }
+      // The same schedule written in another order is the same start.
+      const again = await startOf(s, {
+        title: "Daily flights",
+        brief: "Find flights",
+        schedule: { report: "every_run", at: "08:00" },
+      });
+      expect(again.alreadyStarted).toBeDefined();
+      expect(schedules.set).toHaveBeenCalledTimes(2);
+    });
+
+    it("starts a new task for another guardian message", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      s.inTurn("next");
+      guardianSays(s, { id: "g1", turnId: "next" }, "Find flights again");
+      const next = await startOf(s, { title: "Flights", brief: "Find flights" });
+      expect(next.alreadyStarted).toBeUndefined();
+      expect(next.chatId).not.toBe(chatId);
+    });
+
     it("starts a task at its acknowledgement, and the task's result replies to the start message", async () => {
       const s = setup({ said: false });
       const { taskId, ack } = await startTask(s);

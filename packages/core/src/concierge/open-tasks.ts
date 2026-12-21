@@ -4,11 +4,14 @@
 
 import type { ConciergeService } from "./service.js";
 
+/** At most this many open tasks are listed, the newest. */
+export const OPEN_TASKS_LISTED = 30;
+
 /**
  * Chat `chatId`'s tasks that have not ended, one line each with its task
  * chat's id, name, status and when a check is due, or null when it has none
  * or is no Concierge chat. The status is the one Rome derives, as `chat_list`
- * reads it.
+ * reads it. Past {@link OPEN_TASKS_LISTED}, the older ones are only counted.
  */
 export async function conciergeOpenTasks(
   service: Pick<ConciergeService, "conciergeChat" | "ownerOfChat" | "deps">,
@@ -28,7 +31,10 @@ export async function conciergeOpenTasks(
     return of && of.status !== "ended" ? [{ ...task, status: of }] : [];
   });
   if (open.length === 0) return null;
-  return open
+  // Rows come oldest first.
+  const older = Math.max(0, open.length - OPEN_TASKS_LISTED);
+  const lines = open
+    .slice(older)
     .map(({ row, status: of }) =>
       [
         `- ${row.id} · ${row.title} · ${of.status}`,
@@ -36,6 +42,7 @@ export async function conciergeOpenTasks(
           ? ` · check due ${new Date(of.laterAt).toISOString()}`
           : "",
       ].join(""),
-    )
-    .join("\n");
+    );
+  if (older > 0) lines.push(`${older} older open tasks are not listed; chat_list shows them.`);
+  return lines.join("\n");
 }

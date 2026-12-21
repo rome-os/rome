@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { conciergeOpenTasks } from "./open-tasks.js";
+import { OPEN_TASKS_LISTED, conciergeOpenTasks } from "./open-tasks.js";
 
 const task = (id: string, title: string, chatId: string, extra: Record<string, unknown> = {}) => ({
   row: { id, title, summary: null, sessionId: `chat-${id}`, ...extra },
@@ -52,6 +52,30 @@ describe("conciergeOpenTasks", () => {
         "- t2 · Hotels · later · check due 2026-11-12T10:00:00.000Z",
       ].join("\n"),
     );
+  });
+
+  it("lists the newest open tasks and counts the older ones past the limit", async () => {
+    const many = Array.from({ length: OPEN_TASKS_LISTED + 2 }, (_, n) =>
+      task(`t${n}`, `Task ${n}`, "main"),
+    );
+    const open = await conciergeOpenTasks(
+      {
+        conciergeChat: async (chatId: string) => ({ id: chatId }),
+        ownerOfChat: async () => "guardian",
+        deps: {
+          tasks: {
+            repo: { listForAgent: async () => many },
+            statusOf: async (of: { id: string }[]) =>
+              new Map(of.map((row) => [row.id, { status: "active", laterAt: null }])),
+          },
+        },
+      } as never,
+      "main",
+    );
+    const lines = open?.split("\n") ?? [];
+    expect(lines).toHaveLength(OPEN_TASKS_LISTED + 1);
+    expect(lines[0]).toBe("- t2 · Task 2 · active");
+    expect(lines.at(-1)).toBe("2 older open tasks are not listed; chat_list shows them.");
   });
 
   it("is null when every task ended, or for no Concierge chat", async () => {

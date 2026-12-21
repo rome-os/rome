@@ -915,20 +915,39 @@ export async function buildConciergeTools(
     taskId: string,
     messageKey: string | undefined,
     send: () => Promise<void>,
-    { keepOnFailure = false }: { keepOnFailure?: boolean } = {},
+    {
+      keepOnFailure = false,
+      turn = currentTurn(),
+      locked = false,
+    }: {
+      keepOnFailure?: boolean;
+      turn?: { chatId: string; turnId: string };
+      locked?: boolean;
+    } = {},
   ) => {
     if (!messageKey) return send();
-    const target = { chatId: currentTurn().chatId, messageKey };
-    const before = await writeStatus("link", () => tasks.repo.linkMessage(taskId, target));
+    const { chatId, turnId } = turn;
+    const target = { chatId, messageKey };
+    // The link moves, the input goes and any rollback is done under the
+    // chat's start lock, so a start never reads a link half-moved. A start
+    // holds the lock already.
+    const release = locked ? null : await service.lockStarts(chatId);
     try {
-      await send();
-    } catch (error) {
-      if (!keepOnFailure) {
-        if (before) {
+      const before = await writeStatus("link", () => tasks.repo.linkMessage(taskId, target));
+      try {
+        await send();
+      } catch (error) {
+        // A failed first start keeps its task, made for the message, failed.
+        if (keepOnFailure) service.noteTurnTask(chatId, turnId, taskId);
+        else if (before) {
           await writeStatus("unlink", () => tasks.repo.unlinkMessage(taskId, target, before));
         }
+        throw error;
       }
-      throw error;
+      // Made for the message by this turn only once it holds the message.
+      service.noteTurnTask(chatId, turnId, taskId);
+    } finally {
+      release?.();
     }
   };
 
@@ -1698,6 +1717,11 @@ export async function buildConciergeTools(
               "The message_id of the guardian message this task is for, from its <chat_thread> line, in this turn or an earlier one: the task starts at it. Required when this turn carries several guardian messages, its own or ones an interrupted turn handed on, or the task is for one from an earlier turn.",
           },
           schedule: SCHEDULE_PARAMETER,
+          otherWork: {
+            type: "boolean",
+            description:
+              "true only after chat_start was refused because an earlier turn made tasks for this guardian message, and you judged this start is other work than those.",
+          },
         },
       },
       handler: (input) =>
@@ -1707,16 +1731,10 @@ export async function buildConciergeTools(
           // who it acts for.
           const actor = context.getTurnActor?.();
           const turn = currentTurn();
-          // One request splits into one task per independent part, but a
-          // turn that starts many is merging or over-splitting.
-          // The slot is taken now, so starts called side by side count each
-          // other, and given back if this one does not start.
-          if (!service.reserveStart(turn)) {
-            throw new Error(
-              `Not started: this turn already started ${STARTS_PER_TURN_MAX} tasks. Keep dependent steps in one task, and send more work into a task you started with chat_send.`,
-            );
-          }
+          let reserved = false;
           let started = false;
+          // The chat's start lock, once this start holds it.
+          let unlock: (() => void) | undefined;
           try {
             // Checked before anything starts, so a refusal leaves nothing behind.
             // Cut to fit instead of refused: a refused start loses the whole
@@ -1756,7 +1774,8 @@ export async function buildConciergeTools(
             const prompt = onConnection
               ? undefined
               : await promptFor(optionalString(args, "answers"), sourceMessageId);
-            const { chatId: conciergeChatId, turnId } = currentTurn();
+            // The turn this call came in, though a newer one may have begun since.
+            const { chatId: conciergeChatId, turnId } = turn;
             // A retry may rename the task: a start counts as failed before by
             // its title or its brief.
             // The title as given, not as cut, so two long titles that cut alike
@@ -1822,6 +1841,70 @@ export async function buildConciergeTools(
                 "Pass project or deviceFolder, not both: a task works in one folder.",
               );
             }
+            // A guardian message starts each task once. Starts and follow-ups
+            // in one chat take its lock in turn, from reading which tasks the
+            // message has until the new task holds it, so a start called
+            // beside this one, or by a turn run again while this one is under
+            // way, sees what this one made. Taken after every refusal above,
+            // so no start waits on a fixable error.
+            unlock = await service.lockStarts(conciergeChatId);
+            const startKey = JSON.stringify([
+              requestedTitle,
+              brief,
+              skill?.name ?? null,
+              agentName ?? null,
+              requestedModel ?? null,
+              requestedDepth ?? null,
+              requestedEffort ?? null,
+              deviceFolder ?? projectPath,
+              schedule,
+            ]);
+            const repeated = prompt
+              ? service.startedThisTurn(conciergeChatId, turnId, prompt, startKey)
+              : null;
+            if (repeated) {
+              const found = await tasks.repo.get(repeated);
+              return {
+                chatId: repeated,
+                link: taskLink(found?.title ?? title, repeated),
+                alreadyStarted:
+                  "Nothing new started: this same start already made this task for this guardian message.",
+              };
+            }
+            // Tasks an earlier turn made for this message that still work on
+            // it, as a turn cut short and run again finds them, are shown
+            // instead of a guess at which one this start repeats, until the
+            // Concierge says it is other work. A scheduled start links no
+            // message, so none is found for it.
+            const checksEarlier = prompt && !schedule && args.otherWork !== true;
+            const earlier =
+              checksEarlier && prompt
+                ? await service.earlierTasksFor(conciergeChatId, turnId, prompt)
+                : [];
+            if (earlier.length > 0) {
+              const status = await tasks.statusOf(earlier);
+              const lines = earlier.map(
+                (row) =>
+                  `- ${taskLink(row.title, row.id)} · ${status.get(row.id)?.status ?? "active"}`,
+              );
+              throw new Error(
+                [
+                  "Not started: an earlier turn already made these tasks for this guardian message, and they still work on it:",
+                  ...lines,
+                  "If this start is one of them, do not start it again. If it is other work, call chat_start again with otherWork: true.",
+                ].join("\n"),
+              );
+            }
+            // One request splits into one task per independent part, but a
+            // turn that starts many is merging or over-splitting. The slot is
+            // taken only by a start that will make a chat, without waiting,
+            // so starts called side by side count each other.
+            if (!service.reserveStart(turn)) {
+              throw new Error(
+                `Not started: this turn already started ${STARTS_PER_TURN_MAX} tasks. Keep dependent steps in one task, and send more work into a task you started with chat_send.`,
+              );
+            }
+            reserved = true;
             const chatId = await service.dashboard.chats.startChat(
               {
                 agentName,
@@ -1875,7 +1958,7 @@ export async function buildConciergeTools(
                   async () => {
                     await sendInput(sender, chatId, brief, skill?.name);
                   },
-                  { keepOnFailure: true },
+                  { keepOnFailure: true, turn: { chatId: conciergeChatId, turnId }, locked: true },
                 );
               }
             } catch (error) {
@@ -1921,6 +2004,7 @@ export async function buildConciergeTools(
               model: model ?? null,
               effort: effort ?? null,
             });
+            if (prompt) service.noteStarted(conciergeChatId, turnId, prompt, startKey, chatId);
             const link = taskLink(title, chatId);
             if (schedule) {
               const view = await service.deps.schedules?.of(chatId);
@@ -1934,7 +2018,8 @@ export async function buildConciergeTools(
             }
             return { chatId, link };
           } finally {
-            if (!started) service.releaseStart(turn);
+            if (reserved && !started) service.releaseStart(turn);
+            unlock?.();
           }
         }),
     },
@@ -1971,7 +2056,8 @@ export async function buildConciergeTools(
       handler: (input) =>
         runTool("chat_send", input, async (args) => {
           const sender = context.captureTaskInput?.();
-          currentTurn();
+          // The turn this call came in, though a newer one may begin meanwhile.
+          const entryTurn = currentTurn();
           const chatId = requireString(args, "chatId");
           const chat = await taskChatHere(chatId);
           const task = await tasks.repo.findBySession(chatId);
@@ -2032,7 +2118,7 @@ export async function buildConciergeTools(
           let waits: FollowUpWait | null = null;
           try {
             if (task) {
-              await sendLinked(task.id, relayed, deliver);
+              await sendLinked(task.id, relayed, deliver, { turn: entryTurn });
               waits = waitsOf(chatId, landing);
               // A scheduled task's later runs answer its own start message,
               // so a follow-up moves none. One the task cannot read yet is
@@ -2356,7 +2442,7 @@ export async function buildConciergeTools(
     {
       name: "chat_list",
       description:
-        'List your other chats, each with its kind: the main chat and your topic chats (kind main chat or topic chat), then the task chats you started (kind task chat), each with its chatId, title, link, the id of the Concierge chat it came from (from), and its status, which Rome keeps: needs_you, active, later, or ended (with endReason done, failed, stopped or no_response). Only the task chats that have not ended, unless you pass includeEnded, recentlyEnded or a status; an ended one says when (endedAt). A task chat that delivered a result gives the opening of its latest answer as result, and one running a turn with a plan gives plan, the step it is on out of all steps, such as "3/7: writing tests", and one that reported a milestone gives the latest as milestone. Pass here for only the task chats started from the chat you are in. Check it before you start a task, so you do not start one twice. chat_read reads any of them.' +
+        'List your other chats, each with its kind: the main chat and your topic chats (kind main chat or topic chat), then the task chats you started (kind task chat), each with its chatId, title, link, the id of the Concierge chat it came from (from), and its status, which Rome keeps: needs_you, active, later, or ended (with endReason done, failed, stopped or no_response). Only the task chats that have not ended, unless you pass includeEnded, recentlyEnded or a status; an ended one says when (endedAt). A task chat that delivered a result gives the opening of its latest answer as result, and one running a turn with a plan gives plan, the step it is on out of all steps, such as "3/7: writing tests", and one that reported a milestone gives the latest as milestone. Pass here for only the task chats started from the chat you are in. chat_read reads any of them.' +
         (onConnection
           ? " Here it lists only the task chats started from this chat unless you pass here: false; then it lists every member's chats: each person's main and topic chats with whose they are (owner), the other dashboard chats (kind dashboard chat), and every task chat."
           : ""),
