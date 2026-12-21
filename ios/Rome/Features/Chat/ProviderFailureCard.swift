@@ -9,7 +9,6 @@ struct ProviderFailureCardView: View {
     let messageId: String
     let store: TranscriptStore
     @Environment(AppModel.self) private var model
-    @Environment(\.isVisitor) private var isVisitor
     @State private var showsDetail = false
     /// Read again when a quota's reset passes, so Continue comes then.
     @State private var now = Date.now
@@ -18,7 +17,7 @@ struct ProviderFailureCardView: View {
 
     var body: some View {
         let kind = part.kind
-        let actions = ProviderFailureAction.of(part, now: now, member: isVisitor)
+        let actions = ProviderFailureAction.of(part, now: now, canLogIn: model.workspace?.canManageAITools == true)
         let detail = part.detail.flatMap { $0.isEmpty ? nil : $0 }
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -233,7 +232,7 @@ struct ProviderFailurePrompts: ViewModifier {
     }
 
     private var loggingIn: AIAccount? {
-        if case .logIn(let account)? = store?.failurePrompt { return account }
+        if workspace.canManageAITools, case .logIn(let account)? = store?.failurePrompt { return account }
         return nil
     }
 

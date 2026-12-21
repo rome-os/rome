@@ -148,25 +148,26 @@ final class Workspace {
     func register(_ actions: ShellActions) { shells[ObjectIdentifier(actions)] = actions }
 
     func unregister(_ actions: ShellActions) { shells[ObjectIdentifier(actions)] = nil }
-    /// Whose session this is. Apps, the update page, AI tool usage, approvals
-    /// and the instance's own settings are the guardian's; a visitor never sees
-    /// them. Unknown (not read yet, or unreadable) is treated as the guardian,
-    /// so a slow network never hides the owner's controls.
-    enum Role: Equatable { case unknown, guardian, visitor }
+
+    /// A cached non-guardian and an anonymous reply both count as visitors.
+    /// Only the instance can confirm that a visitor is a member.
+    enum Role: Equatable { case unknown, guardian, member, visitor }
     private(set) var role: Role = .unknown
     /// Apps shows for the guardian only, once that is known.
     var isGuardian: Bool { role == .guardian }
-    var isVisitor: Bool { role == .visitor }
+    var isVisitor: Bool { role == .member || role == .visitor }
+    var canManageAITools: Bool { isGuardian || role == .member }
 
     /// Reads who this session is from `/auth/me`. A read that fails keeps
     /// what is shown: the role kept from last time stays until one answers.
     func readRole() async {
         do {
-            let identity = try await backend.me()
-            role = identity?.isGuardian == true ? .guardian : .visitor
-            if let identity {
+            if let identity = try await backend.me() {
+                role = identity.isGuardian ? .guardian : .member
                 accountLabel = identity.name
                 avatarURL = identity.avatarURL
+            } else {
+                role = .visitor
             }
         } catch {}
     }
@@ -670,6 +671,7 @@ final class Workspace {
             switch event {
             case .agentName(let name): self.agentName = name
             case .reconnected:
+                if !self.canManageAITools { Task { await self.readRole() } }
                 Task { await self.readSettings() }
                 // The instance may have restarted on another release.
                 self.release.expire()

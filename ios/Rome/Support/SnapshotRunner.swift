@@ -823,6 +823,7 @@ enum SnapshotRunner {
             model.debugCommand = .drawer(false)
             try? await Task.sleep(for: .seconds(0.8))
             await capture("46-visitor-settings", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([]) }
+            await capture("46b-member-ai-tools", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.aiModel]) }
             await capture("47-visitor-instances", style: styleName, in: directory, wait: 1.2) { model.debugCommand = .settings([.instances]) }
             model.debugCommand = .settings(nil)
             try? await Task.sleep(for: .seconds(0.6))

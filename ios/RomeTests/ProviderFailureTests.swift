@@ -373,11 +373,10 @@ import Testing
         #expect(PinnedHintLine.footer(store) != nil)
     }
 
-    /// A member gets the card's buttons, all but Log in to the guardian's account.
-    @Test func aMemberAnswersAFailureCardButDoesNotLogIn() {
+    @Test func anAccountCardOffersLoginOnlyWithAIToolsAccess() {
         let part = failure(["provider": "openai", "reason": "login", "card": "account", "alternatives": ["anthropic"]])
         #expect(ProviderFailureAction.of(part) == [.logIn, .switchTo(.anthropic), .retry])
-        #expect(ProviderFailureAction.of(part, member: true) == [.switchTo(.anthropic), .retry])
+        #expect(ProviderFailureAction.of(part, canLogIn: false) == [.switchTo(.anthropic), .retry])
     }
 
     @Test func backToDefaultHidesTheHint() async {
