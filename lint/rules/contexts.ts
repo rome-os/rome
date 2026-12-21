@@ -156,6 +156,7 @@ const CHANNEL_MESSAGE = "chats/connected-accounts/channel-message.ts";
 const CONNECTIONS_KERNEL = new Set([
   "connections/registry.ts",
   "connections/grant-machine.ts",
+  "connections/actor/disconnect-operation.ts",
   "connections/actor/group-actor.ts",
   "connections/actor/renewal.ts",
   "connections/connection.ts",

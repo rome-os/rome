@@ -1608,7 +1608,7 @@ export const connectionGrants = sqliteTable(
     // The connection that holds the grant. A connection holds exactly one.
     // Vocabulary: docs/design/connections.md.
     custody: text("custody").primaryKey(),
-    state: text("state").notNull(), // unauthorized | authorized | degraded
+    state: text("state").notNull(), // unauthorized | authorized | degraded | disconnecting
     credential: text("credential", { mode: "json" }), // PersistedCredential | null
     profile: text("profile", { mode: "json" }), // ProfileRecord | null — non-secret grant outcome
     grantedAt: integer("granted_at", { mode: "timestamp" }),

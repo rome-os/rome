@@ -546,14 +546,16 @@ export interface ConnectionDescriptor {
    * Take back at the platform what the grant gave, when the guardian
    * disconnects: revoke a token, release a binding. It runs before the
    * connection is deleted, with the grant's material and profile, and only for
-   * a disconnect the guardian asked for, never when a grant degrades or a fix
-   * ends a connection. A rejection does not stop the disconnect: the
+   * a disconnect the guardian asked for, never when a grant degrades. A
+   * rejection on the last try does not stop the disconnect: the
    * connection still ends, and the reason comes back to the guardian, since
-   * the access may still be live at the platform. Run again after a failure,
-   * it must finish what is left. Omitted by kinds with nothing to take back.
-   * `signal` aborts when the disconnect stops waiting, after which the
-   * connection is gone and may be connected again, so the kind must change
-   * nothing more at the platform.
+   * the access may still be live at the platform. It is tried up to three
+   * times, and runs again after a restart, so a run must finish what is left
+   * and answer as done when the platform holds nothing of Rome's any more.
+   * Omitted by kinds with nothing to take back.
+   * `signal` aborts when its try runs out of time, after which another try
+   * or the delete follows, so that run must change nothing more at the
+   * platform.
    */
   onDisconnect?(
     grant: { material: SecretRecord; profile: ProfileRecord },

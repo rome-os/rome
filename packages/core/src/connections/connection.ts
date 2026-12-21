@@ -76,6 +76,13 @@ export function brokenGrant(current: GrantValue, reason: string, now: Date): Gra
   return { ...current, state: "degraded", degraded: { at: now, reason } };
 }
 
+/** The grant a disconnect leaves until its operation is done: the same
+ *  grant, kept with its credential so a restart can run the operation
+ *  again. */
+export function disconnectingGrant(current: GrantValue): GrantValue {
+  return { ...current, state: "disconnecting" };
+}
+
 /** Whether two accounts are the same: the same platform and the platform's
  *  own id. */
 export function sameAccount(a: GrantAccount, b: GrantAccount): boolean {

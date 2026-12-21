@@ -6,6 +6,7 @@ import type { DrizzleTx } from "../db/index.js";
 import { KeyedMutex } from "../lib/keyed-mutex.js";
 import { createLogger, type Logger } from "../logger.js";
 import { GroupActors } from "./actor/group-actor.js";
+import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
 import { ConnectionStore } from "./connection-store.js";
@@ -22,6 +23,7 @@ import {
 import {
   accountOf,
   brokenGrant,
+  disconnectingGrant,
   givenGrant,
   reachedAccount,
   reachesAnotherAccount,
@@ -923,6 +925,12 @@ class ConnectionImpl implements Connection {
       this.machine = { phase: "working", credential: this.registry.issueTicket() };
     } else if (rec.state === "unauthorized") {
       this.machine = { phase: "unauthorized" };
+    } else if (rec.state === "disconnecting") {
+      // A disconnect a stop cut short: boot runs its operation again, and a
+      // guardian's disconnect meanwhile waits for the same end.
+      this.machine = { phase: "disconnecting" };
+      this.ending = new Waiters();
+      this.disconnectTries = 0;
     } else {
       // Degraded, or authorized without a credential, which only a bug keeps.
       this.machine = { phase: "broken" };
@@ -1025,7 +1033,10 @@ class ConnectionImpl implements Connection {
   /** In a turn: the guardian disconnects. Answers the end to wait for
    *  outside the turn. */
   async requestDisconnect(): Promise<{ ended: Promise<DisconnectOutcome> }> {
-    await this.handle({ type: "disconnect" });
+    await this.handle(
+      { type: "disconnect" },
+      { "save-disconnecting": () => this.replaceGrant(disconnectingGrant) },
+    );
     return { ended: this.ending?.promise ?? Promise.resolve({}) };
   }
 
@@ -1156,9 +1167,9 @@ class ConnectionImpl implements Connection {
         this.connectionKind,
         Effect.andThen(
           Effect.sleep(waitMs),
-          Effect.promise(async () => {
-            await done(await this.disconnectOperation());
-          }),
+          Effect.flatMap(this.disconnectOperation(), (notTakenBack) =>
+            Effect.promise(() => done(notTakenBack)),
+          ),
         ),
       )
       .catch(() => {});
@@ -1184,17 +1195,23 @@ class ConnectionImpl implements Connection {
 
   /** The kind's disconnect operation: once its transports have drained (at
    *  most {@link TAKE_BACK_TIMEOUT_MS}), it takes back at the platform what
-   *  the grant gave. What that covers past Rome, such as a token a renewal
-   *  still running mints, is the kind's business: a gateway lets go of every
-   *  token it gave this instance. Answers why the take-back failed, or null. */
-  private async disconnectOperation(): Promise<string | null> {
-    if (this.descriptor.onDisconnect === undefined) return null;
-    if (!(await within(Promise.all([...this.retiring]), TAKE_BACK_TIMEOUT_MS))) {
-      this.log.warn("a transport did not stop in time; taking back access anyway", {
-        connectionId: this.id,
-      });
-    }
-    return this.takeBack();
+   *  the grant gave, in a limited number of tries. What that covers past
+   *  Rome, such as a token a renewal still running mints, is the kind's
+   *  business: a gateway lets go of every token it gave this instance.
+   *  Answers why the last try failed, or null. */
+  private disconnectOperation(): Effect.Effect<string | null> {
+    if (this.descriptor.onDisconnect === undefined) return Effect.succeed(null);
+    const drained = Effect.promise(async () => {
+      if (!(await within(Promise.all([...this.retiring]), TAKE_BACK_TIMEOUT_MS))) {
+        this.log.warn("a transport did not stop in time; taking back access anyway", {
+          connectionId: this.id,
+        });
+      }
+    });
+    return Effect.andThen(
+      drained,
+      disconnectOperation(() => this.takeBack(), this.registry.getBackoff().baseMs),
+    );
   }
 
   /** The grant's state as the API reads it. */

@@ -29,6 +29,7 @@ const granted = {
   reply: "done",
 };
 const disconnecting = {
+  write: "save-disconnecting",
   next: { phase: "disconnecting", disconnect: 9 },
   actions: [{ type: "stop-capabilities" }, { type: "start-disconnect", ticket: 9 }],
   reply: "wait-disconnect",
