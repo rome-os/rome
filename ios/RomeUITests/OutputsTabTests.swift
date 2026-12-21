@@ -66,6 +66,55 @@ final class OutputsTabTests: XCTestCase {
         keep("outputs-viewer-second-picture")
     }
 
+    /// A row's "…" offers its file's share link entries, as the web's menu
+    /// does, and each but Copy share link asks first. The demo's itinerary
+    /// changed since it was shared, so it offers Update share link; the
+    /// reading notes have no link yet.
+    @MainActor
+    func testARowsMenuSharesItsFile() {
+        let app = openOutputs()
+        let plan = app.buttons["output-menu-out-plan"].firstMatch
+        XCTAssertTrue(plan.waitForExistence(timeout: 10), "the row has no menu:\n\(app.debugDescription)")
+        plan.tap()
+        XCTAssertTrue(app.buttons["Copy share link"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Stop sharing"].exists)
+        let update = app.buttons["Update share link"]
+        XCTAssertTrue(update.exists, "a stale link offers no Update")
+        keep("outputs-menu-stale-link")
+        update.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), "Update asks no question")
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The copy shared earlier is out of date")).firstMatch.exists, "the question does not say the copy is out of date")
+        keep("outputs-update-question")
+        alert.buttons["Update and copy link"].tap()
+        XCTAssertTrue(app.staticTexts["Link updated and copied"].waitForExistence(timeout: 10))
+
+        // Updated, the file matches its copy: no Update any more.
+        plan.tap()
+        XCTAssertTrue(app.buttons["Copy share link"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Update share link"].exists)
+        app.buttons["Copy share link"].tap()
+        XCTAssertTrue(app.staticTexts["Link copied"].waitForExistence(timeout: 10))
+
+        let notes = app.buttons["output-menu-out-notes"].firstMatch
+        for _ in 0..<6 where !(notes.exists && notes.isHittable) {
+            app.swipeUp()
+        }
+        notes.tap()
+        // Other pages keep a Share of their own in the tree: the menu's is the one on screen.
+        XCTAssertTrue(app.buttons["Share"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Copy share link"].exists)
+        let share = app.buttons.matching(identifier: "Share").allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(share, "the menu has no Share")
+        share?.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5), "Share asks no question")
+        keep("outputs-share-question")
+        app.alerts.firstMatch.buttons["Share and copy link"].tap()
+        XCTAssertTrue(app.staticTexts["Link copied"].waitForExistence(timeout: 10))
+        notes.tap()
+        XCTAssertTrue(app.buttons["Stop sharing"].waitForExistence(timeout: 5), "the shared file offers no Stop sharing")
+    }
+
     @MainActor
     private func keep(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

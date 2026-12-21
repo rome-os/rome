@@ -193,21 +193,25 @@ struct SharedLinksScreen: View {
     }
 }
 
-/// One link: its title, and under it its chat's name and when it was made.
-private struct SharedLinkRow: View {
+/// One link: what it opens, a chat or a file, by its icon; its title; and
+/// under it its chat's name and when it was made.
+struct SharedLinkRow: View {
     let link: ChatShareLink
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "link")
+            Image(systemName: Self.symbol(of: link))
                 .romeFont(CardScale.iconGlyph, .medium)
                 .foregroundStyle(Palette.primaryText)
                 .frame(width: CardScale.iconBox, height: CardScale.iconBox)
                 .background(Palette.primarySoft, in: RoundedRectangle(cornerRadius: CardScale.iconCorner, style: .continuous))
+                .accessibilityLabel(link.isFile ? Text("File") : Text("Chat"))
             VStack(alignment: .leading, spacing: 2) {
                 Group {
                     if let title = link.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
                         Text(verbatim: title)
+                    } else if link.isFile {
+                        Text("Shared file")
                     } else {
                         Text("Shared chat")
                     }
@@ -232,6 +236,12 @@ private struct SharedLinkRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityHint("Shares the link")
+    }
+
+    /// The web's icons for the two kinds: a page for a file, speech bubbles
+    /// for a chat's turns.
+    static func symbol(of link: ChatShareLink) -> String {
+        link.isFile ? "doc.text" : "bubble.left.and.bubble.right"
     }
 
     /// "Trip to Lisbon · 2d ago": the chat's name, then the date; either

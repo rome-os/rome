@@ -275,4 +275,87 @@ private let outputsJSON = #"""
         let workspace = Workspace(backend: FakeBackend(), instanceName: "T", host: "t", accountLabel: "t", drafts: drafts)
         #expect(workspace.outputs(forChat: "") == nil)
     }
+
+    // MARK: Share links (docs/domains/chats.md#share-link)
+
+    @Test func anOutputsShareLinkDecodes() throws {
+        let json = #"{"outputs":[{"id":"o1","kind":"written","name":"a.md","at":"2026-12-05T09:00:00.000Z","missing":false,"contentUrl":"/api/chat/sessions/c1/outputs/o1/content","shareable":true,"share":{"id":"tok","url":"/share/tok","stale":true}},{"id":"o2","kind":"written","name":"b.md","at":"2026-12-05T09:00:00.000Z","missing":false,"shareable":false,"share":null}]}"#
+        let outputs = try JSONDecoder().decode(ChatOutputsResponse.self, from: Data(json.utf8)).outputs
+        #expect(outputs[0].shareable == true)
+        #expect(outputs[0].share == ChatOutput.ShareLink(id: "tok", url: "/share/tok", stale: true))
+        #expect(outputs[1].shareable == false)
+        #expect(outputs[1].share == nil)
+        // A server that shares no files says neither, and the rows get no "…".
+        let older = try decoded().outputs[0]
+        #expect(older.shareable == nil && older.share == nil)
+        #expect(!older.sharesFiles && older.shareActions.isEmpty)
+    }
+
+    /// The menu offers what the web's does: Share with no link; Copy share
+    /// link and Stop sharing once it has one, with Update share link between
+    /// them while the file changed since its copy. A file that went keeps
+    /// Copy and Stop only.
+    @Test func theMenuOffersTheLinksEntriesAsTheWebDoes() throws {
+        var output = try decoded().outputs[0]
+        output.shareable = true
+        #expect(output.shareActions == [.share])
+        output.share = .init(id: "tok", url: "/share/tok", stale: false)
+        #expect(output.shareActions == [.copyLink, .stop])
+        output.share?.stale = true
+        #expect(output.shareActions == [.copyLink, .update, .stop])
+        output.missing = true
+        #expect(output.shareActions == [.copyLink, .stop])
+        output.share = nil
+        #expect(output.shareActions.isEmpty)
+        output.missing = false
+        output.shareable = false
+        #expect(output.shareActions.isEmpty)
+        #expect(output.sharesFiles)
+        #expect(OutputShareAction.update.label == "Update share link")
+    }
+
+    @Test func sharingAFileMakesItsLinkAndCopiesItWhole() async throws {
+        let store = ChatOutputsStore(chatId: conciergeChatID, backend: DemoBackend())
+        await store.load()
+        let notes = try #require(store.outputs.first { $0.id == "out-notes" })
+        #expect(notes.shareActions == [.share])
+        guard case .link(let url) = await store.share(notes, update: false) else {
+            Issue.record("not shared")
+            return
+        }
+        #expect(url.absoluteString.hasPrefix("https://me.romeos.cc/share/"))
+        let shared = try #require(store.outputs.first { $0.id == "out-notes" }?.share)
+        #expect(url.path == shared.url)
+        // Shared meanwhile from elsewhere: the link it has comes back as it is.
+        #expect(await store.share(notes, update: false) == .link(url))
+    }
+
+    @Test func updatingAStaleLinkKeepsItsAddress() async throws {
+        let store = ChatOutputsStore(chatId: conciergeChatID, backend: DemoBackend())
+        await store.load()
+        let plan = try #require(store.outputs.first { $0.id == "out-plan" })
+        #expect(plan.shareActions == [.copyLink, .update, .stop])
+        let before = try #require(plan.share)
+        #expect(await store.share(plan, update: true) == store.url(of: before.url).map { ChatOutputsStore.ShareOutcome.link($0) })
+        let after = try #require(store.outputs.first { $0.id == "out-plan" })
+        #expect(after.share?.url == before.url)
+        #expect(after.shareActions == [.copyLink, .stop])
+    }
+
+    @Test func stopSharingRevokesTheLink() async throws {
+        let store = ChatOutputsStore(chatId: conciergeChatID, backend: DemoBackend())
+        await store.load()
+        let report = try #require(store.outputs.first { $0.id == "out-report" })
+        #expect(await store.stopSharing(report))
+        #expect(store.outputs.first { $0.id == "out-report" }?.shareActions == [.share])
+    }
+
+    /// Settings lists chat and file links, each by its kind's icon, and
+    /// leaves out a kind this build does not know.
+    @Test func settingsTellsAFileLinkFromAChatLink() throws {
+        let json = #"[{"id":"a","title":"Trip","url":"/share/a","createdAt":"2026-12-05T09:00:00.000Z"},{"id":"b","title":"plan.md","url":"/share/b","createdAt":"2026-12-05T09:00:00.000Z","kind":"file"},{"id":"c","title":"Trip","url":"/share/c","createdAt":"2026-12-05T09:00:00.000Z","kind":"chat"},{"id":"d","title":"?","url":"/share/d","createdAt":"2026-12-05T09:00:00.000Z","kind":"board"}]"#
+        let links = try JSONDecoder().decode([ChatShareLink].self, from: Data(json.utf8))
+        #expect(links.filter(\.known).map(\.id) == ["a", "b", "c"])
+        #expect(links.map(SharedLinkRow.symbol(of:)) == ["bubble.left.and.bubble.right", "doc.text", "bubble.left.and.bubble.right", "bubble.left.and.bubble.right"])
+    }
 }
