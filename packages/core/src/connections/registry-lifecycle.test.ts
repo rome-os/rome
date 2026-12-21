@@ -414,9 +414,7 @@ describe("Scenario 13 — kit.persist write-through", () => {
       const newMaterial = { token: "persisted-bot-token" };
       await capturedKit!.persist(newMaterial);
 
-      // Revoke and re-import to trigger a fresh build
-      await conn.auth.revoke("bot");
-      // Now re-authorize to trigger a rebuild
+      // A new grant triggers a fresh build
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
         material: { token: "re-imported-token" },
         expiresAt: "never",
@@ -488,25 +486,6 @@ describe("remove(id) — teardown and cascade", () => {
 
       expect(watcher.state.stopCount).toBe(1);
       expect(() => registry.get(conn.id)).toThrow(/unknown connection/);
-    } finally {
-      close();
-    }
-  });
-
-  it("revoke stops actor-owned work before relocking the capability", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, actorFactory, userCredential } = makeRenewableAct();
-      const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-github");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-      const actor = actorFactory.instances[0]!;
-
-      await conn.auth.revoke("user");
-
-      expect(actor.state.stopCount).toBe(1);
-      expect(conn.act).toBeNull();
     } finally {
       close();
     }
@@ -714,7 +693,7 @@ describe("external custody", () => {
 //
 // The registry fires the descriptor's custody hook off grant transitions, with
 // no capability build involved: sync when a grant reaches authorized (fresh
-// grant, renew, boot rehydration), clear on revoke AND on degrade. A sync
+// grant, renew, boot rehydration), clear on disconnect AND on degrade. A sync
 // failure never fails the transition.
 
 describe("custody follows grant state", () => {
@@ -748,7 +727,7 @@ describe("custody follows grant state", () => {
     }
   });
 
-  it("clears on revoke", async () => {
+  it("clears on disconnect", async () => {
     const { ledger, close } = makeLedger();
     try {
       const { descriptor, custody, userCredential } = makeCustodyGrant();
@@ -762,7 +741,7 @@ describe("custody follows grant state", () => {
         login: "octocat",
       });
 
-      await conn.auth.revoke("user");
+      await registry.disconnect(conn.id);
 
       expect(custody.clears).toBe(1);
     } finally {
@@ -1335,16 +1314,6 @@ describe("disconnect takes back access at the platform", () => {
       expect(registry.find("fake-oauth-provider")).toHaveLength(0);
     } finally {
       rs.useRealTimers();
-      close();
-    }
-  });
-
-  it("takes nothing back when a grant is revoked rather than disconnected", async () => {
-    const { conn, taken, close } = await connected();
-    try {
-      await conn.auth.revoke("user");
-      expect(taken).toEqual([]);
-    } finally {
       close();
     }
   });

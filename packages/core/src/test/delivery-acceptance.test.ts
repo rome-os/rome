@@ -163,8 +163,9 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
       taking.push(message);
       return receive();
     };
-    /** Tears the talker down, as when its credential is revoked. */
-    const tearDown = () => registry.revoke(connection.id, "bot");
+    /** Tears the talker down, as when a new grant replaces its credential. */
+    const tearDown = () =>
+      registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
     return {
       tearDown,
       take,

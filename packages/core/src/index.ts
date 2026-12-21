@@ -895,9 +895,6 @@ async function main() {
           );
           backfillLegacyChatsIn(tx);
           return;
-        case "revoked":
-          channelRecords.forget();
-          return;
         case "disconnected": {
           // The connected account and its agent stay: a disconnect removes
           // only Rome's reach (docs/domains/chats.md#connected-account). A

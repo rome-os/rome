@@ -41,7 +41,6 @@ export type ConnectionEvent =
       account?: GrantAccount;
     }
   | { kind: "broken"; connection: ConnectionRef; reason: string }
-  | { kind: "revoked"; connection: ConnectionRef }
   | { kind: "disconnected"; connection: ConnectionRef };
 
 /** A subscriber to connection events. It runs synchronously inside the

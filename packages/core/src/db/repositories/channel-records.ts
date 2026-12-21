@@ -251,13 +251,6 @@ export class ChannelRecordsRepository {
     return found ? reachedRecord(found) : null;
   }
 
-  /** Forget what the caches hold, after a grant is given up: the channel its
-   *  Connection backed is backed by none now. */
-  forget(): void {
-    this.ids.clear();
-    this.platforms.clear();
-  }
-
   /**
    * The channel `connection` backs, recorded in `exec` (the transaction that
    * mints the Connection). A Connection that already has one keeps it. A
@@ -335,7 +328,7 @@ export class ChannelRecordsRepository {
   /**
    * Record that the channel `connectionId` backs is `account`, once a grant
    * reports it: the account's platform and the platform's own id for it. A
-   * Connection kept across a revoke may be given access to another account,
+   * Connection fixed through a new grant may be given access to another account,
    * which then replaces the one its channel held, platform included (a Feishu
    * app given access again on Lark).
    */

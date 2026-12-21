@@ -66,7 +66,7 @@ describe("recordGrantAccounts", () => {
     try {
       await recordGrantAccounts(registry);
       await registry.load();
-      await registry.revoke(ids[0]!, "bot");
+      await registry.disconnect(ids[0]!);
       const third = await registry.connectAnother(SERVICE);
 
       const refused = registry.giveGrant(

@@ -288,16 +288,6 @@ describe("importProviderBundle records the grant profile", () => {
     const rec = await grantProfile(registry2, "google");
     expect(rec?.profile).toEqual({ displayName: "u", email: "u@g.com", scopes: ["email"] });
   });
-
-  it("revoke clears the profile — an unauthorized grant records no grant outcome", async () => {
-    const registry = makeRegistry(freshDb());
-    await importProviderBundle(registry, "github", { accessToken: "gho" }, { login: "octo" });
-    const conn = registry.find("github")[0];
-    await conn.auth.revoke("user");
-    const rec = await grantProfile(registry, "github");
-    expect(rec?.state).toBe("unauthorized");
-    expect(rec?.profile).toBeUndefined();
-  });
 });
 
 const BUNDLES: Array<[OAuthProvider, string, OAuthTokenBundle]> = [

@@ -388,7 +388,7 @@ describe("registry faults", () => {
 
   // Scenario 8 — epoch handle death + fresh talker
   describe("scenario 8: epoch handle death + fresh talker", () => {
-    it("revoke ends the talker's epoch and its listeners; re-import reaches a NEW talker", async () => {
+    it("a new grant ends the talker's epoch and its listeners and reaches a NEW talker", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makePasteTalk();
@@ -400,19 +400,12 @@ describe("registry faults", () => {
       const heard: connections.Message[] = [];
       expect(conn.hearTalker(async (msg) => void heard.push(msg))).not.toBeNull();
       await conn.withTalker((talker) =>
-        talker.send("thread-1" as ChatId, { text: "before revoke" }),
+        talker.send("thread-1" as ChatId, { text: "before regrant" }),
       );
       const oldTalker = fx.talkerFactory.instances.at(-1);
       if (!oldTalker) throw new Error("talker not built");
 
-      // Revoke the grant → epoch dies, and nothing reaches a talker.
-      await conn.auth.revoke("bot");
-      expect(conn.isUnlocked("chat")).toBe(false);
-      expect(conn.auth.grants().bot).toBe("unauthorized");
-      expect(conn.withTalker(() => "reached")).toBeUndefined();
-      expect(conn.hearTalker(async () => {})).toBeNull();
-
-      // Re-import → a NEW talker, which the old epoch's listener does not hear.
+      // A new grant → a NEW talker, which the old epoch's listener does not hear.
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
       expect(conn.isUnlocked("chat")).toBe(true);
       const newTalker = fx.talkerFactory.instances.at(-1);
@@ -484,7 +477,6 @@ describe("registry faults", () => {
       };
       const pending = conn.withTalker((live) => live.directory?.listConversations({ limit: 1 }));
 
-      await conn.auth.revoke("bot");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
       reject(new CredentialRejected({ grant: "bot" }));
       await expect(pending).rejects.toBeInstanceOf(CredentialRejected);
@@ -497,31 +489,9 @@ describe("registry faults", () => {
 
   // Late faults from a discarded epoch must not touch grant state: transports
   // fire terminal errors from in-flight work while teardown is still draining
-  // (Baileys' loggedOut close). Acting on one
-  // would flip a just-revoked grant unauthorized→degraded.
+  // (Baileys' loggedOut close). Acting on one would renew or degrade the
+  // grant that replaced it.
   describe("late fault after epoch discard", () => {
-    it("a CredentialRejected fired by the OLD instance after revoke leaves the grant unauthorized", async () => {
-      const ledger = makeLedger();
-      const registry = new ConnectionRegistry({ repository: ledger });
-      const fx = makePasteTalk();
-      registry.register(fx.descriptor);
-      const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
-
-      // Capture the OLD instance's fault callback, then revoke (epoch dies).
-      const oldFault = fx.talkerFactory.instances[0].state.fault;
-      expect(oldFault).not.toBeNull();
-      await conn.auth.revoke("bot");
-      expect(conn.auth.grants().bot).toBe("unauthorized");
-
-      // The in-flight transport reports an auth failure AFTER the discard.
-      oldFault!(new CredentialRejected({ grant: "bot" }));
-      await new Promise((r) => setTimeout(r, 0)); // let any (wrong) async flow run
-
-      expect(conn.auth.grants().bot).toBe("unauthorized");
-      expect((await ledger.grantOf(conn.id))?.state).toBe("unauthorized");
-    });
-
     it("a late fault from a SUPERSEDED epoch does not renew or degrade the new epoch's grant", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
