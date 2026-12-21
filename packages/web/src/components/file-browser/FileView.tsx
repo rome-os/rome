@@ -118,6 +118,8 @@ export function useFileViewHeaderParts(
           type="button"
           variant="outline"
           size="sm"
+          // A save under way settles first: its answer may leave edits unsaved.
+          disabled={saving}
           // Done settles unsaved edits first, as leaving the file does, so the
           // preview and Download never show a buffer the disk does not hold.
           onClick={() =>
