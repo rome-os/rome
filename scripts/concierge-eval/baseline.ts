@@ -237,8 +237,15 @@ async function playScenario(
   // From the stack's traces, once its spans reached rome-obs, which exports
   // them in batches: a delegated task's time, split by where it went, and
   // what the whole request cost, the Concierge's turns apart from its tasks'.
-  const taskIds = taskChatsOf(chat.id);
-  const firstTask = taskIds[0];
+  // A failed lookup leaves both unknown rather than taking the play for one
+  // with no tasks, and never costs the run its other plays.
+  let taskIds: string[] | null = null;
+  try {
+    taskIds = taskChatsOf(chat.id);
+  } catch (error) {
+    log(`task lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const firstTask = taskIds?.[0];
   await sleep(10_000);
   let path: TaskPath | null = null;
   if (firstTask && turns.some((t) => (t.tools.chat_start ?? 0) > 0)) {
@@ -249,16 +256,26 @@ async function playScenario(
         return null;
       });
   }
-  const cost: RequestCost | null = await readCostRows(
-    args.obs as string,
-    [chat.id, ...taskIds],
-    startedAtIso,
-  )
-    .then((rows) => requestCost(rows, chat.id, taskIds, setupTurnIds))
-    .catch((error: unknown) => {
-      log(`cost failed: ${error instanceof Error ? error.message : String(error)}`);
-      return null;
-    });
+  const tasks = taskIds;
+  const cost: RequestCost | null = !tasks
+    ? null
+    : await readCostRows(args.obs as string, [chat.id, ...tasks], startedAtIso)
+        .then((rows) => {
+          const found = requestCost(rows, chat.id, tasks, setupTurnIds);
+          // Spans not yet exported, or not at all, would read as a free play.
+          const timed = turns.filter((t) => !setupTurnIds.includes(t.turnId));
+          const spanned = new Set(rows.filter((r) => r.name === "model.turn").map((r) => r.turn));
+          const missing = timed.filter((t) => !spanned.has(t.turnId));
+          if (missing.length) {
+            log(`cost unknown: no model spans for ${missing.length} timed turn(s)`);
+            return null;
+          }
+          return found;
+        })
+        .catch((error: unknown) => {
+          log(`cost failed: ${error instanceof Error ? error.message : String(error)}`);
+          return null;
+        });
   const usd = (n: number | undefined) => (n === undefined ? "?" : `$${n.toFixed(3)}`);
   log(
     `checks ${notes.length ? notes.join("; ") : "ok"}; score ${verdict?.score ?? "-"}; cost ${usd(cost?.concierge.usd?.total)} Concierge + ${usd(cost?.task.usd?.total)} tasks`,

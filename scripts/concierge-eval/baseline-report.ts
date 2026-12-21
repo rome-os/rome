@@ -457,13 +457,16 @@ export function costOverview(runs: ScenarioRun[]): string[] {
   ];
   const groups = configGroups(costed);
   const rows = groups.map(({ label, runs: rs }) => {
-    const concierge = meanOf(rs, (c) => c.concierge.usd?.total);
-    const total = meanOf(rs, (c) => c.total.usd?.total);
+    // Every dollar column and the share come from the same plays: those whose
+    // every turn was priced.
+    const priced = pricedOf(rs);
+    const concierge = meanOf(priced, (c) => c.concierge.usd?.total);
+    const total = meanOf(priced, (c) => c.total.usd?.total);
     return `| ${[
       label,
-      String(rs.length),
+      priced.length === rs.length ? String(rs.length) : `${rs.length} (${priced.length} priced)`,
       usd(concierge),
-      usd(meanOf(rs, (c) => c.task.usd?.total)),
+      usd(meanOf(priced, (c) => c.task.usd?.total)),
       usd(total),
       concierge !== null && total ? `${Math.round((100 * concierge) / total)}%` : "–",
       fixed(meanOf(rs, (c) => c.concierge.calls)),
@@ -489,7 +492,10 @@ export function costOverview(runs: ScenarioRun[]): string[] {
   return out;
 }
 
-/** One configuration's mean tokens and dollars per request by kind, for the Concierge, its tasks and both. */
+/** The plays whose every model turn was priced, so their sides and total add up. */
+const pricedOf = (runs: ScenarioRun[]) => runs.filter((r) => r.cost?.total.usd);
+
+/** One configuration's mean tokens and dollars per play by kind, for the Concierge, its tasks and both. */
 function sideTable(label: string, runs: ScenarioRun[]): string[] {
   const sides = ["concierge", "task", "total"] as const;
   const kinds = [
@@ -498,12 +504,15 @@ function sideTable(label: string, runs: ScenarioRun[]): string[] {
     ["cacheWrite", "Cache write"],
     ["output", "Output"],
   ] as const;
-  const cell = (pick: (side: CostSide) => number | null | undefined) =>
-    sides.map((name) => meanOf(runs, (c) => pick(c[name])));
+  const priced = pricedOf(runs);
+  const cell = (pick: (side: CostSide) => number | null | undefined, of = runs) =>
+    sides.map((name) => meanOf(of, (c) => pick(c[name])));
   const row = (title: string, values: (number | null)[], format: (n: number | null) => string) =>
     `| ${title} | ${values.map(format).join(" | ")} |`;
   return [
-    `${label}, mean per play over ${runs.length} plays:`,
+    priced.length === runs.length
+      ? `${label}, mean per play over ${runs.length} plays:`
+      : `${label}, mean per play over ${runs.length} plays, dollars over the ${priced.length} priced:`,
     "",
     "| | Concierge | Task chats | Total |",
     "|---|---|---|---|",
@@ -517,13 +526,13 @@ function sideTable(label: string, runs: ScenarioRun[]): string[] {
     ...kinds.map(([kind, title]) =>
       row(
         `${title} $`,
-        cell((s) => s.usd?.[kind]),
+        cell((s) => s.usd?.[kind], priced),
         usd,
       ),
     ),
     row(
       "Total $",
-      cell((s) => s.usd?.total),
+      cell((s) => s.usd?.total, priced),
       usd,
     ),
     row(

@@ -53,12 +53,9 @@ const KINDS = ["input", "cacheRead", "cacheWrite", "output"] as const;
 
 const zero = (): Tokens => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
 
-/** The provider a span's model id belongs to, for its rates. */
-export function providerOf(model: string): string | null {
-  if (/^claude-/i.test(model)) return "anthropic";
-  if (/^(gpt-|o\d|codex)/i.test(model)) return "openai";
-  return null;
-}
+const PROVIDERS = ["anthropic", "openai"] as const;
+
+const NO_TOKENS = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
 /**
  * Dollars of each token kind of one model turn, or null when Rome has no
@@ -68,11 +65,14 @@ export function providerOf(model: string): string | null {
  * which the provider priced request by request, they are scaled to sum to it.
  */
 export function turnUsd(row: Pick<CostRow, "model" | "costUsd" | keyof Tokens>): Tokens | null {
-  const provider = providerOf(row.model);
+  // The pricing table is the one list of which provider a model belongs to.
+  const provider = PROVIDERS.find(
+    (name) => calculateImpliedCostUsd(name, row.model, { ...NO_TOKENS }) !== undefined,
+  );
   if (!provider) return null;
   const usd = zero();
   for (const kind of KINDS) {
-    const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    const usage = { ...NO_TOKENS };
     const field = {
       input: "inputTokens",
       cacheRead: "cacheReadTokens",

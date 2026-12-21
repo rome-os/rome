@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { type ScenarioRun, costOverview } from "./baseline-report.js";
-import { type CostRow, costSql, providerOf, requestCost, turnUsd } from "./cost.js";
+import { type CostRow, costSql, requestCost, turnUsd } from "./cost.js";
 
 const turn = (over: Partial<CostRow>): CostRow => ({
   trace: "t1",
@@ -43,7 +43,8 @@ describe("turnUsd", () => {
 
   it("has no price for a model without rates", () => {
     expect(turnUsd(turn({ model: "llama-3" }))).toBeNull();
-    expect(providerOf("gpt-6.3-astra")).toBe("openai");
+    // A model the pricing table knows needs no list of its own here.
+    expect(turnUsd(turn({ model: "muse-spark-1.1", input: 1 }))).not.toBeNull();
   });
 });
 
@@ -174,6 +175,24 @@ describe("costOverview", () => {
     expect(md).toContain("| after | 1 | $1.0000 | $1.0000 | $2.0000 | 50% | 2.0 |");
     expect(md).toContain("| 2.00 | 7.0 / 7.0 | 2.3 / 2.3 | 9.0 / 9.0 | 0% (0/1) |");
     expect(md).toContain("| Input tok | 400k | 200k | 600k |");
+  });
+
+  it("takes every dollar column from the plays whose every turn was priced", () => {
+    const unpriced: ScenarioRun = {
+      ...play("before", 5),
+      cost: requestCost(
+        [
+          turn({ input: 1_000_000 }),
+          turn({ trace: "t2", thread: "webchat:task", model: "llama-3" }),
+        ],
+        "c",
+        ["task"],
+      ),
+    };
+    const md = costOverview([play("before", 2), unpriced]).join("\n");
+    // Not $3.50 Concierge over a $3 total: the unpriced play stays out of both.
+    expect(md).toContain("| before | 2 (1 priced) | $2.0000 | $1.0000 | $3.0000 | 67% |");
+    expect(md).toContain("dollars over the 1 priced");
   });
 
   it("is empty when no run read its cost", () => {
