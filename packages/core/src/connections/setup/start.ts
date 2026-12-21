@@ -3,7 +3,6 @@
 // connect card does in the chat. Vocabulary: docs/design/connections.md.
 
 import { createLogger } from "../../logger.js";
-import type { ConnectOrigins } from "../connect-origins.js";
 import type { ConnectionRegistry } from "../registry.js";
 import { NoSetupError, type SetupManager, type SetupStart, type SetupTarget } from "./manager.js";
 
@@ -30,8 +29,6 @@ export async function startConnectionSetup(
     /** Whether Rome offers a kind of connection here. A start named by a kind
      *  it does not offer is refused; a reconnect by connection id is not. */
     offered: (connectionKind: string) => Promise<boolean>;
-    /** Where each connect started, for what Rome posts once it is connected. */
-    origins?: ConnectOrigins;
   },
   request: {
     idOrKind: string;
@@ -105,10 +102,10 @@ export async function startConnectionSetup(
       force,
       ...(startedBy ? { startedBy } : {}),
       ...(returnOrigin ? { returnOrigin } : {}),
-    });
-    deps.origins?.remember(target.connectionKind, {
-      owner: request.owner ?? null,
-      ...(request.fromChat ? { chatId: request.fromChat } : {}),
+      origin: {
+        owner: request.owner ?? null,
+        ...(request.fromChat ? { chatId: request.fromChat } : {}),
+      },
     });
     return { status: "started", started };
   } catch (err) {

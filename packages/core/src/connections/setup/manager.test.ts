@@ -7,7 +7,12 @@
 
 import { describe, expect, it, rs } from "@rstest/core";
 import type { DrizzleTx } from "../../db/index.js";
+import { createTestDb } from "../../test/db.js";
+import { ConnectOrigins } from "../connect-origins.js";
 import { GrantNotWanted } from "../errors.js";
+import { ConnectionRegistry } from "../registry.js";
+import { DrizzleConnectionsRepository } from "../repository-db.js";
+import { makePasteTalk } from "../test-fixtures.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { SetupManager, NoSetupError, type SetupRegistry } from "./manager.js";
 import type { SetupFn } from "./types.js";
@@ -33,7 +38,9 @@ const discordSetup: SetupFn = async (interact) => {
 
 /** A setup signed in as the account that gave the access, as WhatsApp's is. */
 const ownAccountSetup: SetupFn = async (interact) => {
-  await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
+  await interact.prompt({
+    fields: [{ name: "token", label: "Token", secret: true }],
+  });
   return {
     credential: CRED,
     profile: { accountId: "guardian-1" },
@@ -48,11 +55,7 @@ const mkConn = (id: string, service = "discord"): Connection =>
  *  inline. `seed` pre-populates existing connections (for addressed-connection
  *  tests). `mint` stands in for the placeholder mint so the tests can assert
  *  whether a connection was created. */
-function fakeRegistry(
-  setup: SetupFn | undefined,
-  seed: Connection[] = [],
-  turnStarts: () => Promise<void> = async () => {},
-) {
+function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
   const imports: Array<{
     id: string;
     grant: string;
@@ -77,25 +80,33 @@ function fakeRegistry(
     accountIdOf: (profile: ProfileRecord) =>
       typeof profile.accountId === "string" ? profile.accountId : null,
   } as unknown as ConnectionDescriptor;
+  // One mailbox for the kind, as the real registry's: each turn runs once
+  // every turn posted before it has finished.
+  let turns: Promise<unknown> = Promise.resolve();
   const registry: SetupRegistry = {
     getDescriptor: () => descriptor,
-    giveGrant: async (service, connectionId, grant, credential, profile, opts) => {
-      // The grant's turn reads `wanted` first, as the real one does.
-      await turnStarts();
-      if (opts?.wanted && !(await opts.wanted())) throw new GrantNotWanted();
-      let conn = connectionId
-        ? connected.find((c) => c.id === connectionId)
-        : connected.find((c) => c.connectionKind === service);
-      if (connectionId && !conn) {
-        throw new Error(`Connection "${connectionId}" no longer exists; setup cannot grant.`);
-      }
-      if (!conn) conn = mint(service);
-      // The atomic write: record the credential, then run the joined write
-      // exactly as the real `grant` does inside its transaction.
-      imports.push({ id: conn.id, grant, credential, profile });
-      opts?.inTx?.(FAKE_TX);
-      return conn;
+    inGroup: (_kind, work) => {
+      const turn = turns.then(work);
+      turns = turn.catch(() => {});
+      return turn;
     },
+    giveGrant: (service, connectionId, grant, credential, profile, opts) =>
+      registry.inGroup(service, async () => {
+        // The grant's turn reads `wanted` first, as the real one does.
+        if (opts?.wanted && !(await opts.wanted())) throw new GrantNotWanted();
+        let conn = connectionId
+          ? connected.find((c) => c.id === connectionId)
+          : connected.find((c) => c.connectionKind === service);
+        if (connectionId && !conn) {
+          throw new Error(`Connection "${connectionId}" no longer exists; setup cannot grant.`);
+        }
+        if (!conn) conn = mint(service);
+        // The atomic write: record the credential, then run the joined write
+        // exactly as the real `grant` does inside its transaction.
+        imports.push({ id: conn.id, grant, credential, profile });
+        opts?.inTx?.(FAKE_TX);
+        return conn;
+      }),
   };
   return { registry, imports, connect: mint };
 }
@@ -226,26 +237,21 @@ describe("SetupManager", () => {
     expect(imports).toEqual([]);
   });
 
-  it("writes nothing when cancelled while the grant waits for its turn", async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
+  it("announces each setup's connect where that setup started, whichever started last", async () => {
+    const { registry } = fakeRegistry(discordSetup, [mkConn("conn-A"), mkConn("conn-B")]);
+    const origins = new ConnectOrigins();
+    const mgr = new SetupManager({ registry, origins });
+    const a = await mgr.start({ connectionKind: "discord", connectionId: "conn-A" }, "bot", {
+      origin: { owner: "guardian", chatId: "chat-a" },
     });
-    const entered = rs.fn();
-    const { registry, imports, connect } = fakeRegistry(discordSetup, undefined, async () => {
-      entered();
-      await gate;
+    await mgr.start({ connectionKind: "discord", connectionId: "conn-B" }, "bot", {
+      origin: { owner: "guardian", chatId: "chat-b" },
     });
-    const mgr = new SetupManager({ registry });
-    const started = await mgr.start(PLACEHOLDER, "bot");
-    const input = mgr.provideInput(started.cid, { token: "abc" })!;
-    await rs.waitFor(() => expect(entered).toHaveBeenCalled());
-    const cancelled = mgr.cancel(started.cid);
-    release();
-    await Promise.all([input, cancelled]);
-    expect(connect).not.toHaveBeenCalled();
-    expect(imports).toEqual([]);
-    expect(mgr.state(started.cid)).toEqual({ status: "cancelled" });
+    await mgr.provideInput(a.cid, { token: "abc" });
+    expect(origins.take("discord")).toEqual({
+      owner: "guardian",
+      chatId: "chat-a",
+    });
   });
 
   it("begins fresh after an explicit cancel", async () => {
@@ -347,5 +353,45 @@ describe("SetupManager", () => {
     const { registry } = fakeRegistry(undefined);
     const mgr = new SetupManager({ registry });
     await expect(mgr.start(PLACEHOLDER, "bot")).rejects.toBeInstanceOf(NoSetupError);
+  });
+});
+
+describe("SetupManager over the registry's mailbox", () => {
+  it("writes nothing when a cancel is posted before the setup's grant", async () => {
+    const db = createTestDb();
+    try {
+      const { descriptor } = makePasteTalk();
+      const registry = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(db.db),
+      });
+      registry.register({
+        ...descriptor,
+        auth: {
+          ...descriptor.auth,
+          setup: async (interact) => {
+            const { token } = await interact.prompt({
+              fields: [{ name: "token", label: "T", secret: true }],
+            });
+            return { credential: { material: { token }, expiresAt: "never" } };
+          },
+        },
+      });
+      const mgr = new SetupManager({ registry });
+      const kind = descriptor.connectionKind;
+      const started = await mgr.start({ connectionKind: kind }, "bot");
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const busy = registry.inGroup(kind, () => gate);
+      const input = mgr.provideInput(started.cid, { token: "abc" })!;
+      const cancelled = mgr.cancel(started.cid)!;
+      release();
+      await Promise.all([busy, input, cancelled]);
+      expect(mgr.state(started.cid)).toEqual({ status: "cancelled" });
+      expect(registry.find(kind)).toEqual([]);
+    } finally {
+      db.close();
+    }
   });
 });

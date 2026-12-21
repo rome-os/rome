@@ -998,6 +998,7 @@ async function main() {
   const setupManager = new SetupManager({
     registry: connectionRegistry,
     participant: ownAccountConnected(),
+    origins: connectOrigins,
   });
   // Descriptors are registered LATER (before registry.load(), just above the
   // Talk runtime) so their factories can be threaded the runtime

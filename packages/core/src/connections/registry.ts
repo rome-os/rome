@@ -488,7 +488,8 @@ export class ConnectionRegistry {
    *  offerable placeholder (reuse the first existing connection of the connection kind,
    *  else mint one), or omit it with `opts.another` to mint another account of
    *  the connection kind whether or not it holds one. Refused while the
-   *  connection, or a kind it excludes, is still disconnecting, and when it
+   *  connection, or a kind it excludes, is still disconnecting (a sign-in
+   *  then grants nothing and is not refused), and when it
    *  reaches another account than the connection it fills. A connection
    *  holds one grant, so the grant's name changes nothing. */
   async giveGrant(

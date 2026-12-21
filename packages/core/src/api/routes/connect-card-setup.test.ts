@@ -152,6 +152,7 @@ describe("the Connections page's Connect", () => {
     expect(start).toHaveBeenCalledWith(expect.anything(), "user", {
       force: false,
       startedBy: "acct-member",
+      origin: { owner: "visitor:acct-member" },
     });
   });
 });

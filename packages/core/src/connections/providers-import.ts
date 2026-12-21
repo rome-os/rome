@@ -160,6 +160,7 @@ export async function importProviderBundle(
   const grant = OAUTH_PROVIDER_GRANTS[provider];
   // A turn of the kind's mailbox like every other grant: refused while a
   // disconnect of the connection runs, a fresh connection once it is deleted.
+  // A sign-in during that disconnect grants nothing and is not refused.
   await registry.giveGrant(
     provider,
     undefined,

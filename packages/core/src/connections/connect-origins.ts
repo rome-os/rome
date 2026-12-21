@@ -1,7 +1,8 @@
 // Where connecting a kind started: who pressed Connect, and in which chat,
-// kept from the start until its account connects, so what Rome posts once it
-// is connected goes to that person, in that chat. Kept in memory, as setups
-// are: a restart in between posts to the guardian's main chat.
+// so what Rome posts once its account connects goes to that person, in that
+// chat. A setup keeps its own and hands it over here in the turn of its grant;
+// a sign-in through Rome Cloud leaves it here when it starts. Kept in memory,
+// as setups are: a restart in between posts to the guardian's main chat.
 
 /** Who started connecting a kind, and from which chat. */
 export interface ConnectOrigin {

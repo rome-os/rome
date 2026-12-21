@@ -1,6 +1,9 @@
 // In-memory connection setup sessions keyed by addressed grant.
 //
-// One active setup per addressed grant. The key is the connection id the setup
+// One active setup per addressed grant. A setup's start, answers and cancel
+// are each a turn of its kind's mailbox, ordered with the grant it ends in and
+// with every other command on the kind; the turn only decides, and the setup
+// runs on outside it. The key is the connection id the setup
 // route resolved (real connection) or the bare connection kind (offerable
 // placeholder that has no row yet), joined with the grant. A duplicate start on
 // a live setup re-attaches to it; `force` cancels-and-replaces (explicit cancel
@@ -22,7 +25,7 @@
 
 import { randomUUID } from "node:crypto";
 import { platformOf } from "@rome/api-types/platform";
-import { KeyedMutex } from "../../lib/keyed-mutex.js";
+import type { ConnectOrigin, ConnectOrigins } from "../connect-origins.js";
 import type { GiveGrantOptions } from "../registry.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
@@ -43,12 +46,17 @@ export interface SetupRegistry {
     profile: ProfileRecord | undefined,
     opts?: GiveGrantOptions,
   ): Promise<Connection>;
+  /** Runs `work` as a turn of the mailbox of `connectionKind`'s group. */
+  inGroup<T>(connectionKind: string, work: () => Promise<T>): Promise<T>;
 }
 
 export interface SetupManagerDeps {
   registry: SetupRegistry;
   /** Joins each connect signed in as the account that gave the access. */
   participant?: ConnectParticipant;
+  /** Where each connect started, handed over in the turn of the grant it
+   *  ends in, for what Rome posts once it is connected. */
+  origins?: ConnectOrigins;
 }
 
 /** What a setup addresses: the connection kind, plus the connection id when the route
@@ -100,6 +108,17 @@ interface Managed {
    *  redeem, which shares the OAuth primitive and would race the redemption
    *  already in flight. */
   ownedRedirectState?: string;
+  /** Who started this setup and from which chat: its latest start's. */
+  origin?: ConnectOrigin;
+}
+
+/** How a setup starts: `force` cancels a live one first; `origin` is where
+ *  Connect was pressed. */
+export interface SetupStartOptions {
+  force?: boolean;
+  startedBy?: string;
+  returnOrigin?: string;
+  origin?: ConnectOrigin;
 }
 
 /** The active-setup key: the addressed connection id, or the connection kind for a
@@ -137,50 +156,51 @@ export class SetupManager {
   readonly #deps: SetupManagerDeps;
   readonly #byKey = new Map<string, Managed>();
   readonly #byCid = new Map<string, Managed>();
-  /** Per-key serialization for start(): the whole lookup/cancel/create sequence
-   *  runs to completion before the next start on the same key begins, so two
-   *  concurrent `force` starts cannot both cancel the same session and then each
-   *  install a fresh one (which would leave two grantable sessions live), and a
-   *  caller's own write after a start never lands after a later start's.
-   *  Keyed by `${idOrKind} ${grant}`; entries evict when idle. Goes once a
-   *  setup's start is a turn of the kind's mailbox (rome-os/rome#3802, S2). */
-  readonly #startMutex = new KeyedMutex();
-
   constructor(deps: SetupManagerDeps) {
     this.#deps = deps;
   }
 
   /** Start a setup for the addressed `(target, grant)`, or re-attach to the one
    *  already running there. `force` cancels a live setup and starts a fresh one.
-   *  Serialized per key so the one-active-setup invariant holds under concurrent
-   *  starts. A start by someone other than the live setup's `startedBy`
+   *  A start by someone other than the live setup's `startedBy`
    *  starts a fresh setup, as `force` does, because what the live one showed,
-   *  such as a link only its starter may finish, is not theirs. */
-  start(
+   *  such as a link only its starter may finish, is not theirs. Answers once
+   *  the setup has reached its first state, such as a form or a link. */
+  async start(
     target: SetupTarget,
     grant: string,
-    opts: { force?: boolean; startedBy?: string; returnOrigin?: string } = {},
+    opts: SetupStartOptions = {},
   ): Promise<SetupStart> {
-    const key = keyOfTarget(target, grant);
-    return this.#startMutex.runExclusive(key, () => this.#startLocked(key, target, grant, opts));
+    const { managed, reattached, replaced } = await this.#deps.registry.inGroup(
+      target.connectionKind,
+      async () => this.#startInTurn(target, grant, opts),
+    );
+    await replaced;
+    await managed.session.started();
+    return { cid: managed.cid, state: managed.session.state, reattached };
   }
 
-  async #startLocked(
-    key: string,
+  /** In a turn: re-attach to the live setup, or cancel it and install a fresh
+   *  one. Waits on neither; `replaced` settles once the cancelled one unwinds. */
+  #startInTurn(
     target: SetupTarget,
     grant: string,
-    opts: { force?: boolean; startedBy?: string; returnOrigin?: string },
-  ): Promise<SetupStart> {
+    opts: SetupStartOptions,
+  ): { managed: Managed; reattached: boolean; replaced?: Promise<SetupState> } {
+    const key = keyOfTarget(target, grant);
     const existing = this.#byKey.get(key);
+    let replaced: Promise<SetupState> | undefined;
     if (existing && !existing.session.isTerminal) {
       if (opts.force || existing.startedBy !== opts.startedBy) {
-        await this.#cancelManaged(existing);
-        // Leave it reachable by cid for a final poll; it is no longer active.
+        // Left reachable by cid for a final poll; it is no longer active.
+        replaced = this.#cancelManaged(existing);
       } else {
-        // The guardian is now on the page that re-attached.
+        // The guardian is now on the page, and in the chat, that re-attached.
         if (opts.returnOrigin) existing.returnOrigin = opts.returnOrigin;
         else delete existing.returnOrigin;
-        return { cid: existing.cid, state: existing.session.state, reattached: true };
+        if (opts.origin) existing.origin = opts.origin;
+        else delete existing.origin;
+        return { managed: existing, reattached: true };
       }
     }
 
@@ -191,7 +211,7 @@ export class SetupManager {
     const cid = randomUUID();
     const session = new SetupSession({
       fn,
-      commit: (given, signal) => this.#commit(target, grant, given, signal),
+      commit: (given, signal) => this.#commit(managed, given, signal),
       renewing: target.connectionId !== undefined,
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
     });
@@ -202,11 +222,22 @@ export class SetupManager {
       session,
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       ...(opts.returnOrigin ? { returnOrigin: opts.returnOrigin } : {}),
+      ...(opts.origin ? { origin: opts.origin } : {}),
     };
     this.#byKey.set(key, managed);
     this.#byCid.set(cid, managed);
-    await session.started();
-    return { cid, state: session.state, reattached: false };
+    return { managed, reattached: false, ...(replaced ? { replaced } : {}) };
+  }
+
+  /** Runs `command` on `managed`'s setup as a turn of its kind's mailbox, and
+   *  waits for what it settles outside the turn, since the setup answers only
+   *  once it runs on to its next state. */
+  async #inTurn<T>(managed: Managed, command: () => Promise<T>): Promise<T> {
+    const { settled } = await this.#deps.registry.inGroup(
+      managed.target.connectionKind,
+      async () => ({ settled: command() }),
+    );
+    return settled;
   }
 
   /** The current state of a setup by id, or null when unknown. */
@@ -243,14 +274,14 @@ export class SetupManager {
 
   /** Feed the guardian's answers to a setup awaiting input. */
   provideInput(cid: string, answers: Record<string, string>): Promise<SetupInputOutcome> | null {
-    const session = this.#byCid.get(cid)?.session;
-    return session ? session.provideInput(answers) : null;
+    const managed = this.#byCid.get(cid);
+    return managed ? this.#inTurn(managed, () => managed.session.provideInput(answers)) : null;
   }
 
   /** Feed a redirect return-leg payload to a setup awaiting a redirect. */
   provideReturn(cid: string, payload: Record<string, string>): Promise<SetupInputOutcome> | null {
-    const session = this.#byCid.get(cid)?.session;
-    return session ? session.provideReturn(payload) : null;
+    const managed = this.#byCid.get(cid);
+    return managed ? this.#inTurn(managed, () => managed.session.provideReturn(payload)) : null;
   }
 
   /**
@@ -302,7 +333,7 @@ export class SetupManager {
           cid: managed.cid,
           connectionKind: managed.target.connectionKind,
           ...(managed.returnOrigin ? { returnOrigin: managed.returnOrigin } : {}),
-          outcome: managed.session.provideReturn(payload),
+          outcome: this.#inTurn(managed, () => managed.session.provideReturn(payload)),
         };
       }
       if (managed.ownedRedirectState === state) owner = managed;
@@ -329,7 +360,7 @@ export class SetupManager {
   /** Cancel a setup by id. Returns its terminal state, or null when unknown. */
   cancel(cid: string): Promise<SetupState> | null {
     const managed = this.#byCid.get(cid);
-    return managed ? this.#cancelManaged(managed) : null;
+    return managed ? this.#inTurn(managed, () => this.#cancelManaged(managed)) : null;
   }
 
   /** Preserve ownership of a parked redirect before cancellation erases the URL
@@ -353,12 +384,8 @@ export class SetupManager {
    *  a cancel that lands before that turn leaves nothing behind. The
    *  participant prepares from async reads BEFORE the turn, and its write runs
    *  as a synchronous participant inside the transaction. */
-  async #commit(
-    target: SetupTarget,
-    grant: string,
-    given: SetupGrant,
-    signal: AbortSignal,
-  ): Promise<SetupCommitted> {
+  async #commit(managed: Managed, given: SetupGrant, signal: AbortSignal): Promise<SetupCommitted> {
+    const { target, grant } = managed;
     if (signal.aborted) throw new SetupAbortError();
     const ownAccount = ownAccountOf(
       this.#deps.registry.getDescriptor(target.connectionKind),
@@ -380,7 +407,13 @@ export class SetupManager {
       {
         ...(joined ? { inTx: joined } : {}),
         ...(target.another ? { another: true } : {}),
-        wanted: () => !signal.aborted,
+        wanted: () => {
+          if (signal.aborted) return false;
+          // In the turn whose grant announces the connect, so the
+          // announcement goes where this setup started.
+          if (managed.origin) this.#deps.origins?.remember(target.connectionKind, managed.origin);
+          return true;
+        },
       },
     );
     return { connectionId: connection.id };
