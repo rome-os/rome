@@ -644,6 +644,9 @@ export class ConnectionSuggestions {
           owner: offer.owner,
           title: wordsIn(name, language),
           schedule: { at, ...(days ? { days: [...days] } : {}), report, brief },
+          // A connection suggests a recurring report on what it brings in:
+          // reading it and summing it up is one quick step per run.
+          depth: "quick",
         });
         return { ok: true, recorded: {} };
       }

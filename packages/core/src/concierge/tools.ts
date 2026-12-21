@@ -97,6 +97,7 @@ import { GUARDIAN_OWNER, ownerOf } from "../webchat/owner.js";
 import { PRIVATE_CHILD_TRIGGER_KIND } from "../webchat/privacy.js";
 import { getConfiguredInstanceOrigin } from "../instance/rome-cloud-origin.js";
 import { isConciergeOnConnection } from "./on-connection.js";
+import { TASK_DEPTH_DESCRIPTION, TASK_DEPTH_MOVE_DESCRIPTION } from "./task-depth-copy.js";
 import {
   parseTaskSchedule,
   SCHEDULE_REPORTS,
@@ -253,13 +254,6 @@ const LEGACY_STRENGTH_DEPTHS = { fast: "quick", strong: "standard" } as const;
 
 /** What `chat_start` takes as `effort`. */
 const TASK_EFFORTS = ["low", "medium", "high"] as const satisfies readonly ReasoningEffort[];
-
-const DEPTH_DESCRIPTION =
-  "How much the task gets: a model and a reasoning effort Rome picks on the provider the chat runs on. " +
-  "quick: one lookup or one action whose inputs are all given, such as fetching a page or file to summarise it, checking a status, sending, posting, moving or unzipping something, or filing an issue from a settled conclusion. " +
-  "standard: everything else, such as bounded research, debugging, a comparison, code to a clear spec, a script or meeting notes, and whenever you are unsure. " +
-  "deep: the guardian asks for depth, thoroughness or deep work; a design or architecture across several parts; a feature or PR across modules; a broad review or audit; long production such as a video or many images; or a redo because an earlier result fell short. " +
-  "Defaults to standard.";
 
 /** A chat whose latest turn ended in an error, such as on a model it could not use, is failed. */
 function statusOf(
@@ -1670,7 +1664,7 @@ export async function buildConciergeTools(
               "Exact catalog skill name to invoke on the first turn, with brief as its task.",
           },
           agent: { type: "string", description: 'Agent id. Defaults to "main".' },
-          depth: { type: "string", enum: TASK_DEPTHS, description: DEPTH_DESCRIPTION },
+          depth: { type: "string", enum: TASK_DEPTHS, description: TASK_DEPTH_DESCRIPTION },
           model: {
             type: "string",
             enum: TASK_MODELS,
@@ -1796,6 +1790,19 @@ export async function buildConciergeTools(
             // runs as that agent is set up, on its own provider or model.
             const agentName = optionalString(args, "agent");
             const onMain = !agentName || isCoreMainAgentId(agentName);
+            // Every run of a scheduled task runs at the depth it starts with,
+            // so the default would decide it many times over.
+            if (
+              schedule &&
+              onMain &&
+              !requestedDepth &&
+              !legacyDepth &&
+              !(exactModel && requestedEffort)
+            ) {
+              throw new Error(
+                "Not started: a scheduled task needs a depth, since every run uses it. Pick it by one run's work and start it again.",
+              );
+            }
             const depth: TaskDepth | undefined =
               requestedDepth ?? legacyDepth ?? (onMain ? DEFAULT_TASK_DEPTH : undefined);
             // A Concierge chat pinned off the default keeps the task it starts
@@ -2057,8 +2064,7 @@ export async function buildConciergeTools(
           depth: {
             type: "string",
             enum: TASK_DEPTHS,
-            description:
-              "Moves the task to this depth from its next turn; when to is in your instructions. A depth only goes up: pass a lower one only when the guardian asks. Leave it out to keep the depth it runs at.",
+            description: TASK_DEPTH_MOVE_DESCRIPTION,
           },
           answers: {
             type: "string",
@@ -2380,7 +2386,7 @@ export async function buildConciergeTools(
     {
       name: "chat_update",
       description:
-        "Change a task chat you started. name renames the chat, which is the task's name. note is what you keep for your later self about it: links, ids, what to check next (null clears it); the guardian never sees it. archived archives the chat, which stops its work if it is still open, or brings it back. schedule adds, changes or removes (null) its repeating schedule. putOff: true when the guardian put off the question it waits on: no follow-up names it until it asks something new. Fields you leave out stay. To stop a task, use chat_stop.",
+        "Change a task chat you started. name renames the chat, which is the task's name. note is what you keep for your later self about it: links, ids, what to check next (null clears it); the guardian never sees it. archived archives the chat, which stops its work if it is still open, or brings it back. schedule adds, changes or removes (null) its repeating schedule. depth moves it to another depth without sending it anything, as for a scheduled task between runs. putOff: true when the guardian put off the question it waits on: no follow-up names it until it asks something new. Fields you leave out stay. To stop a task, use chat_stop.",
       inputSchema: {
         type: "object",
         required: ["chatId"],
@@ -2411,6 +2417,7 @@ export async function buildConciergeTools(
             description:
               "Add, change or remove (null) the task's repeating schedule. Only a task that is not stopped.",
           },
+          depth: { type: "string", enum: TASK_DEPTHS, description: TASK_DEPTH_MOVE_DESCRIPTION },
         },
       },
       handler: (input) =>
@@ -2431,6 +2438,7 @@ export async function buildConciergeTools(
           if (args.putOff !== undefined && args.putOff !== true) {
             throw new Error("putOff must be true");
           }
+          const depth = optionalEnum(args, "depth", TASK_DEPTHS);
           const row = await tasks.repo.findBySession(chatId);
           if (!row)
             throw new Error(`No task chat ${chatId}. Use chat_list to find your task chats.`);
@@ -2466,6 +2474,18 @@ export async function buildConciergeTools(
           } else if (name !== undefined) {
             // A schedule shows its task's name on the Routines page.
             await service.deps.schedules?.rename?.(chatId, name);
+          }
+          if (depth) {
+            const moved = await service.setTaskDepth(chatId, depth);
+            log.info("concierge.task_depth", {
+              chatId: currentTurn().chatId,
+              taskChatId: chatId,
+              via: "chat_update",
+              depth,
+              asked: depth,
+              model: moved.model,
+              effort: moved.effort,
+            });
           }
           if (args.archived === true) {
             // Archiving a task that is still open stops it, so nothing runs

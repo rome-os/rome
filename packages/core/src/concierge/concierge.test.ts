@@ -11537,6 +11537,7 @@ describe("scheduled tasks", () => {
         await s.tool("chat_start", {
           title: "Daily summary",
           brief: "Sum up my last day",
+          depth: "quick",
           schedule: { at: "12:25", report },
         })
       ).content[0].text,
@@ -11594,6 +11595,7 @@ describe("scheduled tasks", () => {
         await s.tool("chat_start", {
           title: "Taipei summary",
           brief: "Sum up my last day",
+          depth: "quick",
           schedule: { at: "12:25", tzid: "Asia/Taipei", days: ["mon", "tue", "wed", "thu", "fri"] },
         })
       ).content[0].text,
@@ -11643,6 +11645,77 @@ describe("scheduled tasks", () => {
       { at: "12:25", report: "every_run", brief: "Sum up my last day" },
     );
     expect(started.scheduled).toContain("2026-11-13T04:25:00.000Z");
+  });
+
+  it("starts a scheduled task only at a depth it names, since every run uses it", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const schedules = withSchedules(s, "every_run");
+    const refused = await s.tool("chat_start", {
+      title: "Daily summary",
+      brief: "Sum up my last day",
+      schedule: { at: "12:25" },
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain("needs a depth");
+    expect(s.chats.startChat).not.toHaveBeenCalled();
+    expect(schedules.set).not.toHaveBeenCalled();
+    // Refused before anything started, so the same start goes through with a depth.
+    await startScheduled(s);
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5", reasoningEffort: "medium" }),
+      "guardian",
+    );
+    // An exact model and effort the guardian named need no depth.
+    await s.tool("chat_start", {
+      title: "Weekly review",
+      brief: "Review my week",
+      model: "anthropic/claude-opus-5-5[1m]",
+      effort: "high",
+      schedule: { at: "09:00" },
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]", reasoningEffort: "high" }),
+      "guardian",
+    );
+  });
+
+  it("runs a scheduled task a connection suggested at the depth it is started with", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    withSchedules(s, "every_run");
+    await s.service.startScheduledTask({
+      conciergeChatId: CONCIERGE_CHAT,
+      owner: "guardian",
+      title: "Daily health summary",
+      schedule: { at: "09:00", report: "every_run", brief: "Sum up my health." },
+      depth: "quick",
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      { model: "anthropic/claude-sonnet-5-5", reasoningEffort: "medium" },
+      "guardian",
+    );
+  });
+
+  it("moves a task to another depth with chat_update, sending it nothing", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    withSchedules(s, "every_run");
+    const started = await startScheduled(s);
+    s.sessions.set(started.chatId, {
+      ...s.sessions.get(started.chatId),
+      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      largeModelSelectionBy: "auto",
+    });
+    const update = rs.mocked(s.service.deps.webchatRepo.updateSessionLargeModelSelection);
+    const effort = rs.mocked(s.service.deps.webchatRepo.updateSessionReasoningEffort);
+    const result = await s.tool("chat_update", { chatId: started.chatId, depth: "quick" });
+    expect(result.isError).toBeFalsy();
+    expect(update).toHaveBeenLastCalledWith(started.chatId, "anthropic/claude-sonnet-5-5", "auto");
+    expect(effort).toHaveBeenLastCalledWith(started.chatId, "medium");
+    expect(s.send).not.toHaveBeenCalled();
+    const invalid = await s.tool("chat_update", { chatId: started.chatId, depth: "huge" });
+    expect(invalid.isError).toBe(true);
   });
 
   it("leaves a scheduled task's start message where it is when a chat_send relays a guardian message", async () => {
@@ -12026,6 +12099,7 @@ describe("scheduled tasks", () => {
           title: "Daily summary",
           brief: "Sum up my last day",
           skill: "coding:app_creation",
+          depth: "standard",
           schedule: { at: "12:25" },
         })
       ).content[0].text,

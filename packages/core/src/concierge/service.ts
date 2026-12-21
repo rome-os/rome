@@ -969,18 +969,26 @@ export class ConciergeService {
    * `conciergeChatId`, for `owner`: the chat, named `title`, with no first
    * turn, since a scheduled task runs first at its time. What `chat_start`
    * does with a schedule, for a start no turn asked for, such as a
-   * connection's suggestion. Answers the task chat's id.
+   * connection's suggestion: every run runs at `depth`, on the Concierge
+   * chat's provider as `chat_start` keeps it. Answers the task chat's id.
    */
   async startScheduledTask(input: {
     conciergeChatId: string;
     owner: ConciergeOwner;
     title: string;
     schedule: TaskSchedule;
+    depth: TaskDepth;
   }): Promise<string> {
     const { schedules, tasks, webchatRepo } = this.deps;
     if (!schedules) throw new Error("Rome cannot schedule tasks here");
-    const chatId = await this.dashboard.chats.startChat({}, input.owner);
+    const keptOn = await this.taskProvider(input.conciergeChatId);
+    const picked = await this.taskDepth(input.depth, keptOn);
+    const chatId = await this.dashboard.chats.startChat(
+      { ...(picked.model ? { model: picked.model } : {}), reasoningEffort: picked.effort },
+      input.owner,
+    );
     try {
+      if (keptOn) await this.deps.chatProviders?.keep(chatId, keptOn);
       await webchatRepo.setSessionTrigger(chatId, {
         triggerKind: TASK_CHAT_TRIGGER_KIND,
         triggerName: input.title,
@@ -991,6 +999,7 @@ export class ConciergeService {
     } catch (error) {
       // No scheduled task was made: no chat is left behind, its row with it.
       await webchatRepo.deleteSession(chatId).catch(() => undefined);
+      if (keptOn) await this.deps.chatProviders?.release(chatId).catch(() => undefined);
       throw error;
     }
     return chatId;

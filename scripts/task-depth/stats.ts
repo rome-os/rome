@@ -24,7 +24,7 @@ export interface DepthEvent {
   /** The Concierge chat that started or moved the task. */
   concierge: string;
   task: string;
-  via: "chat_start" | "chat_send";
+  via: "chat_start" | "chat_send" | "chat_update";
   depth: Depth;
   effort: string | null;
 }
@@ -111,7 +111,8 @@ export interface DepthStats {
 export function depthEventOf(row: Record<string, unknown>): DepthEvent | null {
   const depth = row.depth;
   const via = row.via;
-  if (!isDepth(depth) || (via !== "chat_start" && via !== "chat_send")) return null;
+  if (!isDepth(depth) || (via !== "chat_start" && via !== "chat_send" && via !== "chat_update"))
+    return null;
   const effort = typeof row.effort === "string" && row.effort !== "null" ? row.effort : "";
   return {
     at: Number(row.at),
