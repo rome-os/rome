@@ -157,7 +157,8 @@ class ConnectCardsTest {
         working += "notion"
         cards.returned()
         assertEquals(CardConnect.Connected("ray"), cards.settled("k"))
-        assertTrue(calls.any { it == """POST /api/concierge/chats/c1/service-connected {"service":"notion"}""" })
+        // The chat is told right after the card shows Connected.
+        withTimeout(5_000) { while (calls.none { it == """POST /api/concierge/chats/c1/service-connected {"service":"notion"}""" }) delay(10) }
     }
 
     @Test fun theAiCardAnswersWithAnInteractionResult() = runOn { cards ->
