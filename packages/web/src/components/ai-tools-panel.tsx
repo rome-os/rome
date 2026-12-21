@@ -826,6 +826,7 @@ export function AiToolsPanel({
   const [logoutProvider, setLogoutProvider] = useState<LogoutProvider | null>(null);
   const [logoutPending, setLogoutPending] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [checkingAnthropicProviderRemoval, setCheckingAnthropicProviderRemoval] = useState(false);
   const [removeAnthropicProviderOpen, setRemoveAnthropicProviderOpen] = useState(false);
   const [removeAnthropicProviderError, setRemoveAnthropicProviderError] = useState<string | null>(
     null,
@@ -1179,8 +1180,6 @@ export function AiToolsPanel({
         ...(anthropicCompatible === undefined ? {} : { anthropicCompatible }),
       });
       void invalidateDefaultProvider({ cancelInFlight: true });
-      // A different panel may be mounted when the refresh completes.
-      window.dispatchEvent(new Event("rome:ai-tools-status-refreshed"));
     } catch (error) {
       if (isCurrent()) setRefreshError(error instanceof FetchJsonError ? error.message : fallback);
     } finally {
@@ -1271,6 +1270,29 @@ export function AiToolsPanel({
       );
     } finally {
       setSavingAnthropicProvider(false);
+    }
+  }
+
+  async function verifyAnthropicProviderRemoval() {
+    const request = statusRequest.current;
+    setCheckingAnthropicProviderRemoval(true);
+    setRemoveAnthropicProviderError(null);
+    try {
+      const status = await fetchAiToolsWithDeadline<{
+        anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
+      }>("/api/ai-tools/status", { fallback: t("aiTools.refreshFailed") });
+      const summary =
+        status.anthropicCompatible === undefined
+          ? withoutProviderEnv((await readAnthropicProviderOptions()).configured)
+          : status.anthropicCompatible;
+      if (request !== statusRequest.current) return;
+      setConfiguredAnthropicProvider(summary);
+      patchAiToolsStatus({ ...status, anthropicCompatible: summary });
+      setRemoveAnthropicProviderOpen(summary !== null);
+    } catch {
+      if (request === statusRequest.current) setStatusRefreshFailed(true);
+    } finally {
+      setCheckingAnthropicProviderRemoval(false);
     }
   }
 
@@ -1497,18 +1519,17 @@ export function AiToolsPanel({
                   <Button
                     variant="outline"
                     className={AI_TOOL_ACTION_BUTTON_CLASS}
-                    disabled={refreshPending}
+                    disabled={refreshPending || checkingAnthropicProviderRemoval}
                     onClick={openAnthropicProviderDialog}
                   >
                     {t("aiTools.otherProviders.changeProvider")}
                   </Button>
                   <Button
                     variant="ghost"
-                    onClick={() => {
-                      setRemoveAnthropicProviderError(null);
-                      setRemoveAnthropicProviderOpen(true);
-                    }}
-                    disabled={savingAnthropicProvider}
+                    onClick={() => void verifyAnthropicProviderRemoval()}
+                    disabled={
+                      savingAnthropicProvider || refreshPending || checkingAnthropicProviderRemoval
+                    }
                     className={destructiveGhost}
                   >
                     {t("common.remove")}
@@ -2030,7 +2051,7 @@ export function AiToolsPanel({
             variant="ghost"
             size="sm"
             onClick={() => void handleRefresh()}
-            disabled={refreshPending}
+            disabled={refreshPending || checkingAnthropicProviderRemoval}
             className="text-muted-foreground"
           >
             {refreshPending ? (

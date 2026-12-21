@@ -101,16 +101,17 @@ export function useStartAiToolsStatusRefresh() {
   }, [queryClient]);
 }
 
-/** Puts a status read another way (the Refresh button's POST) into the cache. */
+/** Publishes status obtained outside the shared read to mounted panels. */
 export function usePatchAiToolsStatus() {
   const queryClient = useQueryClient();
   return useCallback(
     (patch: AiToolsStatusResponse) => {
       supersedeStatusReads(queryClient);
-      return queryClient.setQueryData<AiToolsStatusResponse>(AI_TOOLS_STATUS_QUERY_KEY, (prev) => ({
+      queryClient.setQueryData<AiToolsStatusResponse>(AI_TOOLS_STATUS_QUERY_KEY, (prev) => ({
         ...prev,
         ...patch,
       }));
+      window.dispatchEvent(new Event("rome:ai-tools-status-refreshed"));
     },
     [queryClient],
   );

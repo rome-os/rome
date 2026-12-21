@@ -735,7 +735,7 @@ describe("AI Tools refresh", () => {
     await waitFor(() => expect(visibleReads).toBe(1));
 
     fireEvent.click(openDialog);
-    const dialog = within(screen.getByRole("dialog", { name: control.title }));
+    const dialog = within(await screen.findByRole("dialog", { name: control.title }));
     const confirm = dialog.getByRole("button", { name: control.confirm });
     expect(confirm.hasAttribute("disabled")).toBe(true);
     if (outcome === "timeout") {
@@ -1427,7 +1427,7 @@ describe("AI Tools destructive actions", () => {
     await user.click(await screen.findByRole("button", { name: "Remove" }));
 
     expect(deleteCalls).toBe(0);
-    const dialog = screen.getByRole("dialog", { name: "Remove MiniMax API key?" });
+    const dialog = await screen.findByRole("dialog", { name: "Remove MiniMax API key?" });
     expect(
       within(dialog).getByText(
         "Claude sessions stop using MiniMax. Restoring it requires a new key.",
@@ -1440,6 +1440,35 @@ describe("AI Tools destructive actions", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Remove MiniMax API key?" })).toBeNull(),
     );
+  });
+
+  it("verifies the current provider before showing Remove in prepared General", async () => {
+    preparePhoneSettings();
+    const before = { provider: "minimax", providerName: "MiniMax", hasApiKey: true };
+    const after = { provider: "deepseek", providerName: "DeepSeek", hasApiKey: true };
+    const verification = Promise.withResolvers<Response>();
+    let changed = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) === "/api/ai-tools/status") {
+        return changed
+          ? verification.promise
+          : ok({ claude: { loggedIn: true }, anthropicCompatible: before });
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    expect(await screen.findByText("MiniMax")).toBeTruthy();
+    changed = true;
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    const remove = screen.getByRole("button", { name: "Remove" });
+    fireEvent.click(remove);
+    expect(screen.queryByRole("dialog", { name: /Remove .* API key/ })).toBeNull();
+    expect(remove.hasAttribute("disabled")).toBe(true);
+
+    await act(async () =>
+      verification.resolve(ok({ claude: { loggedIn: true }, anthropicCompatible: after })),
+    );
+    expect(await screen.findByRole("dialog", { name: "Remove DeepSeek API key?" })).toBeTruthy();
   });
 
   it("names the provider found by Change after returning to General", async () => {
@@ -1474,7 +1503,7 @@ describe("AI Tools destructive actions", () => {
     fireEvent.click(screen.getByRole("link", { name: "General" }));
     expect(await screen.findByText("DeepSeek")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(screen.getByRole("dialog", { name: "Remove DeepSeek API key?" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Remove DeepSeek API key?" })).toBeTruthy();
   });
 });
 
