@@ -4515,6 +4515,50 @@ describe("AgentRunner", () => {
         expect(compacted[1]![1]).not.toHaveProperty("afterTokens");
       });
 
+      it("logs a compaction the provider sized no context for at where the resumed thread was left", async () => {
+        const provider = threadedProvider(2);
+        provider["responses"][0] = [
+          {
+            type: "result",
+            content: "ok",
+            accounting: {
+              provider: "mock",
+              model: "mock",
+              usage: {
+                inputTokens: 120_000,
+                outputTokens: 1,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+              },
+              context: { usedTokens: 120_000 },
+              costUsd: 0,
+            },
+          },
+        ];
+        // Compacted before its first model request, on the thread resumed after an eviction.
+        provider["responses"][1] = [
+          { type: "model_context_compacted", afterTokens: 42_000 } as unknown as AgentEvent,
+          { type: "result", content: "ok" },
+        ];
+        const log = { info: rs.fn(), warn: rs.fn(), error: rs.fn() };
+        const runner = renewingRunner(provider, undefined, { log });
+        const say = (text: string) =>
+          collectMessages(
+            runner.run({ agentName: "test-renewing", prompt: text, channelThreadKey: key }),
+          );
+        await say("one");
+        await evict(runner);
+        await say("two");
+
+        expect(provider.sessions[1]?.thread).toEqual({ kind: "resume", modelThreadId: "thread-1" });
+        const compacted = log.info.mock.calls.filter(
+          ([message]) => message === "provider_session.compacted",
+        );
+        expect(compacted.map(([, data]) => data)).toEqual([
+          expect.objectContaining({ beforeTokens: 120_000, afterTokens: 42_000 }),
+        ]);
+      });
+
       it("sends a device folder's rules file on the thread's first turn and again after a compaction", async () => {
         const provider = threadedProvider(4);
         const result = (usedTokens: number) => ({

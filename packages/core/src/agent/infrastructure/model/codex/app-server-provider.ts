@@ -826,9 +826,6 @@ export class CodexAppServerProvider implements ModelProvider {
       { usage: ThreadTokenUsage; hasNewRequestUsage: boolean }
     >();
     const lastCumulativeUsageByThreadId = new Map<string, TokenUsageBreakdown>();
-    // The context the thread's latest finished turn left, for a compaction
-    // that comes before the next turn's first model request.
-    let threadContextTokens: number | undefined;
 
     const session: ModelSession = {
       providerId: this.id,
@@ -861,17 +858,10 @@ export class CodexAppServerProvider implements ModelProvider {
         return;
       }
       if (item.type === "contextCompaction") {
-        if (lifecycle !== "completed") return;
-        const beforeTokens = activeTurn?.context?.usedTokens ?? threadContextTokens;
-        if (!activeTurn) {
-          turnSink.push({
-            type: "model_context_compacted",
-            ...(beforeTokens !== undefined ? { beforeTokens } : {}),
-          });
-          return;
-        }
+        // Item notifications reach here only while a turn is active.
+        if (lifecycle !== "completed" || !activeTurn) return;
         settleCompaction(activeTurn, undefined);
-        activeTurn.compaction = { beforeTokens };
+        activeTurn.compaction = { beforeTokens: activeTurn.context?.usedTokens };
         return;
       }
       const turnImageTraceCtx = activeTurn?.imageTraceCtx ?? imageTraceCtx;
@@ -1468,9 +1458,6 @@ export class CodexAppServerProvider implements ModelProvider {
       } finally {
         if (runtime === sourceRuntime) resolveSourceStarted?.();
         if (turn.turnId) usageByTurnId.delete(turn.turnId);
-        if (runtime === sourceRuntime && turn.context) {
-          threadContextTokens = turn.context.usedTokens;
-        }
         activeTurn = null;
       }
     };

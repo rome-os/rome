@@ -3075,7 +3075,15 @@ class AgentSessionImpl implements AgentSession {
         }
         if (event.type === "model_context_compacted") {
           sink.contextCompactions = (sink.contextCompactions ?? 0) + 1;
-          this.logCompaction(event, session, this.sessionId, sink.turnId);
+          // A compaction before the turn's first model request comes with no
+          // size from Codex: the thread is still where its last turn left it.
+          const beforeTokens = event.beforeTokens ?? this.lastContextTokens;
+          this.logCompaction(
+            beforeTokens === undefined ? event : { ...event, beforeTokens },
+            session,
+            this.sessionId,
+            sink.turnId,
+          );
           continue;
         }
         const { msg, reasoningEffort, position } = splitProviderFacts(event);
