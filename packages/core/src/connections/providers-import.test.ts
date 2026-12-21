@@ -386,6 +386,24 @@ describe("a sign-in fix that reaches another account", () => {
 });
 
 describe("a redeem racing a disconnect", () => {
+  it("lets a sign-in through while the disconnect runs, granting nothing", async () => {
+    const registry = makeRegistry(freshDb());
+    await importProviderBundle(registry, "github", { accessToken: "gho-1" }, { subject: "42" });
+    const [old] = registry.find("github");
+
+    const disconnect = registry.disconnect(old!.id);
+    const signIn = importProviderBundle(
+      registry,
+      "github",
+      { accessToken: "gho-2" },
+      { subject: "42" },
+      { signIn: true },
+    );
+    await expect(signIn).resolves.toBe(true);
+    await disconnect;
+    expect(registry.find("github")).toHaveLength(0);
+  });
+
   it("is refused while the disconnect runs, and never lands on the connection being removed", async () => {
     const registry = makeRegistry(freshDb());
     await importProviderBundle(registry, "github", { accessToken: "gho-1" }, { subject: "42" });

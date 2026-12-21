@@ -940,9 +940,14 @@ describe("disconnect takes back access at the platform", () => {
         repository: new DrizzleConnectionsRepository(db),
         backoff: { baseMs: 1, maxMs: 1 },
       });
-      registryA.register({ ...descriptor, onDisconnect: () => new Promise<void>(() => {}) });
+      registryA.register({
+        ...descriptor,
+        capabilities: { talker: { build: (cred) => makeFakeTalker(cred) } },
+        onDisconnect: () => new Promise<void>(() => {}),
+      });
       const conn = await registryA.connect("fake-oauth-provider");
       await registryA.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+      expect(conn.isUnlocked("chat")).toBe(true);
       const ending = registryA.disconnect(conn.id);
       await new Promise((resolve) => setTimeout(resolve, 5));
       await registryA.stopAll();
@@ -960,15 +965,26 @@ describe("disconnect takes back access at the platform", () => {
         repository: new DrizzleConnectionsRepository(db),
         backoff: { baseMs: 1, maxMs: 1 },
       });
+      let builds = 0;
       registryB.register({
         ...again,
+        capabilities: {
+          talker: {
+            build: (cred) => {
+              builds++;
+              return makeFakeTalker(cred);
+            },
+          },
+        },
         onDisconnect: async ({ material }) => {
           taken.push(material);
           await answered;
         },
       });
       await registryB.load();
+      registryB.startCapabilities();
       await registryB.getRepository().settled();
+      expect(builds).toBe(0);
       const restored = registryB.get(conn.id);
       expect(restored?.auth.grants().user).toBe("unauthorized");
       expect(restored?.isUnlocked("chat")).toBe(false);
@@ -1028,7 +1044,7 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  it("ends the connection when the kind does not answer within 10s in each try, says so, and stops the kind", async () => {
+  it("ends the connection when the kind does not answer within 6s in each try, says so, and stops the kind", async () => {
     const signals: AbortSignal[] = [];
     const { registry, conn, close } = await connected((_grant, opts) => {
       signals.push(opts.signal);
@@ -1037,13 +1053,13 @@ describe("disconnect takes back access at the platform", () => {
     rs.useFakeTimers();
     try {
       const ended = registry.disconnect(conn.id);
-      await rs.advanceTimersByTimeAsync(9_999);
+      await rs.advanceTimersByTimeAsync(5_999);
       expect(signals.map((s) => s.aborted)).toEqual([false]);
       await rs.advanceTimersByTimeAsync(1);
       expect(signals.map((s) => s.aborted)).toEqual([true]);
       // Two more tries, 1 and 2 ms apart in this registry.
-      await rs.advanceTimersByTimeAsync(20_003);
-      expect(await ended).toEqual({ notTakenBack: "no answer within 10s" });
+      await rs.advanceTimersByTimeAsync(12_003);
+      expect(await ended).toEqual({ notTakenBack: "no answer within 6s" });
       expect(signals.map((s) => s.aborted)).toEqual([true, true, true]);
       expect(registry.find("fake-oauth-provider")).toHaveLength(0);
     } finally {
@@ -1109,7 +1125,7 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  it("counts resolving the material in the 10s, and never calls the kind after", async () => {
+  it("counts resolving the material in the 6s, and never calls the kind after", async () => {
     const { ledger, close } = makeLedger();
     const { descriptor, externalCredential } = makeExternalCustody();
     let hang = false;
@@ -1142,9 +1158,9 @@ describe("disconnect takes back access at the platform", () => {
       rs.useFakeTimers();
 
       const ended = registry.disconnect(conn.id);
-      // Three tries of 10 s, 1 and 2 ms apart in this registry.
-      await rs.advanceTimersByTimeAsync(30_003);
-      expect(await ended).toEqual({ notTakenBack: "no answer within 10s" });
+      // Three tries of 6 s, 1 and 2 ms apart in this registry.
+      await rs.advanceTimersByTimeAsync(18_003);
+      expect(await ended).toEqual({ notTakenBack: "no answer within 6s" });
       expect(registry.find("fake-composio")).toHaveLength(0);
 
       resolveLate({ apiKey: "late" });
@@ -1329,7 +1345,7 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  it("takes back access after 10s when a transport never stops", async () => {
+  it("takes back access after 5s when a transport never stops", async () => {
     const events: string[] = [];
     const { registry, conn, close } = await withTransport(
       () => new Promise<void>(() => {}),
@@ -1338,11 +1354,41 @@ describe("disconnect takes back access at the platform", () => {
     rs.useFakeTimers();
     try {
       const ended = registry.disconnect(conn.id);
-      await rs.advanceTimersByTimeAsync(9_999);
+      await rs.advanceTimersByTimeAsync(4_999);
       expect(events).toEqual([]);
       await rs.advanceTimersByTimeAsync(1);
       expect(await ended).toEqual({});
       expect(events).toEqual(["taken back"]);
+      expect(registry.find("fake-oauth-provider")).toHaveLength(0);
+    } finally {
+      rs.useRealTimers();
+      close();
+    }
+  });
+  it("answers within the apps' 30s request limit when neither a transport nor the platform answers", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor, userCredential } = makeCustodyGrant();
+    // Rome's own waits between tries: 1 and 2 s.
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      capabilities: {
+        talker: {
+          build: (cred) => ({ ...makeFakeTalker(cred), stop: () => new Promise(() => {}) }),
+        },
+      },
+      onDisconnect: () => new Promise<void>(() => {}),
+    });
+    const conn = await registry.connect("fake-oauth-provider");
+    await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+    rs.useFakeTimers();
+    try {
+      let outcome: unknown;
+      void registry.disconnect(conn.id).then((answer) => {
+        outcome = answer;
+      });
+      await rs.advanceTimersByTimeAsync(26_000);
+      expect(outcome).toEqual({ notTakenBack: "no answer within 6s" });
       expect(registry.find("fake-oauth-provider")).toHaveLength(0);
     } finally {
       rs.useRealTimers();
