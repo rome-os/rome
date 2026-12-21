@@ -352,8 +352,7 @@ export interface ApiDeps {
   githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
   /** The card for a link in a chat, shown while the pointer rests on it. */
   linkPreviews?: LinkPreviews;
-  /** Connections kept outside Connections, such as Composio's, listed
-   *  beside Rome's own kinds. */
+  /** Sources of connections besides Rome's own, such as Composio's. */
   connectionSources?: readonly ConnectionSource[];
 }
 

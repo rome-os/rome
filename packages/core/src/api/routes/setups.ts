@@ -17,50 +17,21 @@
 // and re-attaches a duplicate start.
 
 import { Hono, type Context } from "hono";
-import { currentChatOwner, currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
+import { originOf, requestRomeCloudAccount, wireState } from "../setup-wire.js";
 import { startConnectionSetup } from "../../connections/index.js";
-import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ApiDeps } from "../deps.js";
 import { kindOffered } from "../kinds-on-trial.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
-import type { SetupState } from "../../connections/setup/types.js";
 import { sourceOwning } from "../connection-source.js";
-
-/** The state as the wire carries it. A finished setup also carries its grant
- *  under `conferral`, the field's old name, because a dashboard tab loaded
- *  before an upgrade still reads it. Remove the alias once those tabs are gone. */
-function wireState(state: SetupState) {
-  return state.status === "done" ? { ...state, conferral: state.grant } : state;
-}
+import { STATUS_OF_REFUSAL, connectionSourcesOf } from "./connection-sources.js";
 
 function crossOriginBlocked(c: Context): Response | null {
   if (!isSameOriginMutationRequest(c.req.raw)) {
     return c.json({ error: "Cross-site requests are not allowed." }, 403);
   }
   return null;
-}
-
-/** The Rome Cloud account of the person this request runs for, when they
- *  signed in through Rome Cloud: a member, or a guardian whose seat is bound
- *  to a Rome Cloud account. A community account's is an account on its
- *  platform, never one of Rome Cloud's. */
-export async function requestRomeCloudAccount(): Promise<string | undefined> {
-  const actor = await currentSessionActor();
-  return actor?.kind === "visitor" || actor?.kind === "guardian" ? actor.accountId : undefined;
-}
-
-/**
- * Who is starting a connect and from which chat, for what Rome posts once it
- * is connected. A client names the chat its connect card is in; Rome checks
- * it is that person's when it posts.
- */
-async function originOf(chatId: unknown): Promise<{ owner: string | null; fromChat?: string }> {
-  return {
-    owner: await currentChatOwner().catch(() => null),
-    ...(typeof chatId === "string" && chatId.trim() ? { fromChat: chatId.trim() } : {}),
-  };
 }
 
 export function setupsRoutes(deps: ApiDeps): Hono {
@@ -100,60 +71,33 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
   });
 
-  // Connect what `GET /api/connections` lists: a kind, for a new account (its
-  // first, or another), or an account, to reconnect it. The kind's descriptor
-  // names the grant, so a client starts from the path it was given.
+  // Connect what `GET /api/connections` lists: the source that owns the kind
+  // or account starts it, and answers with the connect flow's first step.
   app.post("/connections/:idOrKind/start", async (c) => {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
     const idOrKind = c.req.param("idOrKind");
-    const source = sourceOwning(deps.connectionSources, idOrKind);
-    if (source) return source.start(c, idOrKind);
-    const registry = requireConnectionRegistry(deps);
-    const account = registry.all().find((conn) => conn.id === idOrKind);
-    const kind = account?.connectionKind ?? idOrKind;
-    const descriptor = registry.getDescriptor(kind);
-    if (!descriptor) return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
-    // Shopify starts at its install page, which asks for the store itself.
-    if (kind === "shopify") {
-      const link = createRomeCloudOAuthStartUrl(kind, {
-        reconnect: account?.state() === "broken",
-      });
-      if (!link.available || !link.connectUrl) {
-        return c.json({ error: link.unavailableReason ?? "This Rome cannot connect it." }, 409);
-      }
-      c.header("Cache-Control", "no-store");
-      return c.json({
-        connectionKind: kind,
-        state: { status: "awaiting-redirect", url: link.connectUrl },
-      });
-    }
+    const source = sourceOwning(connectionSourcesOf(deps), idOrKind);
+    if (!source) return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
     const body = await c.req
-      .json<{ force?: unknown; returnOrigin?: unknown; chatId?: unknown }>()
+      .json<{ force?: unknown; returnOrigin?: unknown; chatId?: unknown } | null>()
+      .then((parsed) => parsed ?? {})
       .catch(() => ({}) as { force?: unknown; returnOrigin?: unknown; chatId?: unknown });
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
-    const outcome = await startConnectionSetup(
-      {
-        registry,
-        manager: requireSetupManager(deps),
-        offered: kindOffered,
-        ...(deps.connectOrigins ? { origins: deps.connectOrigins } : {}),
-      },
-      {
-        ...(await originOf(body.chatId)),
-        idOrKind,
-        grant: descriptor.grant,
-        // Cancels the live setup and starts over, as the grant's setup route does.
-        force: body.force === true,
-        another: !account && registry.find(kind).some((conn) => conn.state() !== null),
-        ...(startedBy ? { startedBy } : {}),
-        ...(returnOrigin ? { returnOrigin } : {}),
-      },
-    );
-    if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);
+    const outcome = await source.start(idOrKind, {
+      ...(await originOf(body.chatId)),
+      // Cancels the live setup and starts over, as the grant's setup route does.
+      force: body.force === true,
+      ...(startedBy ? { startedBy } : {}),
+      ...(returnOrigin ? { returnOrigin } : {}),
+    });
+    if (outcome.status === "refused") {
+      return c.json({ error: outcome.error }, STATUS_OF_REFUSAL[outcome.reason]);
+    }
+    const { status: _, ...started } = outcome;
     c.header("Cache-Control", "no-store");
-    return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
+    return c.json({ ...started, state: wireState(started.state) });
   });
 
   // Poll a setup's current state.

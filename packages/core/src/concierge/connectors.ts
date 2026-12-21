@@ -17,7 +17,7 @@ import type {
 } from "@rome/api-types/concierge";
 import { startPath } from "@rome/api-types/connection-kind-entries";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
-import type { ConnectionView } from "../api/routes/connections.js";
+import type { ConnectionView } from "../api/connection-views.js";
 
 /** A service a watch provider connects itself, such as a Composio toolkit. */
 export interface ProviderService {
