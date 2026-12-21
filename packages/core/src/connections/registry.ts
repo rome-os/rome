@@ -922,6 +922,8 @@ class ConnectionImpl implements Connection {
   private grantStatus: GrantStatus = { tag: "unauthorized" };
   /** A count {@link decide} takes fresh numbers from. */
   private seq = 0;
+  /** True from a step's write until its new state is set. */
+  private writing = false;
   /** Rotated material saves one at a time, each over the last. */
   private rotations: Promise<unknown> = Promise.resolve();
   /** The renewals running beside the mailbox, by task. */
@@ -1039,9 +1041,18 @@ class ConnectionImpl implements Connection {
   async handle(message: GrantMessage): Promise<void> {
     const decision = decide(this.grantStatus, message, ++this.seq);
     if (decision === null) return;
-    if (decision.write) await this.write(decision.write);
+    if (decision.write) {
+      this.writing = true;
+      try {
+        await this.write(decision.write);
+      } catch (err) {
+        this.writing = false;
+        throw err;
+      }
+    }
     const left = this.grantStatus;
     this.grantStatus = decision.next;
+    this.writing = false;
     if (
       left.tag === "renewing" &&
       !(decision.next.tag === "renewing" && decision.next.task === left.task)
@@ -1074,12 +1085,15 @@ class ConnectionImpl implements Connection {
         );
         return true;
       case "material": {
-        // Saved only over the credential it rotated: a turn may have
-        // replaced that one while this waited for the store.
-        const over = JSON.stringify(toPersisted(write.over));
+        // Checked again inside the store's transaction: a turn may have
+        // written a new credential while this waited for the store, and
+        // one whose write is saved but whose state is not yet set shows
+        // as `writing`.
         let saved = false;
         await this.replaceGrant((current) => {
-          if (JSON.stringify(current.credential) !== over) return current;
+          const now = this.grantStatus;
+          const held = (now.tag === "working" || now.tag === "renewing") && now.gen === write.gen;
+          if (!held || this.writing) return current;
           saved = true;
           return { ...current, credential: toPersisted(write.cred) };
         });

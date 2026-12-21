@@ -50,7 +50,11 @@ describe("decide: revoke and remove", () => {
     });
   });
 
-  it.each([working, renewing])("removes a held grant and clears its custody: %o", (from) => {
+  it.each([
+    working,
+    renewing,
+    broken,
+  ])("removes a given grant and clears its custody: %o", (from) => {
     expect(decide(from, { type: "remove" }, FRESH)).toEqual({
       write: { kind: "removed", inTx: undefined },
       next: unauthorized,
@@ -60,7 +64,7 @@ describe("decide: revoke and remove", () => {
 
   // Custody artifacts another kind shares (github and github_app) belong to
   // whichever grant holds a credential.
-  it.each([unauthorized, broken])("removes %o without touching custody", (from) => {
+  it.each([unauthorized])("removes %o without touching custody", (from) => {
     expect(decide(from, { type: "remove" }, FRESH)).toEqual({
       write: { kind: "removed", inTx: undefined },
       next: unauthorized,
@@ -200,7 +204,7 @@ describe("decide: rotated material and stop", () => {
   it("saves rotated material and keeps the credential's name", () => {
     const material = { token: "rotated" };
     expect(decide(renewing, { type: "rotated", gen: 1, material }, FRESH)).toEqual({
-      write: { kind: "material", cred: { material, expiresAt: cred.expiresAt }, over: cred },
+      write: { kind: "material", cred: { material, expiresAt: cred.expiresAt }, gen: 1 },
       next: { ...renewing, cred: { material, expiresAt: cred.expiresAt } },
       after: [],
     });

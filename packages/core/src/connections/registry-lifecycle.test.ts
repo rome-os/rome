@@ -469,6 +469,36 @@ describe("Scenario 13 — kit.persist write-through", () => {
     }
   });
 
+  it("keeps a new grant of the same credential when a rotation's save waits while it lands", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { kits, give, stored } = await persistingRegistry(ledger);
+      await give("same");
+      const update = ledger.update.bind(ledger);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let gated = true;
+      ledger.update = async (...args: Parameters<typeof update>) => {
+        if (gated) {
+          gated = false;
+          await gate;
+        }
+        return update(...args);
+      };
+
+      const rotation = kits[0].persist({ token: "rotated-old" });
+      await give("same");
+      release();
+      await rotation;
+
+      expect(await stored()).toEqual({ kind: "inline", record: { token: "same" } });
+    } finally {
+      close();
+    }
+  });
+
   it("next build after kit.persist sees new material", async () => {
     const { ledger, close } = makeLedger();
     try {
@@ -929,6 +959,44 @@ describe("custody follows grant state", () => {
       // Boot rehydration synced the held credential; the degrade cleared it.
       expect(custody2.syncs).toHaveLength(1);
       expect(custody2.clears).toBe(1);
+    } finally {
+      close();
+    }
+  });
+
+  it("clears custody again when a broken grant is disconnected", async () => {
+    const { db, close } = createTestDb();
+    try {
+      const { descriptor, userScheme } = makeCustodyGrant({ successCount: 0 });
+      const ledgerA = new DrizzleConnectionsRepository(db);
+      const registryA = new ConnectionRegistry({
+        repository: ledgerA,
+        backoff: { baseMs: 1, maxMs: 1 },
+      });
+      registryA.register(descriptor);
+      const conn = await registryA.connect("fake-oauth-provider");
+      await registryA.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "stale" },
+        expiresAt: new Date(Date.now() - 60_000),
+      });
+      void userScheme;
+
+      // Fresh registry over the same ledger: load() finds the expired credential.
+      const { descriptor: desc2, custody: custody2 } = makeCustodyGrant({ successCount: 0 });
+      const registryB = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(db),
+        backoff: { baseMs: 1, maxMs: 1 },
+      });
+      registryB.register(desc2);
+      await registryB.load();
+      await registryB.renewExpiring(0);
+
+      expect(registryB.find("fake-oauth-provider")[0].auth.grants().user).toBe("degraded");
+      expect(custody2.clears).toBe(1);
+
+      // A failed first clear is only logged, so the disconnect clears again.
+      await registryB.disconnect(conn.id);
+      expect(custody2.clears).toBe(2);
     } finally {
       close();
     }

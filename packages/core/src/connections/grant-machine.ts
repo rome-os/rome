@@ -52,7 +52,7 @@ export type GrantWrite =
   | { kind: "broken"; reason: string }
   | { kind: "revoked"; inTx?: (tx: DrizzleTx) => void }
   | { kind: "removed"; inTx?: (tx: DrizzleTx) => void }
-  | { kind: "material"; cred: Credential; over: Credential };
+  | { kind: "material"; cred: Credential; gen: number };
 
 /** What follows the state change. `reconcile` starts, restarts or stops the
  *  capabilities to match the state; `teardown` stops them for good. */
@@ -97,10 +97,13 @@ export function decide(status: GrantStatus, message: GrantMessage, fresh: number
       return {
         write: { kind: "removed", inTx: message.inTx },
         next: { tag: "unauthorized" },
-        // Only a held credential has custody artifacts. Another kind may
-        // share them (github and github_app), so a grant holding none
-        // leaves them alone.
-        after: holds(status) ? [{ do: "teardown" }, { do: "clearCustody" }] : [{ do: "teardown" }],
+        // Another kind may share custody artifacts (github and
+        // github_app), so a grant never given leaves them alone. A broken
+        // one clears them again: its first clear may have failed.
+        after:
+          status.tag === "unauthorized"
+            ? [{ do: "teardown" }]
+            : [{ do: "teardown" }, { do: "clearCustody" }],
       };
     case "tick": {
       if (status.tag !== "working" || !due(status.cred, message.now, message.withinMs)) return null;
@@ -157,7 +160,7 @@ export function decide(status: GrantStatus, message: GrantMessage, fresh: number
       if (!holds(status) || message.gen !== status.gen) return null;
       const cred: Credential = { material: message.material, expiresAt: status.cred.expiresAt };
       return {
-        write: { kind: "material", cred, over: status.cred },
+        write: { kind: "material", cred, gen: status.gen },
         next: { ...status, cred },
         after: [],
       };
