@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import i18n from "@/i18n";
 import type { ApiConnection } from "@/lib/connections-api";
 import { kindsOf } from "@/test/kinds";
+import ConnectionDetailPage from "./ConnectionDetailPage";
 import SettingsPage from "./SettingsTabPage";
 
 beforeAll(async () => {
@@ -64,12 +65,16 @@ const EMAIL = {
 
 function renderConnectionsSettings(
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  detail?: string,
 ) {
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/settings/connections"]}>
+      <MemoryRouter
+        initialEntries={[detail ? `/settings/connections/${detail}` : "/settings/connections"]}
+      >
         <Routes>
           <Route path="/settings/:tab" element={<SettingsPage />} />
+          <Route path="/settings/connections/:serviceId" element={<ConnectionDetailPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -77,6 +82,67 @@ function renderConnectionsSettings(
 }
 
 describe("Settings connections request states", () => {
+  it.each([
+    "grid",
+    "detail",
+  ])("reloads the %s after disconnecting during a locale read", async (surface) => {
+    const github: ApiConnection = {
+      ...EMAIL,
+      id: "conn-github",
+      state: "working",
+      status: { state: "working" },
+      connectionKind: "github",
+      connectsThrough: "sign-in",
+      label: "GitHub",
+      kindLabel: "GitHub",
+      grants: { user: "authorized" },
+      connect: { url: "https://oauth.example/github", available: true, unavailableReason: null },
+    };
+    const closed: ApiConnection = {
+      ...github,
+      id: null,
+      state: null,
+      status: null,
+      grants: { user: "unauthorized" },
+    };
+    const before = { kinds: kindsOf([github]), connections: [github] };
+    const after = { kinds: kindsOf([closed]), connections: [closed] };
+    const stale = Promise.withResolvers<Response>();
+    let localizedReads = 0;
+    let disconnected = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/connections/conn-github" && init?.method === "DELETE") disconnected = true;
+      if (url === "/api/connections") {
+        if (
+          new Headers(init?.headers).get("Accept-Language") === "zh-CN" &&
+          ++localizedReads === 1
+        ) {
+          return stale.promise;
+        }
+        return ok(disconnected ? after : before);
+      }
+      return ok({});
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderConnectionsSettings(client, surface === "detail" ? "github" : undefined);
+    if (surface === "grid")
+      fireEvent.click(await screen.findByRole("button", { name: "Open GitHub" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+    await act(() => i18n.changeLanguage("zh-CN"));
+    await waitFor(() => expect(localizedReads).toBe(1));
+
+    const confirm = within(screen.getByRole("dialog", { name: /^断开/ }));
+    fireEvent.click(confirm.getByRole("button", { name: "断开" }));
+
+    const key =
+      surface === "detail" ? ["connection-detail", "connections"] : ["settings-connections"];
+    await waitFor(() => expect(client.getQueryData([...key, "zh-CN"])).toEqual(after));
+    await act(async () => stale.resolve(ok(before)));
+    expect(client.getQueryData([...key, "zh-CN"])).toEqual(after);
+    expect(screen.queryByRole("button", { name: "断开" })).toBeNull();
+  });
+
   it("shows connection row skeletons while the registry request is pending", async () => {
     mockConnectionsFetch(() => new Promise<Response>(() => {}));
 

@@ -880,6 +880,22 @@ export function AiToolsPanel({
   const statusRevision = useAiToolsStatusRevision();
   const statusRequest = useRef(0);
 
+  const applyConfiguredProviderSummary = useCallback(
+    (next: AnthropicCompatibleConfiguredSummary | null | undefined) => {
+      if (next === undefined) return;
+      setConfiguredAnthropicProvider((current) => {
+        if (
+          next?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
+          current?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID
+        ) {
+          return { ...next, env: current.env };
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
   // `shared` takes a read made a moment ago, such as the chat card's probe
   // just before it mounted this panel; every other read asks the instance.
   const fetchStatus = useCallback(
@@ -907,27 +923,14 @@ export function AiToolsPanel({
         setStatusRefreshFailed(false);
         // A sign-in or sign-out changes which providers can be the default.
         void invalidateDefaultProvider();
-        setConfiguredAnthropicProvider((current) => {
-          const next = data.anthropicCompatible;
-          if (next === undefined) return current;
-          if (
-            next?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
-            current?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID
-          ) {
-            return {
-              ...next,
-              env: current.env,
-            };
-          }
-          return next;
-        });
+        applyConfiguredProviderSummary(data.anthropicCompatible);
       } catch {
         if (reportFailure && request === statusRequest.current) setStatusRefreshFailed(true);
       } finally {
         if (request === statusRequest.current) setLoadingStatus(false);
       }
     },
-    [invalidateDefaultProvider, readAiToolsStatus],
+    [applyConfiguredProviderSummary, invalidateDefaultProvider, readAiToolsStatus],
   );
 
   useEffect(() => {
@@ -1111,8 +1114,9 @@ export function AiToolsPanel({
       setLoadingStatus(false);
       setStatusLoaded(true);
       setStatusRefreshFailed(false);
-      // /refresh nests the summary, while shared status readers expect it at the top level.
       const anthropicCompatible = data.claude?.anthropicCompatible;
+      applyConfiguredProviderSummary(anthropicCompatible);
+      // /refresh nests the summary, while shared status readers expect it at the top level.
       patchAiToolsStatus({
         claude: data.claude,
         codex: data.codex,

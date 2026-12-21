@@ -687,9 +687,10 @@ describe("AI Tools refresh", () => {
   });
 
   it.each([
-    false,
-    true,
-  ])("uses manual refresh to replace a stalled status read with General remounted=%s", async (remount) => {
+    [false, false],
+    [true, false],
+    [false, true],
+  ])("uses manual refresh to replace a stalled status read (General remounted=%s, provider list failed=%s)", async (remount, providerListFailed) => {
     const status = Promise.withResolvers<Response>();
     const manual = Promise.withResolvers<Response>();
     const configured = {
@@ -705,6 +706,7 @@ describe("AI Tools refresh", () => {
         return status.promise;
       }
       if (url === "/api/ai-tools/anthropic-compatible-providers") {
+        if (providerListFailed) return new Response(null, { status: 503 });
         return ok({
           providers: [{ id: "custom", name: "Custom", kind: "custom" }],
           configured: { ...configured, env },
@@ -746,7 +748,7 @@ describe("AI Tools refresh", () => {
       await user.click(screen.getByRole("link", { name: "Connections" }));
       await user.click(screen.getByRole("link", { name: "General" }));
     }
-    await screen.findByRole("button", { name: "Change" });
+    if (!providerListFailed) await screen.findByRole("button", { name: "Change" });
 
     const refreshed = {
       claude: { loggedIn: true, authMethod: "stored-compatible", anthropicCompatible: configured },
@@ -769,9 +771,12 @@ describe("AI Tools refresh", () => {
     );
     expect(screen.getByText("Connected")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Change" }));
-    const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
-    expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({ env });
+    const change = screen.getByRole("button", { name: "Change" });
+    if (!providerListFailed) {
+      await user.click(change);
+      const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
+      expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({ env });
+    }
     expect(await readAiToolsStatus(client, { fresh: false })).toEqual({
       ...refreshed,
       anthropicCompatible: configured,

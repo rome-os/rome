@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { type QueryObserverResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   connectionsRefreshInterval,
@@ -16,6 +16,18 @@ export function useLastConnectionsView(data: ConnectionsView | undefined) {
   const last = useRef<ConnectionsView | undefined>(undefined);
   if (data) last.current = data;
   return data ?? last.current;
+}
+
+export function useRefetchConnections(
+  queryKey: readonly string[],
+  refetch: () => Promise<QueryObserverResult<ConnectionsView>>,
+) {
+  const queryClient = useQueryClient();
+  return useCallback(async () => {
+    // The locale can change during an account action, and a refetch can join its pending first read.
+    await queryClient.cancelQueries({ queryKey });
+    return refetch();
+  }, [queryClient, queryKey, refetch]);
 }
 
 /**
@@ -52,7 +64,7 @@ export function useSettingsConnections(enabled: boolean) {
   const view = useLastConnectionsView(query.data);
 
   const [reloading, setReloading] = useState(false);
-  const { refetch } = query;
+  const refetch = useRefetchConnections(SETTINGS_CONNECTIONS_QUERY_KEY, query.refetch);
   const refresh = useCallback(
     async (backgroundRefresh = false): Promise<ConnectionsView | null> => {
       if (!backgroundRefresh) setReloading(true);

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SettingsContentReady, SettingsRedirect } from "@/components/settings-content-ready";
 import { useSettingsBack } from "@/hooks/use-settings-back";
-import { useLastConnectionsView } from "@/hooks/use-settings-connections";
+import { useLastConnectionsView, useRefetchConnections } from "@/hooks/use-settings-connections";
 import { KindDetailPane } from "@/components/connections/kind-detail";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
 import { connectionsRefreshInterval, fetchSettingsConnectionsView } from "@/lib/connections-api";
@@ -52,6 +52,7 @@ export default function ConnectionDetailPage() {
 
   const language = useActiveLocale();
   const connectionsQuery = useConnections(language);
+  const refetchConnections = useRefetchConnections(CONNECTIONS_QUERY_KEY, connectionsQuery.refetch);
   const data = useLastConnectionsView(connectionsQuery.data);
 
   const backToList = () => navigate(BACK_TO_LIST);
@@ -60,7 +61,7 @@ export default function ConnectionDetailPage() {
   useSettingsBack(backToList);
 
   const refresh = async () => {
-    if ((await connectionsQuery.refetch()).isError) {
+    if ((await refetchConnections()).isError) {
       toast.error(t("connections.loadFailedFallback"), {
         action: { label: t("page.retry"), onClick: () => void refresh() },
       });
@@ -72,7 +73,7 @@ export default function ConnectionDetailPage() {
   // throws, so the add button reports the failure instead of the page
   // silently falling back to the list.
   const openAccount = async (connectionId: string) => {
-    const { data } = await connectionsQuery.refetch();
+    const { data } = await refetchConnections();
     const view = data && resolveRoute(data.kinds, data.connections, connectionId);
     if (!view) throw new Error();
     const route = viewRoute(view);
