@@ -681,7 +681,7 @@ export class ConciergeService {
    */
   private turnMessageTasks = new Map<
     string,
-    Map<string, { made: Set<string>; starts: Map<string, string> }>
+    Map<string, { made: Map<string, number | null>; starts: Map<string, string> }>
   >();
   /** Per Concierge chat, the end of the line of starts and follow-ups waiting for its lock. */
   private readonly startLocks = new Map<string, Promise<void>>();
@@ -3130,7 +3130,7 @@ export class ConciergeService {
     }
     let turn = turns.get(turnId);
     if (!turn) {
-      turn = { made: new Set(), starts: new Map() };
+      turn = { made: new Map(), starts: new Map() };
       turns.set(turnId, turn);
       while (turns.size > 4) turns.delete(turns.keys().next().value as string);
     }
@@ -3173,15 +3173,22 @@ export class ConciergeService {
   ): Promise<ConciergeTaskRow[]> {
     const made = this.turnRecord(chatId, turnId).made;
     const { repo } = this.deps.tasks;
-    const earlier = repo.tasksFollowing(chatId, messageKey).filter((id) => !made.has(id));
+    // A task this turn linked counts as its own only while that link holds:
+    // a later move by another turn makes it an earlier task again.
+    const earlier = repo
+      .tasksFollowing(chatId, messageKey)
+      .filter((id) => !made.has(id) || made.get(id) !== repo.liveLinkSeq(id));
     if (earlier.length === 0) return [];
     const rows = await repo.getMany(earlier);
     return rows.sort((a, b) => (repo.liveLinkSeq(a.id) ?? 0) - (repo.liveLinkSeq(b.id) ?? 0));
   }
 
-  /** Concierge chat `chatId`'s turn `turnId` made task `taskId` for a guardian message. */
+  /**
+   * Concierge chat `chatId`'s turn `turnId` linked task `taskId` to a guardian
+   * message, by the link it has now.
+   */
   noteTurnTask(chatId: string, turnId: string, taskId: string): void {
-    this.turnRecord(chatId, turnId).made.add(taskId);
+    this.turnRecord(chatId, turnId).made.set(taskId, this.deps.tasks.repo.liveLinkSeq(taskId));
   }
 
   /** Task `taskId` failed to start as `key` in Concierge chat `chatId`'s turn `turnId`. Only that turn's are kept. */

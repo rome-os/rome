@@ -2445,6 +2445,38 @@ describe("Concierge tools", () => {
       });
     });
 
+    it("refuses a start beside an identical one whose first input failed", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Find flights");
+      s.refuseSends({
+        ok: false,
+        error: "down",
+        delivery: { state: "failed", error: "down", at: new Date(0) },
+      });
+      const args = { title: "Flights", brief: "Find flights", answers: "g0" };
+      const both = await Promise.all([s.tool("chat_start", args), s.tool("chat_start", args)]);
+      expect(both.map((r) => r.isError)).toEqual([true, true]);
+      expect(both[1].content[0].text).toContain("already failed to start");
+      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows a task this turn linked once another turn moved its link to the message", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      guardianSays(s, { id: "g1", turnId: "a" }, "Make it Saturday");
+      guardianSays(s, { id: "g2", turnId: "b" }, "Add a hotel");
+      s.inTurn("b");
+      await s.tool("chat_send", { chatId, text: "Add a hotel", answers: "g2" });
+      // A late follow-up from turn a moves the task to g1.
+      s.inTurn("a");
+      await s.tool("chat_send", { chatId, text: "Make it Saturday", answers: "g1" });
+      s.inTurn("b");
+      const again = await s.tool("chat_start", { title: "Saturday", brief: "x", answers: "g1" });
+      expect(again.isError).toBe(true);
+      expect(again.content[0].text).toContain(`#rome-task=${chatId}`);
+    });
+
     it("keeps two titles that clip alike apart", async () => {
       const s = setup({ said: false });
       s.inTurn("ask");

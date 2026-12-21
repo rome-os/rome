@@ -769,8 +769,10 @@ export async function buildConciergeTools(
     text: string,
     skillName?: string,
     agentNote?: string,
+    // The device the guardian asks from, read when the call came in: a call
+    // that waited for the chat's start lock may run in a newer turn.
+    asking = askingDeviceOf(context.getThreadContext()),
   ) => {
-    const asking = askingDeviceOf(context.getThreadContext());
     if (asking) await webchatRepo.setAskingDevice(chatId, asking);
     const body = {
       text,
@@ -1731,6 +1733,7 @@ export async function buildConciergeTools(
           // who it acts for.
           const actor = context.getTurnActor?.();
           const turn = currentTurn();
+          const asking = askingDeviceOf(context.getThreadContext());
           let reserved = false;
           let started = false;
           // The chat's start lock, once this start holds it.
@@ -1781,14 +1784,6 @@ export async function buildConciergeTools(
             // The title as given, not as cut, so two long titles that cut alike
             // stay two starts.
             const startKeys = [requestedTitle, `brief:${brief}`];
-            const failedBefore = startKeys
-              .map((key) => service.failedStart(conciergeChatId, turnId, key))
-              .find((id) => id !== null);
-            if (failedBefore) {
-              throw new Error(
-                `Task chat ${failedBefore} already failed to start this turn and ended failed. Do not start it again; tell the guardian.`,
-              );
-            }
             // The task chat is the owner's, private to them as their Concierge is.
             const requestedModel = optionalEnum(args, "model", [
               ...TASK_MODELS,
@@ -1847,7 +1842,8 @@ export async function buildConciergeTools(
             // beside this one, or by a turn run again while this one is under
             // way, sees what this one made. Taken after every refusal above,
             // so no start waits on a fixable error.
-            unlock = await service.lockStarts(conciergeChatId);
+            // A start for no guardian message checks nothing, so it takes no lock.
+            unlock = prompt ? await service.lockStarts(conciergeChatId) : undefined;
             const startKey = JSON.stringify([
               requestedTitle,
               brief,
@@ -1870,6 +1866,16 @@ export async function buildConciergeTools(
                 alreadyStarted:
                   "Nothing new started: this same start already made this task for this guardian message.",
               };
+            }
+            // Read under the lock, after a start that made its task, so a
+            // start beside one whose first input failed sees that failure.
+            const failedBefore = startKeys
+              .map((key) => service.failedStart(conciergeChatId, turnId, key))
+              .find((id) => id !== null);
+            if (failedBefore) {
+              throw new Error(
+                `Task chat ${failedBefore} already failed to start this turn and ended failed. Do not start it again; tell the guardian.`,
+              );
             }
             // Tasks an earlier turn made for this message that still work on
             // it, as a turn cut short and run again finds them, are shown
@@ -1956,7 +1962,7 @@ export async function buildConciergeTools(
                   chatId,
                   prompt,
                   async () => {
-                    await sendInput(sender, chatId, brief, skill?.name);
+                    await sendInput(sender, chatId, brief, skill?.name, undefined, asking);
                   },
                   { keepOnFailure: true, turn: { chatId: conciergeChatId, turnId }, locked: true },
                 );
@@ -2058,6 +2064,7 @@ export async function buildConciergeTools(
           const sender = context.captureTaskInput?.();
           // The turn this call came in, though a newer one may begin meanwhile.
           const entryTurn = currentTurn();
+          const asking = askingDeviceOf(context.getThreadContext());
           const chatId = requireString(args, "chatId");
           const chat = await taskChatHere(chatId);
           const task = await tasks.repo.findBySession(chatId);
@@ -2113,7 +2120,7 @@ export async function buildConciergeTools(
           const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
           let landing: SendLanding | undefined;
           const deliver = async () => {
-            landing = await sendInput(sender, chatId, text, undefined, changed?.section);
+            landing = await sendInput(sender, chatId, text, undefined, changed?.section, asking);
           };
           let waits: FollowUpWait | null = null;
           try {
