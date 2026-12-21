@@ -64,9 +64,24 @@ export function normalizeConversationTitle(source: string): string | null {
   normalized = normalized.replace(/[.!?。！？]+$/u, "").trim();
   if (!normalized) return null;
 
-  const segments = graphemes(normalized);
-  if (segments.length <= CONVERSATION_TITLE_MAX_LENGTH) return normalized;
-  return `${segments.slice(0, CONVERSATION_TITLE_MAX_LENGTH - 1).join("")}…`;
+  return clipConversationTitle(normalized);
+}
+
+/** How far back from the cut a space may be for the cut to move to it. */
+const WORD_CUT_WINDOW = 15;
+
+/**
+ * `source` cut to fit a chat name: unchanged when it fits, otherwise ended
+ * with "…" at {@link CONVERSATION_TITLE_MAX_LENGTH} graphemes. The cut moves
+ * back to the last space near it, so a title in words ends on a whole word.
+ */
+export function clipConversationTitle(source: string): string {
+  const segments = graphemes(source);
+  if (segments.length <= CONVERSATION_TITLE_MAX_LENGTH) return source;
+  let end = CONVERSATION_TITLE_MAX_LENGTH - 1;
+  const space = segments.lastIndexOf(" ", end);
+  if (space > 0 && end - space <= WORD_CUT_WINDOW) end = space;
+  return `${segments.slice(0, end).join("").trimEnd()}…`;
 }
 
 function structuredTitle(output: unknown): string {
