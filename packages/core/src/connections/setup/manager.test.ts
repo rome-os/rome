@@ -613,6 +613,26 @@ describe("SetupManager", () => {
     expect(mgr.activeFor("discord", "bot")).toBeNull();
   });
 
+  it("refuses a start after shutdown without reaching the registry", async () => {
+    const { registry } = fakeRegistry(discordSetup);
+    const admitting = rs.fn(registry.admitSetup);
+    const entering = rs.fn();
+    const mgr = new SetupManager({
+      registry: {
+        ...registry,
+        admitSetup: admitting,
+        inGroup: (kind, work) => {
+          entering();
+          return registry.inGroup(kind, work);
+        },
+      },
+    });
+    await mgr.stop();
+    await expect(mgr.start(PLACEHOLDER, "bot")).rejects.toBeInstanceOf(SetupRefusedError);
+    expect(entering).not.toHaveBeenCalled();
+    expect(admitting).not.toHaveBeenCalled();
+  });
+
   it("throws NoSetupError when the grant declares no setup", async () => {
     const { registry } = fakeRegistry(undefined);
     const mgr = new SetupManager({ registry });

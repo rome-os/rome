@@ -144,7 +144,8 @@ describe("SetupSession", () => {
     const neverResolves = deferred<void>();
     const fn: SetupFn = async (interact, ctx) => {
       await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-      await ctx.step("guardian-link", (signal) => {
+      // Takes its signal through a rest parameter, so the step has length 0.
+      await ctx.step("guardian-link", (...[signal]) => {
         stepSignal = signal;
         return neverResolves.promise; // ignores the signal on purpose
       });

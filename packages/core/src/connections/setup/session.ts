@@ -302,11 +302,23 @@ export class SetupSession {
     const unpark = Effect.sync(() => {
       if (!this.#now.terminal) this.#set({ parked: false });
     });
-    return this.#fork(
-      Effect.ensuring(Effect.tryPromise({ try: fn, catch: (err) => err }), unpark),
-    ).catch((err: unknown) => {
-      throw this.#cancelled ? new SetupAbortError() : err;
-    });
+    // The step's failure comes back as a value: a fiber set keeps its first
+    // failed fiber's error for as long as the set lives.
+    const settled = Effect.promise((signal) =>
+      fn(signal).then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      ),
+    );
+    return this.#fork(Effect.ensuring(settled, unpark)).then(
+      (result) => {
+        if (result.ok) return result.value;
+        throw result.error;
+      },
+      () => {
+        throw new SetupAbortError();
+      },
+    );
   }
 
   /** A setup that has ended shows nothing more. */

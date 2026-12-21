@@ -189,6 +189,7 @@ export class SetupManager {
     grant: string,
     opts: SetupStartOptions = {},
   ): Promise<SetupStart> {
+    if (this.#stopped) throw new SetupRefusedError("stopping", target.connectionKind);
     const { managed, reattached } = await this.#deps.registry.inGroup(
       target.connectionKind,
       async () => this.#startInTurn(target, grant, opts),
@@ -207,6 +208,7 @@ export class SetupManager {
     grant: string,
     opts: SetupStartOptions,
   ): Promise<{ managed: Managed; reattached: boolean }> {
+    if (this.#stopped) throw new SetupRefusedError("stopping", target.connectionKind);
     const admission = await this.#deps.registry.admitSetup(target);
     // Checked after the await: `stop()` runs outside the mailbox, and from
     // here to the session's install nothing awaits, so a stop either sees the
