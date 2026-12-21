@@ -115,7 +115,7 @@ function side(rows: CostRow[]): CostSide {
 }
 
 /** A model turn of the play, with the chat and the side it counts for. */
-type OwnTurn = CostRow & { side: "concierge" | "task"; chat: string };
+type OwnTurn<R extends CostRow = CostRow> = R & { side: "concierge" | "task"; chat: string };
 
 /**
  * The play's own model turns, each with the side it counts for. `concierge`
@@ -127,26 +127,65 @@ type OwnTurn = CostRow & { side: "concierge" | "task"; chat: string };
  * chat never counts, and one that names none counts only on a trace of this
  * play's task chats.
  */
-export function ownTurns(
-  rows: CostRow[],
+export function ownTurns<R extends CostRow>(
+  rows: R[],
   concierge: string,
   tasks: string[],
   skipTurns: string[] = [],
-): OwnTurn[] {
+): OwnTurn<R>[] {
   const conciergeKey = `webchat:${concierge}`;
   const taskKeys = new Set(tasks.map((id) => `webchat:${id}`));
   const root = (r: CostRow) => (r.thread ? walkToRoot(r.thread).stored : "");
-  const taskTraces = new Map(
-    rows.filter((r) => taskKeys.has(root(r))).map((r) => [r.trace, root(r)] as const),
-  );
+  // A turn that names no chat counts for the one task chat its trace holds;
+  // a trace that holds several tells no owner.
+  const traceTasks = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (!taskKeys.has(root(r))) continue;
+    const chats = traceTasks.get(r.trace) ?? new Set<string>();
+    chats.add(root(r));
+    traceTasks.set(r.trace, chats);
+  }
+  const traceTask = (trace: string) => {
+    const chats = traceTasks.get(trace);
+    return chats?.size === 1 ? [...chats][0] : undefined;
+  };
   const skip = new Set(skipTurns);
-  return rows.flatMap((r): OwnTurn[] => {
+  return rows.flatMap((r): OwnTurn<R>[] => {
     if (r.name !== "model.turn" || skip.has(r.turn)) return [];
-    const chat = root(r) || taskTraces.get(r.trace) || "";
+    const chat = root(r) || traceTask(r.trace) || "";
     if (chat === conciergeKey) return [{ ...r, side: "concierge", chat }];
     if (taskKeys.has(chat)) return [{ ...r, side: "task", chat }];
     return [];
   });
+}
+
+/**
+ * The model turns `ownTurns` leaves out because no owner can be told: they
+ * name no chat, and their trace holds several of the task chats.
+ */
+export function sharedTraceTurns(rows: CostRow[], tasks: string[]): number {
+  const traces = sharedTraces(rows, tasks);
+  return rows.filter((r) => r.name === "model.turn" && !r.thread && traces.has(r.trace)).length;
+}
+
+/** The traces that hold a turn naming no chat and several of the task chats. */
+export function sharedTraces(rows: CostRow[], tasks: string[]): Set<string> {
+  const taskKeys = new Set(tasks.map((id) => `webchat:${id}`));
+  const traceTasks = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const chat = r.thread ? walkToRoot(r.thread).stored : "";
+    if (!taskKeys.has(chat)) continue;
+    const chats = traceTasks.get(r.trace) ?? new Set<string>();
+    chats.add(chat);
+    traceTasks.set(r.trace, chats);
+  }
+  return new Set(
+    rows
+      .filter(
+        (r) => r.name === "model.turn" && !r.thread && (traceTasks.get(r.trace)?.size ?? 0) > 1,
+      )
+      .map((r) => r.trace),
+  );
 }
 
 /** The play's cost, by `ownTurns`. */
@@ -180,6 +219,8 @@ export function costGap(
 ): string | null {
   const turns = ownTurns(rows, concierge, tasks, skipTurns);
   if (!turns.length) return "no model spans";
+  const shared = sharedTraceTurns(rows, tasks);
+  if (shared) return `${shared} model turn(s) on a trace several task chats share`;
   const spanned = new Set(turns.map((r) => r.turn));
   const unspanned = timed.filter((id) => !skipTurns.includes(id) && !spanned.has(id));
   if (unspanned.length) return `no model spans for ${unspanned.length} timed turn(s)`;
