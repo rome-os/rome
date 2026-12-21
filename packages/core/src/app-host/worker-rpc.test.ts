@@ -255,14 +255,6 @@ describe("WorkerRpcServer App connection identity", () => {
     expect(invoke).toHaveBeenCalledWith(
       "app-b",
       expect.objectContaining({ operation: "documents.create" }),
-      expect.objectContaining({
-        actor: store.actor,
-        channelContext: store.channelContext,
-        sessionId: "session-1",
-        turnId: "turn-1",
-        agentName: "main",
-        channelThreadKey: "webchat:thread-1",
-      }),
     );
   });
 

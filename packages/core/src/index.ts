@@ -222,7 +222,6 @@ import { AppKeyInjector } from "./apps/app-keys/injector.js";
 import { PoliciesRepository } from "./db/repositories/policies.js";
 import { ActionExecutionsRepository } from "./apps/repositories/action-executions.js";
 import { ExecutionJournalRepository } from "./apps/repositories/execution-journal.js";
-import { AppConnectionAccessRepository } from "./connections/app-connection-access.js";
 import { WebhookInvocationsRepository } from "./apps/repositories/webhook-invocations.js";
 import {
   readAnswerShape,
@@ -526,11 +525,7 @@ import {
   settingsKindOf,
 } from "./chat-settings/index.js";
 import { recordGrantAccounts } from "./connections/grant-accounts.js";
-import {
-  APP_CONNECTION_RETENTION_MS,
-  AppConnectionBroker,
-  retireConnectionApprovals,
-} from "./connections/app-connections.js";
+import { AppConnectionBroker, retireConnectionApprovals } from "./connections/app-connections.js";
 import { removeUnconnectedAccounts } from "./connections/unconnected-accounts.js";
 import { createAppDbMigrationSubscriber } from "./apps/db-migration-subscriber.js";
 import { createAppOgImageSubscriber } from "./apps/og/subscriber.js";
@@ -767,7 +762,6 @@ async function main() {
   const actionExecutionsRepo = new ActionExecutionsRepository(db);
   const usageOutboxRepo = new UsageOutboxRepository(db);
   const executionJournalRepo = new ExecutionJournalRepository(db);
-  const appConnectionAccessRepo = new AppConnectionAccessRepository(db);
   const webhookInvocationsRepo = new WebhookInvocationsRepository(db);
   // Made here so the Concierge can tell whether a visitor is still served; it
   // is loaded from the members further down, after their backfill.
@@ -1234,46 +1228,19 @@ async function main() {
       onApprovalCreated: (approval) => sendApprovalCard(approvalCardChannels, approval),
     },
   );
-  const appConnections = new AppConnectionBroker(
-    connectionRegistry,
-    appConnectionAccessRepo,
-    actionEngine,
-    {
-      isAppActive: (appId) => {
-        const view = appCatalog.get(appId);
-        return isResolvedApp(view) && view.enabled;
-      },
+  const appConnections = new AppConnectionBroker(connectionRegistry, {
+    isAppActive: (appId) => {
+      const view = appCatalog.get(appId);
+      return isResolvedApp(view) && view.enabled;
     },
-  );
-  appConnections.registerActions(actionRegistry);
+  });
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
-  const recoveredAppConnectionInvocations =
-    await appConnectionAccessRepo.recoverInterruptedInvocations();
   const retiredAppConnectionApprovals = await retireConnectionApprovals(approvalsRepo);
   if (retiredAppConnectionApprovals > 0) {
     appConnectionCleanupLog.warn("old App connection write approvals turned down", {
       approvals: retiredAppConnectionApprovals,
     });
   }
-  if (recoveredAppConnectionInvocations > 0) {
-    appConnectionCleanupLog.warn("interrupted App connection invocations recovered", {
-      invocations: recoveredAppConnectionInvocations,
-    });
-  }
-  const runAppConnectionCleanup = async () => {
-    try {
-      const result = await appConnectionAccessRepo.pruneExpiredData(
-        new Date(Date.now() - APP_CONNECTION_RETENTION_MS),
-      );
-      appConnectionCleanupLog.info("App connection cleanup completed", result);
-    } catch (err) {
-      appConnectionCleanupLog.error("App connection cleanup failed", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  };
-  await runAppConnectionCleanup();
-  const appConnectionCleanupInterval = setInterval(runAppConnectionCleanup, 6 * 60 * 60 * 1000);
   // The "openai" provider runs over the codex app-server JSON-RPC surface
   // (agentMessage `phase` → turnPhase + streaming deltas).
   const codexAppServerManager = new CodexAppServerManager();
@@ -3925,7 +3892,6 @@ async function main() {
     clearInterval(journalCleanupInterval);
     shutdownLog.info("journal cleanup timer stopped");
 
-    clearInterval(appConnectionCleanupInterval);
     shutdownLog.info("App connection cleanup timer stopped");
 
     favorDispatchRunner.stop();

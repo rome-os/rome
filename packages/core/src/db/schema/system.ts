@@ -1501,33 +1501,6 @@ export const executionJournal = sqliteTable(
   ],
 );
 
-export const appConnectionInvocations = sqliteTable(
-  "app_connection_invocations",
-  {
-    id: text("id").primaryKey(),
-    appId: text("app_id").notNull(),
-    connectionId: text("connection_id").notNull(),
-    identity: text("identity").notNull(),
-    operation: text("operation").notNull(),
-    requestIdHash: text("request_id_hash"),
-    inputHash: text("input_hash").notNull(),
-    input: text("input", { mode: "json" }),
-    sideEffects: text("side_effects", { enum: ["read-only", "write"] }).notNull(),
-    status: text("status", {
-      enum: ["ready", "running", "succeeded", "failed", "outcome_unknown"],
-    }).notNull(),
-    errorCode: text("error_code"),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
-  },
-  (table) => [
-    uniqueIndex("uq_app_connection_invocation_request")
-      .on(table.appId, table.requestIdHash)
-      .where(sql`${table.requestIdHash} IS NOT NULL`),
-    index("idx_app_connection_invocation_retention").on(table.updatedAt),
-  ],
-);
-
 // One row per minted Connection. A connection kind may hold several. Its one
 // grant lives in `connection_grants` below, keyed by custody (the connectionId).
 
