@@ -9,6 +9,11 @@ export interface OutputFound {
   kind: ChatOutputKind;
   path: string;
   sourcePath: string | null;
+  /**
+   * The file a shown copy was made from once its links were resolved, as
+   * `core:show_file` says it read it. Absent when it says none.
+   */
+  sourceRealPath?: string;
   name: string;
   mimeType: string | null;
 }
@@ -156,6 +161,25 @@ function showFilePath(tool: string | undefined, input: unknown): string | null |
   return typeof path === "string" && path.trim() ? path.trim() : null;
 }
 
+/**
+ * The real path `core:show_file` says it copied, from its result: an absolute
+ * `source`, at the top or under `data`. Undefined when it says none, as an
+ * older instance's result does.
+ */
+function shownSource(output: unknown): string | undefined {
+  let value = output;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  }
+  const result = record(value);
+  const source = result?.source ?? record(result?.data)?.source;
+  return typeof source === "string" && isAbsolute(source) ? source : undefined;
+}
+
 function text(value: unknown): string {
   if (typeof value === "string") return value;
   try {
@@ -195,12 +219,14 @@ export function outputsOfToolCall(
   const url = ASSET_URL.exec(text(result.output))?.[0];
   if (!url) return [];
   const name = shownFrom ? basename(shownFrom) : basename(url);
+  const real = shownFrom ? shownSource(result.output) : undefined;
   return [
     {
       sourceKey: key,
       kind: "shown",
       path: url,
       sourcePath: shownFrom,
+      ...(real ? { sourceRealPath: real } : {}),
       name,
       mimeType: outputMimeType(url),
     },

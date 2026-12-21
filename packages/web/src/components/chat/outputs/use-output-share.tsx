@@ -32,7 +32,10 @@ export function useOutputShare(chatId: string): OutputShareActions & { dialog: R
   const refresh = () => void queryClient.invalidateQueries({ queryKey: chatOutputsKey(chatId) });
 
   const copyUrl = async (path: string, done: "copied" | "updated") => {
-    const url = `${shareableOrigin() ?? window.location.origin}${path}`;
+    // The menu offers no link on a loopback host, whose links open nowhere else.
+    const origin = shareableOrigin();
+    if (!origin) return;
+    const url = `${origin}${path}`;
     if (await copy(url)) {
       toast.success(t(`outputs.share.${done}`), { description: url });
     } else {

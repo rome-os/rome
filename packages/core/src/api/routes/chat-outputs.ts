@@ -32,7 +32,7 @@ import {
   sharedFileSnapshot,
 } from "../shared-files.js";
 import { resolveWebchatProjectPath } from "../../webchat/projects.js";
-import { ownerOf } from "../../webchat/owner.js";
+import { isChatOnConnection, ownerOf } from "../../webchat/owner.js";
 import { isConciergeChat } from "../../webchat/privacy.js";
 import type { ApiDeps } from "../deps.js";
 
@@ -115,11 +115,17 @@ export function chatOutputsRoutes(
   });
 
   /** The chat, and the task chats it started when it is a Concierge chat; null when it is gone. */
-  const chatOf = async (chatId: string): Promise<{ taskChats: ChatOutputSource[] } | null> => {
+  const chatOf = async (
+    chatId: string,
+  ): Promise<{ taskChats: ChatOutputSource[]; onConnection: boolean } | null> => {
     const chat = await deps.webchatRepo.getSession(chatId);
     if (!chat) return null;
     const tasks = isConciergeChat(chat) ? deps.concierge?.deps.tasks.repo : undefined;
-    return { taskChats: (await tasks?.taskChatsStartedBy(chat.id, ownerOf(chat))) ?? [] };
+    return {
+      taskChats: (await tasks?.taskChatsStartedBy(chat.id, ownerOf(chat))) ?? [],
+      // A chat on a connection is read only on the dashboard: it shares nothing.
+      onConnection: isChatOnConnection(chat),
+    };
   };
 
   app.get("/chat/sessions/:id/outputs", async (c) => {
@@ -128,7 +134,7 @@ export function chatOutputsRoutes(
     if (!chat) return c.json({ error: "Session not found" }, 404);
     const { outputs: list, indexing } = await outputs.list(chatId, chat.taskChats);
     return c.json({
-      outputs: list,
+      outputs: chat.onConnection ? list.map((output) => ({ ...output, shareable: false })) : list,
       indexing,
       ...(options.changes ? { pushesChanges: true } : {}),
     } satisfies ChatOutputsResponse);
@@ -264,6 +270,7 @@ export function chatOutputsRoutes(
     if (!source) return c.json({ error: "Not found" }, 404);
     const refuse = (reason: OutputShareRefusal) =>
       c.json({ error: `This file cannot be shared (${reason})`, reason }, 422);
+    if (chat.onConnection) return refuse("on_connection");
     if ("refused" in source) return refuse(source.refused);
     const conflict = (link: { id: string }) =>
       c.json(

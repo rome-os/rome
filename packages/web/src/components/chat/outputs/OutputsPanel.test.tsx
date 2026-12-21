@@ -28,6 +28,9 @@ import { copyPathOf } from "./OutputActions";
 
 const toast = rs.hoisted(() => ({ success: rs.fn(), error: rs.fn(), info: rs.fn() }));
 rs.mock("sonner", () => ({ toast }));
+// jsdom serves the page on localhost, which share links treat as unshareable.
+const origin = rs.hoisted(() => ({ value: "https://rome.example" as string | null }));
+rs.mock("@/lib/shareable-origin", () => ({ shareableOrigin: () => origin.value }));
 
 // The editor is the Projects page's own browser; here it shows what it was
 // asked to select and how, saves by itself or not, and holds the panel's exits
@@ -133,6 +136,7 @@ beforeEach(() => {
   resolved = {};
   shareRequests = [];
   revoked = [];
+  origin.value = "https://rome.example";
   browser.canLeave = true;
   browser.mounts = 0;
   browser.guardCalls = 0;
@@ -854,6 +858,29 @@ describe("OutputsPanel", () => {
     renderPanel();
     await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
     expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy share link", "Stop sharing"]);
+  });
+
+  it("offers no link to copy on a loopback host, only Stop sharing", async () => {
+    const user = userEvent.setup();
+    origin.value = null;
+    outputs = [
+      output("plan", { name: "trip-plan.md", shareable: true }),
+      output("list", {
+        name: "list.txt",
+        shareable: true,
+        share: { id: "tok", url: "/share/tok", stale: true },
+      }),
+    ];
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy path", "Download"]);
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "Actions for List.txt" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual([
+      "Copy path",
+      "Stop sharing",
+      "Download",
+    ]);
   });
 
   it("offers no share link for a file that cannot get one", async () => {

@@ -52,9 +52,15 @@ export interface SharedFilePayload {
 /**
  * Why an output cannot be shared: its file is in memory, it is a shown copy
  * that does not name the file it copied, its file is gone or may not be
- * served, or it is larger than the asset store takes.
+ * served, it is larger than the asset store takes, or its chat is on a
+ * connection, which is read only on the dashboard.
  */
-export type OutputShareRefusal = "memory" | "unknown_source" | "missing" | "too_large";
+export type OutputShareRefusal =
+  | "memory"
+  | "unknown_source"
+  | "missing"
+  | "too_large"
+  | "on_connection";
 
 /**
  * `POST /chat/sessions/:id/outputs/:outputId/share`. A file has one live link:

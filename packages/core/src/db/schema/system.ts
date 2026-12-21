@@ -1361,6 +1361,10 @@ export const chatOutputs = sqliteTable(
     path: text("path").notNull(),
     // The local file a shown copy was made from, when known.
     sourcePath: text("source_path"),
+    // That file once its links were resolved, as core:show_file read it, so
+    // a link in the projects folder to a memory file is known as memory's.
+    // Null for a written file and for a copy recorded before it was kept.
+    sourceRealPath: text("source_real_path"),
     name: text("name").notNull(),
     mimeType: text("mime_type"),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),

@@ -4,16 +4,18 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { sql } from "drizzle-orm";
 import type { ChatOutputsResponse } from "@rome/api-types/chat-outputs";
 import type { ShareLinkSummary, SharedFilePayload } from "@rome/api-types/shares";
 import { runWithSessionActor } from "../../access/session-actor.js";
-import { storeAssetBytes } from "../../assets/store.js";
+import { storeAssetBytes, storeAssetFromPath } from "../../assets/store.js";
 import { getAssetsDir, getProfileMemoryDir } from "../../paths.js";
 import { buildTestDeps, createTestDb, type TestDb, type TestDeps } from "../../test/helpers.js";
 import { asGuardian } from "../../test/signed-in.js";
@@ -50,8 +52,11 @@ describe("File links", () => {
   const tokenOf = async (response: Response) => ((await response.json()) as { id: string }).id;
   const copies = () => readdirSync(getAssetsDir()).filter((name) => !name.startsWith("."));
 
-  /** A tool call of chat-1 that wrote `path`, or showed the copy at `asset` of it. */
-  async function record(id: string, path: string, asset?: string) {
+  /**
+   * A tool call of chat-1 that wrote `path`, or showed the copy at `asset` of
+   * it, which `core:show_file` says it read from `source`.
+   */
+  async function record(id: string, path: string, asset?: string, source?: string) {
     const use = asset
       ? {
           type: "tool_use",
@@ -72,7 +77,7 @@ describe("File links", () => {
           type: "tool_result",
           toolUseId: id,
           tool: use.tool,
-          output: asset ? JSON.stringify({ url: asset }) : "ok",
+          output: asset ? JSON.stringify({ url: asset, ...(source ? { source } : {}) }) : "ok",
         },
       ],
     });
@@ -237,6 +242,31 @@ describe("File links", () => {
     }
     expect(existsSync(join(getAssetsDir(), copy.fileName))).toBe(true);
     expect(copies()).toEqual([copy.fileName]);
+  });
+
+  it("refuses a shown copy of a link into memory, after the link is gone too", async () => {
+    const note = join(getProfileMemoryDir(), "trip-notes.md");
+    writeFileSync(note, "private");
+    const alias = join(projects, "demo", "alias.md");
+    symlinkSync(note, alias);
+    const copy = await storeAssetFromPath(alias);
+    await record("s3", alias, copy.url, copy.sourcePath);
+    rmSync(alias);
+
+    expect(await outputNamed("alias.md")).toMatchObject({ shareable: false });
+    const refused = await share("alias.md");
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ reason: "memory" });
+  });
+
+  it("shares nothing from a chat on a connection, which still lists its files", async () => {
+    testDb.db.run(
+      sql`UPDATE rome_sessions SET type = 'channel', chat_platform = 'slack' WHERE id = 'chat-1'`,
+    );
+    expect(await outputNamed("report.txt")).toMatchObject({ shareable: false, share: null });
+    const refused = await share("report.txt");
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ reason: "on_connection" });
   });
 
   it("shares a shown copy as its own copy, which updating leaves alone", async () => {

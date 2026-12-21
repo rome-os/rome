@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
+import { shareableOrigin } from "@/lib/shareable-origin";
 import type { ChatOutput } from "./chat-outputs";
 import type { OutputShareActions } from "./use-output-share";
 
@@ -54,15 +55,17 @@ export type OutputAction = {
  * The share link entries of an output's menu: Share while the file has no
  * link; once it has one, Copy share link, Update share link while the file
  * differs from the link's copy, and Stop sharing. A file that moved or went
- * keeps Copy share link and Stop sharing.
+ * keeps Copy share link and Stop sharing. On a loopback host, whose links
+ * open on this machine only, only Stop sharing.
  */
 function shareActions(
   output: ChatOutput,
   share: OutputShareActions,
   t: (key: string) => string,
 ): OutputAction[] {
+  const linkable = shareableOrigin() !== null;
   if (!output.share) {
-    return output.shareable && !output.missing
+    return linkable && output.shareable && !output.missing
       ? [
           {
             key: "share",
@@ -73,15 +76,17 @@ function shareActions(
         ]
       : [];
   }
-  const actions: OutputAction[] = [
-    {
-      key: "copy-share-link",
-      label: t("outputs.share.copyAction"),
-      icon: <Link2 />,
-      onSelect: () => share.copyLink(output),
-    },
-  ];
-  if (output.share.stale && output.shareable && !output.missing) {
+  const actions: OutputAction[] = linkable
+    ? [
+        {
+          key: "copy-share-link",
+          label: t("outputs.share.copyAction"),
+          icon: <Link2 />,
+          onSelect: () => share.copyLink(output),
+        },
+      ]
+    : [];
+  if (linkable && output.share.stale && output.shareable && !output.missing) {
     actions.push({
       key: "update-share-link",
       label: t("outputs.share.updateAction"),

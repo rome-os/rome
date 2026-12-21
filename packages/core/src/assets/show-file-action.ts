@@ -64,7 +64,9 @@ export function registerShowFileAction(actions: Pick<ActionRegistry, "register">
         const markdown = PICTURE_EXTENSIONS.has(extension)
           ? `![${label}](${url})`
           : `[${label}](${url})`;
-        return { status: "ok", data: { url, markdown } };
+        // `source` names the file the copy came from once its links are
+        // resolved, which the chat's outputs record (chats/outputs).
+        return { status: "ok", data: { url, markdown, source: stored.sourcePath } };
       } catch (error) {
         if (error instanceof AssetSourceError || error instanceof AssetTooLargeError) {
           return { status: "error", error: error.message };

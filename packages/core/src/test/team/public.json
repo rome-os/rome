@@ -130,6 +130,10 @@
       "reason": "Share links: the token in the path is the credential."
     },
     {
+      "route": "GET /api/share/:token/file",
+      "reason": "Share links: the token in the path is the credential."
+    },
+    {
       "route": "GET /api/share/:token/projects/tree",
       "reason": "Share links: the token in the path is the credential."
     },

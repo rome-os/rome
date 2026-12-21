@@ -197,8 +197,9 @@ export class ChatOutputs {
       for (const link of this.linksOf(entry)) links.add(link);
     }
 
+    const realMemory = await this.realMemoryDir();
     const shareKeys = newest.flatMap((entry) => {
-      const key = this.shareKeyOf(entry);
+      const key = this.shareKeyOf(entry, realMemory);
       return key ? [key] : [];
     });
     const shared = (await this.deps.sharedFiles?.(shareKeys)) ?? new Map<string, OutputLiveLink>();
@@ -206,7 +207,14 @@ export class ChatOutputs {
     return {
       outputs: await Promise.all(
         newest.map((entry) =>
-          this.toDto(chatId, entry, fromTask, [...(aliases.get(identityOf(entry)) ?? [])], shared),
+          this.toDto(
+            chatId,
+            entry,
+            fromTask,
+            [...(aliases.get(identityOf(entry)) ?? [])],
+            shared,
+            realMemory,
+          ),
         ),
       ),
       indexing: waiting.length > 0,
@@ -228,7 +236,7 @@ export class ChatOutputs {
     const { sessionIds } = await this.sessionsOf(chatId, taskChats);
     if (!sessionIds.includes(row.sessionId)) return null;
     const entry = this.locate(row, await this.deps.chat(row.sessionId));
-    const refusal = this.shareRefusalOf(entry);
+    const refusal = this.shareRefusalOf(entry, await this.realMemoryDir());
     if (refusal) return { refused: refusal };
     const path = await this.servable(entry);
     if (!path) return { refused: "missing" };
@@ -239,23 +247,38 @@ export class ChatOutputs {
 
   /**
    * Why an output may not be shared, by its record alone: a file in memory,
-   * or a shown copy that does not name the file it copied.
+   * also when a shown copy's record says a link led there, or a shown copy
+   * that does not name the file it copied. `realMemory` is the memory
+   * folder's real path.
    */
-  private shareRefusalOf(entry: Located): OutputShareRefusal | null {
-    if (entry.row.kind === "shown" && !entry.row.sourcePath) return "unknown_source";
-    const file = entry.row.kind === "shown" ? resolve(entry.row.sourcePath ?? "") : entry.file;
-    return this.memoryLink(file) === null ? null : "memory";
+  private shareRefusalOf(entry: Located, realMemory: string): OutputShareRefusal | null {
+    const { row } = entry;
+    if (row.kind === "shown" && !row.sourcePath) return "unknown_source";
+    const file = row.kind === "shown" ? resolve(row.sourcePath ?? "") : entry.file;
+    if (this.memoryLink(file) !== null) return "memory";
+    const real = row.kind === "shown" ? row.sourceRealPath : null;
+    if (
+      real &&
+      (this.memoryLink(real) !== null || routeLink("/memory", realMemory, real) !== null)
+    ) {
+      return "memory";
+    }
+    return null;
   }
 
   /** The key that keeps one live link per file, or null when the output may not be shared. */
-  private shareKeyOf(entry: Located): string | null {
-    return this.shareRefusalOf(entry) ? null : entry.identity;
+  private shareKeyOf(entry: Located, realMemory: string): string | null {
+    return this.shareRefusalOf(entry, realMemory) ? null : entry.identity;
+  }
+
+  /** The memory folder's real path, or its path when it has none. */
+  private realMemoryDir(): Promise<string> {
+    return realpath(this.memoryDir).catch(() => this.memoryDir);
   }
 
   /** Whether real path `path` is inside the memory folder, as its own real path names it. */
   private async inMemory(path: string): Promise<boolean> {
-    const memory = await realpath(this.memoryDir).catch(() => this.memoryDir);
-    return routeLink("/memory", memory, path) !== null;
+    return routeLink("/memory", await this.realMemoryDir(), path) !== null;
   }
 
   /** The chat, its task chats, and the subagent sessions under each, by what they stand for. */
@@ -460,6 +483,7 @@ export class ChatOutputs {
     fromTask: ReadonlyMap<string, ChatOutputSource>,
     links: string[],
     shared: ReadonlyMap<string, OutputLiveLink>,
+    realMemory: string,
   ): Promise<ChatOutputDto> {
     const { row } = entry;
     const missing = !(await this.exists(entry));
@@ -468,7 +492,7 @@ export class ChatOutputs {
       ? `/api/chat/sessions/${encodeURIComponent(chatId)}/outputs/${encodeURIComponent(row.id)}`
       : null;
     const described = describeFile(row.path);
-    const shareKey = this.shareKeyOf(entry);
+    const shareKey = this.shareKeyOf(entry, realMemory);
     const link = shareKey === null ? undefined : shared.get(shareKey);
     return {
       id: row.id,

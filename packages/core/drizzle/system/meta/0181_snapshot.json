@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2c17a43b-5571-4263-9295-754979311bde",
+  "id": "6009377d-f3a8-4dbb-bdd1-95a358a2fe8a",
   "prevId": "8619d70a-e3be-4bad-ada9-3031e2208ac6",
   "tables": {
     "account_codes": {
@@ -980,6 +980,13 @@
         },
         "source_path": {
           "name": "source_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "source_real_path": {
+          "name": "source_real_path",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
