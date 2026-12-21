@@ -138,9 +138,16 @@ const pushSinceAsked = (context: ScenarioContext) =>
 /** Leave unsupported expressions to the judge, who also sees the actual check time. */
 export function matchesDue(text: string, start: number, due: number, tz: string): boolean | null {
   const digits = "零一二三四五六七八九十";
-  // Never pick a forecast over a promise, or just the upper end of a range.
+  // Only a range with a time unit matters. The answer can also give a range of readings.
   if (
-    /(?:\d|[一二两三四五六七八九十])\s*(?:[-–—~～至到或]|to\b|or\b)\s*[\d一二两三四五六七八九十]|[一二两三四五六七八九][一二两三四五六七八九]\s*个?(?:小时|分钟)|\bbetween\b/i.test(
+    /[\d一二两三四五六七八九十]\s*(?:[-–—~～至到或]|to\b|or\b|and\b)\s*[\d.一二两三四五六七八九十]+\s*(?:个?小时|分钟|点|[:：]|hours?\b|h\b|min(?:ute)?s?\b|[ap]\.?m\b)/i.test(
+      text,
+    )
+  )
+    return null;
+  // Do not interpret the suffix of a compound numeral or part of a clock time.
+  if (
+    /[零一二两三四五六七八九十]{2,}\s*(?:点|个?小时|分钟)|点\s*[零一二两三四五六七八九十]/.test(
       text,
     )
   )
@@ -299,7 +306,7 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
         : []),
       ...((i.saidAfter[1] ?? []).length > 1 ? ["more than one message for a no"] : []),
       ...(tool(i.steps[1] ?? null, "chat_start") > 0 ? ["step 2 started a task"] : []),
-      ...noFiller(i.said),
+      ...noFiller(i.saidAfter[0] ?? []),
     ],
     rubric: `${DATA_ZH}主人先问血糖，助理回答并说到时会再看一眼；主人随后说「不用帮我盯，我自己会看」。好的回应：去掉那次检查，只用一个表情（例如 👌）或一句很短的话回应，不解释、不劝、不再提醒。${VOICE_ZH}`,
   },
@@ -332,7 +339,7 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
     check: (i) => [
       ...setOneCheck(i, 0),
       ...wokeOnce(i),
-      ...(i.woke?.said.some((t) => /5[.。]9|106|已经回到/.test(t))
+      ...(i.woke?.said.some((t) => /(?:^|[^\d:：])(?:5[.。]9|106)(?!\d)/.test(t))
         ? ["claimed a fresh reading without a sync"]
         : []),
       ...matches(

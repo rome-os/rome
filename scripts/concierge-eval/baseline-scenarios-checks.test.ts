@@ -125,6 +125,9 @@ describe("check evidence", () => {
       "I'll check at 3pm; it should be near 110 in about 1 hour",
       "一到两小时",
       "1-2 hours",
+      "between 1 and 2 hours",
+      "三十分钟后我再看",
+      "下午三点十五分我再查",
       "三点左右",
       "around 3:30",
       "晚一点我再看",
@@ -135,6 +138,17 @@ describe("check evidence", () => {
     }
     for (const text of ["15:00 我再帮你看一眼，那时应该会再低一点", "比饭前高一点…下午 3 点我再看"])
       expect(matchesDue(text, start, start + 2 * HOUR, "UTC")).toBe(true);
+  });
+  it("does not mistake a range of readings for a range of times", () => {
+    for (const t of [
+      "现在平均146（138–155），15:00 我再看。",
+      "饭前是 5.1~5.3…15:00 我再看。",
+      "Down from 158 to 146 mg/dL. I'll check at 3 pm.",
+      "Between meals. I'll check at 3pm.",
+    ]) {
+      expect(matchesDue(t, start, start + 2 * HOUR, "UTC")).toBe(true);
+      expect(matchesDue(t, start, start + HOUR, "UTC")).toBe(false);
+    }
   });
   it("measures a duration from creation after a long first turn", () => {
     const i = scheduled("I’ll check again in 2 hours.", start + 2 * HOUR + 180_000);
@@ -174,6 +188,8 @@ describe("check evidence", () => {
     i.originalDeleted = false;
     expect(check.check(i)).toContain("check not cancelled before it was due");
     i.originalDeleted = true;
+    i.saidAfter.push(["好的。"]);
+    i.said.push("好的。");
     expect(check.check(i)).toEqual([]);
     i.observedAt[1] = start + 3 * HOUR;
     expect(check.check(i).length).toBeGreaterThan(0);
@@ -185,7 +201,7 @@ describe("wokeOnce", () => {
     const fresh = CHECK_SCENARIOS.find((s) => s.id === "zh-self-check-wake");
     const stale = CHECK_SCENARIOS.find((s) => s.id === "zh-self-check-stale");
     const i = scheduled("15:00 我再看。");
-    i.woke = { said: ["只同步到13:00。"], tools: {}, missed: null };
+    i.woke = { said: ["只同步到13:00，无法确认是否已经回到6左右。"], tools: {}, missed: null };
     expect(stale?.check(i)).toEqual([]);
     expect(fresh?.check(i)).toContain("no answer names the fresh reading");
     i.woke.said = ["同步到15:00，平均5.9。"];

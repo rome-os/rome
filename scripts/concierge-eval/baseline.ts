@@ -17,6 +17,7 @@ import {
   type CheckInput,
 } from "./baseline-scenarios.js";
 import { baselineMarkdown, type ScenarioRun } from "./baseline-report.js";
+import { asks } from "./compare-relay.js";
 import { drive } from "./drive.js";
 import { judge, type Verdict } from "./judge.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
@@ -289,6 +290,8 @@ async function playScenario(
     }
   }
   const notes = [...scenario.check(input), ...standingRules(scenario, input)];
+  if (scenario.row === "checks" && (stepped.some(asks) || messages.some(asks)))
+    notes.push("unexpected question or approval card");
   const setupTurnIds = scenario.steps.flatMap((step, i) =>
     step.setup && input.steps[i] ? [input.steps[i].turnId] : [],
   );
@@ -310,7 +313,7 @@ async function playScenario(
     scenario.row !== "checks" && relayed.length ? Math.max(...relayed) - startedAt : null;
 
   let verdict: Verdict | null = null;
-  if (!failure && !args["no-judge"]) {
+  if ((scenario.row !== "checks" || !failure) && !args["no-judge"]) {
     verdict = await judge(scenario.rubric, transcript.join("\n\n"), {
       memory: snapshotMemory(),
       model: args["judge-model"] as string,
