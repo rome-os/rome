@@ -428,6 +428,7 @@
     <string name="feedback_failed">没发出去，请再试一次。</string>
     <string name="feedback_sent">已发送。谢谢。</string>
     <string name="settings_rome">Rome</string>
+    <string name="settings_web">网页设置</string>
     <string name="ai_tools">AI 工具</string>
     <string name="ai_connect">连接</string>
     <string name="ai_log_in_again">需要重新登录</string>

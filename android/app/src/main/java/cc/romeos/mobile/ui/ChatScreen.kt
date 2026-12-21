@@ -2,6 +2,7 @@ package cc.romeos.mobile.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -66,11 +68,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import cc.romeos.mobile.AppModel
+import cc.romeos.mobile.Phase
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.BlankChat
 import cc.romeos.mobile.chat.ChatState
@@ -108,6 +112,23 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     // A drawer action may finish with the drawer still covering the chat or after it closes.
     val drawerNotices = remember(workspace) { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val settingsWeb = remember(workspace, context) { SettingsWeb(context, workspace.api.session, scope) }
+    val phase by app.phase.collectAsStateWithLifecycle()
+    val update by app.romeUpdate.status.collectAsStateWithLifecycle()
+    val sessionOpen by workspace.api.session.isOpen.collectAsStateWithLifecycle()
+    val account by workspace.account.collectAsStateWithLifecycle()
+    val canOpenWebSettings = sessionOpen && account?.guardian == true
+    val canPrepareSettings = canOpenWebSettings && (phase as? Phase.Ready)?.workspace === workspace && !update.blocking
+    DisposableEffect(settingsWeb) { onDispose { settingsWeb.dispose() } }
+    LifecycleStartEffect(settingsWeb) { onStopOrDispose { settingsWeb.cancelPreload() } }
+    LaunchedEffect(settingsWeb, canPrepareSettings) {
+        if (canPrepareSettings) {
+            withFrameNanos { }
+            delay(1_000)
+            settingsWeb.prepare()
+        } else settingsWeb.cancelPreload()
+    }
     val resources = LocalResources.current
     val actions = remember(workspace, resources) {
         TopicActions(workspace, scope) { message ->
@@ -115,15 +136,22 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
         }
     }
     Box(Modifier.fillMaxSize()) {
-        ChatPanes(workspace, app, actions)
+        val pane = LocalFold.current?.page ?: PaddingValues()
+        Box(Modifier.matchParentSize().inPane(pane), contentAlignment = Alignment.Center) {
+            SettingsWebHost(settingsWeb, Modifier.widthIn(max = 640.dp).fillMaxSize().padding(top = 76.dp))
+        }
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            ChatPanes(workspace, app, actions, settingsWeb.takeIf { canOpenWebSettings })
+        }
         TopicActionDialogs(actions)
         val page = LocalFold.current?.page ?: PaddingValues()
         SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).inPane(page).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
     }
+    SettingsWebSheet(settingsWeb)
 }
 
 @Composable
-private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions) {
+private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions, settingsWeb: SettingsWeb?) {
     // What this phone kept, shown while the Rome opens: readable, its requests waiting for the open.
     val opening = app.preview.collectAsStateWithLifecycle().value === workspace
     val chats by workspace.chats.collectAsStateWithLifecycle()
@@ -137,7 +165,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val taskLinks by workspace.taskLinks.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
     val notices = remember { SnackbarHostState() }
-    val links = rememberChatLinks(workspace.api, notices, workspace::openTask)
+    val links = rememberChatLinks(workspace.api, notices, workspace::openTask) { settingsWeb?.open(it) == true }
     val fold = LocalFold.current
     val wide = fold != null || LocalWide.current
     val drawer = remember(wide) { AnchoredDraggableState(DrawerValue.Closed) }
@@ -292,7 +320,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                     }
                     // Sheets over the chat, which stays under them as it was; each lowers before it leaves.
                     ChatSettingsSheet(workspace, chatSettings)
-                    AppSettings(workspace, app, appSettings)
+                    AppSettings(workspace, app, appSettings, onWebSettings = settingsWeb?.let { it::openHome })
                 }
             }
         }

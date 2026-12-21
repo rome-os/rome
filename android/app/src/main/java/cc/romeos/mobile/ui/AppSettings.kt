@@ -105,7 +105,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * appearance keeps them. › opens a page here; ↗ leaves the app.
  */
 @Composable
-fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
+fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>, onWebSettings: (() -> Unit)? = null) {
     // A connect's sign-in opens in a Custom Tab over the app, which the app takes back once the account is in.
     val activity = LocalActivity.current
     if (pages.isNotEmpty()) DisposableEffect(workspace, activity) {
@@ -130,7 +130,7 @@ fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) 
         CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
             SettingsPages(shownPages, onBack = workspace::settingsBack) { page ->
                 when (page) {
-                    SettingsPage.Main -> SettingsMain(workspace, app)
+                    SettingsPage.Main -> SettingsMain(workspace, app, onWebSettings)
                     SettingsPage.Instances -> InstancesPage(workspace, app)
                     SettingsPage.Feedback -> FeedbackPage(workspace)
                     SettingsPage.AiTools -> AiToolsPage(workspace)
@@ -170,7 +170,7 @@ internal fun SettingsPages(pages: List<SettingsPage>, onBack: () -> Unit, conten
 }
 
 @Composable
-private fun SettingsMain(workspace: Workspace, app: AppModel) {
+private fun SettingsMain(workspace: Workspace, app: AppModel, onWebSettings: (() -> Unit)?) {
     val context = LocalContext.current
     val account by workspace.account.collectAsStateWithLifecycle()
     val release by workspace.release.collectAsStateWithLifecycle()
@@ -190,6 +190,10 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
             FormDivider(start = RowTextStart)
             // Who else uses this Rome, and removing them.
             SettingsRow(RomeIcons.Team, stringResource(R.string.settings_team)) { workspace.openSettingsPage(SettingsPage.Team) }
+            if (onWebSettings != null) {
+                FormDivider(start = RowTextStart)
+                SettingsRow(RomeIcons.Language, stringResource(R.string.settings_web), onClick = onWebSettings)
+            }
         }
         FormSection(header = stringResource(R.string.settings_general)) {
             AppearanceRow()

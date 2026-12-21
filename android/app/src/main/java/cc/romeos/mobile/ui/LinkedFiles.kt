@@ -43,12 +43,13 @@ const val OPEN_LIMIT = 100L * 1024 * 1024
 
 /** The link opener of the chats of one Rome, for `LocalUriHandler`; `openTask` opens a task chat a task link names. */
 @Composable
-internal fun rememberChatLinks(api: InstanceApi, notices: SnackbarHostState, openTask: (String) -> Unit): ChatLinkOpener {
+internal fun rememberChatLinks(api: InstanceApi, notices: SnackbarHostState, openTask: (String) -> Unit, openSettings: (String) -> Boolean): ChatLinkOpener {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val task by rememberUpdatedState(openTask)
+    val settings by rememberUpdatedState(openSettings)
     val preview = rememberFilePreview(api)
-    return remember(api, context, notices) { ChatLinkOpener(context, api, scope, notices, preview) { task(it) } }
+    return remember(api, context, notices) { ChatLinkOpener(context, api, scope, notices, preview, { settings(it) }) { task(it) } }
 }
 
 internal class ChatLinkOpener(
@@ -57,6 +58,7 @@ internal class ChatLinkOpener(
     private val scope: CoroutineScope,
     private val notices: SnackbarHostState,
     private val preview: (FilePreview) -> Unit,
+    private val openSettings: (String) -> Boolean = { false },
     private val openTask: (String) -> Unit,
 ) : UriHandler {
     private val system = AndroidUriHandler(context)
@@ -68,7 +70,7 @@ internal class ChatLinkOpener(
         when (val link = ChatLinks.classify(uri, api.session.origin)) {
             is ChatLink.File -> open(link.file)
             ChatLink.UnopenableFile -> say(R.string.cannot_open)
-            is ChatLink.Page -> openSystem(link.url)
+            is ChatLink.Page -> if (!openSettings(link.url)) openSystem(link.url)
             is ChatLink.Task -> openTask(link.chatId)
             ChatLink.Other -> openSystem(uri)
         }
