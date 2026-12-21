@@ -235,8 +235,8 @@ describe("the Concierge agent", () => {
       "Work to do at that time, such as summing up the day's PRs: recurring work below",
     );
     expect(rule).toContain("When a task's answer asks to tell them something at a later time");
-    // A reminder is no task, so the task model rule names none.
-    expect(line("- Pick `model` and `effort`")).not.toContain("reminder");
+    // A reminder is no task, so the task depth rule names none.
+    expect(line("- Pick the task's `depth`")).not.toContain("reminder");
     const main = (
       parseYaml(readFileSync(resolve(here, "../../agents/main.yaml"), "utf8")) as {
         systemPromptPrefix: string;

@@ -1584,6 +1584,7 @@ async function main() {
     return said.sent;
   };
   const concierge: ConciergeService = new ConciergeService({
+    codexLogin: () => codexAccountService.login(),
     skillCatalog,
     settingsRepo,
     // Checks a device folder a topic chat's Settings add as a working folder.

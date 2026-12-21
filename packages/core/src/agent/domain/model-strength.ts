@@ -1,9 +1,10 @@
 // How strong a model a chat runs on, per provider: fast is the provider's
-// quick model, strong its best. The Concierge runs strong, and picks one of
+// medium-tier model (Sonnet, GPT-6.2 Sol), strong its best. The Concierge runs strong, and picks one of
 // the two for each task chat it starts. docs/domains/agents.md#model-strength
 
 import {
   CODEX_LUNA_MODEL,
+  CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_SELECTIONS,
   type ModelSelectionId,
@@ -38,7 +39,17 @@ export function codexStrongSelection(account: ModelAccountReport["account"]): Mo
   );
 }
 
-/** The model of `strength` on a provider: Sonnet or Opus on Claude, by the account on Codex. */
+/**
+ * Codex's medium-tier model the account may use, as Sonnet is Claude's:
+ * GPT-6.2 Sol, else 6.1 Sol, else Terra.
+ */
+export function codexMediumSelection(account: ModelAccountReport["account"]): ModelSelectionId {
+  return firstAllowedSelection(CODEX_MEDIUM_SELECTIONS, (model) =>
+    accountAllowsModel(account, model),
+  );
+}
+
+/** The model of `strength` on a provider: Sonnet or Opus on Claude, Sol or Astra by the account on Codex. */
 export function selectionOfStrength(
   provider: "anthropic" | "openai",
   strength: ModelStrength,
@@ -46,25 +57,28 @@ export function selectionOfStrength(
 ): ModelSelectionId {
   if (provider === "anthropic")
     return strength === "fast" ? "anthropic/claude-sonnet-5-5" : "anthropic/claude-opus-5-5[1m]";
-  if (!codexAccount) return strength === "fast" ? "openai/gpt-6-luna" : CODEX_STRONG_SELECTIONS[0];
+  if (!codexAccount) {
+    return strength === "fast" ? CODEX_MEDIUM_SELECTIONS[0] : CODEX_STRONG_SELECTIONS[0];
+  }
   return strength === "fast"
-    ? codexFastSelection(codexAccount)
+    ? codexMediumSelection(codexAccount)
     : codexStrongSelection(codexAccount);
 }
 
 /**
- * How strong a selection is: each provider's quick models are fast, the rest
- * strong. Terra is Codex's strong model for an account whose plan withholds
- * Astra and Sol, so it counts as strong there.
+ * How strong a selection is: each provider's medium-tier and small models
+ * are fast, the rest strong, so a fast chat moves between Sonnet and Sol. Sol
+ * or Terra is Codex's strong model for an account whose plan withholds what
+ * comes before it, so it counts as strong there.
  */
 export function strengthOfSelection(
   id: ModelSelectionId,
   codexAccount?: ModelAccountReport["account"],
 ): ModelStrength {
-  if (id === "openai/gpt-5.6-terra" && codexAccount && codexStrongSelection(codexAccount) === id) {
+  if (codexAccount && /sol|terra/.test(id) && codexStrongSelection(codexAccount) === id) {
     return "strong";
   }
-  return /sonnet|haiku|luna|terra/.test(id) ? "fast" : "strong";
+  return /sonnet|haiku|luna|terra|sol/.test(id) ? "fast" : "strong";
 }
 
 /**

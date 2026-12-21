@@ -7,15 +7,17 @@ describe("selectionOfStrength", () => {
     expect(selectionOfStrength("anthropic", "strong")).toBe("anthropic/claude-opus-5-5[1m]");
   });
 
-  it("names Luna and Astra on Codex, then Sol, then Terra for what the account may not use", () => {
+  it("names Sol and Astra on Codex, then the next Sol, then Terra for what the account may not use", () => {
     const all = { loggedIn: true };
-    expect(selectionOfStrength("openai", "fast", all)).toBe("openai/gpt-6-luna");
+    expect(selectionOfStrength("openai", "fast", all)).toBe("openai/gpt-6.2-sol");
+    expect(selectionOfStrength("openai", "fast")).toBe("openai/gpt-6.2-sol");
     expect(selectionOfStrength("openai", "strong", all)).toBe("openai/gpt-6.3-astra");
     expect(selectionOfStrength("openai", "strong")).toBe("openai/gpt-6.3-astra");
     const noAstra = { loggedIn: true, modelsDenied: ["gpt-6.3-astra"] };
     expect(selectionOfStrength("openai", "strong", noAstra)).toBe("openai/gpt-6.2-sol");
     const noNewSol = { loggedIn: true, modelsDenied: ["gpt-6.3-astra", "gpt-6.2-sol"] };
     expect(selectionOfStrength("openai", "strong", noNewSol)).toBe("openai/gpt-6.1-sol");
+    expect(selectionOfStrength("openai", "fast", noNewSol)).toBe("openai/gpt-6.1-sol");
     const denied = {
       loggedIn: true,
       modelsDenied: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna"],
@@ -26,6 +28,25 @@ describe("selectionOfStrength", () => {
 });
 
 describe("strengthOfSelection", () => {
+  it("moves a fast chat between Sonnet and Sol, and a strong one between Opus and Astra", () => {
+    const all = { loggedIn: true };
+    expect(followingSelection("openai/gpt-6.2-sol", "anthropic", all)).toBe(
+      "anthropic/claude-sonnet-5-5",
+    );
+    expect(followingSelection("anthropic/claude-sonnet-5-5", "openai", all)).toBe(
+      "openai/gpt-6.2-sol",
+    );
+    expect(followingSelection("openai/gpt-6.3-astra", "anthropic", all)).toBe(
+      "anthropic/claude-opus-5-5[1m]",
+    );
+    // Where the plan withholds Astra, Sol is the strong model, and stays strong.
+    const noAstra = { loggedIn: true, modelsDenied: ["gpt-6.3-astra"] };
+    expect(strengthOfSelection("openai/gpt-6.2-sol", noAstra)).toBe("strong");
+    expect(followingSelection("openai/gpt-6.2-sol", "anthropic", noAstra)).toBe(
+      "anthropic/claude-opus-5-5[1m]",
+    );
+  });
+
   it("counts Terra as strong where the plan withholds Astra and Sol, so a strong chat stays strong", () => {
     const neither = {
       loggedIn: true,

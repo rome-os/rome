@@ -210,6 +210,28 @@ describe("resolveModel", () => {
     ).toMatchObject({ ok: true });
   });
 
+  it("runs a GPT-6.2 Sol ask on credits as the medium tier the gateway serves", () => {
+    const ask = {
+      kind: "exact",
+      providerId: "openai",
+      model: "gpt-6.2-sol",
+      credits: true,
+    } as const;
+    // Before the gateway lists its models, Rome does not count on GPT-6.2 Sol.
+    expect(
+      resolveModel(ask, facts({ reports: reports(unauthorized), logins: { openai: credits() } })),
+    ).toEqual({ ok: true, providerId: "openai", model: "gpt-6.1-sol" });
+    expect(
+      resolveModel(
+        ask,
+        facts({
+          reports: reports(unauthorized),
+          logins: { openai: credits(["gpt-6.3-astra", "gpt-6.1-sol"]) },
+        }),
+      ),
+    ).toEqual({ ok: true, providerId: "openai", model: "gpt-6.1-sol" });
+  });
+
   it("allows a served model by exact name, without the legacy effort suffix", () => {
     const given = facts({ logins: { openai: credits(["gpt-6.1-sol"]) } });
     expect(

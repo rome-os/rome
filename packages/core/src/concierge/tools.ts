@@ -50,10 +50,14 @@ import {
   conversationTitleLength,
 } from "../core/conversation-title.js";
 import {
+  DEFAULT_TASK_DEPTH,
   isLimitedTier,
+  MODEL_SELECTIONS,
   REPLY_TO_PARAMETER,
   romeToolRunner,
+  TASK_DEPTHS,
   type RomeTool,
+  type TaskDepth,
 } from "../agent/index.js";
 import { webchatSessionKey } from "../core/agent-session-key.js";
 import type { TaskInputSender, SessionToolContext } from "../core/session-tools.js";
@@ -239,15 +243,23 @@ function optionalEnum<const T extends string>(
   return value as T;
 }
 
-/** What `chat_start` takes as `model`: a strength, or an exact model from the directory. */
-const TASK_MODELS: readonly ("fast" | "strong" | ModelSelectionId)[] = [
-  "fast",
-  "strong",
-  ...MODEL_CATALOG.map((entry) => entry.id),
-];
+/**
+ * What `chat_start` takes as `model`: an exact model from the directory. A
+ * strength, fast or strong, is still taken from a session that read the tool
+ * before depths, as the quick or standard depth.
+ */
+const TASK_MODELS: readonly ModelSelectionId[] = MODEL_CATALOG.map((entry) => entry.id);
+const LEGACY_STRENGTH_DEPTHS = { fast: "quick", strong: "standard" } as const;
 
 /** What `chat_start` takes as `effort`. */
 const TASK_EFFORTS = ["low", "medium", "high"] as const satisfies readonly ReasoningEffort[];
+
+const DEPTH_DESCRIPTION =
+  "How much the task gets: a model and a reasoning effort Rome picks on the provider the chat runs on. " +
+  "quick: one lookup or one action whose inputs are all given, such as fetching a page or file to summarise it, checking a status, sending, posting, moving or unzipping something, or filing an issue from a settled conclusion. " +
+  "standard: everything else, such as bounded research, debugging, a comparison, code to a clear spec, a script or meeting notes, and whenever you are unsure. " +
+  "deep: the guardian asks for depth, thoroughness or deep work; a design or architecture across several parts; a feature or PR across modules; a broad review or audit; long production such as a video or many images; or a redo because an earlier result fell short. " +
+  "Defaults to standard.";
 
 /** A chat whose latest turn ended in an error, such as on a model it could not use, is failed. */
 function statusOf(
@@ -1647,18 +1659,18 @@ export async function buildConciergeTools(
               "Exact catalog skill name to invoke on the first turn, with brief as its task.",
           },
           agent: { type: "string", description: 'Agent id. Defaults to "main".' },
+          depth: { type: "string", enum: TASK_DEPTHS, description: DEPTH_DESCRIPTION },
           model: {
             type: "string",
             enum: TASK_MODELS,
             description:
-              "The model the task runs on. fast for a lookup, fetching and summarizing, or a reminder; strong for research, analysis, a plan or code; both run on the provider this chat runs on. Defaults to strong, or with another agent to how that agent is set up. " +
-              "An exact model ID, such as anthropic/claude-sonnet-5-5, only when the guardian names the model: the task stays on it.",
+              "An exact model ID, such as anthropic/claude-sonnet-5-5, only when the guardian names the model: the task stays on it. Otherwise leave it out: the depth picks the model. With another agent and no depth, the task runs as that agent is set up.",
           },
           effort: {
             type: "string",
             enum: TASK_EFFORTS,
             description:
-              "How hard the task thinks. low with fast work, high with strong work. Defaults to high.",
+              "An exact reasoning effort, only when the guardian names one. Otherwise leave it out: the depth picks it.",
           },
           project: {
             type: "string",
@@ -1759,27 +1771,44 @@ export async function buildConciergeTools(
               );
             }
             // The task chat is the owner's, private to them as their Concierge is.
-            const requestedModel = optionalEnum(args, "model", TASK_MODELS);
-            const effort = optionalEnum(args, "effort", TASK_EFFORTS);
-            // A strength is Rome's choice and follows the default; an exact
-            // model is the guardian's and stays. Left out, the effort is the
-            // dashboard's.
+            const requestedModel = optionalEnum(args, "model", [
+              ...TASK_MODELS,
+              ...(Object.keys(LEGACY_STRENGTH_DEPTHS) as (keyof typeof LEGACY_STRENGTH_DEPTHS)[]),
+            ]);
+            const requestedDepth = optionalEnum(args, "depth", TASK_DEPTHS);
+            const requestedEffort = optionalEnum(args, "effort", TASK_EFFORTS);
+            // A depth's model is Rome's choice and follows the default; an
+            // exact model is the guardian's and stays, as an exact effort does.
             const exactModel = isModelSelectionId(requestedModel) ? requestedModel : undefined;
-            // Left out, a task on main runs strong, and one on another agent
+            const legacyDepth =
+              requestedModel === "fast" || requestedModel === "strong"
+                ? LEGACY_STRENGTH_DEPTHS[requestedModel]
+                : undefined;
+            // Left out, a task on main runs standard, and one on another agent
             // runs as that agent is set up, on its own provider or model.
             const agentName = optionalString(args, "agent");
-            const strength =
-              requestedModel === "fast" || requestedModel === "strong"
-                ? requestedModel
-                : exactModel || (agentName && !isCoreMainAgentId(agentName))
-                  ? undefined
-                  : "strong";
+            const onMain = !agentName || isCoreMainAgentId(agentName);
+            const depth: TaskDepth | undefined =
+              requestedDepth ?? legacyDepth ?? (onMain ? DEFAULT_TASK_DEPTH : undefined);
             // A Concierge chat pinned off the default keeps the task it starts
             // on its provider, so the task runs where the chat runs. Its model
-            // is picked there, so the strength asked for holds.
-            const keptOn = strength ? await service.taskProvider(conciergeChatId) : null;
-            const model =
-              exactModel ?? (strength ? service.taskModel(strength, keptOn) : null) ?? undefined;
+            // is picked there, so the depth asked for holds.
+            const picksModel = depth !== undefined && !exactModel;
+            const keptOn = picksModel ? await service.taskProvider(conciergeChatId) : null;
+            // An exact model's own provider decides the depth's effort there.
+            const exactProvider = exactModel ? MODEL_SELECTIONS[exactModel].providerId : null;
+            const picked = depth
+              ? await service.taskDepth(
+                  depth,
+                  exactProvider === "anthropic" || exactProvider === "openai"
+                    ? exactProvider
+                    : keptOn,
+                )
+              : null;
+            const model = exactModel ?? (picksModel ? picked?.model : null) ?? undefined;
+            // Every task the Concierge starts on main names its effort, so
+            // none falls back to the dashboard's.
+            const effort = requestedEffort ?? picked?.effort;
             // The chat exists before its first turn runs, so a start that fails
             // is a task chat whose first turn failed: its owner opens it to read
             // what went wrong, and writes in it to try again.
@@ -1882,6 +1911,16 @@ export async function buildConciergeTools(
             }
             await nameChat();
             started = true;
+            log.info("concierge.task_depth", {
+              chatId: conciergeChatId,
+              taskChatId: chatId,
+              via: "chat_start",
+              depth: depth ?? null,
+              asked: requestedDepth ?? requestedModel ?? null,
+              askedEffort: requestedEffort ?? null,
+              model: model ?? null,
+              effort: effort ?? null,
+            });
             const link = taskLink(title, chatId);
             if (schedule) {
               const view = await service.deps.schedules?.of(chatId);
@@ -1916,6 +1955,12 @@ export async function buildConciergeTools(
             description:
               "The message for the other agent, written by the rule for a brief, adding only facts settled in this conversation, none from memory or this chat's instructions, which the task reads itself.",
           },
+          depth: {
+            type: "string",
+            enum: TASK_DEPTHS,
+            description:
+              "Moves the task to this depth from its next turn, by the rules of chat_start's depth: deep when the guardian finds its result not deep or careful enough, or the task says it is unsure. Leave it out to keep the depth it runs at.",
+          },
           answers: {
             type: "string",
             description:
@@ -1931,6 +1976,7 @@ export async function buildConciergeTools(
           const chat = await taskChatHere(chatId);
           const task = await tasks.repo.findBySession(chatId);
           const text = requireString(args, "text");
+          const depth = optionalEnum(args, "depth", TASK_DEPTHS);
           // The guardian message whose words go on. It shows working while
           // the task works for it, and it becomes the task's start message
           // once the task has taken it, so the result replies to this request
@@ -1976,6 +2022,9 @@ export async function buildConciergeTools(
           // read them in its system prompt when it opened: the task chat shows
           // only the Concierge's words.
           const changed = await service.changedTaskInstructions(chatId);
+          // Before the send, so a turn that starts with it runs at the new
+          // depth. One it is steered into keeps the depth it started at.
+          const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
           let landing: SendLanding | undefined;
           const deliver = async () => {
             landing = await sendInput(sender, chatId, text, undefined, changed?.section);
@@ -2012,9 +2061,26 @@ export async function buildConciergeTools(
               waits = waitsOf(chatId, landing);
             }
           } catch (error) {
-            // Nothing reached the task: it went back no time.
+            // Nothing reached the task: it went back no time, and keeps its depth.
             if (sendBack) service.uncountSendBack(sendBack.taskId, sendBack.request);
+            await moved?.undo().catch((undoError: unknown) =>
+              log.warn("failed to put back a task's depth", {
+                taskChatId: chatId,
+                error: undoError instanceof Error ? undoError.message : String(undoError),
+              }),
+            );
             throw error;
+          }
+          if (depth && moved) {
+            log.info("concierge.task_depth", {
+              chatId: currentTurn().chatId,
+              taskChatId: chatId,
+              via: "chat_send",
+              depth,
+              asked: depth,
+              model: moved.model,
+              effort: moved.effort,
+            });
           }
           // The task read the instructions it was sent.
           changed?.given();

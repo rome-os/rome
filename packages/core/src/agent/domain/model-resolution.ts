@@ -143,6 +143,22 @@ function codexAllows(terms: CodexTerms, model: string): boolean {
   return !terms.report || accountAllowsModel(terms.report.account, model);
 }
 
+/**
+ * Whether Codex may run `model`: on Rome credits by the gateway's list, or
+ * before it lists its models without the newest ones; else by the guardian's plan.
+ */
+export function codexModelAllowed(
+  terms: {
+    report: ModelAccountReport | undefined;
+    credits: boolean;
+    modelsServed: readonly string[] | null;
+  },
+  model: string,
+): boolean {
+  const served = terms.credits && terms.modelsServed ? new Set(terms.modelsServed) : null;
+  return codexAllows({ report: terms.report, credits: terms.credits, served }, model);
+}
+
 /** Large runs Codex's strong model and medium its Sol; small Luna, else Terra. */
 function codexTierModel(tier: ModelTier, terms: CodexTerms): string {
   const allows = (model: string) => codexAllows(terms, model);
@@ -245,16 +261,20 @@ function resolveOn(
 
   if (request.kind === "exact") {
     const { providerId, model } = request;
-    // On Rome credits a chat runs what the gateway serves: a model it does not
-    // serve gives way to the served model of the same strength.
+    // On Rome credits a chat runs what the gateway serves, or before it lists
+    // its models what it always served: a model it does not serve gives way
+    // to the served model of the same tier.
     if (
       request.credits === true &&
       providerId === "openai" &&
       credits &&
-      served &&
       !codexAllows(codex, model)
     ) {
-      const tier: ModelTier = /luna|terra|mini/i.test(model) ? "small" : "large";
+      const tier: ModelTier = /luna|terra|mini/i.test(model)
+        ? "small"
+        : /sol/i.test(model)
+          ? "medium"
+          : "large";
       const fallback = codexTierModel(tier, codex);
       return answer("openai", fallback, notAllowed("openai", fallback, codex));
     }
