@@ -479,6 +479,47 @@ describe("TaskChatCard shown as one card or the other", () => {
     expect(card.closest("[data-chat-task-waiting]")).toBeTruthy();
   });
 
+  it("shows a task's connect card to connect here, its events going to the task's own card", async () => {
+    messages = [
+      message("ask", [
+        {
+          type: "pending_interaction",
+          toolUseId: "item_1",
+          appId: "core",
+          render: {
+            kind: "inline",
+            builtin: true,
+            componentId: "connect-card",
+            props: { kind: "github_app" },
+            // As core describes the card (connections/connect-card.ts).
+            ui: {
+              components: [
+                { id: "root", component: "Column", children: ["title", "check"] },
+                { id: "title", component: "Text", text: "Connect GitHub", variant: "h4" },
+                {
+                  id: "check",
+                  component: "Button",
+                  child: "check-label",
+                  action: { event: { name: "check", context: { kind: "github_app" } } },
+                },
+                { id: "check-label", component: "Text", text: "I've authorized" },
+              ],
+            },
+          },
+        },
+      ]),
+    ];
+    show(true, "ask");
+    const user = userEvent.setup();
+    const check = await screen.findByRole("button", { name: "I've authorized" });
+    // It is what the "Needs you" jump lands on, as a question is.
+    expect(check.closest("[data-chat-task-open]")).toBeTruthy();
+    await user.click(check);
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0][0]).toBe("/api/chat/widgets/ask/events");
+    expect(JSON.parse(String(posts()[0][1]?.body))).toMatchObject({ name: "check" });
+  });
+
   it("folds an expired question read-only, saying it expired", async () => {
     taskRows = [expiredRow];
     show(true, "ask");

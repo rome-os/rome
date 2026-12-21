@@ -50,10 +50,9 @@ description: |
   and send files, Cc and Bcc with core:gmail_send. Read replies include
   connectionId: send only via core:gmail_send with that connectionId and the
   profile's emailAddress as From, and every exact message requires the
-  guardian's approval card. A gmail_not_connected read says to connect Gmail
-  with the connect_service tool, kind google. A gmail_connection_broken read
-  or send, or a gmail_send_not_granted send: ask the guardian to reconnect
-  Gmail. After a gmail_connection_changed send, read the profile again and
+  guardian's approval card. A read or send that answers connection_required
+  says how to connect or reconnect Gmail: follow it. After a
+  gmail_connection_changed send, read the profile again and
   send with its connectionId. Other Google services stay on Composio.
 
   Outlook runs only on Rome's Outlook connection (no Composio). Mail is
@@ -64,9 +63,9 @@ description: |
   Read replies include connectionId: send only via core:outlook_send with that
   connectionId and /v1.0/me's address as From, and every exact message
   requires the guardian's approval card. Other Graph paths (calendar,
-  contacts) are refused. Not connected, outlook_connection_broken or
-  outlook_send_not_granted: ask the guardian to connect or reconnect Outlook in
-  Settings → Connections. After an outlook_connection_changed send, read
+  contacts) are refused. A read or send that answers connection_required says
+  how to connect or reconnect Outlook: follow it. After an
+  outlook_connection_changed send, read
   /v1.0/me again and follow what it answers.
 
   With a Rome-managed Notion connection, Notion calls go to core:notion_call:

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ChatBubbleIcon } from "@radix-ui/react-icons";
-import { createContext, useContext, useState } from "react";
+import { type ComponentProps, createContext, useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { z } from "zod";
@@ -12,6 +12,7 @@ import { ApprovalCard } from "../approval/ApprovalCard";
 import { invalidateChatSessions, useChatSession } from "@/hooks/use-chat-sessions";
 import { chatStatusTopic, useLiveEvents } from "@/hooks/use-live-events";
 import { QuestionCard } from "./QuestionCard";
+import { WidgetCard } from "./widget-ui/WidgetCard";
 import { WidgetHostContext } from "./widget-ui/turn-fields";
 import { cardWaits } from "../waiting-task-cards";
 import { answerOutcome, approvalOutcome, SettledCard } from "./SettledCard";
@@ -309,6 +310,15 @@ function LiveTaskChatCard({
   );
 }
 
+type WidgetUi = ComponentProps<typeof WidgetCard>["ui"];
+
+/** Whether a card's stored `ui` is a card described as data. */
+function isWidgetUi(ui: unknown): ui is WidgetUi {
+  return (
+    !!ui && typeof ui === "object" && Array.isArray((ui as { components?: unknown }).components)
+  );
+}
+
 /** A task chat's turn takes the task's own fields, so its card sends none. */
 const TASK_CHAT_HOST = { turnFields: () => ({}) };
 
@@ -363,10 +373,19 @@ function WaitingTaskCard({
     !approvalCard &&
     !!interaction?.part.render?.builtin &&
     interaction.part.render.componentId === "question-card";
+  // A card that connects a service the task needs: connected here, the task
+  // goes on in its chat.
+  const connectUi =
+    !approvalCard &&
+    interaction?.part.render?.builtin &&
+    interaction.part.render.componentId === "connect-card" &&
+    isWidgetUi(interaction.part.render.ui)
+      ? interaction.part.render.ui
+      : undefined;
   return (
     <div
       data-chat-task-waiting={chatId}
-      data-chat-task-open={approvalCard || questionCard ? "" : undefined}
+      data-chat-task-open={approvalCard || questionCard || connectUi ? "" : undefined}
       className="min-w-0 wrap-anywhere"
     >
       {error && (
@@ -385,6 +404,19 @@ function WaitingTaskCard({
             void refresh();
           }}
         />
+      ) : interaction && connectUi ? (
+        // The connect events start a turn in the task's chat, as the question's answer does.
+        <WidgetHostContext.Provider value={TASK_CHAT_HOST}>
+          <WidgetCard
+            key={`${interaction.key}:${attempt}`}
+            widgetId={interaction.messageId}
+            toolUseId={interaction.part.toolUseId}
+            appId="core"
+            ui={connectUi}
+            text=""
+            waiting={{ onSettled: settled }}
+          />
+        </WidgetHostContext.Provider>
       ) : interaction &&
         !(
           interaction.part.render?.builtin &&

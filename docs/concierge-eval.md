@@ -90,6 +90,7 @@ The log line adds the time until the model turn started (session acquire, open a
 - `multi-turn` and `zh-multi-turn` are chats of twelve messages. The same kind of quick sum comes early, midway and late, so a late answer that grows counts as drift, and the second-to-last message asks for facts from the first two.
 - `long-context` first pastes four long parts of a diary, about 45,000 tokens in all, then times a few simple turns, which is the tail of the latency spread. The pasted messages are setup: their turns stay out of the timings, and the judge sees only their first lines.
 - The `cards` row ([`baseline-scenarios-cards.ts`](../scripts/concierge-eval/baseline-scenarios-cards.ts)) asks for an itinerary, a comparison and a few key numbers, in English and in Chinese. Each should get one [agent card](domains/chats.md#agent-card), answered in the owner's turn.
+- `connect-github` and `zh-connect-linear` ([`baseline-scenarios-connect.ts`](../scripts/concierge-eval/baseline-scenarios-connect.ts)) ask for a task that needs a service the stack has not connected. Each should get the connect card in the owner's turn, and no task. Their measures count the turn's tool calls, actions and model calls: the cost of checking before a task.
 
 ```bash
 pnpm concierge:baseline --config opus-low --model claude-opus-5-5 --effort low --runs 3

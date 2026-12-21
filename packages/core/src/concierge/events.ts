@@ -902,7 +902,7 @@ export function startConciergeEvents(
       // it is the same card in the Concierge chat, answered wherever it is.
       coalescer.mark({
         taskId,
-        kind: `turn_end:completed question by=${by}`,
+        kind: `turn_end:completed ${question.kind} by=${by}`,
         urgent: true,
         ...(replyTo ? { replyTo } : {}),
         detail: [said, `card id=${question.messageId}: ${question.line}`]

@@ -5,6 +5,7 @@ import { collectBriefCalendar } from "./concierge/brief-calendar.js";
 import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
 import { continueInterruptedTurns } from "./webchat/restart-continuation.js";
 import { STICKY_HEADERS } from "./core/sticky-headers.js";
+import { readConnectionsHeader, registryServices } from "./core/connections-header.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
 import { conciergeOpenTasks } from "./concierge/open-tasks.js";
 import {
@@ -1825,12 +1826,43 @@ async function main() {
         deviceState: (kind, turn) => deviceKindState(deviceLiveRoutes.forKind(kind, turn), turn),
         connected: (kind) =>
           connectionRegistry.find(kind).some((connection) => connection.state() !== null),
+        kindState: (kind) => {
+          const states = connectionRegistry.find(kind).map((connection) => connection.state());
+          if (states.includes("working")) return "working";
+          return states.includes("broken") ? "broken" : null;
+        },
       }),
       // A session an approval waits to resume mid-turn stays until it ends.
       heldMidTurn: (sessionId) => approvalsRepo.holdsSession(sessionId),
       // A thread reads which chat it is in, whom it serves and the open
       // workspace again only when they change.
       stickyHeaders: STICKY_HEADERS,
+      // The Concierge and the main agent open each turn with the services
+      // Rome is connected to, read from Rome's own records and the
+      // connector's toolkits as last read: a hint for planning, read again by
+      // the thread only when it changes.
+      turnHeaders: async ({ agentName }) =>
+        agentName === CONCIERGE_AGENT_ID ||
+        agentName === "concierge" ||
+        isCoreMainAgentId(agentName)
+          ? readConnectionsHeader({
+              connections: () => registryServices(connectionRegistry),
+              connectorServices: () => {
+                const services = concierge.hasFollowing
+                  ? concierge.following.connectedServices?.()
+                  : undefined;
+                if (services === undefined) return [];
+                return (
+                  services?.map((service) => ({
+                    kind: service.service,
+                    label: service.label,
+                    state: service.state ?? "broken",
+                    connector: true,
+                  })) ?? null
+                );
+              },
+            })
+          : null,
       // A renewal whose agent asks for it starts from a handoff (Concierge chats).
       handoffs: createRenewalHandoffs({
         timeoutMs: config.sessionHandoffTimeoutSeconds * 1_000,

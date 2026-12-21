@@ -203,21 +203,50 @@ export function deviceKinds(connections: readonly DeviceConnection[]): DeviceKin
   return [...kinds.values()];
 }
 
-/** The connection kind `connect_service` was asked for, or why it can't connect it. */
+/**
+ * Names a kind Rome connects itself goes by beside its kind and its card's
+ * name: the Connector's toolkit for it, which a `connection_required` from the
+ * Connector may name.
+ */
+const KIND_ALIASES: Readonly<Record<string, OAuthProvider>> = {
+  gmail: "google",
+  outlook: "microsoft",
+};
+
+/**
+ * The connection kind `connect_service` was asked for, or why it can't connect
+ * it. A kind may be named by its id, by the name its card shows ("Gmail"), or
+ * by its connector toolkit ("outlook"), in any case. GitHub's two connections
+ * are both named `github`, and the card picks the one to connect.
+ */
 export function parseConnectServiceInput(
   input: unknown,
   devices: readonly DeviceKind[] = [],
-  options: { devicesOnly?: boolean } = {},
 ):
   | { ok: true; kind: OAuthProvider; device?: undefined }
   | { ok: true; kind: string; device: DeviceKind }
   | { ok: false; error: string } {
-  const kind = (input as { kind?: unknown } | null)?.kind;
-  const kinds = options.devicesOnly ? [] : connectableKinds();
-  if (typeof kind === "string" && kinds.includes(kind as OAuthProvider)) {
-    return { ok: true, kind: kind as OAuthProvider };
+  const raw = (input as { kind?: unknown } | null)?.kind;
+  const kinds = connectableKinds();
+  if (typeof raw === "string" && kinds.includes(raw as OAuthProvider)) {
+    return { ok: true, kind: raw as OAuthProvider };
   }
-  const device = devices.find((d) => d.kind === kind);
+  const exact = devices.find((d) => d.kind === raw);
+  if (exact) return { ok: true, kind: exact.kind, device: exact };
+  const wanted = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  const oauth =
+    kinds.find((kind) => kind === wanted) ??
+    (KIND_ALIASES[wanted] && kinds.includes(KIND_ALIASES[wanted])
+      ? KIND_ALIASES[wanted]
+      : undefined) ??
+    kinds.find((kind) => connectCardLabel(kind).toLowerCase() === wanted);
+  if (wanted && oauth) {
+    // GitHub's two connections share a name: the card picks one.
+    return { ok: true, kind: oauth === "github_app" && wanted !== "github_app" ? "github" : oauth };
+  }
+  const device =
+    wanted &&
+    devices.find((d) => d.kind.toLowerCase() === wanted || d.label.toLowerCase() === wanted);
   if (device) return { ok: true, kind: device.kind, device };
   const all = [...kinds, ...devices.map((d) => d.kind)];
   return { ok: false, error: `kind must be one of ${all.map((k) => `"${k}"`).join(", ")}.` };
@@ -251,10 +280,10 @@ export interface ConnectCardSources {
   deviceState?: (kind: string) => DeviceKindState | undefined;
   /** The guardian's language, which a device card's words follow. */
   language?: () => Promise<string | null>;
-  /** Only device kinds, beside a session's own card for the rest. */
-  devicesOnly?: boolean;
   /** Whether a connection of `kind` gives Rome access, working or broken. */
   connected?: (kind: string) => boolean;
+  /** How the connections of `kind` stand now: `working` when one works, else `broken` when one is, else null. */
+  kindState?: (kind: string) => "working" | "broken" | null;
 }
 
 /** The connect card for the kind `input` names, or why there is none. */
@@ -263,7 +292,7 @@ export async function connectCardRequest(
   sources: ConnectCardSources,
 ): Promise<ConnectCardRequest> {
   const devices = sources.devices ?? [];
-  const parsed = parseConnectServiceInput(input, devices, { devicesOnly: sources.devicesOnly });
+  const parsed = parseConnectServiceInput(input, devices);
   if (!parsed.ok) return { status: "refused", error: parsed.error };
   if (!parsed.device) {
     // GitHub connects through Rome's GitHub App, as Settings offers it first.
@@ -274,6 +303,14 @@ export async function connectCardRequest(
             appOffered: connectableKinds().includes("github_app"),
           })
         : parsed.kind;
+    // A kind that already works needs no card; a broken one gets the card
+    // that connects it again.
+    if (sources.kindState?.(kind) === "working") {
+      return {
+        status: "answer",
+        message: `${connectCardLabel(kind)} is already connected. Go ahead; no card shown.`,
+      };
+    }
     return oauthCardRequest(kind);
   }
   // A device kind that already works needs no card: read as it stands now.

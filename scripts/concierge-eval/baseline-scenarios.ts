@@ -18,6 +18,7 @@ import {
 } from "./baseline-checks.js";
 import { thanksWithoutEyes } from "./baseline-rules.js";
 import { CARD_SCENARIOS } from "./baseline-scenarios-cards.js";
+import { CONNECT_SCENARIOS } from "./baseline-scenarios-connect.js";
 import { LONG_SCENARIOS } from "./baseline-scenarios-long.js";
 import { ZH_SCENARIOS } from "./baseline-scenarios-zh.js";
 
@@ -278,4 +279,5 @@ export const BASELINE_SCENARIOS: BaselineScenario[] = [
   ...ZH_SCENARIOS,
   ...LONG_SCENARIOS,
   ...CARD_SCENARIOS,
+  ...CONNECT_SCENARIOS,
 ];

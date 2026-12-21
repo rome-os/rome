@@ -2926,6 +2926,61 @@ describe("AgentRunner", () => {
       await manager.shutdown();
     });
 
+    it("opens each turn with Rome's own headers, read again only when they change", async () => {
+      const prompts: string[] = [];
+      const provider: ModelProvider = {
+        id: "anthropic",
+        builtinTools: new Set(),
+        async openSession(params) {
+          return createSessionFromRun(
+            "anthropic",
+            async function* ({ prompt }) {
+              prompts.push(prompt);
+              yield { type: "result", content: "ok" };
+            },
+            params,
+          );
+        },
+      };
+      let header = "<connections>\n- github · GitHub · working\n</connections>";
+      const asked: string[] = [];
+      const manager = createSessions(
+        {
+          ...managerDeps(createTestModelResolver({ providers: [provider] })),
+          stickyHeaders: ["connections"],
+          turnHeaders: async ({ agentName }) => {
+            asked.push(agentName);
+            return header;
+          },
+        },
+        { keepAliveAcrossTurns: true },
+      );
+      // A chat's session: one that serves a thread.
+      const session = await manager.open(
+        { agentName: "test-main", channelThreadKey: "webchat:rome-headers" },
+        {
+          threadContext: {
+            channel: "webchat",
+            threadId: "rome-headers",
+            romeSessionId: "rome-headers",
+          },
+        },
+      );
+      const run = async (prompt: string) =>
+        collectMessages((await session.submit({ prompt }, { priority: "next" }).turn).events());
+
+      await run("one");
+      await run("two");
+      header = "<connections/>";
+      await run("three");
+
+      expect(asked).toEqual(["core:test-main", "core:test-main", "core:test-main"]);
+      expect(prompts[0]).toContain("- github · GitHub · working");
+      expect(prompts[1]).not.toContain("<connections");
+      expect(prompts[2]).toContain("<connections/>");
+      await manager.shutdown();
+    });
+
     it("steers a next input into a turn that continues the chat's work, and never into an after turn", async () => {
       for (const priority of ["continue", "after"] as const) {
         const prompts: string[] = [];

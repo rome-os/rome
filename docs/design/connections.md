@@ -56,6 +56,8 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Device connection | What one of the guardian's devices lets an agent reach on it live: one capability of one device, such as Apple Health on the guardian's iPhone. |
 | Capability | One thing that a device can do for an agent, such as reading Apple Health. The device declares it. |
 | Live access | The switch on a device that enables or disables the device connection for one capability. |
+| Connection required | What a tool answers when the service it needs is not connected, needs reconnecting or lacks a permission: `connection_required` with the service's kind, its name, that state, and how to connect it (`connect_service`, `connector:connector_connect`, or `settings`, the guardian's step in Settings → Connections). It follows the tool's own error code, such as `gmail_not_connected`, and is the same for every service. |
+| Connections header | The `<connections>` block a Concierge or main-agent turn opens with: each service Rome holds a connection to, working or broken, with its account, and the connector's toolkits as last read. A thread reads it again only when it changes. |
 
 ## Constraints
 
@@ -103,6 +105,9 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **Each kind reads its own platform's proof that a sender belongs to a place.** Only the kind knows the platform's fields, so one named field carries the answer and no other part reads the proof. Slack does not say in a message whether its sender is a guest, so the Slack kind asks Slack about the account.
 - **Rome Cloud binds an official app installation to a Rome only as [Binding an official app installation to a Rome](official-app-installations.md) says.**
 - **A Rome reaches Composio only through Rome Cloud's Composio gateway, as this Rome.** Rome holds one Composio account for every Rome, and its key lives only in Rome Cloud. Each Rome is its own user there, by its instance id, and the gateway checks that every account and trigger a Rome names is its own. A self-hosted Rome takes the same path. So a guardian connects a service with one sign-in, to the service on Composio's page, and a Rome never holds a Composio key.
+
+- **An agent knows what is connected from a header, and what a call answers decides.** Rome's tools stay the same whatever is connected, so an agent cannot read the state from its tool list. The `<connections>` header gives it in a few lines, read from Rome's own records without asking any provider, and comes again only when it changes, so the system prompt stays cached. It is a hint from the start of the turn: a call that finds a service not connected answers `connection_required`, the same for every service, and that answer is what counts.
+- **One tool asks the guardian to connect.** `connect_service` shows the card for a kind Rome connects itself, a device's capability, and, for the Concierge, a connector toolkit. It takes the kind or the name Settings shows, and answers at once, with no card, when the kind already works. A task chat's connect card goes to the guardian as the task's other cards do, forwarded to the Concierge chat, and the task goes on once the guardian connects.
 
 ### Decided against
 

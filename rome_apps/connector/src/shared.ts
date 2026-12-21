@@ -267,6 +267,48 @@ export function githubViaRomeHint(): string {
 }
 
 /**
+ * A `connection_required` error, in the form Rome's own actions answer one
+ * (core's connections/connection-required.ts): the error code, then
+ * `connection_required` with what the service needs as JSON, then `words`.
+ */
+export function connectionRequiredError(
+  code: string,
+  required: {
+    kind: string;
+    service: string;
+    state: "not_connected" | "broken" | "missing_scope";
+    connect: "connect_service" | "settings" | "connector_connect";
+  },
+  words: string,
+): string {
+  const { kind, service, state, connect } = required;
+  return `${code}: connection_required ${JSON.stringify({ kind, service, state, connect })} ${words}`;
+}
+
+/** A toolkit's not-connected error: Rome's own card for a Rome-managed one, else connector_connect. */
+export function toolkitNotConnected(toolkit: string): string {
+  const slug = toolkit.toLowerCase();
+  if (isRomeManagedToolkit(toolkit)) {
+    return connectionRequiredError(
+      "composio_not_connected",
+      {
+        kind: ROME_CONNECTION_KIND[slug] ?? slug,
+        service: toolkit,
+        state: "not_connected",
+        // Rome's Slack app is connected in Settings, never from a card.
+        connect: slug === "slack" ? "settings" : "connect_service",
+      },
+      romeManagedConnectHint(toolkit),
+    );
+  }
+  return connectionRequiredError(
+    "composio_not_connected",
+    { kind: toolkit, service: toolkit, state: "not_connected", connect: "connector_connect" },
+    `Toolkit "${toolkit}" is not connected. Call connector:connector_connect with toolkit "${toolkit}" first, then retry.`,
+  );
+}
+
+/**
  * The agent-facing error for a Composio call that threw. A service that is not
  * connected, or connected twice, says what to do about it; anything else keeps
  * the `<fallbackPrefix>: <message>` form.
@@ -278,10 +320,7 @@ export function composioActionError(
 ): string {
   const message = err instanceof Error ? err.message : String(err);
   if (err instanceof ComposioError && toolkit) {
-    if (err.code === "composio_not_connected")
-      return isRomeManagedToolkit(toolkit)
-        ? romeManagedConnectHint(toolkit)
-        : `Toolkit "${toolkit}" is not connected. Call connector:connector_connect with toolkit "${toolkit}" first, then retry.`;
+    if (err.code === "composio_not_connected") return toolkitNotConnected(toolkit);
     if (err.code === "composio_ambiguous")
       return `Toolkit "${toolkit}" has more than one connected account. Ask the guardian to keep one in Settings → Connections, then retry.`;
   }
@@ -391,9 +430,7 @@ export async function subscribeTriggerFeed(
       return {
         ok: false,
         code: "no_connected_account",
-        message: isRomeManagedToolkit(provider)
-          ? romeManagedConnectHint(provider)
-          : `No active connected account for "${provider}" — run connector:connector_connect for this toolkit first.`,
+        message: toolkitNotConnected(provider),
       };
     }
     if (err instanceof ComposioError && err.code === "composio_ambiguous") {

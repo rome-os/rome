@@ -2,6 +2,9 @@
 // events hand the model. Cards are not on a message's body until widgets land,
 // so a task chat's open question is read off its rows.
 
+import { CONNECT_CARD_ID } from "../connections/connect-card.js";
+import { connectCardLabel, isOAuthProvider } from "../connections/oauth/oauth-providers.js";
+
 interface StoredRow {
   id?: string;
   role: string;
@@ -25,16 +28,39 @@ function parts(content: string): StoredPart[] {
 export interface OpenQuestion {
   /** The message that holds the card: the id `card_forward` takes. */
   messageId: string;
-  /** Its questions in one line, each with its options. */
+  /** Its questions in one line, each with its options, or what a connect card connects. */
   line: string;
+  /** A question card, or a connect card (`connect_service`'s). */
+  kind: "question" | "connect";
 }
 
-/** A question card in these rows, as one line with the message that holds it, or null when there is none. */
+/** What a connect card's props connect, by name, or null when they name nothing. */
+function connectLine(props: unknown): string | null {
+  const { kind, label } = (props ?? {}) as { kind?: unknown; label?: unknown };
+  if (typeof kind !== "string" || !kind) return null;
+  const name =
+    typeof label === "string" && label
+      ? label
+      : isOAuthProvider(kind)
+        ? connectCardLabel(kind)
+        : kind;
+  return `Connect ${name} (kind ${kind})`;
+}
+
+/**
+ * A card in these rows the guardian answers, a question card or a connect
+ * card, as one line with the message that holds it, or null when there is none.
+ */
 export function openQuestion(rows: StoredRow[]): OpenQuestion | null {
   for (const row of rows) {
     if (row.role !== "assistant" || !row.id) continue;
     for (const part of parts(row.content)) {
       if (part.type !== "pending_interaction" || part.render?.builtin !== true) continue;
+      if (part.render.componentId === CONNECT_CARD_ID) {
+        const line = connectLine(part.render.props);
+        if (line) return { messageId: row.id, line, kind: "connect" };
+        continue;
+      }
       if (part.render.componentId !== "question-card") continue;
       const questions = (part.render.props as { questions?: unknown } | undefined)?.questions;
       const asked = (Array.isArray(questions) ? questions : []).flatMap((q) => {
@@ -45,7 +71,7 @@ export function openQuestion(rows: StoredRow[]): OpenQuestion | null {
           : [];
         return [choices.length ? `${question} (options: ${choices.join(" | ")})` : question];
       });
-      if (asked.length) return { messageId: row.id, line: asked.join(" · ") };
+      if (asked.length) return { messageId: row.id, line: asked.join(" · "), kind: "question" };
     }
   }
   return null;

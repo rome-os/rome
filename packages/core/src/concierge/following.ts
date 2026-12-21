@@ -342,8 +342,16 @@ function callingChatOfAction(): string | null {
  * for one owner: that person's follows and rules, never another's.
  */
 export interface ConciergeFollowing {
-  /** Every service with its state, connect entry and capabilities (watch with the owner's follows), and the owner's rules. */
-  list(owner?: ConciergeOwner): Promise<ConciergeConnectorsResponse>;
+  /**
+   * Every service with its state, connect entry and capabilities (watch with
+   * the owner's follows), and the owner's rules. The providers' services are
+   * read fresh, or with `cached`, as read last when they were read before,
+   * which costs no round trip to each service.
+   */
+  list(
+    owner?: ConciergeOwner,
+    options?: { cached?: boolean },
+  ): Promise<ConciergeConnectorsResponse>;
   /** Follows a target, or changes a follow that exists. Throws with what the source needs. */
   follow(change: ConciergeFollowChange, owner?: ConciergeOwner): Promise<ConciergeFollowDto>;
   /** Changes a follow that exists. Null when it does not. */
@@ -416,6 +424,13 @@ export interface ConciergeFollowing {
    * chat that is archived or gone counts as its owner's main chat's.
    */
   followsIn?(chatId: string, owner: ConciergeOwner): Promise<TaskListFollowItem[]>;
+  /**
+   * The services providers connect themselves (the connector's Composio
+   * toolkits) that are connected, working or broken, from the sources read
+   * last, without waiting for them; null before the first read ends. A stale
+   * read starts another in the background.
+   */
+  connectedServices?(): ProviderService[] | null;
   /**
    * Calls `listener` whenever a follow or the rules are written, or a read of
    * the sources changes a follow's label or state. Returns the unsubscribe.
@@ -1788,9 +1803,11 @@ export function startConciergeFollowing(
   ) => followsOf(stored, owner).find(matches);
 
   const unserialized: ConciergeFollowing = {
-    async list(owner = GUARDIAN_OWNER) {
+    async list(owner = GUARDIAN_OWNER, options) {
+      const cached = options?.cached && sourcesCache;
+      if (cached) refreshSourcesIfStale();
       const [{ services, watch }, stored, connections] = await Promise.all([
-        readProviders(true),
+        cached || readProviders(true),
         readStored(),
         deps.connections(),
       ]);
@@ -2160,6 +2177,13 @@ export function startConciergeFollowing(
   };
   const following: ConciergeFollowing = {
     ...unserialized,
+    connectedServices() {
+      refreshSourcesIfStale();
+      return sourcesCache
+        ? sourcesCache.services.filter((service) => service.state !== null)
+        : null;
+    },
+
     async followsIn(chatId, owner) {
       // The panel answers at once from the sources read last: asking the
       // providers costs a round trip to each service. When that read is
