@@ -7,6 +7,7 @@
 
 import { describe, expect, it, rs } from "@rstest/core";
 import type { DrizzleTx } from "../../db/index.js";
+import { GrantNotWanted } from "../errors.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { SetupManager, NoSetupError, type SetupRegistry } from "./manager.js";
 import type { SetupFn } from "./types.js";
@@ -47,7 +48,11 @@ const mkConn = (id: string, service = "discord"): Connection =>
  *  inline. `seed` pre-populates existing connections (for addressed-connection
  *  tests). `mint` stands in for the placeholder mint so the tests can assert
  *  whether a connection was created. */
-function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
+function fakeRegistry(
+  setup: SetupFn | undefined,
+  seed: Connection[] = [],
+  turnStarts: () => Promise<void> = async () => {},
+) {
   const imports: Array<{
     id: string;
     grant: string;
@@ -74,8 +79,10 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
   } as unknown as ConnectionDescriptor;
   const registry: SetupRegistry = {
     getDescriptor: () => descriptor,
-    withGrantSection: (_s, _g, fn) => fn(),
     giveGrant: async (service, connectionId, grant, credential, profile, opts) => {
+      // The grant's turn reads `wanted` first, as the real one does.
+      await turnStarts();
+      if (opts?.wanted && !(await opts.wanted())) throw new GrantNotWanted();
       let conn = connectionId
         ? connected.find((c) => c.id === connectionId)
         : connected.find((c) => c.connectionKind === service);
@@ -219,18 +226,16 @@ describe("SetupManager", () => {
     expect(imports).toEqual([]);
   });
 
-  it("writes nothing when cancelled while the write waits for its section", async () => {
-    const { registry, imports, connect } = fakeRegistry(discordSetup);
+  it("writes nothing when cancelled while the grant waits for its turn", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     const entered = rs.fn();
-    registry.withGrantSection = async (_s, _g, fn) => {
+    const { registry, imports, connect } = fakeRegistry(discordSetup, undefined, async () => {
       entered();
       await gate;
-      return fn();
-    };
+    });
     const mgr = new SetupManager({ registry });
     const started = await mgr.start(PLACEHOLDER, "bot");
     const input = mgr.provideInput(started.cid, { token: "abc" })!;

@@ -386,7 +386,7 @@ describe("a sign-in fix that reaches another account", () => {
 });
 
 describe("a redeem racing a disconnect", () => {
-  it("waits for the disconnect, then connects afresh", async () => {
+  it("is refused while the disconnect runs, and never lands on the connection being removed", async () => {
     const registry = makeRegistry(freshDb());
     await importProviderBundle(registry, "github", { accessToken: "gho-1" }, { subject: "42" });
     const [old] = registry.find("github");
@@ -398,13 +398,14 @@ describe("a redeem racing a disconnect", () => {
       { accessToken: "gho-2" },
       { subject: "42" },
     );
-    await Promise.all([disconnect, redeem]);
+    await expect(redeem).rejects.toThrow("is being disconnected");
+    await disconnect;
 
-    // The redeem never lands on the connection being removed, so its
-    // credential and custody belong to a connection that stays.
+    expect(registry.find("github")).toHaveLength(0);
+    // Once it is deleted, the redeem connects afresh.
+    await importProviderBundle(registry, "github", { accessToken: "gho-2" }, { subject: "42" });
     const connections = registry.find("github");
     expect(connections).toHaveLength(1);
     expect(connections[0]!.id).not.toBe(old!.id);
-    expect(connections[0]!.auth.grants().user).toBe("authorized");
   });
 });
