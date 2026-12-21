@@ -4,6 +4,9 @@ import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.agent.OutputsStore
 import cc.romeos.mobile.agent.TaskLinkStore
 import cc.romeos.mobile.agent.TaskListStore
+import cc.romeos.mobile.apps.AppActionsStore
+import cc.romeos.mobile.apps.AppLinks
+import cc.romeos.mobile.apps.AppPage
 import cc.romeos.mobile.net.AccountIdentity
 import cc.romeos.mobile.net.AiAccount
 import cc.romeos.mobile.net.ChatSession
@@ -150,6 +153,33 @@ class Workspace(
     val agentPage: StateFlow<AgentTab?> = _agentPage.asStateFlow()
 
     private val _search = MutableStateFlow<MessageSearch?>(null)
+
+    private val _apps = MutableStateFlow<List<InstalledApp>?>(null)
+    /** Every app of the Rome as last read, the ones that ship with it too; null before the first read. */
+    val apps: StateFlow<List<InstalledApp>?> = _apps.asStateFlow()
+
+    /** The app menu's upgrades, pins and writes, as the Apps page and an app's own menu offer them. */
+    val appActions = AppActionsStore(api, scope, reloadApps = ::readApps)
+
+    private val _appsPage = MutableStateFlow(false)
+    /** The drawer's Apps page is open over the chat. */
+    val appsPage: StateFlow<Boolean> = _appsPage.asStateFlow()
+
+    private val _web = MutableStateFlow<AppPage?>(null)
+    /** An app or a dashboard page full screen over everything; null when none is open. */
+    val web: StateFlow<AppPage?> = _web.asStateFlow()
+
+    private val _appChat = MutableStateFlow<ChatStore?>(null)
+    /** The open app's main chat, over the app, from its chat button or Ask Rome. */
+    val appChat: StateFlow<ChatStore?> = _appChat.asStateFlow()
+
+    private val _appChatOpening = MutableStateFlow<String?>(null)
+    /** The app whose main chat is being made, for its chat button to turn while it waits. */
+    val appChatOpening: StateFlow<String?> = _appChatOpening.asStateFlow()
+
+    private val _taskOverWeb = MutableStateFlow(false)
+    /** The task chat open was opened over the app (from its chat), not under it. */
+    val taskOverWeb: StateFlow<Boolean> = _taskOverWeb.asStateFlow()
     /** The drawer's Search page, over the chat on screen; null while closed. Each opening starts with an empty field, as on iOS. */
     val search: StateFlow<MessageSearch?> = _search.asStateFlow()
 
@@ -204,7 +234,7 @@ class Workspace(
                 // its button's dot, or named a topic chat.
                 is LiveEvent.Running -> {
                     readSessions()
-                    val hidden = _search.value != null || event.sessionId != _current.value?.sessionId
+                    val hidden = _search.value != null || _appsPage.value || _web.value != null || event.sessionId != _current.value?.sessionId
                     if (!event.running && hidden && _chats.value.any { it.id == event.sessionId }) refreshChats()
                 }
                 is LiveEvent.AgentName -> {
@@ -297,6 +327,8 @@ class Workspace(
             closeAgentPage()
             closeSearch()
             closeTask()
+            closeApps()
+            closeWeb()
             return
         }
         show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead))
@@ -313,6 +345,8 @@ class Workspace(
             closeAgentPage()
             closeSearch()
             closeTask()
+            closeApps()
+            closeWeb()
             return
         }
         // Each blank page starts empty. A first message whose chat a kill cut off being made
@@ -367,11 +401,21 @@ class Workspace(
             combine(front, api.session.isOpen, coveredBy) { inFront, opened, covered -> inFront && opened && !covered },
             _current,
             _task,
-            _agentPage,
-            _search,
-        ) { seeing, current, task, agentPage, search ->
-            if (!seeing) null else task ?: current.takeIf { agentPage == null && search == null }
+            _appChat,
+            combine(_agentPage, _search, _appsPage, _web, _taskOverWeb) { agentPage, search, apps, web, taskOver ->
+                Over(agentPage != null || search != null || apps, web != null, taskOver)
+            },
+        ) { seeing, current, task, appChat, over ->
+            when {
+                !seeing -> null
+                task != null && (over.taskOverWeb || !over.web) -> task
+                over.web -> appChat
+                else -> current.takeIf { !over.page }
+            }
         }
+
+    /** What covers the chat on screen: a page of the drawer or the Agent page, an app, a task chat over the app. */
+    private data class Over(val page: Boolean, val web: Boolean, val taskOverWeb: Boolean)
 
     /** Whether `store` is the chat the guardian sees, as it changes. */
     private fun visibility(store: ChatStore): Flow<Boolean> = seen.map { it === store }
@@ -380,6 +424,8 @@ class Workspace(
         closeAgentPage()
         closeSearch()
         closeTask()
+        closeApps()
+        closeWeb()
         replaceCurrent(store, empty)
     }
 
@@ -399,6 +445,8 @@ class Workspace(
         if (_current.value == null) return
         closeAgentPage()
         closeTask()
+        closeApps()
+        closeWeb()
         if (_search.value == null) _search.value = MessageSearch(scope) { api.search(it) }
     }
 
@@ -571,24 +619,153 @@ class Workspace(
     }
 
     fun openTask(chatId: String) {
-        if (_task.value?.sessionId == chatId) return
+        // From an app's chat, the task chat goes over the app.
+        val over = _web.value != null
+        if (_task.value?.sessionId == chatId && _taskOverWeb.value == over) return
         _task.value?.stop()
+        _taskOverWeb.value = over
         _task.value = ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts).also { it.start(visibility = visibility(it)) }
     }
 
     fun closeTask() {
         _task.value?.stop() ?: return
         _task.value = null
+        _taskOverWeb.value = false
         refreshAgentTab(_agentPage.value)
     }
 
-    /** Back from the screen on top of the stack ([Screen.stack]): a task chat, else the Search page, else the Agent page. */
+    /** Back from the screen on top of the stack ([Screen.stack]). */
     fun back() {
         when {
+            _task.value != null && (_taskOverWeb.value || _web.value == null) -> closeTask()
+            _appChat.value != null && _web.value != null -> closeAppChat()
+            _web.value != null -> closeWeb()
             _task.value != null -> closeTask()
             _search.value != null -> closeSearch()
+            _appsPage.value -> closeApps()
             else -> closeAgentPage()
         }
+    }
+
+    /** Reads the Rome's apps again; answers them, or null when the read failed. */
+    suspend fun readApps(): List<InstalledApp>? =
+        try {
+            api.apps().also { _apps.value = it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+
+    /** Opens the drawer's Apps page over the chat on screen. */
+    fun openApps() {
+        if (_current.value == null) return
+        closeAgentPage()
+        closeSearch()
+        closeTask()
+        closeWeb()
+        _appsPage.value = true
+    }
+
+    fun closeApps() {
+        _appsPage.value = false
+    }
+
+    /**
+     * Opens `app` full screen, at `start` (a page of it a chat linked to) or its first page. The
+     * app already open, from its own chat, shows again as it was.
+     */
+    fun openApp(app: InstalledApp, start: String? = null) {
+        val open = _web.value
+        if (open?.app?.id == app.id && start == null) {
+            if (_taskOverWeb.value) closeTask()
+            closeAppChat()
+            return
+        }
+        showWeb(AppPage(app, start ?: AppLinks.fullUrl(api.session.origin, app)))
+    }
+
+    /**
+     * Opens the app a chat links to. One just built may not be in the list yet, so it is read
+     * again first; still missing, the link opens as a page of the Rome.
+     */
+    fun openLinkedApp(appId: String, page: String?, start: String?) {
+        scope.launch {
+            val app = _apps.value?.firstOrNull { it.id == appId } ?: readApps()?.firstOrNull { it.id == appId }
+            when {
+                app != null -> openApp(app, start)
+                page != null -> openPage(page)
+            }
+        }
+    }
+
+    /** Opens a page of the Rome (the dashboard's), full screen in the app's web view, signed in. */
+    fun openPage(url: String) {
+        showWeb(AppPage(null, url))
+    }
+
+    private fun showWeb(page: AppPage) {
+        if (_current.value == null) return
+        if (_taskOverWeb.value) closeTask()
+        closeAppChat()
+        _web.value = page
+    }
+
+    fun closeWeb() {
+        if (_web.value == null) return
+        if (_taskOverWeb.value) closeTask()
+        closeAppChat()
+        _web.value = null
+    }
+
+    /**
+     * The app's chat button: its main chat over the app, made on the server at its first open
+     * while the button turns. The chat under the app is not opened twice: the app closes onto it.
+     */
+    fun openAppChat(app: InstalledApp, then: (ChatStore) -> Unit = {}) {
+        if (_appChatOpening.value != null) return
+        val listed = _chats.value.firstOrNull { it.appMain && it.appId == app.id }?.id
+        if (listed != null) return showAppChat(app, listed, then)
+        _appChatOpening.value = app.id
+        scope.launch {
+            val chat = runCatching { api.openAppMainChat(app.id) }.getOrNull()
+            _appChatOpening.value = null
+            if (chat == null) return@launch
+            listChanged += 1
+            setChats(TopicList.added(_chats.value, chat))
+            showAppChat(app, chat.id, then)
+        }
+    }
+
+    private fun showAppChat(app: InstalledApp, chatId: String, then: (ChatStore) -> Unit) {
+        // The app closed or shows another by now: nothing to open it over.
+        if (_web.value?.app?.id != app.id) return
+        val root = _current.value
+        if (root?.sessionId == chatId && _agentPage.value == null && _search.value == null && !_appsPage.value && _task.value == null) {
+            closeWeb()
+            then(root)
+            return
+        }
+        val open = _appChat.value?.takeIf { it.sessionId == chatId }
+            ?: ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead).also { store ->
+                _appChat.value?.stop()
+                _appChat.value = store
+                store.start(visibility = visibility(store))
+            }
+        if (_taskOverWeb.value) closeTask()
+        then(open)
+    }
+
+    fun closeAppChat() {
+        _appChat.value?.stop() ?: return
+        _appChat.value = null
+    }
+
+    /** Opens the main Chat with `prompt` in its composer, unsent, after what it already holds. */
+    fun startInChat(prompt: String) {
+        val main = _chats.value.firstOrNull { it.main } ?: return
+        open(main.id)
+        _current.value?.prefill(prompt)
     }
 
     /**
@@ -711,6 +888,7 @@ class Workspace(
         connections.stop()
         _current.value?.stop()
         _task.value?.stop()
+        _appChat.value?.stop()
         _search.value?.stop()
         _tasks.value?.stop()
         _taskLinks.value?.stop()

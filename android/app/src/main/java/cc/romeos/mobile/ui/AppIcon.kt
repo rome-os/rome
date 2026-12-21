@@ -104,6 +104,8 @@ fun AppPicker(workspace: Workspace, onDismiss: () -> Unit, onPick: (InstalledApp
     var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
     var search by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { apps = runCatching { workspace.api.apps() }.getOrDefault(emptyList()) }
+    val context = LocalContext.current
+    val recent = remember(workspace) { cc.romeos.mobile.apps.RecentApps.of(context, workspace.api.originUrl.host).ids() }
     val close: () -> Unit = { scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() } }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -120,7 +122,7 @@ fun AppPicker(workspace: Workspace, onDismiss: () -> Unit, onPick: (InstalledApp
                     CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
                 }
             } else {
-                val offered = AppChoice.offered(list, search)
+                val offered = AppChoice.offered(list, search, recent)
                 LazyColumn(Modifier.fillMaxWidth()) {
                     if (offered.isEmpty()) item {
                         PickerNote(

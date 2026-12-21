@@ -151,6 +151,23 @@ class ChatLinksTest {
         assertEquals(ChatLink.UnopenableFile, link("/home/rome/.rome/default/projects"))
     }
 
+    @Test fun anAppsPageNamesTheAppAndThePageOfItPastItsFirst() {
+        assertEquals(ChatLink.App("habits", "https://me.romeos.cc/apps/habits"), link("/apps/habits"))
+        assertEquals(ChatLink.App("habits", "https://me.romeos.cc/apps/habits/"), link("/apps/habits/"))
+        assertEquals(ChatLink.App("habits", "https://me.romeos.cc/full/apps/habits"), link("https://me.romeos.cc/full/apps/habits"))
+        assertEquals(
+            ChatLink.App("habits", "https://me.romeos.cc/apps/habits/week/48?x=1#top", "https://me.romeos.cc/full/apps/habits/week/48?x=1#top"),
+            link("/apps/habits/week/48?x=1#top"),
+        )
+        // A Store app's id is one encoded segment.
+        assertEquals(ChatLink.App("@alice/meals", "https://me.romeos.cc/apps/%40alice%2Fmeals"), link("/apps/%40alice%2Fmeals"))
+        // The launcher itself, and an app's API, are pages.
+        assertEquals(ChatLink.Page("https://me.romeos.cc/apps"), link("/apps"))
+        assertEquals(ChatLink.Page("https://me.romeos.cc/api/apps/habits/icon"), link("/api/apps/habits/icon"))
+        assertEquals(ChatLink.App("habits", null), link("/apps/habits", origin = null))
+        assertEquals(ChatLink.Other, link("https://example.com/apps/habits"))
+    }
+
     @Test fun otherLinksOpenAsTheSystemOpensThem() {
         assertEquals(ChatLink.Page("https://me.romeos.cc/settings/models"), link("/settings/models"))
         assertEquals(ChatLink.Page("https://me.romeos.cc/projects"), link("/projects"))

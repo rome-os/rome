@@ -89,5 +89,7 @@ class NewTopicTest {
         assertEquals(listOf("zeta"), AppChoice.offered(apps, " ZE ").map { it.id })
         assertEquals(AppChoice.offered(apps), AppChoice.offered(apps, "   "))
         assertTrue(AppChoice.offered(apps, "zzzz").isEmpty())
+        // The ones opened last on this phone first, newest first.
+        assertEquals(listOf("zeta", "alpha"), AppChoice.offered(apps, recent = listOf("gone", "zeta")).map { it.id })
     }
 }

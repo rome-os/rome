@@ -168,7 +168,7 @@ fun SearchPage(
 
 /** The drawer button at the left and the page's title in the middle, as iOS's `DrawerPageHeader`. */
 @Composable
-private fun PageHeader(onMenu: () -> Unit, menuDot: Boolean) {
+internal fun PageHeader(onMenu: () -> Unit, menuDot: Boolean, title: String = stringResource(R.string.search)) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 12.dp, top = 4.dp),
@@ -181,7 +181,7 @@ private fun PageHeader(onMenu: () -> Unit, menuDot: Boolean) {
             }
         }
         Text(
-            stringResource(R.string.search),
+            title,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,

@@ -16,6 +16,12 @@ If Rome cannot preview a picture or PDF, or the device cannot play an audio or v
 
 Each download gets its own folder so opening a new revision leaves shared copies unchanged. When the workspace opens, Rome clears downloads older than 24 hours. Signing out clears them all.
 
+## Apps
+
+The guardian's drawer has an Apps row under Chat, as on iOS (`ui/AppsPage.kt`). It opens the apps the guardian made or installed as a home screen: rows of four icons, more on a wide window, with the apps last opened on this phone under Recent and "New app" at the end, whose ideas put a prompt in Chat's composer. With no apps yet, a short guide offers the same ideas. A long press opens the web's app menu (Upgrade, View details, Pin to sidebar, Disable or Enable, Uninstall), and the entries whose dialog only the dashboard has (Remix, Access, Publish) open the app's details page (`apps/AppActionsStore.kt`).
+
+An app opens full screen in a web view (`ui/AppWebScreen.kt`). The web view holds only the open Rome's `rome_session` cookie, sets the dashboard's theme and language before the page runs, and ends its user agent with `RomeAndroid/<version>`. A link to another site opens in the browser. Back goes back in the page, then closes it. The header's chat button opens the app's main chat over the app, and Back returns to the app as it was. Text selected in an app offers Ask Rome first in its menu, which opens that chat with the selection quoted in the composer. A chat's link to an app, or to another page of the Rome (a routine, a chat on the dashboard), opens in the same view, as does Open on a card that only the web shows.
+
 ## Updating the Rome
 
 The app updates the Rome it opens (`romeupdate/`), by the iOS app's rules (`ios/README.md`, "Instance versions"). `UpdateGate` holds two minimum releases, the iOS app's: below `BLOCKING_MINIMUM` the update page covers the app until the Rome is updated, with Switch instance and Sign out still there. Below `MINIMUM` only, the page asks once and the upgrade runs in the background. A Rome at or above both that is behind its latest release gets one row in the drawer: a tap asks to confirm, the upgrade runs in the background, the row shows its progress and offers Retry on a failure, and "{Agent} updated to X" shows once above the composer when it lands. An upgrade this phone started is remembered per Rome, so a relaunch goes back to waiting. When the iOS app raises its minimums, raise these with it. The app's own update from its GitHub releases is apart from this (`update/`, see Release).
@@ -27,6 +33,7 @@ The app updates the Rome it opens (`romeupdate/`), by the iOS app's rules (`ios/
 | `app/src/main/java/cc/romeos/mobile/auth` | Rome Cloud sign-in and the instance session (`CloudAuth`), secrets sealed with an Android Keystore key (`SecretStore`) |
 | `app/src/main/java/cc/romeos/mobile/net` | Wire models, the `/api` client (`InstanceApi`) and the live-events socket (`LiveEvents`) |
 | `app/src/main/java/cc/romeos/mobile/chat` | The open Rome (`Workspace`), one chat's transcript (`ChatStore`), its message parts (`Parts`) and rows (`Transcript`), each chat's draft (`DraftStore`) |
+| `app/src/main/java/cc/romeos/mobile/apps` | The Rome's apps: links to their pages and the app menu's rules (`AppLinks`), the menu's writes (`AppActionsStore`) |
 | `app/src/main/java/cc/romeos/mobile/agent` | The Agent page's data: the chat's task list (`TaskListStore`), its task links' live names and statuses (`TaskLinkStore`), its outputs (`OutputsStore`), the Concierge's status line and row rules (`AgentModel`) |
 | `app/src/main/java/cc/romeos/mobile/widget` | Cards described as data: the A2UI data model and rules (`WidgetModel`), drawn with Material 3 (`WidgetCard`) |
 | `app/src/main/java/cc/romeos/mobile/voice` | Dictation over `/ws/voice-input` (`Dictation`, `VoiceWire`) |
