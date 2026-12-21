@@ -71,7 +71,7 @@ import {
   useDismissDefaultProviderNote,
   useInvalidateDefaultProvider,
 } from "@/hooks/use-default-provider";
-import { fetchJson } from "@/lib/fetch-json";
+import { FetchJsonError, fetchJson } from "@/lib/fetch-json";
 import {
   useAiToolsStatusRevision,
   usePatchAiToolsStatus,
@@ -102,7 +102,7 @@ const CodexDeviceLoginModal = lazy(() =>
 const AI_TOOL_ACTION_BUTTON_CLASS = "rounded-8 bg-surface-elevated hover:bg-surface-hover";
 
 export interface AIToolStatus {
-  loggedIn: boolean;
+  loggedIn?: boolean;
   email?: string;
   authMethod?: string;
   authMode?: string;
@@ -1095,20 +1095,25 @@ export function AiToolsPanel({
     const request = statusRequest.current;
     const revision = statusRevision();
     const isCurrent = () => request === statusRequest.current && revision === statusRevision();
+    const fallback = t("aiTools.refreshFailed");
     setRefreshPending(true);
     setRefreshError(null);
     if (fetchesRomeCredits) void fetchRomeCredits().catch(() => {});
     try {
-      const res = await fetch("/api/ai-tools/refresh", { method: "POST" });
-      const data = (await res.json().catch(() => ({}))) as {
+      const data = await fetchJson<{
         claude: AIToolStatus & {
           anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
         };
         codex: AIToolStatus;
-        error?: string;
-      };
+      }>("/api/ai-tools/refresh", { method: "POST", fallback });
       if (!isCurrent()) return;
-      if (!res.ok) throw new Error(data.error || t("aiTools.refreshFailed"));
+      // Core can return just quotaExhausted for a provider with no account report.
+      const hasToolStates = [data?.claude, data?.codex].every(
+        (status) =>
+          typeof status?.loggedIn === "boolean" ||
+          (status?.loggedIn === undefined && typeof status?.quotaExhausted === "boolean"),
+      );
+      if (!hasToolStates) throw new Error(fallback);
       statusRequest.current++;
       setToolStatus({ claude: data.claude, codex: data.codex });
       setLoadingStatus(false);
@@ -1124,8 +1129,7 @@ export function AiToolsPanel({
       });
       void invalidateDefaultProvider({ cancelInFlight: true });
     } catch (error) {
-      if (isCurrent())
-        setRefreshError(error instanceof Error ? error.message : t("aiTools.refreshFailed"));
+      if (isCurrent()) setRefreshError(error instanceof FetchJsonError ? error.message : fallback);
     } finally {
       setRefreshPending(false);
     }

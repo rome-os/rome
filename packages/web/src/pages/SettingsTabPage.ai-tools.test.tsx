@@ -883,6 +883,40 @@ describe("AI Tools refresh", () => {
       false,
     );
   });
+
+  it.each([
+    "unreadable JSON",
+    "missing provider",
+  ])("keeps the pending status when Refresh returns %s", async (failure) => {
+    const status = Promise.withResolvers<Response>();
+    let refreshes = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") return status.promise;
+      if (url === "/api/ai-tools/default") return ok({ defaultProvider: null });
+      if (url !== "/api/ai-tools/refresh") return ok({});
+      if (++refreshes > 1) {
+        return ok({ claude: { quotaExhausted: false }, codex: { quotaExhausted: false } });
+      }
+      return failure === "unreadable JSON"
+        ? new Response("{", { status: 200 })
+        : ok({ claude: { loggedIn: false } });
+    });
+    render(<AiToolsPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not refresh AI tools. Please try again.",
+    );
+
+    await act(async () =>
+      status.resolve(ok({ claude: { loggedIn: false }, codex: { loggedIn: true } })),
+    );
+    expect(await screen.findByText("Connected")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.queryByText("Connected")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });
 
 describe("AI Tools destructive actions", () => {
