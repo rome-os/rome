@@ -164,6 +164,12 @@ export function ownTurns<R extends CostRow>(
  * name no chat, and their trace holds several of the task chats.
  */
 export function sharedTraceTurns(rows: CostRow[], tasks: string[]): number {
+  const traces = sharedTraces(rows, tasks);
+  return rows.filter((r) => r.name === "model.turn" && !r.thread && traces.has(r.trace)).length;
+}
+
+/** The traces that hold a turn naming no chat and several of the task chats. */
+export function sharedTraces(rows: CostRow[], tasks: string[]): Set<string> {
   const taskKeys = new Set(tasks.map((id) => `webchat:${id}`));
   const traceTasks = new Map<string, Set<string>>();
   for (const r of rows) {
@@ -173,9 +179,13 @@ export function sharedTraceTurns(rows: CostRow[], tasks: string[]): number {
     chats.add(chat);
     traceTasks.set(r.trace, chats);
   }
-  return rows.filter(
-    (r) => r.name === "model.turn" && !r.thread && (traceTasks.get(r.trace)?.size ?? 0) > 1,
-  ).length;
+  return new Set(
+    rows
+      .filter(
+        (r) => r.name === "model.turn" && !r.thread && (traceTasks.get(r.trace)?.size ?? 0) > 1,
+      )
+      .map((r) => r.trace),
+  );
 }
 
 /** The play's cost, by `ownTurns`. */

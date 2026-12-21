@@ -4,7 +4,13 @@
 // already records: the `concierge.task_depth` log line of each start and move,
 // and the `model.turn` span of each turn. docs/domains/agents.md#task-depth
 
-import { type CostRow, ownTurns, sharedTraceTurns, turnUsd } from "../concierge-eval/cost.js";
+import {
+  type CostRow,
+  ownTurns,
+  sharedTraceTurns,
+  sharedTraces,
+  turnUsd,
+} from "../concierge-eval/cost.js";
 
 export const DEPTHS = ["quick", "standard", "deep"] as const;
 export type Depth = (typeof DEPTHS)[number];
@@ -71,7 +77,6 @@ export interface TaskStat {
   /** It has a turn, and every turn's provider said how many calls it made. */
   callsKnown: boolean;
   turns: number;
-  ms: number;
 }
 
 export interface DepthRow {
@@ -210,9 +215,9 @@ export function redonePairs(
 /**
  * The stats of the tasks the events started. A task counts from its
  * `chat_start` line, so one started before the window, or before depths
- * were logged, is left out. A turn runs at the depth of the latest line at
- * or before its start, and the turn a move started, just before the move's
- * line, at the move's depth.
+ * were logged, is left out; its turns still decide who owns a shared trace.
+ * A task with a turn on a trace whose threadless turns no one task owns has
+ * no cost and no known calls: its totals would be short.
  */
 export function depthStats(
   events: DepthEvent[],
@@ -227,12 +232,17 @@ export function depthStats(
     byTaskEvents.set(event.task, list);
   }
   const started = [...byTaskEvents.entries()].filter(([, list]) => list[0]?.via === "chat_start");
-  const taskTurns = turnsByTask(turns, new Set(started.map(([task]) => task)));
+  // Every task the lines name owns its turns, so a trace one of them shares
+  // with a task started earlier counts as shared.
+  const named = [...byTaskEvents.keys()];
+  const taskTurns = turnsByTask(turns, new Set(named));
+  const shared = sharedTraces(turns, named);
   const tasks: TaskStat[] = [];
   for (const [task, list] of started) {
     const start = list[0]!;
     const rows = taskTurns.get(task) ?? [];
-    let usd: number | null = rows.length ? 0 : null;
+    const short = rows.some((row) => shared.has(row.trace));
+    let usd: number | null = rows.length && !short ? 0 : null;
     for (const row of rows) {
       const cost = usdOf(row);
       usd = cost === null || usd === null ? null : usd + cost;
@@ -250,9 +260,8 @@ export function depthStats(
       movedUp: rank(top) > rank(start.depth),
       usd,
       calls: rows.reduce((n, row) => n + row.calls, 0),
-      callsKnown: rows.length > 0 && rows.every((row) => row.calls > 0),
+      callsKnown: rows.length > 0 && !short && rows.every((row) => row.calls > 0),
       turns: rows.length,
-      ms: rows.reduce((n, row) => n + row.ms, 0),
     });
   }
   const redone = info ? redonePairs(tasks, info, options) : null;
@@ -294,10 +303,7 @@ export function depthStats(
     tasks,
     byStart,
     redone,
-    unattributed: sharedTraceTurns(
-      turns,
-      started.map(([task]) => task),
-    ),
+    unattributed: sharedTraceTurns(turns, named),
   };
 }
 

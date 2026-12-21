@@ -137,6 +137,26 @@ describe("depthStats", () => {
     expect(statsMarkdown(stats, { since: "2026-12-07", instances: 1 })).toContain(
       "1 model turn(s) left out",
     );
+    // Their totals would be short: no cost, no known calls.
+    expect(stats.tasks.map((task) => [task.usd, task.callsKnown])).toEqual([
+      [null, false],
+      [null, false],
+    ]);
+  });
+
+  it("counts a trace shared with a task started before the window as shared", () => {
+    const stats = depthStats(
+      // t0 started earlier: only its move is in the window.
+      [event({ task: "t0", via: "chat_send", depth: "deep" }), event({ task: "t1" })],
+      [
+        turn({ thread: "webchat:t0", trace: "a" }),
+        turn({ thread: "webchat:t1", trace: "a" }),
+        turn({ thread: "", trace: "a" }),
+      ],
+      null,
+    );
+    expect(stats.tasks.map((task) => [task.task, task.usd])).toEqual([["t1", null]]);
+    expect(stats.unattributed).toBe(1);
   });
 
   it("leaves out a task whose start is not in the window", () => {
