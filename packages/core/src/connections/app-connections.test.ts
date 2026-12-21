@@ -173,6 +173,35 @@ describe("App connection broker", () => {
       const first = await h.broker.forApp("app-a").invoke(request);
       expect(first).toMatchObject({ status: "ok", data: { operation: "documents.create" } });
       expect(h.invocations).toHaveLength(1);
+      // Writes are not deduplicated: the same requestId runs again.
+      await h.broker.forApp("app-a").invoke(request);
+      expect(h.invocations).toHaveLength(2);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("sends nothing for an App disabled while the grant was read", async () => {
+    let active = true;
+    const h = harness({ isAppActive: () => active });
+    try {
+      const connection = await connect(h, "docs");
+      const grantOf = h.registry.grantOf.bind(h.registry);
+      h.registry.grantOf = async (id) => {
+        const grant = await grantOf(id);
+        active = false;
+        return grant;
+      };
+      await expect(
+        h.broker.forApp("app-a").invoke({
+          connectionId: connection.id,
+          identity: "account",
+          operation: "documents.create",
+          requestId: "request-disabled-write",
+          input: { workspaceId: "one", title: "Late", body: "body" },
+        }),
+      ).rejects.toMatchObject({ detail: { code: "capability_unavailable" } });
+      expect(h.invocations).toHaveLength(0);
     } finally {
       h.close();
     }

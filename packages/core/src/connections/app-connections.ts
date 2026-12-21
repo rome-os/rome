@@ -287,6 +287,9 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     if (!validation.ok) return validation;
     const act = connection.act;
     if (!act) return failure("capability_unavailable", messageFor("capability_unavailable"));
+    // The App may have been disabled or removed while the grant was read.
+    const refusedNow = this.refusal(appId);
+    if (refusedNow) return refusedNow;
 
     const executionId = randomUUID();
     const outcome = await this.run(act, appId, {
