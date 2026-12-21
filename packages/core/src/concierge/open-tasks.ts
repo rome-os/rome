@@ -31,7 +31,11 @@ export async function conciergeOpenTasks(
     return of && of.status !== "ended" ? [{ ...task, status: of }] : [];
   });
   if (open.length === 0) return null;
-  // Rows come oldest first.
+  // Oldest first, a same-second tie by id: chat ids grow with time.
+  open.sort(
+    (a, b) =>
+      a.row.createdAt.getTime() - b.row.createdAt.getTime() || a.row.id.localeCompare(b.row.id),
+  );
   const older = Math.max(0, open.length - OPEN_TASKS_LISTED);
   const lines = open
     .slice(older)

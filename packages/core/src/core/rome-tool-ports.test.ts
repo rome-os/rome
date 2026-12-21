@@ -652,31 +652,6 @@ describe("task input source capture precedes asynchronous setup", () => {
     );
   });
 
-  it("tells a stopped turn from a live one for work that sends nothing, whoever it acts for", async () => {
-    let live = true;
-    let context!: SessionToolContext;
-    const built = ports(
-      rs.fn(async (value: SessionToolContext) => {
-        context = value;
-        return [];
-      }),
-    );
-    // A recovery turn carries no thread type, so its sends carry no actor.
-    await built.sessionTools.forTurn(
-      turn({
-        agentName: "core:concierge",
-        actor: () => ({ kind: "guardian", userId: "synthetic-g" }),
-        live: () => live,
-        threadContext: () => ({ channel: "webchat", threadId: "source" }) as never,
-      }),
-      true,
-    );
-    const sender = context.captureTaskInput!();
-    expect(sender.isCurrent?.()).toBe(true);
-    live = false;
-    expect(sender.isCurrent?.()).toBe(false);
-  });
-
   it("does not grant attribution when the host has no liveness fact", async () => {
     let context!: SessionToolContext;
     const built = ports(

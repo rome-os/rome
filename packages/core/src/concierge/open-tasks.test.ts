@@ -2,7 +2,7 @@ import { describe, expect, it } from "@rstest/core";
 import { OPEN_TASKS_LISTED, conciergeOpenTasks } from "./open-tasks.js";
 
 const task = (id: string, title: string, chatId: string, extra: Record<string, unknown> = {}) => ({
-  row: { id, title, summary: null, sessionId: `chat-${id}`, ...extra },
+  row: { id, title, summary: null, sessionId: `chat-${id}`, createdAt: new Date(0), ...extra },
   chat: { id: `chat-${id}`, name: title },
   conciergeChat: { id: chatId, name: "Main chat", main: true },
   owner: "guardian",
@@ -56,7 +56,7 @@ describe("conciergeOpenTasks", () => {
 
   it("lists the newest open tasks and counts the older ones past the limit", async () => {
     const many = Array.from({ length: OPEN_TASKS_LISTED + 2 }, (_, n) =>
-      task(`t${n}`, `Task ${n}`, "main"),
+      task(`t${n}`, `Task ${n}`, "main", { createdAt: new Date(n * 1000) }),
     );
     const open = await conciergeOpenTasks(
       {
@@ -76,6 +76,33 @@ describe("conciergeOpenTasks", () => {
     expect(lines).toHaveLength(OPEN_TASKS_LISTED + 1);
     expect(lines[0]).toBe("- t2 · Task 2 · active");
     expect(lines.at(-1)).toBe("2 older open tasks are not listed; chat_list shows them.");
+  });
+
+  it("keeps the newer of two tasks made in the same second at the cut", async () => {
+    // As the repository lists them: by second, then by id descending.
+    const rows = [
+      task("x1", "Newer", "main"),
+      task("x0", "Older", "main"),
+      ...Array.from({ length: OPEN_TASKS_LISTED - 1 }, (_, n) =>
+        task(`a${n}`, `Task ${n}`, "main", { createdAt: new Date((n + 1) * 1000) }),
+      ),
+    ];
+    const open = await conciergeOpenTasks(
+      {
+        conciergeChat: async (chatId: string) => ({ id: chatId }),
+        ownerOfChat: async () => "guardian",
+        deps: {
+          tasks: {
+            repo: { listForAgent: async () => rows },
+            statusOf: async (of: { id: string }[]) =>
+              new Map(of.map((row) => [row.id, { status: "active", laterAt: null }])),
+          },
+        },
+      } as never,
+      "main",
+    );
+    expect(open).toContain("- x1 · Newer · active");
+    expect(open).not.toContain("x0");
   });
 
   it("is null when every task ended, or for no Concierge chat", async () => {
