@@ -1731,16 +1731,18 @@ export class CodexAppServerProvider implements ModelProvider {
         // re-checked inside the lane because a queued snapshot would
         // otherwise run immediately after the failed revert that set it.
         const forkModel = stripLegacyReasoningSuffix(openParams.config.model);
-        let forkThreadConfiguration = buildThreadConfigurationOverrides(
-          openParams,
-          forkModel,
-          codexCompactionConfig(forkModel, this.options.loginKind?.(), this.options.compaction),
-        );
-        if (isolated) {
-          forkThreadConfiguration = constrainIsolatedFork(forkThreadConfiguration);
-        }
         const forkRes = await turnCoordinator.run(async () => {
           if (contaminatedReason) throw new Error(contaminatedReason);
+          // Built once the lane is free: a login change while the fork
+          // waited decides where the child compacts.
+          let forkThreadConfiguration = buildThreadConfigurationOverrides(
+            openParams,
+            forkModel,
+            codexCompactionConfig(forkModel, this.options.loginKind?.(), this.options.compaction),
+          );
+          if (isolated) {
+            forkThreadConfiguration = constrainIsolatedFork(forkThreadConfiguration);
+          }
           const nativeForkParams: ThreadForkParams = {
             threadId: source,
             lastTurnId: at.checkpointId,
