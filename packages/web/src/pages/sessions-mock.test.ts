@@ -79,7 +79,7 @@ test("a seeded chat serves its own transcript, and an unknown id is a 404", asyn
 async function metrics(ids: string[], range: "7d" | "30d" = "7d") {
   const body: SessionMetricsRequest = {
     scope: { time: { kind: "preset", value: range }, timeZone: "UTC", sessions: { ids } },
-    projections: [],
+    projections: [{ id: "breakdown", groupBy: "app", interval: "none", rankBy: "runs", limit: 50 }],
   };
   const response = await fetch(`${BASE}/api/sessions/metrics`, {
     method: "POST",
@@ -91,7 +91,14 @@ async function metrics(ids: string[], range: "7d" | "30d" = "7d") {
 }
 
 test("counts only selected sessions active in the overview window", async () => {
-  const { totals } = await metrics(["ses-whatsapp-dana", "ses-telegram-ines", "ses-email-invoice"]);
+  const { totals, projections } = await metrics([
+    "ses-whatsapp-dana",
+    "ses-telegram-ines",
+    "ses-email-invoice",
+  ]);
+  expect(projections).toEqual([
+    { id: "breakdown", groupBy: "app", interval: "none", rankBy: "runs", groups: [], buckets: [] },
+  ]);
   expect(totals).toMatchObject({
     sessionCount: 2,
     runCount: 10,

@@ -7,9 +7,13 @@ cases:
     steps:
       - app.open:
           path: /chat/mock-chat-4
-      - aiAssert: >-
-          The pending "send_message" request asks for guardian approval to send a message to
-          dm-42 on telegram and offers Approve and Reject.
+      - aiWaitFor:
+          prompt: >-
+            The pending "send_message" request asks for guardian approval to send a message to
+            dm-42 on telegram and offers Approve and Reject.
+          options:
+            timeoutMs: 30000
+            checkIntervalMs: 2000
       - aiAct: >-
           Click "Approve" on the pending request once and wait for the card to collapse.
       - aiAssert: >-

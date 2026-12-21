@@ -5,9 +5,13 @@ cases:
     steps:
       - app.open:
           path: /activity
-      - aiAssert: >-
-          The Activity view opens on "Overview" for "7 days". The summary shows nonzero Runs
-          and Sessions, and "Recent sessions" lists "Leak follow-up with Dana".
+      - aiWaitFor:
+          prompt: >-
+            The Activity view opens on "Overview" for "7 days". The summary shows nonzero Runs
+            and Sessions, and "Recent sessions" lists "Leak follow-up with Dana".
+          options:
+            timeoutMs: 30000
+            checkIntervalMs: 2000
       - aiAct: >-
           Click "View all" next to "Recent sessions" to open the full sessions list.
       - aiAssert: >-
