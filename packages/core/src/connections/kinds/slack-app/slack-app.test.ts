@@ -1643,6 +1643,52 @@ describe("Slack app reads Slack refused as too soon", () => {
     await expect(gate.run(async () => "page")).rejects.toThrow(/Try again in 90 seconds/);
   });
 
+  it("keeps Slack's cooldown when the retry is refused too", async () => {
+    rs.useFakeTimers();
+    onTestFinished(() => {
+      rs.useRealTimers();
+    });
+    rs.setSystemTime(0);
+    const asked: number[] = [];
+    const busy = () => {
+      asked.push(Date.now());
+      return new Promise<string>((_, reject) => {
+        setTimeout(() => reject(new SlackTooSoonError(asked.length === 1 ? 5_000 : 60_000)), 4_000);
+      });
+    };
+    const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
+    const refused = expect(gate.run(busy)).rejects.toBeInstanceOf(SlackTooSoonError);
+    await rs.advanceTimersByTimeAsync(13_000);
+    await refused;
+    const next = gate.run(async () => {
+      asked.push(Date.now());
+      return "page";
+    });
+    await rs.advanceTimersByTimeAsync(60_000);
+    await expect(next).resolves.toBe("page");
+    expect(asked).toEqual([0, 9_000, 73_000]);
+  });
+
+  it("refuses at once a read that arrives while a retry waits and would wait too long", async () => {
+    rs.useFakeTimers();
+    onTestFinished(() => {
+      rs.useRealTimers();
+    });
+    rs.setSystemTime(0);
+    let refuse = true;
+    const page = () => {
+      if (!refuse) return Promise.resolve("page");
+      refuse = false;
+      return Promise.reject(new SlackTooSoonError(60_000));
+    };
+    const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 90_000 });
+    const first = gate.run(page);
+    await rs.advanceTimersByTimeAsync(1_000);
+    await expect(gate.run(page)).rejects.toThrow(/Try again in 119 seconds/);
+    await rs.advanceTimersByTimeAsync(60_000);
+    await expect(first).resolves.toBe("page");
+  });
+
   it("refuses a read whose Retry-After would take it past its limit, without asking Slack again", async () => {
     const asked: number[] = [];
     const fetchImpl = (async () => {

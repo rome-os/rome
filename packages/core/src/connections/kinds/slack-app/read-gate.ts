@@ -70,13 +70,25 @@ export class SlackReadGate {
           this.#nextAt = Date.now() + intervalMs;
         }),
       ),
-      Effect.andThen(Effect.tryPromise({ try: call, catch: (error) => error })),
+      Effect.andThen(
+        Effect.tryPromise({ try: call, catch: (error) => error }).pipe(
+          Effect.tapError((error) =>
+            Effect.sync(() => {
+              if (error instanceof SlackTooSoonError) {
+                this.#nextAt = Date.now() + error.retryAfterMs;
+              }
+            }),
+          ),
+        ),
+      ),
     );
     const read = ask.pipe(
       Effect.catchIf(
         (error) => error instanceof SlackTooSoonError,
-        (error) => {
-          this.#nextAt = Date.now() + (error as SlackTooSoonError).retryAfterMs;
+        () => {
+          // The retry waits for a turn again, so reads arriving meanwhile count it.
+          queued = true;
+          this.#queued++;
           return ask;
         },
       ),
