@@ -358,7 +358,7 @@ import {
   watchProvidersOf,
 } from "./concierge/following.js";
 import { ConnectionSuggestions } from "./concierge/suggestions.js";
-import { ConnectOrigins } from "./connections/connect-origins.js";
+import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
 import {
   type GrantAccount,
   ConnectionRegistry,
@@ -806,11 +806,13 @@ async function main() {
   const announceConnected = (
     connectionKind: string,
     connectionId: string,
-    profile: ProfileRecord | undefined,
-    account: GrantAccount | undefined,
+    event: { profile?: ProfileRecord; account?: GrantAccount; origin?: ConnectOrigin },
     reconnected = false,
   ) => {
-    const origin = connectOrigins.take(connectionKind);
+    const { profile, account } = event;
+    // A setup's grant carries where it started; a connect through Rome
+    // Cloud's own pages left it here.
+    const origin = event.origin ?? connectOrigins.take(connectionKind);
     setImmediate(() => {
       const descriptor = connectionRegistry.getDescriptor(connectionKind);
       if (!connectionSuggestions || !descriptor) return;
@@ -856,7 +858,7 @@ async function main() {
         case "connected": {
           const record = event.connection;
           if (event.granted) {
-            announceConnected(record.connectionKind, record.id, event.profile, event.account);
+            announceConnected(record.connectionKind, record.id, event);
           }
           if (!talks(record.connectionKind)) return;
           const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
@@ -876,13 +878,7 @@ async function main() {
         }
         case "fixed":
           // A reconnect offers nothing again, but the chat it started from hears of it.
-          announceConnected(
-            connection.connectionKind,
-            connection.id,
-            event.profile,
-            event.account,
-            true,
-          );
+          announceConnected(connection.connectionKind, connection.id, event, true);
           if (!talks(connection.connectionKind) || !event.account) return;
           channelRecords.ensureAccount(tx, connection, event.account, new Date());
           connectedAccounts.add(
@@ -998,7 +994,6 @@ async function main() {
   const setupManager = new SetupManager({
     registry: connectionRegistry,
     participant: ownAccountConnected(),
-    origins: connectOrigins,
   });
   // Descriptors are registered LATER (before registry.load(), just above the
   // Talk runtime) so their factories can be threaded the runtime

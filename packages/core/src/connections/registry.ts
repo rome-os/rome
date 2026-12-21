@@ -3,6 +3,7 @@
 import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { Effect } from "effect";
 import type { DrizzleTx } from "../db/index.js";
+import type { ConnectOrigin } from "./connect-origins.js";
 import { createLogger, type Logger } from "../logger.js";
 import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
@@ -96,6 +97,9 @@ export interface GiveGrantOptions {
    *  so it may read and write the database but must call no registry
    *  command, which would wait for the turn it runs in. */
   wanted?: () => boolean | Promise<boolean>;
+  /** Where the connect that gives this grant started, read in the grant's
+   *  turn and carried by the event it raises. */
+  origin?: () => ConnectOrigin | undefined;
 }
 
 export interface ConnectionRegistryDeps {
@@ -619,13 +623,15 @@ export class ConnectionRegistry {
 
     // One transaction spanning every durable write of the grant: mint (if a
     // placeholder), the credential/profile, and the caller's participant.
+    const origin = opts.origin?.();
+    const from = origin ? { origin } : {};
     const write = (tx: DrizzleTx) => {
       this.store.save(tx, { ...record, grant: grantValue });
       this.raise(
         tx,
         minting
-          ? { kind: "connected", connection: record, profile, account, granted: true }
-          : { kind: "fixed", connection: { id, connectionKind }, profile, account },
+          ? { kind: "connected", connection: record, profile, account, granted: true, ...from }
+          : { kind: "fixed", connection: { id, connectionKind }, profile, account, ...from },
       );
       opts.inTx?.(tx);
     };

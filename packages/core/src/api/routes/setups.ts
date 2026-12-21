@@ -234,7 +234,6 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         cid: resumed.cid,
         connectionKind: resumed.connectionKind,
         service: resumed.connectionKind,
-        ...(resumed.returnOrigin ? { returnOrigin: resumed.returnOrigin } : {}),
         ...outcome,
         state: wireState(outcome.state),
       },

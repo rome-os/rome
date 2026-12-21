@@ -105,18 +105,28 @@ export class SetupSession {
     return this.#terminal;
   }
 
+  /** The form or link the setup waits on now, by identity, or null. An
+   *  answer passes the one its sender saw, and is refused once that one has
+   *  passed. */
+  get asking(): object | null {
+    return this.#pending;
+  }
+
   /** Feed the guardian's answers to a coroutine suspended at `prompt`. Idempotent
    *  against late/double delivery: a call when not awaiting input is rejected
    *  (`accepted: false`) rather than mis-applied. Resolves once the coroutine has
    *  settled at its next stable state (which may be a re-prompt carrying a
    *  validation error, the next view, or a terminal state). */
-  provideInput(answers: Record<string, string>): Promise<SetupInputOutcome> {
-    return this.#resume("input", answers);
+  provideInput(answers: Record<string, string>, asked?: object | null): Promise<SetupInputOutcome> {
+    return this.#resume("input", answers, asked);
   }
 
   /** Feed the return-leg payload to a coroutine suspended at `redirect`. */
-  provideReturn(payload: Record<string, string>): Promise<SetupInputOutcome> {
-    return this.#resume("redirect", payload);
+  provideReturn(
+    payload: Record<string, string>,
+    asked?: object | null,
+  ): Promise<SetupInputOutcome> {
+    return this.#resume("redirect", payload, asked);
   }
 
   /** Cancel the setup: abort the signal (interrupting any in-flight
@@ -136,7 +146,11 @@ export class SetupSession {
     return this.#state;
   }
 
-  async #resume(kind: PendingKind, answers: Record<string, string>): Promise<SetupInputOutcome> {
+  async #resume(
+    kind: PendingKind,
+    answers: Record<string, string>,
+    asked?: object | null,
+  ): Promise<SetupInputOutcome> {
     if (this.#terminal) {
       return { accepted: false, reason: "Setup already finished.", state: this.#state };
     }
@@ -144,6 +158,9 @@ export class SetupSession {
     if (!pending || pending.kind !== kind) {
       const reason = kind === "input" ? "Not awaiting input." : "Not awaiting a redirect return.";
       return { accepted: false, reason, state: this.#state };
+    }
+    if (asked !== undefined && asked !== pending) {
+      return { accepted: false, reason: "That step has passed.", state: this.#state };
     }
     const parked = this.#nextPark();
     this.#pending = null;

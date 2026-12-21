@@ -8,7 +8,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import type { DrizzleTx } from "../../db/index.js";
 import { createTestDb } from "../../test/db.js";
-import { ConnectOrigins } from "../connect-origins.js";
+import type { ConnectOrigin } from "../connect-origins.js";
 import { GrantNotWanted } from "../errors.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
@@ -56,6 +56,7 @@ const mkConn = (id: string, service = "discord"): Connection =>
  *  tests). `mint` stands in for the placeholder mint so the tests can assert
  *  whether a connection was created. */
 function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
+  const origins: Array<ConnectOrigin | undefined> = [];
   const imports: Array<{
     id: string;
     grant: string;
@@ -104,11 +105,12 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
         // The atomic write: record the credential, then run the joined write
         // exactly as the real `grant` does inside its transaction.
         imports.push({ id: conn.id, grant, credential, profile });
+        origins.push(opts?.origin?.());
         opts?.inTx?.(FAKE_TX);
         return conn;
       }),
   };
-  return { registry, imports, connect: mint };
+  return { registry, imports, origins, connect: mint };
 }
 
 /** A participant that records each connect it joins and the write it ran. */
@@ -237,10 +239,9 @@ describe("SetupManager", () => {
     expect(imports).toEqual([]);
   });
 
-  it("announces each setup's connect where that setup started, whichever started last", async () => {
-    const { registry } = fakeRegistry(discordSetup, [mkConn("conn-A"), mkConn("conn-B")]);
-    const origins = new ConnectOrigins();
-    const mgr = new SetupManager({ registry, origins });
+  it("gives each setup's grant where that setup started, whichever started last", async () => {
+    const { registry, origins } = fakeRegistry(discordSetup, [mkConn("conn-A"), mkConn("conn-B")]);
+    const mgr = new SetupManager({ registry });
     const a = await mgr.start({ connectionKind: "discord", connectionId: "conn-A" }, "bot", {
       origin: { owner: "guardian", chatId: "chat-a" },
     });
@@ -248,9 +249,69 @@ describe("SetupManager", () => {
       origin: { owner: "guardian", chatId: "chat-b" },
     });
     await mgr.provideInput(a.cid, { token: "abc" });
-    expect(origins.take("discord")).toEqual({
-      owner: "guardian",
-      chatId: "chat-a",
+    expect(origins).toEqual([{ owner: "guardian", chatId: "chat-a" }]);
+  });
+
+  it("grants when the cancel is posted after the setup's grant", async () => {
+    const { registry, imports } = fakeRegistry(discordSetup);
+    const mgr = new SetupManager({ registry });
+    const started = await mgr.start(PLACEHOLDER, "bot");
+    const granting = rs.spyOn(registry, "giveGrant");
+    const input = mgr.provideInput(started.cid, { token: "abc" })!;
+    await rs.waitFor(() => expect(granting).toHaveBeenCalled());
+    const cancelled = mgr.cancel(started.cid)!;
+    expect((await input).state.status).toBe("done");
+    expect((await cancelled).status).toBe("done");
+    expect(imports).toHaveLength(1);
+  });
+
+  it("refuses a second answer sent for a form the first one already answered", async () => {
+    const answered: string[] = [];
+    const { registry } = fakeRegistry(async (interact) => {
+      for (const step of ["mode", "secret"]) {
+        const { value } = await interact.prompt({
+          fields: [{ name: "value", label: step, secret: false }],
+        });
+        answered.push(`${step}=${value}`);
+      }
+      return { credential: CRED };
+    });
+    const mgr = new SetupManager({ registry });
+    const started = await mgr.start(PLACEHOLDER, "bot");
+    const first = mgr.provideInput(started.cid, { value: "manual" })!;
+    const repeat = mgr.provideInput(started.cid, { value: "manual" })!;
+    expect((await first).accepted).toBe(true);
+    expect(await repeat).toMatchObject({ accepted: false, state: { status: "awaiting-input" } });
+    expect(answered).toEqual(["mode=manual"]);
+  });
+
+  it("cancels the setup a start posted before the cancel installed", async () => {
+    const { registry } = fakeRegistry(discordSetup, [mkConn("conn-A")]);
+    const mgr = new SetupManager({ registry });
+    const target = { connectionKind: "discord", connectionId: "conn-A" };
+    const first = await mgr.start(target, "bot");
+    const forced = mgr.start(target, "bot", { force: true });
+    const cancelled = mgr.cancelActive("discord", "conn-A", "bot");
+    const second = await forced;
+    await cancelled;
+    expect(mgr.state(first.cid)).toEqual({ status: "cancelled" });
+    expect(mgr.state(second.cid)).toEqual({ status: "cancelled" });
+    expect(mgr.activeFor("conn-A", "bot")).toBeNull();
+  });
+
+  it("sends a return leg back to the page of the start before it", async () => {
+    const { registry } = fakeRegistry(async (interact) => {
+      await interact.redirect("https://broker.example/authorize?state=s1");
+      return { credential: CRED };
+    });
+    const mgr = new SetupManager({ registry });
+    await mgr.start(PLACEHOLDER, "bot", { returnOrigin: "https://old.example" });
+    const reattached = mgr.start(PLACEHOLDER, "bot", { returnOrigin: "https://new.example" });
+    const resumed = mgr.provideReturnByState("s1", { state: "s1" })!;
+    await reattached;
+    expect(await resumed.outcome).toMatchObject({
+      accepted: true,
+      returnOrigin: "https://new.example",
     });
   });
 
@@ -269,11 +330,11 @@ describe("SetupManager", () => {
     const { registry } = fakeRegistry(discordSetup, [mkConn("conn-A")]);
     const mgr = new SetupManager({ registry });
     const started = await mgr.start({ connectionKind: "discord", connectionId: "conn-A" }, "bot");
-    await mgr.cancelActive("conn-A", "bot");
+    await mgr.cancelActive("discord", "conn-A", "bot");
     expect(mgr.state(started.cid)).toEqual({ status: "cancelled" });
     expect(mgr.activeFor("conn-A", "bot")).toBeNull();
     // No-op when nothing is active.
-    await expect(mgr.cancelActive("conn-A", "bot")).resolves.toBeNull();
+    await expect(mgr.cancelActive("discord", "conn-A", "bot")).resolves.toBeNull();
   });
 
   it("serializes concurrent forced starts so exactly one setup stays active", async () => {

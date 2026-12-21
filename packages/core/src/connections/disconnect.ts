@@ -30,7 +30,7 @@ export async function disconnectConnection(
   const connection = registry.all().find((c) => c.id === connectionId);
   if (!connection) return { status: "not-found" };
   for (const grant of setups ? Object.keys(connection.auth.grants()) : []) {
-    await setups?.cancelActive(connection.id, grant);
+    await setups?.cancelActive(connection.connectionKind, connection.id, grant);
   }
   // Another disconnect, such as a second click, ended it during the cancel.
   if (!registry.all().some((c) => c.id === connectionId)) {
