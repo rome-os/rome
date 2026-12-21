@@ -1,8 +1,8 @@
 // pnpm task-depth:stats — how each task depth does in use, from rome-obs and,
 // for redone tasks, the Rome database. docs/domains/agents.md#task-depth
 
-import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
+import Database from "better-sqlite3";
 import {
   DEFAULT_STATS_OPTIONS,
   type DepthEvent,
@@ -63,21 +63,21 @@ async function query(sql: string): Promise<Record<string, unknown>[]> {
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-/** The name and source message of each task chat, from the instance's database. */
+/** The name of each task chat and the guardian messages made into it, from the instance's database. */
 function readTaskInfo(path: string, tasks: string[]): Map<string, TaskInfo> {
-  // better-sqlite3 is a dependency of core, not of the workspace root.
-  const require = createRequire(new URL("../../packages/core/package.json", import.meta.url));
-  const Database = require("better-sqlite3") as typeof import("better-sqlite3");
   const db = new Database(path, { readonly: true, fileMustExist: true });
   try {
     const info = new Map<string, TaskInfo>();
-    const read = db.prepare(
-      `SELECT r.name AS title, t.source_message_id AS source
-       FROM task_chats t JOIN rome_sessions r ON r.id = t.session_id WHERE t.session_id = ?`,
+    const name = db.prepare("SELECT name FROM rome_sessions WHERE id = ?");
+    // Every message the task was made for, as its start may move to a follow-up.
+    const messages = db.prepare(
+      "SELECT chat_id || ':' || message_key AS message FROM concierge_message_tasks WHERE task_chat_id = ?",
     );
     for (const task of tasks) {
-      const row = read.get(task) as { title: string; source: number | null } | undefined;
-      if (row) info.set(task, { title: row.title, sourceMessageId: row.source });
+      const row = name.get(task) as { name: string } | undefined;
+      if (!row) continue;
+      const keys = (messages.all(task) as { message: string }[]).map((m) => m.message);
+      info.set(task, { title: row.name, messages: keys });
     }
     return info;
   } finally {

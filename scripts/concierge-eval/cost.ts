@@ -115,7 +115,7 @@ function side(rows: CostRow[]): CostSide {
 }
 
 /** A model turn of the play, with the chat and the side it counts for. */
-type OwnTurn = CostRow & { side: "concierge" | "task"; chat: string };
+type OwnTurn<R extends CostRow = CostRow> = R & { side: "concierge" | "task"; chat: string };
 
 /**
  * The play's own model turns, each with the side it counts for. `concierge`
@@ -127,12 +127,12 @@ type OwnTurn = CostRow & { side: "concierge" | "task"; chat: string };
  * chat never counts, and one that names none counts only on a trace of this
  * play's task chats.
  */
-export function ownTurns(
-  rows: CostRow[],
+export function ownTurns<R extends CostRow>(
+  rows: R[],
   concierge: string,
   tasks: string[],
   skipTurns: string[] = [],
-): OwnTurn[] {
+): OwnTurn<R>[] {
   const conciergeKey = `webchat:${concierge}`;
   const taskKeys = new Set(tasks.map((id) => `webchat:${id}`));
   const root = (r: CostRow) => (r.thread ? walkToRoot(r.thread).stored : "");
@@ -140,7 +140,7 @@ export function ownTurns(
     rows.filter((r) => taskKeys.has(root(r))).map((r) => [r.trace, root(r)] as const),
   );
   const skip = new Set(skipTurns);
-  return rows.flatMap((r): OwnTurn[] => {
+  return rows.flatMap((r): OwnTurn<R>[] => {
     if (r.name !== "model.turn" || skip.has(r.turn)) return [];
     const chat = root(r) || taskTraces.get(r.trace) || "";
     if (chat === conciergeKey) return [{ ...r, side: "concierge", chat }];

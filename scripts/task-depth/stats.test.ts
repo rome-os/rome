@@ -109,8 +109,20 @@ describe("depthStats", () => {
     expect(standard.usd?.mean).toBeCloseTo(2.25);
     expect(standard.redone).toBeNull();
     expect(stats.byTurn).toEqual([
-      { depth: "standard", effort: "medium", turns: 2, usd: 1.5 },
-      { depth: "deep", effort: "high", turns: 1, usd: 3 },
+      { depth: "standard", effort: "medium", turns: 2, priced: 2, usd: 1.5 },
+      { depth: "deep", effort: "high", turns: 1, priced: 1, usd: 3 },
+    ]);
+  });
+
+  it("counts the turn a move started at the new depth, though the move's line came after it", () => {
+    const stats = depthStats(
+      [event({ at: 0 }), event({ at: 2 * HOUR, via: "chat_send", depth: "deep", effort: "high" })],
+      [turn({ at: 1_000 }), turn({ trace: "tr2", at: 2 * HOUR - 5_000 })],
+      null,
+    );
+    expect(stats.byTurn.map((row) => [row.depth, row.turns])).toEqual([
+      ["standard", 1],
+      ["deep", 1],
     ]);
   });
 
@@ -148,15 +160,35 @@ describe("depthStats", () => {
     );
     const standard = stats.byStart.find((row) => row.depth === "standard")!;
     expect(standard.usd).toMatchObject({ mean: 2, priced: 1 });
+    expect(stats.byTurn).toEqual([
+      { depth: "standard", effort: "medium", turns: 2, priced: 1, usd: 2 },
+    ]);
+    expect(statsMarkdown(stats, { since: "2026-12-07", instances: 1 })).toContain(
+      "| standard | medium | 2 | $2.00 (1 priced) | $2.00 |",
+    );
+  });
+
+  it("prices no task with a turn its provider did not account for, or with no turn yet", () => {
+    const stats = depthStats(
+      [event({ task: "t1" }), event({ task: "t2" }), event({ task: "t3" })],
+      [
+        turn({ thread: "webchat:t1", accounted: false, costUsd: 0 }),
+        turn({ thread: "webchat:t3", trace: "x", costUsd: 1 }),
+      ],
+      null,
+    );
+    expect(stats.tasks.map((task) => task.usd)).toEqual([null, null, 1]);
+    const standard = stats.byStart.find((row) => row.depth === "standard")!;
+    expect(standard).toMatchObject({ tasks: 3, usd: { mean: 1, priced: 1 } });
   });
 
   it("counts a task as redone by a later one from the same chat on a like name, not by a split of the same request", () => {
     const info = new Map<string, TaskInfo>([
-      ["t1", { title: "调研：任务分档的业界做法", sourceMessageId: 1 }],
-      ["t2", { title: "任务分档的业界做法（第二轮调研）", sourceMessageId: 2 }],
-      ["t3", { title: "写周报", sourceMessageId: 3 }],
-      ["t4", { title: "调研：任务分档的业界做法 第二部分", sourceMessageId: 3 }],
-      ["t5", { title: "写周报 改", sourceMessageId: 3 }],
+      ["t1", { title: "调研：任务分档的业界做法", messages: ["c1:m1"] }],
+      ["t2", { title: "任务分档的业界做法（第二轮调研）", messages: ["c1:m2"] }],
+      ["t3", { title: "写周报", messages: ["c1:m3"] }],
+      ["t4", { title: "调研：任务分档的业界做法 第二部分", messages: ["c1:m3"] }],
+      ["t5", { title: "写周报 改", messages: ["c1:m3"] }],
     ]);
     const stats = depthStats(
       [
@@ -170,14 +202,40 @@ describe("depthStats", () => {
       info,
     );
     expect(stats.redone?.map((pair) => [pair.earlier, pair.later])).toEqual([["t1", "t2"]]);
-    expect(stats.byStart.find((row) => row.depth === "standard")?.redone).toBe(1);
-    expect(stats.byStart.find((row) => row.depth === "quick")?.redone).toBe(0);
+    expect(stats.byStart.find((row) => row.depth === "standard")?.redone).toEqual({
+      redone: 1,
+      named: 3,
+    });
+    expect(stats.byStart.find((row) => row.depth === "quick")?.redone).toEqual({
+      redone: 0,
+      named: 2,
+    });
+  });
+
+  it("rates redos only among the tasks the database names", () => {
+    const info = new Map<string, TaskInfo>([
+      ["t1", { title: "fix the login bug", messages: ["c1:m1"] }],
+      ["t2", { title: "fix the login bug again", messages: ["c1:m2"] }],
+    ]);
+    const others = ["a", "b", "c", "d"].map((task) =>
+      event({ task, concierge: "elsewhere", at: HOUR }),
+    );
+    const stats = depthStats(
+      [event({ task: "t1", at: 0 }), event({ task: "t2", at: HOUR }), ...others],
+      [],
+      info,
+    );
+    const standard = stats.byStart.find((row) => row.depth === "standard")!;
+    expect(standard).toMatchObject({ tasks: 6, redone: { redone: 1, named: 2 } });
+    expect(statsMarkdown(stats, { since: "2026-12-07", instances: 2 })).toContain(
+      "| 1 (50%) of 2 named |",
+    );
   });
 
   it("counts no redo past the window", () => {
     const info = new Map<string, TaskInfo>([
-      ["t1", { title: "fix the login bug", sourceMessageId: 1 }],
-      ["t2", { title: "fix the login bug", sourceMessageId: 2 }],
+      ["t1", { title: "fix the login bug", messages: ["c1:m1"] }],
+      ["t2", { title: "fix the login bug", messages: ["c1:m2"] }],
     ]);
     const stats = depthStats(
       [event({ task: "t1", at: 0 }), event({ task: "t2", at: 8 * 24 * HOUR })],
@@ -199,8 +257,8 @@ describe("nameSimilarity", () => {
 describe("statsMarkdown", () => {
   it("prints the names of redone tasks only when asked", () => {
     const info = new Map<string, TaskInfo>([
-      ["t1", { title: "fix the login bug", sourceMessageId: 1 }],
-      ["t2", { title: "fix the login bug again", sourceMessageId: 2 }],
+      ["t1", { title: "fix the login bug", messages: ["c1:m1"] }],
+      ["t2", { title: "fix the login bug again", messages: ["c1:m2"] }],
     ]);
     const stats = depthStats(
       [event({ task: "t1", at: 0 }), event({ task: "t2", at: HOUR })],
@@ -213,7 +271,7 @@ describe("statsMarkdown", () => {
       '"fix the login bug"',
     );
     expect(statsMarkdown(stats, meta)).toContain(
-      "| standard | 2 | $0.25 / $0.00 / $0.50 | 0 (0%) | 1 (50%) | – |",
+      "| standard | 2 | $0.50 / $0.50 / $0.50 (1 priced) | 0 (0%) | 1 (50%) | – |",
     );
   });
 });

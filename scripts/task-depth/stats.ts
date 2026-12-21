@@ -4,8 +4,7 @@
 // already records: the `concierge.task_depth` log line of each start and move,
 // and the `model.turn` span of each turn. docs/domains/agents.md#task-depth
 
-import { walkToRoot } from "../../packages/core/src/agent/domain/session-parent.js";
-import { type CostRow, turnUsd } from "../concierge-eval/cost.js";
+import { type CostRow, ownTurns, turnUsd } from "../concierge-eval/cost.js";
 
 export const DEPTHS = ["quick", "standard", "deep"] as const;
 export type Depth = (typeof DEPTHS)[number];
@@ -31,10 +30,11 @@ export type TurnRow = CostRow & {
   ms: number;
 };
 
-/** What the Rome database holds about a task: its chat's name and the message it came from. */
+/** What the Rome database holds about a task: its chat's name and the Concierge chat messages made into it. */
 export interface TaskInfo {
   title: string;
-  sourceMessageId: number | null;
+  /** Keys of the guardian messages it was started or followed up for. */
+  messages: string[];
 }
 
 export interface StatsOptions {
@@ -44,12 +44,18 @@ export interface StatsOptions {
   redoWindowMs: number;
   /** How alike two names must be, 0 to 1, to count as the same work. */
   redoSimilarity: number;
+  /**
+   * A move's line is logged once its message is delivered, so a turn that
+   * starts this much before it is the one the move started.
+   */
+  moveGraceMs: number;
 }
 
 export const DEFAULT_STATS_OPTIONS: StatsOptions = {
   fastCalls: 5,
   redoWindowMs: 7 * 24 * 60 * 60 * 1000,
   redoSimilarity: 0.5,
+  moveGraceMs: 30_000,
 };
 
 export interface TaskStat {
@@ -60,7 +66,11 @@ export interface TaskStat {
   /** The depth it ended at: higher than it started when it was moved up. */
   depth: Depth;
   movedUp: boolean;
-  /** Dollars, all of its turns at every depth; null when a turn ran on a model without rates. */
+  /**
+   * Dollars, all of its turns at every depth; null when it has no turn yet,
+   * as a scheduled task before its first run, or a turn its provider did not
+   * account for or Rome has no rates for.
+   */
   usd: number | null;
   calls: number;
   turns: number;
@@ -73,8 +83,8 @@ export interface DepthRow {
   /** Per task, of the tasks whose every turn could be priced. */
   usd: { mean: number; p50: number; p90: number; priced: number } | null;
   movedUp: number;
-  /** Null without task names to compare. */
-  redone: number | null;
+  /** Of the tasks the database names; null without the database. */
+  redone: { redone: number; named: number } | null;
   /** Deep tasks only. */
   endedFast: number | null;
 }
@@ -83,6 +93,8 @@ export interface TurnDepthRow {
   depth: Depth;
   effort: string;
   turns: number;
+  /** The turns that could be priced, and what they cost. */
+  priced: number;
   usd: number;
 }
 
@@ -120,35 +132,26 @@ export function depthEventOf(row: Record<string, unknown>): DepthEvent | null {
 const percentile = (sorted: number[], p: number) =>
   sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))] ?? 0;
 
-/** The turn's dollars: the provider's own estimate, else Rome's rates; null when neither prices it. */
+/**
+ * The turn's dollars: the provider's own estimate, else Rome's rates; null
+ * when the provider did not account for the turn or neither prices it.
+ */
 function usdOf(row: TurnRow): number | null {
+  if (!row.accounted) return null;
   if (row.costUsd > 0) return row.costUsd;
   const usd = turnUsd(row);
   return usd ? usd.input + usd.cacheRead + usd.cacheWrite + usd.output : null;
 }
 
 /**
- * The task chat each turn counts for: the one its thread key leads to, a
- * subagent's included. A turn that names no chat counts for the task chat
- * whose turn shares its trace; one that names another chat, such as the
- * Concierge's, counts for none.
+ * The task chat each turn counts for, by the rule of the eval's cost report
+ * (`ownTurns`): its thread key's root, a subagent's included, else the task
+ * chat whose turn shares its trace.
  */
 export function turnsByTask(turns: TurnRow[], tasks: Set<string>): Map<string, TurnRow[]> {
-  const taskOf = (thread: string) => {
-    if (!thread) return null;
-    const root = walkToRoot(thread).stored;
-    const id = root.startsWith("webchat:") ? root.slice("webchat:".length) : null;
-    return id && tasks.has(id) ? id : null;
-  };
-  const traceTask = new Map<string, string>();
-  for (const row of turns) {
-    const task = taskOf(row.thread);
-    if (task) traceTask.set(row.trace, task);
-  }
   const byTask = new Map<string, TurnRow[]>();
-  for (const row of turns) {
-    const task = row.thread ? taskOf(row.thread) : (traceTask.get(row.trace) ?? null);
-    if (!task) continue;
+  for (const row of ownTurns(turns, "", [...tasks])) {
+    const task = row.chat.slice("webchat:".length);
     const list = byTask.get(task) ?? [];
     list.push(row);
     byTask.set(task, list);
@@ -177,8 +180,8 @@ export function nameSimilarity(a: string, b: string): number {
 
 /**
  * Tasks whose work was started again as a new task: a later task from the
- * same Concierge chat, within the window, on a like name, that did not come
- * from the same message (one request split into parts is no redo). Each
+ * same Concierge chat, within the window, on a like name, that shares no
+ * guardian message with it (one request split into parts is no redo). Each
  * earlier task counts once, with the likest later one.
  */
 export function redonePairs(
@@ -197,7 +200,7 @@ export function redonePairs(
       if (later.concierge !== earlier.concierge) continue;
       const b = info.get(later.task);
       if (!b) continue;
-      if (a.sourceMessageId !== null && a.sourceMessageId === b.sourceMessageId) continue;
+      if (a.messages.some((key) => b.messages.includes(key))) continue;
       const similarity = nameSimilarity(a.title, b.title);
       if (similarity < options.redoSimilarity) continue;
       if (!best || similarity > best.similarity) {
@@ -219,7 +222,8 @@ export function redonePairs(
  * The stats of the tasks the events started. A task counts from its
  * `chat_start` line, so one started before the window, or before depths
  * were logged, is left out. A turn runs at the depth of the latest line at
- * or before its start: a move reaches the turns that start after it.
+ * or before its start, a move's line counting from `moveGraceMs` before it:
+ * a move reaches the turns that start after it.
  */
 export function depthStats(
   events: DepthEvent[],
@@ -240,20 +244,29 @@ export function depthStats(
   for (const [task, list] of started) {
     const start = list[0]!;
     const rows = taskTurns.get(task) ?? [];
-    let usd: number | null = 0;
+    let usd: number | null = rows.length ? 0 : null;
     for (const row of rows) {
       const cost = usdOf(row);
       usd = cost === null || usd === null ? null : usd + cost;
-      const at = [...list].reverse().find((event) => event.at <= row.at) ?? start;
+      const at =
+        [...list]
+          .reverse()
+          .find(
+            (event) => event.at - (event.via === "chat_send" ? options.moveGraceMs : 0) <= row.at,
+          ) ?? start;
       const key = `${at.depth}\u0000${at.effort ?? "?"}`;
       const line = byTurn.get(key) ?? {
         depth: at.depth,
         effort: at.effort ?? "?",
         turns: 0,
+        priced: 0,
         usd: 0,
       };
       line.turns += 1;
-      line.usd += cost ?? 0;
+      if (cost !== null) {
+        line.priced += 1;
+        line.usd += cost;
+      }
       byTurn.set(key, line);
     }
     const top = list.reduce(
@@ -293,7 +306,12 @@ export function depthStats(
           }
         : null,
       movedUp: own.filter((task) => task.movedUp).length,
-      redone: redone ? own.filter((task) => redoneTasks.has(task.task)).length : null,
+      redone: info
+        ? {
+            redone: own.filter((task) => redoneTasks.has(task.task)).length,
+            named: own.filter((task) => info.has(task.task)).length,
+          }
+        : null,
       endedFast:
         depth === "deep"
           ? own.filter((task) => task.turns > 0 && task.calls <= options.fastCalls).length
@@ -335,7 +353,11 @@ export function statsMarkdown(
           ? `${usd(row.usd.mean)} / ${usd(row.usd.p50)} / ${usd(row.usd.p90)}${row.usd.priced < row.tasks ? ` (${row.usd.priced} priced)` : ""}`
           : "–",
         row.depth === "deep" ? "–" : share(row.movedUp, row.tasks),
-        row.redone === null ? "needs --db" : share(row.redone, row.tasks),
+        row.redone === null
+          ? "needs --db"
+          : row.redone.named
+            ? `${share(row.redone.redone, row.redone.named)}${row.redone.named < row.tasks ? ` of ${row.redone.named} named` : ""}`
+            : "none named",
         row.endedFast === null ? "–" : share(row.endedFast, row.tasks),
       ];
       return `| ${cells.join(" | ")} |`;
@@ -343,10 +365,12 @@ export function statsMarkdown(
     "",
     "| Turn ran at | Effort | Turns | Cost | Cost per turn |",
     "|---|---|---|---|---|",
-    ...stats.byTurn.map(
-      (row) =>
-        `| ${row.depth} | ${row.effort} | ${row.turns} | ${usd(row.usd)} | ${usd(row.turns ? row.usd / row.turns : 0)} |`,
-    ),
+    ...stats.byTurn.map((row) => {
+      const partial = row.priced < row.turns ? ` (${row.priced} priced)` : "";
+      const cost = row.priced ? `${usd(row.usd)}${partial}` : "–";
+      const perTurn = row.priced ? usd(row.usd / row.priced) : "–";
+      return `| ${row.depth} | ${row.effort} | ${row.turns} | ${cost} | ${perTurn} |`;
+    }),
   ];
   if (stats.redone?.length) {
     lines.push(
