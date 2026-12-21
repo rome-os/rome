@@ -205,10 +205,11 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
     }
   });
 
-  // Rehydration detects expiry at load and renews. DrizzleConnectionsRepository reconstitutes
+  // Load reads only the store: an expired credential loads as it is, and the
+  // renewal pass renews it. DrizzleConnectionsRepository reconstitutes
   // PersistedCredential.expiresAt back into a Date (the credential column is JSON, so
-  // SQLite hands back an ISO string) so isExpired() sees the same shape as in-memory.
-  it("expired credential at load: renewable scheme → renewed at load", async () => {
+  // SQLite hands back an ISO string), so the pass sees it as expiring.
+  it("expired credential at load: loads without renewing, and the renewal pass renews it", async () => {
     const { db, close } = createTestDb();
     try {
       // Build a descriptor with a renewable scheme (1 success)
@@ -227,7 +228,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       await registryA.giveGrant(connA.connectionKind, connA.id, "user", expiredCred);
       const connAId = connA.id;
 
-      // Registry B: load — should renew expired credential at load
+      // Registry B: load keeps the expired credential and calls no renewer.
       const ledgerB = new DrizzleConnectionsRepository(db);
       const {
         descriptor: desc2,
@@ -241,13 +242,14 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       await registryB.load();
 
       const connB = registryB.get(connAId);
-      // After renewal at load, act should be unlocked
-      expect(connB.act).not.toBeNull();
       expect(connB.status().act).toEqual({ state: "unlocked" });
-      // scheme2 must have been called to renew
-      expect(scheme2.renewsRemaining).toBe(0); // was 1, spent 1 on renewal at load
-      // actorFactory should have one instance (built after successful renewal)
-      expect(af2.instances).toHaveLength(1);
+      expect(scheme2.renewsRemaining).toBe(1);
+
+      await registryB.renewExpiring(60_000);
+      expect(scheme2.renewsRemaining).toBe(0);
+      expect(connB.auth.grants()["user"]).toBe("authorized");
+      expect(connB.act).not.toBeNull();
+      expect(af2.instances.length).toBeGreaterThanOrEqual(1);
       // Suppress unused var for actorFactory (registryA side)
       void actorFactory;
     } finally {
@@ -255,9 +257,9 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
     }
   });
 
-  // A "needs-fix" scheme can't renew a past-expiry credential at load, so it degrades —
-  // exercising the same DrizzleConnectionsRepository date reconstitution as the renewable case above.
-  it("expired credential at load: fix scheme → degraded at load", async () => {
+  // A "needs-fix" scheme refuses to renew the expired credential load kept, so
+  // the renewal pass breaks the grant.
+  it("expired credential at load: a refused renewal on the pass breaks it", async () => {
     const { db, close } = createTestDb();
     try {
       // renewableAct with successCount=0 → always fix on renew
@@ -276,7 +278,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       await registryA.giveGrant(connA.connectionKind, connA.id, "user", expiredCred);
       const connAId = connA.id;
 
-      // Registry B: load — renew returns "needs-fix" → degraded
+      // Registry B: load keeps it; the pass's renewal answers "needs-fix".
       const ledgerB = new DrizzleConnectionsRepository(db);
       const { descriptor: desc2 } = makeRenewableAct({ successCount: 0 });
       const registryB = new ConnectionRegistry({ repository: ledgerB });
@@ -284,6 +286,8 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       await registryB.load();
 
       const connB = registryB.get(connAId);
+      expect(connB.auth.grants()["user"]).toBe("authorized");
+      await registryB.renewExpiring(60_000);
       expect(connB.act).toBeNull();
       expect(connB.status().act).toEqual({ state: "needs-auth", missingGrants: ["user"] });
       expect(connB.auth.grants()["user"]).toBe("degraded");
@@ -750,8 +754,9 @@ describe("custody follows grant state", () => {
   });
 
   it("clears on degrade (an expired credential that can't renew)", async () => {
-    // A pre-expired credential over a scheme that always answers "needs-fix": at
-    // load the registry renews-once → fix → degrades → custody clears.
+    // A pre-expired credential over a scheme that always answers "needs-fix":
+    // load syncs it as it is, then the renewal pass is refused → degrades →
+    // custody clears.
     const { db, close } = createTestDb();
     try {
       const { descriptor, userScheme } = makeCustodyGrant({ successCount: 0 });
@@ -776,11 +781,11 @@ describe("custody follows grant state", () => {
       });
       registryB.register(desc2);
       await registryB.load();
+      expect(custody2.syncs).toHaveLength(1);
+      await registryB.renewExpiring(60_000);
 
       expect(registryB.find("fake-oauth-provider")[0].auth.grants().user).toBe("degraded");
-      // Degrade cleared custody; the boot rehydration never synced (expired).
       expect(custody2.clears).toBe(1);
-      expect(custody2.syncs).toHaveLength(0);
     } finally {
       close();
     }

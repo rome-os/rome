@@ -908,18 +908,16 @@ class ConnectionImpl implements Connection {
         this.grantState.set(name, "degraded");
         continue;
       }
+      // An expired credential loads as it is: load reads only the store, and
+      // the renewal pass that starts at boot renews it.
       const cred = fromPersisted(persisted, scheme);
-      if (this.isExpired(cred)) {
-        await this.renewOrDegradeAtLoad(name, scheme, cred);
-      } else {
-        this.grantState.set(name, "authorized");
-        this.liveCreds.set(name, cred);
-        // Boot rehydration re-materializes custody artifacts (the tmpfs token
-        // file / shell auth) for an authorized grant — the container's tmpfs is
-        // wiped on restart, so a persisted grant must re-emit its artifacts in
-        // process at load, not from a separate pre-boot script.
-        await this.syncCustody(name, cred);
-      }
+      this.grantState.set(name, "authorized");
+      this.liveCreds.set(name, cred);
+      // Boot rehydration re-materializes custody artifacts (the tmpfs token
+      // file / shell auth) for an authorized grant — the container's tmpfs is
+      // wiped on restart, so a persisted grant must re-emit its artifacts in
+      // process at load, not from a separate pre-boot script.
+      await this.syncCustody(name, cred);
     }
     this.activateAvailableCapabilities();
   }
@@ -997,50 +995,6 @@ class ConnectionImpl implements Connection {
     this.liveCreds.set(grant, renewed);
     this.reconcile(grant);
     await this.syncCustody(grant, renewed);
-  }
-
-  /** At-load expired-credential handling: renew once, else degrade. */
-  private async renewOrDegradeAtLoad(
-    name: GrantName,
-    scheme: AuthScheme,
-    cred: Credential,
-  ): Promise<void> {
-    let renewed: Credential | "needs-fix";
-    try {
-      renewed = await scheme.renew(cred);
-    } catch (err) {
-      if (err instanceof RenewalUnavailable) {
-        // The renewer couldn't answer (offline at boot, a Rome Cloud deploy).
-        // Keep the grant on its expired credential; the renewal pass retries.
-        this.log.warn("expired credential could not renew at load; will retry", {
-          connectionId: this.id,
-          grant: name,
-          error: errMsg(err),
-        });
-        this.grantState.set(name, "authorized");
-        this.liveCreds.set(name, cred);
-        await this.syncCustody(name, cred);
-        return;
-      }
-      // Load runs before any epoch exists — nothing can supersede this flow.
-      await this.degradeGrant(name, `renew threw at load: ${errMsg(err)}`, () => true);
-      return;
-    }
-    if (renewed === "needs-fix") {
-      await this.degradeGrant(name, "renew returned fix at load", () => true);
-      return;
-    }
-    // Store first (the store is authoritative) — consistent with the
-    // fault-driven renew path.
-    const now = this.registry.now();
-    await this.replaceGrant((current) => renewedGrant(current, renewed, now));
-    this.grantState.set(name, "authorized");
-    this.liveCreds.set(name, renewed);
-    await this.syncCustody(name, renewed);
-  }
-
-  private isExpired(cred: Credential): boolean {
-    return cred.expiresAt !== "never" && cred.expiresAt.getTime() <= this.registry.now().getTime();
   }
 
   /** unlocked(cap) ⇔ implemented AND needs ⊆ liveGrants AND (not a gated

@@ -259,7 +259,7 @@ describe.each(
     expect(rehydrated.auth.grants()[grant]).toBe("authorized");
   });
 
-  it("degrades an EXPIRED credential at load: romeCloudOAuth renew answers fix", async () => {
+  it("loads an EXPIRED credential as it is, and the renewal pass degrades it: romeCloudOAuth renew answers fix", async () => {
     const ledger = makeLedger();
 
     const registry = new ConnectionRegistry({ repository: ledger });
@@ -273,13 +273,16 @@ describe.each(
     });
     expect(conn.auth.grants()[grant]).toBe("authorized");
 
-    // Boot: load() sees the expired credential, renews once via the scheme —
-    // romeCloudOAuth has no refresh exchange, so renew() answers "needs-fix"
-    // and the grant degrades until the guardian re-runs the OAuth flow.
+    // Boot: load() keeps the expired credential. The renewal pass renews it
+    // once via the scheme — romeCloudOAuth has no refresh exchange, so renew()
+    // answers "needs-fix" and the grant degrades until the guardian re-runs
+    // the OAuth flow.
     const registry2 = new ConnectionRegistry({ repository: ledger });
     registry2.register(makeOAuthProviderDescriptor(provider));
     await registry2.load();
+    expect(registry2.find(provider)[0].auth.grants()[grant]).toBe("authorized");
 
+    await registry2.renewExpiring(60_000);
     expect(registry2.find(provider)[0].auth.grants()[grant]).toBe("degraded");
   });
 });
@@ -394,7 +397,7 @@ describe.each([
     return material?.kind === "inline" ? material.record.accessToken : undefined;
   }
 
-  it("renews an expired grant at load through the refresh", async () => {
+  it("renews an expired grant load kept through the refresh on the renewal pass", async () => {
     const ledger = makeLedger();
     const refresh = rs.fn(async () => renewed());
     const { conn } = await connectedRegistry(ledger, refresh, -60_000);
@@ -402,7 +405,9 @@ describe.each([
     const registry2 = new ConnectionRegistry({ repository: ledger });
     registry2.register(makeOAuthProviderDescriptor(provider, setupDeps(refresh)));
     await registry2.load();
+    expect(refresh).not.toHaveBeenCalled();
 
+    await registry2.renewExpiring(60_000);
     expect(refresh).toHaveBeenCalledWith("shprt_old");
     expect(registry2.find(provider)[0].auth.grants()[grant]).toBe("authorized");
     expect(await storedAccessToken(ledger, conn.id)).toBe("shpat_new");
