@@ -86,4 +86,5 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
 ### Accepted limits
 
-1. **A platform that renews a credential and then rejects the new one renews on every use.** No count of renewals per rejection is kept.
+1. **A disconnect resumed at boot warns only in the log.** The guardian who asked for it heard that Rome stopped; when all three tries after the restart fail, the connection is deleted and the "may still hold access" reason is logged, not shown.
+2. **A platform that renews a credential and then rejects the new one renews on every use.** No count of renewals per rejection is kept.
