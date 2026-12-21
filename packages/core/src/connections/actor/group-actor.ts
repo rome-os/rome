@@ -85,7 +85,11 @@ export class GroupActors {
           queued.add(reject);
           Queue.offerUnsafe(mailbox, () => {
             queued.delete(reject);
-            return inContext(() => work()).then(resolve, (err: unknown) => reject(err));
+            // A turn that throws before it returns a promise rejects its caller
+            // like one that rejects, and the mailbox goes on.
+            return Promise.resolve()
+              .then(() => inContext(() => work()))
+              .then(resolve, (err: unknown) => reject(err));
           });
         });
       },
