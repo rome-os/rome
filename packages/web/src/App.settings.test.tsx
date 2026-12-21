@@ -273,7 +273,12 @@ it.each(["web", "host"])("cancels a waiting add-account setup on %s dismissal", 
   await waitFor(() => expect(platformPage).toHaveBeenCalledWith(platformUrl, "_blank"));
 
   if (source === "web") fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));
-  else act(() => window.dispatchEvent(new Event("rome:host-close-settings")));
+  else {
+    act(() => {
+      window.dispatchEvent(new Event("rome:host-close-settings"));
+      expect(cancel.mock.calls).toEqual([[route]]);
+    });
+  }
   expect(cancel.mock.calls).toEqual([[route]]);
   expect(fetch).toHaveBeenCalledWith(
     "/api/setups/new-account/cancel",

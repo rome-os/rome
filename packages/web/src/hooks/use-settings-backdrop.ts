@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { type Location, matchPath, useLocation, useNavigate } from "react-router-dom";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { inPhoneAppWebView, settingsNavigation } from "@/lib/settings-prerender";
@@ -69,7 +70,8 @@ export function useSettingsBackdrop() {
 
   useEffect(() => {
     if (!nativeOwnsDismissal) return;
-    const close = () => setNativeDismissal(location);
+    // Start setup cleanup before the host's evaluated script returns.
+    const close = () => flushSync(() => setNativeDismissal(location));
     window.addEventListener("rome:host-close-settings", close);
     return () => window.removeEventListener("rome:host-close-settings", close);
   }, [location, nativeOwnsDismissal]);
