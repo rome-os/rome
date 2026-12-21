@@ -456,19 +456,28 @@ describe("Scenario 13 — kit.persist write-through", () => {
       const gate = new Promise<void>((resolve) => {
         release = resolve;
       });
+      let entered!: () => void;
+      const writing = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const order: string[] = [];
       let gated = true;
       ledger.update = async (...args: Parameters<typeof update>) => {
-        if (gated) {
-          gated = false;
-          await gate;
-        }
-        return update(...args);
+        if (!gated) return update(...args);
+        gated = false;
+        entered();
+        await gate;
+        await update(...args);
+        order.push("rotation saved");
       };
 
       const rotation = kits[0].persist({ token: "rotated-first" });
-      const regrant = give("second");
+      await writing;
+      const regrant = give("second").then(() => order.push("granted"));
       release();
       await Promise.all([rotation, regrant]);
+      // The grant waited for the rotation's turn, which waited for the store.
+      expect(order).toEqual(["rotation saved", "granted"]);
 
       expect(await stored()).toEqual({ kind: "inline", record: { token: "second" } });
       expect(conn.auth.grants().bot).toBe("authorized");
@@ -491,19 +500,28 @@ describe("Scenario 13 — kit.persist write-through", () => {
       const gate = new Promise<void>((resolve) => {
         release = resolve;
       });
+      let entered!: () => void;
+      const writing = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const order: string[] = [];
       let gated = true;
       ledger.update = async (...args: Parameters<typeof update>) => {
-        if (gated) {
-          gated = false;
-          await gate;
-        }
-        return update(...args);
+        if (!gated) return update(...args);
+        gated = false;
+        entered();
+        await gate;
+        await update(...args);
+        order.push("rotation saved");
       };
 
       const rotation = kits[0].persist({ token: "rotated-old" });
-      const regrant = give("same");
+      await writing;
+      const regrant = give("same").then(() => order.push("granted"));
       release();
       await Promise.all([rotation, regrant]);
+      // The grant waited for the rotation's turn, which waited for the store.
+      expect(order).toEqual(["rotation saved", "granted"]);
 
       expect(await stored()).toEqual({ kind: "inline", record: { token: "same" } });
     } finally {
@@ -1201,6 +1219,52 @@ describe("a renewal waiting on the platform holds up nothing", () => {
     return { registry, ledger, custody, close, started, finish };
   }
 
+  it("warns at a disconnect that a renewal a new grant left may still mint a token", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    let finishRenewal: ((cred: Credential) => void) | undefined;
+    const takenBack: unknown[] = [];
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      auth: {
+        ...descriptor.auth,
+        renew: () =>
+          new Promise<Credential>((resolve) => {
+            finishRenewal = resolve;
+          }),
+      },
+      onDisconnect: async ({ material }) => {
+        takenBack.push(material);
+      },
+    });
+    try {
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "old-token" },
+        expiresAt: new Date(Date.now() + 1_000),
+      });
+      void registry.renewExpiring(60_000);
+      await rs.waitFor(() => expect(finishRenewal).toBeDefined());
+      // The new grant stops waiting for the renewal; the platform has not
+      // answered it yet.
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "new-grant-token" },
+        expiresAt: "never",
+      });
+
+      const disconnecting = registry.disconnect(conn.id);
+      finishRenewal?.({ material: { accessToken: "renewed-token" }, expiresAt: "never" });
+      const { notTakenBack } = await disconnecting;
+
+      expect(takenBack).toEqual([{ accessToken: "new-grant-token" }]);
+      expect(notTakenBack).toMatch(/renewal/);
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
   it("drops the answer of a renewal whose connection was removed meanwhile", async () => {
     const { registry, custody, close, started, finish } = slowRenewal();
     try {
@@ -1302,10 +1366,11 @@ describe("a renewal waiting on the platform holds up nothing", () => {
     }
   });
 
-  it("breaks the grant when a capability rejects the credential again during a timed renewal, after its one renewal", async () => {
+  it("lets a rejection during a timed renewal wait for that renewal's answer", async () => {
     const { ledger, close } = makeLedger();
     const { descriptor } = makeCustodyGrant();
     let renewals = 0;
+    let refuse!: () => void;
     let talker: ReturnType<typeof makeFakeTalker> | undefined;
     const registry = new ConnectionRegistry({ repository: ledger });
     registry.register({
@@ -1314,14 +1379,9 @@ describe("a renewal waiting on the platform holds up nothing", () => {
         ...descriptor.auth,
         renew: () => {
           renewals += 1;
-          // The fault's renewal answers; the timed one never does.
-          if (renewals === 1) {
-            return Promise.resolve<Credential>({
-              material: { accessToken: "renewed-token" },
-              expiresAt: new Date(Date.now() + 1_000),
-            });
-          }
-          return new Promise<Credential>(() => {});
+          return new Promise<"needs-fix">((resolve) => {
+            refuse = () => resolve("needs-fix");
+          });
         },
       },
       capabilities: {
@@ -1336,21 +1396,19 @@ describe("a renewal waiting on the platform holds up nothing", () => {
     try {
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", {
-        material: { accessToken: "old-token" },
-        expiresAt: "never",
+        material: { accessToken: "token" },
+        expiresAt: new Date(Date.now() + 1_000),
       });
+      void registry.renewExpiring(60_000);
+      await rs.waitFor(() => expect(renewals).toBe(1));
+
       talker?.state.fault?.(new CredentialRejected());
       await rs.waitFor(() => expect(conn.auth.grants().user).toBe("authorized"));
-      await rs.waitFor(() => expect(renewals).toBe(1));
-      await rs.waitFor(async () =>
-        expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
-          kind: "inline",
-          record: { accessToken: "renewed-token" },
-        }),
-      );
-      void registry.renewExpiring(60_000);
-      await rs.waitFor(() => expect(renewals).toBe(2));
-      talker?.state.fault?.(new CredentialRejected());
+      expect(renewals).toBe(1);
+
+      // The rejection made the running renewal answer for it, so a refusal
+      // breaks the grant though the credential has not expired.
+      refuse();
       await rs.waitFor(() => expect(conn.auth.grants().user).toBe("degraded"));
     } finally {
       await registry.stopAll();

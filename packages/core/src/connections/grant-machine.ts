@@ -9,17 +9,14 @@ import type { Credential, SecretRecord } from "./types.js";
 
 /** What the grant is doing. `gen` names the credential: a new grant or a
  *  renewal gives a new one, and a capability's report names the one it used.
- *  `renewedAfterRejection` says the credential came from a renewal that a
- *  rejection asked for, so a rejection of it breaks the grant. `renewing`
- *  carries `task`, the renewal running beside the mailbox. */
+ *  `renewing` carries `task`, the renewal running beside the mailbox. */
 export type GrantStatus =
   | { tag: "unauthorized" }
-  | { tag: "working"; cred: Credential; gen: number; renewedAfterRejection: boolean }
+  | { tag: "working"; cred: Credential; gen: number }
   | {
       tag: "renewing";
       cred: Credential;
       gen: number;
-      renewedAfterRejection: boolean;
       because: "due" | "rejected";
       task: number;
     }
@@ -83,7 +80,7 @@ export function decide(status: GrantStatus, message: GrantMessage, fresh: number
     case "grant":
       return {
         write: { kind: "grant", commit: message.commit },
-        next: { tag: "working", cred: message.cred, gen: fresh, renewedAfterRejection: false },
+        next: { tag: "working", cred: message.cred, gen: fresh },
         after: [{ do: "reconcile" }, { do: "syncCustody" }],
       };
     case "revoke":
@@ -116,11 +113,8 @@ export function decide(status: GrantStatus, message: GrantMessage, fresh: number
     case "rejected": {
       if (status.tag !== "working" && status.tag !== "renewing") return null;
       if (message.gen !== status.gen) return null;
-      // A credential a rejection already renewed has had its one renewal.
-      if (status.renewedAfterRejection) {
-        return breaks(`credential rejected again: ${message.reason}`);
-      }
-      // A renewal already running answers this rejection too.
+      // Every rejection renews once: a platform that renews a credential and
+      // then refuses it is not defended against. A renewal already running answers this rejection too.
       if (status.tag === "renewing") return { next: { ...status, because: "rejected" }, after: [] };
       return renew(status, "rejected", fresh);
     }
@@ -131,12 +125,7 @@ export function decide(status: GrantStatus, message: GrantMessage, fresh: number
         case "renewed":
           return {
             write: { kind: "renewed", cred: answer.credential },
-            next: {
-              tag: "working",
-              cred: answer.credential,
-              gen: fresh,
-              renewedAfterRejection: status.because === "rejected",
-            },
+            next: { tag: "working", cred: answer.credential, gen: fresh },
             after: [{ do: "reconcile" }, { do: "syncCustody" }],
           };
         case "fix":
@@ -199,7 +188,7 @@ export function initialStatus(
 ): GrantStatus {
   if (kept.state === "unauthorized") return { tag: "unauthorized" };
   if (kept.state === "degraded" || !kept.credential) return { tag: "broken" };
-  return { tag: "working", cred: kept.credential, gen: fresh, renewedAfterRejection: false };
+  return { tag: "working", cred: kept.credential, gen: fresh };
 }
 
 /** True when `cred` expires within `withinMs` of `now`, or carries an expiry
@@ -231,12 +220,7 @@ function breaks(reason: string): GrantStep {
 function working(
   status: Extract<GrantStatus, { tag: "renewing" }>,
 ): Extract<GrantStatus, { tag: "working" }> {
-  return {
-    tag: "working",
-    cred: status.cred,
-    gen: status.gen,
-    renewedAfterRejection: status.renewedAfterRejection,
-  };
+  return { tag: "working", cred: status.cred, gen: status.gen };
 }
 
 function errMsg(err: unknown): string {

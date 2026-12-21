@@ -185,6 +185,8 @@ interface RegisteredDescriptor {
  *  three, so a connect or disconnect of the same kind can wait about three
  *  times this. */
 const TAKE_BACK_TIMEOUT_MS = 10 * 1000;
+/** How long a renewal waits for the platform before it counts as no answer. */
+const RENEW_TIMEOUT_MS = 30 * 1000;
 
 /** Fibers yield to each other on microtasks, not on Node's `setImmediate`
  *  as Effect does by default, so a test that fakes timers still sees a
@@ -946,6 +948,8 @@ class ConnectionImpl implements Connection {
   private grantStatus: GrantStatus = { tag: "unauthorized" };
   /** A count {@link decide} takes fresh numbers from. */
   private seq = 0;
+  /** Renewals still waiting for the platform, oldest first. */
+  private readonly asking = new Set<Promise<RenewAnswer>>();
   /** The renewals running beside the mailbox, by task. */
   private readonly renewals = new Map<number, RenewalTask>();
 
@@ -1162,17 +1166,26 @@ class ConnectionImpl implements Connection {
     const released = new Promise<void>((resolve) => {
       letGo = resolve;
     });
-    const answer = askRenewal(this.descriptor.auth, cred).then((answer) => {
-      answered = true;
-      if (answer.kind === "threw" || answer.kind === "unavailable") {
-        this.log.warn("renewal did not renew", {
-          connectionId: this.id,
-          answer: answer.kind,
-          error: errMsg(answer.error),
-        });
-      }
-      return answer;
-    });
+    const answer = settledWithin(askRenewal(this.descriptor.auth, cred), RENEW_TIMEOUT_MS)
+      .then(
+        (answer): RenewAnswer =>
+          answer ?? { kind: "unavailable", error: new Error("renewal timed out") },
+      )
+      .then((answer) => {
+        answered = true;
+        if (answer.kind === "threw" || answer.kind === "unavailable") {
+          this.log.warn("renewal did not renew", {
+            connectionId: this.id,
+            answer: answer.kind,
+            error: errMsg(answer.error),
+          });
+        }
+        return answer;
+      });
+    // Kept until the platform answers, whatever becomes of the grant, so a
+    // take-back sees every token a renewal may still mint.
+    this.asking.add(answer);
+    void answer.finally(() => this.asking.delete(answer));
     const applied = answer
       .then((settled) => {
         if (cancelled) return;
@@ -1758,21 +1771,31 @@ class ConnectionImpl implements Connection {
       await this.removeInTurn();
       return null;
     }
-    const renewal = this.runningRenewal();
-    const answer = renewal ? await settledWithin(renewal.answer, TAKE_BACK_TIMEOUT_MS) : null;
-    const renewalWaitedOut = renewal !== undefined && answer === null;
-    const minted = answer?.kind === "renewed" ? answer.credential : undefined;
+    // Every renewal still asking the platform may mint a token it honours,
+    // even one the grant stopped waiting for (a new grant or a break left
+    // it). Only the grant's own renewal mints the token taken back; a token
+    // another one minted is not, and the guardian is warned.
+    const running = this.runningRenewal()?.answer;
+    const asking = [...this.asking];
+    const answers = await Promise.all(
+      asking.map((call) => settledWithin(call, TAKE_BACK_TIMEOUT_MS)),
+    );
+    const ownAnswer = running ? answers[asking.indexOf(running)] : undefined;
+    const minted = ownAnswer?.kind === "renewed" ? ownAnswer.credential : undefined;
+    const tokenLeft = answers.some(
+      (answer, i) => answer === null || (asking[i] !== running && answer.kind === "renewed"),
+    );
     if (!(await this.teardownAllWithin(TAKE_BACK_TIMEOUT_MS))) {
       this.log.warn("a transport did not stop in time; taking back access anyway", {
         connectionId: this.id,
       });
     }
     const failed = await this.takeBack(minted);
-    // A renewal still running may yet mint a token the take-back never saw,
-    // so the guardian is warned even when the take-back worked.
+    // A renewal may have minted, or may yet mint, a token the take-back
+    // never saw, so the guardian is warned even when the take-back worked.
     const notTakenBack =
       failed ??
-      (renewalWaitedOut
+      (tokenLeft
         ? "a renewal of the token was still running, so a token it mints may still work"
         : null);
     try {

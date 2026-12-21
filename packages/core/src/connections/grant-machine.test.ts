@@ -12,8 +12,7 @@ const commit = () => {};
 
 const unauthorized: GrantStatus = { tag: "unauthorized" };
 const broken: GrantStatus = { tag: "broken" };
-const working: GrantStatus = { tag: "working", cred, gen: 1, renewedAfterRejection: false };
-const renewedOnce: GrantStatus = { ...working, renewedAfterRejection: true };
+const working: GrantStatus = { tag: "working", cred, gen: 1 };
 const renewing: GrantStatus = { ...working, tag: "renewing", because: "due", task: 2 };
 const FRESH = 9;
 const beforeExpiry = new Date(5_000);
@@ -28,7 +27,7 @@ describe("decide: a grant", () => {
   ])("from %o works on the new credential", (from) => {
     expect(decide(from, { type: "grant", cred: renewedCred, commit }, FRESH)).toEqual({
       write: { kind: "grant", commit },
-      next: { tag: "working", cred: renewedCred, gen: FRESH, renewedAfterRejection: false },
+      next: { tag: "working", cred: renewedCred, gen: FRESH },
       after: [{ do: "reconcile" }, { do: "syncCustody" }],
     });
   });
@@ -114,11 +113,13 @@ describe("decide: a capability reports the credential rejected", () => {
     expect(decide(renewing, { ...rejected, gen: 0 }, FRESH)).toBeNull();
   });
 
-  it("breaks a credential that a rejection already renewed", () => {
-    expect(decide(renewedOnce, rejected, FRESH)).toEqual({
-      write: { kind: "broken", reason: "credential rejected again: 401" },
-      next: broken,
-      after: [{ do: "reconcile" }, { do: "clearCustody" }],
+  // A platform that renews a credential and then refuses it is not
+  // defended against: each rejection renews once.
+  it("renews again when a renewed credential is rejected", () => {
+    const renewedEarlier: GrantStatus = { tag: "working", cred: renewedCred, gen: 3 };
+    expect(decide(renewedEarlier, { ...rejected, gen: 3 }, FRESH)?.next).toMatchObject({
+      tag: "renewing",
+      because: "rejected",
     });
   });
 
@@ -127,11 +128,6 @@ describe("decide: a capability reports the credential rejected", () => {
       next: { ...renewing, because: "rejected" },
       after: [],
     });
-  });
-
-  it("breaks during a timed renewal once the one renewal is spent", () => {
-    const spent = { ...renewing, renewedAfterRejection: true };
-    expect(decide(spent, rejected, FRESH)?.next).toEqual(broken);
   });
 
   it.each([unauthorized, broken])("does nothing in %o", (from) => {
@@ -151,14 +147,9 @@ describe("decide: a renewal's answer", () => {
   it("saves and uses a renewed credential", () => {
     expect(decide(renewing, renewed, FRESH)).toEqual({
       write: { kind: "renewed", cred: renewedCred },
-      next: { tag: "working", cred: renewedCred, gen: FRESH, renewedAfterRejection: false },
+      next: { tag: "working", cred: renewedCred, gen: FRESH },
       after: [{ do: "reconcile" }, { do: "syncCustody" }],
     });
-  });
-
-  it("marks a credential a rejection asked for as its one renewal", () => {
-    const step = decide({ ...renewing, because: "rejected" }, renewed, FRESH);
-    expect(step?.next).toMatchObject({ tag: "working", renewedAfterRejection: true });
   });
 
   it.each([
@@ -240,7 +231,6 @@ describe("initialStatus", () => {
       tag: "working",
       cred,
       gen: FRESH,
-      renewedAfterRejection: false,
     });
   });
 

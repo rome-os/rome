@@ -41,7 +41,7 @@ Not yet as B2 says: a disconnect that takes access back calls the platform insid
 | Revoke | saved (its participant runs), custody left alone | → unauthorized | cancel → unauthorized | → unauthorized |
 | Remove | leaves the registry | leaves, custody cleared | leaves, custody cleared | leaves, custody cleared again |
 | Renewal pass | drop | due: → renewing (due) | drop | drop |
-| Credential rejected (gen) | drop | stale gen: drop; renewed after a rejection: → broken; else → renewing (rejected) | stale gen: drop; renewed after a rejection: → broken; else the running renewal answers it | drop |
+| Credential rejected (gen) | drop | stale gen: drop; else → renewing (rejected) | stale gen: drop; else the running renewal answers it | drop |
 | Renewal answer (task) | drop | drop | other task: drop; renewed: → working on it; refused (`needs-fix` or a throw): → broken, but a timed renewal of a credential not yet expired → working, kept; `RenewalUnavailable`: → working, kept | drop |
 | Rotated material (gen) | drop | stale gen: drop; else save it, same state | as working | drop |
 | Taken back, delete failed | drop | → broken | → broken | → broken |
@@ -49,7 +49,8 @@ Not yet as B2 says: a disconnect that takes access back calls the platform insid
 
 - **The state is held by nobody else.** A credential's `gen` names it; a capability built on it reports a rejection with that `gen`, so a report about a replaced credential is dropped without asking whether the capability is still live.
 - **A load asks no platform.** A held credential starts as working even once expired; a use or the next renewal pass finds out.
-- **One renewal per rejection.** A credential a rejection renewed is broken by the next rejection.
+- **Every rejection renews once; no count is kept.** A platform that renews a credential and then refuses it is not defended against: that is a kind reporting a non-credential error as a rejection, fixed in the kind.
+- **A take-back waits for every renewal still asking the platform,** even one the grant stopped waiting for, and warns when one of those may have minted a token it did not take back. A renewal that has not answered in 30 s counts as no answer, so every one ends.
 - **A timed renewal breaks nothing early.** A renewer can refuse with no platform asked (no refresh token), so a credential no use rejected is kept until it expires.
 - **Custody belongs to a grant that was given.** Two kinds may share the artifacts (github and github_app), so removing a grant never given leaves them alone; removing a broken one clears them again, since a failed clear is only logged.
 - **Rotated material is a message like any other,** so saves keep their order. A turn waits on no capability except a disconnect that takes access back, which waits at most 10 s for them to stop, and no such kind saves material as it stops.

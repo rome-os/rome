@@ -324,65 +324,28 @@ describe("registry faults", () => {
   });
 
   // Scenario 7 — re-authorize clears the renewed flag
-  describe("scenario 7: re-authorize clears renewed flag", () => {
-    it("after degrade, re-authorize re-unlocks + fires onUnlocked; a later rejection renews again instead of instantly degrading", async () => {
+  describe("scenario 7: every rejection renews once", () => {
+    // A platform that renews a credential and then refuses it is not
+    // defended against, so no count of renewals is kept.
+    it("renews again when a credential a rejection renewed is rejected later", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
-      // Allow many renewals so the flag (not exhaustion) is what would degrade.
       const fx = makeRenewableAct({ successCount: 100 });
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
-
-      const unlocks: Connection[] = [];
-      registry.onUnlocked("act", (c) => unlocks.push(c));
-
       await registry.giveGrant(conn.connectionKind, conn.id, "user", fx.userCredential());
-      expect(unlocks.length).toBe(1); // initial unlock
 
-      const actor1 = fx.actorFactory.instances.at(-1);
-      if (!actor1) throw new Error("actor1 not built");
-
-      // First rejection → renew succeeds (flag now set) → still authorized.
-      actor1.state.nextInvokeError = new CredentialRejected({ grant: "user" });
-      await expect((conn.act as Act).invoke({ operation: "a" })).rejects.toBeInstanceOf(
-        CredentialRejected,
-      );
-      await flush();
-      expect(conn.auth.grants().user).toBe("authorized");
-
-      // Second rejection with the flag still set → degrade.
-      const actor2 = fx.actorFactory.instances.at(-1);
-      if (!actor2) throw new Error("actor2 not built");
-      actor2.state.nextInvokeError = new CredentialRejected({ grant: "user" });
-      await expect((conn.act as Act).invoke({ operation: "b" })).rejects.toBeInstanceOf(
-        CredentialRejected,
-      );
-      await flush();
-      expect(conn.auth.grants().user).toBe("degraded");
-      expect(conn.act).toBeNull();
-
-      // Re-authorize via grant (new material clears the flag + re-unlocks).
-      const unlocksBeforeReauth = unlocks.length;
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
-        material: { token: "reauthorized-token" },
-        expiresAt: "never",
-      });
-      expect(conn.auth.grants().user).toBe("authorized");
-      expect(conn.act).not.toBeNull();
-      // onUnlocked re-fires on re-authorize.
-      expect(unlocks.length).toBe(unlocksBeforeReauth + 1);
-
-      // A later rejection should RENEW again (flag cleared), not instantly degrade.
-      const actor3 = fx.actorFactory.instances.at(-1);
-      if (!actor3) throw new Error("actor3 not built");
-      actor3.state.nextInvokeError = new CredentialRejected({ grant: "user" });
-      await expect((conn.act as Act).invoke({ operation: "c" })).rejects.toBeInstanceOf(
-        CredentialRejected,
-      );
-      await flush();
-      // Renewed, not degraded — the flag was cleared by re-authorize.
-      expect(conn.auth.grants().user).toBe("authorized");
-      expect(conn.act).not.toBeNull();
+      for (const operation of ["a", "b"]) {
+        const actor = fx.actorFactory.instances.at(-1);
+        if (!actor) throw new Error("actor not built");
+        actor.state.nextInvokeError = new CredentialRejected({ grant: "user" });
+        await expect((conn.act as Act).invoke({ operation })).rejects.toBeInstanceOf(
+          CredentialRejected,
+        );
+        await flush();
+        expect(conn.auth.grants().user).toBe("authorized");
+        expect(conn.act).not.toBeNull();
+      }
     });
   });
 
