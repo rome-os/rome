@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import {
   and,
   asc,
-  desc,
   eq,
   gte,
   inArray,
@@ -111,23 +110,6 @@ export class ConciergeBriefsRepository {
       .where(and(eq(conciergeBriefRuns.runKey, runKey), eq(conciergeBriefRuns.ownerKey, owner)))
       .limit(1);
     return rows[0]?.phase === "published" || rows[0]?.phase === "empty";
-  }
-
-  /** When the owner's latest settled run of `slot` started, or null when none is kept. */
-  async lastSettledStart(owner: string, slot: BriefRun["slot"]): Promise<Date | null> {
-    const rows = await this.db
-      .select({ createdAt: conciergeBriefRuns.createdAt })
-      .from(conciergeBriefRuns)
-      .where(
-        and(
-          eq(conciergeBriefRuns.ownerKey, owner),
-          eq(conciergeBriefRuns.slot, slot),
-          inArray(conciergeBriefRuns.phase, ["published", "empty"]),
-        ),
-      )
-      .orderBy(desc(conciergeBriefRuns.createdAt))
-      .limit(1);
-    return rows[0]?.createdAt ?? null;
   }
 
   private owns(lease: BriefLease) {

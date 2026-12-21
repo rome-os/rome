@@ -36,17 +36,6 @@ describe("brief publication journal", () => {
     expect(await repo.told("guardian", new Date(0))).toEqual(new Set(['["mail:123","v1"]']));
     expect(await repo.told("visitor", new Date(0))).toEqual(new Set());
   });
-  it("dates the latest settled morning by its start, and skips failed runs", async () => {
-    const repo = setup();
-    expect(await repo.lastSettledStart("guardian", "morning")).toBeNull();
-    const first = await repo.reserve(input, at);
-    await repo.stage(first!, [], "main", "", at);
-    const later = new Date(at.getTime() + 86400000);
-    const failed = await repo.reserve({ ...input, runKey: "next", localDate: "2026-12-16" }, later);
-    await repo.failed(failed!, later);
-    expect(await repo.lastSettledStart("guardian", "morning")).toEqual(at);
-    expect(await repo.lastSettledStart("guardian", "evening")).toBeNull();
-  });
   it("settles an empty slot with no told entries and cannot rerun it", async () => {
     const repo = setup();
     const lease = await repo.reserve(input, at);

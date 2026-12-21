@@ -36,8 +36,6 @@ export interface BriefSourceDeps {
   ): Promise<{ allowed: boolean; preference: string | null; nowAllowed?: boolean }>;
   legacyCutoff: number;
   settings: Pick<SettingsRepository, "get" | "set">;
-  /** When the owner's last settled morning brief started. Absent, none is known. */
-  lastMorningBrief?(owner: string): Promise<Date | null>;
   /** The chats a provider failure stopped, by their unsettled cards. Absent, none is known. */
   stoppedChats?(): Promise<
     {
@@ -126,13 +124,7 @@ export async function collectBriefSources(
       )
     )
       await deps.mail.expireBriefItems(context.owner, new Date(context.now - 14 * DAY));
-    // Each morning brief sees all ordinary mail since the one before it, so a
-    // missed or failed run widens the window instead of losing mail.
-    const since =
-      context.slot === "now"
-        ? undefined
-        : ((await deps.lastMorningBrief?.(context.owner)) ?? undefined);
-    const pending = await deps.mail.briefItems(context.owner, context.mailEventIds, since);
+    const pending = await deps.mail.briefItems(context.owner, context.mailEventIds);
     const evidence =
       context.slot === "now"
         ? []
