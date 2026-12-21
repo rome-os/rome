@@ -48,6 +48,7 @@ import {
   CodexAppServerManager,
   LoginChangedError,
   type CodexThreadBinding,
+  CODEX_LOGIN_SETTING_KEYS,
 } from "./app-server-manager.js";
 import {
   Method,
@@ -262,15 +263,18 @@ const CODEX_SHORT_WINDOWS: Record<string, { window: number; max: number }> = {
 /**
  * The thread settings that put Codex's compaction point at Rome's limit for
  * `loginKind`: the limit, and on a subscription a window wide enough that its
- * 90% does not undercut it, rounded up to 10K.
+ * 90% does not undercut it, rounded up to 10K. A login not read yet takes the
+ * per-token limit.
  */
 export function codexCompactionConfig(
   model: string,
   loginKind: ModelLoginKind | undefined,
   limits: CodexCompactionLimits | undefined,
-): Record<string, number> {
+): Partial<Record<(typeof CODEX_LOGIN_SETTING_KEYS)[number], number>> {
   if (!limits) return {};
-  const apiPriced = loginKind === "api_credential" || loginKind === "rome_credits";
+  // A login Rome has not read yet may turn out to be an API credential, which
+  // it reads without restarting Codex: until then, per-token limits hold.
+  const apiPriced = loginKind !== "subscription";
   const limit = apiPriced ? limits.apiPriced : limits.subscription;
   const short = CODEX_SHORT_WINDOWS[model];
   if (apiPriced || !short || short.window * 0.9 >= limit) {

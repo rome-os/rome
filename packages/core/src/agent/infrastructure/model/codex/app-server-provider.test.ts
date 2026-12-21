@@ -923,10 +923,9 @@ describe("CodexAppServerProvider", () => {
       model_auto_compact_token_limit: 400_000,
       model_context_window: 450_000,
     });
-    // A login Rome has not read yet is the guardian's own.
+    // A login Rome has not read yet may be an API credential, read without a restart.
     expect(codexCompactionConfig("gpt-6.3-astra", undefined, limits)).toEqual({
-      model_auto_compact_token_limit: 400_000,
-      model_context_window: 450_000,
+      model_auto_compact_token_limit: 250_000,
     });
     expect(codexCompactionConfig("gpt-6.3-astra", "api_credential", limits)).toEqual({
       model_auto_compact_token_limit: 250_000,

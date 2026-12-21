@@ -113,8 +113,11 @@ function threadIdFromParams(params: unknown): string | null {
   return typeof threadId === "string" && threadId ? threadId : null;
 }
 
-/** The keys `loginSettings` owns: each resume drops them and sets what it answers now. */
-const LOGIN_SETTING_KEYS = ["model_auto_compact_token_limit", "model_context_window"];
+/** The thread settings that depend on the login: each resume drops them and sets what `loginSettings` answers now. */
+export const CODEX_LOGIN_SETTING_KEYS = [
+  "model_auto_compact_token_limit",
+  "model_context_window",
+] as const;
 
 /** `config` with its login-dependent settings replaced by `settings`. */
 function withLoginSettings(
@@ -122,7 +125,9 @@ function withLoginSettings(
   settings: Record<string, unknown>,
 ): ThreadStartParams {
   const kept = Object.fromEntries(
-    Object.entries(config.config ?? {}).filter(([key]) => !LOGIN_SETTING_KEYS.includes(key)),
+    Object.entries(config.config ?? {}).filter(
+      ([key]) => !(CODEX_LOGIN_SETTING_KEYS as readonly string[]).includes(key),
+    ),
   );
   return { ...config, config: { ...kept, ...settings } };
 }
