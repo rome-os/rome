@@ -48,6 +48,42 @@ function resolver(
 }
 
 describe("ModelResolver", () => {
+  it("previews the model a tier that follows the default runs, and refreshes nothing", async () => {
+    const reports: ModelAccountReports = {
+      openai: reportOf("available"),
+      anthropic: reportOf("available"),
+    };
+    const refresh = rs.fn(async () => true);
+    let current: "anthropic" | "openai" = "anthropic";
+    const r = createModelResolver({
+      accounts: { read: () => reports, refresh },
+      providers: [claude, codex],
+      codexLogins: loginsOn(false, null),
+      defaults: { ready: async () => {}, current: () => current },
+    });
+    await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toEqual({
+      providerId: "anthropic",
+      model: "claude-opus-5-5[1m]",
+    });
+    current = "openai";
+    await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toEqual({
+      providerId: "openai",
+      model: "gpt-6.3-astra",
+    });
+    // A default that cannot run names no model, where a turn would fail.
+    reports.openai = reportOf("unauthorized");
+    await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("previews the guardian's own model for a tier", async () => {
+    const r = resolver({}, { tierModelMappings: { openai: { large: "custom-codex" } } });
+    await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toEqual({
+      providerId: "openai",
+      model: "custom-codex",
+    });
+  });
+
   it("maps Codex tiers through Astra, Sol and Luna", async () => {
     await expect(resolver().resolve({ kind: "tier", tier: "large" })).resolves.toMatchObject({
       modelProvider: codex,

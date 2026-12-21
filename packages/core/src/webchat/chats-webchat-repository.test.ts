@@ -704,6 +704,54 @@ describe("ChatsWebChatRepository", () => {
     ]);
   });
 
+  it("says a system turn's prompt in no chat on a connection, and keeps its trace", async () => {
+    const group = new ChatRepository(testDb.db).start(
+      chatKey("discord_app", "900" as ChatId),
+      "group",
+      "Team",
+    );
+    await repo.ensureRomeSession({
+      id: "channel:discord_app:900",
+      type: "channel",
+      name: "Team",
+      agentName: null,
+    });
+    testDb.db
+      .update(romeSessions)
+      .set({
+        chatId: group.ref.id,
+        chatPlatform: group.ref.platform,
+        accountId: "bot",
+        createdAt: new Date(0),
+      })
+      .where(eq(romeSessions.id, "channel:discord_app:900"))
+      .run();
+
+    // As the recorder hands over a task's report: its prompt, and nothing
+    // the speaker has not said.
+    await repo.appendTraceBlocks({
+      messageId: "trace-1",
+      sessionId: "channel:discord_app:900",
+      turnId: "turn-1",
+      startSeq: 0,
+      blocks: [{ type: "text", content: "thinking" }],
+      transcriptMessages: [
+        {
+          id: "transcript-message:channel:discord_app:900:turn-1:user",
+          sessionId: "channel:discord_app:900",
+          turnId: "turn-1",
+          role: "user",
+          content: text("<task_events>…</task_events>"),
+        },
+      ],
+    });
+
+    expect(testDb.db.select().from(chatMessages).all()).toEqual([]);
+    expect(
+      (await repo.getMessages("channel:discord_app:900")).map((line) => [line.id, line.role]),
+    ).toEqual([["trace-1", "trace"]]);
+  });
+
   it("reads a steered input after the card it answers, in the same turn", async () => {
     await repo.createSession("chat-1", "Plans");
     await repo.recordUserInput("in-1", "chat-1", text("Plan a trip"));

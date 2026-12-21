@@ -96,10 +96,7 @@ describe("a channel's Connection across epochs", () => {
       ports.send!.send("general" as ChatId, { text: "first reply" }),
     ).resolves.toMatchObject({ messageId: "sent-1" });
 
-    // Past its epoch nothing reaches the stopped talker.
-    await connection.auth.revoke("bot");
-    expect(connection.withTalker(() => "reached")).toBeUndefined();
-    expect(connection.isUnlocked("chat")).toBe(false);
+    // A new grant starts a new talker.
     await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
       material: { token: "second" },
       expiresAt: "never",

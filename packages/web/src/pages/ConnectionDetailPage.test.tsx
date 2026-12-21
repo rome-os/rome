@@ -8,7 +8,6 @@ import i18n from "@/i18n";
 import ConnectionDetailPage from "@/pages/ConnectionDetailPage";
 import SettingsDialog from "@/pages/SettingsDialog";
 import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-api";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 import { stateOfGrants, statusOfState } from "@/test/connection-state";
 import { kindsOf } from "@/test/kinds";
 
@@ -72,19 +71,13 @@ function minimalConnections(): ApiConnection[] {
   ];
 }
 
-function mockApi(
-  connections: ApiConnection[] = minimalConnections(),
-  composio: ComposioCliStatus | null = null,
-) {
+function mockApi(connections: ApiConnection[] = minimalConnections()) {
   rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = String(input);
     if (url === "/api/connections") {
       return new Response(JSON.stringify({ kinds: kindsOf(connections), connections }), {
         status: 200,
       });
-    }
-    if (url === "/api/integrations/composio/status") {
-      return new Response(JSON.stringify({ composio }), { status: 200 });
     }
     if (url.startsWith("/api/chat-settings?")) {
       return new Response(JSON.stringify({ items: [] }), { status: 200 });
@@ -283,9 +276,6 @@ describe("ConnectionDetailPage — load failure", () => {
           status: 200,
         });
       }
-      if (url === "/api/integrations/composio/status") {
-        return new Response(JSON.stringify({ composio: null }), { status: 200 });
-      }
       return new Response("{}", { status: 200 });
     });
 
@@ -341,7 +331,7 @@ describe("ConnectionDetailPage — Escape inside Settings", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
       String(input) === "/api/connections"
         ? new Response("", { status: 503 })
-        : new Response(JSON.stringify({ composio: null }), { status: 200 }),
+        : new Response("{}", { status: 200 }),
     );
     const { closed, at } = renderInSettings("github");
     await screen.findByRole("alert");
@@ -485,9 +475,6 @@ describe("ConnectionDetailPage — several accounts", () => {
           status: 200,
         });
       }
-      if (url === "/api/integrations/composio/status") {
-        return new Response(JSON.stringify({ composio: null }), { status: 200 });
-      }
       if (url === "/api/agents") {
         return new Response(JSON.stringify({ agents: [] }), { status: 200 });
       }
@@ -522,9 +509,6 @@ describe("ConnectionDetailPage — several accounts", () => {
         return new Response(JSON.stringify({ kinds: kindsOf(connections), connections }), {
           status: 200,
         });
-      }
-      if (url === "/api/integrations/composio/status") {
-        return new Response(JSON.stringify({ composio: null }), { status: 200 });
       }
       return new Response("{}", { status: 200 });
     });

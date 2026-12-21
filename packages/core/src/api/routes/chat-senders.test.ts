@@ -4,7 +4,15 @@ import { TurnLinks } from "../../sessions/turn-links.js";
 import { buildAgent, createTestDb, type TestDb } from "../../test/helpers.js";
 import { ChatsWebChatRepository } from "../../webchat/chats-webchat-repository.js";
 import { WebChatRepository } from "../../webchat/repository.js";
-import { resolveChatSenders, whoWrote } from "./chat-senders.js";
+import {
+  guardianSeatCreated,
+  inviteMember,
+  memberContext,
+  memberSignedIn,
+  ROME_CLOUD_EMAIL_PLATFORM,
+} from "../../access/application/members.js";
+import { AccountProfilesRepository } from "../../db/repositories/account-profiles.js";
+import { resolveChatSenders, resolveConnectionSenders, whoWrote } from "./chat-senders.js";
 import { resolveReply } from "./webchat-reply.js";
 
 const text = (content: string) => JSON.stringify([{ type: "text", content }]);
@@ -143,5 +151,160 @@ describe("whoWrote", () => {
       "routine Morning brief",
     );
     expect(whoWrote({ ...automated, sourceType: null, name: null })).toBe("automation");
+  });
+});
+
+describe("resolveConnectionSenders", () => {
+  let testDb: TestDb;
+  beforeEach(() => {
+    testDb = createTestDb();
+  });
+  afterEach(() => testDb.close());
+
+  it("reads everyone as a participant, the guardian and a member on the team with their Rome name and picture", async () => {
+    const ctx = memberContext(testDb.db);
+    const guardian = await guardianSeatCreated(ctx, {
+      accounts: [{ platform: ROME_CLOUD_EMAIL_PLATFORM, accountId: "ray@example.com" }],
+    });
+    await ctx.identity.addAccount(guardian.id, { platform: "discord", accountId: "g-1" });
+    const member = await inviteMember(ctx, "eric@example.com");
+    await ctx.identity.addAccount(member.id, { platform: "discord", accountId: "m-1" });
+    await memberSignedIn(ctx, {
+      email: "eric@example.com",
+      avatarUrl: "https://cloud.example/eric.png",
+    });
+    const profiles = new AccountProfilesRepository(testDb.db);
+    for (const [id, displayName, avatarUrl] of [
+      ["m-1", "Eric D", "https://cdn.example/m-1.png"],
+      ["p-1", "Ana", "https://cdn.example/p-1.png"],
+    ] as const) {
+      await profiles.fromMessage(
+        { platform: "discord", id },
+        { displayName, handle: null, avatarUrl },
+      );
+    }
+    const deps = {
+      db: testDb.db,
+      settingsRepo: { get: async (key: string) => (key === "guardianName" ? "Ray" : null) },
+    } as never;
+    const speaker = (accountId: string, name: string | null) => ({
+      platform: "discord",
+      accountId,
+      name,
+    });
+
+    const senders = await resolveConnectionSenders(
+      deps,
+      new Map([
+        ["1", speaker("g-1", "ray_on_discord")],
+        ["2", speaker("m-1", "eric_on_discord")],
+        ["3", speaker("p-1", "ana_on_discord")],
+        ["4", speaker("p-2", "Bo")],
+      ]),
+    );
+
+    expect(senders.get("1")).toEqual({
+      kind: "participant",
+      accountId: "g-1",
+      name: "Ray",
+      avatarUrl: null,
+      team: "guardian",
+    });
+    expect(senders.get("2")).toEqual({
+      kind: "participant",
+      accountId: "m-1",
+      // Rome's name for the member: they have none, so their email.
+      name: "eric@example.com",
+      avatarUrl: "https://cloud.example/eric.png",
+      team: "member",
+    });
+    expect(senders.get("3")).toEqual({
+      kind: "participant",
+      accountId: "p-1",
+      name: "ana_on_discord",
+      avatarUrl: "https://cdn.example/p-1.png",
+    });
+    // No profile yet: the name the message showed, and no picture.
+    expect(senders.get("4")).toEqual({
+      kind: "participant",
+      accountId: "p-2",
+      name: "Bo",
+      avatarUrl: null,
+    });
+  });
+  it("names each message by the account's profile, else a name any of its messages showed whatever their order, else the handle, else the id", async () => {
+    const deps = { db: testDb.db, settingsRepo: { get: async () => null } } as never;
+    const said = (name: string | null) => ({ platform: "slack", accountId: "T1/U1", name });
+    for (const order of [
+      [
+        ["1", said("Ben")],
+        ["2", said("T1/U1")],
+      ],
+      [
+        ["2", said("T1/U1")],
+        ["1", said("Ben")],
+      ],
+    ] as const) {
+      const senders = await resolveConnectionSenders(
+        deps,
+        new Map(order.map(([id, speaker]) => [id, speaker])),
+      );
+      expect([senders.get("1")?.name, senders.get("2")?.name]).toEqual(["Ben", "Ben"]);
+    }
+    // No name anywhere: the handle, never the raw id.
+    await new AccountProfilesRepository(testDb.db).fromMessage(
+      { platform: "slack", id: "T1/U2" },
+      { displayName: null, handle: "bo", avatarUrl: null },
+    );
+    const senders = await resolveConnectionSenders(
+      deps,
+      new Map([["3", { platform: "slack", accountId: "T1/U2", name: "T1/U2" }]]),
+    );
+    expect(senders.get("3")?.name).toBe("bo");
+    // Nothing at all: each by their id, so two people still read apart.
+    const unnamed = await resolveConnectionSenders(
+      deps,
+      new Map([
+        ["4", { platform: "slack", accountId: "T_A/U_1", name: "T_A/U_1" }],
+        ["5", { platform: "slack", accountId: "T_A/U_3", name: null }],
+      ]),
+    );
+    expect([unnamed.get("4")?.name, unnamed.get("5")?.name]).toEqual(["T_A/U_1", "T_A/U_3"]);
+  });
+
+  it("names an invited member with no name by their Rome Cloud email, never their platform id", async () => {
+    const ctx = memberContext(testDb.db);
+    const member = await inviteMember(ctx, "bo@example.com");
+    await ctx.identity.addAccount(member.id, { platform: "slack", accountId: "T1/U2" });
+    const deps = { db: testDb.db, settingsRepo: { get: async () => null } } as never;
+    // Slack's directory gave no name: the message recorded the id.
+    const senders = await resolveConnectionSenders(
+      deps,
+      new Map([["1", { platform: "slack", accountId: "T1/U2", name: "T1/U2" }]]),
+    );
+    expect(senders.get("1")).toMatchObject({ name: "bo@example.com", team: "member" });
+  });
+
+  it("keeps a Discord server's nickname to its own chat, whatever another server put in the profile", async () => {
+    const deps = { db: testDb.db, settingsRepo: { get: async () => null } } as never;
+    // Server B spoke last: the profile holds its nickname.
+    await new AccountProfilesRepository(testDb.db).fromMessage(
+      { platform: "discord", id: "d-1" },
+      { displayName: "Nick in B", handle: "dee", avatarUrl: "https://cdn.example/d-1.png" },
+    );
+    const inA = await resolveConnectionSenders(
+      deps,
+      new Map([["1", { platform: "discord", accountId: "d-1", name: "Nick in A" }]]),
+    );
+    expect(inA.get("1")).toMatchObject({
+      name: "Nick in A",
+      avatarUrl: "https://cdn.example/d-1.png",
+    });
+    // A message that recorded no name reads by the profile's.
+    const unnamed = await resolveConnectionSenders(
+      deps,
+      new Map([["2", { platform: "discord", accountId: "d-1", name: "d-1" }]]),
+    );
+    expect(unnamed.get("2")?.name).toBe("Nick in B");
   });
 });

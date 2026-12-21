@@ -103,7 +103,7 @@ export type ComposioAccountsSource =
 
 /** Kinds that cannot be connected beside each other. Both GitHub connections
  *  write GitHub's one token file and `gh` login, so each excludes the other.
- *  Core's descriptors declare these, and the mock reads the same list. */
+ *  Core's registry and connection store, the API and the mock all read this one list. */
 export const KIND_EXCLUDES: Readonly<Record<string, readonly string[]>> = {
   github: ["github_app"],
   github_app: ["github"],

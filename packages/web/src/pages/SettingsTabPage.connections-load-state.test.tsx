@@ -39,7 +39,6 @@ function mockConnectionsFetch(
     const url = String(input);
     if (url === "/api/approvals") return new Response("[]", { status: 200 });
     if (url === "/api/settings") return ok({});
-    if (url === "/api/integrations/composio/status") return ok({});
     if (url === "/api/connections") return loadConnections();
     return ok({});
   }) as typeof fetch);

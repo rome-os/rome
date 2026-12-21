@@ -1,7 +1,7 @@
 import { RenewalUnavailable } from "./errors.js";
 // Fault-handling contract suite. The subtlest semantics:
-// degrade relocking only dependents (scenario 5), renew-once-then-degrade
-// (scenario 6), re-authorize clearing the renewed flag (scenario 7), epoch
+// degrade relocking only dependents (scenario 5), renew-then-degrade
+// (scenario 6), every rejection renewing (scenario 7), epoch
 // handle death + fresh talker (scenario 8), stop-before-build ordering
 // (scenario 9), and Disconnected backoff (scenario 10).
 //
@@ -25,6 +25,7 @@ import type {
   ConnectionDescriptor,
   ConnectionId,
   Credential,
+  GrantCustody,
   GrantName,
 } from "./types.js";
 import { RecordingStopped } from "./types.js";
@@ -145,12 +146,12 @@ describe("registry faults", () => {
     });
   });
 
-  // Scenario 6 — renew-once-then-degrade
-  describe("scenario 6: renew-once-then-degrade", () => {
-    it("first rejection renews (old actor discarded, new material), original error rethrown; second degrades", async () => {
+  // Scenario 6 — renew, then degrade when the renewal is refused
+  describe("scenario 6: renew, then degrade when the renewal is refused", () => {
+    it("first rejection renews (old actor discarded, new material), original error rethrown; a refused renewal degrades", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
-      // successCount:1 → renews once, then fixes.
+      // successCount:1 → the first renewal succeeds, the next answers fix.
       const fx = makeRenewableAct({ successCount: 1 });
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
@@ -324,71 +325,120 @@ describe("registry faults", () => {
   });
 
   // Scenario 7 — re-authorize clears the renewed flag
-  describe("scenario 7: re-authorize clears renewed flag", () => {
-    it("after degrade, re-authorize re-unlocks + fires onUnlocked; a later rejection renews again instead of instantly degrading", async () => {
+  describe("scenario 7: every rejection renews", () => {
+    it("renews again when a renewed credential is rejected later, keeping no count", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
-      // Allow many renewals so the flag (not exhaustion) is what would degrade.
       const fx = makeRenewableAct({ successCount: 100 });
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
-
-      const unlocks: Connection[] = [];
-      registry.onUnlocked("act", (c) => unlocks.push(c));
-
       await registry.giveGrant(conn.connectionKind, conn.id, "user", fx.userCredential());
-      expect(unlocks.length).toBe(1); // initial unlock
 
-      const actor1 = fx.actorFactory.instances.at(-1);
-      if (!actor1) throw new Error("actor1 not built");
+      for (const operation of ["a", "b", "c"]) {
+        const actor = fx.actorFactory.instances.at(-1);
+        if (!actor) throw new Error("actor not built");
+        actor.state.nextInvokeError = new CredentialRejected({ grant: "user" });
+        await expect((conn.act as Act).invoke({ operation })).rejects.toBeInstanceOf(
+          CredentialRejected,
+        );
+        await flush();
+        expect(conn.auth.grants().user).toBe("authorized");
+        expect(conn.act).not.toBeNull();
+      }
+      expect(fx.actorFactory.instances).toHaveLength(4);
+    });
 
-      // First rejection → renew succeeds (flag now set) → still authorized.
-      actor1.state.nextInvokeError = new CredentialRejected({ grant: "user" });
+    it("renews a new grant's credential on a timed pass while a renewal of the old one is parked", async () => {
+      const ledger = makeLedger();
+      const registry = new ConnectionRegistry({ repository: ledger });
+      const fx = makeRenewableAct();
+      const asked: string[] = [];
+      let release!: () => void;
+      const parked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const renew = async (cred: Credential): Promise<Credential> => {
+        const token = String((cred.material as { token: string }).token);
+        asked.push(token);
+        if (token === "A") await parked;
+        return { material: { token: `${token}+` }, expiresAt: new Date(Date.now() + 3_600_000) };
+      };
+      registry.register({ ...fx.descriptor, auth: { ...fx.descriptor.auth, renew } });
+      const conn = await registry.connect("fake-github");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { token: "A" },
+        expiresAt: "never",
+      });
+      const actor = fx.actorFactory.instances.at(-1);
+      if (!actor) throw new Error("actor not built");
+      actor.state.nextInvokeError = new CredentialRejected({ grant: "user" });
       await expect((conn.act as Act).invoke({ operation: "a" })).rejects.toBeInstanceOf(
         CredentialRejected,
       );
       await flush();
-      expect(conn.auth.grants().user).toBe("authorized");
+      expect(asked).toEqual(["A"]);
 
-      // Second rejection with the flag still set → degrade.
-      const actor2 = fx.actorFactory.instances.at(-1);
-      if (!actor2) throw new Error("actor2 not built");
-      actor2.state.nextInvokeError = new CredentialRejected({ grant: "user" });
-      await expect((conn.act as Act).invoke({ operation: "b" })).rejects.toBeInstanceOf(
-        CredentialRejected,
-      );
-      await flush();
-      expect(conn.auth.grants().user).toBe("degraded");
-      expect(conn.act).toBeNull();
-
-      // Re-authorize via grant (new material clears the flag + re-unlocks).
-      const unlocksBeforeReauth = unlocks.length;
       await registry.giveGrant(conn.connectionKind, conn.id, "user", {
-        material: { token: "reauthorized-token" },
-        expiresAt: "never",
+        material: { token: "B" },
+        expiresAt: new Date(Date.now() + 60_000),
       });
-      expect(conn.auth.grants().user).toBe("authorized");
-      expect(conn.act).not.toBeNull();
-      // onUnlocked re-fires on re-authorize.
-      expect(unlocks.length).toBe(unlocksBeforeReauth + 1);
+      await registry.renewExpiring(10 * 60_000);
+      release();
+      await flush();
 
-      // A later rejection should RENEW again (flag cleared), not instantly degrade.
-      const actor3 = fx.actorFactory.instances.at(-1);
-      if (!actor3) throw new Error("actor3 not built");
-      actor3.state.nextInvokeError = new CredentialRejected({ grant: "user" });
-      await expect((conn.act as Act).invoke({ operation: "c" })).rejects.toBeInstanceOf(
+      expect(asked).toEqual(["A", "B"]);
+      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+        kind: "inline",
+        record: { token: "B+" },
+      });
+    });
+
+    it("skips a timed pass while a rejection's renewal runs, so its answer stands", async () => {
+      const ledger = makeLedger();
+      const registry = new ConnectionRegistry({ repository: ledger });
+      const fx = makeRenewableAct();
+      const answers: Array<(answer: Credential | Error) => void> = [];
+      const renew = async (): Promise<Credential> =>
+        new Promise((resolve, reject) => {
+          answers.push((answer) => (answer instanceof Error ? reject(answer) : resolve(answer)));
+        });
+      registry.register({ ...fx.descriptor, auth: { ...fx.descriptor.auth, renew } });
+      const conn = await registry.connect("fake-github");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { token: "old" },
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+
+      const actor = fx.actorFactory.instances.at(-1);
+      if (!actor) throw new Error("actor not built");
+      actor.state.nextInvokeError = new CredentialRejected({ grant: "user" });
+      await expect((conn.act as Act).invoke({ operation: "a" })).rejects.toBeInstanceOf(
         CredentialRejected,
       );
       await flush();
-      // Renewed, not degraded — the flag was cleared by re-authorize.
+      expect(answers).toHaveLength(1);
+
+      // The timer's pass would ask with the same token; the platform would
+      // refuse it, since the first renewal spends it.
+      const timed = registry.renewExpiring(10 * 60_000);
+      await flush();
+      for (const answer of answers.slice(1)) answer(new Error("invalid_grant"));
+      answers[0]!({ material: { token: "new" }, expiresAt: new Date(Date.now() + 3_600_000) });
+      await timed;
+      await flush();
+
+      expect(answers).toHaveLength(1);
       expect(conn.auth.grants().user).toBe("authorized");
-      expect(conn.act).not.toBeNull();
+      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+        kind: "inline",
+        record: { token: "new" },
+      });
     });
   });
 
   // Scenario 8 — epoch handle death + fresh talker
   describe("scenario 8: epoch handle death + fresh talker", () => {
-    it("revoke ends the talker's epoch and its listeners; re-import reaches a NEW talker", async () => {
+    it("a new grant ends the talker's epoch and its listeners and reaches a NEW talker", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makePasteTalk();
@@ -400,19 +450,12 @@ describe("registry faults", () => {
       const heard: connections.Message[] = [];
       expect(conn.hearTalker(async (msg) => void heard.push(msg))).not.toBeNull();
       await conn.withTalker((talker) =>
-        talker.send("thread-1" as ChatId, { text: "before revoke" }),
+        talker.send("thread-1" as ChatId, { text: "before regrant" }),
       );
       const oldTalker = fx.talkerFactory.instances.at(-1);
       if (!oldTalker) throw new Error("talker not built");
 
-      // Revoke the grant → epoch dies, and nothing reaches a talker.
-      await conn.auth.revoke("bot");
-      expect(conn.isUnlocked("chat")).toBe(false);
-      expect(conn.auth.grants().bot).toBe("unauthorized");
-      expect(conn.withTalker(() => "reached")).toBeUndefined();
-      expect(conn.hearTalker(async () => {})).toBeNull();
-
-      // Re-import → a NEW talker, which the old epoch's listener does not hear.
+      // A new grant → a NEW talker, which the old epoch's listener does not hear.
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
       expect(conn.isUnlocked("chat")).toBe(true);
       const newTalker = fx.talkerFactory.instances.at(-1);
@@ -484,7 +527,6 @@ describe("registry faults", () => {
       };
       const pending = conn.withTalker((live) => live.directory?.listConversations({ limit: 1 }));
 
-      await conn.auth.revoke("bot");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
       reject(new CredentialRejected({ grant: "bot" }));
       await expect(pending).rejects.toBeInstanceOf(CredentialRejected);
@@ -497,31 +539,9 @@ describe("registry faults", () => {
 
   // Late faults from a discarded epoch must not touch grant state: transports
   // fire terminal errors from in-flight work while teardown is still draining
-  // (Baileys' loggedOut close). Acting on one
-  // would flip a just-revoked grant unauthorized→degraded.
+  // (Baileys' loggedOut close). Acting on one would renew or degrade the
+  // grant that replaced it.
   describe("late fault after epoch discard", () => {
-    it("a CredentialRejected fired by the OLD instance after revoke leaves the grant unauthorized", async () => {
-      const ledger = makeLedger();
-      const registry = new ConnectionRegistry({ repository: ledger });
-      const fx = makePasteTalk();
-      registry.register(fx.descriptor);
-      const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
-
-      // Capture the OLD instance's fault callback, then revoke (epoch dies).
-      const oldFault = fx.talkerFactory.instances[0].state.fault;
-      expect(oldFault).not.toBeNull();
-      await conn.auth.revoke("bot");
-      expect(conn.auth.grants().bot).toBe("unauthorized");
-
-      // The in-flight transport reports an auth failure AFTER the discard.
-      oldFault!(new CredentialRejected({ grant: "bot" }));
-      await new Promise((r) => setTimeout(r, 0)); // let any (wrong) async flow run
-
-      expect(conn.auth.grants().bot).toBe("unauthorized");
-      expect((await ledger.grantOf(conn.id))?.state).toBe("unauthorized");
-    });
-
     it("a late fault from a SUPERSEDED epoch does not renew or degrade the new epoch's grant", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });

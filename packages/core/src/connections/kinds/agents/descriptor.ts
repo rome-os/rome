@@ -132,6 +132,17 @@ function isRejectedToken(err: unknown): boolean {
   return err.status === 401 || err.status === 403 || err.code === "no_token";
 }
 
+/** Whether Cloud refuses the instance token for the agents list too. A probe
+ *  that fails for any other reason says nothing about the token. */
+async function tokenRefused(client: AgentMessagingClient): Promise<boolean> {
+  try {
+    await client.agents();
+    return false;
+  } catch (err) {
+    return isRejectedToken(err);
+  }
+}
+
 /** Whether the sender is a live agent id, or null for a removed agent. */
 function hasContractSender(message: AgentMessageEnvelope): boolean {
   const agentId = message.from?.agentId;
@@ -244,10 +255,15 @@ export function createAgentsTalker(client: AgentMessagingClient): Talker {
         if (messages.length >= POLL_PAGE_SIZE) delay = 0;
       } catch (err) {
         if (current !== generation) return;
-        if (isRejectedToken(err)) {
+        // Only a token Cloud refuses everywhere is rejected. One the agents
+        // list still takes is refused by the message endpoint alone, which
+        // renewing cannot change, so it is retried like any failure.
+        if (isRejectedToken(err) && (await tokenRefused(client))) {
+          if (current !== generation) return;
           fault(new CredentialRejected({ grant: "cloud", cause: err }));
           return;
         }
+        if (current !== generation) return;
         failures++;
         delay = Math.min(POLL_INTERVAL_MS * 2 ** failures, MAX_BACKOFF_MS);
         log.warn("Agent message poll failed", {

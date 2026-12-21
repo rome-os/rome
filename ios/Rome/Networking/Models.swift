@@ -112,12 +112,17 @@ struct MessageSender: Codable, Hashable, Sendable {
         var name: String?
     }
 
-    /// `automated`, `guardian` or `visitor`.
+    /// `automated`, `guardian`, `visitor` or `participant`.
     var kind: String?
     /// For `automated`: `agent`, `app`, `routine` or null.
     var sourceType: String?
     var name: String?
     var onBehalfOf: OnBehalfOf?
+    /// For `participant`: their account on the chat's platform.
+    var accountId: String?
+    /// For `participant`: `guardian` or `member` when the account is the
+    /// team's, absent for anyone else.
+    var team: String?
 }
 
 extension ChatMessage {
@@ -1211,20 +1216,30 @@ struct AccountIdentity: Equatable, Sendable {
     }
 }
 
-/// A read-only public link to some turns of a chat: one row of
-/// `GET /chat/shares`, or the answer of `POST /chat/sessions/:id/share`.
-/// `url` is a path on the instance, `/share/<token>`.
+/// A read-only public link to some turns of a chat, or to one file of its
+/// outputs: one row of `GET /chat/shares`, or the answer of
+/// `POST /chat/sessions/:id/share`. `url` is a path on the instance,
+/// `/share/<token>`. docs/domains/chats.md#share-link
 struct ChatShareLink: Codable, Identifiable, Hashable, Sendable {
     let id: String
     var url: String
+    /// A chat link's title, or a file link's file name.
     var title: String?
     var createdAt: String?
     /// The chat the link was made from, and its name now (the main Chat's
     /// is "Chat"); only in `GET /chat/shares`.
     var chatId: String? = nil
     var chatName: String? = nil
+    /// `chat` or `file`; nil from a server that shares chats only.
+    var kind: String? = nil
 
     var date: Date? { createdAt.flatMap(RomeDate.parse) }
+
+    /// It opens one file, not turns of a chat.
+    var isFile: Bool { kind == "file" }
+
+    /// A kind this build knows, which it lists; a link of another is left out.
+    var known: Bool { kind == nil || kind == "chat" || kind == "file" }
 }
 
 // MARK: - Team

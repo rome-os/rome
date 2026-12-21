@@ -120,7 +120,7 @@ describe("GET /connections", () => {
     const { connections } = await res.json();
 
     // Stable ordering: sorted by service.
-    expect(connections.map((c: { service: string }) => c.service)).toEqual([
+    expect(connections.map((c: { connectionKind: string }) => c.connectionKind)).toEqual([
       "fake-discord",
       "fake-telegram",
     ]);
@@ -129,7 +129,6 @@ describe("GET /connections", () => {
     expect(t).toEqual({
       id: tg.id,
       connectionKind: "fake-telegram",
-      service: "fake-telegram",
       label: "Telegram",
       kindLabel: "fake-telegram",
       state: "working",
@@ -139,7 +138,6 @@ describe("GET /connections", () => {
       },
       capabilities: {
         chat: { state: "unlocked" },
-        talk: { state: "unlocked" },
         act: { state: "unsupported" },
         watch: { state: "unsupported" },
       },
@@ -340,7 +338,10 @@ describe("GET /connections", () => {
     const { connections } = await res.json();
 
     expect(
-      connections.map((c: { service: string; id: string | null }) => [c.service, c.id]),
+      connections.map((c: { connectionKind: string; id: string | null }) => [
+        c.connectionKind,
+        c.id,
+      ]),
     ).toEqual([
       ["fake-discord", null],
       ["fake-telegram", tg.id],
@@ -350,7 +351,6 @@ describe("GET /connections", () => {
     expect(placeholder).toEqual({
       id: null,
       connectionKind: "fake-discord",
-      service: "fake-discord",
       label: "fake-discord",
       // The fixture kind declares no display label, so the kind id stands in.
       kindLabel: "fake-discord",
@@ -359,7 +359,6 @@ describe("GET /connections", () => {
       display: { bot: null },
       capabilities: {
         chat: { state: "needs-auth", missingGrants: ["bot"] },
-        talk: { state: "needs-auth", missingGrants: ["bot"] },
         act: { state: "needs-auth", missingGrants: ["bot"] },
         watch: { state: "needs-auth", missingGrants: ["bot"] },
       },
@@ -429,7 +428,10 @@ describe("GET /connections", () => {
     const { connections } = await res.json();
 
     expect(
-      connections.map((c: { service: string; id: string | null }) => [c.service, c.id]),
+      connections.map((c: { connectionKind: string; id: string | null }) => [
+        c.connectionKind,
+        c.id,
+      ]),
     ).toEqual([["fake-telegram", tg.id]]);
     // Nor another account of it.
     expect(connections[0].severalAccounts).toBe(false);
@@ -472,7 +474,10 @@ describe("GET /connections", () => {
 
     expect(kinds.map((k: { kind: string }) => k.kind)).toEqual([]);
     expect(
-      connections.map((c: { service: string; id: string | null }) => [c.service, c.id]),
+      connections.map((c: { connectionKind: string; id: string | null }) => [
+        c.connectionKind,
+        c.id,
+      ]),
     ).toEqual([
       ["fake-discord", null],
       ["fake-telegram", tg.id],
@@ -525,7 +530,9 @@ describe("GET /connections", () => {
 
       const res = await makeApp(registry).request("/connections");
       const { connections } = await res.json();
-      expect(connections.map((c: { service: string }) => c.service)).toEqual(["github"]);
+      expect(connections.map((c: { connectionKind: string }) => c.connectionKind)).toEqual([
+        "github",
+      ]);
       expect(connections[0].id).toBeNull();
     } finally {
       if (prev !== undefined) process.env.SHOW_GOOGLE_OAUTH = prev;
@@ -542,7 +549,7 @@ describe("GET /connections", () => {
     });
     const offered = async () => {
       const { connections } = await (await makeApp(registry).request("/connections")).json();
-      return connections.map((c: { service: string }) => c.service);
+      return connections.map((c: { connectionKind: string }) => c.connectionKind);
     };
     try {
       expect(await offered()).toEqual([]);
@@ -567,8 +574,8 @@ describe("GET /connections", () => {
 
     const { connections } = await (await makeApp(registry).request("/connections")).json();
     const through = Object.fromEntries(
-      connections.map((c: { service: string; connectsThrough: string }) => [
-        c.service,
+      connections.map((c: { connectionKind: string; connectsThrough: string }) => [
+        c.connectionKind,
         c.connectsThrough,
       ]),
     );
@@ -1119,9 +1126,9 @@ describe("DELETE /connections/:id", () => {
   });
 
   it("ends the connection a committing fix started when that fix reached another bot", async () => {
-    let releaseClear: () => void = () => {};
-    const clearing = new Promise<void>((resolve) => {
-      releaseClear = resolve;
+    let releaseWrite: () => void = () => {};
+    const writing = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
     });
     const pasteBot: SetupFn = async (interact) => {
       const { token, botId } = await interact.prompt({
@@ -1133,16 +1140,16 @@ describe("DELETE /connections/:id", () => {
       return { credential: { material: { token }, expiresAt: "never" }, profile: { botId } };
     };
     const fixture = makePasteTalk();
-    let clears = 0;
+    let syncs = 0;
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register({
       ...fixture.descriptor,
       auth: { ...fixture.descriptor.auth, setup: pasteBot },
-      // The ended connection's custody clears slowly, so the fix is still
-      // committing when the disconnect arrives.
+      // The fix's custody writes slowly, so the fix is still committing when
+      // the disconnect arrives.
       custody: {
-        sync: async () => {},
-        clear: () => (clears++ === 0 ? clearing : Promise.resolve()),
+        sync: () => (syncs++ === 1 ? writing : Promise.resolve()),
+        clear: async () => {},
       },
     });
     const setupManager = new SetupManager({
@@ -1164,7 +1171,7 @@ describe("DELETE /connections/:id", () => {
       headers: SAME_ORIGIN,
     });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    releaseClear();
+    releaseWrite();
 
     expect((await disconnect).status).toBe(200);
     expect((await fixed)?.state).toMatchObject({ status: "done", grant: { ended: conn.id } });
@@ -1192,7 +1199,7 @@ describe("DELETE /connections/:id", () => {
     const list = await (await app.request("/connections")).json();
     expect(list.connections).toHaveLength(1);
     expect(list.connections[0].id).toBeNull();
-    expect(list.connections[0].service).toBe("fake-telegram");
+    expect(list.connections[0].connectionKind).toBe("fake-telegram");
     expect(await ledger.all()).toEqual([]);
     // The live talk epoch was torn down with the connection.
     expect(fixture.talkerFactory.instances[0].state.stopCount).toBe(1);

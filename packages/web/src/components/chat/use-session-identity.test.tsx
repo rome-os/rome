@@ -222,6 +222,32 @@ describe("the model the selector shows", () => {
     expect(result.current.pinnedModel).toBeNull();
   });
 
+  it("takes the model the next turn runs from a read and from a pick", async () => {
+    rs.mocked(getSession).mockResolvedValue({
+      ...session,
+      followsDefault: true,
+      pinnedModel: null,
+      model: "claude-sonnet-5-5",
+      nextModel: "claude-sonnet-5-5",
+    });
+    rs.mocked(listChatAgents).mockResolvedValue(groups);
+    const { result } = renderHook(() => useSessionIdentity("s1"));
+    await waitFor(() => expect(result.current.nextModel).toBe("claude-sonnet-5-5"));
+    act(() =>
+      result.current.applySession({
+        ...session,
+        largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+        followsDefault: true,
+        pinnedModel: null,
+        nextModel: "claude-opus-5-5[1m]",
+      }),
+    );
+    expect(result.current.nextModel).toBe("claude-opus-5-5[1m]");
+    // An older server says nothing: the menu falls back to a new chat's model.
+    act(() => result.current.applySession({ ...session, followsDefault: true, pinnedModel: null }));
+    expect(result.current.nextModel).toBeUndefined();
+  });
+
   it("is what was stored when an older server does not say", async () => {
     rs.mocked(getSession).mockResolvedValue({ ...session, largeModelSelection: "claude-haiku" });
     rs.mocked(listChatAgents).mockResolvedValue(groups);

@@ -11,8 +11,9 @@ import {
   startUsageLimitContinuation,
   usageLimitContinuationTakes,
 } from "./webchat/usage-limit-continuation.js";
-import { webchatSessionKey } from "./core/agent-session-key.js";
+import { chatSessionKey, webchatSessionKey } from "./core/agent-session-key.js";
 import { createChatProviders, type ChatProviders } from "./webchat/chat-providers.js";
+import { createNextModel } from "./webchat/next-model.js";
 import { createProviderFailures } from "./webchat/provider-failures.js";
 import { ChatSessionSettings } from "./webchat/chat-session-settings.js";
 import { AgentRecordedSessions } from "./sessions/agent-recorded-sessions.js";
@@ -266,6 +267,7 @@ import {
   MODEL_SELECTIONS,
   type DefaultProvider,
   type ModelResolutionErrorPayload,
+  type ProviderId,
   DrizzleSessionRepository,
   codexLoginKind,
   SharedCodexAccountService,
@@ -316,9 +318,8 @@ import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
-import { ComposioConnections, readComposioProject } from "./connections/composio/index.js";
-import { composioRestApi } from "./connections/composio/rest.js";
-import { readComposioApiKey, readComposioOrgId } from "./connections/composio/composio-cli.js";
+import { ComposioConnections } from "./connections/composio/index.js";
+import { composioGateway } from "./connections/composio/gateway.js";
 import { NOTION_WRITE_ACTION, registerNotionActions } from "./connections/notion/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
@@ -395,6 +396,8 @@ import { chatWorkerCalls } from "./app-host/chat-calls.js";
 import { mailWorkerCalls } from "./app-host/mail-calls.js";
 import { githubAppWorkerCalls } from "./app-host/github-app-calls.js";
 import { notionWorkerCalls } from "./app-host/notion-calls.js";
+import { composioWorkerCalls } from "./app-host/composio-calls.js";
+import { registerComposioAction } from "./connections/composio/actions.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
 import { EventCatalog } from "./event-catalog.js";
 import {
@@ -894,9 +897,6 @@ async function main() {
             event.profile,
           );
           backfillLegacyChatsIn(tx);
-          return;
-        case "revoked":
-          channelRecords.forget();
           return;
         case "disconnected": {
           // The connected account and its agent stay: a disconnect removes
@@ -2174,6 +2174,9 @@ async function main() {
     claimApprovedSend: (id, argsHash) =>
       approvalsRepo.claimApprovedEffect(id, NOTION_WRITE_ACTION, argsHash),
   });
+  // Services through Composio, reached through Rome Cloud's Composio gateway.
+  const composioConnections = new ComposioConnections(composioGateway(config.composioGatewayUrl));
+  registerComposioAction(actionRegistry, composioConnections);
   registerShowFileAction(actionRegistry);
   registerPersonalDataActions(actionRegistry, {
     personalData: personalDataRepo,
@@ -3235,6 +3238,7 @@ async function main() {
       ...mailWorkerCalls(actionRegistry),
       ...githubAppWorkerCalls(actionRegistry),
       ...notionWorkerCalls(actionRegistry),
+      ...composioWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
         appConnections,
         appIdForAction: (actionName) => {
@@ -3443,6 +3447,28 @@ async function main() {
       codexAccountService,
       claudeAccount,
       defaultProviders,
+      nextModel: createNextModel({
+        preview: (request) => modelResolver.preview(request),
+        // The account's own report, read in memory: a chat read touches no credential.
+        claudeCompatible: async () =>
+          modelAccounts.read().anthropic?.account.authMethod === "stored-compatible",
+        agent: (agentName) => agentLoader.find(agentName)?.definition,
+        // A chat on a connection runs what its connection's turn picks.
+        storedModel: (chat) =>
+          chat.type === "channel"
+            ? concierge.connectionModel(chat)
+            : (concierge.followingModel(chat) ?? chat.largeModelSelection ?? null),
+        sessionPin: async (chat, agentName) => {
+          const agent = agentLoader.find(agentName)?.name ?? agentName;
+          const session = await sessionRepository.current(chatSessionKey(chat), agent);
+          return session?.provider && session.model
+            ? { providerId: session.provider as ProviderId, model: session.model }
+            : undefined;
+        },
+        onRomeCredits: () =>
+          runsOnRomeCredits(defaultProviders.current(), defaultProviders.signedIn()),
+        heldProvider: (chat) => chatProviders.heldProvider(chatSessionKey(chat)),
+      }),
       providerFailures,
       turnTiers,
       chatProviders,
@@ -3482,12 +3508,7 @@ async function main() {
       setupManager,
       githubAppInstall: readGithubAppInstall,
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
-      composio: new ComposioConnections({
-        apiKey: readComposioApiKey,
-        project: () => readComposioProject(settingsRepo),
-        orgId: readComposioOrgId,
-        api: composioRestApi,
-      }),
+      composio: composioConnections,
     };
     // Each feature serves both of its interfaces from one value: leaving one
     // out of this list leaves it out of Rome.

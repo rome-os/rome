@@ -423,7 +423,8 @@ struct AlertGlyph: View {
 /// The capsule banner under the header: offline, session expired, first-open hint.
 struct TopBanner: View {
     /// `archived`: an archived chat, read only until it is restored.
-    enum Kind { case warning, error, info, archived }
+    /// `done`: something asked for went through, such as a link copied.
+    enum Kind { case warning, error, info, archived, done }
 
     let kind: Kind
     let text: String
@@ -443,6 +444,8 @@ struct TopBanner: View {
                 Image(systemName: "arrow.left.arrow.right").romeFont(13, .semibold)
             case .archived:
                 Image(systemName: "archivebox").romeFont(13, .semibold)
+            case .done:
+                Image(systemName: "checkmark").romeFont(13, .semibold)
             }
             Text(text).romeFont(14, .medium)
             if let actionTitle, let action {
@@ -476,7 +479,7 @@ struct TopBanner: View {
         switch kind {
         case .warning: return Palette.warningText
         case .error: return Palette.destructive
-        case .info, .archived: return Palette.fg
+        case .info, .archived, .done: return Palette.fg
         }
     }
 
@@ -484,7 +487,7 @@ struct TopBanner: View {
         switch kind {
         case .warning: return Palette.warnSoft
         case .error: return Palette.dangerSoft
-        case .info, .archived: return Palette.elevated.opacity(0.9)
+        case .info, .archived, .done: return Palette.elevated.opacity(0.9)
         }
     }
 }

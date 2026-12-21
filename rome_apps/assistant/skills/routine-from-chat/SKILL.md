@@ -1,7 +1,7 @@
 ---
 name: routine-from-chat
 description: Turn a plain-language "do this automatically" request into a routine — either event-triggered ("text me when a customer's payment fails") or scheduled ("remind me every Friday at 9am"). For third-party events (Stripe, Linear, Google Calendar…) it confirms with the guardian and then subscribes to the connector trigger so the event actually fires, even one that has never fired before. Ask for any missing detail, then confirm with a card when available or in plain chat otherwise. Reach for this first whenever the guardian wants something to happen automatically; do not explore the codebase or hand-build a trigger.
-tools: [ask_question, system:search_event_catalog, connector:connector_login, connector:connector_connect, connector:connector_event_search, connector:connector_event_schema, connector:connector_event_subscribe, propose_routine, search_actions, read_action, execute_action, system:summon, system:send_message]
+tools: [ask_question, system:search_event_catalog, connector:connector_connect, connector:connector_event_search, connector:connector_event_schema, connector:connector_event_subscribe, propose_routine, search_actions, read_action, execute_action, system:summon, system:send_message]
 ---
 
 # Create a routine from chat
@@ -190,16 +190,9 @@ or follow the non-card fallback when that tool is unavailable.
 The confirmation above arms the *event source*. Confirm the *routine* separately
 with its card or the explicit chat confirmation above.
 
-**Prerequisites — sign-in, *then* connection.** Subscribe needs Composio sign-in
-*and* the toolkit connected. These are two separate gates, handled in order — a
-connector action's error tells you which one you're on:
-
-- **Not signed in** (error points to `connector:connector_login`): call `connector:connector_login`,
-  which renders the account-wide sign-in card. Do **not** call `connector:connector_connect`
-  here — it refuses to render until sign-in succeeds, so you'd just bounce between
-  errors.
-- **Signed in but toolkit not connected** (error points to `connector:connector_connect`):
-  call `connector:connector_connect({ toolkit })` to render the connect card.
+**Prerequisite — the toolkit connected.** Subscribe needs the toolkit
+connected. When a connector action's error points to `connector:connector_connect`,
+call `connector:connector_connect({ toolkit })` to render the connect card.
 
 After the guardian completes a card, resume the chain. Only when a toolkit
 genuinely can't be connected do you stop and say the event isn't available (a
@@ -286,10 +279,9 @@ action exists. If a fitting run action already exists, just bind to it.
 
 Guardian: "Text me when a customer's payment fails."
 
-1. Classify → event, third-party (Stripe). Make sure you're signed in and Stripe is
-   connected; if a connector action says otherwise, handle the prereq it names
-   (`connector:connector_login`, then `connector:connector_connect({ toolkit: "stripe" })`) and wait for
-   the guardian to finish.
+1. Classify → event, third-party (Stripe). Make sure Stripe is connected; if a
+   connector action says otherwise, call `connector:connector_connect({ toolkit: "stripe" })`
+   and wait for the guardian to finish.
 2. Discover + read the trigger:
    - `connector:connector_event_search({ toolkit: "stripe", regex: "charge.*failed" })` → pick `STRIPE_CHARGE_FAILED`.
    - `connector:connector_event_schema({ toolkit: "stripe", slug: "STRIPE_CHARGE_FAILED" })` → note the payload's fields and the `eventName`.

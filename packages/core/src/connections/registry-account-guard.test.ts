@@ -260,12 +260,12 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
-  it("lets a second Connection take a bot the first one revoked", async () => {
+  it("lets a second Connection take a bot the first one disconnected", async () => {
     const { ledger, registry, close } = setupRegistry();
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
-      await registry.revoke(first.id, "bot");
+      await registry.disconnect(first.id);
       const second = await registry.connectAnother(SERVICE);
 
       await registry.giveGrant(SERVICE, second.id, "bot", credentialFor("t-1"), { botId: "100" });
@@ -355,22 +355,22 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   });
 
   it("ends the connection a fix started when a disconnect waited on that fix", async () => {
-    let releaseClear: () => void = () => {};
-    const clearing = new Promise<void>((resolve) => {
-      releaseClear = resolve;
+    let releaseWrite: () => void = () => {};
+    const writing = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
     });
-    let clears = 0;
+    let syncs = 0;
     const db = createTestDb();
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(db.db),
     });
     registry.register({
       ...botIdDescriptor(),
-      // The ended connection's custody clears slowly, so the fix is still
-      // running when the disconnect arrives.
+      // The fix's custody writes slowly, so the fix is still running when the
+      // disconnect arrives.
       custody: {
-        sync: async () => {},
-        clear: () => (clears++ === 0 ? clearing : Promise.resolve()),
+        sync: () => (syncs++ === 1 ? writing : Promise.resolve()),
+        clear: async () => {},
       },
     });
     try {
@@ -382,7 +382,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       });
       await new Promise((resolve) => setTimeout(resolve, 10));
       const disconnect = registry.disconnect(first.id);
-      releaseClear();
+      releaseWrite();
       await fix;
       await disconnect;
 
@@ -393,11 +393,11 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   });
 
   it("ends the last connection a run of fixes started when a disconnect waited on them", async () => {
-    let releaseClear: () => void = () => {};
-    const clearing = new Promise<void>((resolve) => {
-      releaseClear = resolve;
+    let releaseWrite: () => void = () => {};
+    const writing = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
     });
-    let clears = 0;
+    let syncs = 0;
     const db = createTestDb();
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(db.db),
@@ -406,8 +406,8 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       ...botIdDescriptor(),
       severalAccounts: false,
       custody: {
-        sync: async () => {},
-        clear: () => (clears++ === 0 ? clearing : Promise.resolve()),
+        sync: () => (syncs++ === 1 ? writing : Promise.resolve()),
+        clear: async () => {},
       },
     });
     try {
@@ -424,7 +424,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
         botId: "901",
       });
       const disconnect = registry.disconnect(first.id);
-      releaseClear();
+      releaseWrite();
       await toSecond;
       await toThird;
       await disconnect;
@@ -435,7 +435,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
-  it("records the account a grant reaches, and clears it on disconnect", async () => {
+  it("records the account a grant reaches", async () => {
     const { ledger, registry, close } = setupRegistry();
     try {
       const first = await registry.connect(SERVICE);
@@ -444,10 +444,6 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
         platform: SERVICE,
         accountId: "100",
       });
-
-      await registry.revoke(first.id, "bot");
-
-      expect((await ledger.grantOf(first.id))?.account).toBeUndefined();
     } finally {
       close();
     }
@@ -572,7 +568,6 @@ describe("ConnectionRegistry account records", () => {
         if (event.kind === "fixed" && event.account) {
           records.ensureAccount(tx, connection, event.account, new Date());
         }
-        if (event.kind === "revoked") records.forget();
         if (event.kind === "disconnected") records.vacate(tx, connection.id);
       },
     });
@@ -589,89 +584,7 @@ describe("ConnectionRegistry account records", () => {
       const account = records.byConnection(conn.id);
       expect(account).toMatchObject({ platformAccountId: "100", connectionId: conn.id });
       expect(records.idOf(conn.id)).toBe(account?.id);
-
-      // A revoked grant reaches no account, so the account has no Connection.
-      await registry.revoke(conn.id, "bot");
-      expect(records.idOf(conn.id)).toBeNull();
-      expect(records.byId(account!.id)?.connectionId).toBeNull();
-
-      await registry.giveGrant(SERVICE, conn.id, "bot", credentialFor("t-2"), { botId: "100" });
-      expect(records.idOf(conn.id)).toBe(account?.id);
       expect(records.byId(account!.id)?.connectionId).toBe(conn.id);
-    } finally {
-      close();
-    }
-  });
-
-  it("gives a kept Connection a record again once its old account went elsewhere", async () => {
-    const { records, registry, close } = recordingRegistry();
-    try {
-      const c1 = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {
-        botId: "100",
-      });
-      await registry.revoke(c1.id, "bot");
-      await registry.giveGrant(
-        SERVICE,
-        undefined,
-        "bot",
-        credentialFor("t-2"),
-        { botId: "100" },
-        { another: true },
-      );
-      expect(records.idOf(c1.id)).toBeNull();
-
-      await registry.giveGrant(SERVICE, c1.id, "bot", credentialFor("t-3"), { botId: "300" });
-      expect(records.byConnection(c1.id)).toMatchObject({
-        platformAccountId: "300",
-        connectionId: c1.id,
-      });
-      expect(records.idOf(c1.id)).not.toBeNull();
-    } finally {
-      close();
-    }
-  });
-
-  it("records the account a Connection kept across a revoke reaches next", async () => {
-    const { records, registry, close } = recordingRegistry();
-    try {
-      const conn = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {
-        botId: "100",
-      });
-      expect(records.byConnection(conn.id)?.platformAccountId).toBe("100");
-
-      await registry.revoke(conn.id, "bot");
-      await registry.giveGrant(SERVICE, conn.id, "bot", credentialFor("t-2"), { botId: "200" });
-      expect(records.byConnection(conn.id)?.platformAccountId).toBe("200");
-    } finally {
-      close();
-    }
-  });
-
-  it("connects an account again while the Connection whose grant was revoked stays", async () => {
-    const { records, registry, close } = recordingRegistry();
-    try {
-      const old = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {
-        botId: "100",
-      });
-      await registry.revoke(old.id, "bot");
-
-      const next = await registry.giveGrant(
-        SERVICE,
-        undefined,
-        "bot",
-        credentialFor("t-2"),
-        { botId: "100" },
-        { another: true },
-      );
-      expect(next.id).not.toBe(old.id);
-      expect(records.byConnection(next.id)?.platformAccountId).toBe("100");
-      // The revoked Connection backs nothing, so a send on the platform goes
-      // out from the new account alone.
-      expect(records.byConnection(old.id)).toBeNull();
-      expect(records.idOf(old.id)).toBeNull();
-      expect(records.sendersOn(records.byConnection(next.id)!.platform)).toEqual([
-        records.idOf(next.id),
-      ]);
     } finally {
       close();
     }

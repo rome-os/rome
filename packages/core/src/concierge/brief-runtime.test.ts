@@ -108,6 +108,17 @@ describe("Concierge brief runtime", () => {
     expect(await s.repository.told("guardian", new Date(0))).toEqual(new Set(['["mail","v1"]']));
     expect(await s.runtime.run(context)).toEqual({ items: 0, ran: false });
   });
+  it("shows the Concierge every candidate, however many one source has", async () => {
+    const s = setup();
+    s.pool.current = Array.from({ length: 40 }, (_, index) => ({
+      ...candidate(`mail-${index}`),
+      firstObservedAt: 100 + index,
+    }));
+    s.output({ items: [] });
+    await s.runtime.run(context);
+    expect(s.turns[0]).toContain('"ref":"item:40"');
+    expect(s.turns[0]).toContain('"id":"mail-20"');
+  });
   it("accepts an explicit zero-item choice without any user message", async () => {
     const s = setup();
     s.output({ items: [] });

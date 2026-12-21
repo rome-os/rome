@@ -18,12 +18,25 @@ final class ChatOutputsStore {
     private(set) var loaded = false
     /// The last read failed.
     private(set) var loadFailed = false
+    /// The outputs whose share request runs. One runs at a time: until it
+    /// ends, every row's Share, Update and Stop wait, and only Copy share
+    /// link stays, so a later share never races an earlier one to the
+    /// pasteboard.
+    private(set) var sharing: Set<String> = []
+
+    /// Goes up with every read: only the newest read's answer is kept, so a
+    /// slow read never brings back a link stopped since.
+    @ObservationIgnored private var reads = 0
+    /// The pasteboard's change count: a share still on its way when anything
+    /// else is copied, here or anywhere, copies nothing.
+    @ObservationIgnored private let pasteboardChanges: @MainActor () -> Int
 
     @ObservationIgnored private let backend: RomeBackend
 
-    init(chatId: String, backend: RomeBackend) {
+    init(chatId: String, backend: RomeBackend, pasteboardChanges: @escaping @MainActor () -> Int = { UIPasteboard.general.changeCount }) {
         self.chatId = chatId
         self.backend = backend
+        self.pasteboardChanges = pasteboardChanges
     }
 
     /// Reads the list, then again each time the instance says it changed
@@ -53,8 +66,11 @@ final class ChatOutputsStore {
     }
 
     func load() async {
+        reads += 1
+        let read = reads
         do {
             let response = try await backend.chatOutputs(chatId: chatId)
+            guard read == reads else { return }
             outputs = response.outputs
             indexing = response.indexing
             loaded = true
@@ -62,12 +78,147 @@ final class ChatOutputsStore {
         } catch is CancellationError {
             // A read given up on says nothing about the list.
         } catch {
+            guard read == reads else { return }
             // A list read once stays up; the failure shows only without one.
             loadFailed = true
             indexing = false
         }
     }
 
+    /// What became of a share request.
+    enum ShareOutcome: Equatable {
+        /// The file's link, made absolute, to copy.
+        case link(URL)
+        /// Made, but something else was copied meanwhile, here or in
+        /// another app, so this one is not.
+        case superseded
+        case failed
+    }
+
+    /// Makes the file's link, or with `update` gives its link a copy of the
+    /// file as it is now, then reads the list again. A file that got a link
+    /// since the list was read answers that link as it is, as the web does.
+    /// The row shows the link at once, so a read that fails keeps it.
+    func share(_ output: ChatOutput, update: Bool) async -> ShareOutcome {
+        let pasteboard = pasteboardChanges()
+        sharing.insert(output.id)
+        defer { sharing.remove(output.id) }
+        let result = try? await backend.shareOutput(chatId: chatId, outputId: output.id, update: update)
+        if let result, let index = outputs.firstIndex(where: { $0.id == output.id }) {
+            outputs[index].share = ChatOutput.ShareLink(id: result.id, url: result.url, stale: false)
+        }
+        await load()
+        guard let result, let url = url(of: result.url) else { return .failed }
+        return pasteboardChanges() == pasteboard ? .link(url) : .superseded
+    }
+
+    /// Revokes the file's link, then reads the list again. A link the
+    /// instance no longer knows was revoked already.
+    func stopSharing(_ output: ChatOutput) async -> Bool {
+        guard let link = output.share else { return false }
+        sharing.insert(output.id)
+        defer { sharing.remove(output.id) }
+        var stopped = true
+        do {
+            try await backend.revokeShare(id: link.id)
+        } catch APIError.notFound {
+            // Gone already.
+        } catch {
+            stopped = false
+        }
+        // The rows drop the link at once, so a read that fails keeps it gone.
+        if stopped {
+            for index in outputs.indices where outputs[index].share?.id == link.id { outputs[index].share = nil }
+        }
+        await load()
+        return stopped
+    }
+
+    /// A link's `url` on the instance, made absolute: on its origin, or the demo's host.
+    func url(of path: String) -> URL? {
+        ChatShareFlow.absoluteURL(path, origin: backend.origin ?? URL(string: "https://\(backend.displayOrigin)"))
+    }
+}
+
+/// What an output's menu does with its file's share link.
+/// docs/domains/chats.md#share-link
+enum OutputShareAction: Hashable {
+    case share, copyLink, update, stop
+
+    var label: String {
+        switch self {
+        case .share: return String(localized: "Share")
+        case .copyLink: return String(localized: "Copy share link")
+        case .update: return String(localized: "Share latest version")
+        case .stop: return String(localized: "Stop sharing")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .share: return "square.and.arrow.up"
+        case .copyLink: return "link"
+        case .update: return "arrow.clockwise"
+        case .stop: return "xmark.circle"
+        }
+    }
+}
+
+extension ChatOutput {
+    /// Whether the instance shares files at all: then every row has its "…".
+    var sharesFiles: Bool { shareable != nil }
+
+    /// The share link entries of its menu, as the web's `shareActions` gives
+    /// them: Share while the file has no link; once it has one, Copy share
+    /// link, Share latest version while the file differs from the link's copy,
+    /// and Stop sharing. A file that moved or went keeps Copy share link and
+    /// Stop sharing.
+    var shareActions: [OutputShareAction] {
+        let open = shareable == true && !missing
+        guard let share else { return open ? [.share] : [] }
+        return share.stale && open ? [.copyLink, .update, .stop] : [.copyLink, .stop]
+    }
+}
+
+/// A share question waiting for its answer, as the web asks it.
+struct OutputShareQuestion: Identifiable {
+    let id = UUID()
+    let action: OutputShareAction
+    let output: ChatOutput
+
+    var title: String {
+        switch action {
+        case .update: return String(localized: "Share the latest version of \(output.name)?")
+        case .stop: return String(localized: "Stop sharing \(output.name)?")
+        default: return String(localized: "Share \(output.name)?")
+        }
+    }
+
+    var message: String {
+        switch action {
+        case .update: return String(localized: "People with the link still see the version shared earlier, and this file changed since. They'll see the latest version instead, at the same link.")
+        case .stop: return String(localized: "The link stops working for everyone who has it, and its copy is deleted. Sharing the file again makes a new link.")
+        default: return String(localized: "Anyone with the link can open a copy of this file as it is now, without signing in. Later changes to the file don't reach the copy.")
+        }
+    }
+
+    var confirm: String {
+        switch action {
+        case .update: return String(localized: "Share latest version")
+        case .stop: return String(localized: "Stop sharing")
+        default: return String(localized: "Share and copy link")
+        }
+    }
+}
+
+/// A short line at the top of the Outputs tab, gone after a few seconds.
+struct OutputsNotice: Equatable {
+    let id = UUID()
+    let kind: TopBanner.Kind
+    let text: String
+
+    static func error(_ text: String) -> Self { Self(kind: .error, text: text) }
+    static func done(_ text: String) -> Self { Self(kind: .done, text: text) }
 }
 
 /// What an output is, as its row names it. The web's `outputTypeOf`, kept in step.
@@ -209,8 +360,10 @@ struct AgentOutputsView: View {
 
     @State private var opening: LinkedFileRequest?
     @State private var gallery: OutputsGallery?
-    @State private var notice: String?
+    @State private var notice: OutputsNotice?
     @State private var filter: OutputsFilter = .all
+    /// The share question waiting for its answer.
+    @State private var asking: OutputShareQuestion?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -226,16 +379,28 @@ struct AgentOutputsView: View {
         .onChange(of: store?.chatId) { filter = .all }
         .overlay(alignment: .top) {
             if let notice {
-                TopBanner(kind: .error, text: notice)
+                TopBanner(kind: notice.kind, text: notice.text)
                     .padding(.horizontal, 16)
                     .transition(.move(edge: .top).combined(with: .opacity))
-                    .task {
+                    .task(id: notice) {
                         try? await Task.sleep(for: .seconds(3))
-                        self.notice = nil
+                        if self.notice == notice { self.notice = nil }
                     }
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: notice)
+        // An alert, as Settings' Stop sharing asks: an action sheet opens as
+        // a popover on current iOS and drops Cancel.
+        .alert(
+            Text(verbatim: asking?.title ?? ""),
+            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+            presenting: asking
+        ) { question in
+            Button(question.confirm, role: question.action == .stop ? .destructive : nil) { answer(question) }
+            Button("Cancel", role: .cancel) {}
+        } message: { question in
+            Text(verbatim: question.message)
+        }
         .fullScreenCover(item: $gallery) { gallery in
             PhotoViewer(images: gallery.images, start: gallery.start, showsNames: true)
         }
@@ -388,7 +553,9 @@ struct AgentOutputsView: View {
                 now: now,
                 last: place.last,
                 onOpen: { open(output, among: rows) },
-                onOpenChat: output.from.map { from in { onOpenChat(.init(id: from.chatId, name: from.name)) } }
+                onOpenChat: output.from.map { from in { onOpenChat(.init(id: from.chatId, name: from.name)) } },
+                sharing: !(store?.sharing.isEmpty ?? true),
+                onShare: { ask($0, about: output) }
             )
             .groupedRow(place)
         }
@@ -439,10 +606,56 @@ struct AgentOutputsView: View {
             return
         }
         guard let file = output.linkedFile else {
-            notice = output.missing ? String(localized: "Moved or deleted") : String(localized: "This file cannot be opened here.")
+            notice = .error(output.missing ? String(localized: "Moved or deleted") : String(localized: "This file cannot be opened here."))
             return
         }
         opening = LinkedFileRequest(file: file)
+    }
+
+    /// A share entry of a row's menu: Copy share link copies at once, the
+    /// rest ask first.
+    private func ask(_ action: OutputShareAction, about output: ChatOutput) {
+        guard let store else { return }
+        guard action == .copyLink else {
+            guard store.sharing.isEmpty else { return }
+            asking = OutputShareQuestion(action: action, output: output)
+            return
+        }
+        if let url = output.share.flatMap({ store.url(of: $0.url) }) {
+            UIPasteboard.general.url = url
+            notice = .done(String(localized: "Link copied"))
+        } else {
+            notice = .error(String(localized: "Couldn't share this file"))
+        }
+    }
+
+    /// Runs what the question asked once it is answered: the link made or
+    /// updated is copied, as the web copies it.
+    private func answer(_ question: OutputShareQuestion) {
+        let output = question.output
+        guard let store else { return }
+        Task {
+            switch question.action {
+            case .share, .update:
+                let update = question.action == .update
+                switch await store.share(output, update: update) {
+                case .link(let url):
+                    UIPasteboard.general.url = url
+                    notice = .done(update ? String(localized: "Latest version shared, link copied") : String(localized: "Link copied"))
+                case .superseded:
+                    // Something else was copied meanwhile: it stays on the pasteboard.
+                    break
+                case .failed:
+                    notice = .error(String(localized: "Couldn't share this file"))
+                }
+            case .stop:
+                notice = await store.stopSharing(output)
+                    ? .done(String(localized: "Stopped sharing"))
+                    : .error(String(localized: "Couldn't stop sharing this file"))
+            case .copyLink:
+                break
+            }
+        }
     }
 
     /// Whether Quick Look shows this file. Mac Catalyst's SDK keeps the
@@ -472,8 +685,10 @@ struct AgentOutputsView: View {
 }
 
 /// One output: its kind's icon or a thumbnail, its title, what it is and
-/// where it came from, and how long ago. Long-pressed, one from a task chat
-/// offers that chat.
+/// where it came from, and how long ago. Its "…", and a long press, offer
+/// its file's share link entries and, for one from a task chat, that chat.
+/// The "…" keeps its place on every row while the instance shares files, so
+/// the times line up, and shows only where the menu has something.
 private struct OutputRow: View {
     let output: ChatOutput
     let backend: RomeBackend
@@ -481,6 +696,14 @@ private struct OutputRow: View {
     let last: Bool
     let onOpen: () -> Void
     let onOpenChat: (() -> Void)?
+    /// A share request of the list runs: every entry but Copy share link waits for it.
+    let sharing: Bool
+    let onShare: (OutputShareAction) -> Void
+
+    /// The "…" button's width, kept free at the row's end.
+    static let menuWidth: CGFloat = 44
+
+    private var hasMenu: Bool { !output.shareActions.isEmpty || onOpenChat != nil }
 
     var body: some View {
         Button(action: onOpen) {
@@ -508,19 +731,48 @@ private struct OutputRow: View {
             }
             .padding(.vertical, 10)
             .padding(.leading, 12)
-            .padding(.trailing, 14)
+            .padding(.trailing, output.sharesFiles ? Self.menuWidth : 14)
             .overlay(alignment: .bottom) {
                 if !last { Rectangle().fill(Palette.hair).frame(height: 0.5).padding(.leading, 60) }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
-        .contextMenu {
-            if let onOpenChat {
-                Button(action: onOpenChat) { Label("Open task chat", systemImage: "bubble.left") }
+        // Over the row, not in it: a menu inside the row's button would open
+        // the file too.
+        .overlay(alignment: .trailing) {
+            if output.sharesFiles, hasMenu {
+                Menu {
+                    entries
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .romeFont(15, .semibold)
+                        .foregroundStyle(Palette.sub)
+                        .frame(width: Self.menuWidth, height: Self.menuWidth)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text("More"))
+                .accessibilityIdentifier("output-menu-\(output.id)")
             }
         }
+        .contextMenu { entries }
         .accessibilityHint(Text(verbatim: output.name))
+    }
+
+    @ViewBuilder
+    private var entries: some View {
+        ForEach(output.shareActions, id: \.self) { action in
+            Button(role: action == .stop ? .destructive : nil) {
+                onShare(action)
+            } label: {
+                Label(action.label, systemImage: action.symbol)
+            }
+            .disabled(sharing && action != .copyLink)
+        }
+        if let onOpenChat {
+            if !output.shareActions.isEmpty { Divider() }
+            Button(action: onOpenChat) { Label("Open task chat", systemImage: "bubble.left") }
+        }
     }
 }
 

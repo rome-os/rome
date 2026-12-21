@@ -1,6 +1,156 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Anyone with the link can open a copy of this file as it is now, without signing in. Later changes to the file don't reach the copy." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拿到链接的任何人都能免登录打开这个文件当前版本的副本。之后修改文件不会影响这份副本。"
+          }
+        }
+      }
+    },
+    "Copy share link" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制分享链接"
+          }
+        }
+      }
+    },
+    "Couldn't share this file" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法分享这个文件"
+          }
+        }
+      }
+    },
+    "Couldn't stop sharing this file" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法停止分享这个文件"
+          }
+        }
+      }
+    },
+    "Link copied" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制链接"
+          }
+        }
+      }
+    },
+    "Latest version shared, link copied" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已分享最新版本，链接已复制"
+          }
+        }
+      }
+    },
+    "Share %@?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享 %@？"
+          }
+        }
+      }
+    },
+    "Share and copy link" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享并复制链接"
+          }
+        }
+      }
+    },
+    "Shared file" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享的文件"
+          }
+        }
+      }
+    },
+    "Stop sharing %@?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止分享 %@？"
+          }
+        }
+      }
+    },
+    "Stopped sharing" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已停止分享"
+          }
+        }
+      }
+    },
+    "People with the link still see the version shared earlier, and this file changed since. They'll see the latest version instead, at the same link." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拿到链接的人看到的还是之前分享的版本，这个文件之后改过。确认后，他们用同一个链接打开就是最新版本。"
+          }
+        }
+      }
+    },
+    "The link stops working for everyone who has it, and its copy is deleted. Sharing the file again makes a new link." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拿到链接的人都将无法再打开，副本也会删除。再次分享会生成新链接。"
+          }
+        }
+      }
+    },
+    "Share latest version" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享最新版本"
+          }
+        }
+      }
+    },
+    "Share the latest version of %@?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享 %@ 的最新版本？"
+          }
+        }
+      }
+    },
     "Vault access" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6703,36 +6853,6 @@
         }
       }
     },
-    "Sign-in did not start" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "登录没有开始"
-          }
-        }
-      }
-    },
-    "Sign-in failed" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "登录失败"
-          }
-        }
-      }
-    },
-    "Sign-in timed out" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "登录超时"
-          }
-        }
-      }
-    },
     "Signed out of your Rome" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7689,16 +7809,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "升级在你的 Rome 服务器上进行，不在这台手机上，可能需要几分钟。你可以先离开 App，稍后再回来。"
-          }
-        }
-      }
-    },
-    "This sign-in cannot start here" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法在这里开始登录"
           }
         }
       }
@@ -9713,16 +9823,6 @@
         }
       }
     },
-    "These connect through Composio. Set up Composio on the web first." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这些服务通过 Composio 连接，请先在网页上设置 Composio。"
-          }
-        }
-      }
-    },
     "Disconnect %@?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9929,16 +10029,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "和 %@ 聊天"
-          }
-        }
-      }
-    },
-    "These connect through your Composio account." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这些服务通过你的 Composio 账户连接。"
           }
         }
       }

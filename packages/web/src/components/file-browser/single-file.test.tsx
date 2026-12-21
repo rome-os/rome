@@ -1,11 +1,12 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { type ReactNode, useEffect } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { FileBrowserStoreProvider, useFileBrowserStoreApi } from "./store/context";
-import { FileViewHeader } from "./FileView";
+import { FileViewHeader, type FileViewHeaderParts, type HostFileActions } from "./FileView";
 import { useDocumentLinkInterceptor } from "./hooks/useDocumentLinkInterceptor";
 import i18n from "@/i18n";
 import { ThemeProvider } from "@/hooks/use-theme";
@@ -67,7 +68,16 @@ function stubApi() {
   );
 }
 
-function renderBrowser(singleFile: boolean) {
+/** The labels of the open menu's entries, in order. */
+function menuItems(): string[] {
+  return screen.getAllByRole("menuitem").map((item) => item.textContent ?? "");
+}
+
+function renderBrowser(
+  singleFile: boolean,
+  fileHeader?: (parts: FileViewHeaderParts) => ReactNode,
+  useHostActions?: HostFileActions,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -81,6 +91,8 @@ function renderBrowser(singleFile: boolean) {
             rootLabel="Projects"
             searchPlaceholder="Search projects"
             singleFile={singleFile}
+            fileHeader={fileHeader}
+            useHostActions={useHostActions}
           />
         </MemoryRouter>
       </ThemeProvider>
@@ -96,21 +108,40 @@ describe("FileBrowserPage singleFile", () => {
     expect(screen.queryByPlaceholderText("Search projects")).toBeNull();
     expect(screen.queryByRole("button", { name: "Back to files" })).toBeNull();
     expect(screen.queryByText("demo")).toBeNull();
-    // The host names the file and offers its download; Save and History stay.
+    // The host names the file and offers its download; Save and the menu stay.
     expect(screen.queryByText("notes.md")).toBeNull();
     expect(screen.queryByText(/text\/markdown/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
     expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: /history/i }).length).toBeGreaterThan(0);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Actions for notes.md" }));
+    expect(menuItems()).toEqual(["History"]);
+  });
+
+  it("draws the host's header with the file's own parts, and no header of its own", async () => {
+    stubApi();
+    renderBrowser(true, ({ controls, actions }) => (
+      <div data-testid="host-header">
+        {controls}
+        {actions.map((action) => (
+          <span key={action.key}>{action.label}</span>
+        ))}
+      </div>
+    ));
+    await screen.findByTestId("editor");
+    const header = screen.getByTestId("host-header");
+    expect(screen.getByRole("button", { name: "Save" }).closest("[data-testid=host-header]")).toBe(
+      header,
+    );
+    expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
+    expect(within(header).getByText("History")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
   });
 
   it("opens a Markdown file in the editor, not the rendered preview", async () => {
     stubApi();
     renderBrowser(true);
     await screen.findByTestId("editor");
-    await waitFor(() =>
-      expect(screen.getByRole("radio", { name: "Edit" }).getAttribute("aria-checked")).toBe("true"),
-    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeTruthy());
   });
 
   it("keeps its own editor model, so closing it leaves the full browser's editor whole", async () => {
@@ -124,9 +155,118 @@ describe("FileBrowserPage singleFile", () => {
 
     stubApi();
     renderBrowser(false);
-    fireEvent.click(await screen.findByRole("radio", { name: "Edit" }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Actions for notes.md" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
     const full = await screen.findByTestId("editor");
     expect(full.getAttribute("data-model")).toBe(NOTES);
+  });
+
+  it("shows Save and Done only while a Markdown file is edited", async () => {
+    stubApi();
+    renderBrowser(false);
+    const user = userEvent.setup();
+    const menu = await screen.findByRole("button", { name: "Actions for notes.md" });
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    await user.click(menu);
+    expect(menuItems()).toEqual(["Edit", "Copy path", "Download", "History"]);
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    expect(await screen.findByRole("button", { name: "Save" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Actions for notes.md" }));
+    expect(menuItems()[0]).toBe("Edit");
+  });
+
+  it("settles unsaved edits before Done leaves the editor, and stays when told to", async () => {
+    stubApi();
+    // Reaches the browser's store from inside it, through the host's hook.
+    let api: ReturnType<typeof useFileBrowserStoreApi> | null = null;
+    const useCapture: HostFileActions = () => {
+      api = useFileBrowserStoreApi();
+      return { actions: [] };
+    };
+    renderBrowser(false, undefined, useCapture);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Actions for notes.md" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    await screen.findByTestId("editor");
+    const settle = rs.fn(async () => false);
+    if (!api) throw new Error("no store");
+    const store: NonNullable<typeof api> = api;
+    store.setState((state) => ({
+      file: { ...state.file, resolveUnsavedEditsBeforeLeaving: settle },
+    }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(settle).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    settle.mockResolvedValue(true);
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+  });
+
+  it("leaves out an entry that needs the file saved while it has unsaved edits", async () => {
+    stubApi();
+    const shared = rs.fn();
+    let api: ReturnType<typeof useFileBrowserStoreApi> | null = null;
+    const useHostActions: HostFileActions = () => {
+      api = useFileBrowserStoreApi();
+      return {
+        actions: [
+          { key: "share", label: "Share", icon: null, needsSaved: true, onSelect: shared },
+          { key: "stop", label: "Stop sharing", icon: null, onSelect: () => {} },
+        ],
+      };
+    };
+    renderBrowser(false, undefined, useHostActions);
+    const user = userEvent.setup();
+    const menu = await screen.findByRole("button", { name: "Actions for notes.md" });
+    if (!api) throw new Error("no store");
+    const store: NonNullable<typeof api> = api;
+    const entries = async () => {
+      await user.click(menu);
+      const labels = menuItems();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      return labels;
+    };
+    // Unsaved edits, then a save under way: no Share, and nothing is saved for it.
+    store.setState((state) => ({ file: { ...state.file, content: "# Notes, edited" } }));
+    expect(await entries()).toEqual(["Edit", "Copy path", "Download", "Stop sharing", "History"]);
+    store.setState((state) => ({
+      file: { ...state.file, content: state.file.lastDiskContent, saving: true },
+    }));
+    expect(await entries()).not.toContain("Share");
+    const puts = (
+      fetch as unknown as { mock: { calls: [RequestInfo | URL, RequestInit?][] } }
+    ).mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(puts).toHaveLength(0);
+    // Saved: Share is back and runs as it is.
+    store.setState((state) => ({ file: { ...state.file, saving: false } }));
+    await user.click(menu);
+    await user.click(screen.getByRole("menuitem", { name: "Share" }));
+    expect(shared).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds the host's entries to the file's menu before History, and reads them again on open", async () => {
+    stubApi();
+    const opened = rs.fn();
+    const asked: (string | null)[] = [];
+    const useHostActions: HostFileActions = (path) => {
+      asked.push(path);
+      return {
+        actions: [{ key: "share", label: "Share", icon: null, onSelect: () => {} }],
+        element: <div data-testid="host-dialog" />,
+        onOpen: opened,
+      };
+    };
+    renderBrowser(false, undefined, useHostActions);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Actions for notes.md" }));
+    expect(menuItems()).toEqual(["Edit", "Copy path", "Download", "Share", "History"]);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(asked).toContain(NOTES);
+    expect(screen.getByTestId("host-dialog")).toBeTruthy();
   });
 
   it("keeps the tree and the file list where nothing asks for one file", async () => {
@@ -137,7 +277,9 @@ describe("FileBrowserPage singleFile", () => {
     // The header names the file and path and offers its download, as ever.
     expect(screen.getAllByText("notes.md").length).toBeGreaterThan(0);
     expect(screen.getByText(/text\/markdown/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Actions for notes.md" }));
+    expect(screen.getByRole("menuitem", { name: "Download" })).toBeTruthy();
   });
 });
 

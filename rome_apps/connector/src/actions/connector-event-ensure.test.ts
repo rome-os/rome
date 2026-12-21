@@ -50,12 +50,18 @@ describe("connector_event_ensure action", () => {
     });
   });
 
-  it("subscribes a Google Calendar event through the connected account, with no filter", async () => {
+  it("says why a Google Calendar event cannot be subscribed when core cannot list the accounts", async () => {
     const result = await createAction(config, deps).execute({
       eventName: "provider:event:googlecalendar.googlecalendar_event_starting_soon_trigger",
       filter: [],
     });
-    expect(result).toEqual({ status: "error", error: "Rome is not signed in to Composio." });
+    // Core answers this deps' Composio call with an error, so no trigger is
+    // armed, and the result says what core said rather than that no account
+    // is connected.
+    expect(result).toEqual({
+      status: "error",
+      error: "github_app_not_connected: GitHub is not connected by repository.",
+    });
   });
 
   it("refuses a filter without a repo or org before calling GitHub", async () => {

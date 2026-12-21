@@ -23,8 +23,8 @@ description: |
   string-building it into the path — interpolating an untrusted value into the
   query string is query-param injection; `query` is escaped for you. (For a
   dynamic PATH segment, which `query` can't carry, encodeURIComponent it before
-  interpolating.) Requires being signed in (connector:connector_login) and the toolkit
-  connected (connector:connector_connect) first. On a 2xx response, returns { status, data,
+  interpolating.) Requires the toolkit connected (connector:connector_connect)
+  first. On a 2xx response, returns { status, data,
   headers } as `data`.
 
   Slack through Rome's own Slack app takes four methods: `/api/chat.postMessage`
@@ -79,7 +79,7 @@ description: |
   managed Notion connection means the existing Composio Notion path remains
   available; a broken grant never silently switches to Composio.
 
-  Fails closed: not signed in, toolkit not connected, or a non-2xx
+  Fails closed: Rome not linked to Rome Cloud, toolkit not connected, or a non-2xx
   provider response all come back as an action error, so a rejected call never
   reads as success.
 

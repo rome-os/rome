@@ -1,6 +1,6 @@
 // A connection is working or broken (docs/design/connections.md). The state
 // follows its grant: broken while the platform rejects it, working again once
-// access is given again, and neither once a disconnect leaves no access.
+// access is given again, and neither before any access is given.
 
 import { describe, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
@@ -44,9 +44,12 @@ describe("connection state", () => {
     expect(conn.state()).toBe("working");
   });
 
-  it("has no state once a disconnect leaves it no access", async () => {
-    const { conn } = await connected();
-    await conn.auth.revoke("bot");
+  it("has no state before its grant is given", async () => {
+    const registry = new ConnectionRegistry({
+      repository: new DrizzleConnectionsRepository(createTestDb().db),
+    });
+    registry.register(makePasteTalk().descriptor);
+    const conn = await registry.connect("fake-telegram");
     expect(conn.state()).toBeNull();
   });
 });

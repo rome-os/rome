@@ -87,7 +87,6 @@ class ServiceConnectionsTest {
         val state = store.state.value
         assertEquals(listOf("github_app", "email", "linkedin"), state.rows.map { it.kind })
         assertEquals(listOf("composio:notion"), state.moreServices.map { it.kind })
-        assertFalse(state.composioReady)
     }
 
     @Test fun aConnectOpensItsPageFollowsTheSetupAndGivesTheAppBack() = runBlocking {

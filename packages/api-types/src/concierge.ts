@@ -472,7 +472,7 @@ export type ConciergeCapabilityStatus =
 /**
  * How a client starts connecting a service. `rome_oauth`: open `url`, Rome
  * Cloud's sign-in for the service. `composio`: one call on this Rome that
- * answers `{ redirectUrl }`, after signing in to Composio when `needsLogin`.
+ * answers `{ redirectUrl }`.
  * `dashboard`: the dashboard's Connections page is the only way in.
  * `start`, on a Rome connection's entry: where a client that runs connection
  * setups starts this one (`POST`), in place of `url` or the dashboard.
@@ -490,8 +490,6 @@ export type ConciergeConnectEntry =
       method: "POST";
       path: string;
       body: { provider: string };
-      needsLogin: boolean;
-      login: { method: "POST"; path: string };
     }
   | { kind: "dashboard"; start?: string };
 

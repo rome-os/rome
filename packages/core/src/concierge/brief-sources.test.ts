@@ -267,7 +267,7 @@ describe("feature-local proactive sources", () => {
     s.fixture.connections[0]!.state = "disconnected";
     expect(await s.collect()).toEqual([]);
   });
-  it("only gives the selector current owner-authored messages as unconfirmed dates", async () => {
+  it("only gives the selector current owner-authored messages that name a date, as unconfirmed dates", async () => {
     const s = setup();
     s.fixture.messages = [
       {
@@ -282,9 +282,23 @@ describe("feature-local proactive sources", () => {
         direction: "toRome",
         saidBy: { account: { id: "visitor:ann" } },
         at: new Date(NOW),
-        body: { text: "My secret date" },
+        body: { text: "My secret date is Friday" },
       },
       { id: "model", direction: "fromRome", at: new Date(NOW), body: { text: "Invented date" } },
+      {
+        id: "dateless",
+        direction: "toRome",
+        saidBy: { account: { id: "guardian" } },
+        at: new Date(NOW),
+        body: { text: "看下进度" },
+      },
+      {
+        id: "late-date",
+        direction: "toRome",
+        saidBy: { account: { id: "guardian" } },
+        at: new Date(NOW),
+        body: { text: `${"看下进度。".repeat(200)} Friday` },
+      },
     ];
     const rows = await s.collect();
     expect(rows.map((r) => r.id)).toEqual(["date:mine"]);
@@ -367,7 +381,7 @@ it("stops spoken-date paging at the seven-day boundary even with fewer than thir
       direction: "toRome",
       saidBy: { account: { id: "guardian" } },
       at: new Date(NOW - 8 * 86400000),
-      body: { text: "A stale date" },
+      body: { text: "A stale date: 2026-12-01" },
     },
   ];
   const messages = s.deps.service.deps.messages;
@@ -456,6 +470,47 @@ it("expires stale skipped mail without losing unoffered important items and boun
   expect((await s.mail.briefItems("guardian", ["new-120"])).map((row) => row.eventId)).toEqual([
     "new-120",
   ]);
+});
+const mailRow = (eventId: string, decision: "important" | "digest") => ({
+  eventId,
+  source: "google",
+  target: "me",
+  kind: "new_mail",
+  decision,
+  reason: decision === "important" ? "urgent" : "ordinary",
+  line: eventId,
+});
+it("keeps important mail offered at arrival, and leaves old ordinary mail out of the oldest places", async () => {
+  const s = setup();
+  s.deps.legacyCutoff = 0;
+  await s.mail.add(
+    [mailRow("old-ordinary", "digest"), mailRow("digest-only-important", "important")],
+    new Date(NOW - 2 * 86400000),
+  );
+  await s.mail.markOffered(
+    (await s.mail.owedToDigest("guardian"))
+      .filter((row) => row.eventId === "digest-only-important")
+      .map((row) => row.id),
+    new Date(NOW - 2 * 86400000),
+  );
+  await s.mail.add(
+    Array.from({ length: 100 }, (_, index) => mailRow(`new-${index}`, "digest")),
+    new Date(NOW - 3600000),
+  );
+  const ids = (await s.collect()).map((row) => row.id);
+  expect(ids).toContain("mail:digest-only-important");
+  expect(ids).toContain("mail:new-0");
+  expect(ids).not.toContain("mail:old-ordinary");
+});
+it("reaches a new important mail behind a backlog of older ones", async () => {
+  const s = setup();
+  await s.mail.add(
+    Array.from({ length: 100 }, (_, index) => mailRow(`backlog-${index}`, "important")),
+    new Date(NOW - 2 * 86400000),
+  );
+  await s.mail.add([mailRow("today", "important")], new Date(NOW - 3600000));
+  const rows = await s.mail.briefItems("guardian");
+  expect(rows.some((row) => row.eventId === "today")).toBe(true);
 });
 it("persists calendar first-seen per active version without scanning prior run snapshots", async () => {
   const s = setup();

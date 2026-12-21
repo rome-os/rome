@@ -1,10 +1,15 @@
-// The Connections routes hand `composio:<service>` ids to Composio, and a
-// Composio that cannot answer leaves the rest of the list standing.
+// The Connections routes hand `composio:<service>` ids to Rome Cloud's
+// Composio gateway, and a gateway that cannot answer leaves the rest of the
+// list standing.
 
 import { Hono } from "hono";
-import { afterEach, describe, expect, it, onTestFinished } from "@rstest/core";
-import { ComposioConnections, type ComposioApi } from "../../connections/composio/index.js";
-import { ROME_MANAGED_ALIAS } from "../../connections/composio/managed-accounts.js";
+import { afterEach, describe, expect, it } from "@rstest/core";
+import { ComposioConnections } from "../../connections/composio/index.js";
+import {
+  type ComposioGateway,
+  ComposioGatewayError,
+  RomeCloudUnlinkedError,
+} from "../../connections/composio/gateway.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { makePasteTalk } from "../../connections/test-fixtures.js";
@@ -21,24 +26,25 @@ afterEach(() => {
 
 const SAME_ORIGIN = { "sec-fetch-site": "same-origin" };
 
-function restoreEnv(name: string, value: string | undefined) {
-  if (value === undefined) delete process.env[name];
-  else process.env[name] = value;
-}
+type Answer = (method: string, path: string, body?: unknown) => unknown;
 
-function makeApp(api: Partial<ComposioApi>, apiKey: string | null = "ak_test") {
+function makeApp(answer: Answer) {
   const { db, close } = createTestDb();
   openDbs.push(close);
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
   registry.register(makePasteTalk().descriptor);
-  const composio = new ComposioConnections({
-    apiKey: async () => apiKey,
-    project: async () => null,
-    orgId: async () => null,
-    api: () => api as ComposioApi,
-  });
-  const deps = { db, connectionRegistry: registry, composio } as ApiDeps;
-  return new Hono().route("/", connectionsRoutes(deps)).route("/", setupsRoutes(deps));
+  const calls: string[] = [];
+  const gateway: ComposioGateway = {
+    call: async <T>(method: string, path: string, body?: unknown) => {
+      calls.push(`${method} ${path}`);
+      return (await answer(method, path, body)) as T;
+    },
+  };
+  const deps = { db, connectionRegistry: registry, composio: new ComposioConnections(gateway) };
+  const app = new Hono()
+    .route("/", connectionsRoutes(deps as ApiDeps))
+    .route("/", setupsRoutes(deps as ApiDeps));
+  return { app, calls };
 }
 
 const kindsOf = async (app: Hono) =>
@@ -46,46 +52,30 @@ const kindsOf = async (app: Hono) =>
     (entry) => entry.kind,
   );
 
+const noAccounts: Answer = () => ({ accounts: [] });
+
 describe("Composio services on the Connections routes", () => {
   it("lists them beside Rome's own kinds", async () => {
-    const kinds = await kindsOf(makeApp({ listAccounts: async () => [] }));
+    const kinds = await kindsOf(makeApp(noAccounts).app);
     expect(kinds).toContain("fake-telegram");
     expect(kinds).toContain("composio:linear");
     expect(kinds).not.toContain("composio:notion");
   });
 
-  it("leaves them out, and keeps Rome's own, when Composio fails", async () => {
-    const kinds = await kindsOf(
-      makeApp({
-        listAccounts: async () => {
-          throw new Error("Composio is down");
-        },
-      }),
-    );
-    expect(kinds).toEqual(["fake-telegram"]);
+  it("leaves them out, and keeps Rome's own, when the gateway fails", async () => {
+    const { app } = makeApp(() => {
+      throw new ComposioGatewayError(502, "composio_unavailable");
+    });
+    expect(await kindsOf(app)).toEqual(["fake-telegram"]);
   });
 
-  it("starts one with the page to allow it, coming back to this Rome's own address", async () => {
-    const saved = {
-      origin: process.env.PANTHEON_INSTANCE_ORIGIN,
-      loopback: process.env.ROME_LOOPBACK_CALLBACK_ORIGIN,
-    };
-    process.env.PANTHEON_INSTANCE_ORIGIN = "https://acme.romeos.cc";
-    delete process.env.ROME_LOOPBACK_CALLBACK_ORIGIN;
-    onTestFinished(() => {
-      restoreEnv("PANTHEON_INSTANCE_ORIGIN", saved.origin);
-      restoreEnv("ROME_LOOPBACK_CALLBACK_ORIGIN", saved.loopback);
-    });
-    const callbacks: string[] = [];
-    const app = makeApp({
-      ensureAuthConfig: async () => "ac_1",
-      listByToolkit: async () => [],
-      createLink: async ({ callbackUrl }) => {
-        callbacks.push(callbackUrl);
-        return { redirectUrl: "https://connect.composio.dev/link/abc" };
-      },
-    });
-    const res = await app.request("http://rome.example/connections/composio%3Alinear/start", {
+  it("starts one with the gateway's page to allow it", async () => {
+    const { app, calls } = makeApp((method) =>
+      method === "GET"
+        ? { accounts: [] }
+        : { redirectUrl: "https://connect.composio.dev/link/abc", account: "ca_1" },
+    );
+    const res = await app.request("/connections/composio%3Alinear/start", {
       method: "POST",
       headers: SAME_ORIGIN,
     });
@@ -93,30 +83,30 @@ describe("Composio services on the Connections routes", () => {
     expect(await res.json()).toMatchObject({
       state: { status: "awaiting-redirect", url: "https://connect.composio.dev/link/abc" },
     });
-    expect(callbacks).toEqual(["https://acme.romeos.cc/settings/connections"]);
+    expect(calls).toEqual(["GET /v1/connections", "POST /v1/connections"]);
   });
 
-  it("refuses to start one while signed out, and one it does not offer", async () => {
-    const signedOut = await makeApp({}, null).request("/connections/composio%3Alinear/start", {
+  it("refuses to start one while Rome Cloud is not linked, and one it does not offer", async () => {
+    const unlinked = await makeApp(() => {
+      throw new RomeCloudUnlinkedError();
+    }).app.request("/connections/composio%3Alinear/start", {
       method: "POST",
       headers: SAME_ORIGIN,
     });
-    expect(signedOut.status).toBe(409);
-    const unknown = await makeApp({}).request("/connections/composio%3Agmail/start", {
+    expect(unlinked.status).toBe(409);
+    const unknown = await makeApp(noAccounts).app.request("/connections/composio%3Agmail/start", {
       method: "POST",
       headers: SAME_ORIGIN,
     });
     expect(unknown.status).toBe(404);
   });
 
-  it("disconnects one through Composio, from this site only", async () => {
-    const deleted: string[] = [];
-    const app = makeApp({
-      listByToolkit: async () => [{ id: "ca_1", alias: ROME_MANAGED_ALIAS, status: "ACTIVE" }],
-      deleteAccount: async (id) => {
-        deleted.push(id);
-      },
-    });
+  it("disconnects one through the gateway, from this site only", async () => {
+    const { app, calls } = makeApp((method) =>
+      method === "GET"
+        ? { accounts: [{ account: "ca_1", toolkit: "notion", status: "ACTIVE" }] }
+        : { removed: 0 },
+    );
     const crossSite = await app.request("/connections/composio%3Anotion", { method: "DELETE" });
     expect(crossSite.status).toBe(403);
     const res = await app.request("/connections/composio%3Anotion", {
@@ -124,16 +114,11 @@ describe("Composio services on the Connections routes", () => {
       headers: SAME_ORIGIN,
     });
     expect(res.status).toBe(200);
-    expect(deleted).toEqual(["ca_1"]);
+    expect(calls).toContain("DELETE /v1/connections/ca_1");
   });
 
-  it("goes on without Composio when it does not answer within the deadline", async () => {
-    const composio = new ComposioConnections({
-      apiKey: async () => "ak_test",
-      project: async () => null,
-      orgId: async () => null,
-      api: () => ({ listAccounts: () => new Promise(() => {}) }) as unknown as ComposioApi,
-    });
+  it("goes on without Composio when the gateway does not answer within the deadline", async () => {
+    const composio = new ComposioConnections({ call: () => new Promise(() => {}) });
     expect(await readComposioAccounts({ composio } as ApiDeps, 10)).toBeNull();
   });
 });

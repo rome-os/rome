@@ -25,6 +25,7 @@ import {
   OpencliAuthError,
   openLinkedInBrowserTab,
   parseWhoami,
+  WHOAMI_TIMEOUT_MS,
   parseLinkedInReply,
   runOpencli,
   type LinkedInWhoami,
@@ -51,7 +52,6 @@ import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 const log = createLogger("linkedin-reply");
 
 const LINKEDIN_LOGIN_URL = "https://www.linkedin.com/login";
-const WHOAMI_TIMEOUT_MS = 90_000;
 /** How long the setup waits for the guardian to finish signing in. */
 const LOGIN_WAIT_TIMEOUT_MS = 10 * 60_000;
 const LOGIN_POLL_INTERVAL_MS = 5_000;

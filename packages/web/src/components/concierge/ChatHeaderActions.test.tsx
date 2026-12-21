@@ -145,7 +145,7 @@ describe("ChatHeaderActions", () => {
     expect(document.activeElement).toBe(more);
   });
 
-  it("names the model that answered last at its foot, as text only", () => {
+  it("names the chat's model at its foot, as text only", () => {
     const { more } = renderActions({ caption: "Opus 5.5" });
     fireEvent.click(more);
     const caption = document.querySelector("[data-chat-header-menu-caption]");

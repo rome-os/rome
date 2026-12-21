@@ -8,7 +8,7 @@ import {
   type ChannelsService,
 } from "@rome-os/app-runtime";
 
-import type { ProxiedResponse } from "../../api/composio-client.js";
+import { Composio, type ProxiedResponse } from "../../api/composio.js";
 import { githubProxyCall, readGithubOAuthToken } from "../../api/github-proxy.js";
 import {
   readShopifyOAuthToken,
@@ -27,9 +27,7 @@ import {
   buildProxyEndpoint,
   composioActionError,
   isRomeManagedToolkit,
-  loadConnectorClient,
   romeManagedConnectHint,
-  ROME_USER_ID,
   validateProxyEndpoint,
 } from "../../shared.js";
 
@@ -170,9 +168,8 @@ export function createAction(
       // The proxy forwards the connection's live OAuth credential to `endpoint`, so
       // an off-provider host would exfiltrate the token — reject anything that
       // isn't an https URL on one of the toolkit's own API domains. This is the
-      // gate even for a caller-supplied `host`. Fail-closed and ahead of the
-      // sign-in check, so a malicious host can never reach the credential
-      // regardless of session state.
+      // gate even for a caller-supplied `host`. Fail-closed and ahead of any
+      // call to Composio, so a malicious host can never reach the credential.
       const rejection = validateProxyEndpoint(toolkit, endpoint);
       if (rejection) {
         return { status: "error", error: `Refusing to proxy: ${rejection.message}` };
@@ -317,36 +314,12 @@ export function createAction(
         });
       }
 
-      const client = await loadConnectorClient(deps.appContext);
-      if (!client) {
-        return {
-          status: "error",
-          error: `Not signed in to Composio. Call connector:connector_login once to sign in, then re-run connector:connector_proxy for "${endpoint}".`,
-        };
-      }
       try {
-        // The proxy authenticates as the guardian's managed connected account, so
-        // an unconnected toolkit can't call its API. Resolve it explicitly and
-        // surface a clear "connect first" error rather than letting Composio
-        // reject with an opaque message — and fail loud on the duplicate-connection
-        // invariant violation, mirroring connector_tool_execute.
-        const account = await client.findActiveConnectedAccount(ROME_USER_ID, toolkit);
-        if (account.kind === "none") {
-          return {
-            status: "error",
-            error: isRomeManagedToolkit(toolkit)
-              ? romeManagedConnectHint(toolkit)
-              : `Toolkit "${toolkit}" is not connected. Call connector:connector_connect with toolkit "${toolkit}" first, then re-run connector:connector_proxy.`,
-          };
-        }
-        if (account.kind === "ambiguous") {
-          return {
-            status: "error",
-            error: `Toolkit "${toolkit}" has ${account.ids.length} active managed connections — resolve the duplicate in Settings › Connections before proxying calls.`,
-          };
-        }
-        const res = await client.proxyTool({
-          connectedAccountId: account.id,
+        // The request goes as the toolkit's one connected account, which core
+        // finds: an unconnected toolkit, or one connected twice, fails with what
+        // to do.
+        const res = await new Composio(deps.appContext).proxy({
+          toolkit,
           endpoint,
           method,
           body,
@@ -359,12 +332,7 @@ export function createAction(
         log.error("proxy call failed", { toolkit, endpoint, method, error: message });
         return {
           status: "error",
-          error: await composioActionError(
-            client,
-            err,
-            "Composio proxy call failed",
-            `connector_proxy for "${endpoint}"`,
-          ),
+          error: composioActionError(err, "Composio proxy call failed", toolkit),
         };
       }
     },

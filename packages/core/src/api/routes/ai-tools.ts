@@ -76,6 +76,7 @@ export function aiToolsRoutes(
     | "codexAccountService"
     | "claudeAccount"
     | "defaultProviders"
+    | "nextModel"
     | "providerFailures"
     | "chatProviders"
     | "romeCreditsUsable"
@@ -84,8 +85,8 @@ export function aiToolsRoutes(
   const app = new Hono();
 
   // The default provider, the providers it can be, the note a logout left,
-  // how many chats a change moves, and whether Rome credits could run chats
-  // once no AI account is logged in.
+  // how many chats a change moves, whether Rome credits could run chats
+  // once no AI account is logged in, and the model a chat on Auto runs.
   const defaultJson = async () => {
     const defaults = deps.defaultProviders;
     if (!defaults) return null;
@@ -98,6 +99,8 @@ export function aiToolsRoutes(
       ...(note ? { note } : {}),
       followingChats: followingChats ?? 0,
       romeCreditsUsable: deps.romeCreditsUsable?.() ?? false,
+      // The model a new chat on Auto runs, at its large tier.
+      autoModel: (await deps.nextModel?.forNewChat()) ?? null,
     };
   };
 

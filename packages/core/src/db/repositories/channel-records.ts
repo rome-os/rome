@@ -251,13 +251,6 @@ export class ChannelRecordsRepository {
     return found ? reachedRecord(found) : null;
   }
 
-  /** Forget what the caches hold, after a grant is given up: the channel its
-   *  Connection backed is backed by none now. */
-  forget(): void {
-    this.ids.clear();
-    this.platforms.clear();
-  }
-
   /**
    * The channel `connection` backs, recorded in `exec` (the transaction that
    * mints the Connection). A Connection that already has one keeps it. A
@@ -334,15 +327,13 @@ export class ChannelRecordsRepository {
 
   /**
    * Record that the channel `connectionId` backs is `account`, once a grant
-   * reports it: the account's platform and the platform's own id for it. A
-   * Connection kept across a revoke may be given access to another account,
-   * which then replaces the one its channel held, platform included (a Feishu
-   * app given access again on Lark).
+   * reports it: the account's platform and the platform's own id for it. The
+   * channel's recorded identity takes what the grant reports, platform
+   * included (a Feishu app the platform reports on Lark).
    */
   recordAccount(exec: Exec, connectionId: string, account: GrantAccount): void {
     const { platform, accountId } = account;
-    // A grant given again reaches its account again, whichever it is, so what
-    // the caches hold from while it was given up goes.
+    // The caches may hold the identity this replaces.
     this.ids.clear();
     this.platforms.clear();
     const row = exec.select().from(channels).where(eq(channels.connectionId, connectionId)).get();
@@ -357,9 +348,7 @@ export class ChannelRecordsRepository {
 
   /**
    * Record `account` on the channel `connection` backs, or claim one for it
-   * when it backs none: a Connection kept across a revoke whose account went
-   * to another Connection let its channel go, and a grant given to it again
-   * needs one to talk through.
+   * when it backs none yet, since a grant needs one to talk through.
    */
   ensureAccount(
     exec: Exec,

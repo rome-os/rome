@@ -161,29 +161,7 @@
     },
     "composioServices": {
       "more": "More services",
-      "fewer": "Fewer services",
-      "signInBanner": "These connect through Composio. Sign in first.",
-      "connectedVia": "These connect through your Composio account.",
-      "manage": "Manage",
-      "signIn": "Sign in",
-      "openTab": "Open tab",
-      "returnConnected": "{{name}} connected.",
-      "returnFailed": "Couldn't finish connecting {{name}}. Try again.",
-      "webhook": {
-        "title": "Event delivery",
-        "ready": "Ready",
-        "notReady": "Needs setup",
-        "unavailable": "Unavailable on this instance",
-        "elsewhere": "Going to another Rome",
-        "setUp": "Set up again",
-        "done": "Event delivery is set up."
-      },
-      "project": {
-        "title": "Project",
-        "label": "Composio project",
-        "default": "{{name}} (default)",
-        "switched": "Connect your services again in this project, then ask {{name}} to follow them again."
-      }
+      "fewer": "Fewer services"
     },
     "loadFailedFallback": "Failed to load connections.",
     "accounts": {
@@ -249,11 +227,6 @@
         "ownApp": "Use your own Shopify app",
         "installNote": "Shopify opens in a new tab, where you pick the store and approve Rome OS."
       }
-    },
-    "composio": {
-      "unavailable": "Composio is not available on this host.",
-      "disconnectTitle": "Disconnect Composio?",
-      "disconnectBody": "Rome signs out of Composio and can no longer use the services connected through it until you connect it again."
     },
     "cards": {
       "telegram": {
@@ -340,11 +313,6 @@
       "shopify": {
         "user": {
           "title": "Your Shopify store"
-        }
-      },
-      "composio": {
-        "user": {
-          "title": "Your Composio account"
         }
       }
     },

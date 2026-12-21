@@ -1098,6 +1098,36 @@ describe("chats on connections", () => {
     // A dashboard chat takes nothing from it.
     expect(await concierge.connectionTurnSetup("concierge")).toBeNull();
   });
+
+  it("previews the model a turn there runs, as its setup picks it, writing nothing", async () => {
+    const held = { provider: "anthropic" as "anthropic" | undefined };
+    const concierge = new ConciergeService({
+      settingsRepo: { get: async () => null },
+      webchatRepo,
+      tasks: { repo: { listForConciergeChat: async () => [] } },
+      sessionRepository: { current: async () => null },
+      defaults: { current: () => "openai" },
+      accounts: { read: () => ({}) },
+      chatProviders: { heldProvider: () => held.provider },
+    } as unknown as ConciergeDeps);
+    // Kept on Claude when the default moved to ChatGPT: the turn runs Claude's strong model.
+    await webchatRepo.updateSessionLargeModelSelection(
+      thread,
+      "anthropic/claude-opus-5-5[1m]",
+      "auto",
+    );
+    const chat = (await webchatRepo.getSession(thread))!;
+    expect(concierge.connectionModel(chat)).toBe(concierge.taskModel("strong", "anthropic"));
+    expect(concierge.connectionModel(chat)).toBe(
+      (await concierge.connectionTurnSetup(thread))?.model,
+    );
+    // Its owner's pick cleared: the default's strong model, as the turn runs.
+    held.provider = undefined;
+    await webchatRepo.updateSessionLargeModelSelection(thread, null, "auto");
+    const cleared = (await webchatRepo.getSession(thread))!;
+    expect(concierge.connectionModel(cleared)).toBe(concierge.taskModel("strong"));
+    expect((await webchatRepo.getSession(thread))?.largeModelSelection).toBeNull();
+  });
 });
 
 describe("without the Concierge service", () => {

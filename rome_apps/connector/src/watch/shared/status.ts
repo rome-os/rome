@@ -16,9 +16,6 @@ export interface ComposioConnect {
   method: "POST";
   path: string;
   body: { provider: string };
-  /** Sign in to Composio first, with `login`, when Rome is not signed in. */
-  needsLogin: boolean;
-  login: { method: "POST"; path: string };
 }
 
 /** One Composio service, as Settings → Connections shows it. */
@@ -51,14 +48,11 @@ export interface WatchSection {
 export const NO_RELAY_REASON =
   "This Rome has no relay mailbox, so outside events cannot reach it. Connect it to Rome Cloud, or fix Relay health in Settings.";
 
-const COMPOSIO_LOGIN = { method: "POST" as const, path: "/api/apps/connector/login/start" };
-
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The Composio services, from the catalog Settings reads (`GET /catalog`) and its accounts (`GET /connectors`). */
 export function composioServices(
   accounts: { toolkit: string; status: string }[],
-  signedIn: boolean,
 ): ComposioService[] {
   return CATALOG.filter((entry) => entry.romeManaged !== true).map((entry) => {
     const states = accounts.filter((a) => a.toolkit === entry.slug).map((a) => a.status);
@@ -80,8 +74,6 @@ export function composioServices(
               method: "POST",
               path: "/api/apps/connector/connectors",
               body: { provider: entry.slug },
-              needsLogin: !signedIn,
-              login: COMPOSIO_LOGIN,
             },
     };
   });
@@ -132,9 +124,8 @@ export async function listWatchSources(
   adapters: readonly WatchAdapter[],
   env: WatchEnv,
 ): Promise<{ services: ComposioService[]; watch: WatchSection[] }> {
-  const signedIn = await env.composio.signedIn().catch(() => false);
-  const accounts = signedIn ? await env.composio.accounts().catch(() => []) : [];
-  const services = composioServices(accounts, signedIn);
+  const accounts = await env.composio.accounts().catch(() => []);
+  const services = composioServices(accounts);
   // Each adapter waits on its own service, so they are asked at once, in adapter order.
   const watch: WatchSection[] = await Promise.all(
     adapters.map(async (adapter) => {

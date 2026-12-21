@@ -193,6 +193,7 @@ export {
 export {
   createModelResolver,
   ModelResolutionError,
+  type ModelPreview,
   toModelResolutionErrorPayload,
   type ModelResolution,
   type ModelResolutionErrorPayload,

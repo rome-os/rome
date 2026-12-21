@@ -169,7 +169,12 @@ import {
   refreshTaskInputActor,
   type TaskInputClaim,
 } from "../../webchat/task-input-actor.js";
-import { resolveAutomatedSender, resolveChatSenders, whoWrote } from "./chat-senders.js";
+import {
+  resolveAutomatedSender,
+  resolveChatSenders,
+  resolveConnectionSenders,
+  whoWrote,
+} from "./chat-senders.js";
 import { artifactLocalName, isCoreMainAgentId } from "../../apps/artifact-id.js";
 import { automatedSenderId, automatedSource } from "../../webchat/automated-source.js";
 import {
@@ -2080,21 +2085,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const actors = await deps.webchatRepo.getUserMessageActors(sessionId, userIds);
     const sources = await deps.webchatRepo.getUserMessageSources(sessionId, userIds);
     const senders = await resolveChatSenders(deps, actors, sources);
-    // On a connection, a person said it on the platform: by the name it gave
-    // (docs/domains/chats.md#chat-on-a-connection). None on the dashboard.
+    // On a connection, a person said it on the platform: the guardian, a
+    // member, or someone else there (docs/domains/chats.md#chat-on-a-connection).
+    // None on the dashboard.
     const unnamed = [...userIds.filter((id) => !senders.has(id)), ...heardIds];
     const heard = new Set<string>();
     if (unnamed.length > 0) {
-      for (const [id, speaker] of await deps.webchatRepo.getConnectionSpeakers(
-        sessionId,
-        unnamed,
-      )) {
-        senders.set(id, {
-          kind: "participant",
-          accountId: speaker.accountId,
-          name: speaker.name,
-          avatarUrl: null,
-        });
+      const speakers = await deps.webchatRepo.getConnectionSpeakers(sessionId, unnamed);
+      for (const [id, sender] of await resolveConnectionSenders(deps, speakers)) {
+        senders.set(id, sender);
         if (heardIds.includes(id)) heard.add(id);
       }
     }
@@ -2601,6 +2600,25 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     isConciergeChat(session)
       ? ((session.reasoningEffort as ModelReasoningEffort | null) ?? undefined)
       : resolveRequestedReasoningEffort(requested ?? session.reasoningEffort ?? undefined);
+
+  /** The model `session`'s next turn runs on `agentName`, as `GET /chat/sessions/:id` names it. */
+  const nextModelOf = async (
+    session: StoredWebchatSession,
+    agentName: string,
+  ): Promise<string | null | undefined> =>
+    deps.nextModel ? await deps.nextModel.forChat(session, agentName) : undefined;
+
+  /**
+   * A write that changes a chat's model answers with what a read does: the
+   * model its session last ran, and the one its next turn runs.
+   */
+  const modelsOf = async (session: StoredWebchatSession, agentName: string) => {
+    const runtime = await deps.sessionRepository.current(chatSessionKey(session), agentName);
+    return {
+      model: runtime?.model ?? null,
+      nextModel: await nextModelOf(session, agentName),
+    };
+  };
 
   const resolveStoredModelSelection = (stored: unknown): ModelSelection | null => {
     if (stored === null || stored === undefined) {
@@ -3515,6 +3533,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // that row from this read alone.
       ...(stored ? listedState(sessionId, stored) : {}),
       model: runtimeSession?.model ?? null,
+      // The model its next turn runs, which the model menu's Auto names.
+      nextModel: await nextModelOf(
+        session,
+        onConnection ? CONCIERGE_AGENT_ID : (session.agentName ?? MAIN_AGENT),
+      ),
       reasoningEffort: runtimeSession?.reasoningEffort ?? null,
       // What is unread before this open marks the chat read: the count every
       // client shows, and the message its "New messages" line goes above.
@@ -3733,7 +3756,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const session = await deps.webchatRepo.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
-    return c.json(sessionResponse(session, messageCount));
+    return c.json({
+      ...sessionResponse(session, messageCount),
+      ...(await modelsOf(
+        session,
+        onConnection ? CONCIERGE_AGENT_ID : (session.agentName ?? MAIN_AGENT),
+      )),
+    });
   });
 
   // "Back to default": a chat pinned to a model, kept by a card or a change of
@@ -3751,7 +3780,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const session = await deps.webchatRepo.getSession(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
-    return c.json(sessionResponse(session, messageCount));
+    return c.json({
+      ...sessionResponse(session, messageCount),
+      ...(await modelsOf(session, session.agentName ?? MAIN_AGENT)),
+    });
   });
 
   app.patch("/chat/sessions/:id/name", async (c) => {

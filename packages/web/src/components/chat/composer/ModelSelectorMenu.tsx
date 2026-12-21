@@ -19,7 +19,7 @@ import {
   DEFAULT_LARGE_MODEL_SELECTION,
   runnableLargeModelOptions,
 } from "@/lib/chat-constants";
-import { modelOptionLabel } from "@/lib/model-options";
+import { autoRowLabel, modelOptionLabel } from "@/lib/model-options";
 
 // A value no model id can collide with, so the "show all" row and the model
 // rows never share a cmdk key.
@@ -33,6 +33,8 @@ export interface ModelSelectorMenuProps {
   disabled: boolean;
   /** Signed-in providers. Models of the others are not offered; null offers all. */
   signedIn?: Record<DefaultModelProvider, boolean> | null;
+  /** The name of the model Auto runs, which its row shows. Null names the default provider instead. */
+  autoModelName?: string | null;
   /**
    * `inline`: a borderless button, as in the composer. `field`: a full-width
    * bordered box, as a form's text field, its menu opening below it.
@@ -56,6 +58,7 @@ export function ModelSelectorMenu({
   onChange,
   disabled,
   signedIn = null,
+  autoModelName = null,
   appearance = "inline",
 }: ModelSelectorMenuProps) {
   const { t } = useTranslation("chat");
@@ -66,7 +69,7 @@ export function ModelSelectorMenu({
   // Resolve labels once so the trigger, the filter, and the rows all read the
   // exact same text — a single source for "what the model is called". Only
   // models a signed-in provider can run are offered, plus the chat's own pick.
-  // "Auto" follows the default provider, so its row says so.
+  // "Auto" follows the default provider, so its row names the model that runs.
   const options = useMemo(
     () =>
       runnableLargeModelOptions(signedIn, value).map((option) => {
@@ -75,12 +78,10 @@ export function ModelSelectorMenu({
           ...option,
           label,
           rowLabel:
-            option.id === DEFAULT_LARGE_MODEL_SELECTION
-              ? t("modelSelector.options.autoFollowsDefault")
-              : label,
+            option.id === DEFAULT_LARGE_MODEL_SELECTION ? autoRowLabel(t, autoModelName) : label,
         };
       }),
-    [t, signedIn, value],
+    [t, signedIn, value, autoModelName],
   );
 
   // `auto` is a value like any other, so the trigger always has something to

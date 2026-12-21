@@ -54,7 +54,6 @@ function mockAppKeysFetch(
     const url = String(input);
     const method = init?.method ?? "GET";
     if (url === "/api/settings") return ok({});
-    if (url === "/api/integrations/composio/status") return ok({});
     if (url === "/api/connections") return ok({ connections: [] });
     if (url === "/api/dashboard-access") return ok({ cloudEmailAccess: [] });
     if (url.startsWith("/api/app-keys")) {

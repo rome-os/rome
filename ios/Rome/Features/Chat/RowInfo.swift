@@ -30,6 +30,9 @@ struct RowInfo: Hashable {
     /// A person said it on the platform of a chat on a connection, not the
     /// guardian here (docs/domains/chats.md#chat-on-a-connection).
     var saidOnPlatform = false
+    /// The row opens a run of one person's messages on the platform, so it
+    /// shows their name.
+    var namesSender = false
 
     /// The info of every text and task card row, by row id. `messages` are the ones the
     /// rows were built from, and everything the quote may lead to.
@@ -46,7 +49,10 @@ struct RowInfo: Hashable {
         let pendingReplies = Dictionary(pending.compactMap { send in send.reply.map { (send.id, $0.messageId) } }) { first, _ in first }
         let pendingComments = Dictionary(pending.map { ($0.id, $0.comments.map(\.part)) }) { first, _ in first }
         var infos: [String: RowInfo] = [:]
+        // The account of the person whose run of messages the rows are in.
+        var speaker: String?
         for (index, row) in rows.enumerated() {
+            if case .userText = row {} else { speaker = nil }
             var info = RowInfo()
             switch row {
             case .userText(_, _, _, let state):
@@ -72,6 +78,11 @@ struct RowInfo: Hashable {
                 info.saidByAgent = message.saidByAgent
                 info.senderName = message.sender?.name
                 info.saidOnPlatform = message.sender?.kind == "participant"
+                if case .userText = row {
+                    let account = info.saidOnPlatform ? message.sender?.accountId ?? message.sender?.name : nil
+                    info.namesSender = account != nil && account != speaker
+                    speaker = account
+                }
                 if let quote = Self.quote(of: message, row: row), Self.drawsQuote(message, row: row, previous: Self.messageAbove(index, rows: rows, byID: byID)) {
                     info.quote = quote
                 }

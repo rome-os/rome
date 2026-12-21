@@ -161,29 +161,7 @@
     },
     "composioServices": {
       "more": "更多服务",
-      "fewer": "收起",
-      "signInBanner": "这些服务通过 Composio 连接，请先登录。",
-      "connectedVia": "这些服务通过你的 Composio 账号连接。",
-      "manage": "管理",
-      "signIn": "登录",
-      "openTab": "打开",
-      "returnConnected": "已连接 {{name}}。",
-      "returnFailed": "{{name}} 没有连接成功，请重试。",
-      "webhook": {
-        "title": "事件推送",
-        "ready": "正常",
-        "notReady": "需要设置",
-        "unavailable": "此实例不可用",
-        "elsewhere": "正推送到另一个 Rome",
-        "setUp": "重新设置",
-        "done": "事件推送已设置。"
-      },
-      "project": {
-        "title": "项目",
-        "label": "Composio 项目",
-        "default": "{{name}}（默认）",
-        "switched": "请在这个项目里重新连接服务，然后让 {{name}} 重新关注它们。"
-      }
+      "fewer": "收起"
     },
     "loadFailedFallback": "加载连接失败。",
     "accounts": {
@@ -249,11 +227,6 @@
         "ownApp": "使用你自己的 Shopify 应用",
         "installNote": "Shopify 会在新标签页中打开，你在那里选择店铺并授权 Rome OS。"
       }
-    },
-    "composio": {
-      "unavailable": "此主机上无法使用 Composio。",
-      "disconnectTitle": "断开 Composio？",
-      "disconnectBody": "Rome 会退出 Composio，在重新连接之前，无法再使用通过它连接的服务。"
     },
     "cards": {
       "telegram": {
@@ -340,11 +313,6 @@
       "shopify": {
         "user": {
           "title": "你的 Shopify 店铺"
-        }
-      },
-      "composio": {
-        "user": {
-          "title": "你的 Composio 账号"
         }
       }
     },

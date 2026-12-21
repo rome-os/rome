@@ -10,7 +10,7 @@ import type { MailboxRead, TalkHistoryRead } from "../../types.js";
 import { discordAttachment } from "../discord/discord-attachment.js";
 import { type DiscordGet, readDiscordHistory } from "../discord/discord-history.js";
 import { botReadsHistory } from "../discord/discord-permissions.js";
-import { discordInboundText, splitMessage } from "../discord/discord.js";
+import { discordAvatarUrl, discordInboundText, splitMessage } from "../discord/discord.js";
 import type { DiscordAppCloud } from "./worker.js";
 
 const log = createLogger("discord-app");
@@ -38,7 +38,9 @@ export interface DiscordAppDeposit {
   parentId?: string;
   serverName: string;
   channelName: string;
-  sender: { id: string; username?: string; globalName?: string | null };
+  /** `avatar` is the sender's avatar hash, null for none. A Worker before it
+   *  sends none. */
+  sender: { id: string; username?: string; globalName?: string | null; avatar?: string | null };
   content: string;
   referencedMessageId?: string;
   attachments?: Array<{ url: string; filename?: string; contentType?: string; size?: number }>;
@@ -63,16 +65,6 @@ export interface DiscordAppAccountLink {
   globalName: string | null;
   /** The account's avatar on Discord's CDN, Discord's default one included. */
   avatarUrl: string;
-}
-
-/** An account's avatar on Discord's CDN, from its avatar hash. Without a
- *  hash, or with anything that is not one, it is the default avatar Discord
- *  itself shows for the account, so nothing else ends up in the URL. */
-function avatarUrl(userId: string, hash: unknown): string {
-  if (typeof hash === "string" && /^(a_)?[0-9a-f]{32}$/.test(hash)) {
-    return `https://cdn.discordapp.com/avatars/${userId}/${hash}.png?size=64`;
-  }
-  return `https://cdn.discordapp.com/embed/avatars/${(BigInt(userId) >> 22n) % 6n}.png`;
 }
 
 /** The account link in a deposit's body, or null when the body is no account
@@ -100,7 +92,7 @@ function accountLinkOf(value: unknown): DiscordAppAccountLink | null | "invalid"
       typeof raw.account.globalName === "string" && raw.account.globalName
         ? raw.account.globalName
         : null,
-    avatarUrl: avatarUrl(raw.account.id, raw.account.avatar),
+    avatarUrl: discordAvatarUrl(raw.account.id, raw.account.avatar),
   };
 }
 
@@ -150,6 +142,9 @@ export function messageOf(deposit: DiscordAppDeposit, botId: string, botName: st
         ? { name: deposit.sender.globalName || deposit.sender.username }
         : {}),
       ...(deposit.sender.username ? { handle: deposit.sender.username } : {}),
+      ...(deposit.sender.avatar !== undefined
+        ? { avatarUrl: discordAvatarUrl(deposit.sender.id, deposit.sender.avatar) }
+        : {}),
       ...(installation ? { installation } : {}),
     },
     content: {

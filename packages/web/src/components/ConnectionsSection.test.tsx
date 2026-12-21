@@ -2,9 +2,8 @@
 import { KIND_LABELS } from "@/test/kind-labels";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { toast } from "sonner";
 import i18n from "@/i18n";
 import { ConnectionsSection } from "@/components/ConnectionsSection";
 import SettingsDialog from "@/pages/SettingsDialog";
@@ -15,7 +14,6 @@ import type {
   GrantState,
   Kind,
 } from "@/lib/connections-api";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 import { stateOfGrants, statusOfState } from "@/test/connection-state";
 import { accountOf, kindOf, kindsOf } from "@/test/kinds";
 
@@ -104,19 +102,6 @@ function oauth(
   });
 }
 
-function composioStatus(overrides: Partial<ComposioCliStatus> = {}): ComposioCliStatus {
-  return {
-    installed: true,
-    loggedIn: true,
-    loginPending: false,
-    webUrl: null,
-    orgId: null,
-    testUserId: null,
-    error: null,
-    ...overrides,
-  };
-}
-
 const NOTION = kindOf("composio:notion", { name: "Notion" });
 const CALENDAR = kindOf("composio:googlecalendar", {
   name: "Calendar",
@@ -129,12 +114,10 @@ function section(
   connections: ApiConnection[],
   {
     kinds = kindsOf(connections),
-    composio = null,
     onRefresh = rs.fn(async () => null),
     onFlash = rs.fn(),
   }: {
     kinds?: Kind[];
-    composio?: ComposioCliStatus | null;
     onRefresh?: Refresh;
     onFlash?: (message: string) => void;
   } = {},
@@ -146,7 +129,6 @@ function section(
         <ConnectionsSection
           kinds={kinds}
           connections={connections}
-          composio={composio}
           loading={false}
           error={null}
           onRefresh={onRefresh}
@@ -585,7 +567,7 @@ describe("ConnectionsSection — search", () => {
 });
 
 describe("ConnectionsSection — Composio", () => {
-  it("shows no More services while Composio is not installed and offers nothing", () => {
+  it("shows no More services while Composio offers nothing", () => {
     renderSection([oauth("google")]);
     expect(screen.queryByRole("button", { name: "More services" })).toBeNull();
   });
@@ -593,25 +575,23 @@ describe("ConnectionsSection — Composio", () => {
   it("keeps Composio's kinds in More services, closed until opened", async () => {
     renderSection([oauth("google")], {
       kinds: [kindOf("google"), NOTION],
-      composio: composioStatus(),
     });
     expect(screen.queryByRole("region", { name: "More services" })).toBeNull();
     await openMoreServices();
-    expect(kindsIn(moreList())).toEqual(["composio", "composio:notion"]);
+    expect(kindsIn(moreList())).toEqual(["composio:notion"]);
     expect(within(moreList()).getByRole("button", { name: "Connect Notion" })).toBeTruthy();
   });
 
   it("lists a connected Composio kind beside Rome's own", () => {
     renderSection([telegramBot("authorized", "@rome_bot")], {
       kinds: [...kindsOf([telegramBot("authorized", "@rome_bot")]), CALENDAR, NOTION],
-      composio: composioStatus(),
     });
     expect(kindsIn(connectedList())).toEqual(["telegram", "composio:googlecalendar"]);
   });
 
   it("disconnects a Composio account from its detail after confirming", async () => {
     const onRefresh = rs.fn(async () => null);
-    renderSection([], { kinds: [CALENDAR], composio: composioStatus(), onRefresh });
+    renderSection([], { kinds: [CALENDAR], onRefresh });
     fireEvent.click(screen.getByRole("button", { name: "Open Calendar" }));
     const pane = screen.getByRole("dialog", { name: "Calendar" });
     expect(within(pane).queryByRole("button", { name: /^Open/ })).toBeNull();
@@ -625,7 +605,7 @@ describe("ConnectionsSection — Composio", () => {
   });
 
   it("offers Connect, not another account, in a Composio kind's detail with no account", async () => {
-    renderSection([], { kinds: [NOTION], composio: composioStatus() });
+    renderSection([], { kinds: [NOTION] });
     await openMoreServices();
     fireEvent.click(within(moreList()).getByRole("button", { name: "Open Notion" }));
     const pane = screen.getByRole("dialog", { name: "Notion" });
@@ -634,50 +614,9 @@ describe("ConnectionsSection — Composio", () => {
   });
 
   it("shows a search's matches in More services without opening it", () => {
-    renderSection([], { kinds: [NOTION], composio: composioStatus() });
+    renderSection([], { kinds: [NOTION] });
     fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "notion" } });
-    expect(kindsIn(moreList())).toEqual(["composio", "composio:notion"]);
-  });
-
-  it("opens the Composio account from More services", async () => {
-    renderSection([], { kinds: [NOTION], composio: composioStatus() });
-    await openMoreServices();
-    fireEvent.click(within(moreList()).getByRole("button", { name: "Manage" }));
-    expect(screen.getByRole("dialog", { name: "Composio" })).toBeTruthy();
-  });
-
-  it("offers the Composio sign-in while signed out", async () => {
-    renderSection([], { kinds: [NOTION], composio: composioStatus({ loggedIn: false }) });
-    await openMoreServices();
-    expect(within(moreList()).getByRole("button", { name: "Sign in" })).toBeTruthy();
-  });
-
-  it("says a Composio connect finished when the authorize tab comes back", async () => {
-    function Location() {
-      const location = useLocation();
-      return <span data-testid="search">{location.search}</span>;
-    }
-    const queryClient = new QueryClient();
-    render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/settings/connections?connector=notion&status=ACTIVE&x=1"]}>
-          <ConnectionsSection
-            kinds={[NOTION]}
-            connections={[]}
-            composio={composioStatus()}
-            loading={false}
-            error={null}
-            onRefresh={rs.fn(async () => null)}
-            onFlash={rs.fn()}
-          />
-          <Location />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("Notion connected.", expect.anything()),
-    );
-    expect(screen.getByTestId("search").textContent).toBe("?x=1");
+    expect(kindsIn(moreList())).toEqual(["composio:notion"]);
   });
 });
 
@@ -692,7 +631,6 @@ describe("ConnectionsSection — inside Settings", () => {
             <ConnectionsSection
               kinds={kindsOf(connections)}
               connections={connections}
-              composio={null}
               loading={false}
               error={null}
               onRefresh={rs.fn(async () => null)}

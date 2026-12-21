@@ -122,6 +122,20 @@ describe("Rome's Discord bot, as a frame from its Worker reaches it", () => {
     ).not.toHaveProperty("installation");
   });
 
+  it("carries the sender's avatar when the Worker sends its hash, and none from an older Worker", () => {
+    const hash = "0123456789abcdef0123456789abcdef";
+    const withAvatar = deposit({ sender: { id: GUARDIAN, username: "ray", avatar: hash } });
+    expect(messageOf(withAvatar, BOT, "Rome").sender.avatarUrl).toBe(
+      `https://cdn.discordapp.com/avatars/${GUARDIAN}/${hash}.png?size=64`,
+    );
+    // No avatar set: the default one Discord itself shows.
+    const none = deposit({ sender: { id: GUARDIAN, username: "ray", avatar: null } });
+    expect(messageOf(none, BOT, "Rome").sender.avatarUrl).toMatch(
+      /^https:\/\/cdn\.discordapp\.com\/embed\/avatars\/[0-5]\.png$/,
+    );
+    expect(messageOf(deposit(), BOT, "Rome").sender).not.toHaveProperty("avatarUrl");
+  });
+
   it("hands the original sender to Rome and acknowledges it", async () => {
     const bot = adapter();
     const { bytes, signature } = frame(deposit());

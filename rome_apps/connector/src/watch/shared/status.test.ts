@@ -6,13 +6,10 @@ import { composioServices, listWatchSources as listWith, NO_RELAY_REASON } from 
 
 describe("composioServices", () => {
   it("lists the Composio services from the catalog, without the ones Rome manages", () => {
-    const services = composioServices(
-      [
-        { toolkit: "googlecalendar", status: "ACTIVE" },
-        { toolkit: "notion", status: "EXPIRED" },
-      ],
-      true,
-    );
+    const services = composioServices([
+      { toolkit: "googlecalendar", status: "ACTIVE" },
+      { toolkit: "notion", status: "EXPIRED" },
+    ]);
     const ids = services.map((s) => s.service);
     expect(ids).toContain("googlecalendar");
     expect(ids).not.toContain("github");
@@ -27,16 +24,7 @@ describe("composioServices", () => {
         kind: "composio",
         path: "/api/apps/connector/connectors",
         body: { provider: "linear" },
-        needsLogin: false,
       },
-    });
-  });
-
-  it("asks for the Composio sign-in first when Rome is not signed in", () => {
-    const [first] = composioServices([], false);
-    expect(first?.connect).toMatchObject({
-      needsLogin: true,
-      login: { method: "POST", path: "/api/apps/connector/login/start" },
     });
   });
 });
@@ -47,7 +35,6 @@ describe("listWatchSources", () => {
     relayDepositUrl: async () => "https://relay.example/h/mbox",
     relayEndpointUrl: async () => null,
     composio: {
-      signedIn: async () => true,
       accounts: async () => [{ toolkit: "linear", status: "ACTIVE" }],
       ensureTriggers: async () => ({ ok: true, subscription: "active" }),
     },

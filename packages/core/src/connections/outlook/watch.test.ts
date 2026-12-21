@@ -83,10 +83,22 @@ function setup(
       error?: string;
       data?: Record<string, unknown>;
     }>;
-  return { run, invoke, fetchImpl, renew, kept: () => kept, name: action!.config.name };
+  return {
+    run,
+    invoke,
+    fetchImpl,
+    renew,
+    kept: () => kept,
+    name: action!.config.name,
+    config: action!.config,
+  };
 }
 
 describe(OUTLOOK_WATCH_ACTION, () => {
+  it("keeps the deposit secret out of the action history", () => {
+    expect(setup().config).toMatchObject({ secretArgs: ["depositSecret"] });
+  });
+
   it("watches the mailbox through the connection's Actor, and keeps the watch and its subscription to renew", async () => {
     const { run, invoke, kept, name } = setup();
     expect(name).toBe("core:outlook_watch");

@@ -24,6 +24,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { describeFile, type FileKind, fileKindOfMimeType } from "@rome/api-types/file-kinds";
 import type { ImageThumbnailWidth } from "@rome/api-types/image-thumbnails";
+import { FileDetail, FileDetailHeader } from "@/components/file-detail";
 import { FilePreview } from "@/components/file-preview";
 import { ImageSteps } from "@/components/image-steps";
 import { quotedFileOf } from "@/components/file-ask-rome";
@@ -696,66 +697,64 @@ function OutputPreview({
       {t("outputs.doneEditing")}
     </Button>
   ) : null;
-  // The file's header row, in the side pane's Outputs tab and a sheet alike.
-  const header = (
-    <div className="flex items-center gap-2 pt-2 pr-4 pl-2">
-      <IconButton size="sm" label={t("outputs.back")} icon={<ChevronLeft />} onClick={onBack} />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-ui text-foreground" title={output.path}>
-          {outputTitle(output.name)}
-        </div>
-        <div className="flex min-w-0 items-center gap-1 text-aux text-muted-foreground">
+  // The file's header, in the side pane's Outputs tab and a sheet alike. While
+  // the file is edited, the editor's Save and History join it.
+  const header = (controls: ReactNode, editorActions: OutputAction[] = []) => (
+    <FileDetailHeader
+      back={
+        <IconButton size="sm" label={t("outputs.back")} icon={<ChevronLeft />} onClick={onBack} />
+      }
+      title={outputTitle(output.name)}
+      titleHint={output.path}
+      subtitle={
+        <>
           <span className="shrink-0">{t(`outputs.types.${outputTypeOf(output)}`)}</span>
           <span aria-hidden>·</span>
           <SourceText output={output} onNavigate={onNavigate} />
-        </div>
-      </div>
-      {done}
-      <OutputActionsMenu
-        actions={actions}
-        label={t("outputs.actionsFor", { name: outputTitle(output.name) })}
-      />
-    </div>
+        </>
+      }
+      controls={controls}
+      actions={[...actions, ...editorActions]}
+      actionsLabel={t("outputs.actionsFor", { name: outputTitle(output.name) })}
+    />
   );
-  const frame = "flex flex-col gap-3";
 
   if (editingPath !== null) {
     return (
-      <div className={cn(frame, "h-full")}>
-        {header}
-        <div className="min-h-0 flex-1">
-          <OutputEditor path={editingPath} textUrl={url} leaveGuard={leaveGuard} />
-        </div>
-      </div>
+      <OutputEditor
+        path={editingPath}
+        textUrl={url}
+        leaveGuard={leaveGuard}
+        header={(parts) =>
+          header(
+            <>
+              {parts.controls}
+              {done}
+            </>,
+            parts.actions,
+          )
+        }
+      />
     );
   }
 
+  const note = (text: string) => <p className="p-4 text-ui text-muted-foreground">{text}</p>;
   if (!url) {
     return (
-      <div className={frame}>
-        {header}
-        <p className="px-4 text-ui text-muted-foreground">
-          {output.missing ? t("outputs.missing") : t("outputs.unavailable")}
-        </p>
-      </div>
+      <FileDetail header={header(null)}>
+        {note(output.missing ? t("outputs.missing") : t("outputs.unavailable"))}
+      </FileDetail>
     );
   }
-
   if (textual && text.isPending) {
     return (
-      <div className={frame}>
-        {header}
-        <Skeleton className="mx-4 h-24" />
-      </div>
+      <FileDetail header={header(null)}>
+        <Skeleton className="m-4 h-24" />
+      </FileDetail>
     );
   }
   if (textual && text.isError) {
-    return (
-      <div className={frame}>
-        {header}
-        <p className="px-4 text-ui text-muted-foreground">{t("outputs.previewFailed")}</p>
-      </div>
-    );
+    return <FileDetail header={header(null)}>{note(t("outputs.previewFailed"))}</FileDetail>;
   }
   const body = text.data?.text ?? "";
   const filePreview = (
@@ -778,36 +777,37 @@ function OutputPreview({
         <pre
           // Shown as it is, so a quote from it keeps its spacing and names its lines.
           data-file-text
-          className="mx-4 mb-4 overflow-x-auto rounded-8 bg-surface-muted p-3 font-mono text-aux whitespace-pre text-foreground"
+          className="m-4 overflow-x-auto rounded-8 bg-surface-muted p-3 font-mono text-aux whitespace-pre text-foreground"
         >
           {body}
         </pre>
       }
-      fallback={<p className="px-4 text-ui text-muted-foreground">{t("outputs.noPreview")}</p>}
+      fallback={note(t("outputs.noPreview"))}
     />
   );
   return (
-    <div className={cn(frame, "h-full")}>
-      {header}
-      {text.data?.cut && (
-        <p className="px-4 text-aux text-muted-foreground">
-          {t("outputs.truncated", { count: PREVIEW_CHARS })}
-        </p>
-      )}
-      <div className="min-h-0 flex-1" data-testid="output-preview" data-kind={kind}>
-        {steps.index < 0 ? (
-          filePreview
-        ) : (
-          <ImageSteps
-            index={steps.index}
-            count={steps.count}
-            onStep={steps.onStep}
-            scope="[data-output-file]"
-          >
-            {filePreview}
-          </ImageSteps>
+    <FileDetail header={header(null)}>
+      <div className="flex h-full flex-col">
+        {text.data?.cut && (
+          <p className="px-4 pt-3 text-aux text-muted-foreground">
+            {t("outputs.truncated", { count: PREVIEW_CHARS })}
+          </p>
         )}
+        <div className="min-h-0 flex-1" data-testid="output-preview" data-kind={kind}>
+          {steps.index < 0 ? (
+            filePreview
+          ) : (
+            <ImageSteps
+              index={steps.index}
+              count={steps.count}
+              onStep={steps.onStep}
+              scope="[data-output-file]"
+            >
+              {filePreview}
+            </ImageSteps>
+          )}
+        </div>
       </div>
-    </div>
+    </FileDetail>
   );
 }

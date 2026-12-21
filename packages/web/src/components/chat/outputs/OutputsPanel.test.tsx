@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rst
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 import { MemoryRouter } from "react-router-dom";
 import type { ChatOutputDto } from "@rome/api-types/chat-outputs";
 import { chatSessionTopicName, chatTasksTopicName } from "@rome/api-types/live-events";
@@ -45,6 +45,7 @@ rs.mock("@/components/file-browser-page", () => ({
     singleFile,
     embedded,
     logicalRootPath,
+    fileHeader,
   }: {
     apiBasePath: string;
     externalSelection: { path: string; type: string } | null;
@@ -53,6 +54,7 @@ rs.mock("@/components/file-browser-page", () => ({
     singleFile?: boolean;
     embedded?: boolean;
     logicalRootPath: string;
+    fileHeader?: (parts: { controls: ReactNode; actions: [] }) => ReactNode;
   }) => {
     // Mounts, not renders: a remount is what would drop the editor.
     useEffect(() => {
@@ -70,17 +72,21 @@ rs.mock("@/components/file-browser-page", () => ({
       };
     }, [leaveGuard]);
     return (
-      <div
-        data-testid="project-browser"
-        data-api={apiBasePath}
-        data-root={logicalRootPath}
-        data-type={externalSelection?.type}
-        data-autosave={autoSave === getProjectsAutoSavePolicy ? "projects" : "other"}
-        data-single={singleFile ? "yes" : "no"}
-        data-embedded={embedded ? "yes" : "no"}
-      >
-        {externalSelection?.path}
-      </div>
+      <>
+        {/* The host's header, with the editor's own parts. */}
+        {fileHeader?.({ controls: <button type="button">Save</button>, actions: [] })}
+        <div
+          data-testid="project-browser"
+          data-api={apiBasePath}
+          data-root={logicalRootPath}
+          data-type={externalSelection?.type}
+          data-autosave={autoSave === getProjectsAutoSavePolicy ? "projects" : "other"}
+          data-single={singleFile ? "yes" : "no"}
+          data-embedded={embedded ? "yes" : "no"}
+        >
+          {externalSelection?.path}
+        </div>
+      </>
     );
   },
 }));
@@ -756,7 +762,7 @@ describe("OutputsPanel", () => {
     ];
     renderPanel();
     await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
-    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy path", "Share", "Download"]);
+    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy path", "Download", "Share"]);
     await user.click(screen.getByRole("menuitem", { name: "Share" }));
     const ask = await screen.findByRole("dialog", { name: "Share trip-plan.md?" });
     expect(shareRequests).toEqual([]);
@@ -780,9 +786,9 @@ describe("OutputsPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
     expect(menuItems(await screen.findByRole("menu"))).toEqual([
       "Copy path",
+      "Download",
       "Copy share link",
       "Stop sharing",
-      "Download",
     ]);
     await user.click(screen.getByRole("menuitem", { name: "Copy share link" }));
     await waitFor(async () =>
@@ -792,7 +798,7 @@ describe("OutputsPanel", () => {
     expect(shareRequests).toHaveLength(1);
   });
 
-  it("offers Update share link once the file changed, and asks first", async () => {
+  it("offers Share latest version once the file changed, and asks first", async () => {
     const user = userEvent.setup();
     outputs = [
       output("plan", {
@@ -806,19 +812,19 @@ describe("OutputsPanel", () => {
     // The open file's header menu offers the same as its row's.
     expect(menuItems(await openHeaderMenu(user))).toEqual([
       "Copy path",
-      "Copy share link",
-      "Update share link",
-      "Stop sharing",
       "Download",
+      "Copy share link",
+      "Share latest version",
+      "Stop sharing",
     ]);
-    await user.click(screen.getByRole("menuitem", { name: "Update share link" }));
+    await user.click(screen.getByRole("menuitem", { name: "Share latest version" }));
     const update = await screen.findByRole("dialog", {
-      name: "Update the shared copy of trip-plan.md?",
+      name: "Share the latest version of trip-plan.md?",
     });
-    expect(update.textContent).toContain("The copy shared earlier is out of date");
-    expect(update.textContent).toContain("The link stays the same");
+    expect(update.textContent).toContain("still see the version shared earlier");
+    expect(update.textContent).toContain("at the same link");
     expect(shareRequests).toEqual([]);
-    await user.click(within(update).getByRole("button", { name: "Update and copy link" }));
+    await user.click(within(update).getByRole("button", { name: "Share latest version" }));
     await waitFor(() =>
       expect(shareRequests).toEqual([
         { url: "/api/chat/sessions/chat-1/outputs/plan/share", body: { update: true } },
@@ -878,8 +884,8 @@ describe("OutputsPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Actions for List.txt" }));
     expect(menuItems(await screen.findByRole("menu"))).toEqual([
       "Copy path",
-      "Stop sharing",
       "Download",
+      "Stop sharing",
     ]);
   });
 
@@ -1115,7 +1121,8 @@ describe("editing an output in the projects folder", () => {
   async function findEdit(user = userEvent.setup(), choose = true) {
     const menu = await openHeaderMenu(user);
     const edit = await within(menu).findByRole("menuitem", { name: "Edit" });
-    expect(menuItems(menu)[0]).toBe("Edit");
+    // Edit heads the menu, then Copy path and Download, as in every file's menu.
+    expect(menuItems(menu).slice(0, 3)).toEqual(["Edit", "Copy path", "Download"]);
     if (choose) await user.click(edit);
     else {
       await user.keyboard("{Escape}");
@@ -1221,6 +1228,10 @@ describe("editing an output in the projects folder", () => {
     // The preview is not drawn under it, and Done stands beside a menu without Edit.
     expect(screen.queryByText("hello")).toBeNull();
     expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+    // One header: the editor's Save sits in the output's own, beside Done.
+    expect(screen.getByRole("button", { name: "Save" }).parentElement).toBe(
+      screen.getByRole("button", { name: "Done" }).parentElement,
+    );
     expect(await editOffered()).toBe(false);
   });
 
@@ -1317,7 +1328,7 @@ describe("editing an output in the projects folder", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     await screen.findByText("hello");
-    expect(menuItems(await openHeaderMenu(user))).toContain("Update share link");
+    expect(menuItems(await openHeaderMenu(user))).toContain("Share latest version");
   });
 
   it("hands its host the guard, which is the editor's while one is open and none after", async () => {

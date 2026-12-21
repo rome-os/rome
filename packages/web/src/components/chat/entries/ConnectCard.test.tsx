@@ -34,14 +34,12 @@ const OAUTH: ConciergeConnectEntry = {
   start: START,
 };
 
-const COMPOSIO = (needsLogin: boolean): ConciergeConnectEntry => ({
+const COMPOSIO: ConciergeConnectEntry = {
   kind: "composio",
   method: "POST",
   path: "/api/apps/connector/connectors",
   body: { provider: "mail" },
-  needsLogin,
-  login: { method: "POST", path: "/api/apps/connector/login/start" },
-});
+};
 
 let working: boolean;
 /** The service has an account that lost its access. */
@@ -61,7 +59,7 @@ beforeEach(() => {
   working = false;
   broken = false;
   moreRows = [];
-  fresh = COMPOSIO(false);
+  fresh = COMPOSIO;
   routes = {};
   listReadable = true;
   poll.result = true;
@@ -107,7 +105,7 @@ function Here() {
 }
 
 function renderCard(
-  connect: ConciergeConnectEntry = COMPOSIO(false),
+  connect: ConciergeConnectEntry = COMPOSIO,
   icon: string | null = "glyph:gmail",
   count = 1,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
@@ -245,7 +243,7 @@ describe("ConnectCard", () => {
   });
 
   it("shows the reason a start failed, and closes the tab it opened", async () => {
-    fresh = { ...(COMPOSIO(false) as object), path: "/elsewhere" } as ConciergeConnectEntry;
+    fresh = { ...(COMPOSIO as object), path: "/elsewhere" } as ConciergeConnectEntry;
     renderCard();
 
     await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
@@ -268,32 +266,8 @@ describe("ConnectCard", () => {
 });
 
 describe("ConnectCard acts on the connector list as it is at the click", () => {
-  it("does not sign in again when the saved entry asks for a sign-in the list no longer does", async () => {
-    // The card was posted before Composio was signed in; it has been since.
-    fresh = COMPOSIO(false);
-    renderCard(COMPOSIO(true));
-
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
-
-    expect(await screen.findByText("Connected")).toBeTruthy();
-    const keys = calls.map((call) => call.key);
-    expect(keys).toContain("POST /api/apps/connector/connectors");
-    expect(keys.some((key) => key.includes("/login/"))).toBe(false);
-    expect(tab.location.href).toBe("https://composio.test/auth");
-  });
-
-  it("signs in first when the list says it must, whatever the saved entry says", async () => {
-    fresh = COMPOSIO(true);
-    renderCard(COMPOSIO(false));
-
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
-    await waitFor(() =>
-      expect(calls.some((call) => call.key === "POST /api/apps/connector/login/start")).toBe(true),
-    );
-  });
-
   it("shows Connected and tells the Concierge once, starting nothing, when it works by the click", async () => {
-    renderCard(COMPOSIO(true));
+    renderCard(COMPOSIO);
     // It turns working after the card is drawn, before the click.
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     working = true;
@@ -308,7 +282,7 @@ describe("ConnectCard acts on the connector list as it is at the click", () => {
   });
 
   it("shows an error and starts nothing when the list cannot be read", async () => {
-    renderCard(COMPOSIO(true));
+    renderCard(COMPOSIO);
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     listReadable = false;
 
@@ -352,7 +326,7 @@ describe("ConnectCard in the Mac app", () => {
 describe("ConnectCard when the browser blocks the tab", () => {
   it("starts nothing and points to Settings", async () => {
     rs.spyOn(window, "open").mockReturnValue(null);
-    renderCard(COMPOSIO(true));
+    renderCard(COMPOSIO);
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     const before = calls.length;
 
@@ -666,8 +640,8 @@ describe("ConnectCard for a Rome connection", () => {
     working = true;
     fresh = OAUTH;
     poll.result = false;
-    moreRows = [{ service: "mail", origin: "composio", state: null, connect: COMPOSIO(false) }];
-    renderCard(COMPOSIO(false));
+    moreRows = [{ service: "mail", origin: "composio", state: null, connect: COMPOSIO }];
+    renderCard(COMPOSIO);
 
     await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
 
@@ -689,7 +663,7 @@ describe("ConnectCard for a Rome connection", () => {
   it("stays with Rome's own connection once it works, whatever Composio has", async () => {
     working = true;
     fresh = OAUTH;
-    moreRows = [{ service: "mail", origin: "composio", state: null, connect: COMPOSIO(false) }];
+    moreRows = [{ service: "mail", origin: "composio", state: null, connect: COMPOSIO }];
     renderCard(OAUTH);
 
     expect(await screen.findByText("Connected")).toBeTruthy();
@@ -705,7 +679,7 @@ describe("ConnectCard for a Rome connection", () => {
     expect(calls.some((call) => call.key === `POST ${START}`)).toBe(false);
   });
   it("connects by the provider the list offers now, for a card drawn for the other", async () => {
-    fresh = COMPOSIO(false);
+    fresh = COMPOSIO;
     poll.result = false;
     renderCard(OAUTH);
 

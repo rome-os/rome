@@ -603,10 +603,6 @@
     "zhCN": "你的领英",
     "zhTW": "你的LinkedIn"
   },
-  "settings:connections.composio.disconnectTitle": {
-    "zhCN": "断开 Composio？",
-    "zhTW": "中斷 Composio 連線？"
-  },
   "settings:connections.oauth.advanced.github": {
     "zhCN": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。",
     "zhTW": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"

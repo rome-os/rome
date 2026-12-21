@@ -280,23 +280,15 @@ describe("importProviderBundle records the grant profile", () => {
       },
       { displayName: "u", email: "u@g.com" },
     );
-    // Boot: load() renews-once (romeCloudOAuth answers "needs-fix") → the grant degrades.
+    // Boot: load() keeps it; the renewal pass renews once (romeCloudOAuth
+    // answers "needs-fix") → the grant degrades.
     const registry2 = makeRegistry(db);
     await registry2.load();
+    await registry2.renewExpiring(60_000);
     expect(registry2.find("google")[0].auth.grants().user).toBe("degraded");
     // The degrade wrote state + reason only — the profile is untouched.
     const rec = await grantProfile(registry2, "google");
     expect(rec?.profile).toEqual({ displayName: "u", email: "u@g.com", scopes: ["email"] });
-  });
-
-  it("revoke clears the profile — an unauthorized grant records no grant outcome", async () => {
-    const registry = makeRegistry(freshDb());
-    await importProviderBundle(registry, "github", { accessToken: "gho" }, { login: "octo" });
-    const conn = registry.find("github")[0];
-    await conn.auth.revoke("user");
-    const rec = await grantProfile(registry, "github");
-    expect(rec?.state).toBe("unauthorized");
-    expect(rec?.profile).toBeUndefined();
   });
 });
 

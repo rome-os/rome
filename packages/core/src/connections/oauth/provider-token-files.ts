@@ -15,8 +15,8 @@ const log = createLogger("provider-token-files");
  * `gh`/`git` wrappers) or a sandboxed app (the `connector` reading them for
  * `connector:connector_proxy`). The sanctioned channel for that is a file on the shared
  * `/run/rome` tmpfs, and its contents are a pure function of grant state: the
- * connection registry's custody hook drives `syncProviderTokenFile` /
- * `clearProviderTokenFile` off grant transitions, so the atomic-write discipline
+ * connection store (`connection-store.ts`) drives `syncProviderTokenFile` /
+ * `clearProviderTokenFile` after each committed save, so the atomic-write discipline
  * and the on-disk shape both live in exactly one place.
  *
  * The write is driven by the grant's own shape: the secret `material`

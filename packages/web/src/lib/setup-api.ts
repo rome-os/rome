@@ -97,7 +97,7 @@ export function isTerminalSetup(state: SetupState): boolean {
 
 export interface SetupStart {
   /** Absent when the start only hands the guardian to a page, with no setup
-   *  behind it to follow (a Composio sign-in, Shopify's install page). */
+   *  behind it to follow (a Composio service's authorize page, Shopify's install page). */
   cid?: string;
   state: SetupState;
   reattached: boolean;

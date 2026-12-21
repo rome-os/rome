@@ -86,16 +86,7 @@ internal fun ConnectionsPage(workspace: Workspace) {
                         val more = state.moreServices
                         val rows = state.rows + if (showsMore) more else emptyList()
                         rows.forEachIndexed { at, kind ->
-                            if (showsMore && kind == more.firstOrNull()) {
-                                Text(
-                                    stringResource(if (state.composioReady) R.string.composio_ready else R.string.composio_not_ready),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 6.dp),
-                                )
-                            } else if (at > 0) {
-                                FormDivider(start = MarkTextStart)
-                            }
+                            if (at > 0) FormDivider(start = MarkTextStart)
                             KindRow(workspace, kind) { workspace.openSettingsPage(SettingsPage.Service(kind.kind)) }
                         }
                         if (more.isNotEmpty()) {

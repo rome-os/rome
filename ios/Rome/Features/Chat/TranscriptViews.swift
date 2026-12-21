@@ -617,42 +617,6 @@ struct AgentBubble: View {
     }
 }
 
-/// What the Concierge said in a task chat it started (rome-os/rome#1976):
-/// on the guardian's side, since it speaks for them, but in a neutral
-/// bubble under its own name and mascot, so it never reads as the guardian.
-/// A message a person said on the platform of a chat on a connection, such as
-/// a Discord channel: on the far side from the guardian's, under their name.
-struct ParticipantBubble: View {
-    let name: String
-    let text: String
-    var menu = BubbleMenu()
-    @Environment(\.textSelection) private var selection
-    @Environment(\.transcriptRowID) private var rowID
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                if !name.isEmpty {
-                    Text(verbatim: name)
-                        .romeFont(12)
-                        .foregroundStyle(Palette.sub)
-                        .lineLimit(1)
-                }
-                MarkdownText(source: text, selectable: selection?.isSelecting(row: rowID, text: text) == true, selectFrom: selection?.target?.point)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous).strokeBorder(Palette.hair, lineWidth: 0.5))
-                    .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous))
-                    .bubbleMenu(text: text, menu: menu, selects: MarkdownText.hasSelectableText(text))
-            }
-            Spacer(minLength: 40)
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct ConciergeBubble: View {
     let name: String
     let text: String

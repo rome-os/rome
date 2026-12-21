@@ -1,4 +1,3 @@
-import { aboutLanguageFromHeader, composioAbout } from "@rome/api-types/connection-about";
 import { readModelSelectionInput } from "@rome/api-types/models";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
@@ -34,7 +33,6 @@ import {
   type WorkingFolder,
   type WorkingFolderInput,
 } from "@rome/api-types/concierge";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 import type { SettingsMap } from "@/hooks/use-settings";
 import { CONCIERGE_AGENT_ID } from "@/hooks/use-concierge";
 import type { UpgradeStatus } from "@/hooks/use-upgrade-status";
@@ -1378,37 +1376,57 @@ transcripts[SENT_PICTURES_CHAT_ID] = [
 /**
  * A Discord channel the Concierge answers (docs/domains/chats.md#chat-on-a-connection):
  * its people's messages, each with who said it there, and the Concierge's
- * replies. The dashboard lists it with `includeChannelChats=1` and reads it.
+ * replies. Ann and Ben are not on the team; Mei is a member and the guardian
+ * writes there too, both on accounts of theirs. The dashboard lists it with
+ * `includeChannelChats=1` and reads it.
  */
 const MOCK_CONNECTION_CHAT_ID = "channel:discord_app:301";
+const connectionAvatar = (color: string) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${color}"/><circle cx="32" cy="26" r="12" fill="#fff"/><rect x="14" y="42" width="36" height="16" rx="8" fill="#fff"/></svg>`,
+  )}`;
+const connectionPeople = {
+  ann: {
+    kind: "participant",
+    accountId: "discord:ann",
+    name: "Ann",
+    avatarUrl: connectionAvatar("#5865f2"),
+  },
+  ben: { kind: "participant", accountId: "discord:ben", name: "Ben", avatarUrl: null },
+  mei: {
+    kind: "participant",
+    accountId: "discord:mei",
+    name: "Mei",
+    avatarUrl: connectionAvatar("#eb459e"),
+    team: "member",
+  },
+  guardian: {
+    kind: "participant",
+    accountId: "discord:demo",
+    name: "Rome Demo",
+    avatarUrl: null,
+    team: "guardian",
+  },
+} satisfies Record<string, NonNullable<ChatMessage["sender"]>>;
 const connectionLine = (
   id: string,
   at: string,
-  said: { by: string; name: string } | null,
+  sender: NonNullable<ChatMessage["sender"]> | null,
   content: string,
 ): ChatMessage => ({
   id,
   sessionId: MOCK_CONNECTION_CHAT_ID,
   turnId: `${id}-turn`,
-  role: said ? "user" : "assistant",
+  role: sender ? "user" : "assistant",
   content: JSON.stringify([text(content)]),
   createdAt: at,
-  ...(said
-    ? {
-        sender: {
-          kind: "participant" as const,
-          accountId: said.by,
-          name: said.name,
-          avatarUrl: null,
-        },
-      }
-    : {}),
+  ...(sender ? { sender } : {}),
 });
 transcripts[MOCK_CONNECTION_CHAT_ID] = [
   connectionLine(
     "discord-1",
     "2026-08-04T18:00:00.000Z",
-    { by: "discord:ann", name: "Ann" },
+    connectionPeople.ann,
     "@Rome can you check whether Tokyo flights on Jan 12 dropped below $900?",
   ),
   connectionLine(
@@ -1420,7 +1438,7 @@ transcripts[MOCK_CONNECTION_CHAT_ID] = [
   connectionLine(
     "discord-3",
     "2026-08-04T18:05:00.000Z",
-    { by: "discord:ben", name: "Ben" },
+    connectionPeople.ben,
     "Returning Jan 19 works for me too",
   ),
   connectionLine(
@@ -1428,6 +1446,18 @@ transcripts[MOCK_CONNECTION_CHAT_ID] = [
     "2026-08-04T18:09:00.000Z",
     null,
     "Two nonstops are under $900 on Jan 12: ZIPAIR at $742 and United at $886. Coming back on Jan 19 adds $40 to the ZIPAIR fare.",
+  ),
+  connectionLine(
+    "discord-5",
+    "2026-08-04T18:10:00.000Z",
+    connectionPeople.mei,
+    "ZIPAIR works for me. Can we hold seats together?",
+  ),
+  connectionLine(
+    "discord-6",
+    "2026-08-04T18:11:00.000Z",
+    connectionPeople.guardian,
+    "Book ZIPAIR for all four, I'll cover it",
   ),
 ];
 
@@ -1461,7 +1491,11 @@ const chatSessions: ChatSession[] = [
   // The guardian's main chat, which Chat and `/` open at /message.
   session(CONCIERGE_CHAT_ID, "Main chat", "default", CONCIERGE_AGENT_ID),
   // Topic chats, which the Concierge section lists under the main chat.
-  session("mock-topic-travel", "Travel planning", "default", CONCIERGE_AGENT_ID),
+  {
+    ...session("mock-topic-travel", "Travel planning", "default", CONCIERGE_AGENT_ID),
+    // What its model menu's Auto and the header menu name.
+    nextModel: "claude-opus-5-5[1m]",
+  },
   session("mock-topic-news", "Weekly news digest", "default", CONCIERGE_AGENT_ID),
   session("mock-other-owner-topic", "Release notes", "default", CONCIERGE_AGENT_ID),
   // Kept on ChatGPT by a card's switch: it shows the pinned hint.
@@ -1479,12 +1513,14 @@ const chatSessions: ChatSession[] = [
     ...session("mock-chat-1", "Morning brief tweaks", "default"),
     running: true,
     model: "claude-opus-5-5[1m]",
+    nextModel: "claude-opus-5-5[1m]",
     reasoningEffort: "high",
   },
   {
     ...session("mock-chat-2", "Draft launch email", "website-redesign"),
     unread: true,
     model: "gpt-5.6-sol",
+    nextModel: "gpt-5.6-sol",
     reasoningEffort: "xhigh",
   },
   { ...session("mock-chat-lisbon", "Lisbon flights"), triggerKind: "concierge", kind: "task" },
@@ -1878,24 +1914,6 @@ const projectFileHandlers = fileBrowserHandlers({
   logicalRoot: "projects",
   tree: projectsTree,
 });
-
-/**
- * The Connections tab waits on the Composio status alongside
- * `/api/connections`. In strict E2E mode, unhandled reads hit the 503 fallback
- * and leave that panel in an error state. This fixture keeps the page usable
- * without a backend.
- */
-const composioStatus: { composio: ComposioCliStatus } = {
-  composio: {
-    installed: true,
-    loggedIn: true,
-    loginPending: false,
-    webUrl: null,
-    orgId: "demo-workspace",
-    testUserId: "mock-guardian",
-    error: null,
-  },
-};
 
 const conversationDefaults: ChatSettings = CHAT_RULE_DEFAULTS;
 
@@ -2680,12 +2698,6 @@ export const handlers = [
     mockTrusted.delete(String(params.installationId));
     return HttpResponse.json({ installationId: params.installationId, trusted: false });
   }),
-  http.get("/api/integrations/composio/status", ({ request }) =>
-    HttpResponse.json({
-      ...composioStatus,
-      about: composioAbout(aboutLanguageFromHeader(request.headers.get("accept-language")) ?? "en"),
-    }),
-  ),
   http.get("/api/chat-settings", ({ request }) => {
     const search = new URL(request.url).searchParams;
     const connectionId = search.get("connectionId");

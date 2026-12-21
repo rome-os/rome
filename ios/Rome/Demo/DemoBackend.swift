@@ -134,6 +134,9 @@ final class DemoBackend: RomeBackend {
     private var counter = 0
     /// Share links, by chat.
     private var shares: [String: [ChatShareLink]] = [:]
+    /// The file links of the main chat's outputs, by output id: the link's id,
+    /// and whether the file changed since its copy.
+    private var outputLinks: [String: (id: String, stale: Bool)] = [:]
     /// The team: two members who signed in, and one who has not yet.
     private var members = ["maya@example.com", "leo.chen@example.com", "sam@studio.dev"]
     private var joinedMembers: Set<String> = ["maya@example.com", "leo.chen@example.com"]
@@ -569,6 +572,28 @@ final class DemoBackend: RomeBackend {
     func revokeShare(id: String) async throws {
         try await pause(0.2)
         for key in shares.keys { shares[key]?.removeAll { $0.id == id } }
+        outputLinks = outputLinks.filter { $0.value.id != id }
+    }
+
+    /// A file link of the main chat's outputs: one per file, updated in place.
+    func shareOutput(chatId: String, outputId: String, update: Bool) async throws -> OutputShareResult {
+        try await pause(0.4)
+        guard let output = Self.outputs(chatId: chatId).first(where: { $0.id == outputId }) else { throw APIError.notFound }
+        guard !output.missing else { throw APIError.server(status: 422, message: "This file cannot be shared (missing)") }
+        if let link = outputLinks[outputId] {
+            // A plain Share answers the link as it is, as the instance's 409 does.
+            if update { outputLinks[outputId] = (link.id, false) }
+            return OutputShareResult(id: link.id, url: "/share/\(link.id)")
+        }
+        let id = "file-\(nextID())"
+        outputLinks[outputId] = (id, false)
+        shares[conciergeChatID, default: []].insert(Self.fileLink(id: id, name: output.name, createdAt: .now), at: 0)
+        return OutputShareResult(id: id, url: "/share/\(id)")
+    }
+
+    /// A file link as Settings lists it, from the main chat.
+    private static func fileLink(id: String, name: String, createdAt: Date) -> ChatShareLink {
+        ChatShareLink(id: id, url: "/share/\(id)", title: name, createdAt: RomeDate.string(createdAt), chatId: conciergeChatID, chatName: "Chat", kind: "file")
     }
 
     func team() async throws -> TeamMembers {
@@ -830,7 +855,13 @@ final class DemoBackend: RomeBackend {
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse {
         try await pause(0.2)
         if variant == .empty || variant == .conciergeOff { return ChatOutputsResponse(outputs: []) }
-        return ChatOutputsResponse(outputs: Self.outputs(chatId: chatId))
+        let outputs = Self.outputs(chatId: chatId).map { output in
+            var output = output
+            output.shareable = !output.missing
+            output.share = outputLinks[output.id].map { .init(id: $0.id, url: "/share/\($0.id)", stale: $0.stale && !output.missing) }
+            return output
+        }
+        return ChatOutputsResponse(outputs: outputs)
     }
 
     /// An output's bytes, by its `contentUrl` after `/api`.
@@ -1229,7 +1260,7 @@ final class DemoBackend: RomeBackend {
             case ("working", _): nil
             case (_, "oauth"): .romeOAuth(url: "/api/oauth/\(entry.service)/start\(state == "broken" ? "?reconnect=1" : "")", available: true, unavailableReason: nil)
             case (_, "unavailable"): .romeOAuth(url: nil, available: false, unavailableReason: demoText("Rome Cloud 还不能连接 \(entry.label)", "Rome Cloud can't connect \(entry.label) yet"))
-            case (_, "composio"): .composio(method: "POST", path: "/api/apps/connector/connectors", body: .object(["provider": .string(entry.service)]), needsLogin: false, login: nil)
+            case (_, "composio"): .composio(method: "POST", path: "/api/apps/connector/connectors", body: .object(["provider": .string(entry.service)]))
             default: .dashboard
             }
             return ConnectorState(
@@ -1848,13 +1879,17 @@ final class DemoBackend: RomeBackend {
             "chat-login": ChatSession(id: "chat-login", name: demoText("修复登录页样式", "Fix the sign-in page styles"), triggerKind: "concierge", running: false, lastTurnFailed: false, awaitingGuardian: false),
         ]
         running = ["chat-site": "turn-site", "chat-notes": "turn-notes"]
+        // The itinerary changed since it was shared; the report did not.
+        outputLinks = ["out-plan": ("file-plan", true), "out-report": ("file-report", false)]
         shares = [
             "topic-trip": [
                 ChatShareLink(id: "share-trip", url: "/share/demo-trip", title: demoText("京都旅行计划", "Kyoto trip"), createdAt: RomeDate.string(.now.addingTimeInterval(-2 * 3600)), chatId: "topic-trip", chatName: demoText("京都旅行计划", "Kyoto trip")),
                 ChatShareLink(id: "share-weather", url: "/share/demo-weather", title: demoText("四月京都天气", "Kyoto weather in April"), createdAt: RomeDate.string(at(21, 5, daysAgo: 3)), chatId: "topic-trip", chatName: demoText("京都旅行计划", "Kyoto trip")),
             ],
             conciergeChatID: [
+                Self.fileLink(id: "file-plan", name: demoText("京都行程.md", "Kyoto itinerary.md"), createdAt: .now.addingTimeInterval(-50 * 60)),
                 ChatShareLink(id: "share-digest", url: "/share/demo-digest", title: demoText("本周日程摘要", "This week's schedule"), createdAt: RomeDate.string(at(9, 30, daysAgo: 1)), chatId: conciergeChatID, chatName: "Chat"),
+                Self.fileLink(id: "file-report", name: "weekly_report.pdf", createdAt: at(10, 15, daysAgo: 3)),
             ],
             "topic-meals": [
                 ChatShareLink(id: "share-meals", url: "/share/demo-meals", title: demoText("一周晚餐菜单", "Dinners for the week"), createdAt: RomeDate.string(at(19, 12, daysAgo: 6)), chatId: "topic-meals", chatName: demoText("今天吃了什么", "What I ate today")),
@@ -1971,16 +2006,18 @@ final class DemoBackend: RomeBackend {
             ]
         }
         // A Discord channel: its people's messages, each by who said it there.
-        let said = { (id: String, name: String, text: String, minutes: Double) -> ChatMessage in
+        let said = { (id: String, name: String, team: String?, text: String, minutes: Double) -> ChatMessage in
             var message = ChatMessage(id: id, sessionId: Self.discordChatID, role: "user", content: self.json([.object(["type": .string("text"), "content": .string(text)])]), createdAt: RomeDate.string(Date.now.addingTimeInterval(-minutes * 60)))
-            message.sender = MessageSender(kind: "participant", name: name)
+            message.sender = MessageSender(kind: "participant", name: name, accountId: "discord:\(name.lowercased())", team: team)
             return message
         }
         messages[Self.discordChatID] = [
-            said("d1", "Ann", demoText("@Rome 看看 1 月 12 号去东京的机票有没有低于 900 美元的？", "@Rome can you check whether Tokyo flights on Jan 12 dropped below $900?"), 30),
+            said("d1", "Ann", nil, demoText("@Rome 看看 1 月 12 号去东京的机票有没有低于 900 美元的？", "@Rome can you check whether Tokyo flights on Jan 12 dropped below $900?"), 30),
             agent(demoText("好，我查一下 1 月 12 号的票价。", "On it, checking Jan 12 fares now."), at: .now.addingTimeInterval(-29 * 60), session: Self.discordChatID),
-            said("d3", "Ben", demoText("19 号回来我也可以", "Returning Jan 19 works for me too"), 20),
+            said("d3", "Ben", nil, demoText("19 号回来我也可以", "Returning Jan 19 works for me too"), 20),
             agent(demoText("1 月 12 号有两班直飞低于 900 美元：ZIPAIR 742 美元，United 886 美元。19 号回程的话 ZIPAIR 多 40 美元。", "Two nonstops are under $900 on Jan 12: ZIPAIR at $742 and United at $886. Coming back on Jan 19 adds $40 to the ZIPAIR fare."), at: .now.addingTimeInterval(-4 * 60), session: Self.discordChatID),
+            said("d5", "Mei", "member", demoText("ZIPAIR 可以，能帮我们订连座吗？", "ZIPAIR works for me. Can we hold seats together?"), 3),
+            said("d6", "Rome Demo", "guardian", demoText("四个人都订 ZIPAIR，我来付。", "Book ZIPAIR for all four, I'll cover it"), 2),
         ]
         // The weather's question and answer sit between the trip's messages.
         // The last word is the guardian's reply to the hotel message, with its quote.
@@ -2128,7 +2165,7 @@ final class DemoBackend: RomeBackend {
             return .object(["type": .string("connect_card"), "service": .string(service), "label": .string(label), "icon": .string(icon), "iconUrl": urls.light.map(JSONValue.string) ?? .null, "iconDarkUrl": urls.dark.map(JSONValue.string) ?? .null, "connect": connect])
         }
         let composio: (String) -> JSONValue = { provider in
-            .object(["kind": .string("composio"), "method": .string("POST"), "path": .string("/api/apps/connector/connect"), "body": .object(["provider": .string(provider)]), "needsLogin": .bool(false), "login": .object(["method": .string("POST"), "path": .string("/api/apps/connector/login/start")])])
+            .object(["kind": .string("composio"), "method": .string("POST"), "path": .string("/api/apps/connector/connect"), "body": .object(["provider": .string(provider)])])
         }
         messages[mail] = [
             user("m1", demoText("每天早上把重要邮件整理给我，顺便看看 GitHub 上要我处理的事。", "Every morning, sum up my important emails, and check what needs me on GitHub."), at: at(10, 2), session: mail),

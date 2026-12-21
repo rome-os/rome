@@ -2,11 +2,6 @@ import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { isEnabledOAuthProvider } from "../../connections/oauth/oauth-providers.js";
 import {
-  getComposioStatus,
-  logoutComposio,
-  startComposioLogin,
-} from "../../connections/composio/composio-cli.js";
-import {
   RELAY_SETTING_KEY,
   buildRelayStatus,
   deriveDepositUrl,
@@ -14,13 +9,10 @@ import {
   sanitizeDrainUrl,
   type RelayDrainSetting,
 } from "../../relay/settings.js";
-import { composioAbout } from "@rome/api-types/connection-about";
 import type { ApiDeps } from "../deps.js";
-import { readerLanguage } from "../reader-language.js";
 
 // The instance-level integration surfaces that are NOT connections: the Watch
-// relay ingress and the Composio account broker, plus the OAuth provider-token
-// gate. Connection state itself lives on `/api/connections`, and OAuth
+// relay ingress and the OAuth provider-token gate. Connection state itself lives on `/api/connections`, and OAuth
 // connect/reconnect run through the setup surface.
 export function integrationsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
@@ -114,43 +106,6 @@ export function integrationsRoutes(deps: ApiDeps): Hono {
       ok: true,
       relay: await buildRelayStatus(deps.settingsRepo, deps.relayDrainer, deps.appCatalog),
     });
-  });
-
-  app.get("/integrations/composio/status", async (c) => {
-    c.header("Cache-Control", "no-store");
-    // What the Composio account lets the agent do, as `about` on a kind of
-    // `GET /api/connections` says it.
-    const language = await readerLanguage(c.req.header("accept-language"), deps.settingsRepo);
-    return c.json({ composio: await getComposioStatus(), about: composioAbout(language) });
-  });
-
-  app.post("/integrations/composio/login", async (c) => {
-    if (!isSameOriginMutationRequest(c.req.raw)) {
-      return c.json({ error: "Cross-site requests are not allowed." }, 403);
-    }
-
-    try {
-      const { loginUrl, status } = await startComposioLogin();
-      c.header("Cache-Control", "no-store");
-      return c.json({ loginUrl, composio: status });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to start Composio login.";
-      return c.json({ error: message }, 500);
-    }
-  });
-
-  app.post("/integrations/composio/logout", async (c) => {
-    if (!isSameOriginMutationRequest(c.req.raw)) {
-      return c.json({ error: "Cross-site requests are not allowed." }, 403);
-    }
-
-    try {
-      c.header("Cache-Control", "no-store");
-      return c.json({ composio: await logoutComposio() });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to log out of Composio.";
-      return c.json({ error: message }, 500);
-    }
   });
 
   app.get("/integrations/:provider/tokens", async (c) => {

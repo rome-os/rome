@@ -44,6 +44,8 @@ export function isSlackCredentialError(error: unknown): boolean {
 export interface SlackUserName {
   displayName?: string;
   username?: string;
+  /** The member's profile picture, as a URL. */
+  avatarUrl?: string;
 }
 
 /** One Events API payload, as Slack sends it. */

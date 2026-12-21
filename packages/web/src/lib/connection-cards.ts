@@ -22,7 +22,6 @@ import type {
   GrantDisplay,
   Kind,
 } from "@/lib/connections-api";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import type { ChatSettingField } from "@rome/api-types/chat-settings";
 import type { KindAbout } from "@rome/api-types/connection-kinds";
@@ -70,7 +69,7 @@ export interface ConnectionCard {
   /** Service name — the brand key, copy key, and ceremony dispatch. */
   service: string;
   label: string;
-  kind: "channel" | "oauth" | "composio";
+  kind: "channel" | "oauth";
   slots: ConnectionSlot[];
   connect: ConnectHint | null;
   /** Canonical id of the account's agent, or null when it has none and Rome
@@ -238,38 +237,6 @@ export function listedAccountCard(
   return {
     ...accountCard(connection, view.account.id, view.account.about ?? view.kind.about),
     label: line ? `${view.kind.name} · ${line}` : view.kind.name,
-  };
-}
-
-/** The Composio ACCOUNT broker as a card. Not a registry connection — its Auth
- *  is the CLI login (`/api/integrations/composio/*`) — but its detail draws
- *  with the same ceremony frame, so synthesize its slot in the shared
- *  vocabulary. */
-export function composioCard(status: ComposioCliStatus | null): ConnectionCard {
-  return {
-    route: "composio",
-    service: "composio",
-    kindLabel: "Composio",
-    label: "Composio",
-    kind: "composio",
-    slots: [
-      {
-        key: "user",
-        connectionId: null,
-        grant: null,
-        state: status?.loggedIn ? "working" : null,
-        status: status?.loggedIn ? { state: "working" } : null,
-        display: null,
-        identity: null,
-        activeSetupCid: null,
-        link: null,
-        ...(status?.about ? { about: status.about } : {}),
-      },
-    ],
-    connect: null,
-    agent: null,
-    linkReported: false,
-    link: null,
   };
 }
 

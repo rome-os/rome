@@ -6,7 +6,7 @@
 
 import { cloudBearer } from "../../../instance/instance-identity.js";
 import { SlackApiError } from "../slack/slack.js";
-import type { SlackMember, SlackWireMessage } from "./message.js";
+import { type SlackMember, type SlackWireMessage, slackPicture } from "./message.js";
 import { SlackTooSoonError } from "./read-gate.js";
 
 const SLACK_API_TIMEOUT_MS = 15_000;
@@ -285,7 +285,7 @@ export function createSlackAppWebApi(
             real_name?: unknown;
             team_id?: unknown;
             enterprise_user?: { teams?: unknown };
-            profile?: { display_name?: unknown };
+            profile?: { display_name?: unknown; image_72?: unknown };
             is_restricted?: unknown;
             is_ultra_restricted?: unknown;
             is_bot?: unknown;
@@ -303,6 +303,7 @@ export function createSlackAppWebApi(
       return {
         displayName: stringField(user?.profile?.display_name) ?? stringField(user?.real_name),
         username: stringField(user?.name),
+        avatarUrl: slackPicture(user?.profile?.image_72) ?? undefined,
         teamId: stringField(user?.team_id),
         ...(Array.isArray(user?.enterprise_user?.teams)
           ? {

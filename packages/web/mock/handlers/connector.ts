@@ -1,9 +1,24 @@
 import { http, HttpResponse } from "msw";
-import type { ComposioAccount, ComposioCatalogEntry } from "@/lib/composio-services";
 
-// The Connector app's API, as Settings › Connections reads it. The catalog
-// mirrors the Connector's own (`rome_apps/connector/src/catalog.ts`), without
-// the services Rome connects itself.
+/** One service in the Connector's catalog. */
+interface ComposioCatalogEntry {
+  slug: string;
+  name: string;
+  /** What the service lets Rome do, in one line. */
+  scope: string;
+  glyph: string;
+}
+
+/** One connected Composio account, as the Connector lists it. */
+interface ComposioAccount {
+  id: string;
+  toolkitSlug: string;
+  status: string;
+}
+
+// The Connector app's API. The catalog mirrors the Connector's own
+// (`rome_apps/connector/src/catalog.ts`), without the services Rome connects
+// itself.
 export const catalog: ComposioCatalogEntry[] = [
   {
     slug: "googlecalendar",
@@ -84,13 +99,7 @@ export const accounts: ComposioAccount[] = [
 export const connectorHandlers = [
   http.get("/api/apps/connector/catalog", () => HttpResponse.json({ items: catalog })),
   http.get("/api/apps/connector/status", () =>
-    HttpResponse.json({
-      appId: "connector",
-      version: "0.7.0",
-      hasKey: true,
-      webhookRegistered: true,
-      relayConfigured: true,
-    }),
+    HttpResponse.json({ appId: "connector", version: "0.7.0", relayConfigured: true }),
   ),
   http.get("/api/apps/connector/connectors", () => HttpResponse.json({ items: accounts })),
   http.post("/api/apps/connector/connectors", async ({ request }) => {
@@ -99,7 +108,6 @@ export const connectorHandlers = [
       return HttpResponse.json({ provider, alreadyConnected: true });
     return HttpResponse.json({
       provider,
-      csrfToken: "mock",
       authorizationUrl: `https://example.com/oauth/${provider}`,
     });
   }),
@@ -110,20 +118,4 @@ export const connectorHandlers = [
     }
     return HttpResponse.json({ ok: true, deleted: before - accounts.length });
   }),
-  http.get("/api/apps/connector/webhook/target", () => HttpResponse.json({ target: "ours" })),
-  http.get("/api/apps/connector/projects", () =>
-    HttpResponse.json({
-      fixed: false,
-      items: [
-        { id: "pr_mock_default", name: "Default project", selected: true, isDefault: true },
-        { id: "pr_mock_second", name: "Second Rome", selected: false, isDefault: false },
-      ],
-    }),
-  ),
-  http.post("/api/apps/connector/projects/select", () =>
-    HttpResponse.json({ ok: true, rearmed: 0, notRearmed: 0 }),
-  ),
-  http.post("/api/apps/connector/webhook/register", () =>
-    HttpResponse.json({ ok: true, webhookUrl: "https://ingest.example.com/h/mock" }),
-  ),
 ];

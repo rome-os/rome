@@ -23,7 +23,6 @@ const unsupported = { state: "unsupported" } as const;
 const slack = {
   id: "conn-slack",
   connectionKind: "slack",
-  service: "slack",
   label: "slack",
   kindLabel: "Slack",
   state: "working",
@@ -31,7 +30,7 @@ const slack = {
   display: {
     bot: { displayName: "Acme", handle: "acme", email: null, avatarUrl: "https://x/a.png" },
   },
-  capabilities: { chat: unlocked, act: unlocked, watch: unsupported, talk: unlocked },
+  capabilities: { chat: unlocked, act: unlocked, watch: unsupported },
   connect: { url: "/api/oauth/slack/start", available: true, unavailableReason: null },
   setups: { bot: "setup-1" },
   agent: "main",
@@ -110,7 +109,7 @@ describe("reading the connections", () => {
 
     const text = JSON.stringify(await ops.read({}));
 
-    for (const field of ["/api/oauth", "setup-1", "authorized", "avatar", "grants", "talk"]) {
+    for (const field of ["/api/oauth", "setup-1", "authorized", "avatar", "grants"]) {
       expect(text).not.toContain(field);
     }
   });

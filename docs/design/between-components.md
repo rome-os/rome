@@ -16,7 +16,7 @@ Why: a Rome behind a home router, or one that is stopped, still gets every messa
 | Kind of connection of Rome's Slack app | Connections' receiver | The workspace, added by Rome Cloud's Slack gateway | Rome Cloud's Slack gateway |
 | Kind of connection of Rome's Discord bot | Connections' receiver | The server, added by Rome Cloud's Discord gateway | Rome Cloud's Discord gateway |
 | Email kind of connection | Connections' receiver | None | Rome Cloud's mail service |
-| Connector app | `api.relayWebhook: webhook` in its manifest | The outside service: `github`, `composio`, `google` | GitHub, Composio, Rome Cloud's Google gateway |
+| Connector app | `api.relayWebhook: webhook` in its manifest | The outside service: `github`, `composio`, `google` | GitHub, Rome Cloud's Composio gateway, Rome Cloud's Google gateway |
 
 Not yet true: Rome's own email and the Connector app still post to the mailbox's URL with no name, which reaches the Connector app.
 

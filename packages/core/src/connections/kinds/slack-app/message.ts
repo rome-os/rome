@@ -97,6 +97,7 @@ export function slackMessage(
     senderId: slackSenderId(authorWorkspace(wire, name, context), author),
     ...(name.displayName ? { senderDisplayName: name.displayName } : {}),
     ...(name.username ? { senderUsername: name.username } : {}),
+    ...(name.avatarUrl ? { senderAvatarUrl: name.avatarUrl } : {}),
     text,
     attachments: [],
     timestamp: new Date(Number.parseFloat(wire.ts) * 1_000),
@@ -105,6 +106,14 @@ export function slackMessage(
       : {}),
     thread: { kind: isDm ? "dm" : "group" },
   };
+}
+
+/** `value` when it is a picture Slack hosts, else null, so nothing else is
+ *  ever loaded from a Slack account's picture. */
+export function slackPicture(value: unknown): string | null {
+  return typeof value === "string" && /^https:\/\/[a-z0-9.-]+\.slack-edge\.com\//.test(value)
+    ? value
+    : null;
 }
 
 /** Whether Slack's answer says `member` is an account of the workspace

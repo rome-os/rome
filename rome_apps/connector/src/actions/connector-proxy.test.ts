@@ -1,21 +1,11 @@
-import { APIError } from "@composio/client";
 import type { ActionConfig, AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
-import * as sharedModule from "../shared.js" with { rstest: "importActual" };
 import * as shopifyProxyModule from "../api/shopify-proxy.js" with { rstest: "importActual" };
 
-// Composio is the external system here; fake the connector client so the
-// response-mapping can be exercised as a black box (given an upstream response,
-// assert the action result), without a live Composio account.
-const loadConnectorClient = rs.fn();
-// Keep the real shared helpers (ROME_USER_ID, isRomeManagedToolkit,
-// romeManagedConnectHint, …) and fake only the Composio client — so the action's
-// real Rome-managed routing is exercised and adding a shared export can't silently
-// leave it undefined here.
-rs.mock("../shared.js", () => ({
-  ...sharedModule,
-  loadConnectorClient: () => loadConnectorClient(),
-}));
+// Composio is reached through core's `core:composio` action; fake its proxy op
+// so the response mapping can be exercised as a black box (given an upstream
+// response, assert the action result).
+const composioProxy = rs.fn();
 
 // GitHub is brokered by Rome's own integration, not Composio — fake the direct
 // GitHub proxy (token read + HTTP call) so its branch is exercised as a black box
@@ -51,26 +41,26 @@ const config: ActionConfig = {
 const runAction = rs.fn();
 const deps = { appContext: { db: {}, runAction } } as unknown as AppActionRuntimeDeps;
 
-// A connected, unambiguous managed account — the happy resolution so each test
-// reaches the proxy response mapping under test.
-function clientWithProxy(proxyTool: () => Promise<unknown>) {
-  return {
-    findActiveConnectedAccount: async () => ({ kind: "ok", id: "acc_1" }),
-    proxyTool: () => proxyTool(),
-  };
-}
-
 const run = (input: Record<string, unknown>) => createAction(config, deps).execute(input);
 
 beforeEach(() => {
   rs.clearAllMocks();
-  runAction.mockImplementation(async (name: string) => ({
-    status: "error",
-    error:
-      name === "core:notion_call"
-        ? "notion_not_connected: No Rome-managed Notion connection."
-        : "gmail_not_connected: No Google connection.",
-  }));
+  runAction.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+    if (name === "core:composio" && args.op === "proxy") {
+      try {
+        return { status: "ok", data: await composioProxy(args) };
+      } catch (error) {
+        return { status: "error", error: (error as Error).message };
+      }
+    }
+    return {
+      status: "error",
+      error:
+        name === "core:notion_call"
+          ? "notion_not_connected: No Rome-managed Notion connection."
+          : "gmail_not_connected: No Google connection.",
+    };
+  });
 });
 
 // path-only call: linear's default host (api.linear.app) is filled in by Rome, so
@@ -84,13 +74,11 @@ const linearCall = {
 
 describe("connector_proxy response mapping", () => {
   it("returns the provider's status, body, and headers as data on a 2xx", async () => {
-    loadConnectorClient.mockResolvedValueOnce(
-      clientWithProxy(async () => ({
-        status: 200,
-        data: { data: { viewer: { id: "u_1" } } },
-        headers: { "content-type": "application/json" },
-      })),
-    );
+    composioProxy.mockResolvedValueOnce({
+      status: 200,
+      data: { data: { viewer: { id: "u_1" } } },
+      headers: { "content-type": "application/json" },
+    });
     const result = await run(linearCall);
     expect(result).toMatchObject({
       status: "ok",
@@ -104,12 +92,9 @@ describe("connector_proxy response mapping", () => {
 
   it("forwards query + headers to the proxy (the injection-safe path for dynamic values)", async () => {
     let received: unknown;
-    loadConnectorClient.mockResolvedValueOnce({
-      findActiveConnectedAccount: async () => ({ kind: "ok", id: "acc_1" }),
-      proxyTool: async (args: unknown) => {
-        received = args;
-        return { status: 200, data: {}, headers: {} };
-      },
+    composioProxy.mockImplementationOnce(async (args: unknown) => {
+      received = args;
+      return { status: 200, data: {}, headers: {} };
     });
     await run({
       toolkit: "linear",
@@ -129,12 +114,9 @@ describe("connector_proxy response mapping", () => {
   // agent naturally writes them as JSON booleans. The client serializes them.
   it.each([true, false])("accepts a boolean query value (singleEvents: %s)", async (flag) => {
     let received: unknown;
-    loadConnectorClient.mockResolvedValueOnce({
-      findActiveConnectedAccount: async () => ({ kind: "ok", id: "acc_1" }),
-      proxyTool: async (args: unknown) => {
-        received = args;
-        return { status: 200, data: {}, headers: {} };
-      },
+    composioProxy.mockImplementationOnce(async (args: unknown) => {
+      received = args;
+      return { status: 200, data: {}, headers: {} };
     });
     const result = await run({
       toolkit: "googlecalendar",
@@ -157,17 +139,14 @@ describe("connector_proxy response mapping", () => {
       status: "error",
       error: expect.stringMatching(/query\.singleEvents/),
     });
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
 
   it("fills in the toolkit's default host when host is omitted (path-only call)", async () => {
     let received: { endpoint?: string } | undefined;
-    loadConnectorClient.mockResolvedValueOnce({
-      findActiveConnectedAccount: async () => ({ kind: "ok", id: "acc_1" }),
-      proxyTool: async (args: { endpoint?: string }) => {
-        received = args;
-        return { status: 200, data: {}, headers: {} };
-      },
+    composioProxy.mockImplementationOnce(async (args: { endpoint?: string }) => {
+      received = args;
+      return { status: 200, data: {}, headers: {} };
     });
     // Notion is Composio-managed (not Rome-managed), so the call goes through the
     // Composio proxy with Rome filling in api.notion.com.
@@ -177,12 +156,9 @@ describe("connector_proxy response mapping", () => {
 
   it("uses an explicit host override to reach a provider's non-default host", async () => {
     let received: { endpoint?: string } | undefined;
-    loadConnectorClient.mockResolvedValueOnce({
-      findActiveConnectedAccount: async () => ({ kind: "ok", id: "acc_1" }),
-      proxyTool: async (args: { endpoint?: string }) => {
-        received = args;
-        return { status: 200, data: {}, headers: {} };
-      },
+    composioProxy.mockImplementationOnce(async (args: { endpoint?: string }) => {
+      received = args;
+      return { status: 200, data: {}, headers: {} };
     });
     // Dropbox content lives on content.dropboxapi.com, not the default
     // api.dropboxapi.com — still within the dropboxapi.com allowlist, so it's allowed.
@@ -207,31 +183,23 @@ describe("connector_proxy response mapping", () => {
   });
 
   it("fails closed when the provider rejects the request (non-2xx -> action error)", async () => {
-    loadConnectorClient.mockResolvedValueOnce(
-      clientWithProxy(async () => ({
-        status: 401,
-        data: { error: "invalid token" },
-        headers: {},
-      })),
-    );
+    composioProxy.mockResolvedValueOnce({
+      status: 401,
+      data: { error: "invalid token" },
+      headers: {},
+    });
     const result = await run(linearCall);
     // The point of fail-closed: a 401 must NOT read as ok with a nested error body.
     expect(result.status).toBe("error");
     if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
     expect(result.error).toMatch(/401/);
     expect(result.error).toMatch(/invalid token/);
-    // The provider refused its own token, which says nothing about the Composio
-    // sign-in, so the agent must not be sent to connector_login.
-    expect(result.error).not.toMatch(/connector_login/);
   });
 
   it("fails closed when the toolkit is not connected", async () => {
-    loadConnectorClient.mockResolvedValueOnce({
-      findActiveConnectedAccount: async () => ({ kind: "none" }),
-      proxyTool: async () => {
-        throw new Error("proxyTool must not be reached when no account is connected");
-      },
-    });
+    composioProxy.mockRejectedValueOnce(
+      new Error("composio_not_connected: linear has no active account."),
+    );
     const result = await run(linearCall);
     expect(result).toMatchObject({
       status: "error",
@@ -242,9 +210,8 @@ describe("connector_proxy response mapping", () => {
   // The endpoint carries the connection's live OAuth credential to whatever host
   // it names, so an off-provider host is credential theft, not just SSRF. A
   // caller-supplied `host` is the only way to name a host now, so these drive the
-  // bad host through `host`. Each rejection happens BEFORE the client loads (no
-  // `mockResolvedValueOnce`), so a "Refusing to proxy" error — rather than the
-  // not-signed-in error — proves the host never reached the credential.
+  // bad host through `host`. Each rejection happens before Composio is asked,
+  // so a "Refusing to proxy" error proves the host never reached the credential.
   it("refuses a full URL supplied as the path", async () => {
     const result = await run({ ...linearCall, path: "https://evil.example.com/graphql" });
     expect(result.status).toBe("error");
@@ -276,13 +243,11 @@ describe("connector_proxy response mapping", () => {
   });
 
   it("allows a legitimate provider subdomain (googlecalendar → *.googleapis.com)", async () => {
-    loadConnectorClient.mockResolvedValueOnce(
-      clientWithProxy(async () => ({
-        status: 200,
-        data: { items: [] },
-        headers: {},
-      })),
-    );
+    composioProxy.mockResolvedValueOnce({
+      status: 200,
+      data: { items: [] },
+      headers: {},
+    });
     const result = await run({
       toolkit: "googlecalendar",
       path: "/calendar/v3/users/me/calendarList",
@@ -293,9 +258,6 @@ describe("connector_proxy response mapping", () => {
 
   it("routes an unconnected GitHub (no token) to its native connect card", async () => {
     readGithubOAuthToken.mockResolvedValueOnce(null);
-    loadConnectorClient.mockImplementation(() => {
-      throw new Error("Composio must not be reached for GitHub");
-    });
     const result = await run({ toolkit: "github", path: "/user", method: "GET" });
     expect(result.status).toBe("error");
     if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
@@ -307,9 +269,6 @@ describe("connector_proxy response mapping", () => {
 
   it("proxies GitHub directly with the OAuth token, bypassing Composio", async () => {
     readGithubOAuthToken.mockResolvedValueOnce("gho_token");
-    loadConnectorClient.mockImplementation(() => {
-      throw new Error("Composio must not be reached for GitHub");
-    });
     let received: unknown;
     githubProxyCall.mockImplementation(async (args: unknown) => {
       received = args;
@@ -363,9 +322,6 @@ describe("connector_proxy response mapping", () => {
   it("routes Slack with no Slack app connected to Settings, not connector_connect", async () => {
     // Slack goes through Rome's own Slack app, never Composio, so the agent is
     // pointed at Settings → Connections, never asked to run connector_connect.
-    loadConnectorClient.mockImplementation(() => {
-      throw new Error("Composio must not be reached for Slack");
-    });
     const result = await run({ toolkit: "slack", path: "/api/auth.test", method: "POST" });
     expect(result.status).toBe("error");
     if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
@@ -386,87 +342,29 @@ describe("connector_proxy response mapping", () => {
   });
 });
 
-// The error the SDK throws when Composio rejects Rome's own CLI session key.
-function composioError(status: number) {
-  return APIError.generate(
-    status,
-    { error: { slug: "UserApiKey_Unauthorized", message: "Invalid or revoked user API key" } },
-    undefined,
-    new Headers(),
-  );
-}
-
-describe("connector_proxy when Composio rejects the call", () => {
-  it("sends the agent to connector_login when the account lookup is rejected", async () => {
-    const proxyTool = rs.fn();
-    const ping = rs.fn(async () => ({ ok: false, status: 401, message: "revoked" }));
-    loadConnectorClient.mockResolvedValueOnce({
-      findActiveConnectedAccount: async () => {
-        throw composioError(401);
-      },
-      proxyTool,
-      ping,
-    });
-    const result = await run(linearCall);
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/connector_login/);
-    expect(result.error).toMatch(/sign in again/i);
-    expect(result.error).toMatch(/UserApiKey_Unauthorized/);
-    expect(proxyTool).not.toHaveBeenCalled();
-  });
-
-  it("sends the agent to connector_login when the proxy call itself is rejected", async () => {
-    loadConnectorClient.mockResolvedValueOnce({
-      ...clientWithProxy(async () => {
-        throw composioError(401);
-      }),
-      ping: async () => ({ ok: false, status: 401, message: "revoked" }),
-    });
+describe("connector_proxy when core refuses the Composio call", () => {
+  it("says Composio is unavailable when Rome cannot reach it", async () => {
+    composioProxy.mockRejectedValueOnce(
+      new Error("composio_unavailable: This Rome is not linked to Rome Cloud."),
+    );
     const result = await run(linearCall);
     expect(result).toMatchObject({
       status: "error",
-      error: expect.stringMatching(/connector_login/),
+      error: "Composio is unavailable: This Rome is not linked to Rome Cloud.",
     });
   });
 
-  it("keeps the generic error when the saved sign-in still pings OK", async () => {
-    // A 401 the ping does not confirm is about something other than the sign-in.
-    // connector_login would answer signed_in, so naming it here would loop.
-    loadConnectorClient.mockResolvedValueOnce({
-      ...clientWithProxy(async () => {
-        throw composioError(401);
-      }),
-      ping: async () => ({ ok: true }),
-    });
+  it("keeps the generic error for any other failure", async () => {
+    composioProxy.mockRejectedValueOnce(new Error("composio_rate_limited: Slow down."));
     const result = await run(linearCall);
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/^Composio proxy call failed: /);
-    expect(result.error).not.toMatch(/connector_login/);
-  });
-
-  it.each([403, 429, 500])("keeps the generic error for a thrown %i", async (status) => {
-    const ping = rs.fn();
-    loadConnectorClient.mockResolvedValueOnce({
-      ...clientWithProxy(async () => {
-        throw composioError(status);
-      }),
-      ping,
+    expect(result).toMatchObject({
+      status: "error",
+      error: "Composio proxy call failed: Slow down.",
     });
-    const result = await run(linearCall);
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/^Composio proxy call failed: /);
-    expect(result.error).not.toMatch(/connector_login/);
-    expect(ping).not.toHaveBeenCalled();
   });
 
   it("routes an unconnected Shopify (no token) to its native connect card", async () => {
     readShopifyOAuthToken.mockResolvedValueOnce(null);
-    loadConnectorClient.mockImplementation(() => {
-      throw new Error("Composio must not be reached for Shopify");
-    });
     const result = await run({
       toolkit: "shopify",
       path: "/admin/api/2026-10/graphql.json",
@@ -483,9 +381,6 @@ describe("connector_proxy when Composio rejects the call", () => {
     readShopifyOAuthToken.mockResolvedValueOnce({
       accessToken: "shpat_live",
       shop: "acme.myshopify.com",
-    });
-    loadConnectorClient.mockImplementation(() => {
-      throw new Error("Composio must not be reached for Shopify");
     });
     let received: unknown;
     shopifyProxyCall.mockImplementation(async (args: unknown) => {
@@ -593,7 +488,7 @@ describe("Rome-managed Gmail routing", () => {
       method: "GET",
       host: "gmail.googleapis.com",
     });
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
   it("passes mutations and endpoint overrides to Core's fail-closed gate, never to Composio while connected", async () => {
     runAction.mockResolvedValue({
@@ -616,19 +511,19 @@ describe("Rome-managed Gmail routing", () => {
         headers: { "X-HTTP-Method-Override": "DELETE" },
       }),
     );
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
   it("does not silently switch mailboxes on a broken Google grant", async () => {
     runAction.mockResolvedValueOnce({ status: "error", error: "Gmail connection unavailable." });
     expect(await run(input)).toMatchObject({ status: "error" });
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
   it("answers core's not-connected reply when no Gmail is connected, never reaching Composio", async () => {
     expect(await run(input)).toEqual({
       status: "error",
       error: "gmail_not_connected: No Google connection.",
     });
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
 });
 
@@ -646,7 +541,7 @@ describe("Rome-managed Outlook routing", () => {
       method: "GET",
       host: "graph.microsoft.com",
     });
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
   it("does not silently switch mailboxes on a broken Outlook grant", async () => {
     runAction.mockResolvedValueOnce({
@@ -654,7 +549,7 @@ describe("Rome-managed Outlook routing", () => {
       error: "Outlook connection is unavailable.",
     });
     expect(await run(input)).toMatchObject({ status: "error" });
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
   it("routes every mail path variant to core, never to Composio", async () => {
     runAction.mockResolvedValue({ status: "error", error: "Only Outlook mail GETs are allowed." });
@@ -678,7 +573,7 @@ describe("Rome-managed Outlook routing", () => {
         expect.objectContaining({ path }),
       );
     }
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
   it("refuses calendar, contacts and other Graph calls, with no Composio to fall back on", async () => {
     for (const path of ["/v1.0/me/events", "/v1.0/me/contacts", "/v1.0/me/messagesExtra"]) {
@@ -687,7 +582,7 @@ describe("Rome-managed Outlook routing", () => {
       expect((result as { error: string }).error).toContain("mail only");
     }
     expect(runAction).not.toHaveBeenCalledWith("core:outlook_read", expect.anything());
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
   it("answers core's not-connected reply without reaching Composio", async () => {
     const notConnected = {
@@ -696,7 +591,7 @@ describe("Rome-managed Outlook routing", () => {
     };
     runAction.mockResolvedValueOnce(notConnected);
     expect(await run(input)).toEqual(notConnected);
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
 });
 
@@ -721,7 +616,7 @@ describe("Rome-managed Notion routing", () => {
       query: { page_size: "50", start_cursor: "c1" },
       headers: { "Notion-Version": "2022-06-28" },
     });
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
 
   it("sends no headers when Content-Type was the only one", async () => {
@@ -746,17 +641,15 @@ describe("Rome-managed Notion routing", () => {
         await run({ toolkit: "notion", path: `/v1/blocks/${PAGE}`, method: "DELETE" }),
       ).toEqual({ status: "error", error });
     }
-    expect(loadConnectorClient).not.toHaveBeenCalled();
+    expect(composioProxy).not.toHaveBeenCalled();
   });
 
   it("keeps the Composio path when no Rome-managed Notion connection exists", async () => {
-    loadConnectorClient.mockResolvedValueOnce(
-      clientWithProxy(async () => ({ status: 200, data: { results: [] }, headers: {} })),
-    );
+    composioProxy.mockResolvedValueOnce({ status: 200, data: { results: [] }, headers: {} });
     expect(await run({ toolkit: "notion", path: "/v1/search", method: "POST" })).toMatchObject({
       status: "ok",
     });
     expect(runAction).toHaveBeenCalledWith("core:notion_call", expect.anything());
-    expect(loadConnectorClient).toHaveBeenCalled();
+    expect(composioProxy).toHaveBeenCalled();
   });
 });

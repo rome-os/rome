@@ -218,8 +218,8 @@ enum MessagePart: Hashable, Sendable {
     enum ConnectEntry: Hashable, Sendable {
         /// Rome Cloud's sign-in for the service, at `url`.
         case romeOAuth(url: String?, available: Bool, unavailableReason: String?)
-        /// One call on this Rome that answers a link, after a Composio sign-in when `needsLogin`.
-        case composio(method: String, path: String, body: JSONValue, needsLogin: Bool, login: (method: String, path: String)?)
+        /// One call on this Rome that answers a link.
+        case composio(method: String, path: String, body: JSONValue)
         /// The dashboard's Connections page is the only way in.
         case dashboard
 
@@ -229,8 +229,8 @@ enum MessagePart: Hashable, Sendable {
         private var hashKey: String {
             switch self {
             case .romeOAuth(let url, let available, let reason): return "oauth|\(url ?? "")|\(available)|\(reason ?? "")"
-            case .composio(let method, let path, let body, let needsLogin, let login):
-                return "composio|\(method)|\(path)|\(body)|\(needsLogin)|\(login?.method ?? "")|\(login?.path ?? "")"
+            case .composio(let method, let path, let body):
+                return "composio|\(method)|\(path)|\(body)"
             case .dashboard: return "dashboard"
             }
         }
@@ -245,13 +245,10 @@ enum MessagePart: Hashable, Sendable {
                     unavailableReason: value?["unavailableReason"]?.string
                 )
             case "composio":
-                let login = value?["login"]
                 self = .composio(
                     method: value?["method"]?.string ?? "POST",
                     path: value?["path"]?.string ?? "",
-                    body: value?["body"] ?? .object([:]),
-                    needsLogin: value?["needsLogin"]?.bool ?? false,
-                    login: login?["path"]?.string.map { (method: login?["method"]?.string ?? "POST", path: $0) }
+                    body: value?["body"] ?? .object([:])
                 )
             default:
                 self = .dashboard
