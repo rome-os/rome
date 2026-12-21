@@ -8,7 +8,9 @@ async function call(author: CommitAuthor, overrides: Partial<Deps> = {}) {
   const asked: string[] = [];
   const [tool] = commitCreditTools({
     authorOf: async () => author,
+    participants: async () => [],
     choices: {
+      declined: async () => false,
       markAsked: async (personId) => {
         const before = asked.includes(personId);
         asked.push(personId);
@@ -71,9 +73,31 @@ describe("commit_credit", () => {
     expect(first).not.toContain("first time");
   });
 
-  it("asks for every name when several people asked", async () => {
-    const { first } = await call({ kind: "rome", why: "several_people" });
-    expect(first).toContain("several people's messages");
+  it("names only participants who did not decline, including unlinked members", async () => {
+    const { first } = await call(
+      { kind: "rome", why: "several_people" },
+      {
+        participants: async () => ["mei", "bob", "tao", "bob"],
+        choices: { markAsked: async () => false, declined: async (id) => id === "mei" },
+        nameOf: async (id) => id,
+      },
+    );
+    expect(first).toContain('"Requested by bob, tao through Rome."');
+    expect(first).not.toContain("mei");
+  });
+
+  it("names nobody when all decline or the turn has no known senders", async () => {
+    for (const ids of [["mei", "bob"], []]) {
+      const { first } = await call(
+        { kind: "rome", why: "several_people" },
+        {
+          participants: async () => ids,
+          choices: { markAsked: async () => false, declined: async () => true },
+        },
+      );
+      expect(first).toContain('"Requested through Rome."');
+      expect(first).not.toContain("Mei");
+    }
   });
 
   it("says nothing about who asked for the guardian's own work", async () => {

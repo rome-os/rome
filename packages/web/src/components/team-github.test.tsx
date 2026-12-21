@@ -44,11 +44,15 @@ describe("GitHubPanel", () => {
     await waitFor(() => expect(calls).toContain("POST /api/team/github/decline"));
   });
 
-  it("shows the account a member showed, with a way to take it off", () => {
+  it.each([
+    true,
+    false,
+  ])("lets a member disconnect even without a callback (available: %s)", (available) => {
     render(
       wrap(
         <GitHubPanel
           github={member({
+            available,
             choice: "github",
             account: { userId: "583231", login: "octocat", name: null, avatarUrl: null },
           })}

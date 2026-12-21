@@ -370,7 +370,12 @@ import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { communities } from "./api/routes/trusted-installations.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
-import { guardianPerson, ownBrowserPerson, visitorPerson } from "./access/session-person.js";
+import {
+  guardianPerson,
+  ownBrowserPerson,
+  sessionPerson,
+  visitorPerson,
+} from "./access/session-person.js";
 import { commitCreditChoices } from "./commit-credit/choices.js";
 import { githubAccounts } from "./commit-credit/github-accounts.js";
 import { romeCloudGitHubLink } from "./commit-credit/rome-cloud.js";
@@ -1713,6 +1718,15 @@ async function main() {
         accountId,
       )?.email;
       return email ? ((await visitorPerson(db, email))?.id ?? null) : null;
+    },
+    participants: async (sessionId, turnId) => {
+      const people: string[] = [];
+      for (const sender of webchatRepo.getTurnPromptSenders({ sessionId, turnId })) {
+        const actor = await actorOfOwner(db, sender);
+        const id = actor && (await sessionPerson(db, actor));
+        if (id) people.push(id);
+      }
+      return people;
     },
     nameOf: async (personId) => (await createIdentity(db).person(personId))?.name ?? null,
     hasMembers: async () =>

@@ -22,7 +22,12 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { DiscordPanel, useTeamDiscord } from "@/components/team-discord";
-import { GitHubPanel, useGitHubLinkOutcome, useTeamGitHub } from "@/components/team-github";
+import {
+  GitHubPanel,
+  showTeamGitHub,
+  useGitHubLinkOutcome,
+  useTeamGitHub,
+} from "@/components/team-github";
 import { PlatformPanels } from "@/components/team-platforms";
 import { SlackPanels, useTeamSlack } from "@/components/team-slack";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
@@ -220,7 +225,7 @@ export function TeamSection() {
               const signedIn = joinedSet.has(email);
               const mine = email.toLowerCase() === myEmail;
               // A member's own line also shows whose name their commits carry.
-              const githubHere = mine && github.data?.member === true && github.data.available;
+              const githubHere = mine && showTeamGitHub(github.data);
               return (
                 <TeamRow
                   key={email}

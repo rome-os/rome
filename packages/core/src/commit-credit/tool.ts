@@ -15,7 +15,9 @@ export const COMMIT_CREDIT_TOOL = "commit_credit";
 export interface CommitCreditToolDeps {
   /** Who the running turn's commits name. */
   authorOf: () => Promise<CommitAuthor>;
-  choices: Pick<CommitCreditChoices, "markAsked">;
+  choices: Pick<CommitCreditChoices, "markAsked" | "declined">;
+  /** People who sent this turn's inputs, not the whole team. */
+  participants: () => Promise<string[]>;
   /** The name Rome knows a person by, or null. */
   nameOf: (personId: string) => Promise<string | null>;
   /** This Rome's own origin, or null. */
@@ -25,7 +27,7 @@ export interface CommitCreditToolDeps {
 }
 
 const DESCRIPTION =
-  "Before your first git commit in a turn, call this once. It says whose name the turn's commits carry, " +
+  "Before your first git commit in a turn, call this. Check again before opening a pull request in case someone joined. It says whose name the turn's commits carry, " +
   "which Rome sets for you, and what to write in a pull request about who asked. " +
   "The first time a team member's work is committed without their name, it also says how to show them where to add it.";
 
@@ -100,7 +102,18 @@ async function answer(author: CommitAuthor, deps: CommitCreditToolDeps): Promise
       return `Commits in this turn name @${author.login} as author, with Rome as committer. In a pull request you open for this work, write "Requested by @${author.login} through Rome." in its description and assign them (\`gh pr create --assignee ${author.login}\`). ${ASSIGN}`;
     case "rome": {
       if (author.why === "several_people") {
-        return `Commits in this turn name Rome as author: the turn holds several people's messages. ${ROME_IS_AUTHOR} In a pull request, write "Requested through Rome by" and the names the chat shows for each of them.`;
+        // Filter by person before reading names. Never show the agent a
+        // list of who opted out or ask it to match chat aliases.
+        const names: string[] = [];
+        for (const id of new Set(await deps.participants())) {
+          if (await deps.choices.declined(id)) continue;
+          const name = await deps.nameOf(id);
+          if (name) names.push(name);
+        }
+        const line = names.length
+          ? `Requested by ${names.join(", ")} through Rome.`
+          : "Requested through Rome.";
+        return `Commits in this turn name Rome as author: the turn holds several people's messages. ${ROME_IS_AUTHOR} In a pull request, write only ${JSON.stringify(line)} for attribution. Do not add any other names.`;
       }
       // A member who keeps their name off commits is named nowhere.
       if (author.why === "declined") {

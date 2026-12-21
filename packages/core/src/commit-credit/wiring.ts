@@ -31,6 +31,8 @@ export interface CommitCreditDeps {
   origin: () => string | null;
   /** The person a member's Rome Cloud account is, or null. */
   personOfAccount: (accountId: string) => Promise<string | null>;
+  /** The people who sent the turn's messages. */
+  participants: (sessionId: string, turnId: string) => Promise<string[]>;
   /** The name Rome knows a person by, or null. */
   nameOf: (personId: string) => Promise<string | null>;
   /** Whether anyone but the guardian is on the team. */
@@ -140,6 +142,10 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
           named.get(identities.configPath(context.channelThreadKey)) ??
           authorOf(context.getTurnActor?.() as TurnActor | undefined, false),
         choices: deps.choices,
+        participants: async () => {
+          const turnId = context.getTurnId();
+          return turnId ? deps.participants(context.sessionId, turnId) : [];
+        },
         nameOf: deps.nameOf,
         origin: deps.origin,
         widgets: context.widgets,

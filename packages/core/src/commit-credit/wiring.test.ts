@@ -30,6 +30,7 @@ describe("an exact fork's tools' environment", () => {
       cloud: { linkUrl: async () => "", read: async () => Promise.reject(new Error("unused")) },
       origin: () => null,
       personOfAccount: async (accountId) => accountId,
+      participants: async () => [],
       nameOf: async () => null,
       hasMembers: async () => members,
       member: async () => null,
