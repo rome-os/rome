@@ -598,7 +598,7 @@ describe("OAuthConnectionSection", () => {
     );
   });
 
-  it("Reconnect force-starts the setup, opens the broker's page and waits in its place", async () => {
+  it("Reconnect starts the setup, opens the broker's page and waits in its place", async () => {
     const open = rs.fn(() => ({ opener: window }));
     rs.stubGlobal("open", open);
     const fetchMock = parkedAtRedirect("https://broker/authorize?state=reauth");
@@ -611,12 +611,11 @@ describe("OAuthConnectionSection", () => {
     await waitFor(() =>
       expect(open).toHaveBeenCalledWith("https://broker/authorize?state=reauth", "_blank"),
     );
-    // Force cancels and replaces any setup already running.
+    // Not forced: a fix the guardian has running already is joined, not replaced.
     const call = fetchMock.mock.calls.find(
       ([url]) => url === "/api/connections/conn-github/grants/user/setup",
     );
     expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({
-      force: true,
       returnOrigin: window.location.origin,
     });
     // Reconnect is not left there inviting a second hand-off.
@@ -709,7 +708,6 @@ describe("OAuthConnectionSection", () => {
       ([url]) => url === "/api/connections/conn-shopify/grants/store/setup",
     );
     expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({
-      force: true,
       returnOrigin: window.location.origin,
     });
   });

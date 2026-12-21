@@ -104,13 +104,6 @@ function TileConnectAt({
   // found on mount and read until it ends. A click on the tile makes a late
   // answer stale.
   const [running, setRunning] = useState<string | null>(null);
-  // That read, which a Reconnect clicked before it answers waits for: it starts
-  // over, and must not replace a setup the guardian could continue.
-  const lookup = useRef<Promise<string | null>>(Promise.resolve(null));
-  const [deciding, setDeciding] = useState(false);
-  // Bumped by each click and by closing, so a wait on the read that a later
-  // one overtook starts nothing.
-  const clicks = useRef(0);
   const acted = useRef(false);
   const [dialog, setDialog] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -140,21 +133,13 @@ function TileConnectAt({
   onRunningRef.current = onRunning;
   useEffect(() => {
     let current = true;
-    lookup.current = readRunningSetup(start).then((found) =>
-      found && !isTerminalSetup(found.state) ? found.cid : null,
-    );
-    void lookup.current.then((cid) => {
-      // Read once: what it found is `running` from here on, and a later
-      // Reconnect starts over once that has ended.
-      lookup.current = Promise.resolve(null);
-      if (!current || acted.current || !cid) return;
-      setRunning(cid);
+    void readRunningSetup(start).then((found) => {
+      if (!current || acted.current || !found || isTerminalSetup(found.state)) return;
+      setRunning(found.cid);
       onRunningRef.current?.(true);
     });
     return () => {
       current = false;
-      // A Reconnect still waiting on this read is for a tile that is gone.
-      clicks.current += 1;
     };
   }, [start]);
   // Another page's setup connected: the page reads its list again, and
@@ -250,8 +235,8 @@ function TileConnectAt({
     pageAfter.current = undefined;
     opened.current = null;
     clicked.current = false;
-    clicks.current += 1;
-    setDeciding(false);
+    // A setup that ends other than connected is no longer one to watch.
+    onRunningRef.current?.(false);
     setStarted(false);
     setDialog(false);
     setBlockedPage(null);
@@ -271,7 +256,7 @@ function TileConnectAt({
     onRefresh();
   }, [handedOff, close, onRefresh]);
   // A setup the server lost (a restart, say) leaves the runner empty.
-  const lost = started && !deciding && !setup.busy && !setup.cid && !setup.state && !setup.error;
+  const lost = started && !setup.busy && !setup.cid && !setup.state && !setup.error;
   useEffect(() => {
     if (lost) close();
   }, [lost, close]);
@@ -294,19 +279,10 @@ function TileConnectAt({
     setBlockedPage(null);
     setStarted(true);
     setRunning(null);
-    clicks.current += 1;
+    // Reconnect too joins a setup the guardian has running here, found or
+    // started since; only Try again in the dialog starts over.
     if (running) setup.join(running);
-    else if (!again) setup.start(false);
-    else {
-      const click = clicks.current;
-      setDeciding(true);
-      void lookup.current.then((found) => {
-        if (click !== clicks.current) return;
-        setDeciding(false);
-        if (found) setup.join(found);
-        else setup.start(true);
-      });
-    }
+    else setup.start(false);
   };
   // Closes the tile at once, even when the setup is already gone. The cancel
   // goes around the runner, so its late answer cannot land on a next Connect.
@@ -315,7 +291,6 @@ function TileConnectAt({
   const cancel = async () => {
     acted.current = true;
     const target = cid ?? running;
-    if (running) onRunningRef.current?.(false);
     setRunning(null);
     close();
     if (!target) return;
@@ -342,7 +317,7 @@ function TileConnectAt({
   const waiting =
     started &&
     !dialog &&
-    (deciding || setup.busy || (setup.cid !== null && state === null) || (state !== null && !asks));
+    (setup.busy || (setup.cid !== null && state === null) || (state !== null && !asks));
   const button = (
     <Button
       type="button"

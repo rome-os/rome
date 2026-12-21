@@ -250,54 +250,25 @@ describe("TileConnect", () => {
     expect(opened).toEqual([]);
   });
 
-  it("continues, not replaces, a running setup when Reconnect is clicked before the read answers", async () => {
-    running.cid = "cid-1";
-    let lookup: () => void = () => {};
-    const requests: string[] = [];
-    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-    const signIn = { state: { status: "awaiting-redirect", url: "https://broker/google" } };
-    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      requests.push(`${init?.method ?? "GET"} ${String(input)}`);
-      if (requests.length > 1) return json(signIn);
-      return new Promise<Response>((resolve) => {
-        lookup = () => resolve(json(signIn));
-      });
-    });
+  it("lets the server join a running setup on Reconnect, never replacing it", async () => {
+    const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
     renderTile("google", true);
 
+    // Clicked before the read of a running setup answers, or after another tab
+    // started one: the server decides, by the same person.
     fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
-    expect(screen.getByRole("status")).toBeTruthy();
-    await act(async () => {
-      lookup();
-    });
 
     await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
-    expect(requests.filter((each) => each.startsWith("POST"))).toEqual([]);
+    const calls = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit?][] } })
+      .mock.calls;
+    const start = calls.find(
+      ([url, init]) => url === startPath("google") && init?.method === "POST",
+    );
+    expect(JSON.parse(String(start?.[1]?.body)).force).toBeUndefined();
+    expect(server.requests).toContain(`POST ${startPath("google")}`);
   });
 
-  it("starts nothing for a Reconnect still waiting on the read when the tile goes away", async () => {
-    running.cid = "cid-gone";
-    let lookup: () => void = () => {};
-    const requests: string[] = [];
-    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      requests.push(`${init?.method ?? "GET"} ${String(input)}`);
-      // The read finds that setup gone, so a Reconnect would start over.
-      return new Promise<Response>((resolve) => {
-        lookup = () => resolve(new Response("{}", { status: 404 }));
-      });
-    });
-    const { unmount } = renderTile("google", true);
-
-    fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
-    unmount();
-    await act(async () => {
-      lookup();
-    });
-
-    expect(requests.filter((each) => each.startsWith("POST"))).toEqual([]);
-  });
-
-  it("starts over on a Reconnect after the setup it found was cancelled", async () => {
+  it("starts a new setup on a Reconnect after the one it found was cancelled", async () => {
     running.cid = "cid-1";
     const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
     renderTile("google", true);
@@ -313,7 +284,7 @@ describe("TileConnect", () => {
     const start = calls.find(
       ([url, init]) => url === startPath("google") && init?.method === "POST",
     );
-    expect(JSON.parse(String(start?.[1]?.body)).force).toBe(true);
+    expect(JSON.parse(String(start?.[1]?.body)).force).toBeUndefined();
   });
 
   it("puts Continue back to Connect once the setup it shows ends elsewhere", async () => {

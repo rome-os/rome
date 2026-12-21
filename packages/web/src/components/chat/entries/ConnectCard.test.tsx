@@ -563,7 +563,7 @@ describe("ConnectCard for a Rome connection", () => {
     await waitFor(() => expect(notices()).toHaveLength(1));
   });
 
-  it("fixes a broken account as Settings does, starting over", async () => {
+  it("fixes a broken account as Settings does, joining a fix already running", async () => {
     broken = true;
     fresh = OAUTH;
     routes[`POST ${START}`] = () => ({
@@ -580,7 +580,6 @@ describe("ConnectCard for a Rome connection", () => {
 
     await waitFor(() =>
       expect(calls.find((call) => call.key === `POST ${START}`)?.body).toMatchObject({
-        force: true,
         chatId: "concierge",
       }),
     );
@@ -647,7 +646,6 @@ describe("ConnectCard for a Rome connection", () => {
     expect(screen.queryByText("Connected")).toBeNull();
     await waitFor(() =>
       expect(calls.find((call) => call.key === `POST ${other}`)?.body).toMatchObject({
-        force: true,
         chatId: "concierge",
       }),
     );
