@@ -8,6 +8,7 @@ import { defineProjectSetup, defineTestProject } from "@midscene/test/config";
 import { createMidsceneNodes } from "@midscene/test/midscene";
 import { PlaywrightAgent } from "@midscene/web/playwright/agent";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { waitForShell } from "./wait-for-shell.js";
 
 // Backend suite: the same Midscene cases format, run against a real Rome
 // container started from the production image. Cases share one instance and
@@ -141,7 +142,7 @@ const appOpen = defineNode<typeof openInput, void, BackendContext>({
     if (input.waitUntil === "onboard") {
       await page.locator('input[autocomplete="username"]').waitFor({ timeout: 60_000 });
     } else if (input.waitUntil === "shell") {
-      await page.locator('a[href="/chat"]').first().waitFor({ timeout: 60_000 });
+      await waitForShell(page);
     }
   },
 });

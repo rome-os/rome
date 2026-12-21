@@ -28,12 +28,16 @@ cases:
       - app.open:
           path: /settings/connections/discord
       - aiAct: >-
-          Scroll down until the "Chat rules" heading and the "can you see active chats?" row
-          below it are visible, then click that row to open it.
+          Scroll down in the Discord settings panel to "Chat rules". Open the row named
+          "can you see active chats?" once. Scroll its "Activation" controls into view.
       - aiAssert: >-
-          The row's rules are shown, including "Rome in this chat", an "Activation" section with a
-          "Respond" rule set to "Only when addressed", and "Reply placement" options ("Native
-          thread", "Inline").
+          The expanded row shows "Rome in this chat" enabled. In "Activation", the "Respond"
+          control reads "Only when addressed".
+      - aiAct: >-
+          Scroll down in the same expanded row until "Replies" and "Reply placement" are visible.
+          Leave all selections unchanged.
+      - aiAssert: >-
+          Under "Reply placement", "Native thread" is selected and "Inline" is unselected.
   - name: SET-04 Open advanced developer settings
     tags:
       - settings
@@ -41,15 +45,13 @@ cases:
       - app.open:
           path: /settings/advanced
       - aiAct: >-
-          Scroll through Advanced settings until the "Developer settings" heading is near the top
-          of the screen, and stop. Do not click anything.
+          Use Scroll inside the Advanced settings panel to reach the bottom, where "Developer
+          settings" and "Model ID mappings" are visible. Stop without opening the editor.
       - aiAssert: >-
-          The "Developer settings" section shows the "AI tool usage" switch below its heading,
-          with no "Model selector" switch and no control to expand it.
-      # Model ID mappings sits below the switches and the page is taller than one
-      # screen, so it is checked in a separate screenshot.
+          "Developer settings" shows the "AI tool usage" switch, no "Model selector" switch,
+          and a "Model ID mappings" row marked "Danger" with an "Edit" button.
       - aiAct: >-
-          Scroll farther down until the "Model ID mappings" heading is visible, and stop.
+          Click "Edit" next to "Model ID mappings" once. Do not modify or save any values.
       - aiAssert: >-
-          The "Model ID mappings" section is visible below Developer settings, with model ID fields
-          and a "Save mappings" button.
+          The "Model ID mappings" dialog shows a warning, large, medium and small model ID
+          fields for both Codex and Claude, and a "Save mappings" button.

@@ -1,12 +1,6 @@
 # Rome Midscene E2E Cases
 
 > Evaluation target: [Rome](https://github.com/rome-os/rome)
->
-> Cases live in `tests/midscene/cases/` and run against the local MSW mock
-> build with synthetic fixtures. The 38-case suite passes locally with the
-> Seed model and no case retries. The linked
-> [Actions run 35816486576](https://github.com/quanru/rome/actions/runs/35816486576)
-> covers a separate remote revision, not this local change.
 
 ## Suite shape
 
@@ -50,14 +44,14 @@ Each suite's config selects its cases by path: `midscene.config.ts` reads
 | ROUT-02 | Filter the routine list | mock |
 | E2E-01 | Enable a proposed routine from Chat | mock |
 | E2E-02 | Approve a pending outbound message | mock |
-| ACT-03 | Review requests and inspect an accepted webhook payload | mock |
+| ACT-03 | Open recent activity and inspect the matching session | mock |
 | FILE-01 | Search the project tree | mock |
 | FILE-02 | Open a project file | mock |
 | FILE-03 | Handle a duplicate project-file rename | mock |
 | FILE-04 | Open a Memory file | mock |
 | SET-01 | Open the appearance-mode choices | mock |
 | SET-02 | Open connection details | mock |
-| SET-03 | Inspect channel activation settings | mock |
+| SET-03 | Inspect a chat's rules on its connection page | mock |
 | SET-04 | Open advanced developer settings | mock |
 | AUTH-01 | Inspect the authenticated account identity | mock |
 | AUTH-02 | Login validation and failed submission preserve the form | mock |

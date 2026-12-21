@@ -1,30 +1,20 @@
 cases:
-  - name: ACT-03 Review requests and inspect an accepted webhook payload
+  - name: ACT-03 Open recent activity and inspect the matching session
     tags:
       - activity
     steps:
       - app.open:
           path: /activity
-      - aiAct: >-
-          In the yellow pending-approvals banner above the status filters, click the action on
-          its right ("Review" or "查看") once to show the pending requests, then stop.
       - aiAssert: >-
-          The "Pending" status filter chip is selected (orange), and the feed lists the pending
-          "send_message" approval requested by "main", with Approve and Reject actions.
+          The Activity view opens on "Overview" for "7 days". The summary shows nonzero Runs
+          and Sessions, and "Recent sessions" lists "Leak follow-up with Dana".
       - aiAct: >-
-          Click the "All" status filter chip above the Activity feed to restore the mixed feed.
-          Do not click any sidebar item, and stop after selecting the filter.
+          Click "View all" next to "Recent sessions" to open the full sessions list.
       - aiAssert: >-
-          The "All" status filter chip is selected (orange), rather than "Pending".
+          The "Sessions" view is selected. Its table includes "Leak follow-up with Dana" with
+          the Channel type and 6 runs.
       - aiAct: >-
-          Scroll down the Activity feed until the "Webhook received for weather_forecast" row is
-          visible. Do not open its Payload disclosure yet.
-      - aiAct: >-
-          In the weather_forecast webhook card, open the small chevron row labeled "Payload"
-          directly below its "Execution hook-3..." line. Click the chevron or label only when it
-          is visible at its current screen position, then leave it expanded.
-      - aiAct: >-
-          Scroll until the expanded webhook payload's "location" field with value "cabin" is
-          visible. Leave the Payload disclosure open.
+          Open the "Leak follow-up with Dana" row and click "Details" to inspect the session.
       - aiAssert: >-
-          The expanded webhook payload visibly contains the "location" field with value "cabin".
+          The "Session details" panel for "Leak follow-up with Dana" shows type "Channel",
+          platform "Whatsapp", and 6 completed runs.
