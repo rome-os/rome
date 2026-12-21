@@ -37,6 +37,8 @@ interface BuildOpenAiAccountingArgs {
   durationMs?: number;
   /** How full the context window was at the turn's last model request. */
   context?: AgentContextUsage;
+  /** The model requests the turn made. */
+  numTurns?: number;
 }
 
 function normalizeOpenAiUsage(usage: Usage | undefined) {
@@ -114,5 +116,6 @@ export function buildOpenAiAccounting(args: BuildOpenAiAccountingArgs) {
     durationMs: args.durationMs,
     rawUsage: normalized.rawUsage,
     ...(args.context ? { context: args.context } : {}),
+    ...(args.numTurns ? { numTurns: args.numTurns } : {}),
   });
 }

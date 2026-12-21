@@ -1235,6 +1235,8 @@ export class CodexAppServerProvider implements ModelProvider {
         usage: toSdkUsage(turn.usage),
         model: modelName,
         reportedCostUsd: calculateTurnCostUsd(turn.requestUsages, modelName),
+        // Each request's own usage, so they count the model calls the turn made.
+        numTurns: turn.requestUsages.length,
         stop: codexStop(turn.nativeStatus ?? undefined, failed),
         stopReason: failed ? "error" : "end_turn",
         durationMs: Date.now() - turn.startedAt,
