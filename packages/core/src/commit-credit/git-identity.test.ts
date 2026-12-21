@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -69,6 +70,15 @@ describe("each chat's git identity", () => {
     const made = commit(config, "Fix the parser");
     expect(made.author).toBe("Jessie <jessie@example.test>");
     expect(made.committer).toBe("Jessie <jessie@example.test>");
+  });
+
+  it("still names the member once the profile moves", () => {
+    identities.configFor("webchat:chat-1");
+    renameSync(join(home, "rome"), join(home, "moved"));
+    const moved = new ChatGitIdentities(join(home, "moved", "git-identity"), {});
+    const config = moved.configFor("webchat:chat-1");
+    moved.write(config, OCTOCAT);
+    expect(commit(config, "Fix the parser").author).toContain("octocat");
   });
 
   it("names the member as author and Rome as committer", () => {

@@ -36,7 +36,7 @@ How it works:
 
 A member's work carries their name in Git history and on GitHub, and the guardian's account stops collecting credit for work they did not ask for. A pull request still shows the guardian as the person who opened it, because the Rome's one connection opens it.
 
-Rome sets no git hooks: the `Co-Authored-By: Rome OS` line stays the model's to write, as each provider asks it to, so a Codex commit has none yet. `git config --global` in a chat's shell writes to that chat's config, so it reaches no other chat. A commit made with `--author` keeps that author. Each chat keeps a small folder under the profile until no turn runs in it for 30 days.
+Rome sets no git hooks: the `Co-Authored-By: Rome OS` line stays the model's to write, as each provider asks it to, so a Codex commit has none yet. `git config --global` in a chat's shell writes to that chat's config, so it reaches no other chat. `git config --global --get` reads that file alone, so it shows the identity only with `--includes`. A commit made with `--author` keeps that author. Each chat keeps a small folder under the profile until no turn runs in it for 30 days.
 
 Future diffs must respect:
 

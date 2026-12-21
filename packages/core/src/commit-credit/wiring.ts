@@ -18,6 +18,8 @@ const log = createLogger("commit-credit");
 
 /** How long a chat's git folder stays once no turn ran in it. */
 const IDLE_CHAT_GIT_MS = 30 * 24 * 60 * 60 * 1000;
+/** How often a running Rome looks for idle chats' git folders. */
+const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
 
 export interface CommitCreditDeps {
   /** Where the chats' git configs live. */
@@ -67,6 +69,16 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
       error: error instanceof Error ? error.message : String(error),
     });
   }
+  // A Rome that stays up for months still drops the folders of one-off runs.
+  setInterval(() => {
+    try {
+      identities.prune(IDLE_CHAT_GIT_MS);
+    } catch (error) {
+      log.warn("could not prune the chats' git configs", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }, PRUNE_EVERY_MS).unref();
   const authorOf = commitAuthors(deps);
   // The author each chat's last turn named, by its git config, which
   // `commit_credit` tells the agent. A turn of several people's inputs is

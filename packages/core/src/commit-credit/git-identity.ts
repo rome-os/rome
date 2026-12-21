@@ -86,15 +86,21 @@ export function userGlobalConfigs(env: NodeJS.ProcessEnv): string[] {
   return [xdg, "~/.gitconfig"];
 }
 
+/** The include of Rome's author file, beside the config that includes it, so
+ *  a profile that moves and a fork's copy each still read their own. */
+const AUTHOR_FILE = "author";
+const AUTHOR_INCLUDE = `\tpath = ${quoted(AUTHOR_FILE)}`;
+
 /** The chat's global config's text: the user's own config, then Rome's author file. */
-function sessionConfigText(authorFile: string, userConfigs: readonly string[]): string {
+function sessionConfigText(userConfigs: readonly string[]): string {
   return [
     "# The global git config of one Rome chat. `git config --global` writes here,",
     "# and what it writes stays. The last include is Rome's: who this turn's",
-    "# commits name.",
+    "# commits name. `git config --global --get` reads this file alone; add",
+    "# --includes to see the identity the includes set.",
     "[include]",
     ...userConfigs.map((path) => `\tpath = ${quoted(path)}`),
-    `\tpath = ${quoted(authorFile)}`,
+    AUTHOR_INCLUDE,
     "",
   ].join("\n");
 }
@@ -106,7 +112,6 @@ function writeWhole(path: string, text: string): void {
   renameSync(temp, path);
 }
 
-const AUTHOR_FILE = "author";
 const CONFIG_FILE = "config";
 
 /**
@@ -144,7 +149,7 @@ export class ChatGitIdentities {
     if (!existsSync(config) || !existsSync(author)) {
       mkdirSync(dir, { recursive: true });
       if (!existsSync(author)) writeWhole(author, authorFileText({ kind: "guardian" }));
-      if (!existsSync(config)) writeWhole(config, sessionConfigText(author, this.userConfigs));
+      if (!existsSync(config)) writeWhole(config, sessionConfigText(this.userConfigs));
     }
     return config;
   }
@@ -159,22 +164,15 @@ export class ChatGitIdentities {
     const config = this.configPath(`fork:${forkSessionId}`);
     const dir = dirname(config);
     mkdirSync(dir, { recursive: true });
-    const authorFile = join(dir, AUTHOR_FILE);
-    writeWhole(authorFile, authorFileText(author));
-    const sourceAuthor = `\tpath = ${quoted(join(dirname(resolve(source)), AUTHOR_FILE))}`;
-    const forkAuthor = `\tpath = ${quoted(authorFile)}`;
+    writeWhole(join(dir, AUTHOR_FILE), authorFileText(author));
     let text: string;
     try {
       text = readFileSync(source, "utf8");
     } catch {
       text = "";
     }
-    writeWhole(
-      config,
-      text.includes(sourceAuthor)
-        ? text.replace(sourceAuthor, () => forkAuthor)
-        : sessionConfigText(authorFile, this.userConfigs),
-    );
+    // The copy's author include names the file beside the copy: the fork's.
+    writeWhole(config, text.includes(AUTHOR_INCLUDE) ? text : sessionConfigText(this.userConfigs));
     return config;
   }
 
@@ -224,7 +222,7 @@ export class ChatGitIdentities {
     mkdirSync(dir, { recursive: true });
     writeWhole(authorFile, authorFileText(author));
     if (!existsSync(config)) {
-      writeWhole(config, sessionConfigText(authorFile, this.userConfigs));
+      writeWhole(config, sessionConfigText(this.userConfigs));
     }
   }
 
