@@ -319,6 +319,8 @@ export function OutputsPanel({
     leaveEditor(guard, () => {
       setEditing(null);
       then(latest);
+      // The saved text may now differ from a share link's copy: read whether.
+      void outputs.refetch();
     });
   };
   // A link opened on an output opens that one, once a file being edited has

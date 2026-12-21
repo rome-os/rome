@@ -1,3 +1,4 @@
+import { unlink } from "node:fs/promises";
 import { Readable } from "node:stream";
 import type { ChatOutputSource, ChatOutputsResponse } from "@rome/api-types/chat-outputs";
 import type {
@@ -291,6 +292,11 @@ export function chatOutputsRoutes(
       // Gone since it was checked.
       if (error instanceof AssetSourceError) return refuse("missing");
       throw error;
+    }
+    // The file it read, links resolved, may have moved into memory since the check.
+    if (copy.sourcePath && (await outputs.isInMemory(copy.sourcePath))) {
+      await unlink(copy.path).catch(() => undefined);
+      return refuse("memory");
     }
     // The copy's bytes, which the file is compared with to tell it changed.
     const sourceHash = await sha256OfFile(copy.path);

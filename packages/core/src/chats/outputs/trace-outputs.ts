@@ -1,6 +1,7 @@
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { ChatOutputKind } from "@rome/api-types/chat-outputs";
 import { describeFile } from "../../lib/file-browser-server.js";
+import { toolOutputObject } from "../../lib/tool-output.js";
 import { shellWrites } from "./shell-writes.js";
 
 /** An output found in a trace or a message, before it is stored. */
@@ -162,20 +163,12 @@ function showFilePath(tool: string | undefined, input: unknown): string | null |
 }
 
 /**
- * The real path `core:show_file` says it copied, from its result: an absolute
- * `source`, at the top or under `data`. Undefined when it says none, as an
- * older instance's result does.
+ * The real path `core:show_file` says it copied, from its result as a tool
+ * result carries it: an absolute `source`, at the top or under `data`.
+ * Undefined when it says none, as an older instance's result does.
  */
 function shownSource(output: unknown): string | undefined {
-  let value = output;
-  if (typeof value === "string") {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return undefined;
-    }
-  }
-  const result = record(value);
+  const result = toolOutputObject(output);
   const source = result?.source ?? record(result?.data)?.source;
   return typeof source === "string" && isAbsolute(source) ? source : undefined;
 }

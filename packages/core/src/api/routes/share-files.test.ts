@@ -228,11 +228,21 @@ describe("File links", () => {
     const note = join(getProfileMemoryDir(), "note.md");
     writeFileSync(note, "private");
     await record("w4", note);
+    // A name that starts with dots is still inside memory.
+    const dotted = join(getProfileMemoryDir(), "..plans.md");
+    writeFileSync(dotted, "private");
+    await record("w5", dotted);
+    // So is a file written through a project link into memory.
+    const linked = join(projects, "demo", "linked.md");
+    symlinkSync(note, linked);
+    await record("w6", linked);
     const copy = await storeAssetBytes(Buffer.from("png"), "loose.png");
     await record("s1", "", copy.url);
 
     for (const [name, reason] of [
       ["note.md", "memory"],
+      ["..plans.md", "memory"],
+      ["linked.md", "memory"],
       [copy.fileName, "unknown_source"],
     ]) {
       expect(await outputNamed(name)).toMatchObject({ shareable: false });

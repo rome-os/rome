@@ -1299,6 +1299,27 @@ describe("editing an output in the projects folder", () => {
     await findEdit(user, false);
   });
 
+  it("reads the list again once Done ends an edit, so a shared file offers Update", async () => {
+    const user = userEvent.setup();
+    await open({ name: "notes.txt" });
+    outputs = [
+      { ...outputs[0], shareable: true, share: { id: "tok", url: "/share/tok", stale: false } },
+    ];
+    await findEdit(user);
+    await screen.findByTestId("project-browser");
+    // As the server lists it once the saved text differs from the link's copy.
+    outputs = [{ ...outputs[0], share: { id: "tok", url: "/share/tok", stale: true } }];
+    const reads = () =>
+      (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter(
+        ([url]) => String(url) === "/api/chat/sessions/chat-1/outputs",
+      ).length;
+    const before = reads();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await screen.findByText("hello");
+    expect(menuItems(await openHeaderMenu(user))).toContain("Update share link");
+  });
+
   it("hands its host the guard, which is the editor's while one is open and none after", async () => {
     const user = userEvent.setup();
     const guard: { current: (() => Promise<boolean>) | null } = { current: null };

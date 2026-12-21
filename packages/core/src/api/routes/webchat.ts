@@ -198,6 +198,7 @@ import type {
   BackendTurnOptions,
 } from "../../app-host/backend-turn.js";
 import { z } from "zod";
+import { toolOutputObject } from "../../lib/tool-output.js";
 import {
   commentsSection,
   currentMessageSection,
@@ -568,38 +569,6 @@ type PendingInteractionPart = Extract<MessagePart, { type: "pending_interaction"
 // is derived from the tool-use id — so a look-alike can at most show a draft.
 const isProposeRoutineTool = (tool: unknown): boolean =>
   typeof tool === "string" && (tool === "propose_routine" || tool.endsWith("__propose_routine"));
-
-/** The object an action's tool_result carries, whether it arrived structured
- * or JSON-serialized through the Rome tools, or null for any other output. */
-function toolOutputObject(output: unknown): Record<string, unknown> | null {
-  let value: unknown = output;
-  // A Rome tool_result surfaces as `[{ type: "text", text: "<json>" }]`
-  // (or `{ content: [...] }`); unwrap to the JSON text the action returned.
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const content = (value as { content?: unknown }).content;
-    if (Array.isArray(content)) value = content;
-  }
-  if (Array.isArray(value)) {
-    const textBlock = value.find(
-      (b): b is { type: "text"; text: string } =>
-        !!b &&
-        typeof b === "object" &&
-        (b as { type?: unknown }).type === "text" &&
-        typeof (b as { text?: unknown }).text === "string",
-    );
-    value = textBlock?.text;
-  }
-  if (typeof value === "string") {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return null;
-    }
-  }
-  if (!value || typeof value !== "object") return null;
-  const o = value as Record<string, unknown>;
-  return o;
-}
 
 type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type ShownWidgetPart = OmitEach<Extract<MessagePart, { type: "widget" }>, "type" | "toolUseId"> & {

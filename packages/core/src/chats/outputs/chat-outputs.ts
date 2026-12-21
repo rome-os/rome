@@ -106,6 +106,9 @@ function isInferred(row: ChatOutputRow): boolean {
  * docs/domains/chats.md#outputs
  */
 export class ChatOutputs {
+  /** The hashes of shared files, by path, while they stay unchanged ({@link hashOf}). */
+  private readonly hashes = new Map<string, { stamp: string; hash: string }>();
+
   constructor(private deps: ChatOutputsDeps) {}
 
   private recordedSince: Date | null = null;
@@ -277,6 +280,10 @@ export class ChatOutputs {
   }
 
   /** Whether real path `path` is inside the memory folder, as its own real path names it. */
+  async isInMemory(path: string): Promise<boolean> {
+    return this.inMemory(path);
+  }
+
   private async inMemory(path: string): Promise<boolean> {
     return routeLink("/memory", await this.realMemoryDir(), path) !== null;
   }
@@ -492,7 +499,11 @@ export class ChatOutputs {
       ? `/api/chat/sessions/${encodeURIComponent(chatId)}/outputs/${encodeURIComponent(row.id)}`
       : null;
     const described = describeFile(row.path);
-    const shareKey = this.shareKeyOf(entry, realMemory);
+    // A written file reached through a link into memory is memory's, as the share route says.
+    const shareKey =
+      served && row.kind === "written" && (await this.inMemory(served))
+        ? null
+        : this.shareKeyOf(entry, realMemory);
     const link = shareKey === null ? undefined : shared.get(shareKey);
     return {
       id: row.id,
@@ -529,17 +540,37 @@ export class ChatOutputs {
   private async changedSince(served: string | null, link: OutputLiveLink): Promise<boolean> {
     if (!served || link.sourceHash === null) return false;
     try {
-      if (link.size !== null && (await stat(served)).size !== link.size) return true;
-      return (await sha256OfFile(served)) !== link.sourceHash;
+      const info = await stat(served);
+      if (link.size !== null && info.size !== link.size) return true;
+      return (await this.hashOf(served, info)) !== link.sourceHash;
     } catch {
       return false;
     }
+  }
+
+  /**
+   * The SHA-256 of the file at `path`, kept while its inode, size and change
+   * times stay the same, so a list read hashes a shared file again only once
+   * it was written to.
+   */
+  private async hashOf(
+    path: string,
+    info: { ino: number; size: number; mtimeMs: number; ctimeMs: number },
+  ): Promise<string> {
+    const stamp = `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+    const kept = this.hashes.get(path);
+    if (kept?.stamp === stamp) return kept.hash;
+    const hash = await sha256OfFile(path);
+    this.hashes.set(path, { stamp, hash });
+    if (this.hashes.size > 256) this.hashes.delete(this.hashes.keys().next().value as string);
+    return hash;
   }
 }
 
 /** `<route>/<path>` for a file inside folder `root`, else null. */
 function routeLink(route: string, root: string, file: string): string | null {
   const rel = relative(root, file);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+  // A parent segment, not a name such as "..notes.md" that starts with dots.
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
   return `${route}/${rel.split(sep).join("/")}`;
 }
