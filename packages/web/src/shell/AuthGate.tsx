@@ -6,6 +6,7 @@ import { getRoutedAppId, getRoutedAppPath, resolveAuthRouting } from "../lib/aut
 import { BACKEND_RETRY_INTERVAL_MS, hasSession, useAuthState } from "../lib/auth-state";
 import { reportDetectedTimezoneOnce } from "../lib/guardian-timezone";
 import { rememberLoginReturn } from "../lib/login-return";
+import { useSettingsPrerender } from "../lib/settings-prerender";
 import { BackendUnreachableScreen } from "../components/backend-unreachable";
 
 export function AuthGate({ children }: { children: ReactNode }) {
@@ -16,13 +17,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
   // invalidation by login/logout/onboard mutations, and on a polling interval
   // only while the backend is unreachable.
   const state = useAuthState();
+  const prerendering = useSettingsPrerender();
 
   // A signed-in, onboarded guardian reports the browser timezone once per page
   // load. The server adopts it only while no zone is stored.
   const ready = state.bootstrap?.phase === "ready";
   useEffect(() => {
-    if (ready) void reportDetectedTimezoneOnce();
-  }, [ready]);
+    if (ready && !prerendering) void reportDetectedTimezoneOnce();
+  }, [ready, prerendering]);
 
   // Whether a routed app is public, from its manifest. The app's full page
   // asks for the same manifest and shares this read (appManifestReadQuery).
@@ -40,7 +42,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     probe.data?.ok === true &&
     (probe.data.body as { isPublic?: unknown } | null)?.isPublic === true;
 
-  if (!state.ready) {
+  if (!state.ready || (prerendering && !ready)) {
     return null;
   }
 

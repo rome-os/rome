@@ -13,6 +13,7 @@ import { useHostNavigation } from "./hooks/use-host-navigation";
 import { useAppRemixResume } from "./hooks/use-app-remix-resume";
 import { useCloudLoginReturn } from "./hooks/use-cloud-login-return";
 import { useSettingsBackdrop } from "./hooks/use-settings-backdrop";
+import { useSettingsPrerender } from "./lib/settings-prerender";
 import FreePage, { HomeRedirect, MainChatRedirect } from "./pages/free/FreePage";
 import AppEmbeddedPage from "./pages/AppEmbeddedPage";
 import AppFullPage from "./pages/AppFullPage";
@@ -60,13 +61,20 @@ const DevIndexPage = import.meta.env.DEV
 
 export default function App() {
   const auth = useAuthStateSnapshot();
+  const prerendering = useSettingsPrerender();
   useEffect(() => {
-    if (auth.ready && auth.backendReachable && auth.bootstrap && !hasSession(auth.bootstrap)) {
+    if (
+      !prerendering &&
+      auth.ready &&
+      auth.backendReachable &&
+      auth.bootstrap &&
+      !hasSession(auth.bootstrap)
+    ) {
       invalidateNewChatDrafts();
       clearAllChatDrafts();
       clearAllPinnedMessages();
     }
-  }, [auth]);
+  }, [auth, prerendering]);
   // One root-level bridge turns SDK `navigateRome`/`startChat` events into
   // react-router navigations for every surface (shell, full-mode apps, auth).
   useHostNavigation();
@@ -150,9 +158,13 @@ export default function App() {
 
           <Route
             element={
-              <AuthGate>
-                <RomeShellLayout />
-              </AuthGate>
+              prerendering ? (
+                <></>
+              ) : (
+                <AuthGate>
+                  <RomeShellLayout />
+                </AuthGate>
+              )
             }
           >
             <Route path="/" element={<HomeRedirect />} />

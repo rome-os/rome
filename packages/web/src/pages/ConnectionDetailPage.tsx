@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SettingsContentReady } from "@/components/settings-content-ready";
 import { useSettingsBack } from "@/hooks/use-settings-back";
 import { KindDetailPane } from "@/components/connections/kind-detail";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
@@ -136,6 +137,7 @@ export default function ConnectionDetailPage() {
 
   return (
     <Page>
+      <SettingsContentReady />
       <KindDetailPane
         key={route}
         view={view}

@@ -118,6 +118,7 @@ import {
 import { Page } from "@rome-os/ui/page";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { useSettingsConnections } from "@/hooks/use-settings-connections";
+import { SettingsContentReady } from "@/components/settings-content-ready";
 
 import { ThisMacSettings } from "@/components/this-mac-settings";
 import { desktopMacPermissions } from "@/lib/electron-shell";
@@ -273,6 +274,9 @@ export default function SettingsPage() {
         </Measure>
       ) : (
         <>
+          {(activeTab !== "Connections" || (!connections.loading && !connections.error)) && (
+            <SettingsContentReady />
+          )}
           {activeTab === "General" && <GeneralSection />}
           {activeTab === "Team" && (
             <Measure>

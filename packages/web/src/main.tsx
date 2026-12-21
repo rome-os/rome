@@ -11,6 +11,7 @@ import { settleAccountSwitch } from "./lib/account-switch";
 import { loadChatDrafts } from "./lib/chat-draft-storage";
 import { injectThemeCss } from "./lib/theme";
 import { queryClient } from "./lib/query-client";
+import { afterSettingsPrerender, prepareSettingsPrerender } from "./lib/settings-prerender";
 import { trackVisualViewport } from "./lib/visual-viewport";
 import "./globals.css";
 import "./i18n";
@@ -22,7 +23,8 @@ injectThemeCss();
 
 // No-op unless the boot-written /runtime-config.js carried a GA4 measurement
 // ID — and never inside widget iframes (see lib/analytics.ts).
-initAnalytics();
+prepareSettingsPrerender();
+afterSettingsPrerender(initAnalytics);
 
 // Sizes the shell to the screen area above an open keyboard (lib/visual-viewport.ts).
 trackVisualViewport();
@@ -35,9 +37,18 @@ trackVisualViewport();
  * behind a dynamic import (see rome-os/rome#383).
  */
 export function renderApp() {
+  if (document.documentElement.dataset.romeSettingsPrerender === "waiting") {
+    afterSettingsPrerender(prepareChatDrafts);
+    mount();
+    return;
+  }
   // Drafts are read before the first render, so a chat opens with its draft.
   // An account switch is settled first, so they are never the earlier account's.
-  void settleAccountSwitch().then(loadChatDrafts).then(mount, mount);
+  void prepareChatDrafts().then(mount, mount);
+}
+
+function prepareChatDrafts() {
+  return settleAccountSwitch().then(loadChatDrafts);
 }
 
 function mount() {

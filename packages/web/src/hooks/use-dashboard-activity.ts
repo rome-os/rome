@@ -12,17 +12,12 @@
 // locked.
 import { useContext, useEffect } from "react";
 import type { LiveEventsClient } from "@/lib/live-events";
+import { inPhoneAppWebView } from "@/lib/settings-prerender";
 import { LiveEventsClientContext } from "./use-live-events";
 
 const INPUT_EVENTS = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"] as const;
 
-/** The iOS app's web view names itself in the user agent as `RomeiOS/<version>`. */
-const PHONE_APP_WEB_VIEW = /\bRomeiOS\//;
-
-/** Whether the page runs in the iOS app's web view rather than a browser. */
-export function inPhoneAppWebView(userAgent: string): boolean {
-  return PHONE_APP_WEB_VIEW.test(userAgent);
-}
+export { inPhoneAppWebView } from "@/lib/settings-prerender";
 
 /**
  * Starts reporting this tab's activity through `client`. Returns the stop.

@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { deviceHref, nodeConsoleUrl, useDevicesQuery } from "@/components/devices-section";
+import { SettingsContentReady } from "@/components/settings-content-ready";
 import { useDeviceManage } from "@/hooks/use-device-manage";
 import { useSettingsBack } from "@/hooks/use-settings-back";
 import { useThisDevice } from "@/hooks/use-this-device";
@@ -33,6 +34,7 @@ export default function DeviceActivityPage() {
   const command = Number(params.get("command"));
   return (
     <Page>
+      {!query.isPending && <SettingsContentReady />}
       <NodeDeviceActivity
         url={nodeConsoleUrl()}
         device={device}
