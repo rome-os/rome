@@ -1,4 +1,4 @@
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { isCancelledError, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { fetchJson } from "@/lib/fetch-json";
 import { useInvalidateDefaultProvider } from "./use-default-provider";
@@ -42,11 +42,22 @@ export async function readAiToolsStatus<T = AiToolsStatusResponse>(
     }
     return status;
   }
-  return queryClient.fetchQuery({
-    queryKey: AI_TOOLS_STATUS_QUERY_KEY,
-    queryFn: ({ signal }) => fetchStatus<T>(signal),
-    staleTime: SHARED_READ_MS,
-  });
+  try {
+    return await queryClient.fetchQuery({
+      queryKey: AI_TOOLS_STATUS_QUERY_KEY,
+      queryFn: ({ signal }) => fetchStatus<T>(signal),
+      staleTime: SHARED_READ_MS,
+    });
+  } catch (error) {
+    if (isCancelledError(error)) {
+      // Manual Refresh can replace a shared read while another panel is waiting for it.
+      const replacement = queryClient.getQueryState<T>(AI_TOOLS_STATUS_QUERY_KEY);
+      if (replacement?.data !== undefined && !replacement.isInvalidated) {
+        return replacement.data;
+      }
+    }
+    throw error;
+  }
 }
 
 export function useNativeAiToolsChanges() {

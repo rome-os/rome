@@ -617,7 +617,10 @@ describe("AI Tools refresh", () => {
     expect(document.activeElement).toBe(settingsButton);
   });
 
-  it("lets manual refresh replace a stalled status read without restoring its old answer", async () => {
+  it.each([
+    false,
+    true,
+  ])("uses manual refresh to replace a stalled status read with General remounted=%s", async (remount) => {
     const status = Promise.withResolvers<Response>();
     const manual = Promise.withResolvers<Response>();
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
@@ -634,7 +637,25 @@ describe("AI Tools refresh", () => {
       return ok({});
     }) as typeof fetch);
 
-    const { client } = render(<AiToolsPanel showUsage />);
+    const { client } = render(
+      <MemoryRouter initialEntries={["/settings/general"]}>
+        <Routes>
+          <Route
+            path="/settings/general"
+            element={
+              <>
+                <AiToolsPanel showUsage />
+                <Link to="/settings/connections">Connections</Link>
+              </>
+            }
+          />
+          <Route
+            path="/settings/connections"
+            element={<Link to="/settings/general">General</Link>}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
     const user = userEvent.setup();
     const refresh = await screen.findByRole("button", { name: "Refresh" });
     await user.click(refresh);
@@ -642,6 +663,10 @@ describe("AI Tools refresh", () => {
     expect(
       ((await screen.findByRole("button", { name: "Refreshing…" })) as HTMLButtonElement).disabled,
     ).toBe(true);
+    if (remount) {
+      await user.click(screen.getByRole("link", { name: "Connections" }));
+      await user.click(screen.getByRole("link", { name: "General" }));
+    }
 
     const refreshed = {
       claude: { loggedIn: false, quotaExhausted: false },
