@@ -76,9 +76,9 @@ test("a seeded chat serves its own transcript, and an unknown id is a 404", asyn
   expect((await fetch(`${BASE}/api/sessions/nope`)).status).toBe(404);
 });
 
-async function metrics(ids: string[]) {
+async function metrics(ids: string[], range: "7d" | "30d" = "7d") {
   const body: SessionMetricsRequest = {
-    scope: { time: { kind: "preset", value: "7d" }, timeZone: "UTC", sessions: { ids } },
+    scope: { time: { kind: "preset", value: range }, timeZone: "UTC", sessions: { ids } },
     projections: [],
   };
   const response = await fetch(`${BASE}/api/sessions/metrics`, {
@@ -104,4 +104,14 @@ test("counts only selected sessions active in the overview window", async () => 
 test("keeps an unknown cost distinct from zero for an empty overview", async () => {
   const { totals } = await metrics(["missing"]);
   expect(totals).toMatchObject({ sessionCount: 0, runCount: 0, usage: { costUsd: null } });
+});
+
+test("unpriced runs count toward activity without changing the known cost", async () => {
+  const unpriced = await metrics(["ses-ledger-sync"], "30d");
+  expect(unpriced.totals).toMatchObject({
+    runCount: 2,
+    usage: { costUsd: null, costedRunCount: 0 },
+  });
+  const mixed = await metrics(["ses-whatsapp-dana", "ses-ledger-sync"], "30d");
+  expect(mixed.totals).toMatchObject({ runCount: 8, usage: { costUsd: 0.19, costedRunCount: 6 } });
 });

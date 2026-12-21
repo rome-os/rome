@@ -12,6 +12,7 @@ import type {
   SessionSourceFilter,
   SessionsSort,
 } from "@rome/api-types/sessions";
+import { mergeSessionStats } from "@rome/api-types/sessions";
 import { http, HttpResponse } from "msw";
 import type { ChatMessage, ChatSession } from "@/lib/chat-types";
 
@@ -578,25 +579,7 @@ export function sessionQueryHandlers(
         usage: usage(0, 0, 0, 0, null, 0),
         outcomes: outcomes(0),
       };
-      for (const { stats } of sessions) {
-        totals.runCount += stats.runCount;
-        for (const key of ["completed", "interrupted", "error", "unknown"] as const) {
-          totals.outcomes[key] += stats.outcomes[key];
-        }
-        for (const key of [
-          "inputTokens",
-          "outputTokens",
-          "cacheReadTokens",
-          "cacheWriteTokens",
-          "totalTokens",
-          "costedRunCount",
-        ] as const) {
-          totals.usage[key] += stats.usage[key];
-        }
-        if (stats.usage.costUsd !== null) {
-          totals.usage.costUsd = (totals.usage.costUsd ?? 0) + stats.usage.costUsd;
-        }
-      }
+      for (const { stats } of sessions) mergeSessionStats(totals, stats);
       return HttpResponse.json({
         scope,
         totals,
