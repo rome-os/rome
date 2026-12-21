@@ -25,6 +25,7 @@ import type {
   ConnectionDescriptor,
   ConnectionId,
   Credential,
+  GrantCustody,
   GrantName,
 } from "./types.js";
 import { RecordingStopped } from "./types.js";
@@ -345,6 +346,56 @@ describe("registry faults", () => {
         expect(conn.act).not.toBeNull();
       }
       expect(fx.actorFactory.instances).toHaveLength(4);
+    });
+
+    it("renews a credential a timed renewal just gave when it is rejected before that renewal ends", async () => {
+      const ledger = makeLedger();
+      const registry = new ConnectionRegistry({ repository: ledger });
+      const fx = makeRenewableAct();
+      const asked: string[] = [];
+      const renew = async (cred: Credential): Promise<Credential> => {
+        const token = String((cred.material as { token: string }).token);
+        asked.push(token);
+        return { material: { token: `${token}+` }, expiresAt: new Date(Date.now() + 3_600_000) };
+      };
+      // The renewal's last step waits here, after the new credential is live.
+      let syncing!: () => void;
+      const synced = new Promise<void>((resolve) => {
+        syncing = resolve;
+      });
+      const custody: GrantCustody = {
+        sync: async (material) => {
+          if (material.token === "A+") await synced;
+        },
+        clear: async () => {},
+      };
+      registry.register({
+        ...fx.descriptor,
+        auth: { ...fx.descriptor.auth, renew },
+        custody,
+      });
+      const conn = await registry.connect("fake-github");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { token: "A" },
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+
+      const timed = registry.renewExpiring(10 * 60_000);
+      await flush();
+      expect(asked).toEqual(["A"]);
+
+      const actor = fx.actorFactory.instances.at(-1);
+      if (!actor) throw new Error("actor not built");
+      actor.state.nextInvokeError = new CredentialRejected({ grant: "user" });
+      await expect((conn.act as Act).invoke({ operation: "a" })).rejects.toBeInstanceOf(
+        CredentialRejected,
+      );
+      await flush();
+      syncing();
+      await timed;
+      await flush();
+
+      expect(asked).toEqual(["A", "A+"]);
     });
 
     it("skips a timed pass while a rejection's renewal runs, so its answer stands", async () => {

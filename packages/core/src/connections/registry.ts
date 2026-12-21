@@ -816,8 +816,12 @@ class ConnectionImpl implements Connection {
   private readonly grantState = new Map<GrantName, GrantState>();
   /** Live credential per grant name (present ⇔ state !== "unauthorized"). */
   private readonly liveCreds = new Map<GrantName, Credential>();
-  /** In-flight renewal promise per grant (single-flight coalescing). */
-  private readonly renewalsInFlight = new Map<GrantName, Promise<void>>();
+  /** The renewal running for each grant and the credential it renews: one
+   *  at a time, joined only by a rejection of that same credential. */
+  private readonly renewalsInFlight = new Map<
+    GrantName,
+    { cred: Credential; done: Promise<void> }
+  >();
   // The last mailbox delivery of each chat, so the next waits for it.
   private readonly chatDeliveries = new Map<string, Promise<void>>();
   /** The stop() drains of transports torn down without waiting. */
@@ -955,10 +959,10 @@ class ConnectionImpl implements Connection {
     // this pass too, and one started now answers a rejection that comes
     // while it runs.
     if (this.renewalsInFlight.has(grant)) return;
-    const renewal = this.renewExpiringNow(grant, scheme, cred);
+    const renewal = { cred, done: this.renewExpiringNow(grant, scheme, cred) };
     this.renewalsInFlight.set(grant, renewal);
     try {
-      await renewal;
+      await renewal.done;
     } finally {
       if (this.renewalsInFlight.get(grant) === renewal) this.renewalsInFlight.delete(grant);
     }
@@ -1576,7 +1580,7 @@ class ConnectionImpl implements Connection {
       // waits at most TAKE_BACK_TIMEOUT_MS; past that it takes back what it
       // holds, and a renewal that lands later finds its epoch dead.
       const takesBack = this.descriptor.onDisconnect !== undefined;
-      const renewal = takesBack ? this.renewalsInFlight.get(grant) : undefined;
+      const renewal = takesBack ? this.renewalsInFlight.get(grant)?.done : undefined;
       if (renewal && !renewalWaitedOut) {
         renewalWaitedOut = !(await within(renewal, TAKE_BACK_TIMEOUT_MS));
       }
@@ -1797,13 +1801,16 @@ class ConnectionImpl implements Connection {
     cause: CredentialRejected,
     stillCurrent: () => boolean,
   ): Promise<void> {
+    const cred = this.liveCreds.get(grant);
+    // A renewal of the rejected credential answers this rejection too; one of
+    // a credential it already replaced does not.
     const existing = this.renewalsInFlight.get(grant);
-    if (existing) return existing;
+    if (existing && existing.cred === cred) return existing.done;
     const scheme = this.schemeOf(grant);
     if (!scheme) return Promise.resolve();
-    const promise = (async () => {
+    let renewal: { cred: Credential; done: Promise<void> } | undefined;
+    const done = (async () => {
       if (!stillCurrent()) return;
-      const cred = this.liveCreds.get(grant);
       if (!cred) {
         await this.degradeGrant(grant, "credential rejected with no live credential", stillCurrent);
         return;
@@ -1816,10 +1823,15 @@ class ConnectionImpl implements Connection {
         stillCurrent,
       );
     })().finally(() => {
-      this.renewalsInFlight.delete(grant);
+      if (renewal && this.renewalsInFlight.get(grant) === renewal) {
+        this.renewalsInFlight.delete(grant);
+      }
     });
-    this.renewalsInFlight.set(grant, promise);
-    return promise;
+    if (cred) {
+      renewal = { cred, done };
+      this.renewalsInFlight.set(grant, renewal);
+    }
+    return done;
   }
 
   /** Attempt renewal. An unavailable answer stays retryable; a refusal degrades.
