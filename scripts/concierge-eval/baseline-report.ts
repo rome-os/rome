@@ -421,11 +421,10 @@ function relayWaits(runs: ScenarioRun[]): string[] {
       ),
     ),
     p(paths.map((t) => t.relayWaitMs)),
-    // The relay turns' own timing: saved task paths may have read the owner
-    // turn's message as the relay's.
+    // Plays saved before the relay fix may hold a negative time: none.
     p(
-      runs.flatMap((r) =>
-        r.taskPath ? r.turns.filter((t) => t.trigger === "system").map((t) => t.firstSayMs) : [],
+      paths.map((t) =>
+        t.relayFirstSayMs !== null && t.relayFirstSayMs >= 0 ? t.relayFirstSayMs : null,
       ),
     ),
   ];

@@ -14,6 +14,7 @@ const turn = (over: Partial<CostRow>): CostRow => ({
   calls: 1,
   costUsd: 0,
   turn: "",
+  accounted: true,
   ...over,
 });
 
@@ -109,22 +110,46 @@ describe("requestCost on shared traces", () => {
     expect(cost.total.usd?.total).toBeCloseTo(3);
     expect(cost.total.turns).toBe(2);
   });
+
+  it("counts a subagent for the chat its thread key leads to, and only its own", () => {
+    const cost = requestCost(
+      [
+        turn({ input: 200_000 }),
+        turn({ trace: "t2", thread: "webchat:task", input: 200_000 }),
+        turn({ trace: "t2", thread: "webchat:task:subagent:a1", input: 200_000 }),
+        // Another play's subagent, keyed and not, on a trace this play shares.
+        turn({ thread: "webchat:other:subagent:b2", input: 200_000 }),
+        turn({ thread: "", input: 200_000 }),
+      ],
+      "c",
+      ["task"],
+    );
+    // $1 Concierge, $1 task and $1 subagent: a third each, not half.
+    expect(cost.concierge.usd?.total).toBeCloseTo(1);
+    expect(cost.task.usd?.total).toBeCloseTo(2);
+  });
 });
 
 describe("costGap", () => {
   it("prices no play rome-obs holds none of", () => {
-    expect(costGap([], [], [])).toBe("no model spans");
+    expect(costGap([], "c", [], [])).toBe("no model spans");
   });
 
   it("prices no play whose timed turn or task has no model span", () => {
     const rows = [turn({ turn: "ask" })];
-    expect(costGap(rows, [], ["ask", "relay"])).toBe("no model spans for 1 timed turn(s)");
-    expect(costGap(rows, ["task"], ["ask"])).toBe("no model spans for 1 task chat(s)");
-    expect(costGap([...rows, turn({ thread: "webchat:task" })], ["task"], ["ask"])).toBeNull();
+    expect(costGap(rows, "c", [], ["ask", "relay"])).toBe("no model spans for 1 timed turn(s)");
+    expect(costGap(rows, "c", ["task"], ["ask"])).toBe("no model spans for 1 task chat(s)");
+    expect(costGap([...rows, turn({ thread: "webchat:task" })], "c", ["task"], ["ask"])).toBeNull();
+  });
+
+  it("prices no play with a turn the provider never accounted for", () => {
+    expect(costGap([turn({ turn: "ask", accounted: false })], "c", [], ["ask"])).toBe(
+      "1 model turn(s) without the provider's accounting",
+    );
   });
 
   it("asks no span of a setup turn", () => {
-    expect(costGap([turn({ turn: "ask" })], [], ["setup", "ask"], ["setup"])).toBeNull();
+    expect(costGap([turn({ turn: "ask" })], "c", [], ["setup", "ask"], ["setup"])).toBeNull();
   });
 });
 
@@ -189,8 +214,7 @@ describe("costOverview", () => {
       readCalls: 0,
       tools: {},
       relayWaitMs: 2300,
-      // A saved path that read the owner turn's message as the relay's.
-      relayFirstSayMs: -5000,
+      relayFirstSayMs: 9000,
     },
     cost: requestCost(
       [
@@ -210,6 +234,22 @@ describe("costOverview", () => {
     expect(md).toContain("| after | 1 | $1.0000 | $1.0000 | $2.0000 | 50% | 2.0 |");
     expect(md).toContain("| 2.00 | 7.0 / 7.0 | 2.3 / 2.3 | 9.0 / 9.0 | 0% (0/1) |");
     expect(md).toContain("| Input tok | 400k | 200k | 600k |");
+  });
+
+  it("times the relay of the task's result, not an earlier relay, and no negative saved time", () => {
+    const base = play("x", 1);
+    const question = { ...(base.turns[0] as ScenarioRun["turns"][number]), firstSayMs: 500 };
+    const md = costOverview([
+      { ...base, turns: [question, ...base.turns] },
+      {
+        ...base,
+        taskPath: {
+          ...(base.taskPath as NonNullable<ScenarioRun["taskPath"]>),
+          relayFirstSayMs: -5000,
+        },
+      },
+    ]).join("\n");
+    expect(md).toContain("| 2.3 / 2.3 | 9.0 / 9.0 |");
   });
 
   it("takes every dollar column from the plays whose every turn was priced", () => {

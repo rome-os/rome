@@ -257,26 +257,29 @@ async function playScenario(
       });
   }
   const tasks = taskIds;
-  const cost: RequestCost | null = !tasks
-    ? null
-    : await readCostRows(args.obs as string, [chat.id, ...tasks], startedAtIso)
-        .then((rows) => {
-          const gap = costGap(
-            rows,
-            tasks,
-            turns.map((t) => t.turnId),
-            setupTurnIds,
-          );
-          if (gap) {
-            log(`cost unknown: ${gap}`);
+  // A play that never finished would read as a cheaper one.
+  const cost: RequestCost | null =
+    !tasks || driven.timedOut || failure
+      ? null
+      : await readCostRows(args.obs as string, [chat.id, ...tasks], startedAtIso)
+          .then((rows) => {
+            const gap = costGap(
+              rows,
+              chat.id,
+              tasks,
+              turns.map((t) => t.turnId),
+              setupTurnIds,
+            );
+            if (gap) {
+              log(`cost unknown: ${gap}`);
+              return null;
+            }
+            return requestCost(rows, chat.id, tasks, setupTurnIds);
+          })
+          .catch((error: unknown) => {
+            log(`cost failed: ${error instanceof Error ? error.message : String(error)}`);
             return null;
-          }
-          return requestCost(rows, chat.id, tasks, setupTurnIds);
-        })
-        .catch((error: unknown) => {
-          log(`cost failed: ${error instanceof Error ? error.message : String(error)}`);
-          return null;
-        });
+          });
   const usd = (n: number | undefined) => (n === undefined ? "?" : `$${n.toFixed(3)}`);
   log(
     `checks ${notes.length ? notes.join("; ") : "ok"}; score ${verdict?.score ?? "-"}; cost ${usd(cost?.concierge.usd?.total)} Concierge + ${usd(cost?.task.usd?.total)} tasks`,

@@ -2,6 +2,7 @@
 // the task chats it started, read from rome-obs, by token kind and in dollars
 // at Rome's own rates. docs/concierge-eval.md#cost-per-play
 
+import { walkToRoot } from "../../packages/core/src/agent/domain/session-parent.js";
 import { calculateImpliedCostUsd } from "../../packages/core/src/agent/infrastructure/model/provider-accounting.js";
 
 /** One `model.turn` span, or an agent span that tells which chat a trace belongs to. */
@@ -21,6 +22,8 @@ export interface CostRow {
   costUsd: number;
   /** The Rome turn the span belongs to. */
   turn: string;
+  /** The provider accounted for the turn; a turn that failed before any usage was not. */
+  accounted: boolean;
 }
 
 export interface Tokens {
@@ -111,32 +114,52 @@ function side(rows: CostRow[]): CostSide {
   };
 }
 
+/** A model turn of the play, with the chat and the side it counts for. */
+type OwnTurn = CostRow & { side: "concierge" | "task"; chat: string };
+
 /**
- * The play's cost. `concierge` is the Concierge chat, `tasks` the task chats
- * it started, `skipTurns` the Rome turns to leave out, such as the setup
- * messages that preload a chat. A model turn counts for the chat it names; a
- * turn that names none, such as a subagent's, counts for the chat whose
- * trace it ran in.
+ * The play's own model turns, each with the side it counts for. `concierge`
+ * is the Concierge chat, `tasks` the task chats it started, `skipTurns` the
+ * Rome turns to leave out, such as the setup messages that preload a chat.
+ * A turn counts for the chat its thread key leads to, a subagent's included
+ * (`webchat:<task>:subagent:<id>`). A trace can hold another chat's turns,
+ * such as a relay delivered in the same flush, so a turn that names another
+ * chat never counts, and one that names none counts only on a trace of this
+ * play's task chats.
  */
+export function ownTurns(
+  rows: CostRow[],
+  concierge: string,
+  tasks: string[],
+  skipTurns: string[] = [],
+): OwnTurn[] {
+  const conciergeKey = `webchat:${concierge}`;
+  const taskKeys = new Set(tasks.map((id) => `webchat:${id}`));
+  const root = (r: CostRow) => (r.thread ? walkToRoot(r.thread).stored : "");
+  const taskTraces = new Map(
+    rows.filter((r) => taskKeys.has(root(r))).map((r) => [r.trace, root(r)] as const),
+  );
+  const skip = new Set(skipTurns);
+  return rows.flatMap((r): OwnTurn[] => {
+    if (r.name !== "model.turn" || skip.has(r.turn)) return [];
+    const chat = root(r) || taskTraces.get(r.trace) || "";
+    if (chat === conciergeKey) return [{ ...r, side: "concierge", chat }];
+    if (taskKeys.has(chat)) return [{ ...r, side: "task", chat }];
+    return [];
+  });
+}
+
+/** The play's cost, by `ownTurns`. */
 export function requestCost(
   rows: CostRow[],
   concierge: string,
   tasks: string[],
   skipTurns: string[] = [],
 ): RequestCost {
-  const conciergeKey = `webchat:${concierge}`;
-  const taskKeys = new Set(tasks.map((id) => `webchat:${id}`));
-  const taskTraces = new Set(rows.filter((r) => taskKeys.has(r.thread)).map((r) => r.trace));
-  const skip = new Set(skipTurns);
-  // A trace can hold another chat's turns, such as a relay delivered in the
-  // same flush: a turn that names a chat counts only when it names one of these.
-  const ours = (r: CostRow) => !r.thread || r.thread === conciergeKey || taskKeys.has(r.thread);
-  const turns = rows.filter((r) => r.name === "model.turn" && !skip.has(r.turn) && ours(r));
-  const isTask = (r: CostRow) =>
-    taskKeys.has(r.thread) || (r.thread !== conciergeKey && taskTraces.has(r.trace));
+  const turns = ownTurns(rows, concierge, tasks, skipTurns);
   return {
-    concierge: side(turns.filter((r) => !isTask(r))),
-    task: side(turns.filter(isTask)),
+    concierge: side(turns.filter((r) => r.side === "concierge")),
+    task: side(turns.filter((r) => r.side === "task")),
     total: side(turns),
     models: [...new Set(turns.map((r) => r.model).filter(Boolean))].sort(),
   };
@@ -144,24 +167,27 @@ export function requestCost(
 
 /**
  * Why the rows cannot price the play, or null when they can: spans not yet
- * exported, or not at all, would read as a free or cheaper play. `timed` are
- * the Concierge turns the log timed, `tasks` the task chats that ran.
+ * exported, or not at all, and turns the provider never accounted for would
+ * read as a free or cheaper play. `timed` are the Concierge turns the log
+ * timed, `tasks` the task chats that ran.
  */
 export function costGap(
   rows: CostRow[],
+  concierge: string,
   tasks: string[],
   timed: string[],
   skipTurns: string[] = [],
 ): string | null {
-  const skip = new Set(skipTurns);
-  const turns = rows.filter((r) => r.name === "model.turn" && !skip.has(r.turn));
+  const turns = ownTurns(rows, concierge, tasks, skipTurns);
   if (!turns.length) return "no model spans";
   const spanned = new Set(turns.map((r) => r.turn));
-  const unspanned = timed.filter((id) => !skip.has(id) && !spanned.has(id));
+  const unspanned = timed.filter((id) => !skipTurns.includes(id) && !spanned.has(id));
   if (unspanned.length) return `no model spans for ${unspanned.length} timed turn(s)`;
-  const threads = new Set(turns.map((r) => r.thread));
-  const silent = tasks.filter((id) => !threads.has(`webchat:${id}`));
+  const chats = new Set(turns.map((r) => r.chat));
+  const silent = tasks.filter((id) => !chats.has(`webchat:${id}`));
   if (silent.length) return `no model spans for ${silent.length} task chat(s)`;
+  const unaccounted = turns.filter((r) => !r.accounted).length;
+  if (unaccounted) return `${unaccounted} model turn(s) without the provider's accounting`;
   return null;
 }
 
@@ -182,7 +208,8 @@ SELECT TraceId AS trace, SpanName AS name,
   ${num("cache_creation_input_tokens")} AS cacheWrite, ${num("output_tokens")} AS output,
   ${num("num_turns")} AS calls,
   toFloat64OrZero(SpanAttributes['estimated_cost_usd']) AS costUsd,
-  SpanAttributes['turn.id'] AS turn
+  SpanAttributes['turn.id'] AS turn,
+  mapContains(SpanAttributes, 'input_tokens') AS accounted
 FROM default.otel_traces
 WHERE TraceId IN (SELECT TraceId FROM traces)
   AND (SpanName = 'model.turn' OR SpanName LIKE 'agent:%')
@@ -219,6 +246,7 @@ export async function readCostRows(
         calls: Number(row.calls),
         costUsd: Number(row.costUsd),
         turn: String(row.turn ?? ""),
+        accounted: Boolean(Number(row.accounted)),
       };
     });
 }
