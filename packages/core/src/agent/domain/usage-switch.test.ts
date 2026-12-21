@@ -28,7 +28,9 @@ it.each([
   ["anthropic", "claude-haiku-5-5", "anthropic/claude-sonnet-5-5"],
   ["openai", "gpt-6-luna", "openai/gpt-5.6-terra"],
   ["openai", "gpt-5.6-terra", "openai/gpt-6-luna"],
-  ["openai", "gpt-6.1-sol", "openai/gpt-6-luna"],
+  ["openai", "gpt-6.3-astra", "openai/gpt-6.2-sol"],
+  ["openai", "gpt-6.2-sol", "openai/gpt-6.3-astra"],
+  ["openai", "gpt-6.1-sol", "openai/gpt-6.3-astra"],
 ] as const)("keeps %s's thread from %s on %s", (provider, model, target) => {
   const raw: ModelAccountReports = { anthropic: available(), openai: available() };
   expect(sameProviderTarget(raw, provider, model)?.selectionId).toBe(target);
@@ -40,9 +42,37 @@ it("requires same-provider availability and model access", () => {
     openai: available({ loggedIn: true, modelsDenied: FRONTIER_DENIED }),
   };
   expect(sameProviderTarget(raw, "openai", "gpt-5.6-terra")).toBeNull();
-  expect(sameProviderTarget(raw, "openai", "gpt-6.1-sol")?.selectionId).toBe(
-    "openai/gpt-5.6-terra",
-  );
+  // Only with no Sol at all does Astra fall back to the small model.
+  const noSol = { loggedIn: true, modelsDenied: ["gpt-6.2-sol", "gpt-6.1-sol"] };
+  expect(
+    sameProviderTarget({ ...raw, openai: available(noSol) }, "openai", "gpt-6.3-astra")
+      ?.selectionId,
+  ).toBe("openai/gpt-6-luna");
+  expect(
+    sameProviderTarget(
+      { ...raw, openai: available({ loggedIn: true, modelsDenied: ["gpt-6.2-sol"] }) },
+      "openai",
+      "gpt-6.3-astra",
+    )?.selectionId,
+  ).toBe("openai/gpt-6.1-sol");
+  // A restricted plan, which withholds Astra, every Sol and Luna, keeps Terra
+  // for an owner's Sol, as the model card offers it.
+  const restricted = {
+    loggedIn: true,
+    modelsDenied: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna"],
+  };
+  expect(
+    sameProviderTarget({ ...raw, openai: available(restricted) }, "openai", "gpt-6.2-sol")
+      ?.selectionId,
+  ).toBe("openai/gpt-5.6-terra");
+  // On Rome credits the gateway's list decides.
+  const served = (list: string[]) => (model: string) => list.includes(model);
+  const all = { ...raw, openai: available() };
+  expect(
+    sameProviderTarget(all, "openai", "gpt-6.3-astra", served(["gpt-6.3-astra", "gpt-6.2-sol"]))
+      ?.selectionId,
+  ).toBe("openai/gpt-6.2-sol");
+  expect(sameProviderTarget(all, "openai", "gpt-6.2-sol", served(["gpt-6.2-sol"]))).toBeNull();
   for (const claude of [
     { state: "unauthorized", account: { loggedIn: false } },
     { state: "expired", account: { loggedIn: false, needsReauth: true } },

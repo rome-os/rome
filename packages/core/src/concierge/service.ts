@@ -2242,13 +2242,32 @@ export class ConciergeService {
     const state = report ? { ...read, [from]: { ...report, state: "available" as const } } : read;
     // A chat whose turns never ran records no model: it asked for the
     // provider's strong one, as every chat that follows the default does.
+    // The model the failed turn ran: a chat with no stored or pinned model
+    // has not recorded it yet, and on Rome credits the gateway may have run
+    // another than the stored one.
+    const live = session.providerId === from ? session.runningModel : undefined;
     const fromModel =
+      live ??
       selected?.model ??
       (runtime?.provider === from ? runtime.model : undefined) ??
       MODEL_SELECTIONS[selectionOfStrength(from, "strong", report?.account)].model;
     // A model each Concierge chat left, so one chat's move never blocks another's.
     const modelKey = (model: string) => `${chatId}\u0000${model.replace(/\[.*\]$/, "")}`;
-    const target = sameProviderTarget(state, from, fromModel);
+    // On Rome credits the gateway's list decides what the chat may move to.
+    const login = credits && from === "openai" ? this.deps.codexLogin?.() : undefined;
+    const allows =
+      from === "openai"
+        ? (model: string) =>
+            codexModelAllowed(
+              {
+                report: state.openai,
+                credits,
+                modelsServed: login?.kind === "rome_credits" ? login.modelsServed : null,
+              },
+              model,
+            )
+        : undefined;
+    const target = sameProviderTarget(state, from, fromModel, allows);
     if (
       !target ||
       (this.leftModels.get(modelKey(MODEL_SELECTIONS[target.selectionId].model)) ?? 0) > Date.now()
