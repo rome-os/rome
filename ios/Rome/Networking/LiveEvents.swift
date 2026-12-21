@@ -166,6 +166,7 @@ final class LiveEventsSocket: LiveEventSource {
     private let client: APIClient
     private let session = URLSession(configuration: .default)
     private var retries: [String: (waitMs: Int, work: Task<Void, Never>)] = [:]
+    private let waitForSubscriptionRetry: @MainActor (Duration) async throws -> Void
     private var task: URLSessionWebSocketTask?
     private var subscriptions: [UUID: Subscription] = [:]
     private var attempt = 0
@@ -176,8 +177,12 @@ final class LiveEventsSocket: LiveEventSource {
     private var generation = 0
     private var watching = ChatWatch()
 
-    init(client: APIClient) {
+    init(
+        client: APIClient,
+        waitForSubscriptionRetry: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
         self.client = client
+        self.waitForSubscriptionRetry = waitForSubscriptionRetry
     }
 
     func subscribe(_ topic: String, _ handler: @escaping @MainActor (LiveEvent) -> Void) -> UUID {
@@ -349,8 +354,8 @@ final class LiveEventsSocket: LiveEventSource {
                   watching.topic == topic || subscriptions.values.contains(where: { $0.topic == topic })
             else { return }
             let waitMs = min(30_000, (previous?.waitMs ?? 500) * 2)
-            let work = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(waitMs))
+            let work = Task { [weak self, waitForSubscriptionRetry] in
+                try? await waitForSubscriptionRetry(.milliseconds(waitMs))
                 guard !Task.isCancelled else { return }
                 self?.sendFrame(type: "subscribe", topic: topic)
             }

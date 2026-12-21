@@ -445,11 +445,10 @@ private final class TopicSocket: @unchecked Sendable {
         try #require(sent.filter(matches).count >= count)
     }
 
-    @MainActor func open() async throws -> LiveEventsSocket {
+    @MainActor func client() async throws -> APIClient {
         for _ in 0..<300 {
             if let port = listener.port?.rawValue, port != 0 {
-                let client = APIClient(origin: URL(string: "http://127.0.0.1:\(port)")!, token: { nil })
-                return LiveEventsSocket(client: client)
+                return APIClient(origin: URL(string: "http://127.0.0.1:\(port)")!, token: { nil })
             }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -467,27 +466,30 @@ private final class TopicSocket: @unchecked Sendable {
     @Test func onlyTheRejectedTopicRetriesAndCatchesUpOnce() async throws {
         let socket = try TopicSocket()
         defer { socket.stop() }
-        let events = try await socket.open()
+        // The main actor can be busy past both deadlines before a sleeping test resumes.
+        var delays: [Duration] = []
+        let events = LiveEventsSocket(client: try await socket.client()) { delays.append($0) }
         defer { events.pause() }
         let topic = LiveTopic.chat("c")
         var reads = 0
         let first = events.subscribe(topic) { _ in }
+        try await socket.waitFor(1)
+        let chatFrame = try #require(socket.sent.first)
         _ = events.subscribe(topic) { if case .reconnected = $0 { reads += 1 } }
         _ = events.subscribe(LiveTopic.chatStatus) { _ in }
         try await socket.waitFor(2)
+        let initial = socket.sent
+        try #require(initial.count == 2 && initial.last != chatFrame)
         let frame = try #require(LiveEventsSocket.frame(#"{"type":"error","topic":"chat.session:c","message":"Subscribe failed"}"#))
         events.handle(frame)
         events.unsubscribe(first)
-        try await Task.sleep(for: .milliseconds(250))
-        #expect(socket.sent.count == 2)
         try await socket.waitFor(3)
-        #expect(socket.sent.count == 3)
-        #expect(socket.sent.last == socket.sent.first)
+        #expect(delays == [.seconds(1)])
+        #expect(socket.sent == initial + [chatFrame])
         events.handle(frame)
-        try await Task.sleep(for: .milliseconds(1200))
-        #expect(socket.sent.count == 3)
         try await socket.waitFor(4)
-        #expect(socket.sent.last == socket.sent.first)
+        #expect(delays == [.seconds(1), .seconds(2)])
+        #expect(socket.sent == initial + [chatFrame, chatFrame])
         #expect(reads == 0)
         events.handle(.subscribed(topic: topic))
         events.handle(.subscribed(topic: topic))
@@ -497,7 +499,7 @@ private final class TopicSocket: @unchecked Sendable {
     @Test func aRetryFromTheOldSocketCannotSubscribeAgainAfterResume() async throws {
         let socket = try TopicSocket()
         defer { socket.stop() }
-        let events = try await socket.open()
+        let events = LiveEventsSocket(client: try await socket.client())
         defer { events.pause() }
         _ = events.subscribe(LiveTopic.chatStatus) { _ in }
         try await socket.waitFor(1)
@@ -515,7 +517,7 @@ private final class TopicSocket: @unchecked Sendable {
     @Test func permanentErrorsAndAbandonedTopicsDoNotRetry() async throws {
         let socket = try TopicSocket()
         defer { socket.stop() }
-        let events = try await socket.open()
+        let events = LiveEventsSocket(client: try await socket.client())
         defer { events.pause() }
         for reason in ["Not found", "Unknown topic", "Too many subscriptions"] {
             let topic = LiveTopic.chat(reason)
