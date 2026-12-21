@@ -1041,6 +1041,7 @@ export function AiToolsPanel({
 
   async function fetchAnthropicProviders() {
     const request = ++providerListRequest.current;
+    const summaryAtStart = configuredAnthropicProvider;
     setProviderListStatus("loading");
     try {
       const data = await readAnthropicProviderOptions();
@@ -1049,9 +1050,14 @@ export function AiToolsPanel({
       const providers = Array.isArray(data.providers) ? data.providers : [];
       setAnthropicProviders(providers);
       setEditableAnthropicProvider(configured);
-      setConfiguredAnthropicProvider((current) =>
-        current === undefined ? withoutProviderEnv(configured) : current,
-      );
+      const summary = withoutProviderEnv(configured);
+      setConfiguredAnthropicProvider((current) => {
+        if (current === summaryAtStart) return summary;
+        if (current?.updatedAt && summary?.updatedAt && summary.updatedAt > current.updatedAt) {
+          return summary;
+        }
+        return current;
+      });
       setSelectedAnthropicProvider(configured?.provider ?? providers[0]?.id ?? "");
       resetCustomEnvEditor(configured);
       setProviderListStatus("ready");

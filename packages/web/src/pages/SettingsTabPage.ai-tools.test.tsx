@@ -1100,7 +1100,10 @@ describe("AI Tools refresh", () => {
     expect(screen.queryByText("Connected")).toBeNull();
   });
 
-  it("updates the remounted General panel when a web logout finishes", async () => {
+  it.each([
+    false,
+    true,
+  ])("updates the remounted General panel when a web logout finishes (stale cache=%s)", async (stale) => {
     const logout = Promise.withResolvers<Response>();
     const remountRead = Promise.withResolvers<Response>();
     const postLogoutRead = Promise.withResolvers<Response>();
@@ -1126,14 +1129,17 @@ describe("AI Tools refresh", () => {
     await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
     fireEvent.click(confirm);
     fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
-    client.setQueryData(["ai-tools-status"], connected, { updatedAt: Date.now() - 6000 });
+    if (stale)
+      client.setQueryData(["ai-tools-status"], connected, { updatedAt: Date.now() - 6000 });
     fireEvent.click(screen.getByRole("link", { name: "Connections" }));
     fireEvent.click(screen.getByRole("link", { name: "General" }));
-    await waitFor(() => expect(statusReads).toBe(2));
+    if (stale) await waitFor(() => expect(statusReads).toBe(2));
+    else await screen.findByText("Connected");
+    expect(statusReads).toBe(stale ? 2 : 1);
 
     loggedOut = true;
     await act(async () => logout.resolve(ok({})));
-    await waitFor(() => expect(statusReads).toBe(3));
+    await waitFor(() => expect(statusReads).toBe(stale ? 3 : 2));
     await act(async () => {
       postLogoutRead.resolve(ok(signedOut));
       remountRead.resolve(ok(connected));
@@ -1424,6 +1430,36 @@ describe("AI Tools destructive actions", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Remove MiniMax API key?" })).toBeNull(),
     );
+  });
+
+  it("names the provider found by Change when confirming removal", async () => {
+    preparePhoneSettings();
+    const before = { provider: "minimax", providerName: "MiniMax", hasApiKey: true };
+    const after = { provider: "deepseek", providerName: "DeepSeek", hasApiKey: true };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      switch (String(input)) {
+        case "/api/ai-tools/status":
+          return ok({ claude: { loggedIn: true }, anthropicCompatible: before });
+        case "/api/ai-tools/anthropic-compatible-providers":
+          return ok({
+            providers: [{ id: "deepseek", name: "DeepSeek", kind: "preset" }],
+            configured: after,
+          });
+        default:
+          return ok({ defaultProvider: null });
+      }
+    });
+    render(<AiToolsPanel />);
+    expect(await screen.findByText("MiniMax")).toBeTruthy();
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    await userEvent.click(screen.getByRole("button", { name: "Change" }));
+    const editor = within(screen.getByRole("dialog", { name: "Other API providers" }));
+    await editor.findByText("DeepSeek");
+    const cancel = editor.getAllByRole("button", { name: "Cancel" }).at(-1)!;
+    await userEvent.click(cancel);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(screen.getByRole("dialog", { name: "Remove DeepSeek API key?" })).toBeTruthy();
   });
 });
 
