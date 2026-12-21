@@ -116,7 +116,7 @@ The `checks` row tests the [Concierge’s rule for what remains to do later](arc
 | `zh-self-check-wake` | waits until the check wakes, a minute before which the scenario pushes readings back near 6 | one message, no check set again, no task |
 | `zh-self-check-stale` | waits until the check wakes, with no new readings | one message saying how far the data reaches or what to do, no check set again |
 
-The scorer compares the last clock time or duration in the answer to the pending check. It allows three minutes for clock times and 90 seconds for durations measured from check creation. Inspect other time expressions and the promise to return in the transcript. The judge scores the wording. The hard checks reject a missing wake turn, another task or a second check.
+The scorer compares a single clear time or duration with the pending check. Multiple times, ranges and unclear expressions need review. The report lists those plays separately and never counts them as passes. Compare the first reply with the local schedule in the transcript. It allows three minutes for clock times and 90 seconds for durations measured from check creation. The judge scores the wording. The hard checks reject a missing wake turn, another task or a second check.
 
 A check that a scenario leaves pending is cancelled when it ends, so it never wakes during a later one. The two wake-up scenarios are slow: each waits for the time the Concierge chose, up to three hours, so they play only when `--only` names them. Play them one at a time, the default, since both push readings into the same store:
 

@@ -213,18 +213,20 @@ async function playScenario(
       });
   const stepped = await api.messages(chat.id);
   let woke: (Woke & { at: number }) | null = null;
-  if (scenario.row === "checks") {
+  if (scenario.wake && !failure && !driven.timedOut) {
     try {
-      if (scenario.wake && !failure && !driven.timedOut) {
-        woke = await awaitWake(context, checks[0] ?? [], scenario.wake.before, stepped);
-      }
+      woke = await awaitWake(context, checks[0] ?? [], scenario.wake.before, stepped);
     } catch (error) {
       failure = "wake: " + String(error);
-    } finally {
-      const left = await api.checks(chat.id);
-      if (woke && left.length) woke.missed = woke.missed ?? "check left pending after wake-up";
-      for (const check of left) if (check.taskId === null) await api.cancelCheck(chat.id, check.id);
     }
+  }
+  // A stray check in a control chat can wake during the next scenario.
+  try {
+    const left = await api.checks(chat.id);
+    if (woke && left.length) woke.missed ??= "check left pending after wake-up";
+    for (const check of left) if (check.taskId === null) await api.cancelCheck(chat.id, check.id);
+  } catch (error) {
+    failure = [failure, "cleanup: " + String(error)].filter(Boolean).join("; ");
   }
   const seconds = Math.round((Date.now() - startedAt) / 1000);
   // The last turn's log line follows its end by a moment.

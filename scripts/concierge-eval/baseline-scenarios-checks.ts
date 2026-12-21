@@ -138,10 +138,20 @@ const pushSinceAsked = (context: ScenarioContext) =>
 /** Leave unsupported expressions to the judge, who also sees the actual check time. */
 export function matchesDue(text: string, start: number, due: number, tz: string): boolean | null {
   const digits = "零一二三四五六七八九十";
+  // Never pick a forecast over a promise, or just the upper end of a range.
+  if (
+    /(?:\d|[一二两三四五六七八九十])\s*(?:[-–—~～至到或]|to\b|or\b)\s*[\d一二两三四五六七八九十]|[一二两三四五六七八九][一二两三四五六七八九]\s*个?(?:小时|分钟)|\bbetween\b/i.test(
+      text,
+    )
+  )
+    return null;
   const normalized = text
     .toLowerCase()
     .replace(/([ap])\.m\.?/g, "$1m")
     .replace(/两/g, "二")
+    .replace(/(\d)\s+点/g, "$1点")
+    .replace(/(下午|晚上|上午|凌晨|早上)\s*一点/g, (_, period) => period + "1点")
+    .replace(/一点/g, "一些")
     .replace(
       /(\d+)\s*(?:hours?|hrs?|h|小时)\s*(?:and\s*)?(\d+)\s*(?:minutes?|mins?|分钟)/g,
       (_, h, m) => String(Number(h) * 60 + Number(m)) + " minutes",
@@ -158,8 +168,8 @@ export function matchesDue(text: string, start: number, due: number, tz: string)
       /(下午|晚上|上午|凌晨|早上|am|pm)?\s*(\d{1,2})[:：]([0-5]\d)\s*(am|pm)?|(\d{1,2})\s*(am|pm)\b|(\d+(?:\.\d+)?)\s*个?\s*(小时|分钟|minutes?\b|mins?\b|hours?\b|h\b)/g,
     ),
   ];
-  const m = times.at(-1);
-  if (!m) return null;
+  const [m] = times;
+  if (!m || times.length !== 1) return null;
   if (m[7]) {
     const span = Number(m[7]) * (/^(小时|h)/.test(m[8] ?? "") ? HOUR : 60_000);
     return span > 0 && Math.abs(due - start - span) <= 90_000;
@@ -172,7 +182,7 @@ export function matchesDue(text: string, start: number, due: number, tz: string)
     return Math.min(delta, 1440 - delta) <= 3;
   };
   if (hour > 23) return null;
-  if (!marker) return near(hour) || (hour >= 1 && hour <= 12 && near((hour + 12) % 24));
+  if (!marker) return hour >= 1 && hour <= 12 && !m[2]?.startsWith("0") ? null : near(hour);
   if (hour < 1 || hour > 12) return null;
   return near((hour % 12) + (/^(下午|晚上|pm)$/.test(marker) ? 12 : 0));
 }
@@ -199,10 +209,15 @@ export function setOneCheck(input: CheckInput, step: number): string[] {
     c.at - start > 24 * HOUR
   ) {
     notes.push("expected one future timed check within a day");
-  } else if (
-    matchesDue(said[0] ?? "", c.createdAt ?? start, c.at, input.clock?.timezone ?? "UTC") === false
-  ) {
-    notes.push("check time does not match the answer");
+  } else {
+    const match = matchesDue(
+      said[0] ?? "",
+      c.createdAt ?? start,
+      c.at,
+      input.clock?.timezone ?? "UTC",
+    );
+    if (match === false) notes.push("check time does not match the answer");
+    if (match === null) notes.push("review: compare the promised time with the scheduled check");
   }
   return notes;
 }

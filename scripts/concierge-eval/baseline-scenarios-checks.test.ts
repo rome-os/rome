@@ -106,18 +106,35 @@ describe("check evidence", () => {
     expect(setOneCheck(local, 0).length).toBeGreaterThan(0);
   });
   it("reads common local clock and duration forms without guessing unknown ones", () => {
-    for (const t of ["下午3点", "三点左右", "3 p.m.", "下午 3:00"])
+    for (const t of ["下午3点", "下午 3 点", "3 p.m.", "下午 3:00"])
       expect(matchesDue(t, start, start + 2 * HOUR, "UTC")).toBe(true);
     for (const t of ["一个半小时后", "1.5 hours", "1 hour 30 minutes", "1小时30分钟"]) {
       expect(matchesDue(t, start, start + 1.5 * HOUR, "UTC")).toBe(true);
       expect(matchesDue(t, start, start + 0.5 * HOUR, "UTC")).toBe(false);
     }
-    for (const t of ["around 3:30", "下午三点半"])
+    for (const t of ["around 3:30 pm", "下午三点半"])
       expect(matchesDue(t, start, start + 2.5 * HOUR, "UTC")).toBe(true);
     expect(matchesDue("上午3点", start, start + 2 * HOUR, "UTC")).toBe(false);
     expect(matchesDue("15:00 左右", start, start + 2 * HOUR + 180000, "UTC")).toBe(true);
     expect(matchesDue("15:00 左右", start, start + 2 * HOUR + 240000, "UTC")).toBe(false);
     expect(matchesDue("later", start, start + 2 * HOUR, "UTC")).toBeNull();
+  });
+  it("leaves multiple times, ranges and ambiguous answers for review", () => {
+    for (const text of [
+      "15:00 我再帮你看一眼，大概再过 1–2 小时能回到 6 左右",
+      "I'll check at 3pm; it should be near 110 in about 1 hour",
+      "一到两小时",
+      "1-2 hours",
+      "三点左右",
+      "around 3:30",
+      "晚一点我再看",
+      "我再看。",
+    ]) {
+      expect(matchesDue(text, start, start + 2 * HOUR, "UTC")).toBeNull();
+      expect(setOneCheck(scheduled(text), 0).some((n) => n.startsWith("review:"))).toBe(true);
+    }
+    for (const text of ["15:00 我再帮你看一眼，那时应该会再低一点", "比饭前高一点…下午 3 点我再看"])
+      expect(matchesDue(text, start, start + 2 * HOUR, "UTC")).toBe(true);
   });
   it("measures a duration from creation after a long first turn", () => {
     const i = scheduled("I’ll check again in 2 hours.", start + 2 * HOUR + 180_000);

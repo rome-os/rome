@@ -25,7 +25,7 @@ export interface ScenarioRun {
   turns: TimedTurn[];
   /** The turns of setup messages, which only prepare the chat: left out of the timings. */
   setupTurnIds?: string[];
-  /** Failed hard checks; empty when all passed. */
+  /** A review note is undecided. Only an empty list passes. */
   notes: string[];
   /** The host's 1-minute load average when the play started and ended. */
   load?: { before: number; after: number };
@@ -266,7 +266,15 @@ export function baselineMarkdown(runs: ScenarioRun[]): string {
     if (measured.length) out.push("", ...measuresTable(measured));
     const paths = ofScenario.filter((r) => r.taskPath);
     if (paths.length) out.push("", ...taskPathTable(paths));
-    const failed = ofScenario.filter((r) => r.notes.length);
+    const review = ofScenario.filter((r) => r.notes.some((n) => n.startsWith("review:")));
+    if (review.length) {
+      out.push("", "Needs time review (not counted as passed):");
+      for (const r of review)
+        out.push(`- ${r.config} r${r.run}: compare the first reply with CHECK in the transcript.`);
+    }
+    const failed = ofScenario
+      .map((r) => ({ ...r, notes: r.notes.filter((n) => !n.startsWith("review:")) }))
+      .filter((r) => r.notes.length);
     if (failed.length) {
       out.push("", "Failed checks:");
       for (const r of failed) out.push(`- ${r.config} r${r.run}: ${r.notes.join("; ")}`);
