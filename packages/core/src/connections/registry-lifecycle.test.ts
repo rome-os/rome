@@ -244,12 +244,14 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       const connB = registryB.get(connAId);
       expect(connB.status().act).toEqual({ state: "unlocked" });
       expect(scheme2.renewsRemaining).toBe(1);
+      expect(af2.instances).toHaveLength(1);
 
       await registryB.renewExpiring(60_000);
       expect(scheme2.renewsRemaining).toBe(0);
       expect(connB.auth.grants()["user"]).toBe("authorized");
-      expect(connB.act).not.toBeNull();
-      expect(af2.instances.length).toBeGreaterThanOrEqual(1);
+      // The actor load built on the expired credential is replaced.
+      expect(af2.instances).toHaveLength(2);
+      expect(af2.instances[0].state.stopCount).toBe(1);
       // Suppress unused var for actorFactory (registryA side)
       void actorFactory;
     } finally {
