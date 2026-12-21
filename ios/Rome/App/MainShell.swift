@@ -175,7 +175,13 @@ struct MainShell: View {
             openApp = nil
             page = nil
         }
-        .onChange(of: showSettings) { _, shown in if shown { Keyboard.dismiss() } }
+        .onChange(of: showSettings) { _, shown in
+            if shown {
+                Keyboard.dismiss()
+            } else {
+                webSettingsPage = nil
+            }
+        }
         .onChange(of: page) { _, shown in if shown != nil { Keyboard.dismiss() } }
         .onChange(of: openApp) { _, shown in
             if shown != nil { Keyboard.dismiss() } else { openAppStart = nil }
