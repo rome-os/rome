@@ -218,18 +218,6 @@ export const contextEntryRules: ImportRule[] = [
  */
 const CONNECTIONS_PENDING: ReadonlyArray<{ from: string; to: readonly string[]; why: string }> = [
   {
-    from: "connections/app-chats.ts",
-    to: [
-      "chats/storage/message.ts",
-      "chats/connected-accounts/connected-account.ts",
-      "chats/storage/chat.ts",
-      "chats/storage/chat-repository.ts",
-      "chats/storage/message-repository.ts",
-      "chats/storage/place.ts",
-    ],
-    why: "Listing an app's chats reads Chats' storage, until it moves to Chats.",
-  },
-  {
     from: "connections/channel-chat.ts",
     to: ["chats/storage/chat-repository.ts", "chats/storage/place.ts"],
     why: "Finding a connection's chat reads Chats' storage, until it moves to Chats.",
