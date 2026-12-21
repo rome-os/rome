@@ -43,7 +43,6 @@ import { resolveWebchatLargeModelSelection } from "../core/model-selector.js";
 import type { AgentTurnFailedBeforeStart } from "../agent/index.js";
 import type { Sessions } from "../agent/index.js";
 import {
-  CODEX_SOL_MODEL,
   followingSelection,
   isModelSelectionId,
   MODEL_SELECTIONS,
@@ -2243,29 +2242,31 @@ export class ConciergeService {
     const state = report ? { ...read, [from]: { ...report, state: "available" as const } } : read;
     // A chat whose turns never ran records no model: it asked for the
     // provider's strong one, as every chat that follows the default does.
+    // The model the failed turn ran, which a chat with no stored or pinned
+    // model has not recorded yet.
+    const live = session.providerId === from ? session.runningModel : undefined;
     const fromModel =
       selected?.model ??
+      live ??
       (runtime?.provider === from ? runtime.model : undefined) ??
       MODEL_SELECTIONS[selectionOfStrength(from, "strong", report?.account)].model;
     // A model each Concierge chat left, so one chat's move never blocks another's.
     const modelKey = (model: string) => `${chatId}\u0000${model.replace(/\[.*\]$/, "")}`;
-    // Rome credits do not count on GPT-6.2 Sol before the gateway lists it,
-    // so a move on them takes the Sol they have always served.
-    const openai = state.openai;
-    const switchState =
-      credits && from === "openai" && openai
-        ? {
-            ...state,
-            openai: {
-              ...openai,
-              account: {
-                ...openai.account,
-                modelsDenied: [...(openai.account.modelsDenied ?? []), CODEX_SOL_MODEL],
+    // On Rome credits the gateway's list decides what the chat may move to.
+    const login = credits && from === "openai" ? this.deps.codexLogin?.() : undefined;
+    const allows =
+      from === "openai"
+        ? (model: string) =>
+            codexModelAllowed(
+              {
+                report: state.openai,
+                credits,
+                modelsServed: login?.kind === "rome_credits" ? login.modelsServed : null,
               },
-            },
-          }
-        : state;
-    const target = sameProviderTarget(switchState, from, fromModel);
+              model,
+            )
+        : undefined;
+    const target = sameProviderTarget(state, from, fromModel, allows);
     if (
       !target ||
       (this.leftModels.get(modelKey(MODEL_SELECTIONS[target.selectionId].model)) ?? 0) > Date.now()

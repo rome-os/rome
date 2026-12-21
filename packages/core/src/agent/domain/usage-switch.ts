@@ -9,7 +9,6 @@ import {
   CODEX_STRONG_SELECTIONS,
   MODEL_SELECTIONS,
 } from "./model-selection.js";
-import { firstAllowedSelection } from "./model-strength.js";
 import type { ModelSelectionId } from "./model-selection.js";
 import {
   accountAllowsModel,
@@ -31,25 +30,33 @@ function subscription(report: ModelAccountReport | undefined): boolean {
 }
 
 /**
- * Where a Codex chat on Astra or Sol moves: from Astra to the Sol its plan
- * allows, from Sol to Astra, as Claude moves between Opus and Sonnet. Never
- * to a small model. Null when the plan allows neither.
+ * Where a Codex chat on Astra or Sol moves: from Astra to the Sol the login
+ * allows, from Sol to Astra, as Claude moves between Opus and Sonnet. Only
+ * when the login allows neither does it fall back to the small model, Luna
+ * else Terra. Null when it allows none of them.
  */
-function codexFrontierSwitch(codex: ModelAccountReport, model: string): ModelSelectionId | null {
-  const allows = (m: string) => accountAllowsModel(codex.account, m);
-  if (/astra/.test(model)) {
-    const sol = firstAllowedSelection(CODEX_MEDIUM_SELECTIONS, allows);
-    return /sol/.test(sol) && allows(MODEL_SELECTIONS[sol].model) ? sol : null;
-  }
-  const astra = CODEX_STRONG_SELECTIONS[0];
-  return allows(MODEL_SELECTIONS[astra].model) ? astra : null;
+function codexFrontierSwitch(
+  model: string,
+  allows: (model: string) => boolean,
+): ModelSelectionId | null {
+  const allowed = (id: ModelSelectionId) => allows(MODEL_SELECTIONS[id].model);
+  const frontier = /astra/.test(model)
+    ? CODEX_MEDIUM_SELECTIONS.find((id) => /sol/.test(id) && allowed(id))
+    : ([CODEX_STRONG_SELECTIONS[0]] as ModelSelectionId[]).find(allowed);
+  if (frontier) return frontier;
+  return (["openai/gpt-6-luna", "openai/gpt-5.6-terra"] as const).find(allowed) ?? null;
 }
 
-/** A different model of the same provider when it is available and the chat's model hit a limit. */
+/**
+ * A different model of the same provider when it is available and the chat's
+ * model hit a limit. `allows` says which Codex models the login may run, the
+ * guardian's plan when left out; on Rome credits, the gateway's list.
+ */
 export function sameProviderTarget(
   state: ModelAccountReports,
   from: SwitchableProviderId,
   model: string,
+  allows?: (model: string) => boolean,
 ): UsageSwitchTarget | null {
   const source = state[from];
   if (
@@ -59,6 +66,7 @@ export function sameProviderTarget(
     source.requiresChatgptCredits
   )
     return null;
+  const codexAllows = allows ?? ((m: string) => accountAllowsModel(source.account, m));
   let selectionId: ModelSelectionId;
   if (from === "anthropic") {
     if (/sonnet/.test(model)) selectionId = "anthropic/claude-opus-5-5[1m]";
@@ -66,10 +74,10 @@ export function sameProviderTarget(
     else return null;
   } else if (/luna/.test(model)) selectionId = "openai/gpt-5.6-terra";
   else if (/terra/.test(model)) {
-    if (!accountAllowsModel(source.account, CODEX_LUNA_MODEL)) return null;
+    if (!codexAllows(CODEX_LUNA_MODEL)) return null;
     selectionId = "openai/gpt-6-luna";
   } else if (/sol|astra/.test(model)) {
-    const target = codexFrontierSwitch(source, model);
+    const target = codexFrontierSwitch(model, codexAllows);
     if (!target) return null;
     selectionId = target;
   } else return null;

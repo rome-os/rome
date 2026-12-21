@@ -351,6 +351,8 @@ export interface AgentSession {
   readonly runningTurn?: Turn;
   /** The provider its model session runs on. */
   readonly providerId?: ProviderId;
+  /** The model its model session runs, a failed turn's included. */
+  readonly runningModel?: string;
   /**
    * Submits an input, by default `next`. The receipt says where it landed and
    * resolves with the turn it lands in once that turn has started. An `after`
@@ -2795,6 +2797,10 @@ class AgentSessionImpl implements AgentSession {
 
   get providerId(): ProviderId {
     return this.modelSession.providerId;
+  }
+
+  get runningModel(): string {
+    return this.modelSession.model;
   }
 
   get currentTurnThreadContextRef(): ThreadContext | undefined {

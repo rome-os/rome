@@ -7510,6 +7510,45 @@ describe("Concierge provider recovery", () => {
     ).toMatchObject({ from: "openai", to: "openai", selectionId: "openai/gpt-6.1-sol" });
     expect(selectModelForOneTurn).toHaveBeenCalledWith("openai/gpt-6.1-sol");
   });
+  it("moves a chat on Rome credits only to a model the gateway serves", async () => {
+    const { s } = await prepared({ startEvents: false });
+    s.service.deps.defaults = { current: () => "rome_credits" };
+    s.service.deps.codexLogin = () => ({
+      kind: "rome_credits",
+      credentialId: "c",
+      modelsServed: ["gpt-6.3-astra", "gpt-6.2-sol"],
+    });
+    const selectModelForOneTurn = rs.fn();
+    (s.deps.agentSessionManager.find as ReturnType<typeof rs.fn>).mockReturnValue({
+      selectModel: rs.fn(),
+      selectModelForOneTurn,
+    });
+    expect(
+      await s.service.switchForModelLimit(
+        CONCIERGE_CHAT,
+        failure("Selected model is at capacity.", "openai"),
+      ),
+    ).toMatchObject({ selectionId: "openai/gpt-6.2-sol" });
+  });
+  it("moves from the model a first turn ran when the chat recorded none", async () => {
+    const { s } = await prepared({ startEvents: false });
+    s.service.deps.defaults = { current: () => "openai" };
+    // An Auto chat whose first turn failed: no stored model, no session pin.
+    await s.deps.webchatRepo.updateSessionLargeModelSelection(CONCIERGE_CHAT, null, "auto");
+    const selectModelForOneTurn = rs.fn();
+    (s.deps.agentSessionManager.find as ReturnType<typeof rs.fn>).mockReturnValue({
+      selectModel: rs.fn(),
+      selectModelForOneTurn,
+      providerId: "openai",
+      runningModel: "gpt-6.2-sol",
+    });
+    expect(
+      await s.service.switchForModelLimit(
+        CONCIERGE_CHAT,
+        failure("Selected model is at capacity.", "openai"),
+      ),
+    ).toMatchObject({ from: "openai", selectionId: "openai/gpt-6.3-astra" });
+  });
   it("a chat held on its own account is not on Rome credits when its model hits its limit", async () => {
     const { s } = await prepared({ startEvents: false });
     s.service.deps.defaults = { current: () => "rome_credits" };
