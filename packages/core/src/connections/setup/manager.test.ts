@@ -294,6 +294,51 @@ describe("SetupManager", () => {
     expect(liveCount).toBe(1);
   });
 
+  /** A setup whose redirect URL comes only once `opened` is released, as
+   *  an OAuth setup's does while it asks the broker for a link. */
+  function slowRedirectSetup() {
+    const opens: Array<() => void> = [];
+    let made = 0;
+    const setup: SetupFn = async (interact) => {
+      const n = ++made;
+      await new Promise<void>((resolve) => opens.push(resolve));
+      await interact.redirect(`https://broker.example/authorize?state=s${n}`);
+      return { credential: { material: { token: "t" }, expiresAt: "never" } };
+    };
+    return { setup, open: (i: number) => opens[i]?.() };
+  }
+
+  it("never leaves a setup replaced while it made its link waiting on that link", async () => {
+    const { setup, open } = slowRedirectSetup();
+    const { registry } = fakeRegistry(setup);
+    const mgr = new SetupManager({ registry });
+    const first = mgr.start(PLACEHOLDER, "bot");
+    await rs.waitFor(() => expect(mgr.activeFor("discord", "bot")).toBeTruthy());
+    const firstCid = mgr.activeFor("discord", "bot")!;
+    const forced = mgr.start(PLACEHOLDER, "bot", { force: true });
+    open(0);
+    open(1);
+    await Promise.all([first, forced]);
+    await rs.waitFor(() => expect(mgr.state(firstCid)).toEqual({ status: "cancelled" }));
+    expect(mgr.state((await forced).cid)?.status).toBe("awaiting-redirect");
+  });
+
+  it("answers a start that joins a setup still making its link with that link", async () => {
+    const { setup, open } = slowRedirectSetup();
+    const { registry } = fakeRegistry(setup);
+    const mgr = new SetupManager({ registry });
+    const a = mgr.start(PLACEHOLDER, "bot");
+    const b = mgr.start(PLACEHOLDER, "bot");
+    open(0);
+    const [first, second] = await Promise.all([a, b]);
+    expect(second.cid).toBe(first.cid);
+    expect(second.reattached).toBe(true);
+    expect(second.state).toEqual({
+      status: "awaiting-redirect",
+      url: "https://broker.example/authorize?state=s1",
+    });
+  });
+
   it("throws NoSetupError when the grant declares no setup", async () => {
     const { registry } = fakeRegistry(undefined);
     const mgr = new SetupManager({ registry });

@@ -164,6 +164,8 @@ export class SetupManager {
         // The guardian is now on the page that re-attached.
         if (opts.returnOrigin) existing.returnOrigin = opts.returnOrigin;
         else delete existing.returnOrigin;
+        // Answer what the first start answers: its first stable state.
+        await existing.session.started();
         return { cid: existing.cid, state: existing.session.state, reattached: true };
       }
     }
