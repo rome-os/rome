@@ -2,11 +2,13 @@
 // long scenarios: the types, the checks a scenario picks from, and the
 // standing rules every scenario runs. docs/concierge-eval.md#baseline
 
+import type { Api, PendingCheck } from "./api.js";
 import {
   chineseStyle,
   exactSpecifics,
   noTaskChatPointer,
   noTrailingOffer,
+  noUnaskedCheck,
   oneEmoji,
 } from "./baseline-rules.js";
 import type { Step } from "./scenarios.js";
@@ -23,7 +25,8 @@ export type PolicyRow =
   | "recall"
   | "multi-turn"
   | "long-context"
-  | "cards";
+  | "cards"
+  | "checks";
 
 /** What a scenario's checks read: the guardian turns by step, every turn, and what was said. */
 export interface CheckInput {
@@ -47,6 +50,34 @@ export interface CheckInput {
   tasks: { status: string; endReason: string | null }[];
   /** The conclusion each ended task chat's final answer wrote, for the tasks that wrote one. */
   conclusions: string[];
+  /** The checks pending in the chat once the steps were done, before any wake-up. */
+  checks?: PendingCheck[][];
+  observedAt?: number[];
+  originalDeleted?: boolean;
+  clock?: { startedAt: number; timezone: string };
+  /** What the chat's first check did when it woke, for a scenario that waits for it (`wake`). */
+  woke?: Woke | null;
+}
+
+/** A check's wake-up: what the Concierge said in it, and the tools its turns called. */
+export interface Woke {
+  /** The Concierge's text messages after the wake-up. */
+  said: string[];
+  /** The tools the woken turns called, added up. */
+  tools: Record<string, number>;
+  /** Why there was none to read, such as no check pending; null when it woke. */
+  missed: string | null;
+}
+
+/** What a scenario's hooks reach: the owner's side of the API and the scenario's chat. */
+export interface ScenarioContext {
+  api: Api;
+  chatId: string;
+  /** When the scenario's initial data was sampled, epoch ms. */
+  startedAt: number;
+  timezone: string;
+  fixtures?: unknown[];
+  log: (line: string) => void;
 }
 
 /** An owner message. A setup message only prepares the chat: its turn is not reported. */
@@ -68,6 +99,13 @@ export interface BaselineScenario {
   rubric: string;
   /** Figures the report shows beside the checks, such as answer lengths. */
   measure?: (input: CheckInput) => Record<string, number | null>;
+  /** Runs before the first step, such as pushing the personal data the owner asks about. */
+  prepare?: (context: ScenarioContext) => Promise<Record<string, string>>;
+  /**
+   * After the steps, wait for the chat's first check to wake and settle. `before`
+   * runs a minute before it is due, such as pushing the reading it will look at.
+   */
+  wake?: { before?: (context: ScenarioContext) => Promise<void> };
 }
 
 export const tool = (turn: TimedTurn | null, name: string) => turn?.tools[name] ?? 0;
@@ -186,16 +224,18 @@ export function cardRules(scenario: BaselineScenario, input: CheckInput): string
 
 /** The rules every scenario keeps, whatever it asks: emoji, task results, cards, and Chinese style. */
 export function standingRules(scenario: BaselineScenario, input: CheckInput): string[] {
+  const said = [...input.said, ...(input.woke?.said ?? [])];
   const forwarded = input.turns.some(
     (turn) =>
       turn.trigger === "system" &&
       (tool(turn, "card_forward") > 0 || tool(turn, "answer_forward") > 0),
   );
   return [
-    ...oneEmoji(input.said),
-    ...noTaskChatPointer(input.said),
-    ...exactSpecifics(input.conclusions, input.said, forwarded),
+    ...oneEmoji(said),
+    ...noTaskChatPointer(said),
+    ...exactSpecifics(input.conclusions, said, forwarded),
     ...cardRules(scenario, input),
-    ...(scenario.lang === "zh" ? chineseStyle([...input.said, ...input.cardsAfter.flat()]) : []),
+    ...noUnaskedCheck(scenario.row, input.steps),
+    ...(scenario.lang === "zh" ? chineseStyle([...said, ...input.cardsAfter.flat()]) : []),
   ];
 }

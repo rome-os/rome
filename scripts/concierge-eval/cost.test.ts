@@ -226,6 +226,13 @@ describe("costOverview", () => {
     ),
   });
 
+  it("leaves the checks batch out of the task relay and cost summary", () => {
+    const task = play("before", 1);
+    expect(costOverview([task, { ...play("before", 2), row: "checks" }])).toEqual(
+      costOverview([task]),
+    );
+  });
+
   it("gives each configuration its cost per request, its calls and its waits", () => {
     const md = costOverview([play("before", 2), play("after", 1)]).join("\n");
     expect(md).toContain("## Cost per play");

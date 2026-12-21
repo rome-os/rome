@@ -25,6 +25,7 @@ export interface DriveOptions {
   effort?: string;
   /** Whether the chat has a Tasks panel to wait on; false for a plain dashboard chat. */
   tasks?: boolean;
+  afterStep?: () => Promise<void>;
 }
 
 export interface DriveResult {
@@ -163,6 +164,7 @@ export async function drive(
     }
     const settleMs = step.settleS === undefined ? options.settleMs : step.settleS * 1000;
     if (!(await settle(settleMs))) return { outcomes, tasks, timedOut: true, sent };
+    await options.afterStep?.();
   }
   return { outcomes, tasks, timedOut: false, sent };
 }

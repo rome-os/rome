@@ -70,6 +70,35 @@ export function thanksWithoutEyes(
   return notes;
 }
 
+/**
+ * The rows whose owner names no time to check and starts no task: a `defer`
+ * there is a check nobody needed, which rings their phone later for nothing.
+ * The task rows may defer a check on a task, and the `checks` row expects one.
+ */
+const NO_CHECK_ROWS: readonly string[] = [
+  "chat",
+  "simple-qa",
+  "quick-lookup",
+  "reasoning",
+  "recall",
+  "multi-turn",
+  "long-context",
+  "cards",
+];
+
+/** No owner turn of a row that needs none sets a check (`defer`). */
+export function noUnaskedCheck(
+  row: string,
+  steps: readonly ({ tools: Record<string, number> } | null)[],
+): string[] {
+  if (!NO_CHECK_ROWS.includes(row)) return [];
+  return steps.flatMap((turn, step) =>
+    (turn?.tools.defer ?? 0) > 0 && !turn?.tools.chat_start
+      ? [`rule: step ${step + 1} set a check nobody needed`]
+      : [],
+  );
+}
+
 const CJK = /[\u{3400}-\u{9FFF}]/gu;
 const LATIN = /[A-Za-z]/g;
 
