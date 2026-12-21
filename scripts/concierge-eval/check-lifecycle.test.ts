@@ -37,8 +37,8 @@ describe("check lifecycle", () => {
     expect(result).toBeNull();
     expect(ms).toBe(20000);
   });
-  it("does not pass a failed or missing run", async () => {
-    for (const status of ["cancelled", "error", undefined]) {
+  it("does not pass a failed run", async () => {
+    for (const status of ["cancelled", "error"]) {
       let ms = 0;
       expect(
         await waitForWake(
@@ -51,6 +51,25 @@ describe("check lifecycle", () => {
           },
         ),
       ).not.toBeNull();
+    }
+  });
+  it("aborts instead of continuing after an unconfirmed wake", async () => {
+    for (const status of [undefined, "running", "success"]) {
+      let ms = 0;
+      await expect(
+        waitForWake(
+          {
+            checkRunStatus: async () => status,
+            turns: async () => (status === "success" ? [{}] : []),
+          },
+          "chat",
+          "original",
+          () => ms,
+          async () => {
+            ms += 60000;
+          },
+        ),
+      ).rejects.toThrow("Wake did not settle");
     }
   });
   it("rejects a separate connection card alongside a text reply", () => {
@@ -76,11 +95,17 @@ describe("check lifecycle", () => {
     const task = { title: "task", status: "later" as const, endReason: null };
     const { left } = await clearChecks(
       {
-        tasks: async () => [
-          { ...task, id: "task" },
-          { ...task, id: "own-wake" },
-          { ...task, id: "done", status: "ended" },
-        ],
+        turns: async () => [],
+        tasks: async () =>
+          stopped.length
+            ? []
+            : [
+                { ...task, id: "task" },
+                { ...task, id: "own-wake" },
+                { ...task, id: "working", status: "active" },
+                { ...task, id: "waiting", status: "needs_you" },
+                { ...task, id: "done", status: "ended" },
+              ],
         checks: async () => pending,
         stopTask: async (chat, id) => {
           stopped.push(chat + "/" + id);
@@ -94,14 +119,34 @@ describe("check lifecycle", () => {
       "fixture",
     );
     expect(left).toHaveLength(3);
-    expect(stopped).toEqual(["fixture/task", "fixture/own-wake"]);
+    expect(stopped).toEqual([
+      "fixture/task",
+      "fixture/own-wake",
+      "fixture/working",
+      "fixture/waiting",
+    ]);
     expect(cancelled).toEqual(["fixture/linked", "fixture/direct"]);
     expect(pending).toEqual([]);
+  });
+  it("blocks the next scenario if a stop has not settled", async () => {
+    await expect(
+      clearChecks(
+        {
+          turns: async () => [],
+          tasks: async () => [{ id: "worker", title: "task", status: "active", endReason: null }],
+          checks: async () => [],
+          stopTask: async () => {},
+          cancelCheck: async () => {},
+        },
+        "fixture",
+      ),
+    ).rejects.toThrow("work still active");
   });
   it("blocks the next scenario when a schedule remains", async () => {
     await expect(
       clearChecks(
         {
+          turns: async () => [],
           tasks: async () => [],
           checks: async () => [
             {

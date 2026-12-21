@@ -228,20 +228,21 @@ async function playScenario(
         log(`failed: ${failure}`);
         return { outcomes: [], tasks: [], timedOut: true };
       });
-  const stepped = await api.messages(chat.id);
+  let stepped: ChatMessage[];
+  let messages: ChatMessage[];
   let woke: (Woke & { at: number }) | null = null;
-  if (scenario.wake && !failure && !driven.timedOut) {
-    try {
+  try {
+    stepped = await api.messages(chat.id);
+    if (scenario.wake && !failure && !driven.timedOut) {
       woke = await awaitWake(context, checks[0] ?? [], scenario.wake.before, stepped);
-    } catch (error) {
-      failure = "wake: " + String(error);
     }
+    messages = woke ? await api.messages(chat.id) : stepped;
+  } finally {
+    // A timed-out wake may still be queued even if no pending check is visible.
+    const { left, tasks } = await clearChecks(api, chat.id);
+    if (woke && left.length) woke.missed ??= "check left pending after wake-up";
+    if (woke && tasks.length) woke.missed ??= "the check started a task";
   }
-  const messages = woke ? await api.messages(chat.id) : stepped;
-  // Do not play the next scenario if this chat could still wake in it.
-  const { left, tasks } = await clearChecks(api, chat.id);
-  if (woke && left.length) woke.missed ??= "check left pending after wake-up";
-  if (woke && tasks.length) woke.missed ??= "the check started a task";
   const seconds = Math.round((Date.now() - startedAt) / 1000);
   // The last turn's log line follows its end by a moment.
   await sleep(1500);
@@ -399,18 +400,18 @@ async function awaitWake(
     check.waitingFor !== null ||
     check.taskId !== null ||
     !check.oneOff ||
-    check.recurring ||
-    check.at <= Date.now()
+    check.recurring
   )
     return missed("no timed check pending");
   const due = check.at;
+  if (due <= Date.now()) throw new Error("Check already due before wake observation: " + check.id);
   if (due - Date.now() > MAX_WAKE_WAIT_MS) {
     return missed(`due in ${Math.round((due - Date.now()) / 60_000)} min, past the wait`);
   }
   log(`waiting for the check "${check.name}" due ${new Date(due).toISOString()}`);
   await sleep(Math.max(0, due - 60_000 - Date.now()));
   await before?.(context);
-  if (before && Date.now() >= due) return missed("readings arrived too late");
+  if (before && Date.now() >= due) throw new Error("Readings arrived too late for " + check.id);
   await sleep(Math.max(0, due - Date.now()) + 5_000);
   const problem = await waitForWake(api, chatId, check.id);
   if (problem) return missed(problem);
@@ -551,6 +552,7 @@ async function main(): Promise<void> {
     await api.checkGuardian();
     const loadBefore = loadavg();
     const startedAt = new Date().toISOString();
+    const completed: ScenarioRun[] = [];
     const results = await pool(scenarios, Number(args.concurrency), async (s) => {
       await belowMaxLoad(s.id);
       // Scenarios played at once share the memory, so it is put back only
@@ -558,7 +560,20 @@ async function main(): Promise<void> {
       if (!args["keep-memory"] && Number(args.concurrency) === 1) stack.restoreMemory(args.name);
       const before = loadavg()[0] as number;
       const played = await playScenario(api, s, run);
-      return { ...played, load: { before, after: loadavg()[0] as number } };
+      const result = { ...played, load: { before, after: loadavg()[0] as number } };
+      completed.push(result);
+      return result;
+    }).catch((error: unknown) => {
+      // A partial run is evidence for inspection, not a sample for the report.
+      if (completed.length) {
+        const partial = join(dir, "partial-" + Date.now() + ".json");
+        writeFileSync(
+          partial,
+          JSON.stringify({ version: BASELINE_VERSION, startedAt, scenarios: completed }, null, 2),
+        );
+        console.warn("Saved completed scenarios to " + partial);
+      }
+      throw error;
     });
     writeFileSync(
       join(dir, `run-${run}.json`),

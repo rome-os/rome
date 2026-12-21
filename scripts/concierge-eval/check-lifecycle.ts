@@ -32,23 +32,33 @@ export async function waitForWake(
     }
     await pause(1000);
   }
-  return "wake did not settle";
+  throw new Error(
+    "Wake did not settle in " +
+      chatId +
+      " for check " +
+      checkId +
+      "; reset the disposable stack before continuing",
+  );
 }
 
 /** Only the scenario's new topic chat. Cancelling a schedule's next run would leave the rest. */
 export async function clearChecks(
-  api: Pick<Api, "tasks" | "checks" | "stopTask" | "cancelCheck">,
+  api: Pick<Api, "tasks" | "checks" | "stopTask" | "cancelCheck" | "turns">,
   chatId: string,
 ) {
   const left = await api.checks(chatId);
   const tasks = await api.tasks(chatId);
-  const scheduled = tasks.filter(
-    (task) => task.status === "later" || left.some((c) => c.taskId === task.id),
+  const toStop = tasks.filter(
+    (task) => task.status !== "ended" || left.some((c) => c.taskId === task.id),
   );
-  for (const task of scheduled) await api.stopTask(chatId, task.id);
-  const remaining = scheduled.length ? await api.checks(chatId) : left;
+  for (const task of toStop) await api.stopTask(chatId, task.id);
+  const remaining = toStop.length ? await api.checks(chatId) : left;
   for (const check of remaining) if (!check.recurring) await api.cancelCheck(chatId, check.id);
-  if (remaining.length && (await api.checks(chatId)).length)
-    throw new Error("checks still pending in " + chatId);
+  if ((await api.checks(chatId)).length) throw new Error("checks still pending in " + chatId);
+  if (
+    (await api.tasks(chatId)).some((task) => task.status !== "ended") ||
+    (await api.turns(chatId)).length
+  )
+    throw new Error("work still active in " + chatId);
   return { left, tasks };
 }

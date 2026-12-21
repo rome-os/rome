@@ -120,7 +120,7 @@ The judge reads the first reply with the local date and time of check creation. 
 
 Multiple times, ranges, unclear replies and missing judge results (including `--no-judge`) need review. The report lists them separately and never counts them as passes. The run JSON keeps the replies, schedule and extracted values for review. `--rejudge` repeats the extraction without replaying the scenario. The wording score is separate.
 
-After a scenario the driver stops scheduled tasks in its new chat and cancels remaining checks. At wake-up it waits for the scheduled run to succeed before counting 20 seconds of quiet. The two wake-up scenarios are slow: each waits for the time the Concierge chose, up to three hours, so they play only when `--only` names them. Play them one at a time, the default, since both push readings into the same store:
+After a scenario the driver stops unfinished tasks in its new chat and cancels remaining checks. At wake-up it waits for the scheduled run to succeed before counting 20 seconds of quiet. If the wake times out or work remains after cleanup, the driver stops the batch. It saves completed scenarios in a separate partial file that the report ignores. Reset the disposable stack before trying again. The two wake-up scenarios are slow: each waits for the time the Concierge chose, up to three hours, so they play only when `--only` names them. Play them one at a time, the default, since both push readings into the same store:
 
 ```bash
 pnpm concierge:baseline --config opus-low --model claude-opus-5-5 --effort low --only zh-self-check-wake,zh-self-check-stale
