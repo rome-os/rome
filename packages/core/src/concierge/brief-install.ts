@@ -18,7 +18,9 @@ import {
   BRIEF_ACTION,
   briefRoutineKey,
   briefRoutineTimes,
+  canResumeBriefTimes,
 } from "./brief-schedules.js";
+import { parseFollowRules } from "./following.js";
 import { collectBriefSources, type BriefSourceDeps } from "./brief-sources.js";
 import { localBriefContext } from "./brief-time.js";
 import type { BriefCandidate, BriefContext, BriefSlot } from "./brief.js";
@@ -44,7 +46,7 @@ export interface BriefInstallDeps {
 async function askAboutPausedBriefs(
   service: ConciergeService,
   settings: BriefInstallDeps["settings"],
-  hasMorning: boolean,
+  canResume: boolean,
 ) {
   const key = "conciergeBriefPauseAsked:guardian";
   if (await settings.get(key)) return;
@@ -54,13 +56,13 @@ async function askAboutPausedBriefs(
   if (!(await service.deps.webchatRepo.getReplyTarget(chatId, id))) {
     const language = await service.language();
     const chinese = language?.startsWith("zh");
-    const content = hasMorning
+    const content = canResume
       ? chinese
         ? "每日简报目前已暂停。要按原来的时间开启吗？回复「开启每日简报」即可。不回复就保持暂停。"
         : "Daily briefs are paused. Want to turn them on at the same times? Reply “Turn on daily briefs” or leave them paused by doing nothing."
       : chinese
-        ? "每日简报目前已暂停。开启简报需要一个上午的时间。想开启的话，你希望上午几点收到？不回复就保持暂停。"
-        : "Daily briefs are paused. To turn them on, what morning time would you like? If you don’t reply, they’ll stay paused.";
+        ? "每日简报目前已暂停。要开启的话，请选一个上午的时间，也可以再选一个晚间时间。不回复就保持暂停。"
+        : "Daily briefs are paused. To turn them on, choose one morning time and, if you like, one evening time. If you don’t reply, they’ll stay paused.";
     await service.sayAsRome(chatId, { type: "text", content }, id);
   }
   await settings.set(key, true);
@@ -85,7 +87,11 @@ export async function prepareConciergeBriefs(
   // Everyone else, admins included, gets a routine when they turn briefs on.
   // Owners of legacy digests are found by prepare itself.
   const migratedDigest = Boolean(await deps.settings.get("conciergeBriefMigrationIntro:guardian"));
-  const migration = await schedules.prepare([{ owner: "guardian", existing: migratedDigest }]);
+  const { digestTimes } = parseFollowRules(await deps.settings.get("conciergeFollowing"));
+  const migration = await schedules.prepare(
+    [{ owner: "guardian", existing: migratedDigest }],
+    digestTimes,
+  );
   if (!migration.mailLifecycleSeeded) {
     if (!newInstance) {
       const existingOwners = new Set<string>(["guardian"]);
@@ -341,12 +347,8 @@ export async function prepareConciergeBriefs(
         const times =
           row?.actionName === BRIEF_ACTION && !row.enabled ? briefRoutineTimes(row) : null;
         if (times?.length) {
-          await askAboutPausedBriefs(
-            service,
-            deps.settings,
-            times.some((time) => time < "12:00"),
-          ).catch((error) =>
-            log.warn("could not ask about paused briefs", { error: String(error) }),
+          await askAboutPausedBriefs(service, deps.settings, canResumeBriefTimes(times)).catch(
+            (error) => log.warn("could not ask about paused briefs", { error: String(error) }),
           );
         }
       }

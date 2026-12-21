@@ -17,6 +17,10 @@ export const briefRoutineKey = (owner: string, _oldSlot?: "morning" | "evening")
   `${prefix(owner)}daily`;
 const DEFAULT_TIMES = ["09:00", "18:00"];
 
+export function canResumeBriefTimes(times: readonly string[]): boolean {
+  return times.filter((time) => time < "12:00").length === 1 && times.length <= 2;
+}
+
 type RoutineRow = NonNullable<Awaited<ReturnType<RoutinesRepository["findById"]>>>;
 export function briefRoutineTimes(row: Pick<RoutineRow, "trigger">): string[] | null {
   const trigger = row.trigger as ScheduleTrigger;
@@ -139,6 +143,7 @@ export class ConciergeBriefSchedules {
   }
   async prepare(
     owners: readonly { owner: string; existing: boolean }[],
+    guardianDigestTimes: string[] = DEFAULT_TIMES,
   ): Promise<BriefScheduleState> {
     return this.serial(async () => {
       let state = await this.state();
@@ -196,6 +201,15 @@ export class ConciergeBriefSchedules {
           plan.phase = "active";
           plan.enabled = live.enabled ?? true;
           plan.times = briefRoutineTimes(live) ?? plan.times;
+          plan.trigger = live.trigger as ScheduleTrigger;
+        } else if (
+          owner === "guardian" &&
+          !plan.old.length &&
+          guardianDigestTimes.join() !== DEFAULT_TIMES.join()
+        ) {
+          // Removing the last follow deletes its digest routines but keeps the chosen times.
+          plan.times = guardianDigestTimes;
+          plan.enabled = false;
         }
         state.owners[owner] = plan;
       }
@@ -296,11 +310,7 @@ export class ConciergeBriefSchedules {
   ): Promise<{ enabled: boolean; times: string[] }> {
     if (times) {
       dailyRuleForTimes(times);
-      if (
-        !times.some((time) => time < "12:00") ||
-        times.length > 2 ||
-        new Set(times.map((time) => time < "12:00")).size !== times.length
-      )
+      if (!canResumeBriefTimes(times))
         throw new Error(
           "A morning occurrence is required; choose at most one morning and one evening time",
         );
@@ -345,8 +355,8 @@ export class ConciergeBriefSchedules {
       const trigger = row.trigger as ScheduleTrigger;
       const nextEnabled = enabled ?? row.enabled ?? false;
       const nextTimes = times ?? dailyClockTimes(trigger.rrule!, trigger.localTime)!;
-      if (nextEnabled && !nextTimes.some((time) => time < "12:00"))
-        throw new Error("An enabled brief schedule requires a morning occurrence");
+      if (nextEnabled && !canResumeBriefTimes(nextTimes))
+        throw new Error("Choose one morning occurrence and at most one evening occurrence");
       await this.deps.engine.deactivate(row.id);
       await this.deps.routines.update(row.id, {
         enabled: nextEnabled,

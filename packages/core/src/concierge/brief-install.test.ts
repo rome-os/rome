@@ -30,6 +30,7 @@ async function setup(
   existing = false,
   chats: { id: string; owner: string }[] = [],
   pausedDigest?: string,
+  digestTimes?: string[],
 ) {
   rs.useFakeTimers();
   rs.setSystemTime(new Date("2026-12-15T17:00:00Z"));
@@ -67,6 +68,7 @@ async function setup(
       },
     ],
   });
+  if (digestTimes) settings.set("conciergeFollowing", { follows: [], digestTimes });
   if (existing) settings.set("system.lastBootedVersion", "1.1.270");
   const actions: Action[] = [];
   const messages = new Map<string, { content: string; role: "assistant" }>();
@@ -192,6 +194,37 @@ describe("proactive brief installation and exits", () => {
       true,
     );
     expect(old.sayAsRome).not.toHaveBeenCalled();
+  });
+  it("keeps custom times paused after the last follow and digest routine are gone", async () => {
+    const s = await setup(true, [], undefined, ["08:00"]);
+    expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toMatchObject({
+      enabled: false,
+      trigger: { localTime: "08:00" },
+    });
+    expect(s.sayAsRome).toHaveBeenCalledTimes(1);
+    expect(await s.service.briefSchedules!.configure("guardian", true)).toEqual({
+      enabled: true,
+      times: ["08:00"],
+    });
+  });
+  it("keeps a complex saved cadence paused until the guardian picks brief times", async () => {
+    const s = await setup(true, [], undefined, ["08:00", "11:00", "18:00"]);
+    await expect(s.service.briefSchedules!.configure("guardian", true)).rejects.toThrow(
+      "morning occurrence",
+    );
+    expect(await s.service.briefSchedules!.configure("guardian", undefined)).toEqual({
+      enabled: false,
+      times: ["08:00", "11:00", "18:00"],
+    });
+  });
+  it("recognizes a question posted before a restart could save its flag", async () => {
+    const s = await setup(true, [], undefined, ["08:00"]);
+    const id = s.sayAsRome.mock.calls[0]![2]!;
+    s.messages.set(id, { role: "assistant", content: "Daily briefs are paused." });
+    s.settings.delete("conciergeBriefPauseAsked:guardian");
+    await s.restart();
+    expect(s.sayAsRome).toHaveBeenCalledTimes(1);
+    expect(s.settings.get("conciergeBriefPauseAsked:guardian")).toBe(true);
   });
   it("never opens an empty new-owner turn", async () => {
     const fresh = await setup();
