@@ -3075,15 +3075,7 @@ class AgentSessionImpl implements AgentSession {
         }
         if (event.type === "model_context_compacted") {
           sink.contextCompactions = (sink.contextCompactions ?? 0) + 1;
-          this.log.info("provider_session.compacted", {
-            sessionId: this.sessionId,
-            agentName: this.key.agentName,
-            turnId: sink.turnId,
-            provider: session.providerId,
-            model: session.model,
-            ...(event.beforeTokens !== undefined ? { beforeTokens: event.beforeTokens } : {}),
-            ...(event.afterTokens !== undefined ? { afterTokens: event.afterTokens } : {}),
-          });
+          this.logCompaction(event, session, this.sessionId, sink.turnId);
           continue;
         }
         const { msg, reasoningEffort, position } = splitProviderFacts(event);
@@ -3270,6 +3262,23 @@ class AgentSessionImpl implements AgentSession {
       this.emitStatus();
       this.onClosed();
     }
+  }
+
+  private logCompaction(
+    event: ModelContextCompactedEvent,
+    session: Pick<ModelSession, "providerId" | "model">,
+    sessionId: string,
+    turnId: string,
+  ): void {
+    this.log.info("provider_session.compacted", {
+      sessionId,
+      agentName: this.key.agentName,
+      turnId,
+      provider: session.providerId,
+      model: session.model,
+      ...(event.beforeTokens !== undefined ? { beforeTokens: event.beforeTokens } : {}),
+      ...(event.afterTokens !== undefined ? { afterTokens: event.afterTokens } : {}),
+    });
   }
 
   /** The context the thread was left at by the last turn that reported one. */
@@ -4005,7 +4014,10 @@ class AgentSessionImpl implements AgentSession {
                 forkModelTurnId = event.modelTurnId;
                 continue;
               }
-              if (event.type === "model_context_compacted") continue;
+              if (event.type === "model_context_compacted") {
+                if (forkSession) this.logCompaction(event, forkSession, forkSessionId, turnId);
+                continue;
+              }
               const { msg, reasoningEffort } = splitProviderFacts(event);
               if (msg.type === "result" || msg.type === "error") {
                 forkReasoningEffort = reasoningEffort;

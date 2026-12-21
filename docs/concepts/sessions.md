@@ -100,7 +100,7 @@ A handoff is the note a retired session writes for the session that renews it: w
 - A session that started from a handoff and that no turn has run on yet has no thread to hand off from. A setup change before its first turn gives it the new setup in place, and it keeps its handoff and the renewal it came from.
 - A handoff written for a renewal whose fresh session then fails to open is kept, in memory, and the next cold open reuses it rather than asking the retired session again.
 - A new session starts at about the size of its setup, its handoff and its recent messages (about 38,000 tokens for the Concierge). A limit near that size renews it after every turn, so the limit stays well above it.
-- A session's context size is the input of its latest model request, as the provider reports it. Each turn that reports one records it on the session. The provider [compacts](#context-compaction) a thread only well past the hard limit, so a Concierge session is renewed first.
+- A session's context size is the input of its latest model request, as the provider reports it. Each turn that reports one records it on the session. The provider [compacts](#context-compaction) a thread only well past the hard limit, so a Concierge session is renewed first unless one turn grows it past both.
 
 ## Context compaction
 
@@ -108,12 +108,12 @@ Context compaction is the provider replacing the older part of a session's threa
 
 **Contracts:**
 
-- Every session compacts at a fixed context size, whatever the model's window: `ROME_AUTO_COMPACT_WINDOW`, 400,000 tokens by default, from 100,000 to 1,000,000. Each model request reads the whole context, so its cost grows with the context and not with the window. A model with a 1M window compacts at the same point as a model with a smaller one.
-- Claude Code takes the size as its auto-compact window and compacts about 33,000 tokens below it, near 367,000 by default. Codex compacts at the size, or at 90% of the model's window when that is smaller.
+- A session compacts at a fixed context size, `ROME_AUTO_COMPACT_WINDOW` (400,000 tokens by default, from 100,000 to 1,000,000), not near its model's window. Each model request reads the whole context, so its cost grows with the context and not with the window. The size is an upper bound: a model whose window is smaller compacts near its own window.
+- Claude Code takes the size as its auto-compact window, capped at the model's window, and compacts about 33,000 tokens below it: near 367,000 by default, and near 167,000 on a 200K model. Codex compacts at the size, or at 90% of the model's window when that is smaller.
 - The provider checks before each model request, so a turn that makes many requests can compact partway through. A [full-context renewal](#handoff) is checked only when a turn ends.
-- The size sits well above the Concierge's hard limit (`SESSION_HANDOFF_HARD_CONTEXT_TOKENS`), so Rome renews a Concierge session before its provider compacts it. Set it at least about 35,000 tokens above that limit, or Claude Code compacts first.
+- The size sits well above the Concierge's hard limit (`SESSION_HANDOFF_HARD_CONTEXT_TOKENS`), so Rome renews a Concierge session before its provider compacts it, unless a single turn grows the context from under the limit past the compaction point. Set the size at least about 35,000 tokens above that limit, or Claude Code compacts first.
 - The summary may drop what the thread read before, so the turn after a compaction sends the headers and the device folder's rules file again.
-- Rome logs each compaction as `provider_session.compacted`, with the session, agent, turn, provider and model, and the context before and after it in tokens. Claude Code reports both sizes. Codex reports the size after with its next model request, so a compaction that no request follows in its turn logs only the size before. The turn's `model.turn` span counts its compactions in `context_compactions`.
+- Rome logs each compaction, a [forked turn](#forked-turns)'s included, as `provider_session.compacted`, with the session, agent, turn, provider and model, and the context before and after it in tokens. Claude Code reports both sizes. Codex reports the size after with its next model request, so a compaction that no request follows in its turn logs only the size before. The turn's `model.turn` span counts its compactions in `context_compactions`.
 
 ## Session in use
 

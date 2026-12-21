@@ -1361,6 +1361,7 @@ describe("AgentRunner", () => {
       sourceModelThreadId?: string;
       onBranch?: (branch: BranchStart) => void;
       appCatalog?: Pick<AppCatalog, "get">;
+      log?: Parameters<typeof createSessions>[0]["log"];
     } = {},
   ): Promise<AgentEvent[]> {
     const agentName = opts.agentName ?? "test-main";
@@ -1372,6 +1373,7 @@ describe("AgentRunner", () => {
     const runner = createRunner(provider, undefined, {
       keepAliveAcrossTurns: true,
       appCatalog: opts.appCatalog,
+      log: opts.log,
     });
     const first = await collectMessages(
       runner.run({
@@ -1399,6 +1401,38 @@ describe("AgentRunner", () => {
   }
 
   describe("forked turn bracketing", () => {
+    it("logs a compaction in a forked turn under the fork's session and turn", async () => {
+      const log = { info: rs.fn(), warn: rs.fn(), error: rs.fn() };
+      const messages = await runForkAgainstLiveSession(
+        () =>
+          forkSessionStub({
+            events: (async function* (): AsyncIterable<ModelSessionEvent> {
+              yield { type: "model_context_compacted", beforeTokens: 380_000, afterTokens: 42_000 };
+              yield { type: "result", reasoningEffort: "high", content: "Fork complete" };
+            })(),
+          }),
+        { log },
+      );
+
+      const start = messages.find((m) => m.type === "turn_start") as {
+        sessionId: string;
+        turnId: string;
+      };
+      const compacted = log.info.mock.calls.filter(
+        ([message]) => message === "provider_session.compacted",
+      );
+      expect(compacted.map(([, data]) => data)).toEqual([
+        expect.objectContaining({
+          sessionId: start.sessionId,
+          turnId: start.turnId,
+          provider: "mock",
+          model: "mock-model",
+          beforeTokens: 380_000,
+          afterTokens: 42_000,
+        }),
+      ]);
+    });
+
     it("drops an exact fork's tool input previews for subagent calls", async () => {
       // Only an exact fork keeps the source's subagent tools.
       const messages = await runForkAgainstLiveSession(
@@ -2419,6 +2453,7 @@ describe("AgentRunner", () => {
       sessionTools?: Parameters<typeof romeToolPorts>[0]["sessionTools"];
       stickyHeaders?: readonly string[];
       turnOpening?: TurnOpening;
+      log?: Parameters<typeof createSessions>[0]["log"];
     } = {},
   ): AgentRunner {
     const active = provider ?? mockProvider;
@@ -2428,6 +2463,7 @@ describe("AgentRunner", () => {
     const manager = createSessions(
       {
         ...managerDeps(modelResolver, turnLifecycle, options.appCatalog),
+        ...(options.log ? { log: options.log } : {}),
         ...(options.turnLinks ? { promptFacts: options.turnLinks } : {}),
         ...(options.stickyHeaders ? { stickyHeaders: options.stickyHeaders } : {}),
         ...(options.sessionTools
