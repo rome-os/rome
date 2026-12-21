@@ -3606,7 +3606,11 @@ describe("Concierge tools", () => {
     const other = await s.tool("chat_start", { title: denver, brief: "Compare in Denver" });
     expect(other.content[0].text).not.toContain("already failed to start");
     expect(s.chats.startChat).toHaveBeenCalledTimes(2);
-    const retry = await s.tool("chat_start", { title: boston, brief: "Compare in Boston" });
+    // The title alone, with a new brief, is still the same start.
+    const retry = await s.tool("chat_start", {
+      title: boston,
+      brief: "Compare Boston installation costs",
+    });
     expect(retry.content[0].text).toContain("Task chat task-1 already failed to start");
     expect(s.chats.startChat).toHaveBeenCalledTimes(2);
   });
