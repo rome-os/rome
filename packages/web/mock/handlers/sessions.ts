@@ -574,12 +574,16 @@ export function sessionQueryHandlers(
       const body = (await request.json()) as SessionMetricsRequest;
       const { sessions, ...scope } = inScope(body.scope);
       const totals: SessionMetricsResponse["totals"] = {
-        sessionCount: sessions.length,
+        sessionCount: 0,
         runCount: 0,
         usage: usage(0, 0, 0, 0, null, 0),
         outcomes: outcomes(0),
       };
-      for (const { stats } of sessions) mergeSessionStats(totals, stats);
+      for (const { stats } of sessions) {
+        if (stats.runCount === 0) continue;
+        totals.sessionCount += 1;
+        mergeSessionStats(totals, stats);
+      }
       return HttpResponse.json({
         scope,
         totals,

@@ -24,6 +24,7 @@ const CHAT = {
   id: "chat-leak",
   name: "Leak follow-up with Dana",
   createdAt: new Date().toISOString(),
+  activityAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 } as never;
 
@@ -106,6 +107,11 @@ test("counts only selected sessions active in the overview window", async () => 
     usage: { totalTokens: 158360, costedRunCount: 10 },
   });
   expect(totals.usage.costUsd).toBeCloseTo(0.3);
+});
+
+test("a chat without recorded runs contributes no sessions or cost", async () => {
+  const { totals } = await metrics(["chat-leak"]);
+  expect(totals).toMatchObject({ sessionCount: 0, runCount: 0, usage: { costUsd: null } });
 });
 
 test("keeps an unknown cost distinct from zero for an empty overview", async () => {
