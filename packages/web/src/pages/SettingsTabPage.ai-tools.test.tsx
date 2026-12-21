@@ -219,6 +219,57 @@ describe("AI Tools refresh", () => {
     expect(screen.queryByText("Connected")).toBeNull();
   });
 
+  it("refreshes the default-provider decision after saving a key while the status read is pending", async () => {
+    const staleDecision = Promise.withResolvers<Response>();
+    const postSaveStatus = Promise.withResolvers<Response>();
+    const configured = { provider: "minimax", providerName: "MiniMax", hasApiKey: true };
+    const before = {
+      provider: null,
+      signedIn: { anthropic: false, openai: false, rome_credits: false },
+      followingChats: 0,
+    };
+    const after = {
+      ...before,
+      provider: "anthropic",
+      signedIn: { ...before.signedIn, anthropic: true },
+    };
+    let saved = false;
+    let staleSignal: AbortSignal | null | undefined;
+    const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      switch (String(input)) {
+        case "/api/ai-tools/default":
+          if (saved) return ok({ defaultProvider: after });
+          staleSignal = init?.signal;
+          return staleDecision.promise;
+        case "/api/ai-tools/status":
+          if (saved) return postSaveStatus.promise;
+          return ok({ claude: { loggedIn: false }, anthropicCompatible: null });
+        case "/api/ai-tools/anthropic-compatible-providers":
+          return ok({ providers: [{ id: "minimax", name: "MiniMax", kind: "preset" }] });
+        case "/api/ai-tools/anthropic-compatible-credentials":
+          saved = true;
+          return ok({ configured });
+        default:
+          return ok({});
+      }
+    });
+    const { client } = render(<AiToolsPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "API key" }));
+    const editor = within(await screen.findByRole("dialog", { name: "Other API providers" }));
+    await editor.findByText("MiniMax");
+    await userEvent.type(editor.getByLabelText("API key"), "fixture-key");
+    await userEvent.click(editor.getByRole("button", { name: "Save key" }));
+
+    await waitFor(() => expect(client.getQueryData(["ai-tools", "default"])).toEqual(after));
+    expect(staleSignal?.aborted).toBe(true);
+    await act(async () => {
+      staleDecision.resolve(ok({ defaultProvider: before }));
+      postSaveStatus.resolve(new Response(null, { status: 503 }));
+    });
+    expect(client.getQueryData(["ai-tools", "default"])).toEqual(after);
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/ai-tools/default")).toHaveLength(2);
+  });
+
   it("waits for manual Refresh before enabling Retry after a native account change", async () => {
     const manual = Promise.withResolvers<Response>();
     let statusReads = 0;
@@ -246,6 +297,37 @@ describe("AI Tools refresh", () => {
     );
     expect(screen.queryByText("Connected")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("preserves manual Refresh when the periodic status read comes due", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    const manual = Promise.withResolvers<Response>();
+    let reads = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/refresh") return manual.promise;
+      if (url === "/api/ai-tools/status") {
+        return ++reads === 1
+          ? ok({
+              claude: { loggedIn: false },
+              codex: { loggedIn: false },
+              anthropicCompatible: null,
+            })
+          : new Response(null, { status: 503 });
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    await screen.findAllByText("Not connected");
+    await act(async () => rs.advanceTimersByTimeAsync(30 * 60 * 1000 - 1000));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await act(async () => rs.advanceTimersByTimeAsync(1000));
+    expect(reads).toBe(1);
+
+    await act(async () =>
+      manual.resolve(ok({ claude: { loggedIn: false }, codex: { loggedIn: true } })),
+    );
+    expect(screen.getByText("Connected")).toBeTruthy();
   });
 
   it.each([
@@ -303,19 +385,20 @@ describe("AI Tools refresh", () => {
   it.each([
     true,
     false,
-  ])("recovers a failed prepared provider list with manual retry=%s", async (retry) => {
+  ])("reads provider details only on editor entry with manual retry=%s", async (retry) => {
     preparePhoneSettings();
     let providerReads = 0;
-    const warmList = Promise.withResolvers<Response>();
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url === "/api/ai-tools/status") {
-        return ok({ claude: { loggedIn: false }, codex: { loggedIn: false } });
+        return ok({
+          claude: { loggedIn: false },
+          codex: { loggedIn: false },
+          anthropicCompatible: null,
+        });
       }
       if (url !== "/api/ai-tools/anthropic-compatible-providers") return ok({});
-      providerReads += 1;
-      if (providerReads === 1) return warmList.promise;
-      if (retry && providerReads === 2) return new Response(null, { status: 503 });
+      if (++providerReads === 1 && retry) return new Response(null, { status: 503 });
       return ok({
         providers: [
           { id: "minimax", name: "MiniMax", kind: "preset", baseUrl: "https://provider.example" },
@@ -325,11 +408,10 @@ describe("AI Tools refresh", () => {
     });
     render(<AiToolsPanel />);
     const button = await screen.findByRole("button", { name: "API key" });
-    await act(async () =>
-      warmList.resolve(Response.json({ error: "Unavailable" }, { status: 503 })),
-    );
+    await screen.findAllByText("Not connected");
+    expect(providerReads).toBe(0);
     act(() => window.dispatchEvent(new Event("rome:settings-open")));
-    expect(providerReads).toBe(1);
+    expect(providerReads).toBe(0);
 
     await userEvent.click(button);
     const dialog = within(await screen.findByRole("dialog", { name: "Other API providers" }));
@@ -339,40 +421,40 @@ describe("AI Tools refresh", () => {
     expect(dialog.queryByRole("alert")).toBeNull();
     await userEvent.type(dialog.getByLabelText("API key"), "fixture-key");
     expect(dialog.getByRole("button", { name: "Save key" }).hasAttribute("disabled")).toBe(false);
-    expect(providerReads).toBe(retry ? 3 : 2);
+    expect(providerReads).toBe(retry ? 2 : 1);
   });
 
-  it("restores the saved custom environment when a prepared provider list recovers", async () => {
+  it("falls back to a provider summary only once General is visible", async () => {
     preparePhoneSettings();
-    const warmList = Promise.withResolvers<Response>();
     let providerReads = 0;
     const env = { ANTHROPIC_BASE_URL: "https://provider.example" };
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
-      if (url === "/api/ai-tools/status") return ok({ claude: { loggedIn: false } });
+      if (url === "/api/ai-tools/status") {
+        return ok({ claude: { loggedIn: true, authMethod: "stored-compatible" } });
+      }
       if (url === "/api/ai-tools/default") return ok({ defaultProvider: null });
       if (url !== "/api/ai-tools/anthropic-compatible-providers") return ok({});
-      if (++providerReads === 1) return warmList.promise;
+      providerReads += 1;
       return ok({
         providers: [{ id: "custom", name: "Custom", kind: "custom" }],
         configured: { provider: "custom", providerName: "Custom", hasApiKey: true, env },
       });
     });
     render(<AiToolsPanel />);
-    const open = await screen.findByRole("button", { name: "API key" });
-    await act(async () => warmList.resolve(new Response(null, { status: 503 })));
+    await screen.findByText("API key active");
+    expect(providerReads).toBe(0);
     act(() => window.dispatchEvent(new Event("rome:settings-open")));
-    await userEvent.click(open);
+    const change = await screen.findByRole("button", { name: "Change" });
+    expect(providerReads).toBe(1);
+    await userEvent.click(change);
 
     const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
     await waitFor(() => expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({ env }));
     expect(providerReads).toBe(2);
   });
 
-  it.each([
-    false,
-    true,
-  ])("loads the current custom environment when Refresh reports a newer configuration (late list=%s)", async (lateList) => {
+  it("loads the current custom environment when Refresh reports a newer configuration", async () => {
     preparePhoneSettings();
     const before = {
       provider: "custom",
@@ -382,17 +464,14 @@ describe("AI Tools refresh", () => {
     };
     const after = { ...before, updatedAt: "2026-07-16T00:01:00.000Z" };
     const providers = [{ id: "custom", name: "Custom", kind: "custom" }];
-    const beforeEnv = { ANTHROPIC_BASE_URL: "https://old.example" };
     const afterEnv = { ANTHROPIC_BASE_URL: "https://new.example" };
-    const warmProvider = Promise.withResolvers<Response>();
     const latestProvider = Promise.withResolvers<Response>();
     const refresh = Promise.withResolvers<Response>();
-    const warmList = () => ok({ providers, configured: { ...before, env: beforeEnv } });
     let providerReads = 0;
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url === "/api/ai-tools/anthropic-compatible-providers") {
-        if (++providerReads === 1) return lateList ? warmProvider.promise : warmList();
+        providerReads += 1;
         return latestProvider.promise;
       }
       if (url === "/api/ai-tools/status") {
@@ -425,7 +504,7 @@ describe("AI Tools refresh", () => {
       ),
     );
     await screen.findByRole("button", { name: "Refresh" });
-    if (lateList) await act(async () => warmProvider.resolve(warmList()));
+    expect(providerReads).toBe(0);
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     const removeDialog = within(await screen.findByRole("dialog", { name: /^Remove .* API key/ }));
     const confirmRemove = removeDialog.getByRole("button", { name: "Remove" });
@@ -435,7 +514,7 @@ describe("AI Tools refresh", () => {
     expect(screen.queryByRole("dialog", { name: "Other API providers" })).toBeNull();
     fireEvent.click(removeDialog.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
-    await waitFor(() => expect(providerReads).toBe(2));
+    expect(providerReads).toBe(1);
     const selector = screen.getByRole("combobox", { name: "Provider" });
     expect(selector.hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Save key" }).hasAttribute("disabled")).toBe(true);
@@ -470,7 +549,7 @@ describe("AI Tools refresh", () => {
       const url = String(input);
       if (url === "/api/ai-tools/status") return ok({ ...status, anthropicCompatible: configured });
       if (url === "/api/ai-tools/anthropic-compatible-providers") {
-        if (++providerReads === 2 && action === "provider details") return stall(init?.signal);
+        if (++providerReads === 1 && action === "provider details") return stall(init?.signal);
         return ok({ providers: [{ id: "minimax", name: "MiniMax", kind: "preset" }], configured });
       }
       if (url === "/api/ai-tools/refresh") {
@@ -496,7 +575,7 @@ describe("AI Tools refresh", () => {
           false,
         ),
       );
-      expect(providerReads).toBe(3);
+      expect(providerReads).toBe(2);
     } else {
       expect((await screen.findByRole("alert")).textContent).toBe(
         "Could not refresh AI tools. Please try again.",
@@ -874,10 +953,9 @@ describe("AI Tools refresh", () => {
   });
 
   it.each([
-    [false, false],
-    [true, false],
-    [false, true],
-  ])("uses manual refresh to replace a stalled status read (General remounted=%s, provider list failed=%s)", async (remount, providerListFailed) => {
+    false,
+    true,
+  ])("uses manual refresh to replace a stalled status read (General remounted=%s)", async (remount) => {
     const status = Promise.withResolvers<Response>();
     const manual = Promise.withResolvers<Response>();
     const configured = {
@@ -893,7 +971,6 @@ describe("AI Tools refresh", () => {
         return status.promise;
       }
       if (url === "/api/ai-tools/anthropic-compatible-providers") {
-        if (providerListFailed) return new Response(null, { status: 503 });
         return ok({
           providers: [{ id: "custom", name: "Custom", kind: "custom" }],
           configured: { ...configured, env },
@@ -917,8 +994,6 @@ describe("AI Tools refresh", () => {
       await user.click(screen.getByRole("link", { name: "Connections" }));
       await user.click(screen.getByRole("link", { name: "General" }));
     }
-    if (!providerListFailed) await screen.findByRole("button", { name: "Change" });
-
     const refreshed = {
       claude: { loggedIn: true, authMethod: "stored-compatible", anthropicCompatible: configured },
       codex: {
@@ -941,11 +1016,9 @@ describe("AI Tools refresh", () => {
     expect(screen.getByText("Connected")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
     const change = screen.getByRole("button", { name: "Change" });
-    if (!providerListFailed) {
-      await user.click(change);
-      const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
-      expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({ env });
-    }
+    await user.click(change);
+    const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
+    expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({ env });
     expect(await readAiToolsStatus(client, { fresh: false })).toEqual({
       ...refreshed,
       anthropicCompatible: configured,
@@ -1574,9 +1647,11 @@ describe("AI Tools provider presentation", () => {
 
     render(<AiToolsPanel showUsage />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Change" }));
+    const change = await screen.findByRole("button", { name: "Change" });
+    expect(providerReads).toBe(0);
+    await user.click(change);
     const json = await screen.findByRole("textbox", { name: "Custom environment JSON" });
-    expect(providerReads).toBe(2);
+    expect(providerReads).toBe(1);
     expect((json as HTMLTextAreaElement).value).toContain('"ANTHROPIC_AUTH_TOKEN": "ark-key"');
     fireEvent.change(json, {
       target: { value: (json as HTMLTextAreaElement).value.replace("ep-one", "ep-two") },

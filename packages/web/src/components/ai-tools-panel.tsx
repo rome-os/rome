@@ -161,6 +161,21 @@ export interface AnthropicCompatibleConfiguredSummary {
   env?: Record<string, string>;
 }
 
+function readAnthropicProviderOptions() {
+  return fetchAiToolsWithDeadline<{
+    providers?: AnthropicCompatibleProviderSummary[];
+    configured?: AnthropicCompatibleConfiguredSummary | null;
+  }>("/api/ai-tools/anthropic-compatible-providers", {
+    fallback: "Failed to load API providers",
+  });
+}
+
+function withoutProviderEnv(configured: AnthropicCompatibleConfiguredSummary | null | undefined) {
+  if (!configured) return null;
+  const { env: _env, ...summary } = configured;
+  return summary;
+}
+
 type AnthropicEnvEditorMode = "json" | "fields";
 
 interface AnthropicEnvEntry {
@@ -829,10 +844,10 @@ export function AiToolsPanel({
     "loading",
   );
   const providerListRequest = useRef(0);
-  const latestProviderSummary = useRef<AnthropicCompatibleConfiguredSummary | null | undefined>(
-    undefined,
-  );
+  // A status response can omit the summary. An explicit null reports no saved key.
   const [configuredAnthropicProvider, setConfiguredAnthropicProvider] =
+    useState<AnthropicCompatibleConfiguredSummary | null>();
+  const [editableAnthropicProvider, setEditableAnthropicProvider] =
     useState<AnthropicCompatibleConfiguredSummary | null>(null);
   const [selectedAnthropicProvider, setSelectedAnthropicProvider] = useState("");
   const [anthropicApiKey, setAnthropicApiKey] = useState("");
@@ -877,63 +892,11 @@ export function AiToolsPanel({
     if (request === creditsRequest.current) setCreditsReadFinished(true);
   }, []);
 
-  const fetchAnthropicProviders = useCallback(async () => {
-    const request = ++providerListRequest.current;
-    const summaryAtStart = latestProviderSummary.current;
-    setProviderListStatus("loading");
-    try {
-      const data = await fetchAiToolsWithDeadline<{
-        providers?: AnthropicCompatibleProviderSummary[];
-        configured?: AnthropicCompatibleConfiguredSummary | null;
-      }>("/api/ai-tools/anthropic-compatible-providers", {
-        fallback: "Failed to load API providers",
-      });
-      if (request !== providerListRequest.current) return;
-      const configured = data.configured ?? null;
-      const latestSummary = latestProviderSummary.current;
-      // A status read can report a newer configuration while the editable details are in flight.
-      if (
-        latestSummary !== summaryAtStart &&
-        (configured && latestSummary
-          ? !configured.updatedAt || configured.updatedAt < latestSummary.updatedAt
-          : configured !== latestSummary)
-      ) {
-        setProviderListStatus("failed");
-        return;
-      }
-      const providers = Array.isArray(data.providers) ? data.providers : [];
-      setAnthropicProviders(providers);
-      setConfiguredAnthropicProvider(configured);
-      setProviderListStatus("ready");
-    } catch {
-      if (request === providerListRequest.current) setProviderListStatus("failed");
-    }
-  }, []);
-
   const readAiToolsStatus = useReadAiToolsStatus();
   const invalidateAiToolsStatus = useInvalidateAiToolsStatus();
   const patchAiToolsStatus = usePatchAiToolsStatus();
   const startStatusRefresh = useStartAiToolsStatusRefresh();
   const statusRequest = useRef(0);
-
-  const applyConfiguredProviderSummary = useCallback(
-    (next: AnthropicCompatibleConfiguredSummary | null | undefined) => {
-      if (next === undefined) return;
-      latestProviderSummary.current = next;
-      setConfiguredAnthropicProvider((current) => {
-        if (
-          next?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
-          current?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
-          next.updatedAt &&
-          next.updatedAt === current.updatedAt
-        ) {
-          return { ...next, env: current.env };
-        }
-        return next;
-      });
-    },
-    [],
-  );
 
   // `shared` takes a read made a moment ago, such as the chat card's probe
   // just before it mounted this panel; every other read asks the instance.
@@ -941,9 +904,11 @@ export function AiToolsPanel({
     async ({
       shared = false,
       reportFailure = false,
+      refreshDefault = true,
     }: {
       shared?: boolean;
       reportFailure?: boolean;
+      refreshDefault?: boolean;
     } = {}) => {
       const request = ++statusRequest.current;
       setLoadingStatus(true);
@@ -961,33 +926,35 @@ export function AiToolsPanel({
         setStatusLoaded(true);
         setStatusRefreshFailed(false);
         // A sign-in or sign-out changes which providers can be the default.
-        void invalidateDefaultProvider();
-        applyConfiguredProviderSummary(data.anthropicCompatible);
+        if (refreshDefault) void invalidateDefaultProvider();
+        if (data.anthropicCompatible !== undefined) {
+          setConfiguredAnthropicProvider(data.anthropicCompatible);
+        }
       } catch {
         if (reportFailure && request === statusRequest.current) setStatusRefreshFailed(true);
       } finally {
         if (request === statusRequest.current) setLoadingStatus(false);
       }
     },
-    [applyConfiguredProviderSummary, invalidateDefaultProvider, readAiToolsStatus],
+    [invalidateDefaultProvider, readAiToolsStatus],
   );
 
   function refreshAfterAccountChange() {
     invalidateAiToolsStatus();
-    return fetchStatus({ reportFailure: true });
+    void invalidateDefaultProvider({ cancelInFlight: true });
+    return fetchStatus({ reportFailure: true, refreshDefault: false });
   }
 
   useEffect(() => {
     fetchStatus({ shared: true }).catch(() => {
       /* ignore */
     });
-    void fetchAnthropicProviders();
     if (fetchesRomeCredits) {
       fetchRomeCredits().catch(() => {
         /* ignore */
       });
     }
-  }, [fetchStatus, fetchAnthropicProviders, fetchRomeCredits, fetchesRomeCredits]);
+  }, [fetchStatus, fetchRomeCredits, fetchesRomeCredits]);
 
   useEffect(() => {
     const refresh = () => void fetchStatus({ reportFailure: true });
@@ -1020,12 +987,43 @@ export function AiToolsPanel({
   }, [creditsReadFinished, fetchesRomeCredits, fetchedRomeCredits, fetchRomeCredits, prerendering]);
 
   useEffect(() => {
+    if (
+      prerendering ||
+      loadingStatus ||
+      refreshPending ||
+      anthropicProviderDialogOpen ||
+      configuredAnthropicProvider !== undefined
+    )
+      return;
+    let active = true;
+    void readAnthropicProviderOptions()
+      .then(({ configured }) => {
+        if (active) {
+          setConfiguredAnthropicProvider((current) =>
+            current === undefined ? withoutProviderEnv(configured) : current,
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [
+    anthropicProviderDialogOpen,
+    configuredAnthropicProvider,
+    loadingStatus,
+    prerendering,
+    refreshPending,
+  ]);
+
+  useEffect(() => {
+    if (refreshPending) return;
     const interval = window.setInterval(() => {
       void fetchStatus();
       if (fetchesRomeCredits) void fetchRomeCredits().catch(() => {});
     }, AI_TOOLS_STATUS_REFRESH_MS);
     return () => window.clearInterval(interval);
-  }, [fetchStatus, fetchRomeCredits, fetchesRomeCredits]);
+  }, [fetchStatus, fetchRomeCredits, fetchesRomeCredits, refreshPending]);
 
   function handleTerminalClose() {
     setTerminalPreset(null);
@@ -1035,32 +1033,34 @@ export function AiToolsPanel({
     });
   }
 
-  const resetCustomEnvEditor = useCallback(
-    (configured: AnthropicCompatibleConfiguredSummary | null) => {
-      const entries = configuredCustomEnvEntries(configured);
-      setAnthropicEnvEntries(entries);
-      setAnthropicEnvJson(serializeAnthropicEnvEntries(entries));
-      setAnthropicEnvEditorMode("json");
-      setAnthropicEnvError(null);
-    },
-    [],
-  );
+  function resetCustomEnvEditor(configured: AnthropicCompatibleConfiguredSummary | null) {
+    const entries = configuredCustomEnvEntries(configured);
+    setAnthropicEnvEntries(entries);
+    setAnthropicEnvJson(serializeAnthropicEnvEntries(entries));
+    setAnthropicEnvEditorMode("json");
+    setAnthropicEnvError(null);
+  }
 
-  useEffect(() => {
-    if (!anthropicProviderDialogOpen || selectedAnthropicProvider || providerListStatus !== "ready")
-      return;
-    const provider = configuredAnthropicProvider?.provider || anthropicProviders[0]?.id;
-    if (!provider) return;
-    setSelectedAnthropicProvider(provider);
-    resetCustomEnvEditor(configuredAnthropicProvider);
-  }, [
-    anthropicProviderDialogOpen,
-    anthropicProviders,
-    configuredAnthropicProvider,
-    providerListStatus,
-    resetCustomEnvEditor,
-    selectedAnthropicProvider,
-  ]);
+  async function fetchAnthropicProviders() {
+    const request = ++providerListRequest.current;
+    setProviderListStatus("loading");
+    try {
+      const data = await readAnthropicProviderOptions();
+      if (request !== providerListRequest.current) return;
+      const configured = data.configured ?? null;
+      const providers = Array.isArray(data.providers) ? data.providers : [];
+      setAnthropicProviders(providers);
+      setEditableAnthropicProvider(configured);
+      setConfiguredAnthropicProvider((current) =>
+        current === undefined ? withoutProviderEnv(configured) : current,
+      );
+      setSelectedAnthropicProvider(configured?.provider ?? providers[0]?.id ?? "");
+      resetCustomEnvEditor(configured);
+      setProviderListStatus("ready");
+    } catch {
+      if (request === providerListRequest.current) setProviderListStatus("failed");
+    }
+  }
 
   function openAnthropicProviderDialog() {
     setAnthropicProviderMessage("");
@@ -1070,21 +1070,19 @@ export function AiToolsPanel({
   }
 
   function closeAnthropicProviderDialog() {
+    providerListRequest.current++;
     setAnthropicProviderDialogOpen(false);
+    setEditableAnthropicProvider(null);
     setAnthropicApiKey("");
     setAnthropicProviderMessage("");
-    setAnthropicEnvError(null);
+    resetCustomEnvEditor(null);
   }
 
   function handleAnthropicProviderChange(provider: string) {
     setSelectedAnthropicProvider(provider);
     setAnthropicProviderMessage("");
     if (provider === CUSTOM_ANTHROPIC_PROVIDER_ID) {
-      resetCustomEnvEditor(
-        configuredAnthropicProvider?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID
-          ? configuredAnthropicProvider
-          : null,
-      );
+      resetCustomEnvEditor(editableAnthropicProvider);
     }
   }
 
@@ -1164,7 +1162,7 @@ export function AiToolsPanel({
       setStatusLoaded(true);
       setStatusRefreshFailed(false);
       const anthropicCompatible = data.claude?.anthropicCompatible;
-      applyConfiguredProviderSummary(anthropicCompatible);
+      if (anthropicCompatible !== undefined) setConfiguredAnthropicProvider(anthropicCompatible);
       // /refresh nests the summary, while shared status readers expect it at the top level.
       patchAiToolsStatus({
         claude: data.claude,
@@ -1252,10 +1250,10 @@ export function AiToolsPanel({
       const data = (await res.json()) as {
         configured?: AnthropicCompatibleConfiguredSummary | null;
       };
-      setConfiguredAnthropicProvider(data.configured ?? null);
+      setConfiguredAnthropicProvider(withoutProviderEnv(data.configured));
       setAnthropicApiKey("");
       await refreshAfterAccountChange();
-      setAnthropicProviderDialogOpen(false);
+      closeAnthropicProviderDialog();
     } catch (error) {
       setAnthropicProviderMessage(
         error instanceof Error ? error.message : t("aiTools.otherProviders.saveFailedFallback"),
@@ -1744,7 +1742,7 @@ export function AiToolsPanel({
                     value={anthropicApiKey}
                     onChange={(event) => setAnthropicApiKey(event.target.value)}
                     placeholder={
-                      configuredAnthropicProvider?.hasApiKey
+                      editableAnthropicProvider?.hasApiKey
                         ? t("aiTools.otherProviders.apiKeyPlaceholderReplace")
                         : t("aiTools.otherProviders.apiKeyPlaceholderNew")
                     }
@@ -1881,10 +1879,10 @@ export function AiToolsPanel({
                 </p>
               </div>
             )}
-            {configuredAnthropicProvider?.needsReauth && (
+            {editableAnthropicProvider?.needsReauth && (
               <p className="text-ui text-warning-fg">
                 {t("aiTools.otherProviders.needsApiKeyUpdate", {
-                  providerName: configuredAnthropicProvider.providerName,
+                  providerName: editableAnthropicProvider.providerName,
                 })}
               </p>
             )}
