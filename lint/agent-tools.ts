@@ -12,14 +12,17 @@ const CLI = "@anthropic-ai/claude-code";
 type Manifest = { dependencies: Record<string, string> };
 type Update = {
   "package-ecosystem": string;
-  directory: string;
+  directories: string[];
   allow: Array<{ "dependency-name": string }>;
+  groups?: Record<string, { patterns?: string[] }>;
   "versioning-strategy": string;
   schedule: { interval: string };
   "insecure-external-code-execution"?: string;
 };
 export type AgentToolInputs = {
   core: Manifest;
+  /** The installed agent SDK's manifest, which names the Claude Code it bundles. */
+  sdk: { version: string; claudeCodeVersion?: string };
   cli: Manifest;
   lock: { packages: Record<string, { version?: string; dependencies?: Record<string, string> }> };
   docker: string;
@@ -40,6 +43,13 @@ export function checkAgentTools(input: AgentToolInputs): string[] {
   const cliVersion = input.cli.dependencies[CLI];
   if (JSON.stringify(Object.keys(input.cli.dependencies)) !== JSON.stringify([CLI])) {
     findings.push("The image CLI manifest must contain only Claude Code");
+  }
+  if (input.sdk.version !== input.core.dependencies[SDK]) {
+    findings.push("The installed agent SDK is not the pinned one; run pnpm install");
+  } else if (input.sdk.claudeCodeVersion !== cliVersion) {
+    findings.push(
+      `The agent SDK bundles Claude Code ${input.sdk.claudeCodeVersion}, but the image ships ${cliVersion}`,
+    );
   }
   if (
     input.lock.packages[""]?.dependencies?.[CLI] !== cliVersion ||
@@ -68,27 +78,25 @@ export function checkAgentTools(input: AgentToolInputs): string[] {
   if (!input.docker.includes("codex --version") || !input.docker.includes("claude --version")) {
     findings.push("Production Docker must execute both global agent commands");
   }
-  const expected = new Map([
-    ["/", [CODEX, SDK].sort()],
-    ["/scripts/docker/agent-tools", [CLI]],
-  ]);
-  if (input.dependabot.version !== 2 || input.dependabot.updates.length !== 2) {
-    findings.push("Dependabot must define exactly the two reviewed npm scopes");
+  // One update entry, so the SDK and the image's Claude Code move in one PR.
+  const [update] = input.dependabot.updates;
+  const names = (list: string[] | undefined) => JSON.stringify([...(list ?? [])].sort());
+  const groups = Object.values(update?.groups ?? {});
+  if (
+    input.dependabot.version !== 2 ||
+    input.dependabot.updates.length !== 1 ||
+    update["package-ecosystem"] !== "npm" ||
+    names(update.directories) !== names(["/", "/scripts/docker/agent-tools"]) ||
+    names(update.allow?.map((entry) => entry["dependency-name"])) !== names([CODEX, SDK, CLI]) ||
+    update["versioning-strategy"] !== "increase" ||
+    update.schedule?.interval !== "daily" ||
+    update["insecure-external-code-execution"] === "allow"
+  ) {
+    findings.push("Dependabot must define exactly the one reviewed agent tool update");
   }
-  for (const update of input.dependabot.updates) {
-    const allowed = update.allow?.map((entry) => entry["dependency-name"]).sort();
-    if (
-      update["package-ecosystem"] !== "npm" ||
-      !expected.has(update.directory) ||
-      JSON.stringify(allowed) !== JSON.stringify(expected.get(update.directory)) ||
-      update["versioning-strategy"] !== "increase" ||
-      update.schedule?.interval !== "daily" ||
-      update["insecure-external-code-execution"] === "allow"
-    )
-      findings.push("Dependabot has an unreviewed update scope: " + update.directory);
-    expected.delete(update.directory);
+  if (groups.length !== 1 || names(groups[0].patterns) !== names([SDK, CLI])) {
+    findings.push("Dependabot must group the agent SDK and Claude Code into one PR");
   }
-  if (expected.size) findings.push("Dependabot is missing an agent tool scope");
   return findings;
 }
 
@@ -96,6 +104,7 @@ export function readAgentTools(root: string): AgentToolInputs {
   const json = (file: string) => JSON.parse(readFileSync(path.join(root, file), "utf8"));
   return {
     core: json("packages/core/package.json"),
+    sdk: json("packages/core/node_modules/@anthropic-ai/claude-agent-sdk/package.json"),
     cli: json("scripts/docker/agent-tools/package.json"),
     lock: json("scripts/docker/agent-tools/package-lock.json"),
     docker: readFileSync(path.join(root, "Dockerfile"), "utf8"),

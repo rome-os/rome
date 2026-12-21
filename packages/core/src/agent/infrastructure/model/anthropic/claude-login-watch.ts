@@ -23,8 +23,13 @@
  * Deliberately fail-open: a parser miss (CLI reword) emits nothing and sends no
  * key, so the flow degrades to the modal's "sign-in URL never arrived" timeout
  * rather than doing the wrong thing. The matchers favour stable anchors over
- * completeness.
+ * completeness. When the code prompt shows with no link read, the watcher logs
+ * one warning with the host and path of the link it saw.
  */
+
+import { createLogger } from "../../../../logger.js";
+
+const log = createLogger("claude-login");
 
 export type ClaudeLoginEvent =
   | { type: "auth_url"; url: string }
@@ -191,6 +196,26 @@ function extractAuthUrl(raw: string, text: string): string | null {
   return extractOscAuthUrl(raw) ?? extractPlainAuthUrl(text);
 }
 
+const ANY_OSC_URL = /\x1b\]8;[^\x07\x1b;]*;(https?:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/g;
+const ANY_PLAIN_URL = /https?:\/\/\S+/g;
+// A path segment this long may be a token, as in a short link's opaque id.
+const TOKEN_LIKE_SEGMENT = /[^/]{16,}/g;
+
+// Host and path of the last link in the output, the one printed above the
+// code prompt, for a log line. The query and any token-like path segment
+// never leave this function.
+function linkShape(raw: string, text: string): { host: string; path: string } | null {
+  const candidate =
+    [...raw.matchAll(ANY_OSC_URL)].at(-1)?.[1] ?? [...text.matchAll(ANY_PLAIN_URL)].at(-1)?.[0];
+  if (!candidate) return null;
+  try {
+    const url = new URL(candidate);
+    return { host: url.host, path: url.pathname.replace(TOKEN_LIKE_SEGMENT, "…") };
+  } catch {
+    return null;
+  }
+}
+
 export interface ClaudeLoginWatcher {
   push(chunk: string): void;
   dispose(): void;
@@ -210,6 +235,7 @@ export function createClaudeLoginWatcher(
   // URL) split across PTY chunks without per-chunk bookkeeping.
   let raw = "";
   let urlEmitted = false;
+  let missWarned = false;
   let errorsEmitted = 0;
   let latestText = "";
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -293,6 +319,16 @@ export function createClaudeLoginWatcher(
           clearRetryTimer();
           emit({ type: "auth_url", url });
         }
+      }
+
+      // The CLI asks for the code only after it printed the sign-in link, so a
+      // visible prompt with no link read means the CLI changed the link's shape.
+      if (!urlEmitted && !missWarned && PASTE_CODE_PROMPT.test(latestText)) {
+        missWarned = true;
+        log.warn(
+          "Claude login asked for a code but no sign-in link was recognized",
+          linkShape(raw, latestText) ?? { host: null, path: null },
+        );
       }
 
       // Auto-advance the first-run wizard. Each screen pre-selects the option we

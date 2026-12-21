@@ -6,6 +6,7 @@ function fixture(): AgentToolInputs {
     core: {
       dependencies: { "@openai/codex": "0.171.0", "@anthropic-ai/claude-agent-sdk": "0.3.293" },
     },
+    sdk: { version: "0.3.293", claudeCodeVersion: "2.1.293" },
     cli: { dependencies: { "@anthropic-ai/claude-code": "2.1.293" } },
     lock: {
       packages: {
@@ -31,19 +32,18 @@ function fixture(): AgentToolInputs {
       updates: [
         {
           "package-ecosystem": "npm",
-          directory: "/",
+          directories: ["/", "/scripts/docker/agent-tools"],
           schedule: { interval: "daily" },
           allow: [
             { "dependency-name": "@openai/codex" },
             { "dependency-name": "@anthropic-ai/claude-agent-sdk" },
+            { "dependency-name": "@anthropic-ai/claude-code" },
           ],
-          "versioning-strategy": "increase",
-        },
-        {
-          "package-ecosystem": "npm",
-          directory: "/scripts/docker/agent-tools",
-          schedule: { interval: "daily" },
-          allow: [{ "dependency-name": "@anthropic-ai/claude-code" }],
+          groups: {
+            "claude-code": {
+              patterns: ["@anthropic-ai/claude-agent-sdk", "@anthropic-ai/claude-code"],
+            },
+          },
           "versioning-strategy": "increase",
         },
       ],
@@ -52,8 +52,30 @@ function fixture(): AgentToolInputs {
 }
 
 describe("agent tool update boundaries", () => {
-  it("allows independent Claude SDK and CLI versions", () => {
+  it("accepts the reviewed setup", () => {
     expect(checkAgentTools(fixture())).toEqual([]);
+  });
+  it("rejects an image Claude Code that differs from the SDK's", () => {
+    const input = fixture();
+    input.sdk = { version: "0.3.294", claudeCodeVersion: "2.1.294" };
+    input.core.dependencies["@anthropic-ai/claude-agent-sdk"] = "0.3.294";
+    expect(checkAgentTools(input)).toContain(
+      "The agent SDK bundles Claude Code 2.1.294, but the image ships 2.1.293",
+    );
+  });
+  it("rejects an installed SDK that is not the pinned one", () => {
+    const input = fixture();
+    input.core.dependencies["@anthropic-ai/claude-agent-sdk"] = "0.3.294";
+    expect(checkAgentTools(input)).toContain(
+      "The installed agent SDK is not the pinned one; run pnpm install",
+    );
+  });
+  it("rejects SDK and Claude Code updates in separate PRs", () => {
+    const input = fixture();
+    input.dependabot.updates[0].groups = {};
+    expect(checkAgentTools(input)).toContain(
+      "Dependabot must group the agent SDK and Claude Code into one PR",
+    );
   });
   it("allows a Codex bump without another Docker pin", () => {
     const input = fixture();
@@ -93,7 +115,9 @@ describe("agent tool update boundaries", () => {
   it("rejects unrelated dependencies and wildcard update rules", () => {
     const input = fixture();
     input.dependabot.updates[0].allow.push({ "dependency-name": "*" });
-    expect(checkAgentTools(input)).toContain("Dependabot has an unreviewed update scope: /");
+    expect(checkAgentTools(input)).toContain(
+      "Dependabot must define exactly the one reviewed agent tool update",
+    );
   });
   it("rejects missing Docker links", () => {
     const input = fixture();
