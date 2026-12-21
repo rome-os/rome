@@ -3892,8 +3892,6 @@ async function main() {
     clearInterval(journalCleanupInterval);
     shutdownLog.info("journal cleanup timer stopped");
 
-    shutdownLog.info("App connection cleanup timer stopped");
-
     favorDispatchRunner.stop();
     shutdownLog.info("favor dispatch runner stopped");
 

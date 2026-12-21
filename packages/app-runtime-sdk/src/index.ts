@@ -2752,8 +2752,11 @@ export interface AppConnectionErrorBody {
     | "connection_unhealthy"
     | "invalid_input"
     | "request_id_required"
+    /** No longer returned. */
     | "request_id_conflict"
+    /** No longer returned. */
     | "request_in_progress"
+    /** No longer returned. */
     | "rate_limited"
     | "outcome_unknown"
     | "provider_error";
@@ -2773,6 +2776,7 @@ export class AppConnectionError extends Error {
 export type AppConnectionInvokeResult<T = unknown> =
   | { status: "ok"; executionId: string; data?: T }
   | {
+      /** No longer returned: Core does not deduplicate writes. */
       status: "duplicate";
       executionId: string;
       outcome: "succeeded" | "failed";
@@ -2795,7 +2799,8 @@ export interface AppConnectionsCapability {
     identity: string;
     operation: string;
     input?: unknown;
-    /** Required for writes; must contain 8–200 characters. Reusing it never repeats the effect. */
+    /** Required for writes; must contain 8–200 characters. Core passes it to the
+     *  provider but does not deduplicate: a retried write may repeat its effect. */
     requestId?: string;
   }): Promise<AppConnectionInvokeResult<T>>;
 }

@@ -122,13 +122,10 @@ per-app grant, approval, or audit.
   `operations` take the identity a `list` summary names. Their pages and payloads are
   bounded.
 - Core validates the input against the operation schema before execution.
-- A write requires a stable request id. Reusing it within the seven-day retention
-  window never repeats the effect, and an interrupted write whose provider outcome is
-  unknown is not retried automatically. A duplicate of a failed write includes the
-  original structured error code. Request ids on reads are ignored.
-- Invocation runs through the Action engine for tracing, as `core:app_connection_read`
-  or `core:app_connection_write`, attributed to the calling App.
-- Calls are rate-limited per App.
+- A write requires a request id, which Core passes to the provider. Core does not
+  deduplicate writes, so retrying one may repeat its effect. A write whose provider
+  outcome is unknown returns `outcome_unknown` and is not retried automatically.
+  Request ids on reads are ignored.
 - This boundary governs supported runtime paths in the trusted-plugin model. It is not
   a sandbox against arbitrary code already executing in the Core process.
 
