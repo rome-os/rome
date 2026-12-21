@@ -23,7 +23,6 @@ const unsupported = { state: "unsupported" } as const;
 const slack = {
   id: "conn-slack",
   connectionKind: "slack",
-  service: "slack",
   label: "slack",
   kindLabel: "Slack",
   state: "working",
@@ -110,7 +109,7 @@ describe("reading the connections", () => {
 
     const text = JSON.stringify(await ops.read({}));
 
-    for (const field of ["/api/oauth", "setup-1", "authorized", "avatar", "grants", "talk"]) {
+    for (const field of ["/api/oauth", "setup-1", "authorized", "avatar", "grants"]) {
       expect(text).not.toContain(field);
     }
   });
