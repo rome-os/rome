@@ -95,7 +95,7 @@ function openPhoneSettings(
   }: {
     pendingChatDrafts?: Promise<void>;
     nativeClose?: boolean;
-    reply?: (url: string, init?: RequestInit) => Response | undefined;
+    reply?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined;
   } = {},
 ) {
   rs.spyOn(navigator, "userAgent", "get").mockReturnValue(
@@ -233,10 +233,18 @@ it.each(["direct", "prepared"])("hands a %s Settings close to the native sheet",
   );
 });
 
-it.each(["web", "host"])("cancels a waiting add-account setup on %s dismissal", async (source) => {
-  const route = "/settings/connections/feishu";
+const feishuRoute = "/settings/connections/feishu";
+const platformUrl = "https://provider.example/connect";
+
+function startedAccountSetup() {
+  return Response.json({
+    cid: "new-account",
+    state: { status: "awaiting-redirect", url: platformUrl },
+  });
+}
+
+async function startAddAccount(start: Response | Promise<Response>) {
   const cancel = rs.fn();
-  const platformUrl = "https://provider.example/connect";
   const platformPage = rs.spyOn(window, "open").mockReturnValue({} as Window);
   const { fetch } = openPhoneSettings("/settings/general?romePrerender=1", {
     nativeClose: true,
@@ -247,12 +255,7 @@ it.each(["web", "host"])("cancels a waiting add-account setup on %s dismissal", 
           connections: [],
         });
       }
-      if (url.endsWith("/start")) {
-        return Response.json({
-          cid: "new-account",
-          state: { status: "awaiting-redirect", url: platformUrl },
-        });
-      }
+      if (url.endsWith("/start")) return start;
       if (url === "/api/setups/new-account/cancel") {
         cancel(screen.getByLabelText("Dashboard location").textContent);
         return Response.json({ state: { status: "cancelled" } });
@@ -263,30 +266,80 @@ it.each(["web", "host"])("cancels a waiting add-account setup on %s dismissal", 
   act(() => {
     window.dispatchEvent(
       new CustomEvent("rome:host-navigate", {
-        detail: { path: route, replace: true, settingsNavigationId: "connection" },
+        detail: { path: feishuRoute, replace: true, settingsNavigationId: "connection" },
       }),
     );
   });
   const add = await screen.findByRole("button", { name: "Add another account" });
   act(() => window.dispatchEvent(new Event("rome:settings-open")));
   fireEvent.click(add);
+  return { cancel, fetch, platformPage };
+}
+
+it.each(["web", "host"])("cancels a waiting add-account setup on %s dismissal", async (source) => {
+  const { cancel, fetch, platformPage } = await startAddAccount(startedAccountSetup());
   await waitFor(() => expect(platformPage).toHaveBeenCalledWith(platformUrl, "_blank"));
 
   if (source === "web") fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));
   else {
     act(() => {
       window.dispatchEvent(new Event("rome:host-close-settings"));
-      expect(cancel.mock.calls).toEqual([[route]]);
+      expect(cancel.mock.calls).toEqual([[feishuRoute]]);
     });
   }
-  expect(cancel.mock.calls).toEqual([[route]]);
+  expect(cancel.mock.calls).toEqual([[feishuRoute]]);
   expect(fetch).toHaveBeenCalledWith(
     "/api/setups/new-account/cancel",
     expect.objectContaining({ method: "POST", keepalive: true }),
   );
   expect(screen.getByLabelText("Dashboard location").textContent).toBe(
-    `${route}#rome-close-settings`,
+    `${feishuRoute}#rome-close-settings`,
   );
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
   expect(fetch).not.toHaveBeenCalledWith("/api/chat/sessions/concierge/read", expect.anything());
+});
+
+it.each([
+  "web",
+  "host",
+])("cancels an add-account setup that answers during %s dismissal", async (source) => {
+  const start = Promise.withResolvers<Response>();
+  const { cancel, fetch, platformPage } = await startAddAccount(start.promise);
+
+  if (source === "web") fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));
+  else act(() => window.dispatchEvent(new Event("rome:host-close-settings")));
+
+  expect(screen.queryByRole("button", { name: "Close Settings" })).toBeNull();
+  expect(screen.getByLabelText("Dashboard location").textContent).toBe(feishuRoute);
+  expect(cancel).not.toHaveBeenCalled();
+
+  await act(async () => start.resolve(startedAccountSetup()));
+
+  expect(cancel.mock.calls).toEqual([[feishuRoute]]);
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/setups/new-account/cancel",
+    expect.objectContaining({ method: "POST", keepalive: true }),
+  );
+  expect(screen.getByLabelText("Dashboard location").textContent).toBe(
+    `${feishuRoute}#rome-close-settings`,
+  );
+  expect(platformPage).not.toHaveBeenCalled();
+});
+
+it("acknowledges native dismissal when an add-account start stalls", async () => {
+  const start = Promise.withResolvers<Response>();
+  await startAddAccount(start.promise);
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+  try {
+    act(() => window.dispatchEvent(new Event("rome:host-close-settings")));
+    expect(screen.getByLabelText("Dashboard location").textContent).toBe(feishuRoute);
+    act(() => rs.advanceTimersByTime(400));
+    expect(screen.getByLabelText("Dashboard location").textContent).toBe(
+      `${feishuRoute}#rome-close-settings`,
+    );
+  } finally {
+    rs.useRealTimers();
+    await act(async () => start.resolve(new Response(null, { status: 503 })));
+  }
 });

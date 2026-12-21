@@ -101,6 +101,18 @@ export interface SetupStart {
 
 export type SetupStartResult = { ok: true; start: SetupStart } | { ok: false; error: string };
 
+const cancellableSetupStarts = new Set<Promise<void>>();
+
+export function trackCancellableSetupStart(start: Promise<void>): void {
+  cancellableSetupStarts.add(start);
+  const forget = () => cancellableSetupStarts.delete(start);
+  void start.then(forget, forget);
+}
+
+export function waitForCancellableSetupStarts(): Promise<unknown> | undefined {
+  if (cancellableSetupStarts.size > 0) return Promise.allSettled(cancellableSetupStarts);
+}
+
 /** Start or re-attach a setup for one grant. `idOrKind` is the connection
  *  id, or the bare connection kind for a never-connected connection kind (the terminal
  *  grant mints the row). With `another`, `idOrKind` is the connection kind and

@@ -3,9 +3,12 @@ import { flushSync } from "react-dom";
 import { type Location, matchPath, useLocation, useNavigate } from "react-router-dom";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { inPhoneAppWebView, settingsNavigation } from "@/lib/settings-prerender";
+import { waitForCancellableSetupStarts } from "@/lib/setup-api";
 
 type Backdrop = Pick<Location, "pathname" | "search" | "hash" | "state" | "key">;
 const NATIVE_CLOSE_HASH = "#rome-close-settings";
+// Leave time for the host to process the signal within its 500 ms deadline.
+const NATIVE_CLOSE_CLEANUP_MS = 400;
 
 function isSettingsPath(pathname: string): boolean {
   return pathname === "/settings" || pathname.startsWith("/settings/");
@@ -79,7 +82,27 @@ export function useSettingsBackdrop() {
   useEffect(() => {
     if (!nativeDismissal || location.key !== nativeDismissal.key) return;
     const { pathname, search, state } = nativeDismissal;
-    navigate({ pathname, search, hash: NATIVE_CLOSE_HASH }, { replace: true, state });
+    const acknowledge = () =>
+      navigate({ pathname, search, hash: NATIVE_CLOSE_HASH }, { replace: true, state });
+    const pending = waitForCancellableSetupStarts();
+    if (!pending) {
+      acknowledge();
+      return;
+    }
+
+    let active = true;
+    const finish = () => {
+      if (!active) return;
+      active = false;
+      clearTimeout(timeout);
+      acknowledge();
+    };
+    const timeout = setTimeout(finish, NATIVE_CLOSE_CLEANUP_MS);
+    void pending.then(finish);
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+    };
   }, [location.key, nativeDismissal, navigate]);
 
   return {
