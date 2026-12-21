@@ -389,6 +389,27 @@ describe("claude login watcher on the short sign-in link", () => {
     expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
   });
 
+  it("reads the link from the hyperlink target when the visible text is cut short", () => {
+    const { events, watcher } = collect();
+    watcher.push(
+      `\x1b]8;id=ibmvfj;${SHORT_URL}\x07${SHORT_URL.slice(0, 50)}\x1b]8;;\x07\r\r\n` +
+        "\x1b[2GPaste\x1b[8Gcode\x1b[13Ghere\r\r\n",
+    );
+    expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
+  });
+
+  it.each([
+    "\r\r\n",
+    "\r",
+    "\r\r",
+  ])("waits out a plain link cut at a row end (%j) until the rest arrives", (rowEnd) => {
+    const { events, watcher } = collect();
+    watcher.push(`Use the URL below to sign in\r\r\n${SHORT_URL.slice(0, 60)}${rowEnd}`);
+    expect(events).toEqual([]);
+    watcher.push(`${SHORT_URL.slice(60)}\r\r\n\r\r\nPaste code here if prompted\r\n`);
+    expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
+  });
+
   it("ignores the link without its token", () => {
     const { events, watcher } = collect();
     watcher.push("https://claude.ai/oauth/authorize?\r\r\n\r\r\nPaste code here if prompted\r\n");

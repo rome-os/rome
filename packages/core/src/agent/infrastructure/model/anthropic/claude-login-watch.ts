@@ -135,7 +135,7 @@ function extractPlainAuthUrl(text: string): string | null {
 
   // The TUI often emits CRCRLF for a rendered line ending. Collapse that to one
   // logical line break while preserving true blank lines as "\n\n" terminators.
-  const lines = text.slice(start).replace(/\r+\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  const lines = text.slice(start).replace(/\r+\n/g, "\n").replace(/\r+/g, "\n").split("\n");
 
   let candidate = "";
   let sawTerminator = false;
@@ -145,9 +145,11 @@ function extractPlainAuthUrl(text: string): string | null {
 
     if (line === "") {
       // A blank line after any URL characters means the URL block is complete.
-      // If it is a trailing newline after a complete single-line URL, that is
-      // also safe to treat as complete; incomplete wrapped URLs fail validation.
-      if (candidate) sawTerminator = true;
+      // The empty piece after the output's last line break is no blank line: a
+      // chunk can end at a row end in the middle of a wrapped URL, and a short
+      // link's opaque token cannot tell a cut-off from a whole one. Wait for
+      // the output that follows.
+      if (candidate && index < lines.length - 1) sawTerminator = true;
       break;
     }
 
