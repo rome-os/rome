@@ -384,7 +384,8 @@ export type MailboxRead = "not_mine" | "rejected" | MailboxContents;
 export interface RuntimeKit {
   readonly connectionId: ConnectionId;
   /** Write-through custody (Baileys). Updates the grant's stored credential
-   *  material IN PLACE: no epoch rebuild, no state change, no onUnlocked. */
+   *  material IN PLACE: no epoch rebuild, no state change, no onUnlocked.
+   *  A failed save is tried again until it lands; settles once it has. */
   persist(material: SecretRecord): Promise<void>;
   registerIngress(handler: (input: unknown) => Promise<unknown>): () => void;
   /** Reads this connection's requests from the instance's relay mailbox.

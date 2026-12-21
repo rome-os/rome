@@ -24,7 +24,7 @@ import {
   makeRecordingSleep,
 } from "./test-fixtures.js";
 import type { ConnectionsRepository } from "./repository.js";
-import type { Credential } from "./types.js";
+import type { Credential, RuntimeKit } from "./types.js";
 
 // Ledger factory — a fresh drizzle-backed ledger per test
 
@@ -1390,6 +1390,98 @@ describe("disconnect takes back access at the platform", () => {
       await rs.advanceTimersByTimeAsync(26_000);
       expect(outcome).toEqual({ notTakenBack: "no answer within 6s" });
       expect(registry.find("fake-oauth-provider")).toHaveLength(0);
+    } finally {
+      rs.useRealTimers();
+      close();
+    }
+  });
+});
+
+describe("rotated material", () => {
+  /** A ledger that refuses `failures()` saves of the rotated token, then
+   *  saves it. */
+  function ledgerFailingRotation(failures: () => number) {
+    const { db, close } = createTestDb();
+    let refused = 0;
+    class FailingLedger extends DrizzleConnectionsRepository {
+      override save(...args: Parameters<DrizzleConnectionsRepository["save"]>) {
+        const material = args[1].grant.credential?.material;
+        const rotated = material?.kind === "inline" && material.record.token === "rotated-token";
+        if (rotated && refused < failures()) {
+          refused++;
+          throw new Error("LEDGER_WRITE_FAILED");
+        }
+        super.save(...args);
+      }
+    }
+    return { ledger: new FailingLedger(db), close, refused: () => refused };
+  }
+
+  /** The paste-talk kind whose talker hands its kit to `kitOf`, and calls
+   *  `onStop` when it stops. */
+  function talkWithKit(onStop: (kit: RuntimeKit) => Promise<void> = async () => {}) {
+    const fx = makePasteTalk();
+    let kit: RuntimeKit | null = null;
+    const build = fx.descriptor.capabilities.talker!.build;
+    fx.descriptor.capabilities.talker = {
+      build(cred, given) {
+        kit = given;
+        const talker = build(cred, given);
+        return { ...talker, stop: () => onStop(given) };
+      },
+    };
+    return { ...fx, kit: () => kit! };
+  }
+
+  it("saves rotated material again until a save lands", async () => {
+    const { ledger, close, refused } = ledgerFailingRotation(() => 2);
+    try {
+      const fx = talkWithKit();
+      const registry = new ConnectionRegistry({
+        repository: ledger,
+        backoff: { baseMs: 1, maxMs: 1 },
+      });
+      registry.register(fx.descriptor);
+      const conn = await registry.connect("fake-telegram");
+      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+
+      await fx.kit().persist({ token: "rotated-token" });
+
+      expect(refused()).toBe(2);
+      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+        kind: "inline",
+        record: { token: "rotated-token" },
+      });
+      expect(conn.auth.grants().bot).toBe("authorized");
+    } finally {
+      close();
+    }
+  });
+
+  it("stops within 5s when the last rotated material never saves", async () => {
+    const { ledger, close } = ledgerFailingRotation(() => Number.POSITIVE_INFINITY);
+    try {
+      const fx = talkWithKit((kit) => kit.persist({ token: "rotated-token" }));
+      const registry = new ConnectionRegistry({
+        repository: ledger,
+        backoff: { baseMs: 1_000, maxMs: 1_000 },
+      });
+      registry.register(fx.descriptor);
+      const conn = await registry.connect("fake-telegram");
+      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      rs.useFakeTimers();
+      let stopped = false;
+      void registry.stopAll().then(() => {
+        stopped = true;
+      });
+      await rs.advanceTimersByTimeAsync(4_999);
+      expect(stopped).toBe(false);
+      await rs.advanceTimersByTimeAsync(1);
+      expect(stopped).toBe(true);
+      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+        kind: "inline",
+        record: { token: "fake-bot-token" },
+      });
     } finally {
       rs.useRealTimers();
       close();

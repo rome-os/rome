@@ -6,6 +6,7 @@ import type { DrizzleTx } from "../db/index.js";
 import { createLogger, type Logger } from "../logger.js";
 import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
+import { saveUntilLanded } from "./actor/rotated-save.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
 import { ConnectionStore } from "./connection-store.js";
@@ -178,6 +179,9 @@ interface RegisteredDescriptor {
  *  three tries and the 1 and 2 s between them end within 26 s. */
 const DRAIN_TIMEOUT_MS = 5 * 1000;
 const TAKE_BACK_TIMEOUT_MS = 6 * 1000;
+/** How long Rome, as it stops, waits for each capability to stop, which
+ *  includes saving the material it last rotated. */
+const STOP_TIMEOUT_MS = 5 * 1000;
 
 /** What a guardian's disconnect answers: why the platform may still hold the
  *  access, when taking it back failed. */
@@ -1558,7 +1562,12 @@ class ConnectionImpl implements Connection {
       if (!epoch) continue;
       epoch.dead = true;
       epoch.backoffGen++; // cancel any in-flight backoff loop
-      await this.stopInstanceAwaiting(slot, epoch);
+      if (!(await within(this.stopInstanceAwaiting(slot, epoch), STOP_TIMEOUT_MS))) {
+        this.log.warn("a capability did not stop in time; Rome stops without it", {
+          connectionId: this.id,
+          capability: slot.kind,
+        });
+      }
       slot.epoch = null;
       slot.messageHandlers = [];
       slot.eventHandlers = [];
@@ -1586,14 +1595,28 @@ class ConnectionImpl implements Connection {
   }
 
   /** The kit a capability built on the credential `ticket` gets. persist
-   *  saves rotated material as a turn of the group's mailbox. */
+   *  saves rotated material as a turn of the group's mailbox, and tries a
+   *  failed save again until it lands. While Rome stops it waits at most
+   *  {@link STOP_TIMEOUT_MS} for that: the next boot finds the old material
+   *  refused at its first use, and the connection broken. */
   private makeKit(ticket: number): RuntimeKit {
     return {
       connectionId: this.id,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       persist: (material: SecretRecord) =>
-        this.registry.inGroup(this.connectionKind, () => this.rotate(ticket, material)),
+        this.registry.besideGroup(
+          this.connectionKind,
+          saveUntilLanded(
+            () => this.registry.inGroup(this.connectionKind, () => this.rotate(ticket, material)),
+            this.registry.getBackoff(),
+            (error) =>
+              this.log.warn("rotated material was not saved; trying again", {
+                connectionId: this.id,
+                error: errMsg(error),
+              }),
+          ),
+        ),
     };
   }
 

@@ -47,9 +47,9 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
   A disconnect operation waits at most 5 s for the transports to stop, then tries up to three times, 1 and 2 s apart, each try waiting at most 6 s for the platform: 26 s in all, inside the 30 s the iOS and Android apps wait for a disconnect. A try that finds nothing left at the platform counts as done. When all three fail, the operation still ends, and the disconnect carries why the platform may still hold access.
 
-  Rotation ends a running renewal because that renewal's answer would overwrite the new material; it keeps the credential's ticket because the capability that rotated keeps running on it. A renewal tries again after 1, 2 and 4 s while the platform cannot answer, and counts as unavailable after that or after 30 s. Any other refusal, including one before the credential expires, breaks the connection.
+  Rotation ends a running renewal because that renewal's answer would overwrite the new material; it keeps the credential's ticket because the capability that rotated keeps running on it. A rotated credential whose save fails is sent again, 1 s later and then doubling up to 60 s, until it is saved: the platform has already retired the old material, so the failed save cannot count as nothing happened. While Rome stops, it waits at most 5 s for each capability to stop, its last save included; a save that never landed leaves the old material, which the platform refuses at its first use after boot, and the connection breaks. A renewal tries again after 1, 2 and 4 s while the platform cannot answer, and counts as unavailable after that or after 30 s. Any other refusal, including one before the credential expires, breaks the connection.
 
-- **Memory is never newer than the store, and the store never newer than the platform.** A write that fails means nothing happened.
+- **Memory is never newer than the store, and the store never newer than the platform.** A write that fails means nothing happened, except a rotated credential's: the platform made that change already, so it is saved again until it lands.
 - **Any request to a platform may get no answer.** A connection never waits for one to decide what to do next.
 
 ## Behavior at the edges
@@ -73,7 +73,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 4. **Design for the worst case that cannot be avoided: any request may vanish.** A result never seen counts as never happened, and is retried later. A finding that reaches the same end another way, such as a renewal answer lost at shutdown, is accepted.
 5. **Defend only against what cannot be avoided.** A platform that breaks its own contract is fixed in its kind, not guarded against here.
 6. **The state machine knows nothing of a kind.** Each kind gives a renewer and a disconnect operation, and the machine treats every kind the same.
-7. **Storage is the layer below.** The machine decides when to save, what and in which order; the store promises that each save is whole or not at all. The copies a consumer outside Rome reads (token files, `gh`'s login) follow the database in order without the turn waiting.
+7. **Storage is the layer below.** The machine decides when to save, what and in which order; the store promises that each save is whole or not at all, and that a save tried again eventually lands. The copies a consumer outside Rome reads (token files, `gh`'s login) follow the database in order without the turn waiting.
 8. **Every background operation has an end.** A renewal ends as unavailable after its retries or 30 s. A disconnect operation ends after three tries, with a warning when none took the access back.
 9. **One connection, one machine.** Replacing one account with another is the guardian's two steps, a disconnect and a connect, never a cell that ends one connection and starts another.
 10. **Boot is a message.** Rome reads only the store at boot and sends each connection a boot event, so a restart, a failed delete and a guardian's disconnect all reach "a disconnect operation is running" by the same cell.
