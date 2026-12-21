@@ -130,6 +130,8 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 
 - **A team message that waits behind an outside event's turn rides that turn's restart.** A restart while it waits replays it in the event's continuation, with limited tools, before its own turn starts.
 
+- **A signed-in visitor of a shared app counts as the team when an app's action runs an agent for them.** The tier reads the visitor kind of the person, as the turn's actor did before tiers, and does not ask the allow-list again. A visitor's own chat runs the app-only agent, whose tools are the app's.
+
 - **Dream still reads Rome's own words about what someone outside the team said.** It drops the outsider's line, but keeps Rome's reply to it and every line with no sender, such as an alert or a task's report, and a removed member's earlier lines count as the team's. The Concierge is told never to keep such words, and Dream reads collected mail on its own by design.
 
 - **An open live connection is asked about once, when it opens.** A member who is removed while the dashboard is open keeps that connection until it closes.
