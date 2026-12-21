@@ -144,6 +144,12 @@ protocol RomeBackend: AnyObject, Sendable {
     /// `GET /chat/sessions/:id/outputs`: the files chat `chatId`'s agent
     /// wrote or showed, a Concierge chat's task chats' included, newest first.
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse
+    /// `POST /chat/sessions/:id/outputs/:outputId/share`: makes a link to the
+    /// output's file, or with `update` gives the file's link a copy of the
+    /// file as it is now, keeping its address. Sharing a file that already
+    /// has a link without `update` answers that link as it is.
+    /// docs/domains/chats.md#share-link
+    func shareOutput(chatId: String, outputId: String, update: Bool) async throws -> OutputShareResult
     /// A file a chat links to (`/projects/download`, `/memory/download` or an
     /// asset) or an output's `contentUrl`, as large as an output may be, in a
     /// file on this phone under its own name. Kept for the next time it opens
@@ -280,7 +286,8 @@ protocol RomeBackend: AnyObject, Sendable {
     /// the share after the first turn.
     func shareChat(sessionId: String, turnIds: [String], agentName: String?) async throws -> ChatShareLink
     /// Every live share link of the signed-in person, across their chats,
-    /// newest first, each with its chat's name.
+    /// newest first, each with its chat's name: chat links and file links,
+    /// without a kind this build does not know.
     func allShares() async throws -> [ChatShareLink]
     /// Revokes a share link: it stops opening.
     func revokeShare(id: String) async throws
@@ -570,6 +577,13 @@ final class LiveBackend: RomeBackend {
 
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse {
         try await client.get("/chat/sessions/\(escape(chatId))/outputs")
+    }
+
+    func shareOutput(chatId: String, outputId: String, update: Bool) async throws -> OutputShareResult {
+        // Raw, as a 409 carries the link the file already has.
+        let body = try JSONEncoder().encode(JSONValue.object(["update": .bool(update)]))
+        let reply = try await client.raw("POST", "/chat/sessions/\(escape(chatId))/outputs/\(escape(outputId))/share", json: body)
+        return try OutputShareResult.of(reply, update: update)
     }
 
     func linkedFile(_ file: LinkedFile) async throws -> URL {
@@ -882,7 +896,8 @@ final class LiveBackend: RomeBackend {
     }
 
     func allShares() async throws -> [ChatShareLink] {
-        try await client.get("/chat/shares")
+        let links: [ChatShareLink] = try await client.get("/chat/shares")
+        return links.filter(\.known)
     }
 
     func revokeShare(id: String) async throws {
@@ -1001,6 +1016,8 @@ extension RomeBackend {
     func deleteListedRoutine(chatId: String, routineId: String) async throws { throw APIError.notFound }
     func setListedBriefEnabled(chatId: String, enabled: Bool) async throws { throw APIError.notFound }
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse { ChatOutputsResponse(outputs: []) }
+    /// Test doubles share no files.
+    func shareOutput(chatId: String, outputId: String, update: Bool) async throws -> OutputShareResult { throw APIError.notFound }
     /// Demo data and test doubles hold the file as it is.
     func asset(path: String, width: Int?) async throws -> Data { try await asset(path: path) }
     /// Demo data and test doubles belong to no account.

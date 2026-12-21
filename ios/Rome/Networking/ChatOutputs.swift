@@ -59,6 +59,55 @@ struct ChatOutput: Codable, Identifiable, Hashable, Sendable {
     /// `/api/chat/sessions/:id/outputs/:outputId/thumbnail`, asked with `?w=`
     /// for a small WebP of a picture the instance can shrink; nil otherwise.
     var thumbnailUrl: String? = nil
+    /// Its file may get a share link: it can be served, is not in memory,
+    /// and a shown copy names the file it copied. Nil from a server that
+    /// shares no files.
+    var shareable: Bool? = nil
+    /// Its file's live share link; nil while it has none, and from a server
+    /// that shares no files.
+    var share: ShareLink? = nil
 
     var date: Date? { RomeDate.parse(at) }
+
+    /// The live share link of an output's file. docs/domains/chats.md#share-link
+    struct ShareLink: Codable, Hashable, Sendable {
+        /// The link's id, which `DELETE /chat/shares/:id` revokes.
+        var id: String
+        /// `/share/<token>`, on the instance.
+        var url: String
+        /// The file's bytes differ from the copy the link opens, so updating
+        /// the link would show something new. False while the file is gone.
+        var stale: Bool
+    }
+}
+
+/// The answer of `POST /chat/sessions/:id/outputs/:outputId/share`: the
+/// file's link, new or given a fresh copy. Only the fields the app reads;
+/// the wire type is `packages/api-types/src/shares.ts`.
+struct OutputShareResult: Decodable, Hashable, Sendable {
+    var id: String
+    /// `/share/<token>`, on the instance.
+    var url: String
+
+    /// The link a share answers: the new or updated one, or, when a plain
+    /// Share finds the file already has a link (409), that link, which the
+    /// answer carries. A 409 without one, and any other failure, throws.
+    static func of(_ reply: APIClient.RawReply, update: Bool) throws -> OutputShareResult {
+        let decoder = JSONDecoder()
+        if (200..<300).contains(reply.status) {
+            guard let result = try? decoder.decode(Self.self, from: reply.data) else { throw APIError.decoding }
+            return result
+        }
+        if reply.status == 409, !update, let conflict = try? decoder.decode(Conflict.self, from: reply.data) {
+            return conflict.link
+        }
+        if reply.status == 404 { throw APIError.notFound }
+        let message = (try? decoder.decode(JSONValue.self, from: reply.data))?["error"]?.string
+        throw APIError.server(status: reply.status, message: message)
+    }
+
+    /// The 409 answer: the file's live link.
+    private struct Conflict: Decodable {
+        var link: OutputShareResult
+    }
 }

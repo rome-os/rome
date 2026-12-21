@@ -134,6 +134,9 @@ final class DemoBackend: RomeBackend {
     private var counter = 0
     /// Share links, by chat.
     private var shares: [String: [ChatShareLink]] = [:]
+    /// The file links of the main chat's outputs, by output id: the link's id,
+    /// and whether the file changed since its copy.
+    private var outputLinks: [String: (id: String, stale: Bool)] = [:]
     /// The team: two members who signed in, and one who has not yet.
     private var members = ["maya@example.com", "leo.chen@example.com", "sam@studio.dev"]
     private var joinedMembers: Set<String> = ["maya@example.com", "leo.chen@example.com"]
@@ -569,6 +572,28 @@ final class DemoBackend: RomeBackend {
     func revokeShare(id: String) async throws {
         try await pause(0.2)
         for key in shares.keys { shares[key]?.removeAll { $0.id == id } }
+        outputLinks = outputLinks.filter { $0.value.id != id }
+    }
+
+    /// A file link of the main chat's outputs: one per file, updated in place.
+    func shareOutput(chatId: String, outputId: String, update: Bool) async throws -> OutputShareResult {
+        try await pause(0.4)
+        guard let output = Self.outputs(chatId: chatId).first(where: { $0.id == outputId }) else { throw APIError.notFound }
+        guard !output.missing else { throw APIError.server(status: 422, message: "This file cannot be shared (missing)") }
+        if let link = outputLinks[outputId] {
+            // A plain Share answers the link as it is, as the instance's 409 does.
+            if update { outputLinks[outputId] = (link.id, false) }
+            return OutputShareResult(id: link.id, url: "/share/\(link.id)")
+        }
+        let id = "file-\(nextID())"
+        outputLinks[outputId] = (id, false)
+        shares[conciergeChatID, default: []].insert(Self.fileLink(id: id, name: output.name, createdAt: .now), at: 0)
+        return OutputShareResult(id: id, url: "/share/\(id)")
+    }
+
+    /// A file link as Settings lists it, from the main chat.
+    private static func fileLink(id: String, name: String, createdAt: Date) -> ChatShareLink {
+        ChatShareLink(id: id, url: "/share/\(id)", title: name, createdAt: RomeDate.string(createdAt), chatId: conciergeChatID, chatName: "Chat", kind: "file")
     }
 
     func team() async throws -> TeamMembers {
@@ -830,7 +855,13 @@ final class DemoBackend: RomeBackend {
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse {
         try await pause(0.2)
         if variant == .empty || variant == .conciergeOff { return ChatOutputsResponse(outputs: []) }
-        return ChatOutputsResponse(outputs: Self.outputs(chatId: chatId))
+        let outputs = Self.outputs(chatId: chatId).map { output in
+            var output = output
+            output.shareable = !output.missing
+            output.share = outputLinks[output.id].map { .init(id: $0.id, url: "/share/\($0.id)", stale: $0.stale && !output.missing) }
+            return output
+        }
+        return ChatOutputsResponse(outputs: outputs)
     }
 
     /// An output's bytes, by its `contentUrl` after `/api`.
@@ -1848,13 +1879,17 @@ final class DemoBackend: RomeBackend {
             "chat-login": ChatSession(id: "chat-login", name: demoText("修复登录页样式", "Fix the sign-in page styles"), triggerKind: "concierge", running: false, lastTurnFailed: false, awaitingGuardian: false),
         ]
         running = ["chat-site": "turn-site", "chat-notes": "turn-notes"]
+        // The itinerary changed since it was shared; the report did not.
+        outputLinks = ["out-plan": ("file-plan", true), "out-report": ("file-report", false)]
         shares = [
             "topic-trip": [
                 ChatShareLink(id: "share-trip", url: "/share/demo-trip", title: demoText("京都旅行计划", "Kyoto trip"), createdAt: RomeDate.string(.now.addingTimeInterval(-2 * 3600)), chatId: "topic-trip", chatName: demoText("京都旅行计划", "Kyoto trip")),
                 ChatShareLink(id: "share-weather", url: "/share/demo-weather", title: demoText("四月京都天气", "Kyoto weather in April"), createdAt: RomeDate.string(at(21, 5, daysAgo: 3)), chatId: "topic-trip", chatName: demoText("京都旅行计划", "Kyoto trip")),
             ],
             conciergeChatID: [
+                Self.fileLink(id: "file-plan", name: demoText("京都行程.md", "Kyoto itinerary.md"), createdAt: .now.addingTimeInterval(-50 * 60)),
                 ChatShareLink(id: "share-digest", url: "/share/demo-digest", title: demoText("本周日程摘要", "This week's schedule"), createdAt: RomeDate.string(at(9, 30, daysAgo: 1)), chatId: conciergeChatID, chatName: "Chat"),
+                Self.fileLink(id: "file-report", name: "weekly_report.pdf", createdAt: at(10, 15, daysAgo: 3)),
             ],
             "topic-meals": [
                 ChatShareLink(id: "share-meals", url: "/share/demo-meals", title: demoText("一周晚餐菜单", "Dinners for the week"), createdAt: RomeDate.string(at(19, 12, daysAgo: 6)), chatId: "topic-meals", chatName: demoText("今天吃了什么", "What I ate today")),
