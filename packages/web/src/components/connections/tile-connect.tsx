@@ -56,6 +56,7 @@ function TileConnectAt({
   onRefresh,
   onFlash,
   onRunning,
+  onConnectedElsewhere,
 }: {
   /** The kind of connection: its brand, and how its dialog draws a setup. */
   service: string;
@@ -79,6 +80,10 @@ function TileConnectAt({
   chatId?: string;
   onRefresh: () => void;
   onFlash: (message: string) => void;
+  /** Called when a setup the tile found running, and was not clicked,
+   *  connects: the page shows it connected and goes nowhere. Defaults to
+   *  `onRefresh`. */
+  onConnectedElsewhere?: () => void;
   /** Told when the tile finds a setup running that it did not start, and
    *  when that setup ends other than connected. */
   onRunning?: (running: boolean) => void;
@@ -148,12 +153,14 @@ function TileConnectAt({
     });
     return () => {
       current = false;
+      // A Reconnect still waiting on this read is for a tile that is gone.
+      clicks.current += 1;
     };
   }, [start]);
   // Another page's setup connected: the page reads its list again, and
   // goes nowhere the guardian did not click.
   const onRefreshRef = useRef(onRefresh);
-  onRefreshRef.current = onRefresh;
+  onRefreshRef.current = onConnectedElsewhere ?? onRefresh;
   // Read it until it ends. It may have ended by the time Continue or Cancel
   // reaches the server, which answers by its id, so a stale read is harmless.
   useEffect(() => {

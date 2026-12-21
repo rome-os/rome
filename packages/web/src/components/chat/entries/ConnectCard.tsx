@@ -252,6 +252,11 @@ export function ConnectCard({
               void refreshConciergeConnectors(queryClient);
             }}
             onRefresh={() => void watchHandOff()}
+            // Rome tells the chat about a setup it ran; the card only shows it.
+            onConnectedElsewhere={() => {
+              setPhase({ kind: "connected" });
+              void refreshConciergeConnectors(queryClient);
+            }}
             onFlash={(reason) =>
               setPhase((now) =>
                 now.kind === "connected" ? { ...now, note: reason } : { kind: "failed", reason },

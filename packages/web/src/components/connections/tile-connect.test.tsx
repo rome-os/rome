@@ -275,6 +275,28 @@ describe("TileConnect", () => {
     expect(requests.filter((each) => each.startsWith("POST"))).toEqual([]);
   });
 
+  it("starts nothing for a Reconnect still waiting on the read when the tile goes away", async () => {
+    running.cid = "cid-gone";
+    let lookup: () => void = () => {};
+    const requests: string[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      requests.push(`${init?.method ?? "GET"} ${String(input)}`);
+      // The read finds that setup gone, so a Reconnect would start over.
+      return new Promise<Response>((resolve) => {
+        lookup = () => resolve(new Response("{}", { status: 404 }));
+      });
+    });
+    const { unmount } = renderTile("google", true);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
+    unmount();
+    await act(async () => {
+      lookup();
+    });
+
+    expect(requests.filter((each) => each.startsWith("POST"))).toEqual([]);
+  });
+
   it("starts over on a Reconnect after the setup it found was cancelled", async () => {
     running.cid = "cid-1";
     const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });

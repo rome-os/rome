@@ -349,6 +349,21 @@ describe("ConnectCard for a Rome connection", () => {
     form: { fields: [{ name: "phone", label: "Phone number", secret: false }] },
   };
 
+  it("shows Connected, telling the chat nothing, when a setup it found running connects elsewhere", async () => {
+    fresh = { kind: "dashboard", start: START };
+    let state: unknown = { status: "awaiting-redirect", url: "https://broker/mail" };
+    routes[`GET ${START}`] = () => ({ cid: "setup-1", state });
+    routes["GET /api/setups/setup-1"] = () => ({ state });
+    renderCard({ kind: "dashboard" });
+    await screen.findByRole("button", { name: "Continue in Mail" });
+
+    state = { status: "done", grant: { connectionId: "conn-1" } };
+
+    expect(await screen.findByText("Connected", {}, { timeout: 5000 })).toBeTruthy();
+    // Rome tells the chat about the setup it ran.
+    expect(notices()).toEqual([]);
+  });
+
   it("runs a form setup in the card's dialog, shows Connected, and leaves telling the chat to Rome", async () => {
     fresh = { kind: "dashboard", start: START };
     routes[`POST ${START}`] = () => ({ cid: "setup-1", reattached: false, state: asksPhone });
