@@ -31,7 +31,7 @@ import {
   parseSharedFile,
   removeSharedCopy,
   sharedFileSnapshot,
-} from "../shared-files.js";
+} from "../../webchat/shared-files.js";
 import { resolveWebchatProjectPath } from "../../webchat/projects.js";
 import { isChatOnConnection, ownerOf } from "../../webchat/owner.js";
 import { isConciergeChat } from "../../webchat/privacy.js";
@@ -109,6 +109,7 @@ export function chatOutputsRoutes(
           id: link.id,
           size: file?.size ?? null,
           sourceHash: file?.sourceHash ?? null,
+          copiedAt: file?.copiedAt ? new Date(file.copiedAt) : null,
         });
       }
       return links;
@@ -135,7 +136,9 @@ export function chatOutputsRoutes(
     if (!chat) return c.json({ error: "Session not found" }, 404);
     const { outputs: list, indexing } = await outputs.list(chatId, chat.taskChats);
     return c.json({
-      outputs: chat.onConnection ? list.map((output) => ({ ...output, shareable: false })) : list,
+      outputs: chat.onConnection
+        ? list.map((output) => ({ ...output, shareable: false, share: null }))
+        : list,
       indexing,
       ...(options.changes ? { pushesChanges: true } : {}),
     } satisfies ChatOutputsResponse);

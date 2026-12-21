@@ -22,7 +22,7 @@ import { createLogger } from "../../logger.js";
 import { SHARE_ROBOTS } from "../../lib/share-robots.js";
 import type { StoredSharedChat } from "../../webchat/repository.js";
 import type { ApiDeps } from "../deps.js";
-import { parseSharedFile, sharedCopyPath } from "../shared-files.js";
+import { parseSharedFile, sharedCopyPath } from "../../webchat/shared-files.js";
 import { rangeOf } from "./chat-outputs.js";
 
 // Only these open in the browser; anything else, html and svg's scripts

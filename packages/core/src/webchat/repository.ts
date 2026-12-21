@@ -55,6 +55,7 @@ import {
   type ModelSelectionBy,
 } from "../db/schema.js";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
+import { removeSharedCopy } from "./shared-files.js";
 import { traceSessionActivitySql } from "../db/repositories/trace-activity.js";
 import {
   channelChatId,
@@ -1512,8 +1513,35 @@ export class WebChatRepository {
     // discoverable via listSharedChatsBySession, so leaving them behind would
     // strand live, unrevokable links once the source chat is gone. Deleting
     // the chat must take its public copies with it.
+    const fileLinks = tx
+      .select({ id: sharedChats.id, snapshot: sharedChats.snapshot })
+      .from(sharedChats)
+      .where(and(inArray(sharedChats.sessionId, ids), eq(sharedChats.kind, "file")))
+      .all();
     tx.delete(sharedChats).where(inArray(sharedChats.sessionId, ids)).run();
+    // A file link's copy is its own: it goes once the delete has committed.
+    if (fileLinks.length > 0) setImmediate(() => void this.removeFileLinkCopies(fileLinks));
     tx.delete(romeSessions).where(inArray(romeSessions.id, ids)).run();
+  }
+
+  /** Deletes the copies of file links `links`, unless their rows are still there. */
+  private async removeFileLinkCopies(links: { id: string; snapshot: string }[]): Promise<void> {
+    const kept = new Set(
+      (
+        await this.db
+          .select({ id: sharedChats.id })
+          .from(sharedChats)
+          .where(
+            inArray(
+              sharedChats.id,
+              links.map((link) => link.id),
+            ),
+          )
+      ).map((row) => row.id),
+    );
+    for (const link of links) {
+      if (!kept.has(link.id)) await removeSharedCopy(link.snapshot);
+    }
   }
 
   async getSessionOwnerKey(sessionId?: string | null): Promise<string | null> {

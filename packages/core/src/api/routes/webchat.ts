@@ -74,7 +74,7 @@ import type {
   TraceTokenUsage,
 } from "@rome/api-types/trace-segments";
 import { type ChatShareSnapshot, type ChatShareMessage, shareTitleOf } from "../share-snapshot.js";
-import { removeSharedCopy } from "../shared-files.js";
+import { removeSharedCopy } from "../../webchat/shared-files.js";
 import type { ShareLinkSummary } from "@rome/api-types/shares";
 import { createRegistryAppResolver } from "../registry-app-resolver.js";
 import {

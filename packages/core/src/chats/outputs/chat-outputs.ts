@@ -69,6 +69,8 @@ export interface OutputLiveLink {
   size: number | null;
   /** The SHA-256 of the copy's bytes, or null when the link does not say. */
   sourceHash: string | null;
+  /** When the link's copy was made, or null when the link does not say. */
+  copiedAt: Date | null;
 }
 
 /** An output's file as a share link copies it, and what names the file. */
@@ -526,7 +528,15 @@ export class ChatOutputs {
           : null,
       shareable: served !== null && shareKey !== null,
       share: link
-        ? { id: link.id, url: `/share/${link.id}`, stale: await this.changedSince(served, link) }
+        ? {
+            id: link.id,
+            url: `/share/${link.id}`,
+            // A shown copy never changes: it is new only when shown after the
+            // link's copy was made, so an older one never rolls the link back.
+            stale:
+              (row.kind !== "shown" || (link.copiedAt !== null && row.createdAt > link.copiedAt)) &&
+              (await this.changedSince(served, link)),
+          }
         : null,
     };
   }

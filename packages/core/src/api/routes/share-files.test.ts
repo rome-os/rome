@@ -23,6 +23,11 @@ import { shareRoutes } from "./share.js";
 import { createWebchatRuntime } from "./webchat.js";
 
 const json = { "Content-Type": "application/json" };
+
+/** Waits until `done` holds, for a second at most. */
+async function waitFor(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 100 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
+}
 const admin = { kind: "visitor" as const, accountId: "acct-admin", email: "admin@example.com" };
 
 describe("File links", () => {
@@ -56,7 +61,13 @@ describe("File links", () => {
    * A tool call of chat-1 that wrote `path`, or showed the copy at `asset` of
    * it, which `core:show_file` says it read from `source`.
    */
-  async function record(id: string, path: string, asset?: string, source?: string) {
+  async function record(
+    id: string,
+    path: string,
+    asset?: string,
+    source?: string,
+    sessionId = "chat-1",
+  ) {
     const use = asset
       ? {
           type: "tool_use",
@@ -67,7 +78,7 @@ describe("File links", () => {
       : { type: "tool_use", id, tool: "Write", input: { file_path: path } };
     await deps.webchatRepo.appendTraceBlocks({
       messageId: `${id}-trace`,
-      sessionId: "chat-1",
+      sessionId,
       turnId: id,
       startSeq: 0,
       blocks: [
@@ -270,6 +281,8 @@ describe("File links", () => {
   });
 
   it("shares nothing from a chat on a connection, which still lists its files", async () => {
+    // A link made while it was on the dashboard is not offered there either.
+    expect((await share("report.txt")).status).toBe(201);
     testDb.db.run(
       sql`UPDATE rome_sessions SET type = 'channel', chat_platform = 'slack' WHERE id = 'chat-1'`,
     );
@@ -277,6 +290,42 @@ describe("File links", () => {
     const refused = await share("report.txt");
     expect(refused.status).toBe(422);
     expect(await refused.json()).toMatchObject({ reason: "on_connection" });
+  });
+
+  it("deletes a file link's copy with its chat, and leaves the chat's own shown copy", async () => {
+    const chart = join(projects, "demo", "chart.png");
+    writeFileSync(chart, "png");
+    const shown = await storeAssetBytes(Buffer.from("png"), "chart.png");
+    await record("s4", chart, shown.url);
+    await share("report.txt");
+    expect(copies()).toHaveLength(2);
+    await deps.webchatRepo.deleteSession("chat-1");
+    await waitFor(() => copies().length === 1);
+    expect(copies()).toEqual([shown.fileName]);
+  });
+
+  it("never offers to roll a link back to an older shown copy", async () => {
+    const chart = join(projects, "demo", "chart.png");
+    writeFileSync(chart, "v1");
+    const shown = await storeAssetFromPath(chart);
+    await record("s5", chart, shown.url);
+    expect((await share("chart.png")).status).toBe(201);
+    // Another chat writes the file again and gives the same link its bytes.
+    await deps.webchatRepo.createSession("chat-2", "Other");
+    writeFileSync(chart, "v2");
+    await record("w7", chart, undefined, undefined, "chat-2");
+    const other = (
+      (await (await manage.request("/chat/sessions/chat-2/outputs")).json()) as ChatOutputsResponse
+    ).outputs.find((output) => output.name === "chart.png");
+    expect(other?.share).toMatchObject({ stale: true });
+    const updated = await manage.request(`/chat/sessions/chat-2/outputs/${other?.id}/share`, {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ update: true }),
+    });
+    expect(updated.status).toBe(200);
+    // This chat's shown copy is older than the link's: nothing to update.
+    expect(await outputNamed("chart.png")).toMatchObject({ share: { stale: false } });
   });
 
   it("shares a shown copy as its own copy, which updating leaves alone", async () => {

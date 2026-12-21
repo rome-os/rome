@@ -1076,7 +1076,7 @@ export const sharedChats = sqliteTable(
     // ⇒ the session had no project ⇒ public `/projects/*` reads 404.
     projectPath: text("project_path"),
     // What the link opens: turns of the chat, or one of its outputs, whose
-    // `snapshot` is then a `SharedFileSnapshot` (api/shared-files.ts).
+    // `snapshot` is then a `SharedFileSnapshot` (webchat/shared-files.ts).
     kind: text("kind", { enum: ["chat", "file"] })
       .notNull()
       .default("chat"),
