@@ -162,7 +162,7 @@ describe("CallbackPage return-leg routing", () => {
             cid: "setup-gh",
             connectionKind: "github",
             accepted: true,
-            state: { status: "done", grant: { connectionId: "conn-2", ended: "conn-1" } },
+            state: { status: "done", grant: { connectionId: "conn-2" } },
           }),
           { status: 200 },
         ),
@@ -172,24 +172,8 @@ describe("CallbackPage return-leg routing", () => {
     // Every connect opens this page in a tab of its own: no second Settings.
     expect(await screen.findByText("Authorization received")).toBeTruthy();
     expect(screen.queryByTestId("landed-on")).toBeNull();
-    // The tab that started the connect hears how it ended, ended connection too.
+    // The tab that started the connect hears how it ended.
     expect(toast).not.toHaveBeenCalled();
-  });
-
-  it("tells the guardian when a connect through the redeem ended the connection", async () => {
-    const toast = rs.spyOn(sonner, "toast").mockImplementation(() => "t");
-    stubFetch({
-      redeem: () =>
-        new Response(
-          JSON.stringify({ ok: true, nextPath: "/settings/connections/shopify", ended: true }),
-          { status: 200 },
-        ),
-    });
-    renderCallbackAndTrackLanding("?handoff=h-shop&state=s-shop");
-
-    const landed = await screen.findByTestId("landed-on");
-    expect(landed.textContent).toBe("/settings/connections/shopify");
-    expect(toast).toHaveBeenCalledTimes(1);
   });
 
   it("falls back to the legacy redeem when no setup awaits the state (definitive 404)", async () => {

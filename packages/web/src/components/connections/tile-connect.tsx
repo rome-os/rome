@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Spinner } from "@rome-os/ui/spinner";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { SetupRenderer } from "@/components/setup/setup-renderer";
-import { noticeEnded, useSetup } from "@/components/setup/use-setup";
+import { useSetup } from "@/components/setup/use-setup";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PAGE_AFTER_CONNECT } from "@/components/connections/page-after-connect";
@@ -253,7 +253,6 @@ export function TileConnect({
     // The setup can connect before the cancel reaches it, as when a QR was
     // scanned since the last poll. The runner was reset, so this hears it.
     if (ended?.status !== "done") return;
-    noticeEnded(ended, t("connections.accounts.endedAnother"));
     finished(ended.grant?.connectionId ?? null);
   };
   const stop = () => void cancel();

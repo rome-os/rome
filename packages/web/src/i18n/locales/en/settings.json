@@ -167,7 +167,6 @@
     "accounts": {
       "add": "Add another account",
       "addedNotShown": "Account connected. Find it in the Connections list.",
-      "endedAnother": "This is a different account, so Rome ended the connection to the earlier account and connected this one.",
       "noAgent": "None. Rome does not listen to this account.",
       "agentSpeaksAs": "Speaks as this account",
       "agentAnswersForYou": "Answers for you from this account",

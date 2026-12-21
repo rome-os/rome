@@ -167,7 +167,6 @@
     "accounts": {
       "add": "新增另一個帳號",
       "addedNotShown": "帳號已連線，可在連線清單中找到。",
-      "endedAnother": "這是另一個帳號，所以 Rome 結束了與之前帳號的連線，並連線了這個帳號。",
       "noAgent": "無。Rome 不監聽此帳號。",
       "agentSpeaksAs": "以此帳號的身分發言",
       "agentAnswersForYou": "代你在此帳號上回覆",
