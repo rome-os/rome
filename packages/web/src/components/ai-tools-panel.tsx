@@ -1061,6 +1061,13 @@ export function AiToolsPanel({
       setSelectedAnthropicProvider(configured?.provider ?? providers[0]?.id ?? "");
       resetCustomEnvEditor(configured);
       setProviderListStatus("ready");
+      if (
+        summaryAtStart === undefined ||
+        summary?.provider !== summaryAtStart?.provider ||
+        summary?.updatedAt !== summaryAtStart?.updatedAt
+      ) {
+        void refreshAfterAccountChange();
+      }
     } catch {
       if (request === providerListRequest.current) setProviderListStatus("failed");
     }

@@ -1432,32 +1432,37 @@ describe("AI Tools destructive actions", () => {
     );
   });
 
-  it("names the provider found by Change when confirming removal", async () => {
+  it("names the provider found by Change after returning to General", async () => {
     preparePhoneSettings();
     const before = { provider: "minimax", providerName: "MiniMax", hasApiKey: true };
     const after = { provider: "deepseek", providerName: "DeepSeek", hasApiKey: true };
+    let configured = before;
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       switch (String(input)) {
         case "/api/ai-tools/status":
-          return ok({ claude: { loggedIn: true }, anthropicCompatible: before });
+          return ok({ claude: { loggedIn: true }, anthropicCompatible: configured });
         case "/api/ai-tools/anthropic-compatible-providers":
           return ok({
             providers: [{ id: "deepseek", name: "DeepSeek", kind: "preset" }],
-            configured: after,
+            configured,
           });
         default:
           return ok({ defaultProvider: null });
       }
     });
-    render(<AiToolsPanel />);
+    renderGeneralWithConnections();
     expect(await screen.findByText("MiniMax")).toBeTruthy();
     act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    configured = after;
     await userEvent.click(screen.getByRole("button", { name: "Change" }));
     const editor = within(screen.getByRole("dialog", { name: "Other API providers" }));
     await editor.findByText("DeepSeek");
     const cancel = editor.getAllByRole("button", { name: "Cancel" }).at(-1)!;
     await userEvent.click(cancel);
 
+    fireEvent.click(screen.getByRole("link", { name: "Connections" }));
+    fireEvent.click(screen.getByRole("link", { name: "General" }));
+    expect(await screen.findByText("DeepSeek")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(screen.getByRole("dialog", { name: "Remove DeepSeek API key?" })).toBeTruthy();
   });
