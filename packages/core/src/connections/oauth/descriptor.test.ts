@@ -232,16 +232,13 @@ describe.each(
     expect(typeof wired.auth.setup).toBe("function");
   });
 
-  it("authorizes the grant on import and relocks it on revoke", async () => {
+  it("authorizes the grant on import", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeOAuthProviderDescriptor(provider));
     const conn = await registry.connect(provider);
 
     await registry.giveGrant(conn.connectionKind, conn.id, grant, credential(material));
     expect(conn.auth.grants()[grant]).toBe("authorized");
-
-    await conn.auth.revoke(grant);
-    expect(conn.auth.grants()[grant]).toBe("unauthorized");
   });
 
   it("rehydrates the authorized grant on a fresh registry over the same ledger", async () => {

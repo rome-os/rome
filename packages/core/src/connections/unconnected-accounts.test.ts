@@ -16,7 +16,7 @@ function makeLedger(): DrizzleConnectionsRepository {
 }
 
 describe("removeUnconnectedAccounts", () => {
-  it("removes an account that was never connected, and one that was disconnected", async () => {
+  it("removes an account that was never connected", async () => {
     const ledger = makeLedger();
     const registry = new ConnectionRegistry({ repository: ledger });
     const telegram = makePasteTalk();
@@ -29,18 +29,10 @@ describe("removeUnconnectedAccounts", () => {
       telegram.validCredential(),
     );
     const neverConnected = await registry.connectAnother("fake-telegram");
-    const disconnected = await registry.connectAnother("fake-telegram");
-    await registry.giveGrant(
-      disconnected.connectionKind,
-      disconnected.id,
-      "bot",
-      telegram.validCredential(),
-    );
-    await registry.revoke(disconnected.id, "bot");
 
     const removed = await removeUnconnectedAccounts(registry);
 
-    expect(removed.sort()).toEqual([neverConnected.id, disconnected.id].sort());
+    expect(removed).toEqual([neverConnected.id]);
     expect(registry.find("fake-telegram").map((conn) => conn.id)).toEqual([connected.id]);
     expect((await ledger.all()).map((record) => record.id)).toEqual([connected.id]);
   });

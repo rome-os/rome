@@ -48,9 +48,6 @@ describe("connection-backed send, across epochs", () => {
     await expect(direct.chatFor("7")).resolves.toBe("first");
     await expect(direct.conversationFor("7")).resolves.toBe("first");
 
-    await connection.auth.revoke("bot");
-    await expect(direct.chatFor("7")).rejects.toBeInstanceOf(AccountNotConnected);
-
     await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
     offerDirect("second");
     await expect(direct.chatFor("7")).resolves.toBe("second");
@@ -63,8 +60,6 @@ describe("connection-backed send, across epochs", () => {
     const fx = makePasteTalk();
     registry.register(fx.descriptor);
     const connection = await registry.connect("fake-telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
-    await connection.auth.revoke("bot");
 
     const direct = connectionPorts({ registry, channelOf: kindChannelOf }, "fake-telegram")?.send
       ?.direct;

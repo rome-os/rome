@@ -1,7 +1,7 @@
 // Per-grant lock (#1592): registry lifecycle mutations serialize.
 //
 // The connection registry serializes every guardian-facing grant lifecycle
-// mutation — grant, revoke, and profile backfill —
+// mutation — grant and profile backfill —
 // through a promise-chain mutex keyed per (connection, grant). These tests pin
 // the interleavings entirely through the registry's PUBLIC surface: a gated
 // custody sync parks one mutation inside its lock, a competitor is fired through the same
@@ -52,39 +52,6 @@ function makeLedger(): ConnectionsRepository {
 }
 
 describe("per-grant lock: same-grant mutations serialize", () => {
-  // Acceptance: concurrent grant + revoke on the same grant — the
-  // later-issued operation (revoke) wins; the grant ends in that operation's
-  // state with a consistent ledger row.
-  it("grant then revoke: the later-issued revoke wins with a consistent ledger row", async () => {
-    // Park the grant inside its grant lock. Without the lock the revoke
-    // runs to completion during the park, then the grant's activation
-    // finishes LAST and the grant ends (wrongly) live. With the lock the revoke
-    // is queued behind the grant and applies last — revoke wins.
-    const { custody, release } = makeGatedCustody();
-    const ledger = makeLedger();
-    const registry = new ConnectionRegistry({ repository: ledger });
-    const fx = makePasteTalk();
-    registry.register({ ...fx.descriptor, custody });
-    const conn = await registry.connect("fake-telegram");
-
-    const grant = registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
-    // Let the grant reach and park inside its lock.
-    await flush();
-    const revoke = conn.auth.revoke("bot");
-    await flush();
-    expect(conn.auth.grants().bot).toBe("authorized"); // grant parked, revoke queued
-
-    release();
-    await Promise.all([grant, revoke]);
-
-    // Later-issued revoke wins: memory and ledger agree on unauthorized, no cred.
-    expect(conn.auth.grants().bot).toBe("unauthorized");
-    expect(conn.isUnlocked("chat")).toBe(false);
-    const rec = await ledger.grantOf(conn.id);
-    expect(rec?.state).toBe("unauthorized");
-    expect(rec?.credential).toBeUndefined();
-  });
-
   // Acceptance: concurrent grant + grant on the same grant — exactly one
   // final authorized grant whose credential, profile, and grantedAt are ONE
   // grant's complete outcome (the later-issued one), with no field mixing

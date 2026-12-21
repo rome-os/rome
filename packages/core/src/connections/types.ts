@@ -221,7 +221,6 @@ export type GrantState = "unauthorized" | "authorized" | "degraded";
 /** Per-grant view of a connection's authority. */
 export interface AuthState {
   grants(): Record<GrantName, GrantState>;
-  revoke(grant: GrantName): Promise<void>;
 }
 
 /**
@@ -494,8 +493,8 @@ export type StreamFault = CredentialRejected | Disconnected;
  * NOT off any capability build: `sync` runs whenever a grant reaches
  * `authorized` (fresh grant, renew, or boot rehydration) with that grant's
  * live secret `material` plus its integration-owned non-secret `profile`;
- * `clear` runs on revoke AND on
- * degrade. Both are fire-and-forget: a failure is logged and swallowed so it can
+ * `clear` runs on degrade and
+ * disconnect. Both are fire-and-forget: a failure is logged and swallowed so it can
  * never fail the transition — the ledger is authoritative, and the next
  * transition or boot re-syncs.
  */

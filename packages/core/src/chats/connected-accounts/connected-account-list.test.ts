@@ -315,7 +315,6 @@ describe("channelList", () => {
     expect(heard[0]?.ref).toEqual({ connectionId: connection.id, chatId: "c-1" });
     expect(failing).toHaveBeenCalledTimes(1);
 
-    await connection.auth.revoke("bot");
     await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
       ...grant,
       material: { token: "2" },

@@ -425,17 +425,6 @@ export class ConnectionRegistry {
     );
   }
 
-  /** Commit grant revocation and the caller's cleanup together before stopping capabilities. */
-  revoke(
-    id: ConnectionId,
-    grant: GrantName,
-    opts: { inTx?: (tx: DrizzleTx) => void } = {},
-  ): Promise<void> {
-    const conn = this.connections.get(id);
-    if (!conn) throw new Error(`unknown connection "${id}"`);
-    return conn.revoke(grant, opts);
-  }
-
   /** The terminal grant write: authorize `grant` with a proven
    *  credential + profile, minting the addressed placeholder connection when it
    *  has no row yet, and running the caller's participant (`opts.inTx` — the
@@ -678,7 +667,7 @@ export class ConnectionRegistry {
    *  enqueued section on the SAME (connection kind, grant) has settled, so overlapping
    *  route ceremonies queue (FIFO) instead of interleaving. This is the scoped
    *  primitive channel routes wrap a multi-step sequence in — consume a pending
-   *  login attempt then grant; cancel then revoke; write a settings row, giveGrant,
+   *  login attempt then grant; write a settings row, giveGrant,
    *  and compensate on failure.
    *
    *  It is keyed by (connection kind, grant), not by connection id, on purpose: a connect
@@ -690,7 +679,7 @@ export class ConnectionRegistry {
    *  each other.
    *
    *  Composition is deadlock-free by construction: a registry grant mutation
-   *  invoked from inside the section (`grant`, `revoke`) acquires only the per-connection grant lock — a
+   *  invoked from inside the section (`grant`) acquires only the per-connection grant lock — a
    *  DISTINCT lock this section never holds and which is uncontended while the
    *  section runs — so it runs without re-queueing behind other section work and
    *  cannot deadlock against the section (reentrancy by scope falls out of the
@@ -836,7 +825,7 @@ class ConnectionImpl implements Connection {
   /** The stop() drains of transports torn down without waiting. */
   private readonly retiring = new Set<Promise<void>>();
   /** Per-grant serialization: the tail of a promise-chain mutex, keyed by grant
-   *  name. Every guardian-facing lifecycle mutation (grant, revoke, profile
+   *  name. Every guardian-facing lifecycle mutation (grant, profile
    *  backfill) runs inside its grant's chain, so two overlapping mutations on the
    *  same grant apply in issue order rather than interleaving across their awaited
    *  store writes. The mutex lives on the ConnectionImpl and is keyed by grant
@@ -941,7 +930,7 @@ class ConnectionImpl implements Connection {
   }
 
   /** Renew each authorized grant whose credential expires within `withinMs`.
-   *  Runs under the grant's lock, so it serializes with grant and revoke.
+   *  Runs under the grant's lock, so it serializes with grant.
    *  Unlike the fault-driven renew, a failure here does not degrade a credential
    *  that still works: it keeps the current one and the next pass retries. A
    *  renewer that can't answer (`RenewalUnavailable`) never degrades the grant,
@@ -961,8 +950,8 @@ class ConnectionImpl implements Connection {
     scheme: AuthScheme,
     withinMs: number,
   ): Promise<void> {
-    // Re-read under the lock: a grant or revoke that ran while this pass
-    // queued has already replaced or dropped the credential.
+    // Re-read under the lock: a grant that ran while this pass queued has
+    // already replaced the credential.
     const cred = this.liveCreds.get(grant);
     if (this.grantState.get(grant) !== "authorized" || !cred || cred.expiresAt === "never") return;
     if (cred.expiresAt.getTime() > this.registry.now().getTime() + withinMs) return;
@@ -1480,7 +1469,7 @@ class ConnectionImpl implements Connection {
     }
   }
 
-  /** Clear a grant's custody artifacts (revoke or degrade). Fire-and-forget with
+  /** Clear a grant's custody artifacts (degrade or disconnect). Fire-and-forget with
    *  the same swallow-and-log discipline as {@link syncCustody}. */
   private async clearCustody(grant: GrantName): Promise<void> {
     const custody = this.descriptor.custody;
@@ -1551,10 +1540,6 @@ class ConnectionImpl implements Connection {
     this.renewedSinceGranted.delete(grant);
     this.reconcile(grant);
     await this.syncCustody(grant, cred);
-  }
-
-  revoke(grant: GrantName, opts: { inTx?: (tx: DrizzleTx) => void } = {}): Promise<void> {
-    return this.withGrantLock(grant, () => this.revokeLocked(grant, opts));
   }
 
   /** The guardian's disconnect, under the grant lock so no renewal or fault
@@ -1713,32 +1698,6 @@ class ConnectionImpl implements Connection {
     await this.clearCustody(grant);
   }
 
-  private async revokeLocked(
-    grant: GrantName,
-    opts: { inTx?: (tx: DrizzleTx) => void },
-  ): Promise<void> {
-    const scheme = this.schemeOf(grant);
-    if (!scheme) throw new Error(`connection "${this.id}" has no grant "${grant}"`);
-    // Store first (the store is authoritative): a failed durable
-    // write propagates to the caller with nothing revoked in memory — the grant
-    // stays authorized and its epoch alive.
-    // A revoked grant holds nothing, so it carries no stale identity.
-    const connection = { id: this.id, connectionKind: this.connectionKind };
-    await this.store.update(
-      this.id,
-      (current) => ({ ...current, grant: NO_GRANT }),
-      (tx) => {
-        this.registry.raise(tx, { kind: "revoked", connection });
-        opts.inTx?.(tx);
-      },
-    );
-    this.grantState.set(grant, "unauthorized");
-    this.liveCreds.delete(grant);
-    this.renewedSinceGranted.delete(grant);
-    this.reconcile(grant);
-    await this.clearCustody(grant);
-  }
-
   async setWatchSubscribed(subscribed: boolean): Promise<void> {
     if (this.watchSubscribed === subscribed) return;
     this.watchSubscribed = subscribed;
@@ -1757,7 +1716,7 @@ class ConnectionImpl implements Connection {
     // A fault callback can outlive its epoch: transports fire terminal errors
     // from in-flight work while teardown's stopInstance is still draining.
     // Acting on a fault from a discarded epoch would mutate grant state the
-    // discard already settled (e.g. flipping a revoked grant unauthorized→
+    // discard already settled (e.g. flipping a disconnected grant to
     // degraded), so only the CURRENT, live epoch's faults run the grant flow.
     if (source.dead || slot.epoch !== source) return;
     if (err instanceof Disconnected) {
@@ -1918,7 +1877,7 @@ class ConnectionImpl implements Connection {
    *  is kept, inert, until a fix replaces it. Only the in-memory live
    *  credential is dropped, so nothing can use it.
    *
-   *  Runs under the grant's lock, so no grant or revoke can land between
+   *  Runs under the grant's lock, so no grant can land between
    *  the `stillCurrent` check and the write: a fault flow that a grant
    *  superseded drops its break instead of writing it. The store comes first,
    *  so a failed write throws before any in-memory change, and the next
@@ -2012,9 +1971,6 @@ class AuthStateImpl implements AuthState {
   constructor(private readonly conn: ConnectionImpl) {}
   grants(): Record<GrantName, GrantState> {
     return this.conn.grants();
-  }
-  revoke(grant: GrantName): Promise<void> {
-    return this.conn.revoke(grant);
   }
 }
 
