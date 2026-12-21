@@ -38,6 +38,10 @@ export interface SetupRunner {
   busy: boolean;
   error: string | null;
   start: (force?: boolean) => void;
+  /** Follow a setup already running at `startAt`, by its id, from what the
+   *  server says it is now. It is not this card's own, so leaving does not
+   *  cancel it. */
+  join: (cid: string) => void;
   submit: (answers: Record<string, string>) => void;
   cancel: () => void;
   /** Drop all local setup state (cid, state, busy, error). The card calls this
@@ -66,6 +70,8 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   const generationRef = useRef(0);
   // The generation the current cid belongs to.
   const cidGenerationRef = useRef(0);
+  // Whether this card started the current setup, rather than joined it.
+  const ownRef = useRef(false);
 
   const settle = useCallback((next: SetupState) => {
     setState(next);
@@ -108,12 +114,25 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         }
         doneFiredRef.current = false;
         cidGenerationRef.current = generation;
+        ownRef.current = true;
         setCid(result.start.cid ?? null);
         settle(result.start.state);
       })();
     },
     [startAt, chatId, cancelOnLeave, settle],
   );
+
+  const join = useCallback((joined: string) => {
+    generationRef.current += 1;
+    cidGenerationRef.current = generationRef.current;
+    ownRef.current = false;
+    doneFiredRef.current = false;
+    setBusy(false);
+    setError(null);
+    setState(null);
+    // No state yet: the poll below reads it at once.
+    setCid(joined);
+  }, []);
 
   const submit = useCallback(
     (answers: Record<string, string>) => {
@@ -193,11 +212,11 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   // caller asks for that. Otherwise a flow left
   // running (a QR code still on a phone) could connect an account after the
   // guardian navigated away. A start still in flight is cancelled when it
-  // answers. That includes a setup this card re-attached to. A reload or a
-  // closed tab runs no cleanup, so its setup runs until the next Add re-attaches
-  // to it.
+  // answers. A setup the card joined is someone else's, and stays. A reload or
+  // a closed tab runs no cleanup, so its setup runs until it is joined or
+  // replaced.
   const liveCidRef = useRef<string | null>(null);
-  liveCidRef.current = cid && !settled ? cid : null;
+  liveCidRef.current = cid && !settled && ownRef.current ? cid : null;
   useEffect(() => {
     if (!cancelOnLeave) return;
     return () => {
@@ -211,5 +230,5 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
     };
   }, []);
 
-  return { cid, state, busy, error, start, submit, cancel, reset };
+  return { cid, state, busy, error, start, join, submit, cancel, reset };
 }

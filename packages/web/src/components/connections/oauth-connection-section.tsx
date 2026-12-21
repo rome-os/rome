@@ -152,6 +152,10 @@ export function OAuthConnectionSection({
         }}
         onRefresh={onRefresh}
         onFlash={onFlash}
+        // A sign-in running from before a reload is this card's to watch too.
+        onRunning={(running) => {
+          if (running) watched.current = true;
+        }}
       />
     </span>
   );

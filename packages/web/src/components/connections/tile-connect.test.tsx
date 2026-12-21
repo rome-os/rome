@@ -2,7 +2,7 @@
 import { KIND_LABELS } from "@/test/kind-labels";
 import { startPath } from "@/test/kinds";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { toast } from "sonner";
 import i18n from "@/i18n";
@@ -61,6 +61,9 @@ function fakeSetups(first: SetupState, next: SetupState = { status: "done", gran
     requests,
     connect: () => {
       current = next;
+    },
+    cancel: () => {
+      current = { status: "cancelled" };
     },
   };
 }
@@ -163,7 +166,7 @@ describe("TileConnect", () => {
 
   it("says Continue for a sign-in the server has running, and opens it only on the click", async () => {
     running.cid = "cid-1";
-    fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
     renderTile("google", true);
 
     const resume = await screen.findByRole("button", { name: "Continue in Gmail" });
@@ -171,13 +174,62 @@ describe("TileConnect", () => {
     fireEvent.click(resume);
 
     await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
-    // Continue joins the running setup, also on Reconnect, which otherwise starts over.
-    const calls = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit?][] } })
-      .mock.calls;
-    const start = calls.find(([, init]) => init?.method === "POST");
-    expect(start?.[0]).toBe(startPath("google"));
-    expect(JSON.parse(String(start?.[1]?.body)).force).toBeUndefined();
+    // Continue reads that setup by its id, also on Reconnect, which otherwise
+    // starts over: it starts nothing.
+    expect(server.requests.filter((each) => each.startsWith("POST"))).toEqual([]);
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("starts nothing when the setup behind Continue ended meanwhile", async () => {
+    running.cid = "cid-1";
+    const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    renderTile("google");
+    const resume = await screen.findByRole("button", { name: "Continue in Gmail" });
+
+    // Cancelled in the tab that started it, before this tile read it again.
+    server.cancel();
+    fireEvent.click(resume);
+
+    await screen.findByRole("button", { name: "Connect Gmail" });
+    expect(opened).toEqual([]);
+    expect(server.requests.filter((each) => each.startsWith("POST"))).toEqual([]);
+  });
+
+  it("refreshes the page when a sign-in it shows connects elsewhere, with no click", async () => {
+    running.cid = "cid-1";
+    const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    const { onRefresh } = renderTile("google");
+    await screen.findByRole("button", { name: "Continue in Gmail" });
+
+    server.connect();
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
+    expect(opened).toEqual([]);
+  });
+
+  it("puts Continue back to Connect once the setup it shows ends elsewhere", async () => {
+    running.cid = "cid-1";
+    const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    const { onRefresh } = renderTile("google");
+    await screen.findByRole("button", { name: "Continue in Gmail" });
+
+    server.cancel();
+
+    await screen.findByRole("button", { name: "Connect Gmail" }, POLL);
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it("cancels a sign-in it did not start, by its id, without opening it", async () => {
+    running.cid = "cid-1";
+    const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    renderTile("google");
+    await screen.findByRole("button", { name: "Continue in Gmail" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await screen.findByRole("button", { name: "Connect Gmail" });
+    await waitFor(() => expect(server.requests).toContain("POST /api/setups/cid-1/cancel"));
+    expect(opened).toEqual([]);
   });
 
   it("asks a form the server has running in its dialog once Continue is clicked", async () => {
@@ -194,7 +246,7 @@ describe("TileConnect", () => {
     expect(await screen.findByLabelText("Bot token")).toBeTruthy();
   });
 
-  it("keeps the setup a click started when the read of a running one answers later", async () => {
+  it("keeps Connect after a cancel when the read of a running setup answers later", async () => {
     running.cid = "cid-old";
     let answerRead: () => void = () => {};
     const signIn = (url: string) => ({ status: "awaiting-redirect", url });
@@ -207,17 +259,21 @@ describe("TileConnect", () => {
         });
       if (url.endsWith("/start"))
         return json({ cid: "cid-1", state: signIn("https://broker/new"), reattached: false });
+      if (url.endsWith("/cancel")) return json({ state: { status: "cancelled" } });
       return json({ state: signIn("https://broker/new") });
     });
     renderTile("google");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
     await waitFor(() => expect(opened).toEqual(["https://broker/new"]));
-    answerRead();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await screen.findByRole("button", { name: "Connect Gmail" });
+    await act(async () => {
+      answerRead();
+    });
 
-    expect(screen.queryByRole("link", { name: "Continue in Gmail" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Continue in Gmail" })).toBeNull();
   });
 
   it("offers Connect again only once the cancel has reached the server", async () => {
@@ -776,6 +832,17 @@ describe("TileConnect", () => {
       await screen.findByRole("dialog");
       unmount();
       await waitFor(() => expect(cancelled).toEqual(["/api/setups/cid-add/cancel"]));
+    });
+
+    it("leaves running a setup it joined with Continue", async () => {
+      running.cid = "cid-other";
+      const cancelled = fakeServer(Promise.resolve(started()));
+      const { unmount } = renderAdd();
+      fireEvent.click(await screen.findByRole("button", { name: "Continue in Telegram bot" }));
+      await screen.findByRole("dialog");
+      unmount();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(cancelled).toEqual([]);
     });
 
     it("cancels a setup whose start answers after it left", async () => {

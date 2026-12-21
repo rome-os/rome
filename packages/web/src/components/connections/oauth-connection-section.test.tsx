@@ -791,6 +791,22 @@ describe("OAuthConnectionSection", () => {
     await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
   });
 
+  it("goes on to the install page after a reload, when the sign-in it found running finishes, in the desktop shell", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    parkedAtRedirect("https://broker/authorize?state=app");
+    running.cid = "setup-parked";
+    const { rerender } = renderSection(githubAppCard("unauthorized", null));
+    await screen.findByRole("button", { name: "Continue in GitHub" });
+
+    // The sign-in finished in the system browser; the list names no setup.
+    rerender(sectionFor(githubAppCard("authorized", 0)));
+
+    await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it("stays when another browser connects the account while the desktop card is open", async () => {
     inDesktopShell();
     const open = rs.fn();

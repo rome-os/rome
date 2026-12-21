@@ -32,9 +32,11 @@ import {
  * list moves the tile to Connected.
  *
  * On mount the tile asks the server whether the guardian has a setup running
- * at `start` (one started before a reload, or in another tab), and if so says
- * Continue in place of Connect. Continue starts as Connect does, which joins
- * that setup on the server, so the tile shows only what the server answers.
+ * at `start` (one started before a reload, or in another tab). If so it reads
+ * that setup until it ends, offering Continue and Cancel. Continue shows the
+ * setup as the server has it now; a setup that ended meanwhile is never
+ * started again by it. One that connects refreshes the page as a click's
+ * would. The tile does not cancel a setup it did not start when it goes away.
  */
 export function TileConnect(props: Parameters<typeof TileConnectAt>[0]) {
   // A new start path is a new tile: nothing of the last one's setup carries.
@@ -53,6 +55,7 @@ function TileConnectAt({
   chatId,
   onRefresh,
   onFlash,
+  onRunning,
 }: {
   /** The kind of connection: its brand, and how its dialog draws a setup. */
   service: string;
@@ -76,6 +79,8 @@ function TileConnectAt({
   chatId?: string;
   onRefresh: () => void;
   onFlash: (message: string) => void;
+  /** Told whether the tile shows a setup running that it did not start. */
+  onRunning?: (running: boolean) => void;
 }) {
   const { t } = useTranslation("settings");
   const after = PAGE_AFTER_CONNECT[service];
@@ -89,9 +94,10 @@ function TileConnectAt({
   const [started, setStarted] = useState(false);
   // Whether this setup began with the guardian's own click on Connect.
   const clicked = useRef(false);
-  // Whether the guardian has a setup running here, read once on mount. A
-  // click on the tile makes a late answer stale.
-  const [running, setRunning] = useState(false);
+  // The setup the guardian has running here that this tile did not start,
+  // found on mount and read until it ends. A click on the tile makes a late
+  // answer stale.
+  const [running, setRunning] = useState<string | null>(null);
   const acted = useRef(false);
   const [dialog, setDialog] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -120,12 +126,40 @@ function TileConnectAt({
   useEffect(() => {
     let current = true;
     void readRunningSetup(start).then((found) => {
-      if (current && !acted.current && found && !isTerminalSetup(found.state)) setRunning(true);
+      if (current && !acted.current && found && !isTerminalSetup(found.state)) {
+        setRunning(found.cid);
+      }
     });
     return () => {
       current = false;
     };
   }, [start]);
+  const onRunningRef = useRef(onRunning);
+  onRunningRef.current = onRunning;
+  useEffect(() => onRunningRef.current?.(running !== null), [running]);
+  // Another page's setup connected: the page learns it as from a click.
+  const connectedRef = useRef<(connectionId: string | null) => void>(() => {});
+  connectedRef.current = (connectionId) => {
+    if (onConnected) onConnected(connectionId);
+    else onRefresh();
+  };
+  // Read it until it ends. It may have ended by the time Continue or Cancel
+  // reaches the server, which answers by its id, so a stale read is harmless.
+  useEffect(() => {
+    if (!running) return;
+    let current = true;
+    const handle = setInterval(() => {
+      void readSetupState(running).then((next) => {
+        if (!current || next === undefined || (next && !isTerminalSetup(next))) return;
+        setRunning(null);
+        if (next?.status === "done") connectedRef.current(next.grant?.connectionId ?? null);
+      });
+    }, RUNNING_POLL_MS);
+    return () => {
+      current = false;
+      clearInterval(handle);
+    };
+  }, [running]);
 
   // Says the account connected, and opens the page that follows connecting.
   // Runs once the tile is gone too, so it reads nothing of the tile's state.
@@ -238,9 +272,9 @@ function TileConnectAt({
     acted.current = true;
     setBlockedPage(null);
     setStarted(true);
-    setRunning(false);
-    // Continue joins the setup running here; Reconnect otherwise starts over.
-    setup.start(again && !running);
+    setRunning(null);
+    if (running) setup.join(running);
+    else setup.start(again);
   };
   // Closes the tile at once, even when the setup is already gone. The cancel
   // goes around the runner, so its late answer cannot land on a next Connect.
@@ -248,14 +282,15 @@ function TileConnectAt({
   // the setup being cancelled, and the cancel would then end it.
   const cancel = async () => {
     acted.current = true;
-    setRunning(false);
+    const target = cid ?? running;
+    setRunning(null);
     close();
-    if (!cid) return;
+    if (!target) return;
     setCancelling(true);
     // A failed cancel is read back: the setup may be gone, over, or still live.
     const ended =
-      (await cancelSetup(cid).catch(() => null)) ??
-      (await readSetupState(cid).catch(() => undefined));
+      (await cancelSetup(target).catch(() => null)) ??
+      (await readSetupState(target).catch(() => undefined));
     setCancelling(false);
     if (ended === undefined || (ended !== null && !isTerminalSetup(ended))) {
       // Not cancelled: it may still connect, which the list shows once it
@@ -271,6 +306,29 @@ function TileConnectAt({
   const stop = () => void cancel();
 
   const waiting = started && !dialog && (setup.busy || (state !== null && !asks));
+  const button = (
+    <Button
+      type="button"
+      size={prominent ? "md" : "sm"}
+      variant={prominent ? "default" : "outline"}
+      className="shrink-0"
+      onClick={connect}
+      disabled={cancelling}
+      aria-label={
+        running
+          ? t("connections.openPlatform", { name })
+          : (label ??
+            (again
+              ? t("connections.reconnectService", { name })
+              : t("connections.connectService", { name })))
+      }
+    >
+      {running
+        ? t("connections.setup.actions.continue")
+        : (label ?? (again ? t("channels.reconnect") : t("common.connect")))}
+      {after && !again && <ArrowUpRight data-icon="inline-end" aria-hidden />}
+    </Button>
+  );
   return (
     <>
       {waiting ? (
@@ -298,28 +356,15 @@ function TileConnectAt({
             </Button>
           ) : null}
         </span>
+      ) : running ? (
+        <span className="flex shrink-0 items-center gap-2">
+          {button}
+          <Button type="button" size="sm" variant="outline" onClick={stop}>
+            {t("common.cancel")}
+          </Button>
+        </span>
       ) : (
-        <Button
-          type="button"
-          size={prominent ? "md" : "sm"}
-          variant={prominent ? "default" : "outline"}
-          className="shrink-0"
-          onClick={connect}
-          disabled={cancelling}
-          aria-label={
-            running
-              ? t("connections.openPlatform", { name })
-              : (label ??
-                (again
-                  ? t("connections.reconnectService", { name })
-                  : t("connections.connectService", { name })))
-          }
-        >
-          {running
-            ? t("connections.setup.actions.continue")
-            : (label ?? (again ? t("channels.reconnect") : t("common.connect")))}
-          {after && !again && <ArrowUpRight data-icon="inline-end" aria-hidden />}
-        </Button>
+        button
       )}
       <Dialog open={dialog} onClose={stop} size="sm">
         <DialogHeader onClose={stop} closeLabel={t("common.close")}>
@@ -379,6 +424,7 @@ function asksHere(state: SetupState): boolean {
   return (view.links ?? []).some((link) => !/^https?:\/\//.test(link.url));
 }
 
+const RUNNING_POLL_MS = 2000;
 const FOLLOW_POLL_MS = 1000;
 const FOLLOW_LIMIT = 300;
 
