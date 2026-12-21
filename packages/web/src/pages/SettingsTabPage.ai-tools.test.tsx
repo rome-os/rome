@@ -66,8 +66,44 @@ describe("AI Tools refresh", () => {
     expect(reads).toBe(failed ? 2 : 1);
   });
 
-  it("uses the current default-provider choice after opening prepared General", async () => {
+  it.each([
+    "set default",
+    "log out",
+    "remove key",
+  ] as const)("uses the current default-provider choice before %s in prepared General", async (action) => {
     preparePhoneSettings();
+    const removing = action === "remove key";
+    const configured = removing
+      ? {
+          provider: "minimax",
+          providerName: "MiniMax",
+          hasApiKey: true,
+          updatedAt: "2026-07-12T00:00:00.000Z",
+        }
+      : null;
+    const control = {
+      "set default": {
+        button: "Set as default",
+        confirm: "Make default",
+        title: /Make ChatGPT the default/,
+        url: "/api/ai-tools/default",
+        method: "PUT",
+      },
+      "log out": {
+        button: "Log out",
+        confirm: "Log out",
+        title: "Log out of Claude?",
+        url: "/api/ai-tools/claude/logout",
+        method: "POST",
+      },
+      "remove key": {
+        button: "Remove",
+        confirm: "Remove",
+        title: "Remove MiniMax API key?",
+        url: "/api/ai-tools/anthropic-compatible-credentials",
+        method: "DELETE",
+      },
+    }[action];
     const state = {
       provider: "anthropic",
       signedIn: { anthropic: true, openai: true, rome_credits: false },
@@ -77,40 +113,57 @@ describe("AI Tools refresh", () => {
     let visibleReads = 0;
     const visibleDecision = Promise.withResolvers<Response>();
     const changes: unknown[] = [];
+    const fresh = () => ok({ defaultProvider: { ...state, followingChats: 1 } });
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url === "/api/ai-tools/status") {
-        return ok({ claude: { loggedIn: true }, codex: { loggedIn: true } });
+      if (url === control.url && init?.method === control.method) {
+        changes.push(JSON.parse(String(init.body)));
+        return ok({ defaultProvider: { ...state, provider: "openai" } });
       }
+      if (url === "/api/ai-tools/status") {
+        return ok({
+          claude: removing
+            ? { loggedIn: true, authMethod: "stored-compatible" }
+            : { loggedIn: true },
+          codex: { loggedIn: true },
+          anthropicCompatible: configured,
+        });
+      }
+      if (url === "/api/ai-tools/anthropic-compatible-providers") return ok({ configured });
       if (url === "/api/ai-tools/default") {
-        if (init?.method === "PUT") {
-          changes.push(JSON.parse(String(init.body)));
-          return ok({ defaultProvider: { ...state, provider: "openai" } });
-        }
-        if (opened) {
-          visibleReads += 1;
-          return visibleDecision.promise;
-        }
+        if (opened) return ++visibleReads === 1 ? visibleDecision.promise : fresh();
         return ok({ defaultProvider: state });
       }
       return ok({});
     });
     render(<AiToolsPanel />);
-    const setDefault = await screen.findByRole("button", { name: "Set as default" });
+    await screen.findByText("Default");
+    const [openDialog] = await screen.findAllByRole("button", { name: control.button });
     opened = true;
     act(() => window.dispatchEvent(new Event("rome:settings-open")));
     await waitFor(() => expect(visibleReads).toBe(1));
 
-    await userEvent.click(setDefault);
-    const confirm = screen.getByRole("button", { name: "Make default" });
+    await userEvent.click(openDialog);
+    const dialog = within(screen.getByRole("dialog", { name: control.title }));
+    const confirm = dialog.getByRole("button", { name: control.confirm });
     expect(confirm.hasAttribute("disabled")).toBe(true);
     await act(async () =>
-      visibleDecision.resolve(ok({ defaultProvider: { ...state, followingChats: 1 } })),
+      visibleDecision.resolve(removing ? new Response(null, { status: 503 }) : fresh()),
     );
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Move existing chats too" }));
+    if (removing) {
+      expect(confirm.hasAttribute("disabled")).toBe(true);
+      await userEvent.click(await dialog.findByRole("button", { name: "Retry" }));
+    }
+    await userEvent.click(await dialog.findByRole("checkbox", { name: "Move existing chats too" }));
+    expect(visibleReads).toBe(removing ? 2 : 1);
     await userEvent.click(confirm);
-    await waitFor(() => expect(changes).toEqual([{ provider: "openai", moveExisting: false }]));
-    expect(visibleReads).toBe(1);
+    await waitFor(() =>
+      expect(changes).toEqual([
+        action === "set default"
+          ? { provider: "openai", moveExisting: false }
+          : { moveExisting: false },
+      ]),
+    );
   });
 
   it.each([

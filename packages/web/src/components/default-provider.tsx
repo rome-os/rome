@@ -59,6 +59,30 @@ export function LabeledCheckbox({
   );
 }
 
+export function DefaultProviderReadError({
+  decision,
+}: {
+  decision: ReturnType<typeof useDefaultProvider>;
+}) {
+  const { t } = useTranslation("settings");
+  if (!decision.isError) return null;
+  return (
+    <div className="space-y-2">
+      <p role="alert" className="text-ui text-destructive">
+        {decision.error.message}
+      </p>
+      <Button
+        type="button"
+        size="sm"
+        disabled={decision.fetchStatus !== "idle"}
+        onClick={() => void decision.refetch()}
+      >
+        {t("page.retry")}
+      </Button>
+    </div>
+  );
+}
+
 /**
  * "Set as default" in AI Tools, and the confirm dialog it opens. While chats
  * follow the default, the dialog asks whether they move too, checked by
@@ -136,21 +160,7 @@ export function MakeDefaultProviderButton({
               </LabeledCheckbox>
             )}
             {asksToMove && <OwnerPicksNote />}
-            {decision.isError && (
-              <div className="space-y-2">
-                <p role="alert" className="text-ui text-destructive">
-                  {decision.error.message}
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={decision.fetchStatus !== "idle"}
-                  onClick={() => void decision.refetch()}
-                >
-                  {t("page.retry")}
-                </Button>
-              </div>
-            )}
+            <DefaultProviderReadError decision={decision} />
             {save.isError && (
               <p role="alert" className="text-ui text-destructive">
                 {save.error.message || t("aiTools.defaultProvider.saveFailed")}

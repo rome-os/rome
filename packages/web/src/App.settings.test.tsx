@@ -17,6 +17,7 @@ import {
 } from "@/lib/chat-draft-storage";
 import i18n, { clearExplicitAppLanguage, selectAppLanguage } from "@/i18n";
 import { prepareSettingsPrerender } from "@/lib/settings-prerender";
+import { accountOf, kindOf } from "@/test/kinds";
 import App from "./App";
 
 rs.mock("./lib/auth-state", () => ({
@@ -53,11 +54,10 @@ rs.mock("./pages/SettingsDialog", () => ({
 }));
 rs.mock("./pages/SettingsTabPage", () => ({
   default: function SettingsSection() {
-    const { pathname, hash } = useLocation();
+    const { pathname } = useLocation();
     return (
       <>
         <output aria-label="Settings section">{pathname}</output>
-        <output aria-label="Settings fragment">{hash}</output>
         <button type="button" onClick={() => selectAppLanguage("zh-CN")}>
           Select Chinese
         </button>
@@ -81,12 +81,22 @@ afterEach(async () => {
   await i18n.changeLanguage("en");
 });
 
+function DashboardLocation() {
+  const { pathname, search, hash } = useLocation();
+  return <output aria-label="Dashboard location">{pathname + search + hash}</output>;
+}
+
 function openPhoneSettings(
   url: string,
   {
     pendingChatDrafts,
     nativeClose = false,
-  }: { pendingChatDrafts?: Promise<void>; nativeClose?: boolean } = {},
+    reply,
+  }: {
+    pendingChatDrafts?: Promise<void>;
+    nativeClose?: boolean;
+    reply?: (url: string, init?: RequestInit) => Response | undefined;
+  } = {},
 ) {
   rs.spyOn(navigator, "userAgent", "get").mockReturnValue(
     nativeClose ? "WebView RomeiOS/1 RomeSettings/1" : "WebView RomeiOS/1",
@@ -95,6 +105,8 @@ function openPhoneSettings(
   prepareSettingsPrerender();
   let settings = { guardianLanguage: "en", guardianLanguageSource: "explicit" };
   const fetch = rs.fn((url: string, init?: RequestInit) => {
+    const response = reply?.(url, init);
+    if (response) return Promise.resolve(response);
     if (url === "/api/settings") {
       if (init?.method === "PUT") settings = { ...settings, ...JSON.parse(String(init.body)) };
       return Promise.resolve(Response.json(settings));
@@ -106,6 +118,7 @@ function openPhoneSettings(
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[window.location.pathname + window.location.search]}>
+        <DashboardLocation />
         <App pendingChatDrafts={pendingChatDrafts} />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -209,11 +222,65 @@ it.each(["direct", "prepared"])("hands a %s Settings close to the native sheet",
   const close = await screen.findByRole("button", { name: "Close Settings" });
   if (mode === "prepared") act(() => window.dispatchEvent(new Event("rome:settings-open")));
   fireEvent.click(close);
-  expect(screen.getByLabelText("Settings section").textContent).toBe("/settings/general");
-  expect(screen.getByLabelText("Settings fragment").textContent).toBe("#rome-close-settings");
+  expect(screen.queryByLabelText("Settings section")).toBeNull();
+  expect(screen.getByLabelText("Dashboard location").textContent).toBe(
+    "/settings/general#rome-close-settings",
+  );
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
   expect(fetch).not.toHaveBeenCalledWith(
     "/api/chat/sessions/concierge/read",
     expect.objectContaining({ method: "POST" }),
   );
+});
+
+it("cancels a waiting add-account setup before dismissing the native sheet", async () => {
+  const route = "/settings/connections/feishu";
+  const cancel = rs.fn();
+  const platformUrl = "https://provider.example/connect";
+  const platformPage = rs.spyOn(window, "open").mockReturnValue({} as Window);
+  const { fetch } = openPhoneSettings("/settings/general?romePrerender=1", {
+    nativeClose: true,
+    reply(url) {
+      if (url === "/api/connections") {
+        return Response.json({
+          kinds: [kindOf("feishu", { accounts: [accountOf("one"), accountOf("two")] })],
+          connections: [],
+        });
+      }
+      if (url.endsWith("/start")) {
+        return Response.json({
+          cid: "new-account",
+          state: { status: "awaiting-redirect", url: platformUrl },
+        });
+      }
+      if (url === "/api/setups/new-account/cancel") {
+        cancel(screen.getByLabelText("Dashboard location").textContent);
+        return Response.json({ state: { status: "cancelled" } });
+      }
+    },
+  });
+  await screen.findByLabelText("Settings section");
+  act(() => {
+    window.dispatchEvent(
+      new CustomEvent("rome:host-navigate", {
+        detail: { path: route, replace: true, settingsNavigationId: "connection" },
+      }),
+    );
+  });
+  const add = await screen.findByRole("button", { name: "Add another account" });
+  act(() => window.dispatchEvent(new Event("rome:settings-open")));
+  fireEvent.click(add);
+  await waitFor(() => expect(platformPage).toHaveBeenCalledWith(platformUrl, "_blank"));
+
+  fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));
+  expect(cancel.mock.calls).toEqual([[route]]);
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/setups/new-account/cancel",
+    expect.objectContaining({ method: "POST", keepalive: true }),
+  );
+  expect(screen.getByLabelText("Dashboard location").textContent).toBe(
+    `${route}#rome-close-settings`,
+  );
+  expect(screen.queryByLabelText("Main Chat")).toBeNull();
+  expect(fetch).not.toHaveBeenCalledWith("/api/chat/sessions/concierge/read", expect.anything());
 });

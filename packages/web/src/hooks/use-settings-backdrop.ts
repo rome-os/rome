@@ -1,9 +1,10 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type Location, matchPath, useLocation, useNavigate } from "react-router-dom";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { inPhoneAppWebView, settingsNavigation } from "@/lib/settings-prerender";
 
 type Backdrop = Pick<Location, "pathname" | "search" | "hash" | "state" | "key">;
+const NATIVE_CLOSE_HASH = "#rome-close-settings";
 
 function isSettingsPath(pathname: string): boolean {
   return pathname === "/settings" || pathname.startsWith("/settings/");
@@ -63,17 +64,22 @@ export function useSettingsBackdrop() {
     if (backdrop.search !== search) behind.current = backdrop = { ...backdrop, search };
   }
   const hideBackdrop = settingsOpen && synthetic && inPhoneAppWebView(navigator.userAgent);
+  const [nativeDismissal, setNativeDismissal] = useState<Location | null>(null);
+
+  useEffect(() => {
+    if (!nativeDismissal || location.key !== nativeDismissal.key) return;
+    const { pathname, search, state } = nativeDismissal;
+    navigate({ pathname, search, hash: NATIVE_CLOSE_HASH }, { replace: true, state });
+  }, [location.key, nativeDismissal, navigate]);
+
   return {
-    settingsOpen,
+    settingsOpen: settingsOpen && nativeDismissal === null,
     hideBackdrop,
     backdrop: settingsOpen ? backdrop : location,
     close: () => {
-      // A host that supports dismissal owns the return to its native Chat.
       if (hideBackdrop && /\bRomeSettings\/1\b/.test(navigator.userAgent)) {
-        navigate(
-          { pathname: location.pathname, search: location.search, hash: "#rome-close-settings" },
-          { replace: true, state: location.state },
-        );
+        // Unmount Settings before signaling the host so its active setups clean up.
+        setNativeDismissal(location);
         return;
       }
       const { pathname, search, hash, state } = backdrop;

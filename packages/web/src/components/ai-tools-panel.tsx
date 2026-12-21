@@ -27,6 +27,7 @@ import {
 import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { SettingsGroup } from "@/components/settings-group";
 import {
+  DefaultProviderReadError,
   LabeledCheckbox,
   MakeDefaultProviderButton,
   OwnerPicksNote,
@@ -820,6 +821,7 @@ export function AiToolsPanel({
   const [anthropicProviderMessage, setAnthropicProviderMessage] = useState("");
   const [loadingStatus, setLoadingStatus] = useState(true);
   const prerendering = useSettingsPrerender();
+  const wasPrepared = useRef(prerendering);
   const refreshDefaultOnReveal = useRef(prerendering);
   const retryStatusOnReveal = useRef(prerendering);
   const retryCreditsOnReveal = useRef(prerendering);
@@ -830,7 +832,10 @@ export function AiToolsPanel({
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [fetchedRomeCredits, setRomeCredits] = useState<RomeCreditsView | null>();
   const [creditsReadFinished, setCreditsReadFinished] = useState(false);
-  const { data: defaultProvider } = useDefaultProvider();
+  const defaultDecision = useDefaultProvider();
+  const defaultProvider = defaultDecision.data;
+  const waitingForDefault =
+    wasPrepared.current && (!defaultDecision.isSuccess || defaultDecision.fetchStatus !== "idle");
   const invalidateDefaultProvider = useInvalidateDefaultProvider();
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
   const romeCredits = providedRomeCredits === undefined ? fetchedRomeCredits : providedRomeCredits;
@@ -1807,11 +1812,12 @@ export function AiToolsPanel({
             description={logoutError ?? logoutDescription}
             confirmLabel={t("aiTools.logOut")}
             destructive
-            confirmDisabled={logoutPending}
+            confirmDisabled={logoutPending || waitingForDefault}
             onConfirm={() => void handleLogout()}
             onCancel={() => setLogoutProvider(null)}
           >
-            {moveCheckbox(logoutOutcomeNow, logoutPending)}
+            {moveCheckbox(logoutOutcomeNow, logoutPending || waitingForDefault)}
+            {wasPrepared.current && <DefaultProviderReadError decision={defaultDecision} />}
           </RomeConfirmDialog>
         )}
 
@@ -1832,11 +1838,12 @@ export function AiToolsPanel({
               .join(" ")}
             confirmLabel={t("common.remove")}
             destructive
-            confirmDisabled={savingAnthropicProvider}
+            confirmDisabled={savingAnthropicProvider || waitingForDefault}
             onConfirm={() => void clearAnthropicProviderCredentials()}
             onCancel={() => setRemoveAnthropicProviderOpen(false)}
           >
-            {moveCheckbox(removeOutcome, savingAnthropicProvider)}
+            {moveCheckbox(removeOutcome, savingAnthropicProvider || waitingForDefault)}
+            {wasPrepared.current && <DefaultProviderReadError decision={defaultDecision} />}
           </RomeConfirmDialog>
         )}
       </PanelSection>

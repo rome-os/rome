@@ -42,6 +42,10 @@ export interface UseSetupOptions {
 // Poll interval while the setup awaits an external event.
 const POLL_MS = 2000;
 
+function cancelAbandonedSetup(cid: string) {
+  void cancelSetup(cid, { keepalive: true }).catch(() => {});
+}
+
 export interface SetupRunner {
   cid: string | null;
   state: SetupState | null;
@@ -126,7 +130,8 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         if (unmountedRef.current) {
           // The card that asked went away first, so nothing could finish this
           // new account's setup.
-          if (cancelOnLeave && result.ok && result.start.cid) void cancelSetup(result.start.cid);
+          if (cancelOnLeave && result.ok && result.start.cid)
+            cancelAbandonedSetup(result.start.cid);
           return;
         }
         if (generation !== generationRef.current) return;
@@ -230,7 +235,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   useEffect(() => {
     if (!cancelOnLeave) return;
     return () => {
-      if (liveCidRef.current) void cancelSetup(liveCidRef.current);
+      if (liveCidRef.current) cancelAbandonedSetup(liveCidRef.current);
     };
   }, [cancelOnLeave]);
   useEffect(() => {
