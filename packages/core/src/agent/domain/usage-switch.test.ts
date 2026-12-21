@@ -22,8 +22,8 @@ it("does not move a model onto ChatGPT credits", () => {
 });
 
 it.each([
-  ["anthropic", "claude-sonnet-5-5", "anthropic/claude-opus-5-5[1m]"],
-  ["anthropic", "claude-opus-5-5[1m]", "anthropic/claude-sonnet-5-5"],
+  ["anthropic", "claude-sonnet-5-5", "anthropic/claude-opus-5-6[1m]"],
+  ["anthropic", "claude-opus-5-6[1m]", "anthropic/claude-sonnet-5-5"],
   ["anthropic", "claude-fable-5-1[1m]", "anthropic/claude-sonnet-5-5"],
   ["anthropic", "claude-haiku-5-5", "anthropic/claude-sonnet-5-5"],
   ["openai", "gpt-6-luna", "openai/gpt-5.6-terra"],
@@ -91,6 +91,6 @@ it("never moves a Claude chat onto a model the provider refused to the login", (
   };
   expect(sameProviderTarget(raw, "anthropic", "claude-fable-5-1[1m]")).toBeNull();
   expect(sameProviderTarget(raw, "anthropic", "claude-sonnet-5-5")?.selectionId).toBe(
-    "anthropic/claude-opus-5-5[1m]",
+    "anthropic/claude-opus-5-6[1m]",
   );
 });

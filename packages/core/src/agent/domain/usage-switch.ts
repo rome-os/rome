@@ -5,6 +5,7 @@
 
 import {
   CODEX_LUNA_MODEL,
+  CLAUDE_OPUS_SELECTION,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_SELECTIONS,
@@ -69,7 +70,7 @@ export function sameProviderTarget(
   const codexAllows = allows ?? ((m: string) => accountAllowsModel(source.account, m));
   let selectionId: ModelSelectionId;
   if (from === "anthropic") {
-    if (/sonnet/.test(model)) selectionId = "anthropic/claude-opus-5-5[1m]";
+    if (/sonnet/.test(model)) selectionId = CLAUDE_OPUS_SELECTION;
     else if (/opus|fable|haiku/.test(model)) selectionId = "anthropic/claude-sonnet-5-5";
     else return null;
   } else if (/luna/.test(model)) selectionId = "openai/gpt-5.6-terra";

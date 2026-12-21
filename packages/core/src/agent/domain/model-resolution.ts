@@ -19,6 +19,7 @@ import type { CodexLogin } from "./model-login.js";
 import type { ProviderId } from "./model-port.js";
 import {
   CODEX_LUNA_MODEL,
+  CLAUDE_OPUS_SELECTION,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   CODEX_TERRA_MODEL,
@@ -112,7 +113,7 @@ export type ModelResolutionOutcome =
   | { ok: false; failure: ModelResolutionFailure };
 
 const CLAUDE_TIER_MODELS: Record<ModelTier, string> = {
-  large: MODEL_SELECTIONS["anthropic/claude-opus-5-5[1m]"].model,
+  large: MODEL_SELECTIONS[CLAUDE_OPUS_SELECTION].model,
   medium: MODEL_SELECTIONS["anthropic/claude-sonnet-5-5"].model,
   small: MODEL_SELECTIONS["anthropic/claude-haiku-5-5"].model,
 };

@@ -5,6 +5,7 @@
 // docs/domains/agents.md#task-depth
 
 import {
+  CLAUDE_OPUS_SELECTION,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_SELECTIONS,
@@ -39,8 +40,8 @@ export interface TaskDepthRule {
 export const TASK_DEPTH_RULES: Record<TaskDepthProvider, Record<TaskDepth, TaskDepthRule>> = {
   anthropic: {
     quick: { models: ["anthropic/claude-sonnet-5-5"], effort: "medium" },
-    standard: { models: ["anthropic/claude-opus-5-5[1m]"], effort: "medium" },
-    deep: { models: ["anthropic/claude-opus-5-5[1m]"], effort: "high" },
+    standard: { models: [CLAUDE_OPUS_SELECTION], effort: "medium" },
+    deep: { models: [CLAUDE_OPUS_SELECTION], effort: "high" },
   },
   openai: {
     quick: { models: CODEX_MEDIUM_SELECTIONS, effort: "medium" },

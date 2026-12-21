@@ -1638,7 +1638,7 @@ describe("AgentRunner", () => {
       // Forks never write pins: the source session keeps the pin of
       // its own live model even after a tier-overridden forked turn ran.
       const row = await sessionRepository.current("webchat:fork-1", "core:test-main");
-      expect(row).toMatchObject({ model: "claude-opus-5-5[1m]" });
+      expect(row).toMatchObject({ model: "claude-opus-5-6[1m]" });
     });
 
     it("leaves a resumable thread behind for a fork that ran on its own model thread", async () => {
@@ -1678,7 +1678,7 @@ describe("AgentRunner", () => {
       await expect(
         sessionRepository.current("webchat:fork-1", "core:test-main"),
       ).resolves.toMatchObject({
-        model: "claude-opus-5-5[1m]",
+        model: "claude-opus-5-6[1m]",
       });
     });
 
@@ -6294,7 +6294,7 @@ describe("AgentRunner", () => {
       expect(row).toMatchObject({
         provider: "mock",
         // The concrete model that actually ran, not the tier name.
-        model: "claude-opus-5-5[1m]",
+        model: "claude-opus-5-6[1m]",
       });
     });
 
@@ -6328,7 +6328,7 @@ describe("AgentRunner", () => {
       expect(
         await sessionRepository.current("webchat:effort-record", "core:test-main"),
       ).toMatchObject({
-        model: "claude-opus-5-5[1m]",
+        model: "claude-opus-5-6[1m]",
         reasoningEffort: "low",
       });
       await manager.shutdown();
@@ -8390,7 +8390,7 @@ describe("AgentRunner", () => {
       await collectMessages(runner.run({ agentName: "test-main", prompt: "Map model" }));
 
       expect(provider.calls).toHaveLength(1);
-      expect(provider.calls[0].model).toBe("claude-opus-5-5[1m]");
+      expect(provider.calls[0].model).toBe("claude-opus-5-6[1m]");
 
       // test-sentinel maps to "small" tier
       const provider2 = new MockModelProvider([[{ type: "result", content: "Done" }]]);
@@ -8952,7 +8952,7 @@ describe("AgentRunner", () => {
       await collectMessages((await startAfter(session, { prompt: "Terra" })).events());
       expect(await sessionRepository.session(session.sessionId)).toMatchObject({
         provider: "anthropic",
-        model: "claude-opus-5-5[1m]",
+        model: "claude-opus-5-6[1m]",
       });
 
       await manager.shutdown();

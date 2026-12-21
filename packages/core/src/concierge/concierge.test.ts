@@ -3066,7 +3066,7 @@ describe("Concierge tools", () => {
     );
     await s.tool("chat_start", { title: "Plan", brief: "Plan it", depth: "deep" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]", reasoningEffort: "high" }),
+      expect.objectContaining({ model: "anthropic/claude-opus-5-6[1m]", reasoningEffort: "high" }),
       "guardian",
     );
     // Left out, a task runs standard, as the tool says.
@@ -3075,7 +3075,7 @@ describe("Concierge tools", () => {
       {
         agentName: undefined,
         projectPath: undefined,
-        model: "anthropic/claude-opus-5-5[1m]",
+        model: "anthropic/claude-opus-5-6[1m]",
         reasoningEffort: "medium",
       },
       "guardian",
@@ -3162,7 +3162,7 @@ describe("Concierge tools", () => {
     // A model on another provider is no choice for this one.
     await s.tool("chat_start", { title: "Plan", brief: "Plan it", depth: "deep" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]", reasoningEffort: "high" }),
+      expect.objectContaining({ model: "anthropic/claude-opus-5-6[1m]", reasoningEffort: "high" }),
       "guardian",
     );
   });
@@ -3463,7 +3463,7 @@ describe("Concierge tools", () => {
       depth: "deep",
     });
     expect(result.isError).toBeFalsy();
-    expect(update).toHaveBeenLastCalledWith("task-1", "anthropic/claude-opus-5-5[1m]", "auto");
+    expect(update).toHaveBeenLastCalledWith("task-1", "anthropic/claude-opus-5-6[1m]", "auto");
     expect(effort).toHaveBeenLastCalledWith("task-1", "high");
     expect(s.send).toHaveBeenCalled();
     // A model its owner picked stays: only the effort moves.
@@ -3499,14 +3499,14 @@ describe("Concierge tools", () => {
       return s.service.taskDepthOf("task-9");
     };
     expect(await stored("anthropic/claude-sonnet-5-5", "auto", "medium")).toBe("quick");
-    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", "medium")).toBe("standard");
-    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", "high")).toBe("deep");
+    expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", "medium")).toBe("standard");
+    expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", "high")).toBe("deep");
     // An effort no depth runs at, such as one its owner picked in the chat.
-    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", "low")).toBeNull();
+    expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", "low")).toBeNull();
     // A model its owner picked: only the effort tells, and medium is two depths.
     expect(await stored("anthropic/claude-haiku-5-5", "owner", "high")).toBe("deep");
     expect(await stored("anthropic/claude-haiku-5-5", "owner", "medium")).toBeNull();
-    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", null)).toBeNull();
+    expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", null)).toBeNull();
     expect(await s.service.taskDepthOf("no-such-chat")).toBeNull();
   });
 
@@ -5190,7 +5190,7 @@ describe("Concierge tools", () => {
       "Trips",
       undefined,
       undefined,
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
       undefined,
       CONCIERGE_AGENT_ID,
       "webchat",
@@ -5217,8 +5217,8 @@ describe("Concierge tools", () => {
       await s.service.openAppMainChat("guardian", "weather", "Weather");
       const made = rs.mocked(s.deps.webchatRepo.createSession).mock.calls;
       expect(made.map((call) => [call[0], call[4], call[11]])).toEqual([
-        [topic.id, "anthropic/claude-opus-5-5[1m]", "auto"],
-        [appMainChatIdOf("guardian", "weather"), "anthropic/claude-opus-5-5[1m]", "auto"],
+        [topic.id, "anthropic/claude-opus-5-6[1m]", "auto"],
+        [appMainChatIdOf("guardian", "weather"), "anthropic/claude-opus-5-6[1m]", "auto"],
       ]);
     }
   });
@@ -5291,7 +5291,7 @@ describe("Concierge tools", () => {
       "Weather",
       undefined,
       undefined,
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
       undefined,
       CONCIERGE_AGENT_ID,
       "webchat",
@@ -6566,7 +6566,7 @@ describe("Concierge events", () => {
     const { chatId } = await startTask(s);
     s.sessions.set(chatId, {
       ...s.sessions.get(chatId),
-      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      largeModelSelection: "anthropic/claude-opus-5-6[1m]",
       largeModelSelectionBy: "auto",
       reasoningEffort: "medium",
     });
@@ -7648,12 +7648,12 @@ describe("Concierge chat", () => {
         from: "openai",
         to: "anthropic",
       });
-      expect(update.mock.calls).toEqual([["concierge", "anthropic/claude-opus-5-5[1m]", "auto"]]);
+      expect(update.mock.calls).toEqual([["concierge", "anthropic/claude-opus-5-6[1m]", "auto"]]);
       expect(find).toHaveBeenCalledWith({
         agentName: CONCIERGE_AGENT_ID,
         channelThreadKey: "webchat:concierge",
       });
-      expect(selectModel).toHaveBeenCalledWith("anthropic/claude-opus-5-5[1m]");
+      expect(selectModel).toHaveBeenCalledWith("anthropic/claude-opus-5-6[1m]");
     });
 
     it("keeps a model its owner picked", async () => {
@@ -7708,8 +7708,8 @@ describe("Concierge chat", () => {
       // Same provider, so no "Switched to" note.
       expect(await service.followDefault("concierge")).toBeNull();
       expect(await service.followDefault("task")).toBeNull();
-      expect(update.mock.calls).toEqual([["concierge", "anthropic/claude-opus-5-5[1m]", "auto"]]);
-      expect(selectModel).toHaveBeenCalledWith("anthropic/claude-opus-5-5[1m]");
+      expect(update.mock.calls).toEqual([["concierge", "anthropic/claude-opus-5-6[1m]", "auto"]]);
+      expect(selectModel).toHaveBeenCalledWith("anthropic/claude-opus-5-6[1m]");
     });
 
     it("moves nothing while no default is set", async () => {
@@ -7894,7 +7894,7 @@ describe("Concierge chat", () => {
     await claude.service.ensureChatId();
     expect(claude.update).toHaveBeenCalledWith(
       "concierge",
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
       "auto",
     );
   });
@@ -8002,7 +8002,7 @@ describe("Concierge provider recovery", () => {
       "anthropic",
       "anthropic/claude-sonnet-5-5",
       "You've hit your Sonnet limit",
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
       "kept",
     ],
     [
@@ -8226,11 +8226,11 @@ describe("Concierge provider recovery", () => {
     );
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Sonnet limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-5[1m]" });
+    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-6[1m]" });
     // The next turn ran Sonnet again, and it is still at its limit.
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Sonnet limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-5[1m]" });
+    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-6[1m]" });
     expect(s.sessions.get(CONCIERGE_CHAT)).toMatchObject({
       largeModelSelection: "anthropic/claude-sonnet-5-5",
     });
@@ -8245,11 +8245,11 @@ describe("Concierge provider recovery", () => {
     );
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Sonnet limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-5[1m]" });
+    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-6[1m]" });
     // The chat's own model is now Opus: a swap back to Sonnet waits ten minutes.
     await s.deps.webchatRepo.updateSessionLargeModelSelection(
       CONCIERGE_CHAT,
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
       "auto",
     );
     expect(await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Opus limit"))).toBeNull();
@@ -8459,7 +8459,7 @@ describe("Concierge provider recovery", () => {
     );
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Sonnet limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-5[1m]" });
+    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-6[1m]" });
   });
   it("does not move again after an excluded retry failure", async () => {
     const { s } = await prepared({ delay: async () => {} });

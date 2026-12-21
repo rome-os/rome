@@ -16,6 +16,12 @@ export const MODEL_CATALOG = [
     name: "Opus 4.8",
   },
   {
+    id: "anthropic/claude-opus-5-6[1m]",
+    providerId: "anthropic",
+    modelId: "claude-opus-5-6[1m]",
+    name: "Opus 5.6",
+  },
+  {
     id: "anthropic/claude-opus-5-5[1m]",
     providerId: "anthropic",
     modelId: "claude-opus-5-5[1m]",
@@ -84,6 +90,8 @@ export const MODEL_CATALOG = [
 ] as const;
 
 export type ModelSelectionId = (typeof MODEL_CATALOG)[number]["id"];
+export const CLAUDE_OPUS_SELECTION = "anthropic/claude-opus-5-6[1m]" satisfies ModelSelectionId;
+
 export const LEGACY_MODEL_SELECTIONS = {
   "claude-opus": "anthropic/claude-opus-4-8[1m]",
   "claude-opus-5-5": "anthropic/claude-opus-5-5[1m]",
@@ -135,6 +143,7 @@ export function canonicalModelSelection(value: unknown): ModelSelectionId | null
 
 // Extra concrete historical names are display-only, not selectable aliases.
 const HISTORICAL_MODEL_NAMES: Record<string, string> = {
+  "claude-opus-5-6": "Opus 5.6",
   "claude-opus-5-5": "Opus 5.5",
   "claude-opus-5": "Opus 5",
   "claude-opus-4-8": "Opus 4.8",

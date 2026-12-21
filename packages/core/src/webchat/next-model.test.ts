@@ -58,7 +58,7 @@ const chat = (largeModelSelection: string | null = null): NextModelChat => ({
 
 describe("the model a chat's next turn runs", () => {
   it("is a new chat's large tier on the default", async () => {
-    await expect(nextModel().forNewChat()).resolves.toBe("claude-opus-5-5[1m]");
+    await expect(nextModel().forNewChat()).resolves.toBe("claude-opus-5-6[1m]");
     await expect(nextModel({ defaultProvider: "openai" }).forNewChat()).resolves.toBe(
       "gpt-6.3-astra",
     );

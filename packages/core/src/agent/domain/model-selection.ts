@@ -1,4 +1,5 @@
 import {
+  CLAUDE_OPUS_SELECTION,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_CATALOG,
@@ -9,6 +10,7 @@ import {
 import type { ProviderId } from "./model-port.js";
 
 export {
+  CLAUDE_OPUS_SELECTION,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   isModelSelectionId,

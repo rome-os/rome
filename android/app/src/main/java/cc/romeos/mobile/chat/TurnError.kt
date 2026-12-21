@@ -94,7 +94,9 @@ sealed interface ModelSwitch {
 /** A model id as people say it (iOS `ModelNames`): `claude-opus-5-5[1m]` is Opus 5.5. */
 object ModelNames {
     private val names = mapOf(
+        "claude-opus-5-6[1m]" to "Opus 5.6",
         "claude-opus-5-5[1m]" to "Opus 5.5",
+        "claude-opus-5-6" to "Opus 5.6",
         "claude-opus-5-5" to "Opus 5.5",
         "claude-opus-5[1m]" to "Opus 5",
         "claude-opus-5" to "Opus 5",

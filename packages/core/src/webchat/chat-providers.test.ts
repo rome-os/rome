@@ -209,7 +209,7 @@ describe("the model a kept chat stays on", () => {
     const fast = await setup({ lastModel: {}, tier: "medium" });
     expect(await fast.providers.keep("plain", "anthropic")).toBe("anthropic/claude-sonnet-5-5");
     const strong = await setup({ lastModel: {}, tier: "large" });
-    expect(await strong.providers.keep("plain", "anthropic")).toBe("anthropic/claude-opus-5-5[1m]");
+    expect(await strong.providers.keep("plain", "anthropic")).toBe("anthropic/claude-opus-5-6[1m]");
   });
   it("holds a chat with no model to carry on a compatible Claude on its tier, inventing no Claude model", async () => {
     const { providers, webchatRepo } = await setup({ compatible: true, lastModel: {} });

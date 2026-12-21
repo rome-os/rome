@@ -258,7 +258,7 @@ describe("ConciergeComposer", () => {
       (await screen.findAllByRole("menuitemradio")).map((item) => item.textContent);
     expect(await names()).toEqual([
       "Auto (default provider)",
-      "Opus 5.5",
+      "Opus 5.6",
       "Sonnet 5.5",
       "GPT-6.3 Astra",
     ]);

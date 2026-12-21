@@ -4,7 +4,7 @@ import { followingSelection, selectionOfStrength, strengthOfSelection } from "./
 describe("selectionOfStrength", () => {
   it("names Sonnet and Opus on Claude", () => {
     expect(selectionOfStrength("anthropic", "fast")).toBe("anthropic/claude-sonnet-5-5");
-    expect(selectionOfStrength("anthropic", "strong")).toBe("anthropic/claude-opus-5-5[1m]");
+    expect(selectionOfStrength("anthropic", "strong")).toBe("anthropic/claude-opus-5-6[1m]");
   });
 
   it("names Sol and Astra on Codex, then the next Sol, then Terra for what the account may not use", () => {
@@ -37,13 +37,13 @@ describe("strengthOfSelection", () => {
       "openai/gpt-6.2-sol",
     );
     expect(followingSelection("openai/gpt-6.3-astra", "anthropic", all)).toBe(
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
     );
     // Where the plan withholds Astra, Sol is the strong model, and stays strong.
     const noAstra = { loggedIn: true, modelsDenied: ["gpt-6.3-astra"] };
     expect(strengthOfSelection("openai/gpt-6.2-sol", noAstra)).toBe("strong");
     expect(followingSelection("openai/gpt-6.2-sol", "anthropic", noAstra)).toBe(
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
     );
   });
 
@@ -54,7 +54,7 @@ describe("strengthOfSelection", () => {
     };
     expect(strengthOfSelection("openai/gpt-5.6-terra", neither)).toBe("strong");
     expect(followingSelection("openai/gpt-5.6-terra", "anthropic", neither)).toBe(
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
     );
     // Where Astra or Sol runs, Terra is the quick fallback.
     const noSol = { loggedIn: true, modelsDenied: ["gpt-6.2-sol", "gpt-6.1-sol"] };

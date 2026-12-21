@@ -8,11 +8,11 @@ describe("selectionOfDepth", () => {
       effort: "medium",
     });
     expect(selectionOfDepth("anthropic", "standard")).toEqual({
-      model: "anthropic/claude-opus-5-5[1m]",
+      model: "anthropic/claude-opus-5-6[1m]",
       effort: "medium",
     });
     expect(selectionOfDepth("anthropic", "deep")).toEqual({
-      model: "anthropic/claude-opus-5-5[1m]",
+      model: "anthropic/claude-opus-5-6[1m]",
       effort: "high",
     });
   });
