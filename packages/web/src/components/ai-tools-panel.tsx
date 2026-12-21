@@ -102,8 +102,11 @@ const CodexDeviceLoginModal = lazy(() =>
 const AI_TOOL_ACTION_BUTTON_CLASS = "rounded-8 bg-surface-elevated hover:bg-surface-hover";
 const AI_TOOLS_EDIT_TIMEOUT_MS = 30_000;
 
-function fetchAiToolsWithDeadline<T>(url: string, options: Omit<FetchJsonOptions, "signal">) {
-  const controller = new AbortController();
+function fetchAiToolsWithDeadline<T>(
+  url: string,
+  options: Omit<FetchJsonOptions, "signal">,
+  controller = new AbortController(),
+) {
   const deadline = window.setTimeout(() => controller.abort(), AI_TOOLS_EDIT_TIMEOUT_MS);
   return fetchJson<T>(url, { ...options, signal: controller.signal }).finally(() =>
     window.clearTimeout(deadline),
@@ -160,13 +163,17 @@ export interface AnthropicCompatibleConfiguredSummary {
   env?: Record<string, string>;
 }
 
-function readAnthropicProviderOptions() {
+function readAnthropicProviderOptions(controller?: AbortController) {
   return fetchAiToolsWithDeadline<{
     providers?: AnthropicCompatibleProviderSummary[];
     configured?: AnthropicCompatibleConfiguredSummary | null;
-  }>("/api/ai-tools/anthropic-compatible-providers", {
-    fallback: "Failed to load API providers",
-  });
+  }>(
+    "/api/ai-tools/anthropic-compatible-providers",
+    {
+      fallback: "Failed to load API providers",
+    },
+    controller,
+  );
 }
 
 function withoutProviderEnv(configured: AnthropicCompatibleConfiguredSummary | null | undefined) {
@@ -827,6 +834,7 @@ export function AiToolsPanel({
   const [logoutPending, setLogoutPending] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [checkingAnthropicProviderRemoval, setCheckingAnthropicProviderRemoval] = useState(false);
+  const removalVerification = useRef<AbortController | null>(null);
   const [removeAnthropicProviderOpen, setRemoveAnthropicProviderOpen] = useState(false);
   const [removeAnthropicProviderError, setRemoveAnthropicProviderError] = useState<string | null>(
     null,
@@ -836,6 +844,14 @@ export function AiToolsPanel({
   useEffect(() => {
     if (logoutProvider || removeAnthropicProviderOpen) setLogoutMovesExisting(true);
   }, [logoutProvider, removeAnthropicProviderOpen]);
+  useEffect(
+    () => () => {
+      const pending = removalVerification.current;
+      removalVerification.current = null;
+      pending?.abort();
+    },
+    [],
+  );
   const [toolStatus, setToolStatus] = useState<AIToolStatusMap>({});
   const [anthropicProviders, setAnthropicProviders] = useState<
     AnthropicCompatibleProviderSummary[]
@@ -1275,24 +1291,33 @@ export function AiToolsPanel({
 
   async function verifyAnthropicProviderRemoval() {
     const request = statusRequest.current;
+    const controller = new AbortController();
+    removalVerification.current?.abort();
+    removalVerification.current = controller;
+    const isCurrent = () =>
+      removalVerification.current === controller && request === statusRequest.current;
     setCheckingAnthropicProviderRemoval(true);
     setRemoveAnthropicProviderError(null);
     try {
       const status = await fetchAiToolsWithDeadline<{
         anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
-      }>("/api/ai-tools/status", { fallback: t("aiTools.refreshFailed") });
+      }>("/api/ai-tools/status", { fallback: t("aiTools.refreshFailed") }, controller);
+      if (!isCurrent()) return;
       const summary =
         status.anthropicCompatible === undefined
-          ? withoutProviderEnv((await readAnthropicProviderOptions()).configured)
+          ? withoutProviderEnv((await readAnthropicProviderOptions(controller)).configured)
           : status.anthropicCompatible;
-      if (request !== statusRequest.current) return;
+      if (!isCurrent()) return;
       setConfiguredAnthropicProvider(summary);
       patchAiToolsStatus({ ...status, anthropicCompatible: summary });
       setRemoveAnthropicProviderOpen(summary !== null);
     } catch {
-      if (request === statusRequest.current) setStatusRefreshFailed(true);
+      if (isCurrent()) setStatusRefreshFailed(true);
     } finally {
-      setCheckingAnthropicProviderRemoval(false);
+      if (removalVerification.current === controller) {
+        removalVerification.current = null;
+        setCheckingAnthropicProviderRemoval(false);
+      }
     }
   }
 

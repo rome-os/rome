@@ -1471,6 +1471,43 @@ describe("AI Tools destructive actions", () => {
     expect(await screen.findByRole("dialog", { name: "Remove DeepSeek API key?" })).toBeTruthy();
   });
 
+  it("drops a pending Remove check when General is left", async () => {
+    const before = { provider: "minimax", providerName: "MiniMax", hasApiKey: true };
+    const after = { provider: "deepseek", providerName: "DeepSeek", hasApiKey: true };
+    const verification = Promise.withResolvers<Response>();
+    const initial = { claude: { loggedIn: true }, anthropicCompatible: before };
+    let checking = false;
+    let verificationSignal: AbortSignal | null | undefined;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      switch (String(input)) {
+        case "/api/ai-tools/status":
+          if (!checking) return ok(initial);
+          verificationSignal = init?.signal;
+          return verification.promise;
+        case "/api/ai-tools/refresh":
+          return ok({
+            claude: { loggedIn: true, anthropicCompatible: after },
+            codex: { loggedIn: false },
+          });
+        default:
+          return ok({ defaultProvider: null });
+      }
+    });
+    renderGeneralWithConnections();
+    await screen.findByText("MiniMax");
+    checking = true;
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("link", { name: "Connections" }));
+    fireEvent.click(screen.getByRole("link", { name: "General" }));
+    await screen.findByText("MiniMax");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("DeepSeek");
+
+    await act(async () => verification.resolve(ok(initial)));
+    expect(screen.getByText("DeepSeek")).toBeTruthy();
+    expect(verificationSignal?.aborted).toBe(true);
+  });
+
   it("names the provider found by Change after returning to General", async () => {
     preparePhoneSettings();
     const before = { provider: "minimax", providerName: "MiniMax", hasApiKey: true };
