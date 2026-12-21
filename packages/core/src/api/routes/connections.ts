@@ -10,11 +10,10 @@
 // the connect setup, a later account of a connection kind included.
 
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
-import { kindEntries } from "./connection-kinds.js";
 import { withAbout } from "@rome/api-types/connection-about";
-import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { readerLanguage } from "../reader-language.js";
 import { sourceOwning } from "../connection-source.js";
+import { connectionSourcesOf } from "./connection-sources.js";
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import {
@@ -29,7 +28,6 @@ import {
   type ConnectionRegistry,
   type GrantValue,
   reachedAccount,
-  disconnectConnection,
   type SetupManager,
 } from "../../connections/index.js";
 import { actStatusOf } from "../../connections/acts-with-grant.js";
@@ -408,7 +406,7 @@ function placeholderView(
 
 /** Whether this Rome offers a kind for a new account: not deprecated, and not
  *  a provider turned off here. */
-function offersKind(registry: ConnectionRegistry, connectionKind: string): boolean {
+export function offersKind(registry: ConnectionRegistry, connectionKind: string): boolean {
   if (registry.getDescriptor(connectionKind)?.deprecated) return false;
   return !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind);
 }
@@ -530,25 +528,16 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (accountId !== undefined && platform === undefined) {
       return c.json({ error: "Name the platform an account id is on." }, 400);
     }
-    // Other sources answer over the network, so they are read alongside the local list.
-    const otherKinds =
-      platform === undefined
-        ? Promise.all((deps.connectionSources ?? []).map((source) => source.kinds()))
-        : null;
-    const connections = await listConnectionViews(deps, { platform, accountId });
+    if (platform !== undefined) {
+      c.header("Cache-Control", "no-store");
+      return c.json({ connections: await listConnectionViews(deps, { platform, accountId }) });
+    }
+    const sources = connectionSourcesOf(deps);
+    const [kinds, connections] = await Promise.all([
+      Promise.all(sources.map((source) => source.kinds())).then((each) => each.flat()),
+      sources[0].views(),
+    ]);
     c.header("Cache-Control", "no-store");
-    if (!otherKinds) return c.json({ connections });
-    const registry = requireConnectionRegistry(deps);
-    // Which kinds the list shows is decided here, not in the dashboard or
-    // the iOS app, which draw `kinds` as given (docs/design/connections.md).
-    const kinds = [
-      ...kindEntries(connections, {
-        excludesOf: (kind) => KIND_EXCLUDES[kind] ?? [],
-        offers: (kind) => offersKind(registry, kind),
-        finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
-      }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
-      ...(await otherKinds).flat(),
-    ];
     // What each kind does is written here, in the reader's language, so no
     // client keeps its own copy of the words.
     const language = await readerLanguage(c.req.header("accept-language"), deps.settingsRepo);
@@ -583,15 +572,9 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
       return c.json({ error: "Cross-site requests are not allowed." }, 403);
     }
     const id = c.req.param("id");
-    const source = sourceOwning(deps.connectionSources, id);
-    if (source) return source.disconnect(c, id);
-    const outcome = await disconnectConnection(
-      requireConnectionRegistry(deps),
-      deps.setupManager,
-      id,
-    );
-    if (outcome.status === "not-found") return c.json({ error: "Unknown connection." }, 404);
-    return c.json({ ok: true, ...(outcome.warning ? { warning: outcome.warning } : {}) });
+    const source = sourceOwning(connectionSourcesOf(deps), id);
+    if (!source) return c.json({ error: "Unknown connection." }, 404);
+    return source.disconnect(c, id);
   });
 
   return app;

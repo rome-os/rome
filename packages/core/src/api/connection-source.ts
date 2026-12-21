@@ -1,7 +1,7 @@
-// Connections that Rome lists but Connections does not keep, such as the
-// services Composio connects. The Connections routes list a source's kinds
-// beside Rome's own and hand it every kind or account id it owns, so they
-// never name the source.
+// Where connections come from: Rome's own, which Connections keeps, and
+// others such as the services Composio connects. The Connections routes list
+// every source's kinds and hand each kind or account id to the source that
+// owns it, so they never name a source.
 
 import type { KindEntry } from "@rome/api-types/connection-kinds";
 import type { Context } from "hono";
@@ -9,10 +9,12 @@ import type { Context } from "hono";
 export interface ConnectionSource {
   /** Whether a kind or account id is this source's. */
   owns(id: string): boolean;
-  /** The source's kinds, each with its accounts. None when the source does
-   *  not answer in time, so the list goes on without it. */
+  /** The source's kinds, each with its accounts. A source reached over the
+   *  network answers none when it does not answer in time, so the list goes
+   *  on without it. */
   kinds(): Promise<KindEntry[]>;
-  /** `POST /api/connections/:id/start` for an id the source owns. */
+  /** `POST /api/connections/:id/start` for an id the source owns: the
+   *  connect flow's first step. */
   start(c: Context, id: string): Promise<Response>;
   /** `DELETE /api/connections/:id` for an id the source owns. */
   disconnect(c: Context, id: string): Promise<Response>;
