@@ -35,7 +35,7 @@ export const SERVICE_ICON_FILES: Readonly<
   "glyph-linkedin": { source: "b856041d26b8", light: "1d291b648721", dark: "f9f138afd56d" },
   "glyph-metaads": { source: "62b4bad37698", light: "3de86bd2c2c4", dark: "a164ac2b58c6" },
   "glyph-neon": { source: "c335158c7fba", light: "4f4249f24e3f", dark: "804b88e42067" },
-  "glyph-notion": { source: "90894123d996", light: "d4d5b90c45e2", dark: "43f2618532ef" },
+  "glyph-notion": { source: "cdd56813bfcf", light: "b8c7243b57d0", dark: "d4e3feb0d178" },
   "glyph-otter": { source: "ffb79dadff2d", light: "fa7ce756c6d7", dark: "1a3957e8a078" },
   "glyph-outlook": { source: "682ca27bb5b5", light: "e569d67a2e3c", dark: "49f31f60cf43" },
   "glyph-sheets": { source: "a0b136cfa896", light: "19c6aae25630", dark: "3b0f6ab64b01" },
