@@ -646,6 +646,8 @@ function setup(
     startedAt?: string;
     /** A newer input cut the turn short and took its work on. */
     handedOn?: boolean;
+    /** How many times the provider compacted the turn's context. */
+    contextCompactions?: number;
     /** Where the turn ran, when not the dashboard chat `chatId`. */
     threadContext?: { channel: string; threadId: string };
   }) => {
@@ -653,6 +655,7 @@ function setup(
     for (const listener of listeners) {
       listener({
         ...(event.handedOn ? { handedOn: true } : {}),
+        ...(event.contextCompactions ? { contextCompactions: event.contextCompactions } : {}),
         type: "agent-turn-finished",
         version: 1,
         turn: {
@@ -2982,6 +2985,34 @@ describe("Concierge tools", () => {
     const efforts = effort.mock.calls.length;
     await s.tool("chat_send", { chatId: "task-1", text: "Thanks" });
     expect(effort.mock.calls).toHaveLength(efforts);
+  });
+
+  it("reads a task's depth back from the model and effort it stores", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const stored = async (
+      largeModelSelection: string | null,
+      largeModelSelectionBy: string | null,
+      reasoningEffort: string | null,
+    ) => {
+      s.sessions.set("task-9", {
+        id: "task-9",
+        largeModelSelection,
+        largeModelSelectionBy,
+        reasoningEffort,
+      });
+      return s.service.taskDepthOf("task-9");
+    };
+    expect(await stored("anthropic/claude-sonnet-5-5", "auto", "medium")).toBe("quick");
+    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", "medium")).toBe("standard");
+    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", "high")).toBe("deep");
+    // An effort no depth runs at, such as one its owner picked in the chat.
+    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", "low")).toBeNull();
+    // A model its owner picked: only the effort tells, and medium is two depths.
+    expect(await stored("anthropic/claude-haiku-5-5", "owner", "high")).toBe("deep");
+    expect(await stored("anthropic/claude-haiku-5-5", "owner", "medium")).toBeNull();
+    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", null)).toBeNull();
+    expect(await s.service.taskDepthOf("no-such-chat")).toBeNull();
   });
 
   it("chat_send keeps a model stored before Rome recorded who picked it", async () => {
@@ -6032,6 +6063,29 @@ describe("Concierge events", () => {
     s.service.turnSettled(CONCIERGE_CHAT);
     await rs.advanceTimersByTimeAsync(MIN_FLUSH_SPACING_MS);
     expect(s.backendTurns).toHaveLength(2);
+  });
+
+  it("tells the Concierge a result's depth, and that its turn filled its context", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const { chatId } = await startTask(s);
+    s.sessions.set(chatId, {
+      ...s.sessions.get(chatId),
+      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      largeModelSelectionBy: "auto",
+      reasoningEffort: "medium",
+    });
+    s.fakeTimers();
+    await s.finish({
+      turnId: "task-turn-1",
+      agentName: "core:main",
+      chatId,
+      text: "x",
+      contextCompactions: 2,
+    });
+    await rs.advanceTimersByTimeAsync(2_000);
+    expect(s.backendTurns[0].prompt).toContain('depth="standard"');
+    expect(s.backendTurns[0].prompt).toContain("context: compacted 2 time(s)");
   });
 
   it("tells the Concierge of a failed or stopped turn at once, a failed one with its cause", async () => {

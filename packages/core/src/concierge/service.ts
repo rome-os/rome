@@ -54,6 +54,7 @@ import {
   codexModelAllowed,
   type CodexLogin,
   TASK_DEPTH_MAPPINGS_SETTING_KEY,
+  TASK_DEPTHS,
   type TaskDepth,
   type AccountedProviderId,
   type DefaultProviders,
@@ -2077,16 +2078,8 @@ export class ConciergeService {
   }> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (!chat) throw new Error(`No chat ${chatId}`);
-    const stored = isModelSelectionId(chat.largeModelSelection) ? chat.largeModelSelection : null;
-    const by = chat.largeModelSelectionBy;
-    const romeBy = by === "auto" || by === "kept" ? by : null;
-    // A chat held with no stored model, as on an Anthropic-compatible provider, is held there.
-    const storedProvider = stored
-      ? MODEL_SELECTIONS[stored].providerId
-      : (this.deps.chatProviders?.heldProvider(chatSessionKey(chat)) ?? null);
-    const held =
-      storedProvider === "anthropic" || storedProvider === "openai" ? storedProvider : null;
-    const picked = await this.taskDepth(depth, by === "auto" && stored ? null : held);
+    const { stored, romeBy, on } = this.depthTarget(chat);
+    const picked = await this.taskDepth(depth, on);
     const moved = stored && romeBy && picked.model && picked.model !== stored ? picked.model : null;
     if (moved && romeBy) {
       await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, moved, romeBy);
@@ -2115,6 +2108,56 @@ export class ConciergeService {
       effort: picked.effort,
       undo,
     };
+  }
+
+  /**
+   * The depth task chat `chatId` runs at from its next turn, read back from
+   * the effort it stores and the model Rome chose for it: the one depth that
+   * `setTaskDepth` would store them for now. Null when none matches or more
+   * than one does, as for a model its owner picked at medium effort.
+   */
+  async taskDepthOf(chatId: string): Promise<TaskDepth | null> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (!chat?.reasoningEffort) return null;
+    const { stored, romeBy, on } = this.depthTarget(chat);
+    // A model Rome chose for a chat that follows the default moves there before the turn.
+    const next = romeBy === "auto" ? (this.followingModel(chat) ?? stored) : stored;
+    const matches: TaskDepth[] = [];
+    for (const depth of TASK_DEPTHS) {
+      const picked = await this.taskDepth(depth, on);
+      if (picked.effort !== chat.reasoningEffort) continue;
+      if (stored && romeBy && picked.model && picked.model !== next) continue;
+      matches.push(depth);
+    }
+    return matches.length === 1 ? matches[0]! : null;
+  }
+
+  /**
+   * What a depth of task chat `chat` resolves against: the model it stores,
+   * whether Rome chose it (`auto` follows the default, `kept` stays on its
+   * provider), and the provider to resolve on, null for the default's.
+   */
+  private depthTarget(
+    chat: {
+      id: string;
+      largeModelSelection?: string | null;
+      largeModelSelectionBy?: string | null;
+    } & Parameters<typeof chatSessionKey>[0],
+  ): {
+    stored: ModelSelectionId | null;
+    romeBy: "auto" | "kept" | null;
+    on: AccountedProviderId | null;
+  } {
+    const stored = isModelSelectionId(chat.largeModelSelection) ? chat.largeModelSelection : null;
+    const by = chat.largeModelSelectionBy;
+    const romeBy = by === "auto" || by === "kept" ? by : null;
+    // A chat held with no stored model, as on an Anthropic-compatible provider, is held there.
+    const storedProvider = stored
+      ? MODEL_SELECTIONS[stored].providerId
+      : (this.deps.chatProviders?.heldProvider(chatSessionKey(chat)) ?? null);
+    const held =
+      storedProvider === "anthropic" || storedProvider === "openai" ? storedProvider : null;
+    return { stored, romeBy, on: romeBy === "auto" && stored ? null : held };
   }
 
   /**

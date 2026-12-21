@@ -319,12 +319,19 @@ export async function renderTaskEvents(
     // Only a message the chat it reports to still holds, as for its start message.
     const startMessageId =
       replyTo && (await webchatRepo.getReplyTarget(key, replyTo)) ? replyTo : found.sourceMessageId;
+    // What a result came from, so the Concierge knows how far up it can send
+    // the task back (docs/domains/agents.md#task-depth).
+    const depth =
+      row.sessionId && wantsReply
+        ? await service.taskDepthOf(row.sessionId).catch(() => null)
+        : null;
     const attrs = [
       `chat_id="${attr(row.sessionId)}"`,
       startMessageId ? `start_message_id="${attr(startMessageId)}"` : null,
       `title="${attr(row.title)}"`,
       status ? `status="${status.status}"` : null,
       status?.endReason ? `end_reason="${status.endReason}"` : null,
+      depth ? `depth="${depth}"` : null,
       `changes="${attr([...new Set(changes)].join(", "))}"`,
     ]
       .filter(Boolean)
@@ -919,7 +926,10 @@ export function startConciergeEvents(
     const { failure, error } = event.output;
     const cause = event.status === "error" ? (failure?.message ?? error) : undefined;
     const why = cause ? `error: ${excerpt(cause, DETAIL_EXCERPT_CHARS)}` : null;
-    const detail = [said, why].filter(Boolean);
+    // A turn that filled its context had more work than its depth expected.
+    const compactions = (event as EndedAgentTurn).contextCompactions ?? 0;
+    const compacted = compactions > 0 ? `context: compacted ${compactions} time(s)` : null;
+    const detail = [said, why, compacted].filter(Boolean);
     coalescer.mark({
       taskId,
       kind: `turn_end:${event.status} by=${by}`,
