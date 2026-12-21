@@ -3854,6 +3854,8 @@ async function main() {
     shuttingDown = true;
     const shutdownLog = createLogger("shutdown");
     shutdownLog.info("shutting down", { signal });
+    // A connect still running ends now, so none grants while the rest drains.
+    const setupsStopped = setupManager.stop();
     // Stop accepting webhooks before Events stops dispatching to listeners.
     const relayStopped = relayDrainer.stop().then(
       () => shutdownLog.info("relay drainer stopped"),
@@ -3881,7 +3883,7 @@ async function main() {
 
     // Mail handlers still need the connection registry and action workers.
     // Stop inbound chats before closing the model providers they can call.
-    await Promise.all([eventsStopped, relayStopped]);
+    await Promise.all([eventsStopped, relayStopped, setupsStopped]);
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");
