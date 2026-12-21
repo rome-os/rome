@@ -2733,14 +2733,14 @@ export async function buildConciergeTools(
                 : asked;
             return { named, connector };
           };
-          // The toolkits as read last answer at once. Rome's own connections
-          // are read fresh either way, but a toolkit connected elsewhere since
-          // that read would get a card that waits on nothing: the card it
-          // would show, or one that names nothing, is checked on a fresh read.
+          // Rome's own connections are read fresh either way; the toolkits
+          // as read last may be out of date, connected or disconnected
+          // elsewhere since. A toolkit's answer, card or no card, and a name
+          // the last read did not know, come from a fresh read.
           let { named, connector } = pick(
             (await service.following.list(owner, { cached: true })).connectors,
           );
-          if (!connector || (connector.origin === "composio" && connector.state !== "working")) {
+          if (!connector || connector.origin === "composio") {
             ({ named, connector } = pick((await service.following.list(owner)).connectors));
           }
           if (!connector) {

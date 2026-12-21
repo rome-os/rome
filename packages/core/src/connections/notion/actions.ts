@@ -201,8 +201,11 @@ export function registerNotionActions(
       if (!connection.act)
         return {
           status: "error",
-          error:
-            "notion_connection_broken: The approved Notion connection is unavailable. Reconnect Notion in Settings → Connections. Nothing was changed.",
+          error: connectionRequiredError(
+            "notion_connection_broken",
+            { kind: "notion", service: "Notion", state: "broken", connect: "settings" },
+            "Nothing was changed.",
+          ),
         };
       const approved = approvedSendId();
       if (

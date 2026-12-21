@@ -285,21 +285,29 @@ export function connectionRequiredError(
   return `${code}: connection_required ${JSON.stringify({ kind, service, state, connect })} ${words}`;
 }
 
+/**
+ * A Rome-managed toolkit's not-connected error, `code` first: Rome's own
+ * card connects it, or for Rome's Slack app, Settings.
+ */
+export function romeManagedNotConnected(toolkit: string, code: string): string {
+  const slug = toolkit.toLowerCase();
+  return connectionRequiredError(
+    code,
+    {
+      kind: slug === "slack" ? "slack_app" : (ROME_CONNECTION_KIND[slug] ?? slug),
+      service: toolkit,
+      state: "not_connected",
+      // Rome's Slack app is connected in Settings, never from a card.
+      connect: slug === "slack" ? "settings" : "connect_service",
+    },
+    romeManagedConnectHint(toolkit),
+  );
+}
+
 /** A toolkit's not-connected error: Rome's own card for a Rome-managed one, else connector_connect. */
 export function toolkitNotConnected(toolkit: string): string {
-  const slug = toolkit.toLowerCase();
   if (isRomeManagedToolkit(toolkit)) {
-    return connectionRequiredError(
-      "composio_not_connected",
-      {
-        kind: ROME_CONNECTION_KIND[slug] ?? slug,
-        service: toolkit,
-        state: "not_connected",
-        // Rome's Slack app is connected in Settings, never from a card.
-        connect: slug === "slack" ? "settings" : "connect_service",
-      },
-      romeManagedConnectHint(toolkit),
-    );
+    return romeManagedNotConnected(toolkit, "composio_not_connected");
   }
   return connectionRequiredError(
     "composio_not_connected",

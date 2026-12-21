@@ -8392,6 +8392,30 @@ describe("Concierge connect_service", () => {
     expect(cards(s)).toEqual([]);
   });
 
+  it("shows the card for a toolkit the last read saw working that a fresh read finds disconnected", async () => {
+    const s = setup();
+    const list = rs.fn(async (_owner: string, options?: { cached?: boolean }) => ({
+      connectors: [
+        {
+          service: "linear",
+          label: "Linear",
+          origin: "composio",
+          // Disconnected elsewhere since the toolkits were last read.
+          state: options?.cached ? "working" : null,
+          connect: MAIL_CONNECT,
+        },
+      ],
+      rules: {},
+    }));
+    s.service.attachFollowing({ list } as unknown as ConciergeFollowing);
+
+    await s.tool("connect_service", { kind: "linear" });
+
+    expect(cards(s)).toEqual([
+      [expect.objectContaining({ type: "connect_card", service: "linear" })],
+    ]);
+  });
+
   it("describes the device kinds it connects", async () => {
     const s = setup();
     const tools = await buildConciergeTools(s.service, {

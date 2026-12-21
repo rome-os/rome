@@ -5,6 +5,10 @@
 // result of the call that uses a service is what counts
 // (connections/connection-required.ts).
 
+import { createLogger } from "../logger.js";
+
+const log = createLogger("connections-header");
+
 /** One service the header lists. */
 export interface ListedService {
   /** The name `connect_service` takes for it: a connection kind, or a connector toolkit's slug. */
@@ -73,7 +77,12 @@ export function connectionsBlock(
 export async function readConnectionsHeader(
   sources: ConnectionsHeaderSources,
 ): Promise<string | null> {
-  const own = await sources.connections().catch(() => null);
+  const own = await sources.connections().catch((error: unknown) => {
+    log.warn("connections header not read", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  });
   if (own === null) return null;
   const connector = sources.connectorServices ? sources.connectorServices() : [];
   return connectionsBlock([...own, ...(connector ?? [])], connector !== null);
@@ -113,9 +122,16 @@ export async function registryServices(registry: HeaderRegistry): Promise<Listed
       const profile = descriptor?.reviveProfile
         ? (await registry.grantOf(connection.id).catch(() => null))?.profile
         : undefined;
-      const display = profile
-        ? (descriptor?.reviveProfile?.(profile as never) ?? undefined)
-        : undefined;
+      // A stored profile its kind no longer reads names no account; the
+      // connection is still listed.
+      let display:
+        | { displayName?: string | null; handle?: string | null; email?: string | null }
+        | undefined;
+      try {
+        display = profile ? descriptor?.reviveProfile?.(profile as never) : undefined;
+      } catch {
+        display = undefined;
+      }
       return {
         kind: connection.connectionKind,
         label: descriptor?.label ?? connection.connectionKind,

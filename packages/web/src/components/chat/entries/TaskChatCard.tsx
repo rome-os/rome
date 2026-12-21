@@ -12,6 +12,7 @@ import { ApprovalCard } from "../approval/ApprovalCard";
 import { invalidateChatSessions, useChatSession } from "@/hooks/use-chat-sessions";
 import { chatStatusTopic, useLiveEvents } from "@/hooks/use-live-events";
 import { QuestionCard } from "./QuestionCard";
+import { CardBoundary } from "./widget-ui/CardBoundary";
 import { WidgetCard } from "./widget-ui/WidgetCard";
 import { WidgetHostContext } from "./widget-ui/turn-fields";
 import { cardWaits } from "../waiting-task-cards";
@@ -412,17 +413,29 @@ function WaitingTaskCard({
         />
       ) : interaction && connectUi ? (
         // The connect events start a turn in the task's chat, as the question's answer does.
-        <WidgetHostContext.Provider value={TASK_CHAT_HOST}>
-          <WidgetCard
-            key={`${interaction.key}:${attempt}`}
-            widgetId={interaction.messageId}
-            toolUseId={interaction.part.toolUseId}
-            appId="core"
-            ui={connectUi}
-            text=""
-            waiting={{ onSettled: connectSettled }}
-          />
-        </WidgetHostContext.Provider>
+        // A renderer that fails to load leaves the task chat to connect in.
+        <CardBoundary
+          fallback={
+            <SettledCard
+              title={null}
+              outcome={t("concierge.ask.openToAnswer")}
+              onOpen={() => navigate(`/chat/${chatId}`)}
+              chevron
+            />
+          }
+        >
+          <WidgetHostContext.Provider value={TASK_CHAT_HOST}>
+            <WidgetCard
+              key={`${interaction.key}:${attempt}`}
+              widgetId={interaction.messageId}
+              toolUseId={interaction.part.toolUseId}
+              appId="core"
+              ui={connectUi}
+              text=""
+              waiting={{ onSettled: connectSettled }}
+            />
+          </WidgetHostContext.Provider>
+        </CardBoundary>
       ) : interaction &&
         !(
           interaction.part.render?.builtin &&

@@ -84,6 +84,27 @@ describe("the connections header", () => {
     ]);
   });
 
+  it("keeps a connection whose stored profile its kind no longer reads, with no account", async () => {
+    const registry = {
+      all: () => [
+        { id: "c1", connectionKind: "google", state: () => "working" as const },
+        { id: "c2", connectionKind: "github_app", state: () => "working" as const },
+      ],
+      getDescriptor: (kind: string) => ({
+        label: kind === "google" ? "Gmail" : "GitHub",
+        reviveProfile: () => {
+          if (kind === "google") throw new Error("profile does not match its schema");
+          return { handle: "ann" };
+        },
+      }),
+      grantOf: async () => ({ profile: {} }),
+    };
+    expect(await registryServices(registry)).toEqual([
+      { kind: "github_app", label: "GitHub", state: "working", account: "ann" },
+      { kind: "google", label: "Gmail", state: "working", account: null },
+    ]);
+  });
+
   it("is a header a thread reads again only when it changes", () => {
     const block = connectionsBlock([{ kind: "github", label: "GitHub", state: "working" }]);
     const first = withoutRepeatedHeaders(`${block}\n\nhello`, STICKY_HEADERS, new Map());
