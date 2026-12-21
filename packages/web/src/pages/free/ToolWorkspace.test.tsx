@@ -231,6 +231,17 @@ describe("ToolWorkspace", () => {
     expect(mounted).toHaveBeenCalledTimes(2);
   });
 
+  it("makes a collapsed pane inert, and an open one not", () => {
+    const view = { activeId: "a", collapsed: false, unreadIds: [] };
+    const { rerender } = render(workspace(view));
+    const draft = screen.getByRole("textbox", { name: "Draft a" });
+    expect(draft.closest("[inert]")).toBeNull();
+    rerender(workspace({ ...view, collapsed: true }));
+    expect(draft.closest("[inert]")).not.toBeNull();
+    rerender(workspace(view));
+    expect(draft.closest("[inert]")).toBeNull();
+  });
+
   describe("when the tabs do not fit the strip", () => {
     const many: WidgetPlacement[] = ["a", "b", "c", "d", "e"].map((id, order) => ({
       id,
