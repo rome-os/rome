@@ -2,8 +2,8 @@
 // test agents (registry, ledger, rehydration) can import from this one file.
 //
 // Fake descriptors mirror the canonical connection kinds. Each holds one grant:
-//   pasteTalk       — telegram-like: one tokenPaste grant → Talker
-//   botAll          — discord-like: one tokenPaste grant → talker+actor
+//   pasteTalk       — telegram-like: one pasted grant → Talker
+//   botAll          — discord-like: one pasted grant → talker+actor
 //   renewableAct    — github-like: one renewable grant → Actor (N renewals, then fix)
 //   externalCustody — Composio-like: scheme with resolveExternal; no secrets in ledger
 //
@@ -27,7 +27,7 @@ import type {
   Talker,
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
-import { tokenPaste } from "./schemes.js";
+import { pasted } from "./schemes.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository } from "./repository.js";
 
@@ -219,7 +219,6 @@ export function makeFakeActorFactory(): FakeActorFactory {
 
 /**
  * A headless AuthScheme that:
- * - `obtain()`: immediately returns a credential without interaction.
  * - renew(): returns fresh credentials `successCount` times (decrements each
  *   call), then returns "needs-fix" forever. Pass Infinity to always renew.
  * - resolveExternal: optional, enables external-custody tests.
@@ -227,17 +226,15 @@ export function makeFakeActorFactory(): FakeActorFactory {
 export interface FakeRenewableScheme extends AuthScheme {
   /** Number of remaining successful renewals (starts at the configured value). */
   renewsRemaining: number;
-  /** Materials handed out by `obtain()` and each successful renew(). */
+  /** Materials handed out by each successful renew(). */
   readonly materialHistory: SecretRecord[];
 }
 
 export function makeFakeRenewableScheme(opts?: {
   successCount?: number;
-  initialMaterial?: SecretRecord;
   resolveExternal?: () => Promise<SecretRecord>;
 }): FakeRenewableScheme {
   let successCount = opts?.successCount ?? Number.POSITIVE_INFINITY;
-  const initialMaterial: SecretRecord = opts?.initialMaterial ?? { token: "initial-token" };
   const materialHistory: SecretRecord[] = [];
 
   const scheme: FakeRenewableScheme = {
@@ -247,18 +244,6 @@ export function makeFakeRenewableScheme(opts?: {
     },
     set renewsRemaining(n: number) {
       successCount = n;
-    },
-
-    async obtain(_interact): Promise<Credential> {
-      const material: SecretRecord = { token: `granted-${materialHistory.length}` };
-      if (materialHistory.length === 0) {
-        // The first `obtain()` returns the configured initial material.
-        Object.assign(material, initialMaterial);
-        materialHistory.push(material);
-      } else {
-        materialHistory.push(material);
-      }
-      return { material, expiresAt: "never" };
     },
 
     async renew(_cred): Promise<Credential | "needs-fix"> {
@@ -359,12 +344,12 @@ export function legacyMessage(
 
 // Descriptor: pasteTalk (telegram-like)
 //
-// One tokenPaste grant "bot" → Talker. validate is a no-op (always valid).
+// One pasted grant "bot" → Talker.
 
 export interface PasteTalkFixture {
   descriptor: ConnectionDescriptor;
   talkerFactory: FakeTalkerFactory;
-  /** Call this inside an `obtain()` call to supply a valid token. */
+  /** A valid credential for the "bot" grant. */
   validCredential: () => Credential;
 }
 
@@ -377,12 +362,7 @@ export function makePasteTalk(opts?: FakeTalkerOptions): PasteTalkFixture {
     accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
     link: "own_account",
     grant: "bot",
-    auth: tokenPaste({
-      label: "Fake bot token",
-      validate: async (_token: string) => {
-        // Always valid in tests.
-      },
-    }),
+    auth: pasted(),
     capabilities: {
       talker: {
         build(cred) {
@@ -402,13 +382,13 @@ export function makePasteTalk(opts?: FakeTalkerOptions): PasteTalkFixture {
 
 // Descriptor: botAll (discord-like)
 //
-// One tokenPaste grant "bot" → talker + actor.
+// One pasted grant "bot" → talker + actor.
 
 export interface BotAllFixture {
   descriptor: ConnectionDescriptor;
   talkerFactory: FakeTalkerFactory;
   actorFactory: FakeActorFactory;
-  botScheme: AuthScheme; // tokenPaste — renew is always "needs-fix"
+  botScheme: AuthScheme; // pasted — renew is always "needs-fix"
   /** Valid credential for the "bot" grant. */
   botCredential: () => Credential;
 }
@@ -417,12 +397,7 @@ export function makeBotAll(): BotAllFixture {
   const talkerFactory = makeFakeTalkerFactory();
   const actorFactory = makeFakeActorFactory();
 
-  const botScheme = tokenPaste({
-    label: "Fake Discord bot token",
-    validate: async (_token: string) => {
-      // Always valid in tests.
-    },
-  });
+  const botScheme = pasted();
 
   const descriptor: ConnectionDescriptor = {
     connectionKind: "fake-discord",
@@ -467,7 +442,6 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
   const actorFactory = makeFakeActorFactory();
   const userScheme = makeFakeRenewableScheme({
     successCount: opts?.successCount ?? 1,
-    initialMaterial: { token: "initial-user-token" },
   });
 
   const descriptor: ConnectionDescriptor = {
@@ -522,23 +496,11 @@ export function makeExternalCustody(): ExternalCustodyFixture {
     return { ...externalMaterial };
   };
 
-  // `obtain()` returns a credential whose material is a function (external resolver).
-  // The ledger must persist this as { kind: "external" }.
+  // The ledger must persist a resolver-backed credential as { kind: "external" }.
   const scheme = makeFakeRenewableScheme({
     successCount: 0, // cannot renew — always "needs-fix"
     resolveExternal,
   });
-
-  // Override `obtain()` so it returns a function-valued material.
-  const originalObtain = scheme.obtain.bind(scheme);
-  scheme.obtain = async (_interact) => {
-    // Ignore the base implementation; return a resolver-backed credential.
-    void originalObtain; // silence unused-var lint
-    return {
-      material: resolveExternal,
-      expiresAt: "never",
-    };
-  };
 
   const descriptor: ConnectionDescriptor = {
     connectionKind: "fake-composio",
@@ -616,7 +578,6 @@ export function makeCustodyGrant(opts?: { successCount?: number }): CustodyGrant
   const custody = makeCustodyRecorder();
   const userScheme = makeFakeRenewableScheme({
     successCount: opts?.successCount ?? 0,
-    initialMaterial: { accessToken: "initial-user-token" },
   });
 
   const descriptor: ConnectionDescriptor = {

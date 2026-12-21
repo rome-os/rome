@@ -118,7 +118,6 @@ function flush(): Promise<void> {
 
 const deps = {
   chatSettings: {} as never,
-  validateToken: async () => {},
 };
 
 const validCred = () => ({ material: { token: "bot-token" }, expiresAt: "never" as const });
@@ -173,15 +172,6 @@ beforeEach(() => {
 });
 
 describe("discord descriptor shape", () => {
-  it("runs the injected token validator on grant", async () => {
-    const validate = rs.fn(async () => {});
-    const desc = makeDiscordDescriptor({ ...deps, validateToken: validate });
-    await desc.auth.obtain({
-      prompt: async () => ({ token: "abc" }),
-    });
-    expect(validate).toHaveBeenCalledWith("abc");
-  });
-
   it("exposes inbound media and returns an awaitable stop()", async () => {
     const h = buildTalker();
     await expect(h.talker.directMessaging?.chatFor("alice")).resolves.toBe("dm-alice");

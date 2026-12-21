@@ -21,11 +21,7 @@ import type { Credential, ProfileRecord } from "../types.js";
 /** One selectable option on a `SetupFormField`: a bare value or a `{ value, label }` pair. */
 export type SetupFormFieldOption = string | { value: string; label: string };
 
-/**
- * One field the guardian fills in a `prompt`. Structurally identical to the
- * `GuardianInteraction.prompt` field shape so an `AuthScheme`
- * form maps straight onto a setup form.
- */
+/** One field the guardian fills in a `prompt`. */
 export interface SetupFormField {
   /** The answer key this field lands under in the returned record. */
   name: string;

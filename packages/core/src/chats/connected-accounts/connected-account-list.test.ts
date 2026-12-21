@@ -11,7 +11,7 @@ import { legacyMessage } from "../../connections/test-fixtures.js";
 import type { TalkDirectory } from "../../connections/types.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
-import { tokenPaste } from "../../connections/schemes.js";
+import { pasted } from "../../connections/schemes.js";
 import type { Connection, ConnectionDescriptor, Talker } from "../../connections/types.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import type { Accounts } from "../accounts/accounts.js";
@@ -55,7 +55,7 @@ function talkKind(
     descriptor: {
       connectionKind: service,
       grant: "bot",
-      auth: tokenPaste({ label: "token", validate: async () => {} }),
+      auth: pasted(),
       capabilities: {
         talker: {
           ...ports,
@@ -143,7 +143,7 @@ describe("channelList", () => {
     const actOnly: ConnectionDescriptor = {
       connectionKind: "github",
       grant: "user",
-      auth: tokenPaste({ label: "token", validate: async () => {} }),
+      auth: pasted(),
       capabilities: {
         actor: { build: () => ({ operations: () => [], invoke: async () => null }) },
       },

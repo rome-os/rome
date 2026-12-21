@@ -213,24 +213,6 @@ export interface AuthState {
 }
 
 /**
- * Grant ceremonies are not implemented for `grant`; this is the minimal
- * placeholder so `AuthScheme` compiles. Headless grants (tests, settings
- * import) never call it.
- */
-export interface GuardianInteraction {
-  prompt(form: {
-    instructions?: string;
-    fields: Array<{
-      name: string;
-      label: string;
-      secret: boolean;
-      format?: "line" | "multiline" | "file";
-      options?: Array<string | { value: string; label: string }>;
-    }>;
-  }): Promise<Record<string, string>>;
-}
-
-/**
  * The credential record both sub-problems agree on. Opaque to
  * the runtime except for `expiresAt`. `material` may be a read-through resolver
  * for externally-custodied credentials (Composio's CLI session file).
@@ -258,7 +240,6 @@ export interface ProfileDisplay {
 
 /** What a builder supplies per grant. */
 export interface AuthScheme {
-  obtain(interact: GuardianInteraction): Promise<Credential>;
   /**
    * the guardian-facing setup for this grant. When present,
    * the generic setup surface (`POST

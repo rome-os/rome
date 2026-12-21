@@ -1,11 +1,9 @@
 // The Feishu descriptor. Layers under test:
 //   1. isFeishuAuthError / descriptor shape — pure, no transport.
-//   2. credentialsPaste grant: a transient connect validates the pasted app
-//      credentials (bad creds → connect rejects → grant refuses).
-//   3. Talker fault mapping via a fake LarkChannel (injected through
+//   2. Talker fault mapping via a fake LarkChannel (injected through
 //      createChannel): a bad-credential connect at start → CredentialRejected,
 //      an `error` event → CredentialRejected (auth) or Disconnected (transport).
-//   4. inbound/outbound messages map through the Connection's talker.
+//   3. inbound/outbound messages map through the Connection's talker.
 
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
@@ -211,31 +209,6 @@ describe("feishu descriptor shape", () => {
   it("requests permission to add and remove processing reactions", () => {
     expect(feishuRegistrationAddons().scopes.tenant).toContain("im:message.reactions:write_only");
   });
-
-  it("validates pasted credentials via a transient connect (bad creds refused)", async () => {
-    const channel = new FakeLarkChannel();
-    channel.connectError = new LarkChannelError("permission_denied", "bad app secret");
-    const scheme = makeDescriptor(channel).auth;
-    await expect(
-      scheme.obtain({
-        prompt: async () => ({ appId: "cli_x", appSecret: "wrong", domain: "feishu" }),
-      }),
-    ).rejects.toBeInstanceOf(LarkChannelError);
-    // Even on failure the transient channel is torn down.
-    expect(channel.connected).toBe(false);
-  });
-
-  it("grants a non-expiring credential from a good connect", async () => {
-    const channel = new FakeLarkChannel();
-    const scheme = makeDescriptor(channel).auth;
-    const cred = await scheme.obtain({
-      prompt: async () => ({ appId: "cli_x", appSecret: "s3cr3t", domain: "feishu" }),
-    });
-    expect(cred).toEqual({
-      material: { appId: "cli_x", appSecret: "s3cr3t", domain: "feishu" },
-      expiresAt: "never",
-    });
-  });
 });
 
 describe("feishu talk lifecycle", () => {
@@ -383,7 +356,7 @@ describe("feishu Talker fault mapping", () => {
 });
 
 describe("feishu app-auth fault drives renew-once-then-degrade", () => {
-  it("relocks talk after an auth error (credentialsPaste renew answers fix)", async () => {
+  it("relocks talk after an auth error (a pasted grant's renew answers fix)", async () => {
     const channel = new FakeLarkChannel();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeDescriptor(channel));

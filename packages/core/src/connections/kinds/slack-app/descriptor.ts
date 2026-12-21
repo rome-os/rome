@@ -259,9 +259,6 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
  *  be renewed: a workspace the Worker let go needs the same sign-in again. */
 function slackAppScheme(): AuthScheme {
   return {
-    async obtain(): Promise<Credential> {
-      throw new Error("Rome's Slack app is connected through its setup, not a headless obtain().");
-    },
     async renew() {
       return "needs-fix";
     },

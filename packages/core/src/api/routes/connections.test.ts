@@ -13,7 +13,7 @@ import { KIND_GATES } from "../kinds-on-trial.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
-import { tokenPaste } from "../../connections/schemes.js";
+import { pasted } from "../../connections/schemes.js";
 import {
   makeBotAll,
   makeCustodyGrant,
@@ -500,7 +500,7 @@ describe("GET /connections", () => {
         registry.register({
           connectionKind: provider,
           grant: "user",
-          auth: tokenPaste({ label: "token", validate: async () => {} }),
+          auth: pasted(),
           capabilities: {},
         });
       }
@@ -521,7 +521,7 @@ describe("GET /connections", () => {
     registry.register({
       connectionKind: "line",
       grant: "bot",
-      auth: tokenPaste({ label: "token", validate: async () => {} }),
+      auth: pasted(),
       capabilities: {},
     });
     const offered = async () => {
@@ -543,7 +543,7 @@ describe("GET /connections", () => {
       registry.register({
         connectionKind,
         grant: "bot",
-        auth: tokenPaste({ label: "token", validate: async () => {} }),
+        auth: pasted(),
         capabilities: {},
       });
     }
@@ -567,7 +567,7 @@ describe("GET /connections", () => {
       registry.register({
         connectionKind: "github",
         grant: "user",
-        auth: tokenPaste({ label: "token", validate: async () => {} }),
+        auth: pasted(),
         capabilities: {},
       });
       await registry.connect("github", "GitHub");

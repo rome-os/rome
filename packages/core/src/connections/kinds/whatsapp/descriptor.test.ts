@@ -114,12 +114,9 @@ const sessionCred = (): Credential => ({
 });
 
 describe("whatsapp descriptor shape", () => {
-  it("setup-driven scheme: grant throws, renew is fix", async () => {
+  it("setup-driven scheme: renew is fix", async () => {
     const { deps } = makeDeps(new FakeWhatsAppAdapter());
     const scheme = createWhatsAppDescriptor(deps).auth;
-    await expect(scheme.obtain({ prompt: async () => ({}) })).rejects.toThrow(
-      "grant driven by the connection setup",
-    );
     await expect(scheme.renew(sessionCred())).resolves.toBe("needs-fix");
   });
 

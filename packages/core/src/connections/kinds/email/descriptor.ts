@@ -24,8 +24,7 @@
 // near-degenerate setup — the guardian's Connect click confirms, the
 // coroutine provisions the `<slug>@romeos.cc` inbox via
 // `MailProvider.provision()` (get-or-create) inside `ctx.step`, and the
-// terminal grant is the single ledger write. No credential ever touches the
-// settings table, so `obtain()` here throws (see cross-stage notes). The first
+// terminal grant is the single ledger write. The first
 // Rome Cloud sign-in, and the first boot of an older seat that never had email,
 // make the same write without the click (`autoConnectEmail`).
 
@@ -117,15 +116,12 @@ export interface EmailDescriptorDeps {
 /**
  * The `inbox` grant scheme. Grant is setup-driven: the generic
  * setup surface pumps `makeEmailSetup` and performs the terminal
- * grant — so the scheme's `obtain()` throws; `renew()` always answers
+ * grant; `renew()` always answers
  * "needs-fix" (a refused/rotated secret needs fresh provisioning, not a
  * headless renewal).
  */
 function emailInboxScheme(): AuthScheme {
   return {
-    async obtain(): Promise<Credential> {
-      throw new Error("grant driven by the connect setup");
-    },
     async renew(): Promise<Credential | "needs-fix"> {
       return "needs-fix";
     },
