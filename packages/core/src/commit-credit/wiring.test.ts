@@ -57,16 +57,44 @@ describe("an exact fork's tools' environment", () => {
     expect(readFileSync(join(source, "..", "author"), "utf8")).toContain("alice");
   });
 
-  it("writes a chat's author file only when its author changes", async () => {
+  it("shares the source's config with a fork for the person it names", async () => {
+    const credit = wired();
+    const source = credit.gitConfigFor("webchat:chat-4");
+    await credit.turnActs({
+      toolEnv: { GIT_CONFIG_GLOBAL: source },
+      actor: { kind: "visitor", accountId: "alice" },
+      severalPeople: false,
+    });
+    const toolEnv = { ROME_CHANNEL: "webchat", GIT_CONFIG_GLOBAL: source };
+    const env = await credit.forkToolEnv({
+      toolEnv,
+      forkSessionId: "fork-2",
+      actor: { kind: "visitor", accountId: "alice" },
+    });
+    expect(env).toEqual(toolEnv);
+    const guardian = credit.gitConfigFor("webchat:chat-5");
+    const own = { GIT_CONFIG_GLOBAL: guardian };
+    expect(await credit.forkToolEnv({ toolEnv: own, forkSessionId: "fork-3" })).toEqual(own);
+  });
+
+  it("rewrites an author file only when it names someone else, and marks it used", async () => {
     const credit = wired();
     const config = credit.gitConfigFor("webchat:chat-2");
     const author = join(config, "..", "author");
     const turn = { toolEnv: { GIT_CONFIG_GLOBAL: config }, severalPeople: false };
     await credit.turnActs({ ...turn, actor: { kind: "visitor", accountId: "alice" } });
+    const named = readFileSync(author, "utf8");
     const old = new Date("2026-01-01T00:00:00Z");
     utimesSync(author, old, old);
     await credit.turnActs({ ...turn, actor: { kind: "visitor", accountId: "alice" } });
-    expect(statSync(author).mtime.getTime()).toBe(old.getTime());
+    expect(readFileSync(author, "utf8")).toBe(named);
+    expect(statSync(author).mtime.getTime()).toBeGreaterThan(old.getTime());
+    // A file made again names the guardian: the next turn for Alice names her.
+    rmSync(author);
+    credit.gitConfigFor("webchat:chat-2");
+    expect(readFileSync(author, "utf8")).not.toContain("alice");
+    await credit.turnActs({ ...turn, actor: { kind: "visitor", accountId: "alice" } });
+    expect(readFileSync(author, "utf8")).toBe(named);
     await credit.turnActs({ ...turn, actor: { kind: "visitor", accountId: "bob" } });
     expect(readFileSync(author, "utf8")).toContain("bob");
   });

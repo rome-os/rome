@@ -15,6 +15,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
@@ -183,11 +184,6 @@ export class ChatGitIdentities {
     return join(this.chatsDir, name, CONFIG_FILE);
   }
 
-  /** Whether the chat config `config` and its author file are there. */
-  has(config: string): boolean {
-    return existsSync(config) && existsSync(join(dirname(resolve(config)), AUTHOR_FILE));
-  }
-
   /** Whether `config` is a chat's global config this one made. */
   owns(config: string): boolean {
     const path = resolve(config);
@@ -196,18 +192,43 @@ export class ChatGitIdentities {
     );
   }
 
-  /** Names `author` in the author file beside the chat's global config `config`. */
-  write(config: string, author: CommitAuthor): void {
-    if (!this.owns(config)) return;
-    const dir = dirname(resolve(config));
-    mkdirSync(dir, { recursive: true });
-    writeWhole(join(dir, AUTHOR_FILE), authorFileText(author));
-    if (!existsSync(config)) {
-      writeWhole(config, sessionConfigText(join(dir, AUTHOR_FILE), this.userConfigs));
+  /** Whether the author file beside the chat's global config `config` names `author`. */
+  names(config: string, author: CommitAuthor): boolean {
+    try {
+      return (
+        readFileSync(join(dirname(resolve(config)), AUTHOR_FILE), "utf8") === authorFileText(author)
+      );
+    } catch {
+      return false;
     }
   }
 
-  /** Removes the folders of chats whose author file no turn wrote for `maxAgeMs`. */
+  /**
+   * Names `author` in the author file beside the chat's global config
+   * `config`. A file that already names them is only marked used, so `prune`
+   * keeps the chat, and a full disk stops only a turn whose author changes.
+   */
+  write(config: string, author: CommitAuthor): void {
+    if (!this.owns(config)) return;
+    const dir = dirname(resolve(config));
+    const authorFile = join(dir, AUTHOR_FILE);
+    if (existsSync(config) && this.names(config, author)) {
+      const now = new Date();
+      try {
+        utimesSync(authorFile, now, now);
+      } catch {
+        // Only `prune` reads the time.
+      }
+      return;
+    }
+    mkdirSync(dir, { recursive: true });
+    writeWhole(authorFile, authorFileText(author));
+    if (!existsSync(config)) {
+      writeWhole(config, sessionConfigText(authorFile, this.userConfigs));
+    }
+  }
+
+  /** Removes the folders of chats in which no turn ran for `maxAgeMs`. */
   prune(maxAgeMs: number, now = Date.now()): void {
     if (!existsSync(this.chatsDir)) return;
     for (const name of readdirSync(this.chatsDir)) {

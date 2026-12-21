@@ -16,7 +16,7 @@ import { commitCreditTools } from "./tool.js";
 
 const log = createLogger("commit-credit");
 
-/** How long a chat's git folder stays once no turn wrote its author. */
+/** How long a chat's git folder stays once no turn ran in it. */
 const IDLE_CHAT_GIT_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface CommitCreditDeps {
@@ -43,8 +43,8 @@ export interface CommitCredit {
   /** Each chat's global git config. */
   gitConfigFor: (continuityKey: string) => string;
   turnActs: (event: TurnActsEvent) => Promise<void>;
-  /** An exact fork's tools' environment: its own git config, naming who the
-   *  fork acts for, in place of its source's. */
+  /** An exact fork's tools' environment: the source's when its config names
+   *  whom the fork acts for, else the fork's own config, which names them. */
   forkToolEnv: (input: {
     toolEnv: Readonly<Record<string, string | undefined>>;
     forkSessionId: string;
@@ -75,11 +75,6 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     {
       owns: (config) => identities.owns(config),
       write: (config, author) => {
-        // Most turns name whom the last one did: no write, so a full disk
-        // stops only a turn whose author changes.
-        const last = named.get(config);
-        if (last && JSON.stringify(last) === JSON.stringify(author) && identities.has(config))
-          return;
         identities.write(config, author);
         if (named.size >= 1_000) named.clear();
         named.set(config, author);
@@ -108,6 +103,10 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
       const author = await authorOf(actor, false).catch(
         (): CommitAuthor => ({ kind: "rome", why: "no_person" }),
       );
+      // A fork for whom its source names shares the source's config: Codex
+      // runs a fork on the source's cached thread only when their
+      // environments match, and nearly every fork is its source's person's.
+      if (identities.names(source, author)) return { ...toolEnv };
       const config = identities.forkConfig(source, forkSessionId, author);
       return { ...toolEnv, GIT_CONFIG_GLOBAL: config };
     },
