@@ -585,15 +585,9 @@ export class SlackAppAdapter {
     };
   }
 
-  /** One page of a chat's history, taking its turn at the read gate. History
-   *  and a thread's replies each name their own kind of call, so a page
-   *  ending at a thread's root never takes the thread's answer. */
+  /** One page of a chat's history, taking its turn at the read gate. */
   private historyPage: FetchHistoryPage = (channelId, bounds) =>
-    this.readGate.run(
-      `history:${channelId}:${bounds.latest ?? ""}`,
-      () => this.fetchPage(channelId, bounds.latest),
-      this.abort.signal,
-    );
+    this.readGate.run(() => this.fetchPage(channelId, bounds.latest), this.abort.signal);
 
   private async fetchPage(channelId: string, latest: string | undefined) {
     const page = await this.config.api.conversationHistory(
@@ -674,7 +668,6 @@ export class SlackAppAdapter {
   ): Promise<ChannelMessage[]> {
     const oldest = read.newerThan;
     const page = await this.repliesGate.run(
-      `replies:${channelId}:${threadTs}:${oldest ?? ""}`,
       () =>
         this.config.api.conversationReplies(
           this.config.teamId,
