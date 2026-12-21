@@ -369,7 +369,10 @@ describe("AI Tools refresh", () => {
     expect(providerReads).toBe(2);
   });
 
-  it("loads the current custom environment when Refresh reports a newer configuration", async () => {
+  it.each([
+    false,
+    true,
+  ])("loads the current custom environment when Refresh reports a newer configuration (late list=%s)", async (lateList) => {
     preparePhoneSettings();
     const before = {
       provider: "custom",
@@ -381,14 +384,15 @@ describe("AI Tools refresh", () => {
     const providers = [{ id: "custom", name: "Custom", kind: "custom" }];
     const beforeEnv = { ANTHROPIC_BASE_URL: "https://old.example" };
     const afterEnv = { ANTHROPIC_BASE_URL: "https://new.example" };
+    const warmProvider = Promise.withResolvers<Response>();
     const latestProvider = Promise.withResolvers<Response>();
+    const warmList = () => ok({ providers, configured: { ...before, env: beforeEnv } });
     let providerReads = 0;
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url === "/api/ai-tools/anthropic-compatible-providers") {
-        return ++providerReads === 1
-          ? ok({ providers, configured: { ...before, env: beforeEnv } })
-          : latestProvider.promise;
+        if (++providerReads === 1) return lateList ? warmProvider.promise : warmList();
+        return latestProvider.promise;
       }
       if (url === "/api/ai-tools/status") {
         return ok({
@@ -409,6 +413,7 @@ describe("AI Tools refresh", () => {
     act(() => window.dispatchEvent(new Event("rome:settings-open")));
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await screen.findByRole("button", { name: "Refresh" });
+    if (lateList) await act(async () => warmProvider.resolve(warmList()));
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     await waitFor(() => expect(providerReads).toBe(2));
     expect(screen.queryByRole("textbox", { name: "Custom environment JSON" })).toBeNull();

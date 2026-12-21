@@ -816,6 +816,9 @@ export function AiToolsPanel({
     "loading",
   );
   const providerListRequest = useRef(0);
+  const latestProviderSummary = useRef<AnthropicCompatibleConfiguredSummary | null | undefined>(
+    undefined,
+  );
   const [configuredAnthropicProvider, setConfiguredAnthropicProvider] =
     useState<AnthropicCompatibleConfiguredSummary | null>(null);
   const [selectedAnthropicProvider, setSelectedAnthropicProvider] = useState("");
@@ -857,6 +860,7 @@ export function AiToolsPanel({
 
   const fetchAnthropicProviders = useCallback(async () => {
     const request = ++providerListRequest.current;
+    const summaryAtStart = latestProviderSummary.current;
     setProviderListStatus("loading");
     try {
       const data = await fetchJson<{
@@ -866,9 +870,21 @@ export function AiToolsPanel({
         fallback: "Failed to load API providers",
       });
       if (request !== providerListRequest.current) return;
+      const configured = data.configured ?? null;
+      const latestSummary = latestProviderSummary.current;
+      // A status read can report a newer configuration while the editable details are in flight.
+      if (
+        latestSummary !== summaryAtStart &&
+        (configured && latestSummary
+          ? !configured.updatedAt || configured.updatedAt < latestSummary.updatedAt
+          : configured !== latestSummary)
+      ) {
+        setProviderListStatus("failed");
+        return;
+      }
       const providers = Array.isArray(data.providers) ? data.providers : [];
       setAnthropicProviders(providers);
-      setConfiguredAnthropicProvider(data.configured ?? null);
+      setConfiguredAnthropicProvider(configured);
       setProviderListStatus("ready");
     } catch {
       if (request === providerListRequest.current) setProviderListStatus("failed");
@@ -883,6 +899,7 @@ export function AiToolsPanel({
   const applyConfiguredProviderSummary = useCallback(
     (next: AnthropicCompatibleConfiguredSummary | null | undefined) => {
       if (next === undefined) return;
+      latestProviderSummary.current = next;
       setConfiguredAnthropicProvider((current) => {
         if (
           next?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
