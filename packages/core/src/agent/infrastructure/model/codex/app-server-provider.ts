@@ -1255,6 +1255,8 @@ export class CodexAppServerProvider implements ModelProvider {
       threadConfig,
       binding,
       params.thread.kind === "resume" ? params.thread.modelThreadId : undefined,
+      // A login change restarts Codex, and the thread resumes on the new login.
+      () => codexCompactionConfig(modelName, this.options.loginKind?.(), this.options.compaction),
     );
     threadId = openedThread.threadId;
 
