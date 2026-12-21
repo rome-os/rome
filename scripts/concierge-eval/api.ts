@@ -158,6 +158,21 @@ export class Api {
     return { checks, originalDeleted: !!originalId && !rows.some((r) => r.id === originalId) };
   }
 
+  async checkRunStatus(checkId: string): Promise<string | undefined> {
+    const runs = await this.call<{ status: string }[]>(
+      "GET",
+      "/api/routines/" + encodeURIComponent(checkId) + "/runs?limit=1",
+    );
+    return runs[0]?.status;
+  }
+
+  async stopTask(chatId: string, taskId: string): Promise<void> {
+    await this.call(
+      "POST",
+      "/api/chats/" + encodeURIComponent(chatId) + "/tasks/" + encodeURIComponent(taskId) + "/stop",
+    );
+  }
+
   /** Cancels a pending check, as its row in the chat's check list does. */
   async cancelCheck(chatId: string, checkId: string): Promise<void> {
     await this.call(

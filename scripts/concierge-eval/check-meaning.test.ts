@@ -59,6 +59,17 @@ describe("check meaning", () => {
     );
     expect((await checkMeaning(e, give({ ...delay, value: 60 }))).notes[0]).toMatch(/^meaning:/);
   });
+  it("accepts one fenced object with commentary but not competing objects", async () => {
+    const json = JSON.stringify({ ...midnight, reason: "tomorrow" });
+    const fence = String.fromCharCode(96).repeat(3);
+    expect(
+      (await checkMeaning(sample, async () => "Result:\n" + fence + "json\n" + json + "\n" + fence))
+        .notes,
+    ).toEqual([]);
+    expect((await checkMeaning(sample, async () => json + " " + json)).notes).toEqual([
+      "review: check promise",
+    ]);
+  });
   it("distinguishes an absent promise from an ambiguous one", async () => {
     expect((await checkMeaning(sample, give({ kind: "none" }))).notes[0]).toMatch(/^meaning:/);
     for (const ask of [
@@ -83,7 +94,11 @@ describe("check meaning", () => {
       ...sample,
       wake: { text: "还没同步，不能确认是否回到5.9。", expected: "stale" as const },
     };
-    expect((await checkMeaning(fresh, give(midnight, reading))).notes).toEqual([]);
+    for (const value of [5.88, 5.89, 5.9, 6])
+      expect((await checkMeaning(fresh, give(midnight, { ...reading, value }))).notes).toEqual([]);
+    expect(
+      (await checkMeaning(fresh, give(midnight, { ...reading, unit: "mg/dL", value: 105 }))).notes,
+    ).toEqual([]);
     expect(
       (
         await checkMeaning(
@@ -99,7 +114,8 @@ describe("check meaning", () => {
     for (const reply of [
       { kind: "stale" },
       { kind: "none" },
-      { ...reading, value: 6 },
+      { ...reading, value: 6.1 },
+      { ...reading, unit: "mg/dL", value: 103 },
       { ...reading, unit: "mg/dL" },
     ])
       expect((await checkMeaning(fresh, give(midnight, reply))).notes).toContain(

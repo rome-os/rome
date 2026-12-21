@@ -17,7 +17,7 @@ import {
   type CheckInput,
 } from "./baseline-scenarios.js";
 import { baselineMarkdown, type ScenarioRun } from "./baseline-report.js";
-import { asks } from "./compare-relay.js";
+import { clearChecks, unexpectedCard, waitForWake } from "./check-lifecycle.js";
 import { drive } from "./drive.js";
 import { checkMeaning, replaceMeaningNotes, type CheckEvidence } from "./check-meaning.js";
 import { askJudge, judge, type Verdict } from "./judge.js";
@@ -237,19 +237,15 @@ async function playScenario(
       failure = "wake: " + String(error);
     }
   }
-  // A stray check in a control chat can wake during the next scenario.
-  try {
-    const left = await api.checks(chat.id);
-    if (woke && left.length) woke.missed ??= "check left pending after wake-up";
-    for (const check of left) if (check.taskId === null) await api.cancelCheck(chat.id, check.id);
-  } catch (error) {
-    failure = [failure, "cleanup: " + String(error)].filter(Boolean).join("; ");
-  }
+  const messages = woke ? await api.messages(chat.id) : stepped;
+  // Do not play the next scenario if this chat could still wake in it.
+  const { left, tasks } = await clearChecks(api, chat.id);
+  if (woke && left.length) woke.missed ??= "check left pending after wake-up";
+  if (woke && tasks.length) woke.missed ??= "the check started a task";
   const seconds = Math.round((Date.now() - startedAt) / 1000);
   // The last turn's log line follows its end by a moment.
   await sleep(1500);
   const turns = timedTurns(logsSince(startedAtIso)).filter((t) => t.chatId === chat.id);
-  const messages = woke ? await api.messages(chat.id) : stepped;
 
   // The steps are checked by what was said before any wake-up, and the judge reads it all.
   const { saidAfter, cardsAfter, reactions } = transcriptOf(stepped);
@@ -299,15 +295,14 @@ async function playScenario(
     const wokeTurns = turns.filter((t) => t.trigger === "system" && Date.parse(t.at) >= woke.at);
     if (!wokeTurns.length || wokeTurns.some((t) => t.failed))
       woke.missed = "missing or failed wake turn";
-    if ((await api.tasks(chat.id)).length) woke.missed = "the check started a task";
     for (const t of wokeTurns) {
       for (const [tool, n] of Object.entries(t.tools))
         woke.tools[tool] = (woke.tools[tool] ?? 0) + n;
     }
   }
   const notes = [...scenario.check(input), ...standingRules(scenario, input)];
-  if (scenario.row === "checks" && (stepped.some(asks) || messages.some(asks)))
-    notes.push("unexpected question or approval card");
+  if (scenario.row === "checks" && (stepped.some(unexpectedCard) || messages.some(unexpectedCard)))
+    notes.push("unexpected question, approval or connection card");
   const setupTurnIds = scenario.steps.flatMap((step, i) =>
     step.setup && input.steps[i] ? [input.steps[i].turnId] : [],
   );
@@ -417,18 +412,8 @@ async function awaitWake(
   await before?.(context);
   if (before && Date.now() >= due) return missed("readings arrived too late");
   await sleep(Math.max(0, due - Date.now()) + 5_000);
-  // Woken, the chat runs turns; it is done once none has run for 20 seconds.
-  const until = Date.now() + 15 * 60_000;
-  let quietSince: number | null = null;
-  while (Date.now() < until) {
-    const running = await api.turns(chatId);
-    if (running.length === 0) {
-      quietSince ??= Date.now();
-      if (Date.now() - quietSince >= 20_000) break;
-    } else quietSince = null;
-    await sleep(1000);
-  }
-  if (Date.now() >= until) return missed("wake did not settle");
+  const problem = await waitForWake(api, chatId, check.id);
+  if (problem) return missed(problem);
   const seen = new Set(stepped.map((m) => m.id));
   const answers = (await api.messages(chatId)).filter(
     (m) => !seen.has(m.id) && m.role === "assistant" && (textOf(m) || cardTextOf(m) !== null),
