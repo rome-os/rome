@@ -305,22 +305,26 @@ describe("SetupManager", () => {
       await interact.redirect(`https://broker.example/authorize?state=s${n}`);
       return { credential: { material: { token: "t" }, expiresAt: "never" } };
     };
-    return { setup, open: (i: number) => opens[i]?.() };
+    /** Releases the link of the `i`th setup once that setup asks for it. */
+    const open = async (i: number) => {
+      await rs.waitFor(() => expect(opens[i]).toBeDefined());
+      opens[i]!();
+    };
+    return { setup, open };
   }
 
-  it("never leaves a setup replaced while it made its link waiting on that link", async () => {
+  it("never leaves a setup cancelled while it made its link waiting on that link", async () => {
     const { setup, open } = slowRedirectSetup();
     const { registry } = fakeRegistry(setup);
     const mgr = new SetupManager({ registry });
-    const first = mgr.start(PLACEHOLDER, "bot");
+    const started = mgr.start(PLACEHOLDER, "bot");
     await rs.waitFor(() => expect(mgr.activeFor("discord", "bot")).toBeTruthy());
-    const firstCid = mgr.activeFor("discord", "bot")!;
-    const forced = mgr.start(PLACEHOLDER, "bot", { force: true });
-    open(0);
-    open(1);
-    await Promise.all([first, forced]);
-    await rs.waitFor(() => expect(mgr.state(firstCid)).toEqual({ status: "cancelled" }));
-    expect(mgr.state((await forced).cid)?.status).toBe("awaiting-redirect");
+    const cid = mgr.activeFor("discord", "bot")!;
+    const cancelled = mgr.cancel(cid)!;
+    await open(0);
+    await started;
+    expect(await cancelled).toEqual({ status: "cancelled" });
+    expect(mgr.state(cid)).toEqual({ status: "cancelled" });
   });
 
   it("answers a start that joins a setup still making its link with that link", async () => {
@@ -329,7 +333,7 @@ describe("SetupManager", () => {
     const mgr = new SetupManager({ registry });
     const a = mgr.start(PLACEHOLDER, "bot");
     const b = mgr.start(PLACEHOLDER, "bot");
-    open(0);
+    await open(0);
     const [first, second] = await Promise.all([a, b]);
     expect(second.cid).toBe(first.cid);
     expect(second.reattached).toBe(true);

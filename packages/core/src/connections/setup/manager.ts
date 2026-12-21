@@ -22,6 +22,7 @@
 
 import { randomUUID } from "node:crypto";
 import { platformOf } from "@rome/api-types/platform";
+import { KeyedMutex } from "../../lib/keyed-mutex.js";
 import type { GiveGrantOptions } from "../registry.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
@@ -136,6 +137,14 @@ export class SetupManager {
   readonly #deps: SetupManagerDeps;
   readonly #byKey = new Map<string, Managed>();
   readonly #byCid = new Map<string, Managed>();
+  /** Per-key serialization for start(): the whole lookup/cancel/create sequence
+   *  runs to completion before the next start on the same key begins, so two
+   *  concurrent `force` starts cannot both cancel the same session and then each
+   *  install a fresh one (which would leave two grantable sessions live), and a
+   *  caller's own write after a start never lands after a later start's.
+   *  Keyed by `${idOrKind} ${grant}`; entries evict when idle. Goes once a
+   *  setup's start is a turn of the kind's mailbox (rome-os/rome#3802, S2). */
+  readonly #startMutex = new KeyedMutex();
 
   constructor(deps: SetupManagerDeps) {
     this.#deps = deps;
@@ -143,29 +152,34 @@ export class SetupManager {
 
   /** Start a setup for the addressed `(target, grant)`, or re-attach to the one
    *  already running there. `force` cancels a live setup and starts a fresh one.
-   *  The lookup, the cancel and the new setup's install run with no await
-   *  between them, so two starts at once leave one setup active. A start by someone other than the live setup's `startedBy`
+   *  Serialized per key so the one-active-setup invariant holds under concurrent
+   *  starts. A start by someone other than the live setup's `startedBy`
    *  starts a fresh setup, as `force` does, because what the live one showed,
    *  such as a link only its starter may finish, is not theirs. */
-  async start(
+  start(
     target: SetupTarget,
     grant: string,
     opts: { force?: boolean; startedBy?: string; returnOrigin?: string } = {},
   ): Promise<SetupStart> {
     const key = keyOfTarget(target, grant);
+    return this.#startMutex.runExclusive(key, () => this.#startLocked(key, target, grant, opts));
+  }
+
+  async #startLocked(
+    key: string,
+    target: SetupTarget,
+    grant: string,
+    opts: { force?: boolean; startedBy?: string; returnOrigin?: string },
+  ): Promise<SetupStart> {
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
       if (opts.force || existing.startedBy !== opts.startedBy) {
-        // Its signal aborts now, so its commit, checked in the grant's turn,
-        // writes nothing; it unwinds on its own. Left reachable by cid for a
-        // final poll; it is no longer active.
-        void this.#cancelManaged(existing);
+        await this.#cancelManaged(existing);
+        // Leave it reachable by cid for a final poll; it is no longer active.
       } else {
         // The guardian is now on the page that re-attached.
         if (opts.returnOrigin) existing.returnOrigin = opts.returnOrigin;
         else delete existing.returnOrigin;
-        // Answer what the first start answers: its first stable state.
-        await existing.session.started();
         return { cid: existing.cid, state: existing.session.state, reattached: true };
       }
     }

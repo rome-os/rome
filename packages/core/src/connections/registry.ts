@@ -92,7 +92,9 @@ export interface GiveGrantOptions {
   signIn?: boolean;
   /** Read first in the grant's turn: when it answers false, nothing is
    *  granted and the grant rejects with {@link GrantNotWanted}. A setup's
-   *  commit checks here that it was not cancelled. */
+   *  commit checks here that it was not cancelled. It runs inside the turn,
+   *  so it may read and write the database but must call no registry
+   *  command, which would wait for the turn it runs in. */
   wanted?: () => boolean | Promise<boolean>;
 }
 
@@ -422,10 +424,12 @@ export class ConnectionRegistry {
       if (!current) return "gone";
       if (!(await isUnconnectedAccount(this, current))) return "kept";
       this.removeInTurn(current);
-      return "gone";
+      return "removed";
     });
-    await this.store.settledFor(conn.connectionKind);
-    return outcome;
+    if (outcome === "kept") return outcome;
+    // Only a removal here changes the copies outside Rome.
+    if (outcome === "removed") await this.store.settledFor(conn.connectionKind);
+    return "gone";
   }
 
   /** In a turn: delete `current` with no disconnect operation. */
