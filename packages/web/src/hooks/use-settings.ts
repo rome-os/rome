@@ -21,7 +21,14 @@ export function useSettings(enabled = true) {
 
 export function useInvalidateSettings() {
   const qc = useQueryClient();
-  return useCallback(() => qc.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY }), [qc]);
+  return useCallback(
+    async ({ cancelInFlight = false }: { cancelInFlight?: boolean } = {}) => {
+      const filters = { queryKey: SETTINGS_QUERY_KEY };
+      if (cancelInFlight) await qc.cancelQueries(filters);
+      await qc.invalidateQueries(filters);
+    },
+    [qc],
+  );
 }
 
 // Puts a saved patch into the shared cache at once, before the refetch that

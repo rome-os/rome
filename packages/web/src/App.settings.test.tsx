@@ -8,6 +8,7 @@ import { MemoryRouter, Outlet, useLocation } from "react-router-dom";
 import { useChatDraft } from "@/components/chat/composer/use-chat-draft";
 import { readAiToolsStatus } from "@/hooks/use-ai-tools-status";
 import { markSessionRead } from "@/lib/chat-api";
+import { fetchJson } from "@/lib/fetch-json";
 import {
   currentAuthEpoch,
   forgetChatDraftsForTests,
@@ -190,23 +191,44 @@ it("saves the selected language once prepared Settings is visible", async () => 
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
 });
 
-it("rereads a renamed agent on reveal without mounting Chat", async () => {
+it("rereads a renamed agent on reveal even with an unfinished warm read", async () => {
   const warmSettings = {
     agentName: "Before",
     guardianLanguage: "en",
     guardianLanguageSource: "explicit",
   };
   const latestSettings = { ...warmSettings, agentName: "After" };
+  const warm = Promise.withResolvers<Response>();
+  let reads = 0;
+  let warmSignal: AbortSignal | null | undefined;
   const { client, fetch } = openPhoneSettings("/settings/general?romePrerender=1", {
-    reply: (url) => (url === "/api/settings" ? Response.json(latestSettings) : undefined),
+    reply(url, init) {
+      if (url !== "/api/settings") return;
+      if (++reads === 1) {
+        warmSignal = init?.signal;
+        return warm.promise;
+      }
+      return Response.json(latestSettings);
+    },
   });
   await screen.findByLabelText("Settings section");
-  client.setQueryData(["settings"], warmSettings);
+  const initial = client
+    .fetchQuery({
+      queryKey: ["settings"],
+      queryFn: ({ signal }) => fetchJson("/api/settings", { signal, fallback: "" }),
+    })
+    .catch(() => undefined);
+  await waitFor(() => expect(reads).toBe(1));
+  expect(client.getQueryData(["settings"])).toBeUndefined();
 
   act(() => window.dispatchEvent(new Event("rome:settings-open")));
 
   await waitFor(() => expect(client.getQueryData(["settings"])).toEqual(latestSettings));
-  expect(fetch.mock.calls.filter(([url]) => url === "/api/settings")).toHaveLength(1);
+  expect(warmSignal?.aborted).toBe(true);
+  await act(async () => warm.resolve(Response.json(warmSettings)));
+  await initial;
+  expect(client.getQueryData(["settings"])).toEqual(latestSettings);
+  expect(fetch.mock.calls.filter(([url]) => url === "/api/settings")).toHaveLength(2);
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
 });
 

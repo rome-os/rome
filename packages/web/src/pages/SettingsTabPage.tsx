@@ -1349,20 +1349,20 @@ function AiToolUsageAdvancedSection({
   saving: boolean;
 }) {
   const { t } = useTranslation("settings");
-  const [enabled, setEnabled] = useState(settings.showAiToolUsage ?? true);
+  const [pending, setPending] = useState<boolean | null>(null);
 
   function toggle(next: boolean) {
-    setEnabled(next);
-    void onSave({ showAiToolUsage: next });
+    setPending(next);
+    void onSave({ showAiToolUsage: next }).finally(() => setPending(null));
   }
 
   return (
     <SettingsToggleRow
       title={t("advanced.aiToolUsage.title")}
       label={t("advanced.aiToolUsage.toggleLabel")}
-      checked={enabled}
+      checked={pending ?? settings.showAiToolUsage ?? true}
       onChange={toggle}
-      disabled={saving}
+      disabled={saving || pending !== null}
     />
   );
 }
