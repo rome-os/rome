@@ -150,6 +150,8 @@ export class Api {
       {
         id: string;
         actionName: string;
+        enabled: boolean;
+        lastFiredAt: string | null;
         args?: { threadId?: string };
         trigger: { type: string; date?: string; rrule?: string };
         lastRun: { status: string } | null;

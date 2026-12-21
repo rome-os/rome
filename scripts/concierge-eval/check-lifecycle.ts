@@ -2,10 +2,16 @@ import { type Api, type ChatMessage, partsOf } from "./api.js";
 import { asks } from "./compare-relay.js";
 import { sleep } from "./stack.js";
 
-export function assertCheckBatch(scenarios: readonly { row: string }[], concurrency: number) {
+export function assertCheckBatch(
+  scenarios: readonly { row: string; wake?: unknown }[],
+  concurrency: number,
+  runs = 1,
+) {
   if (!scenarios.some((s) => s.row === "checks")) return;
   if (scenarios.some((s) => s.row !== "checks"))
     throw new Error("Run checks separately from other scenarios");
+  if (runs !== 1 && scenarios.some((s) => s.wake))
+    throw new Error("Use --runs 1 and review wake traces before restoring the stack");
   if (concurrency !== 1) throw new Error("checks share one data store; run with --concurrency 1");
 }
 
@@ -83,6 +89,8 @@ export async function clearChecks(
       throw new Error("work still active in " + chatId);
     // A check can fire before the first poll and never appear in the pending list.
     for (const row of await api.chatRoutines(chatId)) {
+      // A paused check never fired. The refusal still fails because the row exists.
+      if (row.enabled === false && row.lastRun === null && row.lastFiredAt === null) continue;
       const status = row.lastRun?.status;
       if (status !== "success" && status !== "cancelled")
         throw new Error("Unconfirmed check: " + row.id);

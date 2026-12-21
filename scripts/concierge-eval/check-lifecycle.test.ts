@@ -10,7 +10,7 @@ import type { PendingCheck } from "./api.js";
 
 describe("check lifecycle", () => {
   it("halts on unsettled runs even when the first poll saw no pending check", async () => {
-    const clear = (status?: string) =>
+    const clear = (status?: string, enabled = true) =>
       clearChecks(
         {
           tasks: async () => [],
@@ -21,6 +21,8 @@ describe("check lifecycle", () => {
           chatRoutines: async () => [
             {
               id: "fired",
+              enabled,
+              lastFiredAt: null,
               actionName: "system:resume_session",
               trigger: { type: "schedule" },
               lastRun: status ? { status } : null,
@@ -31,6 +33,8 @@ describe("check lifecycle", () => {
       );
     for (const status of ["error", "running", undefined, "pending_approval"])
       await expect(clear(status)).rejects.toThrow("Unconfirmed check");
+    expect((await clear(undefined, false)).left).toEqual([]);
+    await expect(clear("error", false)).rejects.toThrow("Unconfirmed check");
     for (const status of ["success", "cancelled"]) expect((await clear(status)).left).toEqual([]);
   });
 
@@ -74,6 +78,8 @@ describe("check lifecycle", () => {
     expect(() => assertCheckBatch([task], 3)).not.toThrow();
     expect(() => assertCheckBatch([checks, checks], 1)).not.toThrow();
     expect(() => assertCheckBatch([task, checks], 1)).toThrow("separately");
+    expect(() => assertCheckBatch([{ ...checks, wake: {} }], 1, 2)).toThrow("--runs 1");
+    expect(() => assertCheckBatch([checks], 1, 2)).not.toThrow();
     expect(() => assertCheckBatch([checks], 2)).toThrow("concurrency");
   });
   it("scores a cancelled run but halts on a possible retry", async () => {

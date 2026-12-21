@@ -58,6 +58,12 @@ describe("baselineMarkdown", () => {
     );
   });
 
+  it("keeps the action-only batch out of the overview", () => {
+    const md = baselineMarkdown([run(1), { ...run(1), row: "checks", id: "self-check" }]);
+    expect(md).toContain("| opus-low | 1 | 1/1 | 0 | 0 | 0 | 5.00 (1) |");
+    expect(md).toContain("overview excludes follow-up");
+  });
+
   it("counts rule notes apart from the checks, and times no setup turn", () => {
     const md = baselineMarkdown([
       {

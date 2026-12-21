@@ -548,7 +548,7 @@ async function main(): Promise<void> {
   const scenarios = BASELINE_SCENARIOS.filter((s) =>
     only ? only.includes(s.id) : s.row !== "checks",
   );
-  assertCheckBatch(scenarios, Number(args.concurrency));
+  assertCheckBatch(scenarios, Number(args.concurrency), Number(args.runs));
   const dir = join(args.out, config);
   mkdirSync(dir, { recursive: true });
   const first = readdirSync(dir).filter((f) => /^run-\d+\.json$/.test(f)).length + 1;

@@ -226,12 +226,19 @@ function measuresTable(runs: ScenarioRun[]): string[] {
 }
 
 export function baselineMarkdown(runs: ScenarioRun[]): string {
+  const ordinary = runs.filter((r) => r.row !== "checks");
   const out = [
     "# Concierge baseline",
     "",
     "Guardian turns only, unless the column names a relay, and without the setup messages that preload a chat. Times from the owner's send. Runs are scenario plays; p95 over few runs is the max.",
     "",
-    ...overview(runs),
+    ...(ordinary.length < runs.length
+      ? [
+          "The overview excludes follow-up scenarios. Their tables count actions only, not answer accuracy.",
+          "",
+        ]
+      : []),
+    ...(ordinary.length ? overview(ordinary) : []),
     ...costOverview(runs),
     ...ruleNotes(runs),
     ...cardUse(runs),
