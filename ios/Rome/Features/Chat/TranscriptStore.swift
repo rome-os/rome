@@ -624,9 +624,11 @@ final class TranscriptStore {
     /// message's tiles look for them, so they do not download what the phone has.
     static func keepSentPhotos(_ photos: [ComposerImage], of message: ChatMessage) {
         let raw = message.parts.compactMap(\.textContent).first ?? ""
-        let uploads = UploadLines.split(raw).uploads.filter(\.isImage)
+        let files = UploadLines.split(raw).uploads
+        let uploads = files.filter(\.isImage)
+        let photos = photos.filter { !$0.isVideo }
         guard uploads.count == photos.count else { return }
-        let width = uploads.count == 1 ? ImageThumbnailWidths.chat : ImageThumbnailWidths.smallTile
+        let width = files.count == 1 ? ImageThumbnailWidths.chat : ImageThumbnailWidths.smallTile
         for (photo, upload) in zip(photos, uploads) {
             if let thumbnail = photo.thumbnail {
                 StoredImageCache.shared.seed(UserImageTile.cacheName(upload, width: width), image: thumbnail)
@@ -1331,7 +1333,7 @@ final class TranscriptStore {
                 let turn = try await backend.send(
                     sessionId: sessionId,
                     text: text,
-                    files: OutgoingFile.photos(images) + files,
+                    files: OutgoingFile.media(images) + files,
                     inputId: inputId,
                     priority: kind == .concierge ? .now : .next,
                     reply: reply,

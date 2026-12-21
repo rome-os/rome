@@ -1,6 +1,10 @@
+import AVFoundation
+import CoreTransferable
 import Foundation
 import ImageIO
 import Observation
+import PhotosUI
+import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
@@ -140,14 +144,57 @@ enum ImageCompressor {
     }
 }
 
-/// One photo waiting in the composer or going out with a message. Two are
-/// the same photo when their ids match; the bytes are never compared.
+/// The picker lends us the input URL only during the transfer. Export before
+/// returning and read only a file small enough to fetch again for a retry.
+struct LibraryMovie: Transferable {
+    let video: ComposerImage?
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            try await LibraryMovie(from: received.file)
+        }
+    }
+
+    init(from url: URL) async throws {
+        let asset = AVURLAsset(url: url)
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        let preset = size > APIClient.imageLimit ? AVAssetExportPresetMediumQuality : AVAssetExportPresetPassthrough
+        guard try await !asset.loadTracks(withMediaType: .video).isEmpty,
+              let session = AVAssetExportSession(asset: asset, presetName: preset)
+        else { throw CocoaError(.fileReadCorruptFile) }
+
+        let output = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).mov")
+        defer { try? FileManager.default.removeItem(at: output) }
+        session.metadataItemFilter = .forSharing()
+        if #available(iOS 18, macOS 15, *) {
+            try await session.export(to: output, as: .mov)
+        } else {
+            session.outputURL = output
+            session.outputFileType = .mov
+            await session.export()
+            guard session.status == .completed else { throw CocoaError(.fileWriteUnknown) }
+        }
+        guard let bytes = try output.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes <= APIClient.imageLimit else {
+            video = nil
+            return
+        }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        let edge = ComposerImage.thumbnailPixels
+        generator.maximumSize = CGSize(width: edge, height: edge)
+        let frame = try? await generator.image(at: .zero).image
+        video = ComposerImage(data: try Data(contentsOf: output), fileExtension: "mov", frame: frame)
+    }
+}
+
+/// A photo or video in the composer or going out with a message. Equality
+/// compares ids, never the bytes.
 struct ComposerImage: Identifiable, Hashable, Sendable {
     let id: UUID
     /// The file that is sent.
     let data: Data
-    /// Its extension, without the dot: `jpg`, `png`, `gif` or `webp`.
     let fileExtension: String
+    var isVideo: Bool { fileExtension == "mov" }
     /// Made once, for the composer and the bubble.
     let thumbnail: CGImage?
 
@@ -155,11 +202,11 @@ struct ComposerImage: Identifiable, Hashable, Sendable {
     static let thumbnailPixels: CGFloat = 600
 
     /// Decodes the thumbnail: call it off the main actor.
-    nonisolated init(id: UUID = UUID(), data: Data, fileExtension: String = "jpg") {
+    nonisolated init(id: UUID = UUID(), data: Data, fileExtension: String = "jpg", frame: CGImage? = nil) {
         self.id = id
         self.data = data
         self.fileExtension = fileExtension
-        thumbnail = ImageCompressor.thumbnail(from: data, maxPixel: Self.thumbnailPixels)
+        thumbnail = fileExtension == "mov" ? frame : ImageCompressor.thumbnail(from: data, maxPixel: Self.thumbnailPixels)
     }
 
     /// A picture's bytes made ready to send (`ImageCompressor.upload`); nil
@@ -178,13 +225,13 @@ struct ComposerImage: Identifiable, Hashable, Sendable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
-/// The photos in the composer: up to four per message.
+/// The photos and videos in the composer: up to four per message.
 @MainActor
 @Observable
 final class ComposerAttachments {
     static let limit = 4
     private(set) var images: [ComposerImage] = []
-    /// Slots held by photos still loading or being made small: Send and the
+    /// Slots held by items still loading or being made small: Send and the
     /// + wait for them.
     private(set) var preparing = 0
 
@@ -192,11 +239,33 @@ final class ComposerAttachments {
     var isFull: Bool { remaining == 0 }
     var isPreparing: Bool { preparing > 0 }
 
-    /// Holds up to `count` slots before the photos load. Returns how many.
+    /// Holds up to `count` slots before the items load. Returns how many.
     func reserve(_ count: Int) -> Int {
         let taken = min(count, remaining)
         preparing += taken
         return taken
+    }
+
+    /// A Live Photo offers both types. Keep its still image as before.
+    static func isMovie(_ types: [UTType]) -> Bool {
+        types.contains { $0.conforms(to: .movie) } && !types.contains { $0.conforms(to: .image) || $0 == .livePhoto }
+    }
+
+    func fill(reserved: Int, library: [PhotosPickerItem]) async -> Bool {
+        var complete = true
+        for item in library.prefix(reserved) {
+            let media: ComposerImage?
+            if Self.isMovie(item.supportedContentTypes) {
+                media = try? await item.loadTransferable(type: LibraryMovie.self)?.video
+            } else if let data = try? await item.loadTransferable(type: Data.self) {
+                media = await Task.detached(priority: .userInitiated) { ComposerImage.prepared(from: data) }.value
+            } else {
+                media = nil
+            }
+            preparing -= 1
+            if let media { images.append(media) } else { complete = false }
+        }
+        return complete
     }
 
     /// Fills `reserved` slots with image files' bytes and gives back the rest.
@@ -285,10 +354,11 @@ struct OutgoingFile: Hashable, Sendable {
         UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
     }
 
-    /// Photos named in the order they were attached.
-    static func photos(_ photos: [ComposerImage]) -> [OutgoingFile] {
-        photos.enumerated().map { index, photo in
-            OutgoingFile(name: "photo-\(index + 1).\(photo.fileExtension)", mimeType: photo.mimeType, data: photo.data)
+    /// Files named in the order they were attached.
+    static func media(_ items: [ComposerImage]) -> [OutgoingFile] {
+        items.enumerated().map { index, item in
+            let prefix = item.isVideo ? "video" : "photo"
+            return OutgoingFile(name: "\(prefix)-\(index + 1).\(item.fileExtension)", mimeType: item.mimeType, data: item.data)
         }
     }
 }

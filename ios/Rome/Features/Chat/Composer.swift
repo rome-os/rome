@@ -14,7 +14,7 @@ struct Composer: View {
     var stopVisible = false
     var stopping = false
     @Binding var focused: Bool
-    /// Photos to send with the message; nil leaves out the +.
+    /// Photos and videos to send with the message; nil leaves out the +.
     var attachments: ComposerAttachments? = nil
     /// The instance's voice input; nil (demo data, previews) shows no control.
     var voiceInput: VoiceInputService? = nil
@@ -54,6 +54,7 @@ struct Composer: View {
     @State private var overflows = false
     @State private var voice = VoiceInputController()
     @State private var textHandle = ComposerTextHandle()
+    @State private var failedImport = false
     @State private var choosingPhotos = false
     @State private var takingPhoto = false
     @State private var picked: [PhotosPickerItem] = []
@@ -72,21 +73,21 @@ struct Composer: View {
         ComposerTextView.controlBottomPadding(height: 36, size: dynamicTypeSize)
     }
 
-    private var hasPhotos: Bool { !(attachments?.images.isEmpty ?? true) }
+    private var hasMedia: Bool { !(attachments?.images.isEmpty ?? true) }
     /// Something to send, ready or not: Send shows from the first letter,
-    /// pinyin still being composed included, and waits while photos are made small.
+    /// pinyin still being composed included, and waits while attachments load.
     private var hasDraft: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || hasComments || (attachments?.isPreparing ?? false)
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasMedia || hasComments || (attachments?.isPreparing ?? false)
     }
     private var canSend: Bool {
         guard !(attachments?.isPreparing ?? false) else { return false }
         // Sending waits for the spoken words to land.
         guard !voice.active else { return false }
-        return !committedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || hasComments
+        return !committedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasMedia || hasComments
     }
 
     private var usesRows: Bool {
-        focused || multiline || text.contains("\n") || expanded || hasPhotos || voice.active || callHere || dynamicTypeSize.isAccessibilitySize
+        focused || multiline || text.contains("\n") || expanded || hasMedia || voice.active || callHere || dynamicTypeSize.isAccessibilitySize
     }
 
     private var shapeAnimation: Animation? {
@@ -303,7 +304,7 @@ struct Composer: View {
             isPresented: $choosingPhotos,
             selection: $picked,
             maxSelectionCount: max(1, attachments?.remaining ?? 1),
-            matching: .images
+            matching: .any(of: [.images, .videos])
         )
         .onChange(of: picked) { _, items in
             guard !items.isEmpty, let attachments else { return }
@@ -313,12 +314,13 @@ struct Composer: View {
             let taken = attachments.reserve(items.count)
             guard taken > 0 else { return }
             Task {
-                var files: [Data] = []
-                for item in items.prefix(taken) {
-                    if let data = try? await item.loadTransferable(type: Data.self) { files.append(data) }
-                }
-                await attachments.fill(reserved: taken, data: files)
+                if await !attachments.fill(reserved: taken, library: items) { failedImport = true }
             }
+        }
+        .alert("Couldn’t add all attachments", isPresented: $failedImport) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Try another photo or a shorter video. Each video must be 20 MB or less after compression.")
         }
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { image in
@@ -339,7 +341,7 @@ struct Composer: View {
     private func sendWhenHeard() {
         voice.stopAndSend {
             guard !(attachments?.isPreparing ?? false),
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos || hasComments
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasMedia || hasComments
             else { return }
             voice.edited(service: voiceInput, chat: voiceKey)
             call?.edited(in: conversationKey)
@@ -553,7 +555,7 @@ struct Composer: View {
         }
         // The camera would cover the voice controls while they listen.
         .disabled(attachments.isFull || voice.active || callHere)
-        .accessibilityLabel("Add photos")
+        .accessibilityLabel("Add photos or videos")
     }
 
     #if DEBUG
@@ -581,7 +583,32 @@ struct NewChatConversation {
     let make: @MainActor () async -> (chat: String, words: VoiceConversationWords?)?
 }
 
-/// The photos waiting in the composer, each with an ×.
+struct VideoThumbnail: View {
+    let frame: CGImage?
+    let side: CGFloat
+
+    var body: some View {
+        Palette.fill
+            .frame(width: side, height: side)
+            .overlay {
+                if let frame {
+                    Image(decorative: frame, scale: 1).resizable().scaledToFill()
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                Image(systemName: "video.fill")
+                    .romeFont(14, .medium)
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(.black.opacity(0.6), in: Circle())
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Video")
+    }
+}
+
+/// The attachments waiting in the composer, each with an ×.
 private struct ComposerThumbnails: View {
     let attachments: ComposerAttachments
 
@@ -590,16 +617,20 @@ private struct ComposerThumbnails: View {
             HStack(spacing: 8) {
                 ForEach(attachments.images) { image in
                     ZStack(alignment: .topTrailing) {
-                        Group {
-                            if let thumbnail = image.thumbnail {
-                                Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
-                            } else {
-                                Palette.fill
+                        if image.isVideo {
+                            VideoThumbnail(frame: image.thumbnail, side: 64)
+                        } else {
+                            Group {
+                                if let thumbnail = image.thumbnail {
+                                    Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
+                                } else {
+                                    Palette.fill
+                                }
                             }
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .accessibilityLabel("Photo")
                         }
-                        .frame(width: 64, height: 64)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .accessibilityLabel("Photo")
                         Button {
                             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { attachments.remove(image.id) }
                         } label: {
@@ -612,7 +643,7 @@ private struct ComposerThumbnails: View {
                                 .contentShape(Rectangle())
                         }
                         .offset(x: 8, y: -8)
-                        .accessibilityLabel("Remove photo")
+                        .accessibilityLabel(image.isVideo ? Text("Remove video") : Text("Remove photo"))
                     }
                     .transition(.scale.combined(with: .opacity))
                 }

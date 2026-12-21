@@ -99,6 +99,13 @@ private func properties(_ data: Data) -> [CFString: Any] {
 @Suite struct ComposerAttachmentTests {
     private func png() -> Data { photo(width: 300, height: 200).pngData()! }
 
+    @Test func movieSelectionKeepsLivePhotosOnTheImagePath() {
+        #expect(ComposerAttachments.isMovie([.quickTimeMovie]))
+        #expect(ComposerAttachments.isMovie([.mpeg4Movie]))
+        #expect(!ComposerAttachments.isMovie([.heic, .livePhoto, .quickTimeMovie]))
+        #expect(!ComposerAttachments.isMovie([.png]))
+    }
+
     @Test func addsUpToFourAndRemoves() async {
         let attachments = ComposerAttachments()
         let taken = await attachments.add(data: Array(repeating: png(), count: 6))
@@ -172,6 +179,23 @@ private func properties(_ data: Data) -> [CFString: Any] {
             OutgoingFile(name: "photo-1.jpg", mimeType: "image/jpeg", data: jpegs[0]),
             OutgoingFile(name: "photo-2.jpg", mimeType: "image/jpeg", data: jpegs[1]),
         ])
+    }
+
+    @Test func aVideoCanGoAloneOrBetweenPhotos() async {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: conciergeChatID, kind: .concierge, backend: backend)
+        let frame = photo(width: 40, height: 30).cgImage
+        let video = ComposerImage(data: Data([0, 1, 2]), fileExtension: "mov", frame: frame)
+        #expect(store.send("", images: [video]))
+        await settle()
+        #expect(backend.sentFiles == [OutgoingFile(name: "video-1.mov", mimeType: "video/quicktime", data: video.data)])
+
+        let picture = ComposerImage(data: Data([0xFF, 0xD8]))
+        #expect(store.send("Compare", images: [picture, video, ComposerImage(data: Data([3]), fileExtension: "png")]))
+        await settle()
+        #expect(backend.sentFiles.map(\.name) == ["photo-1.jpg", "video-2.mov", "photo-3.png"])
+        #expect(backend.sentFiles.map(\.mimeType) == ["image/jpeg", "video/quicktime", "image/png"])
+        #expect(ViewerImage.gallery([.local(video)]).isEmpty)
     }
 
     @Test func photosAloneAreAMessage() async {
