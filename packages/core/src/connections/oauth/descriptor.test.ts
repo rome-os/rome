@@ -381,7 +381,11 @@ describe.each([
     refresh: (refreshToken: string) => Promise<Credential>,
     expiresInMs: number,
   ) {
-    const registry = new ConnectionRegistry({ repository: ledger });
+    // Retries of a renewal Rome Cloud cannot answer wait 1, 2 and 4 ms.
+    const registry = new ConnectionRegistry({
+      repository: ledger,
+      backoff: { baseMs: 1, maxMs: 1 },
+    });
     registry.register(makeOAuthProviderDescriptor(provider, setupDeps(refresh)));
     const conn = await registry.connect(provider);
     await registry.giveGrant(conn.connectionKind, conn.id, grant, {

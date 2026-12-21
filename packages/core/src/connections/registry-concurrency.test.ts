@@ -1,16 +1,9 @@
-// Per-grant lock (#1592): registry lifecycle mutations serialize.
-//
-// The connection registry serializes every guardian-facing grant lifecycle
-// mutation — grant and profile backfill —
-// through a promise-chain mutex keyed per (connection, grant). These tests pin
-// the interleavings entirely through the registry's PUBLIC surface: a gated
-// custody sync parks one mutation inside its lock, a competitor is fired through the same
-// API, the gate is released, and the final grant state + ledger row are
-// asserted. The lock and the chain map themselves have no direct tests.
-//
-// Each interleaving test is red without the lock (the parked, earlier-issued
-// mutation lands its write last and wins, contradicting later-issued-wins /
-// splits memory from the ledger) and green with it.
+// Changes to a connection are turns of its group's mailbox
+// (docs/design/connections-state-machine.md): two grants on one connection
+// land in the order they were asked for, connections of different groups
+// never wait for each other, and work that waits on a platform, such as a
+// renewal, holds up no turn. A gated custody sync keeps a grant's caller
+// waiting after its turn, so a competitor can be fired meanwhile.
 
 import { describe, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
@@ -18,7 +11,7 @@ import { DrizzleConnectionsRepository } from "./repository-db.js";
 import type { ConnectionsRepository } from "./repository.js";
 import { ConnectionRegistry } from "./registry.js";
 import { makePasteTalk } from "./test-fixtures.js";
-import type { GrantCustody } from "./types.js";
+import type { Credential, GrantCustody } from "./types.js";
 
 // A macrotask flush: lets the queued mutation bodies (which run on microtasks
 // off the promise chain) reach their first awaited ledger write before we act.
@@ -26,10 +19,10 @@ function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-/** Custody whose FIRST sync parks on a test-controlled gate. A grant syncs
- *  custody while it holds the grant's lock, after its write committed, so a
- *  parked sync holds a grant mid-flight inside the lock: the window a
- *  competing mutation must wait out. Every later sync passes straight through. */
+/** Custody whose FIRST sync parks on a test-controlled gate. A grant's caller
+ *  waits for its copies after the grant's turn, so a parked sync holds the
+ *  first caller while a competitor runs. Every later sync passes straight
+ *  through. */
 function makeGatedCustody(): { custody: GrantCustody; release: () => void } {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -51,7 +44,7 @@ function makeLedger(): ConnectionsRepository {
   return new DrizzleConnectionsRepository(createTestDb().db);
 }
 
-describe("per-grant lock: same-grant mutations serialize", () => {
+describe("one connection: grants land in the order asked", () => {
   // Acceptance: concurrent grant + grant on the same grant — exactly one
   // final authorized grant whose credential, profile, and grantedAt are ONE
   // grant's complete outcome (the later-issued one), with no field mixing
@@ -86,7 +79,7 @@ describe("per-grant lock: same-grant mutations serialize", () => {
       { login: "two" },
     );
 
-    await flush(); // first grant parks inside its lock
+    await flush(); // the first grant's caller parks on its copies
     release();
     await Promise.all([first, second]);
 
@@ -106,9 +99,7 @@ describe("per-grant lock: same-grant mutations serialize", () => {
   });
 });
 
-describe("per-connection lock: independent connections do not serialize", () => {
-  // Acceptance: mutations on DIFFERENT Services/connections do not serialize —
-  // each ConnectionImpl owns its own per-grant chains.
+describe("different groups: no connection waits for another", () => {
   it("a parked grant on one connection does not block another connection's grant", async () => {
     const fx = makePasteTalk();
     // Gate only connection A's grant.
@@ -135,5 +126,57 @@ describe("per-connection lock: independent connections do not serialize", () => 
     release();
     await aGrant;
     expect(connA.auth.grants().bot).toBe("authorized");
+  });
+});
+
+describe("work beside the mailbox: a renewal holds up no turn", () => {
+  it("grants and disconnects while a renewal waits on the platform, whose late answer changes nothing", async () => {
+    const fx = makePasteTalk();
+    let answer: (cred: Credential) => void = () => {};
+    let asked = 0;
+    const ledger = makeLedger();
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...fx.descriptor,
+      auth: {
+        ...fx.descriptor.auth,
+        renew: () =>
+          new Promise<Credential>((resolve) => {
+            asked += 1;
+            answer = resolve;
+          }),
+      },
+    });
+    const conn = await registry.connect("fake-telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+      material: { token: "expiring" },
+      expiresAt: new Date(Date.now() + 1_000),
+    });
+    void registry.renewExpiring(60_000);
+    await flush();
+
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+      material: { token: "regranted" },
+      expiresAt: "never",
+    });
+    answer({ material: { token: "late" }, expiresAt: "never" });
+    await flush();
+    expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+      kind: "inline",
+      record: { token: "regranted" },
+    });
+
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+      material: { token: "expiring again" },
+      expiresAt: new Date(Date.now() + 1_000),
+    });
+    void registry.renewExpiring(60_000);
+    await flush();
+    expect(asked).toBe(2);
+    await registry.disconnect(conn.id);
+    expect(registry.all()).toEqual([]);
+    answer({ material: { token: "later" }, expiresAt: "never" });
+    await flush();
+    await expect(ledger.grantOf(conn.id)).resolves.toBeNull();
   });
 });

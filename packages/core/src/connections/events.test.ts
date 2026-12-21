@@ -89,7 +89,7 @@ describe("connection events", () => {
     }
   });
 
-  it("leaves the connection as it was when the disconnect's subscriber throws", async () => {
+  it("keeps the connection disconnecting when the disconnect's subscriber throws", async () => {
     const { registry, repository, fixture, close } = setup((event) => {
       if (event.kind === "disconnected") throw new Error("injected subscriber failure");
     });
@@ -105,8 +105,11 @@ describe("connection events", () => {
         "injected subscriber failure",
       );
 
+      // The delete rolled back, so the store keeps the grant, and the
+      // disconnect runs again; its capabilities stay stopped meanwhile.
       expect(registry.get(connection.id)).toBe(connection);
-      expect(connection.isUnlocked("chat")).toBe(true);
+      expect(connection.isUnlocked("chat")).toBe(false);
+      expect(connection.state()).toBeNull();
       await expect(repository.grantOf(connection.id)).resolves.toMatchObject({
         state: "authorized",
       });

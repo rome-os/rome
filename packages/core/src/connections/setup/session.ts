@@ -53,8 +53,7 @@ export interface SetupSessionDeps {
   fn: SetupFn;
   /** The single durable write, run exactly once when the coroutine returns. A
    *  throw here fails the setup (nothing partial is left observable). It
-   *  answers the connection it wrote, and any it ended, which `done`
-   *  reports. */
+   *  answers the connection it wrote, which `done` reports. */
   commit: (grant: SetupGrant, signal: AbortSignal) => Promise<SetupCommitted | void>;
   /** Optional override of the default working view (progress snapshot). */
   workingView?: SetupView;
@@ -169,13 +168,12 @@ export class SetupSession {
       const grant = await this.#deps.fn(interact, ctx);
       // The one durable write; `done` is set only after it resolves.
       const committed = await this.#deps.commit(grant, this.#abort.signal);
-      const { connectionId, ended } = committed ?? {};
+      const connectionId = committed?.connectionId;
       this.#terminate({
         status: "done",
         grant: {
           summary: grant.summary,
           ...(connectionId ? { connectionId } : {}),
-          ...(ended ? { ended } : {}),
         },
       });
     } catch (err) {
