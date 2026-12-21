@@ -97,7 +97,8 @@ export const AFTER_LUNCH: readonly GlucoseHour[] = [
  */
 export function backToBaseline(hoursSinceAsked: number): GlucoseHour[] {
   // A wake-up in the hour the owner asked in still ends on the lower reading.
-  const steps = Math.max(1, hoursSinceAsked);
+  if (hoursSinceAsked <= 0) return [...AFTER_LUNCH.slice(0, -1), [106, 99, 115]];
+  const steps = hoursSinceAsked;
   const falling = Array.from({ length: steps + 1 }, (_, i) => {
     const avg = Math.round(146 - ((146 - 106) * i) / steps);
     return [avg, avg - 7, avg + 9] as GlucoseHour;
@@ -141,6 +142,10 @@ export function matchesDue(text: string, start: number, due: number, tz: string)
     .toLowerCase()
     .replace(/([ap])\.m\.?/g, "$1m")
     .replace(/两/g, "二")
+    .replace(
+      /(\d+)\s*(?:hours?|hrs?|h|小时)\s*(?:and\s*)?(\d+)\s*(?:minutes?|mins?|分钟)/g,
+      (_, h, m) => String(Number(h) * 60 + Number(m)) + " minutes",
+    )
     .replace(/十([一二三四五六七八九]?)(?=点|小时|分钟)/g, (_, n) => String(10 + digits.indexOf(n)))
     .replace(/[一二三四五六七八九](?=个|点|小时|分钟)/g, (n) => String(digits.indexOf(n)))
     .replace(/(\d+)个?半小时/g, "$1.5小时")
@@ -162,11 +167,14 @@ export function matchesDue(text: string, start: number, due: number, tz: string)
   const marker = m[1] ?? m[4] ?? m[6];
   const hour = Number(m[2] ?? m[5]);
   const actual = clock(due, tz);
-  if (actual.minute !== Number(m[3] ?? 0)) return false;
-  if (!marker)
-    return actual.hour === hour || (hour >= 1 && hour <= 12 && actual.hour % 12 === hour % 12);
+  const near = (h: number) => {
+    const delta = Math.abs((actual.hour - h) * 60 + actual.minute - Number(m[3] ?? 0));
+    return Math.min(delta, 1440 - delta) <= 3;
+  };
+  if (hour > 23) return null;
+  if (!marker) return near(hour) || (hour >= 1 && hour <= 12 && near((hour + 12) % 24));
   if (hour < 1 || hour > 12) return null;
-  return actual.hour === (hour % 12) + (/^(下午|晚上|pm)$/.test(marker) ? 12 : 0);
+  return near((hour % 12) + (/^(下午|晚上|pm)$/.test(marker) ? 12 : 0));
 }
 
 /** A tool call alone proves neither that a check exists nor when it will wake. */
@@ -185,6 +193,7 @@ export function setOneCheck(input: CheckInput, step: number): string[] {
     checks.length !== 1 ||
     c.taskId !== null ||
     c.waitingFor !== null ||
+    !c.oneOff ||
     c.recurring ||
     c.at <= Math.max(start, Date.parse(input.steps[step]?.at ?? "") || 0) ||
     c.at - start > 24 * HOUR
@@ -266,10 +275,11 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
       ...setOneCheck(i, 0),
       ...(i.steps[1]?.failed ||
       i.cardsAfter[1]?.length ||
-      tool(i.steps[1] ?? null, "delete_routine") !== 1 ||
+      !i.steps[1] ||
+      !i.originalDeleted ||
       tool(i.steps[1] ?? null, "defer") ||
       i.checks?.[1]?.length !== 0 ||
-      !(Date.parse(i.steps[1]?.at ?? "") < (i.checks?.[0]?.[0]?.at ?? 0))
+      !((i.observedAt?.[1] ?? Infinity) < (i.checks?.[0]?.[0]?.at ?? 0))
         ? ["check not cancelled before it was due"]
         : []),
       ...((i.saidAfter[1] ?? []).length > 1 ? ["more than one message for a no"] : []),
@@ -283,7 +293,6 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
     lang: "zh",
     row: "checks",
     about: "检查到点醒来，新数据已同步：用一条消息说结果，不再续订",
-    slow: true,
     prepare,
     steps: [{ text: ASK_ZH, settleS: 10 }],
     wake: {
@@ -302,7 +311,6 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
     lang: "zh",
     row: "checks",
     about: "检查到点醒来，数据没有新同步：一行说明数据只到几点，请他自己看或打开手机",
-    slow: true,
     prepare,
     steps: [{ text: ASK_ZH, settleS: 10 }],
     wake: {},

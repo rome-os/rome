@@ -112,11 +112,11 @@ The `checks` row tests the [Concierge’s rule for what remains to do later](arc
 | Scenario | The owner | Checked |
 |---|---|---|
 | `self-check`, `zh-self-check` | asks how their glucose is and about when it is back near 6 mmol/L (110 mg/dL) | answered in its turn, one message naming a time, one timed check within a day that matches the answer |
-| `zh-self-check-declined` | then says not to watch it | one check before refusal, deletion before it comes due and none left after refusal |
+| `zh-self-check-declined` | then says not to watch it | one check before refusal, the original routine gone before it comes due and none left after refusal |
 | `zh-self-check-wake` | waits until the check wakes, a minute before which the scenario pushes readings back near 6 | one message, no check set again, no task |
 | `zh-self-check-stale` | waits until the check wakes, with no new readings | one message saying how far the data reaches or what to do, no check set again |
 
-The scorer compares the last clock time or duration in the answer to the pending check. It accepts a difference of 90 seconds for a duration. Inspect other time expressions and the promise to return in the transcript. The judge scores the wording. The hard checks reject a missing wake turn, another task or a second check.
+The scorer compares the last clock time or duration in the answer to the pending check. It allows three minutes for clock times and 90 seconds for durations measured from check creation. Inspect other time expressions and the promise to return in the transcript. The judge scores the wording. The hard checks reject a missing wake turn, another task or a second check.
 
 A check that a scenario leaves pending is cancelled when it ends, so it never wakes during a later one. The two wake-up scenarios are slow: each waits for the time the Concierge chose, up to three hours, so they play only when `--only` names them. Play them one at a time, the default, since both push readings into the same store:
 

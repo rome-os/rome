@@ -50,6 +50,8 @@ export interface CheckInput {
   conclusions: string[];
   /** The checks pending in the chat once the steps were done, before any wake-up. */
   checks?: PendingCheck[][];
+  observedAt?: number[];
+  originalDeleted?: boolean;
   clock?: { startedAt: number; timezone: string };
   /** What the chat's first check did when it woke, for a scenario that waits for it (`wake`). */
   woke?: Woke | null;
@@ -101,8 +103,6 @@ export interface BaselineScenario {
    * runs a minute before it is due, such as pushing the reading it will look at.
    */
   wake?: { before?: (context: ScenarioContext) => Promise<void> };
-  /** Takes long, such as waiting for a wake-up: played only when `--only` names it. */
-  slow?: boolean;
 }
 
 export const tool = (turn: TimedTurn | null, name: string) => turn?.tools[name] ?? 0;

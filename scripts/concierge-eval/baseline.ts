@@ -172,6 +172,8 @@ async function playScenario(
       }))
     : scenario.steps;
   const checks: PendingCheck[][] = [];
+  const observedAt: number[] = [];
+  let originalDeleted = false;
   // From here the owner sends: the chat's setup is no time they wait.
   const startedAtIso = new Date(Date.now() - 1000).toISOString();
   const startedAt = Date.now();
@@ -197,7 +199,10 @@ async function playScenario(
           afterStep:
             scenario.row === "checks"
               ? async () => {
-                  checks.push(await api.checks(chat.id));
+                  const snapshot = await api.observeChecks(chat.id, checks[0]?.[0]?.id);
+                  checks.push(snapshot.checks);
+                  originalDeleted = snapshot.originalDeleted;
+                  observedAt.push(Date.now());
                 }
               : undefined,
         },
@@ -266,6 +271,8 @@ async function playScenario(
     tasks: driven.tasks,
     conclusions: await conclusionsOf(api, driven.tasks),
     checks,
+    observedAt,
+    originalDeleted,
     clock: { startedAt, timezone: context.timezone },
     woke,
   };
@@ -297,7 +304,8 @@ async function playScenario(
     .filter((t) => t.trigger === "system")
     .map(firstSayAt)
     .filter((at): at is number => at !== null);
-  const resultMs = relayed.length ? Math.max(...relayed) - startedAt : null;
+  const resultMs =
+    scenario.row !== "checks" && relayed.length ? Math.max(...relayed) - startedAt : null;
 
   let verdict: Verdict | null = null;
   if (!failure && !args["no-judge"]) {
@@ -337,7 +345,13 @@ async function playScenario(
     measures: {
       cards: cardsAfter.flat().length,
       ...scenario.measure?.(input),
-      ...(checks.length ? { checkAt: checks[0]?.[0]?.at ?? null } : {}),
+      ...(checks.length
+        ? {
+            checkMin: observed?.at
+              ? Math.round((observed.at - (observed.createdAt ?? startedAt)) / 60000)
+              : null,
+          }
+        : {}),
     },
     verdict,
     transcript,
@@ -363,6 +377,7 @@ async function awaitWake(
     !check?.at ||
     check.waitingFor !== null ||
     check.taskId !== null ||
+    !check.oneOff ||
     check.recurring ||
     check.at <= Date.now()
   )
@@ -502,7 +517,7 @@ async function main(): Promise<void> {
   checkSnapshotName(args.name);
   const only = args.only?.split(",").map((s) => s.trim());
   const scenarios = BASELINE_SCENARIOS.filter((s) =>
-    only ? only.includes(s.id) : s.row !== "checks" && !s.slow,
+    only ? only.includes(s.id) : s.row !== "checks",
   );
   if (scenarios.some((s) => s.row === "checks") && Number(args.concurrency) !== 1)
     throw new Error("checks share one data store; run with --concurrency 1");

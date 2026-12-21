@@ -60,6 +60,7 @@ export interface PendingCheck {
   taskId: string | null;
   waitingFor: string | null;
   recurring?: true;
+  oneOff?: boolean;
   createdAt?: number;
 }
 
@@ -142,6 +143,19 @@ export class Api {
       `/api/chat/sessions/${encodeURIComponent(chatId)}/checks`,
     );
     return checks;
+  }
+
+  /** A repeating defer has no recurring flag in the chat list. Only a dated schedule runs once. */
+  async observeChecks(chatId: string, originalId?: string) {
+    const pending = await this.checks(chatId);
+    const rows = await this.call<
+      { id: string; trigger: { type: string; date?: string; rrule?: string } }[]
+    >("GET", "/api/routines");
+    const checks = pending.map((c) => {
+      const trigger = rows.find((r) => r.id === c.id)?.trigger;
+      return { ...c, oneOff: trigger?.type === "schedule" && !!trigger.date && !trigger.rrule };
+    });
+    return { checks, originalDeleted: !!originalId && !rows.some((r) => r.id === originalId) };
   }
 
   /** Cancels a pending check, as its row in the chat's check list does. */

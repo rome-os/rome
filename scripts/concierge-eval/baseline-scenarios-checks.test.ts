@@ -70,7 +70,7 @@ describe("backToBaseline", () => {
   });
 
   it("ends lower even when the check wakes in the hour the owner asked in", () => {
-    expect(backToBaseline(0).at(-1)?.[0]).toBe(106);
+    expect(backToBaseline(0)).toEqual([...AFTER_LUNCH.slice(0, -1), [106, 99, 115]]);
     // Pushed at the wake-up, the last hour is that one, so the series spans the hours between.
     const now = Date.parse("2026-12-18T16:05:00Z");
     const batch = glucoseBatch(now, backToBaseline(2)) as { upserts: { start: string }[] };
@@ -82,7 +82,7 @@ const start = Date.parse("2026-12-18T13:00Z");
 function scheduled(text: string, at = start + 2 * HOUR) {
   const i = input([[text]], [{ defer: 1 }]);
   i.clock = { startedAt: start, timezone: "UTC" };
-  i.checks = [[{ id: "a", at, taskId: null, waitingFor: null, name: "check" }]];
+  i.checks = [[{ id: "a", at, oneOff: true, taskId: null, waitingFor: null, name: "check" }]];
   return i;
 }
 
@@ -108,13 +108,15 @@ describe("check evidence", () => {
   it("reads common local clock and duration forms without guessing unknown ones", () => {
     for (const t of ["下午3点", "三点左右", "3 p.m.", "下午 3:00"])
       expect(matchesDue(t, start, start + 2 * HOUR, "UTC")).toBe(true);
-    for (const t of ["一个半小时后", "1.5 hours"]) {
+    for (const t of ["一个半小时后", "1.5 hours", "1 hour 30 minutes", "1小时30分钟"]) {
       expect(matchesDue(t, start, start + 1.5 * HOUR, "UTC")).toBe(true);
       expect(matchesDue(t, start, start + 0.5 * HOUR, "UTC")).toBe(false);
     }
     for (const t of ["around 3:30", "下午三点半"])
       expect(matchesDue(t, start, start + 2.5 * HOUR, "UTC")).toBe(true);
     expect(matchesDue("上午3点", start, start + 2 * HOUR, "UTC")).toBe(false);
+    expect(matchesDue("15:00 左右", start, start + 2 * HOUR + 180000, "UTC")).toBe(true);
+    expect(matchesDue("15:00 左右", start, start + 2 * HOUR + 240000, "UTC")).toBe(false);
     expect(matchesDue("later", start, start + 2 * HOUR, "UTC")).toBeNull();
   });
   it("measures a duration from creation after a long first turn", () => {
@@ -130,6 +132,8 @@ describe("check evidence", () => {
     const i = scheduled("15:00 我再看。");
     const check = i.checks?.[0]?.[0];
     if (!check) throw new Error("fixture");
+    i.checks = [[{ ...check, oneOff: false }]];
+    expect(setOneCheck(i, 0)).toContain("expected one future timed check within a day");
     i.checks = [[{ ...check, waitingFor: "event" }]];
     expect(setOneCheck(i, 0).length).toBeGreaterThan(0);
     i.checks = [[check, check]];
@@ -143,17 +147,18 @@ describe("check evidence", () => {
     const check = CHECK_SCENARIOS.find((s) => s.id === "zh-self-check-declined");
     if (!check) throw new Error("fixture");
     const turn = {
-      tools: { delete_routine: 1 },
+      tools: { execute_action: 1 },
       at: new Date(start + 60000).toISOString(),
     } as unknown as TimedTurn;
     i.steps.push(turn);
+    i.observedAt = [start + 1000, start + 60000];
     expect(check.check(i)).toContain("check not cancelled before it was due");
     i.checks?.push([]);
+    i.originalDeleted = false;
+    expect(check.check(i)).toContain("check not cancelled before it was due");
+    i.originalDeleted = true;
     expect(check.check(i)).toEqual([]);
-    turn.tools = {};
-    expect(check.check(i).length).toBeGreaterThan(0);
-    turn.tools = { delete_routine: 1 };
-    turn.at = new Date(start + 3 * HOUR).toISOString();
+    i.observedAt[1] = start + 3 * HOUR;
     expect(check.check(i).length).toBeGreaterThan(0);
   });
 });
@@ -197,11 +202,10 @@ describe("wokeOnce", () => {
 });
 
 describe("the check scenarios", () => {
-  it("are baseline scenarios of the checks row, and only those that wait for a wake-up are slow", () => {
+  it("are opt-in baseline scenarios with a setup step", () => {
     for (const scenario of CHECK_SCENARIOS) {
       expect(BASELINE_SCENARIOS).toContain(scenario);
       expect(scenario.row).toBe("checks");
-      expect(Boolean(scenario.slow)).toBe(Boolean(scenario.wake));
       expect(scenario.prepare).toBeDefined();
     }
   });
