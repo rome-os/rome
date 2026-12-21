@@ -25,6 +25,7 @@ import { Safari } from "@/components/ui/safari";
 import { Stepper } from "@/components/ui/stepper";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
+import { useBeforeSettingsHostClose } from "@/lib/settings-prerender";
 
 const STATUS_POLL_INTERVAL_MS = 2000;
 // Hold the success state on screen briefly so the user sees a confirmed
@@ -202,10 +203,13 @@ export function CodexDeviceLoginModal({ open, onClose, onConnected }: CodexDevic
     // `startedRef` alone would leave that login id active until the 16-minute
     // timeout on a quick open→close. `/cancel` safely records cancellation
     // while the start response is still in flight.
-    if (!startedRef.current && !startInFlightRef.current) return;
-    fetch("/api/ai-tools/codex/device-login/cancel", { method: "POST" }).catch(() => {});
+    if (completedRef.current || (!startedRef.current && !startInFlightRef.current)) return;
+    fetch("/api/ai-tools/codex/device-login/cancel", { method: "POST", keepalive: true }).catch(
+      () => {},
+    );
     startedRef.current = false;
   }, []);
+  useBeforeSettingsHostClose(open, cancel);
 
   const handleClose = useCallback(() => {
     cancel();

@@ -1,6 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 const OPEN_EVENT = "rome:settings-open";
+export const HOST_CLOSE_SETTINGS_EVENT = "rome:host-close-settings";
 let waiting = false;
 
 export function inPhoneAppWebView(userAgent: string): boolean {
@@ -75,4 +76,13 @@ function subscribe(onOpen: () => void): () => void {
 
 export function useSettingsPrerender(): boolean {
   return useSyncExternalStore(subscribe, () => waiting);
+}
+
+export function useBeforeSettingsHostClose(open: boolean, cleanup: () => void): void {
+  useEffect(() => {
+    if (!open) return;
+    // Capture starts cleanup before the backdrop listener unmounts Settings.
+    window.addEventListener(HOST_CLOSE_SETTINGS_EVENT, cleanup, true);
+    return () => window.removeEventListener(HOST_CLOSE_SETTINGS_EVENT, cleanup, true);
+  }, [cleanup, open]);
 }

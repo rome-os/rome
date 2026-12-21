@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type Location, matchPath, useLocation, useNavigate } from "react-router-dom";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
-import { inPhoneAppWebView, settingsNavigation } from "@/lib/settings-prerender";
+import {
+  HOST_CLOSE_SETTINGS_EVENT,
+  inPhoneAppWebView,
+  settingsNavigation,
+} from "@/lib/settings-prerender";
 import { waitForCancellableSetupStarts } from "@/lib/setup-api";
 
 type Backdrop = Pick<Location, "pathname" | "search" | "hash" | "state" | "key">;
@@ -76,8 +80,8 @@ export function useSettingsBackdrop() {
     if (!settingsOpen || !nativeSettingsView) return;
     // Start setup cleanup before the host's evaluated script returns.
     const close = () => flushSync(() => setNativeDismissal(location));
-    window.addEventListener("rome:host-close-settings", close);
-    return () => window.removeEventListener("rome:host-close-settings", close);
+    window.addEventListener(HOST_CLOSE_SETTINGS_EVENT, close);
+    return () => window.removeEventListener(HOST_CLOSE_SETTINGS_EVENT, close);
   }, [location, nativeSettingsView, settingsOpen]);
 
   useEffect(() => {
@@ -112,8 +116,7 @@ export function useSettingsBackdrop() {
     backdrop: settingsOpen ? backdrop : location,
     close: () => {
       if (nativeOwnsDismissal) {
-        // Unmount Settings before signaling the host so its active setups clean up.
-        setNativeDismissal(location);
+        window.dispatchEvent(new Event(HOST_CLOSE_SETTINGS_EVENT));
         return;
       }
       const { pathname, search, hash, state } = backdrop;

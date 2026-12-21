@@ -12,9 +12,14 @@ import {
 } from "@/components/ui/dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useBeforeSettingsHostClose } from "@/lib/settings-prerender";
 
 const VNC_URL = "/desktop-vnc.html?resize=remote&path=desktop-proxy/websockify";
 const STATUS_POLL_INTERVAL_MS = 2000;
+
+function closeAuthTabs() {
+  fetch("/api/desktop/close-auth-tabs", { method: "POST", keepalive: true }).catch(() => {});
+}
 
 type Step = "login" | "authorize";
 
@@ -135,7 +140,7 @@ export function ChatGPTLoginModal({ open, onClose, onConnected }: ChatGPTLoginMo
           cancelled = true;
           // Tidy up any ChatGPT/OpenAI tabs we opened during the flow before
           // handing control back to the parent.
-          fetch("/api/desktop/close-auth-tabs", { method: "POST" }).catch(() => {});
+          closeAuthTabs();
           onConnectedRef.current();
           return;
         }
@@ -158,19 +163,21 @@ export function ChatGPTLoginModal({ open, onClose, onConnected }: ChatGPTLoginMo
 
   const cancelCodexLogin = useCallback(() => {
     if (!codexStartedRef.current) return;
-    fetch("/api/ai-tools/codex/login/cancel", { method: "POST" }).catch(() => {});
+    fetch("/api/ai-tools/codex/login/cancel", { method: "POST", keepalive: true }).catch(() => {});
     codexStartedRef.current = false;
   }, []);
 
-  const closeAuthTabs = useCallback(() => {
-    fetch("/api/desktop/close-auth-tabs", { method: "POST" }).catch(() => {});
-  }, []);
-
-  const handleClose = useCallback(() => {
+  const cancel = useCallback(() => {
+    if (completedRef.current) return;
     cancelCodexLogin();
     closeAuthTabs();
+  }, [cancelCodexLogin]);
+  useBeforeSettingsHostClose(open, cancel);
+
+  const handleClose = useCallback(() => {
+    cancel();
     onClose();
-  }, [cancelCodexLogin, closeAuthTabs, onClose]);
+  }, [cancel, onClose]);
 
   const handleRetry = useCallback(async () => {
     setRetrying(true);

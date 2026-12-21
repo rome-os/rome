@@ -12,11 +12,12 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import i18n from "@/i18n";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
 import { readAiToolsStatus, useAiToolsAccountChanges } from "@/hooks/use-ai-tools-status";
 import { useHostNavigation } from "@/hooks/use-host-navigation";
+import { useSettingsBackdrop } from "@/hooks/use-settings-backdrop";
 import { prepareSettingsPrerender } from "@/lib/settings-prerender";
 
 rs.mock("@/components/terminal-modal", () => ({
@@ -35,6 +36,12 @@ function AiToolsAccountChanges() {
 function HostNavigation() {
   useHostNavigation();
   return null;
+}
+
+function NativeSettingsLogin() {
+  const { hash } = useLocation();
+  const { settingsOpen } = useSettingsBackdrop();
+  return settingsOpen ? <AiToolsPanel /> : <output aria-label="Native close signal">{hash}</output>;
 }
 
 function render(ui: ReactElement) {
@@ -95,6 +102,55 @@ function preparePhoneSettings() {
   window.history.replaceState(null, "", "/settings/general?romePrerender=1");
   prepareSettingsPrerender();
 }
+
+it.each([
+  "pending device code",
+  "active device code",
+  "browser",
+])("cancels %s ChatGPT login before acknowledging native Settings close", async (mode) => {
+  rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeAndroid/1 RomeSettings/1");
+  const browser = mode === "browser";
+  const login = `/api/ai-tools/codex/${browser ? "login" : "device-login"}`;
+  const started = Promise.withResolvers<Response>();
+  const fetch = rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input);
+    if (url === `${login}/start`) return started.promise;
+    if (url === "/api/ai-tools/status") {
+      return ok({
+        claude: { loggedIn: false },
+        codex: { loggedIn: false },
+        anthropicCompatible: null,
+      });
+    }
+    return ok({ defaultProvider: null });
+  });
+  render(
+    <MemoryRouter initialEntries={["/settings/general"]}>
+      <NativeSettingsLogin />
+    </MemoryRouter>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: browser ? "Browser" : "Device code" }));
+  if (browser) {
+    const next = await screen.findByRole("button", { name: "I've logged in" });
+    await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(next);
+  }
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(`${login}/start`, { method: "POST" }));
+  if (mode !== "pending device code") {
+    await act(async () => started.resolve(ok({ started: true, userCode: "TEST-CODE" })));
+  }
+
+  act(() => window.dispatchEvent(new Event("rome:host-close-settings")));
+  expect(fetch).toHaveBeenCalledWith(`${login}/cancel`, { method: "POST", keepalive: true });
+  if (browser) {
+    expect(fetch).toHaveBeenCalledWith("/api/desktop/close-auth-tabs", {
+      method: "POST",
+      keepalive: true,
+    });
+  }
+  expect(screen.getByLabelText("Native close signal").textContent).toBe("#rome-close-settings");
+  if (mode === "pending device code") await act(async () => started.resolve(ok({})));
+});
 
 describe("AI Tools refresh", () => {
   it.each([
