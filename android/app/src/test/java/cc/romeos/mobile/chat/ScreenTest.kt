@@ -18,24 +18,24 @@ class ScreenTest {
     private fun store(id: String, concierge: Boolean = true) = ChatStore(id, api, live, scope, concierge = concierge)
 
     @Test fun noChatNoScreens() {
-        assertEquals(emptyList<Screen>(), Screen.stack(null, agentPage = true, task = store("t1", concierge = false)))
+        assertEquals(emptyList<Screen>(), Screen.stack(null, agentPage = true, pages = listOf(Screen.Task(store("t1", concierge = false)))))
     }
 
-    @Test fun theChatThenTheAgentPageThenATaskChat() {
+    @Test fun theChatThenTheAgentPageThenThePagesOverIt() {
         val chat = store("c1")
         val task = store("t1", concierge = false)
-        assertEquals(listOf(Screen.Chat(chat)), Screen.stack(chat, agentPage = false, task = null))
-        assertEquals(listOf(Screen.Chat(chat), Screen.Agent), Screen.stack(chat, agentPage = true, task = null))
-        assertEquals(listOf(Screen.Chat(chat), Screen.Task(task)), Screen.stack(chat, agentPage = false, task = task))
-        assertEquals(listOf(Screen.Chat(chat), Screen.Agent, Screen.Task(task)), Screen.stack(chat, agentPage = true, task = task))
+        assertEquals(listOf(Screen.Chat(chat)), Screen.stack(chat, agentPage = false))
+        assertEquals(listOf(Screen.Chat(chat), Screen.Agent), Screen.stack(chat, agentPage = true))
+        assertEquals(listOf(Screen.Chat(chat), Screen.Task(task)), Screen.stack(chat, agentPage = false, pages = listOf(Screen.Task(task))))
+        assertEquals(listOf(Screen.Chat(chat), Screen.Agent, Screen.Task(task)), Screen.stack(chat, agentPage = true, pages = listOf(Screen.Task(task))))
     }
 
     @Test fun theSearchPageOverTheChatAndATaskChatOverIt() {
         val chat = store("c1")
         val task = store("t1", concierge = false)
         val search = MessageSearch(scope) { emptyList() }
-        assertEquals(listOf(Screen.Chat(chat), Screen.Search(search)), Screen.stack(chat, agentPage = false, task = null, search = search))
-        assertEquals(listOf(Screen.Chat(chat), Screen.Search(search), Screen.Task(task)), Screen.stack(chat, agentPage = false, task = task, search = search))
+        assertEquals(listOf(Screen.Chat(chat), Screen.Search(search)), Screen.stack(chat, agentPage = false, search = search))
+        assertEquals(listOf(Screen.Chat(chat), Screen.Search(search), Screen.Task(task)), Screen.stack(chat, agentPage = false, search = search, pages = listOf(Screen.Task(task))))
     }
 
     @Test fun aScreenIsItsOwnStore() {

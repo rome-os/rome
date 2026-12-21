@@ -80,6 +80,7 @@ import cc.romeos.mobile.apps.AppPage
 import cc.romeos.mobile.apps.AppQuote
 import cc.romeos.mobile.apps.InstancePages
 import cc.romeos.mobile.apps.RecentApps
+import cc.romeos.mobile.chat.Screen
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
@@ -127,7 +128,7 @@ internal fun AppWebScreen(workspace: Workspace, web: AppWeb) {
             { text, url ->
                 AppQuote.text(text)?.let { quote ->
                     val markdown = AppQuote.markdown(quote, opened.name, opened.id, AppQuote.page(url, opened.id)) + "\n\n"
-                    workspace.openAppChat(opened) { it.prefill(markdown) }
+                    workspace.openAppChat(opened, page) { it.prefill(markdown) }
                 }
             }
         },
@@ -137,6 +138,7 @@ internal fun AppWebScreen(workspace: Workspace, web: AppWeb) {
         // The renderer died: Try again opens the page anew, in a new view.
         web.reopen = {
             val at = web.shownUrl ?: page.url
+            workspace.closePage(page)
             if (app != null) workspace.openApp(app, at) else workspace.openPage(at)
         }
     }
@@ -173,8 +175,8 @@ internal fun AppWebScreen(workspace: Workspace, web: AppWeb) {
             title = app?.name ?: romeName,
             app = current,
             chatOpening = app != null && opening == app.id,
-            onClose = workspace::closeWeb,
-            onChat = app?.let { opened -> { workspace.openAppChat(opened) } },
+            onClose = { workspace.closePage(page) },
+            onChat = app?.let { opened -> { workspace.openAppChat(opened, page) } },
             acting = app != null && acting?.appId == app.id,
             menu = { buildList {
                 if (manages && current != null) addAll(appMenu(current, workspace.appActions, run))
@@ -224,7 +226,7 @@ internal fun AppWebScreen(workspace: Workspace, web: AppWeb) {
             confirming = null
             scope.launch {
                 // The app is gone: nothing is left to show.
-                if (workspace.appActions.perform(action, target)) workspace.closeWeb()
+                if (workspace.appActions.perform(action, target)) workspace.closePage(page)
             }
         }
     }
@@ -360,8 +362,8 @@ internal class AppWebs(private val context: Context, private val workspace: Work
 
     /** Ends the views of the pages that are neither open nor on screen. */
     fun sweep() {
-        val open = workspace.web.value
-        webs.keys.filter { it !== open && it !in shown }.forEach { webs.remove(it)?.view?.destroyQuietly() }
+        val open = workspace.pages.value.mapNotNull { (it as? Screen.Web)?.page }
+        webs.keys.filter { page -> open.none { it === page } && page !in shown }.forEach { webs.remove(it)?.view?.destroyQuietly() }
     }
 
     fun releaseAll() {

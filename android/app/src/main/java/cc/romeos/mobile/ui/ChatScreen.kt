@@ -132,7 +132,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val opening = app.preview.collectAsStateWithLifecycle().value === workspace
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val store by workspace.current.collectAsStateWithLifecycle()
-    val task by workspace.task.collectAsStateWithLifecycle()
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
     val agentPage by workspace.agentPage.collectAsStateWithLifecycle()
     val search by workspace.search.collectAsStateWithLifecycle()
@@ -141,17 +140,15 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val taskList by workspace.tasks.collectAsStateWithLifecycle()
     val taskLinks by workspace.taskLinks.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
-    val appsPage by workspace.appsPage.collectAsStateWithLifecycle()
-    val web by workspace.web.collectAsStateWithLifecycle()
-    val appChat by workspace.appChat.collectAsStateWithLifecycle()
-    val taskOverWeb by workspace.taskOverWeb.collectAsStateWithLifecycle()
+    val pages by workspace.pages.collectAsStateWithLifecycle()
+    val appsPage = Screen.Apps in pages
     val notices = remember { SnackbarHostState() }
     val links = rememberChatLinks(workspace.api, notices, workspace::openTask, workspace::openLinkedApp, workspace::openPage)
     // The web views of the pages open full screen; a page's view outlives its screen while its app's chat covers it.
     val context = LocalContext.current
     val webs = remember(workspace, context) { AppWebs(context, workspace) }
     DisposableEffect(webs) { onDispose { webs.releaseAll() } }
-    LaunchedEffect(webs, web) { webs.sweep() }
+    LaunchedEffect(webs, pages) { webs.sweep() }
     val fold = LocalFold.current
     val wide = fold != null || LocalWide.current
     val drawer = remember(wide) { AnchoredDraggableState(DrawerValue.Closed) }
@@ -208,7 +205,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                 workspace.openApps()
                 closeDrawer()
             },
-            appsSelected = appsPage && web == null,
+            appsSelected = pages.lastOrNull() == Screen.Apps,
         )
     }
     // How far the pinned list has slid in: the page gives up that much of its width.
@@ -218,7 +215,8 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     // places, so a window resized across the two keeps the open page and its state.
     RevealDrawer(
         state = drawer,
-        gesturesEnabled = !wide && task == null && agentPage == null && web == null,
+        // The drawer opens by a swipe over the drawer's own pages only, not over what they opened.
+        gesturesEnabled = !wide && agentPage == null && pages.all { it == Screen.Apps },
         drawerContent = { if (!wide) chatList() },
     ) { drawerVisible ->
         val listWidth = if (wide) Layout.ListWidth * reveal.coerceIn(0f, 1f) else 0.dp
@@ -240,7 +238,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                 // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
                 // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
                 CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
-                    val screens = Screen.stack(store, agentPage = agentPage != null, task = task, search = search, apps = appsPage, web = web, appChat = appChat, taskOverWeb = taskOverWeb)
+                    val screens = Screen.stack(store, agentPage = agentPage != null, search = search, pages = pages)
                     // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
                     if (screens.isNotEmpty()) SharedTransitionLayout {
                         CompositionLocalProvider(LocalAgentZoom provides this) {
@@ -293,7 +291,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                 RomeUpdatedNotice(
                                                     updater = app.romeUpdate,
                                                     agentName = agentName,
-                                                    visible = task == null && agentPage == null && search == null && !appsPage && web == null && chatSettings == null && appSettings.isEmpty() && !drawerVisible && game == null,
+                                                    visible = pages.isEmpty() && agentPage == null && search == null && chatSettings == null && appSettings.isEmpty() && !drawerVisible && game == null,
                                                 )
                                             },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
@@ -339,19 +337,18 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         }
                                         AppWebScreen(workspace, webs.of(page))
                                     }
-                                    entry<Screen.AppChat>(metadata = ScreenMotion.page) { (chat) ->
-                                        val opened = web?.app
+                                    entry<Screen.AppChat>(metadata = ScreenMotion.page) { (chat, opened) ->
                                         ChatScreen(
                                             store = chat,
                                             workspace = workspace,
                                             title = {
                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                    if (opened != null) AppIcon(workspace, opened.id, opened.name, 26.dp)
-                                                    Text(opened?.name ?: stringResource(R.string.chat), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    AppIcon(workspace, opened.id, opened.name, 26.dp)
+                                                    Text(opened.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 }
                                             },
                                             navigation = {
-                                                IconButton(onClick = workspace::closeAppChat) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                                                IconButton(onClick = workspace::back) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
                                             },
                                         )
                                     }
@@ -367,7 +364,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             workspace = workspace,
                                             title = { Text(name ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             navigation = {
-                                                IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                                                IconButton(onClick = workspace::back) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
                                             },
                                         )
                                     }
