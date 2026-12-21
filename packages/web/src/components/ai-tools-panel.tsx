@@ -1088,7 +1088,7 @@ export function AiToolsPanel({
   }
 
   async function handleRefresh() {
-    const request = ++statusRequest.current;
+    const request = statusRequest.current;
     const revision = statusRevision();
     const isCurrent = () => request === statusRequest.current && revision === statusRevision();
     setRefreshPending(true);
@@ -1103,7 +1103,9 @@ export function AiToolsPanel({
       };
       if (!isCurrent()) return;
       if (!res.ok) throw new Error(data.error || t("aiTools.refreshFailed"));
+      statusRequest.current++;
       setToolStatus({ claude: data.claude, codex: data.codex });
+      setLoadingStatus(false);
       setStatusLoaded(true);
       setStatusRefreshFailed(false);
       patchAiToolsStatus({ claude: data.claude, codex: data.codex });
@@ -1111,7 +1113,6 @@ export function AiToolsPanel({
       if (isCurrent())
         setRefreshError(error instanceof Error ? error.message : t("aiTools.refreshFailed"));
     } finally {
-      if (request === statusRequest.current) setLoadingStatus(false);
       setRefreshPending(false);
     }
   }
@@ -1947,7 +1948,7 @@ export function AiToolsPanel({
             variant="ghost"
             size="sm"
             onClick={() => void handleRefresh()}
-            disabled={refreshPending}
+            disabled={refreshPending || loadingStatus}
             className="text-muted-foreground"
           >
             {refreshPending ? (

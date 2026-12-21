@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { fetchJson } from "@/lib/fetch-json";
 
 const SETTINGS_QUERY_KEY = ["settings"] as const;
@@ -20,7 +21,7 @@ export function useSettings(enabled = true) {
 
 export function useInvalidateSettings() {
   const qc = useQueryClient();
-  return () => qc.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
+  return useCallback(() => qc.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY }), [qc]);
 }
 
 // Puts a saved patch into the shared cache at once, before the refetch that

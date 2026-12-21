@@ -2,7 +2,7 @@ import { clearAllChatDrafts } from "./lib/chat-draft-storage";
 import { clearAllPinnedMessages } from "./lib/pinned-message-storage";
 import { hasSession, useAuthStateSnapshot } from "./lib/auth-state";
 import { invalidateNewChatDrafts } from "./lib/new-chat-draft-storage";
-import { Suspense, use, useEffect } from "react";
+import { Suspense, use, useEffect, useRef } from "react";
 import { lazy } from "./lib/lazy-with-reload";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { Toaster } from "./components/ui/sonner";
@@ -15,6 +15,7 @@ import { useAppRemixResume } from "./hooks/use-app-remix-resume";
 import { useCloudLoginReturn } from "./hooks/use-cloud-login-return";
 import { useNativeAiToolsChanges } from "./hooks/use-ai-tools-status";
 import { useGuardianLanguageSync } from "./hooks/use-guardian-language-sync";
+import { useInvalidateSettings } from "./hooks/use-settings";
 import { useSettingsBackdrop } from "./hooks/use-settings-backdrop";
 import { useSettingsPrerender } from "./lib/settings-prerender";
 import FreePage, { HomeRedirect, MainChatRedirect } from "./pages/free/FreePage";
@@ -93,6 +94,14 @@ export default function App({ pendingChatDrafts }: { pendingChatDrafts?: Promise
   useHostNavigation();
   useNativeAiToolsChanges();
   const { backdrop, hideBackdrop, settingsOpen, close: closeSettings } = useSettingsBackdrop();
+  // Native Chat can rename the agent while this document prepares.
+  const refreshSettingsOnReveal = useRef(prerendering);
+  const invalidateSettings = useInvalidateSettings();
+  useEffect(() => {
+    if (prerendering || !refreshSettingsOnReveal.current) return;
+    refreshSettingsOnReveal.current = false;
+    if (hideBackdrop) void invalidateSettings();
+  }, [hideBackdrop, invalidateSettings, prerendering]);
   const resumeRemix = useAppRemixResume();
   const cloudLoginReturn = useCloudLoginReturn();
   // Resume before mounting AuthGate so its login-to-home redirect cannot race us.

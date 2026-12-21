@@ -190,6 +190,26 @@ it("saves the selected language once prepared Settings is visible", async () => 
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
 });
 
+it("rereads a renamed agent on reveal without mounting Chat", async () => {
+  const warmSettings = {
+    agentName: "Before",
+    guardianLanguage: "en",
+    guardianLanguageSource: "explicit",
+  };
+  const latestSettings = { ...warmSettings, agentName: "After" };
+  const { client, fetch } = openPhoneSettings("/settings/general?romePrerender=1", {
+    reply: (url) => (url === "/api/settings" ? Response.json(latestSettings) : undefined),
+  });
+  await screen.findByLabelText("Settings section");
+  client.setQueryData(["settings"], warmSettings);
+
+  act(() => window.dispatchEvent(new Event("rome:settings-open")));
+
+  await waitFor(() => expect(client.getQueryData(["settings"])).toEqual(latestSettings));
+  expect(fetch.mock.calls.filter(([url]) => url === "/api/settings")).toHaveLength(1);
+  expect(screen.queryByLabelText("Main Chat")).toBeNull();
+});
+
 it("reads fresh AI status on returning to General after a native logout on Connections", async () => {
   const connected = { codex: { loggedIn: true } };
   const loggedOut = { codex: { loggedIn: false } };

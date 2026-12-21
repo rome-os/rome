@@ -120,6 +120,38 @@ describe("AI Tools refresh", () => {
     expect(statusReads).toBe(failed ? 3 : 2);
   });
 
+  it("shows the post-logout status even if the next manual refresh fails", async () => {
+    preparePhoneSettings();
+    const status = Promise.withResolvers<Response>();
+    let nativeLogout = false;
+    const manual = rs.fn(() => new Response(null, { status: 503 }));
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) === "/api/ai-tools/refresh") return manual();
+      if (String(input) === "/api/ai-tools/default") return ok({ defaultProvider: null });
+      if (String(input) !== "/api/ai-tools/status") return ok({});
+      return nativeLogout ? status.promise : ok({ codex: { loggedIn: true, authMode: "chatgpt" } });
+    });
+    render(<AiToolsPanel />);
+    await screen.findByText("Connected");
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+
+    nativeLogout = true;
+    act(() => window.dispatchEvent(new Event("rome:ai-tools-changed")));
+    const button = screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(manual).not.toHaveBeenCalled();
+
+    await act(async () => status.resolve(ok({ codex: { loggedIn: false } })));
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not refresh AI tools. Please try again.",
+    );
+    expect(screen.queryByText("Connected")).toBeNull();
+  });
+
   it.each([
     false,
     true,
