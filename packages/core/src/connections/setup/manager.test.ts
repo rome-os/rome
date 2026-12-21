@@ -87,7 +87,7 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
   const disconnecting = new Set<string>();
   const registry: SetupRegistry = {
     getDescriptor: () => descriptor,
-    takesSetup: (id) => !disconnecting.has(id),
+    takesSetup: (id) => connected.some((c) => c.id === id) && !disconnecting.has(id),
     inGroup: (_kind, work) => {
       const turn = turns.then(work);
       turns = turn.catch(() => {});
@@ -112,7 +112,11 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
         return conn;
       }),
   };
-  return { registry, imports, origins, disconnecting, connect: mint };
+  /** The connection `id` goes away, as a disconnect that finished. */
+  const vanish = (id: string) => {
+    connected = connected.filter((c) => c.id !== id);
+  };
+  return { registry, imports, origins, disconnecting, vanish, connect: mint };
 }
 
 /** A participant that records each connect it joins and the write it ran. */
@@ -232,9 +236,10 @@ describe("SetupManager", () => {
   });
 
   it("fails the setup when the addressed connection has vanished (no resurrection)", async () => {
-    const { registry, imports, connect } = fakeRegistry(discordSetup, []);
+    const { registry, imports, vanish, connect } = fakeRegistry(discordSetup, [mkConn("gone")]);
     const mgr = new SetupManager({ registry });
     const started = await mgr.start({ connectionKind: "discord", connectionId: "gone" }, "bot");
+    vanish("gone");
     const outcome = await mgr.provideInput(started.cid, { token: "abc" })!;
     expect(outcome.state.status).toBe("failed");
     expect(connect).not.toHaveBeenCalled();
