@@ -7,8 +7,8 @@ import { Effect, Result } from "effect";
  *  platform has already retired the old material, so a failed save cannot
  *  count as nothing happened. Waits `baseMs` before the second try, twice
  *  that before the third, and so on, never more than `maxMs`; `failed` hears
- *  each failure. A wait ends early once `woken` resolves, as when newer
- *  material arrives or Rome starts to stop: it is tried at once. While
+ *  each failure. `onWake` subscribes a wait to being woken, as when Rome
+ *  starts to stop: the save is tried at once. While
  *  `hurried`, every wait is `baseMs`, so a stop with its time limit still
  *  tries again. Ends only once a save lands, or when Rome stops and
  *  interrupts it. */
@@ -16,7 +16,7 @@ export function saveUntilLanded(
   save: () => Promise<void>,
   backoff: { baseMs: number; maxMs: number },
   failed: (error: unknown) => void,
-  woken: () => Promise<void>,
+  onWake: (wake: () => void) => () => void,
   hurried: () => boolean,
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
@@ -27,7 +27,8 @@ export function saveUntilLanded(
       failed(tried.failure);
       yield* Effect.race(
         Effect.sleep(hurried() ? backoff.baseMs : delayMs),
-        Effect.promise(() => woken()),
+        // Unsubscribed when the timer wins, so no waiter outlives its wait.
+        Effect.callback<void>((resume) => Effect.sync(onWake(() => resume(Effect.void)))),
       );
       delayMs = Math.min(delayMs * 2, backoff.maxMs);
     }

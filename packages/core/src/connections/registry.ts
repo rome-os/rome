@@ -1627,17 +1627,18 @@ class ConnectionImpl implements Connection {
         const pending = this.rotatedSaves.get(ticket);
         if (pending) {
           pending.material = material;
-          // Tried at once, not after the wait a failed save left.
-          pending.wake();
           return pending.landed;
         }
-        let wake!: () => void;
-        const sleeping = () =>
-          new Promise<void>((resolve) => {
-            wake = resolve;
-          });
-        let woken = sleeping();
-        const save = { material, landed: Promise.resolve(), wake: () => wake() };
+        // Whoever waits out a backoff of this save; a stop wakes them.
+        const waiting = new Set<() => void>();
+        const save = {
+          material,
+          landed: Promise.resolve(),
+          wake: () => {
+            for (const wake of waiting) wake();
+            waiting.clear();
+          },
+        };
         this.rotatedSaves.set(ticket, save);
         save.landed = this.registry
           .besideGroup(
@@ -1661,10 +1662,10 @@ class ConnectionImpl implements Connection {
                   // The store's own message may quote the material it was writing.
                   error: causeOf(error),
                 }),
-              () =>
-                woken.then(() => {
-                  woken = sleeping();
-                }),
+              (wake) => {
+                waiting.add(wake);
+                return () => waiting.delete(wake);
+              },
               () => this.stopping,
             ),
           )

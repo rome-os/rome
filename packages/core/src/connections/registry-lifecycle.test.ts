@@ -1526,35 +1526,6 @@ describe("rotated material", () => {
     }
   });
 
-  it("tries newer material at once, not after the wait a failed save left", async () => {
-    let down = true;
-    const { ledger, close, refused } = ledgerFailingRotation(() => (down ? Infinity : 0), "");
-    try {
-      const fx = talkWithKit();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 60_000, maxMs: 60_000 },
-      });
-      registry.register(fx.descriptor);
-      const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
-
-      const older = fx.kit().persist({ token: "rotated-1" });
-      await until(() => refused() === 1);
-      down = false;
-      // Well inside the minute the failed save waits.
-      await fx.kit().persist({ token: "rotated-2" });
-      await older;
-
-      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
-        kind: "inline",
-        record: { token: "rotated-2" },
-      });
-    } finally {
-      close();
-    }
-  });
-
   it("logs a failed save without what the store said about the material", async () => {
     const { db, close } = createTestDb();
     let refused = 0;
