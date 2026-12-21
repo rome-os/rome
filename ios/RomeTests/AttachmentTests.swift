@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import ImageIO
 import Testing
@@ -46,6 +47,34 @@ private func encoded(_ image: UIImage, as type: UTType, gps: Bool) -> Data {
 private func properties(_ data: Data) -> [CFString: Any] {
     let source = CGImageSourceCreateWithData(data as CFData, nil)!
     return CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+}
+
+@Suite struct MovieExportTests {
+    @Test func aFailedPresetStillTriesMediumQuality() async throws {
+        var attempts: [String] = []
+        let video = ComposerImage(data: Data([1]), fileExtension: "mov")
+        let result = try await LibraryMovie.prepare(size: APIClient.imageLimit + 1) { preset in
+            attempts.append(preset)
+            if attempts.count == 1 { throw CocoaError(.fileWriteUnknown) }
+            return video
+        }
+        #expect(attempts == [AVAssetExportPreset1280x720, AVAssetExportPresetMediumQuality])
+        #expect(result == video)
+    }
+
+    @Test func cancellationDoesNotStartAnotherExport() async {
+        var attempts = 0
+        do {
+            _ = try await LibraryMovie.prepare(size: 1) { _ in
+                attempts += 1
+                throw CancellationError()
+            }
+            Issue.record("Expected cancellation")
+        } catch {
+            #expect(error is CancellationError)
+        }
+        #expect(attempts == 1)
+    }
 }
 
 @Suite struct ImageCompressorTests {
@@ -224,6 +253,17 @@ private func properties(_ data: Data) -> [CFString: Any] {
 
 @MainActor
 @Suite struct PhotoSlotTests {
+    @Test func aDraftCanFillTheComposerDuringAnImport() {
+        let attachments = ComposerAttachments()
+        #expect(attachments.reserve(1) == 1)
+        let saved = (0..<4).map { ComposerImage(data: Data([UInt8($0)])) }
+        attachments.restore(saved)
+        let video = ComposerImage(data: Data([1]), fileExtension: "mov")
+        #expect(!attachments.finishLibraryItem(video))
+        #expect(!attachments.isPreparing)
+        #expect(attachments.images == saved)
+    }
+
     @Test func reservedSlotsHoldSendAndThePlus() async {
         let attachments = ComposerAttachments()
         #expect(attachments.reserve(6) == 4)

@@ -160,16 +160,29 @@ struct LibraryMovie: Transferable {
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard try await !asset.loadTracks(withMediaType: .video).isEmpty else { throw CocoaError(.fileReadCorruptFile) }
 
+        video = try await Self.prepare(size: size) { preset in
+            try await Self.export(asset, preset: preset)
+        }
+    }
+
+    static func prepare(size: Int, export: (String) async throws -> ComposerImage?) async throws -> ComposerImage? {
         let presets = size <= APIClient.imageLimit
             ? [AVAssetExportPresetPassthrough, AVAssetExportPresetMediumQuality]
             : [AVAssetExportPreset1280x720, AVAssetExportPresetMediumQuality]
         for preset in presets {
-            if let clip = try await Self.export(asset, preset: preset) {
-                video = clip
-                return
+            try Task.checkCancellation()
+            do {
+                let clip = try await export(preset)
+                try Task.checkCancellation()
+                if let clip { return clip }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // A preset can fail for this asset even when the next one works.
+                try Task.checkCancellation()
             }
         }
-        video = nil
+        return nil
     }
 
     /// The file length limit is a target. Check the actual bytes before
@@ -186,11 +199,18 @@ struct LibraryMovie: Transferable {
             session.outputURL = output
             session.outputFileType = .mov
             await session.export()
+            if session.status == .cancelled { throw CancellationError() }
             guard session.status == .completed else { throw CocoaError(.fileWriteUnknown) }
         }
         guard let bytes = try output.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               bytes > 0, bytes <= APIClient.imageLimit else { return nil }
-        let generator = AVAssetImageGenerator(asset: asset)
+        let source = try await asset.load(.duration).seconds
+        let exported = AVURLAsset(url: output)
+        let duration = try await exported.load(.duration).seconds
+        // Allow a frame of rounding, not a movie cut short at the byte limit.
+        guard source.isFinite, source > 0, duration.isFinite, duration > 0,
+              duration + 0.05 >= source else { return nil }
+        let generator = AVAssetImageGenerator(asset: exported)
         generator.appliesPreferredTrackTransform = true
         let edge = ComposerImage.thumbnailPixels
         generator.maximumSize = CGSize(width: edge, height: edge)
@@ -266,6 +286,19 @@ final class ComposerAttachments {
         types.contains { $0.conforms(to: .movie) } && !types.contains { $0.conforms(to: .image) || $0 == .livePhoto }
     }
 
+    /// A saved draft can fill the composer while a reserved item loads.
+    @discardableResult
+    private func appendIfRoom(_ item: ComposerImage?) -> Bool {
+        guard let item, images.count < Self.limit else { return false }
+        images.append(item)
+        return true
+    }
+
+    func finishLibraryItem(_ item: ComposerImage?) -> Bool {
+        preparing -= 1
+        return appendIfRoom(item)
+    }
+
     func fill(reserved: Int, library: [PhotosPickerItem]) async -> Bool {
         var complete = true
         for item in library.prefix(reserved) {
@@ -277,8 +310,7 @@ final class ComposerAttachments {
             } else {
                 media = nil
             }
-            preparing -= 1
-            if let media { images.append(media) } else { complete = false }
+            if !finishLibraryItem(media) { complete = false }
         }
         return complete
     }
@@ -290,7 +322,7 @@ final class ComposerAttachments {
             let photo = await Task.detached(priority: .userInitiated) { () -> ComposerImage? in
                 ComposerImage.prepared(from: item)
             }.value
-            if let photo { images.append(photo) }
+            appendIfRoom(photo)
         }
     }
 
@@ -337,7 +369,7 @@ final class ComposerAttachments {
             let photo = await Task.detached(priority: .userInitiated) { () -> ComposerImage? in
                 ImageCompressor.jpeg(from: item, longEdge: .greatestFiniteMagnitude).map { ComposerImage(data: $0) }
             }.value
-            if let photo { images.append(photo) }
+            appendIfRoom(photo)
         }
         return taken
     }
