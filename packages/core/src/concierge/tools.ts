@@ -1956,6 +1956,13 @@ export async function buildConciergeTools(
               });
               made = true;
               if (schedule) {
+                // A schedule sends nothing now, so no send checks its turn:
+                // a Stop while the chat was made refuses it here.
+                if (sender?.isCurrent?.() === false) {
+                  throw new Error(
+                    "The turn this start came from was stopped; nothing was scheduled.",
+                  );
+                }
                 await service.deps.schedules?.set({ id: chatId, title, owner: starter }, schedule);
               } else {
                 await sendLinked(
@@ -2087,6 +2094,13 @@ export async function buildConciergeTools(
           // is moving.
           const unlock = relayed ? await service.lockStarts(entryTurn.chatId) : undefined;
           try {
+            // A Stop of the turn this follow-up came from, while it waited,
+            // wins before anything about the task changes.
+            if (sender?.isCurrent?.() === false) {
+              throw new Error(
+                "Not sent: the turn this follow-up came from was stopped while it waited.",
+              );
+            }
             // A Stop or Done while it waited for the lock wins: nothing goes.
             // One from before the call is taken up again below.
             const stoppedAt = task ? (await tasks.repo.get(task.id))?.stoppedAt : null;

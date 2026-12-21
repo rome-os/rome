@@ -666,6 +666,9 @@ function deferTaskIds(prompt: string): string[] {
   return id ? [id.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&amp;", "&")] : [];
 }
 
+/** How long a task start or follow-up waits for its chat's start lock before it gives up. */
+const START_LOCK_WAIT_MS = 60_000;
+
 export class ConciergeService {
   private readonly leftModels = new Map<string, number>();
   /** The main chat being created, per owner, so concurrent calls share one. */
@@ -3095,7 +3098,7 @@ export class ConciergeService {
    * the links as the one before left them. One lock per chat, never taken
    * twice by one call, so no two calls wait for each other.
    */
-  async lockStarts(chatId: string): Promise<() => void> {
+  async lockStarts(chatId: string, timeoutMs = START_LOCK_WAIT_MS): Promise<() => void> {
     const before = this.startLocks.get(chatId) ?? Promise.resolve();
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
@@ -3106,7 +3109,21 @@ export class ConciergeService {
     void end.then(() => {
       if (this.startLocks.get(chatId) === end) this.startLocks.delete(chatId);
     });
-    await before;
+    // A start or follow-up that hangs holds the chat's lock; one waiting
+    // behind it gives up and gives its place back, having read nothing.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<"gave_up">((resolve) => {
+      timer = setTimeout(() => resolve("gave_up"), timeoutMs);
+      timer.unref?.();
+    });
+    const turn = await Promise.race([before.then(() => "held" as const), gaveUp]);
+    clearTimeout(timer);
+    if (turn === "gave_up") {
+      release();
+      throw new Error(
+        "Another task start or follow-up in this chat is still under way. Try again in a moment.",
+      );
+    }
     let released = false;
     return () => {
       if (released) return;

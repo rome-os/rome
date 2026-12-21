@@ -2564,6 +2564,15 @@ describe("Concierge tools", () => {
       expect(s.chats.startChat).toHaveBeenCalledTimes(2);
     });
 
+    it("gives up waiting for a held start lock, and gives its place back", async () => {
+      const s = setup({ said: false });
+      const unlock = await s.service.lockStarts(CONCIERGE_CHAT);
+      await expect(s.service.lockStarts(CONCIERGE_CHAT, 5)).rejects.toThrow("still under way");
+      unlock();
+      const next = await s.service.lockStarts(CONCIERGE_CHAT, 1000);
+      next();
+    });
+
     it("keeps two titles that clip alike apart", async () => {
       const s = setup({ said: false });
       s.inTurn("ask");
