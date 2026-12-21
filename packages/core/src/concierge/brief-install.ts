@@ -95,6 +95,7 @@ export async function prepareConciergeBriefs(
           connections: deps.connections,
           calendar: deps.calendar,
           stoppedChats: deps.stoppedChats,
+          lastMorningBrief: (owner) => deps.repository.lastSettledStart(owner, "morning"),
           legacyCutoff: migration.cutoff,
           settings: deps.settings,
           mailPolicy: async (source, target, owner, kind, exit) => {

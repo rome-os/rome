@@ -96,10 +96,10 @@ export class ConciergeFollowItemsRepository {
   }
 
   /**
-   * The untold mail a brief can tell: the items of `eventIds` when given;
-   * otherwise unoffered important mail of any age, oldest first, and the rest
-   * since `since`, newest first. Mail left out of a whole day of briefs no
-   * longer takes the place of newer mail. Each read is bounded at 100 rows.
+   * The untold mail a brief can tell, the items of `eventIds` when given:
+   * important mail, oldest first, and other mail since `since`, newest first.
+   * Ordinary mail a brief already saw no longer takes the place of newer mail.
+   * Each read is bounded at 100 rows.
    */
   async briefItems(
     owner: string,
@@ -115,19 +115,19 @@ export class ConciergeFollowItemsRepository {
     const important = await this.db
       .select()
       .from(conciergeFollowItems)
-      .where(
-        and(
-          untold,
-          eq(conciergeFollowItems.decision, "important"),
-          isNull(conciergeFollowItems.offeredAt),
-        ),
-      )
+      .where(and(untold, eq(conciergeFollowItems.decision, "important")))
       .orderBy(asc(conciergeFollowItems.createdAt), asc(conciergeFollowItems.id))
       .limit(100);
     const recent = await this.db
       .select()
       .from(conciergeFollowItems)
-      .where(and(untold, since ? gte(conciergeFollowItems.createdAt, since) : undefined))
+      .where(
+        and(
+          untold,
+          ne(conciergeFollowItems.decision, "important"),
+          since ? gte(conciergeFollowItems.createdAt, since) : undefined,
+        ),
+      )
       .orderBy(desc(conciergeFollowItems.createdAt), desc(conciergeFollowItems.id))
       .limit(100);
     return [...new Map([...important, ...recent].map((row) => [row.id, row])).values()];

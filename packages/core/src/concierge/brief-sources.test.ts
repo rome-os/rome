@@ -462,50 +462,50 @@ it("expires stale skipped mail without losing unoffered important items and boun
     "new-120",
   ]);
 });
-it("offers ordinary mail for a day of briefs, and unoffered important mail until told", async () => {
+const mailRow = (eventId: string, decision: "important" | "digest") => ({
+  eventId,
+  source: "google",
+  target: "me",
+  kind: "new_mail",
+  decision,
+  reason: decision === "important" ? "urgent" : "ordinary",
+  line: eventId,
+});
+it("drops ordinary mail a morning brief saw, but keeps untold important mail", async () => {
   const s = setup();
-  const twoDaysAgo = new Date(NOW - 2 * 86400000);
+  s.deps.lastMorningBrief = async () => new Date(NOW - 2 * 3600000);
+  s.deps.legacyCutoff = 0;
   await s.mail.add(
-    [
-      {
-        eventId: "ordinary-left-out",
-        source: "google",
-        target: "me",
-        kind: "new_mail",
-        decision: "digest",
-        reason: "ordinary",
-        line: "newsletter",
-      },
-      {
-        eventId: "important-untold",
-        source: "google",
-        target: "me",
-        kind: "new_mail",
-        decision: "important",
-        reason: "urgent",
-        line: "redelivery",
-      },
-    ],
-    twoDaysAgo,
+    [mailRow("seen-ordinary", "digest"), mailRow("digest-only-important", "important")],
+    new Date(NOW - 2 * 86400000),
   );
-  await s.mail.add(
-    [
-      {
-        eventId: "ordinary-today",
-        source: "google",
-        target: "me",
-        kind: "new_mail",
-        decision: "digest",
-        reason: "ordinary",
-        line: "FedEx redelivery",
-      },
-    ],
-    new Date(NOW - 3600000),
+  await s.mail.markOffered(
+    (await s.mail.owedToDigest("guardian"))
+      .filter((row) => row.eventId === "digest-only-important")
+      .map((row) => row.id),
+    new Date(NOW - 2 * 86400000),
   );
+  await s.mail.add([mailRow("new-ordinary", "digest")], new Date(NOW - 3600000));
   const ids = (await s.collect()).map((row) => row.id);
-  expect(ids).toContain("mail:ordinary-today");
-  expect(ids).toContain("mail:important-untold");
-  expect(ids).not.toContain("mail:ordinary-left-out");
+  expect(ids).toContain("mail:new-ordinary");
+  expect(ids).toContain("mail:digest-only-important");
+  expect(ids).not.toContain("mail:seen-ordinary");
+});
+it("keeps ordinary mail until a morning brief settles, however late", async () => {
+  const s = setup();
+  s.deps.lastMorningBrief = async () => new Date(NOW - 3 * 86400000);
+  await s.mail.add([mailRow("missed-morning", "digest")], new Date(NOW - 2 * 86400000));
+  expect((await s.collect()).map((row) => row.id)).toContain("mail:missed-morning");
+});
+it("never lets important mail take the ordinary mail's places", async () => {
+  const s = setup();
+  await s.mail.add([mailRow("ordinary", "digest")], new Date(NOW - 3600000));
+  await s.mail.add(
+    Array.from({ length: 100 }, (_, index) => mailRow(`important-${index}`, "important")),
+    new Date(NOW),
+  );
+  const rows = await s.mail.briefItems("guardian", undefined, new Date(NOW - 86400000));
+  expect(rows.some((row) => row.eventId === "ordinary")).toBe(true);
 });
 it("persists calendar first-seen per active version without scanning prior run snapshots", async () => {
   const s = setup();
