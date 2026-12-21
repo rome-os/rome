@@ -1,6 +1,7 @@
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { ChatOutputKind } from "@rome/api-types/chat-outputs";
 import { describeFile } from "../../lib/file-browser-server.js";
+import { toolOutputObject } from "../../lib/tool-output.js";
 import { shellWrites } from "./shell-writes.js";
 
 /** An output found in a trace or a message, before it is stored. */
@@ -9,6 +10,11 @@ export interface OutputFound {
   kind: ChatOutputKind;
   path: string;
   sourcePath: string | null;
+  /**
+   * The file a shown copy was made from once its links were resolved, as
+   * `core:show_file` says it read it. Absent when it says none.
+   */
+  sourceRealPath?: string;
   name: string;
   mimeType: string | null;
 }
@@ -156,6 +162,17 @@ function showFilePath(tool: string | undefined, input: unknown): string | null |
   return typeof path === "string" && path.trim() ? path.trim() : null;
 }
 
+/**
+ * The real path `core:show_file` says it copied, from its result as a tool
+ * result carries it: an absolute `source`, at the top or under `data`.
+ * Undefined when it says none, as an older instance's result does.
+ */
+function shownSource(output: unknown): string | undefined {
+  const result = toolOutputObject(output);
+  const source = result?.source ?? record(result?.data)?.source;
+  return typeof source === "string" && isAbsolute(source) ? source : undefined;
+}
+
 function text(value: unknown): string {
   if (typeof value === "string") return value;
   try {
@@ -195,12 +212,14 @@ export function outputsOfToolCall(
   const url = ASSET_URL.exec(text(result.output))?.[0];
   if (!url) return [];
   const name = shownFrom ? basename(shownFrom) : basename(url);
+  const real = shownFrom ? shownSource(result.output) : undefined;
   return [
     {
       sourceKey: key,
       kind: "shown",
       path: url,
       sourcePath: shownFrom,
+      ...(real ? { sourceRealPath: real } : {}),
       name,
       mimeType: outputMimeType(url),
     },

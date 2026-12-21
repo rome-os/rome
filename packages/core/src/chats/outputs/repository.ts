@@ -80,6 +80,7 @@ function insertOutputs(db: Writer, place: OutputPlace, found: OutputFound[], at:
         kind: output.kind,
         path: output.path,
         sourcePath: output.sourcePath,
+        sourceRealPath: output.sourceRealPath ?? null,
         name: output.name,
         mimeType: output.mimeType,
         createdAt: at,

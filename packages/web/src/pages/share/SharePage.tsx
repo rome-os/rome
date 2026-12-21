@@ -2,20 +2,22 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useDocumentTitle } from "@/hooks/use-document-title";
+import type { SharedFilePayload } from "@rome/api-types/shares";
 import { fetchSharedChat, type SharedChatPayload } from "@/lib/chat-api";
 import { PublicFreeGrid } from "./PublicFreeGrid";
 import { ShareHeader, useNoIndex } from "./ShareBranding";
+import { SharedFileView } from "./SharedFileView";
 
 type LoadState =
   | { status: "loading" }
   | { status: "missing" }
   | { status: "error" }
-  | { status: "ready"; payload: SharedChatPayload };
+  | { status: "ready"; payload: SharedChatPayload | SharedFilePayload };
 
-// Public, login-free entry point for a shared chat. Mounted OUTSIDE the auth
-// shell (App.tsx), so a guest reaches it with no session. Renders the frozen
-// chat + live app/projects widgets via PublicFreeGrid, under Rome's header,
-// and keeps search engines out while mounted.
+// Public, login-free entry point for a shared chat or file. Mounted OUTSIDE
+// the auth shell (App.tsx), so a guest reaches it with no session. Renders the
+// frozen chat + live app/projects widgets via PublicFreeGrid, or the shared
+// file, under Rome's header, and keeps search engines out while mounted.
 export default function SharePage() {
   const { token } = useParams<{ token: string }>();
   const { t } = useTranslation("chat");
@@ -46,12 +48,13 @@ export default function SharePage() {
   useNoIndex();
 
   const chat = useMemo(() => {
-    if (state.status !== "ready") return null;
+    if (state.status !== "ready" || state.payload.kind === "file") return null;
     const { snapshot } = state.payload;
     return {
       messages: snapshot.messages,
       mainSessionId: snapshot.mainSessionId,
       agentName: snapshot.agentName,
+      layout: state.payload.layout ?? [],
     };
   }, [state]);
 
@@ -61,6 +64,10 @@ export default function SharePage() {
         {t("share.loading", "Loading…")}
       </div>
     );
+  }
+
+  if (state.status === "ready" && state.payload.kind === "file") {
+    return <SharedFileView payload={state.payload} />;
   }
 
   if (state.status === "missing" || state.status === "error" || !chat) {
@@ -79,5 +86,5 @@ export default function SharePage() {
     );
   }
 
-  return <PublicFreeGrid placements={state.payload.layout ?? []} token={token!} chat={chat} />;
+  return <PublicFreeGrid placements={chat.layout} token={token!} chat={chat} />;
 }

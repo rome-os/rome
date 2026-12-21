@@ -32,6 +32,17 @@ function projectBody(name: string): string | undefined {
   return outputProjectFolder.children?.find((node) => node.name === name)?.content;
 }
 
+/**
+ * The live share link of each shared output, by output id, which `shares.ts`
+ * keeps; `stale` once the file changed since the link's copy.
+ */
+export const outputShareLinks = new Map<string, { id: string; stale: boolean }>();
+
+function shareOf(id: string): ChatOutputDto["share"] {
+  const link = outputShareLinks.get(id);
+  return link ? { id: link.id, url: `/share/${link.id}`, stale: link.stale } : null;
+}
+
 function output(
   chatId: string,
   id: string,
@@ -48,6 +59,8 @@ function output(
     missing: false,
     from: null,
     contentUrl: `/api/chat/sessions/${encodeURIComponent(chatId)}/outputs/${id}/content`,
+    shareable: !extra.missing,
+    share: shareOf(id),
     ...extra,
   };
 }
@@ -56,7 +69,7 @@ function output(
  * The main chat lists more than ten files of several kinds, of its own and
  * from a task chat, so the tab shows its filters; every other chat none.
  */
-function outputsOf(chatId: string): ChatOutputDto[] {
+export function outputsOf(chatId: string): ChatOutputDto[] {
   if (chatId !== CONCIERGE_CHAT_ID) return [];
   return [
     output(chatId, "out-map", {

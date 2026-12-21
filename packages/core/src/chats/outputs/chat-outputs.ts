@@ -1,9 +1,11 @@
-import { type FileHandle, lstat, stat } from "node:fs/promises";
+import { type FileHandle, lstat, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setImmediate as nextTick } from "node:timers/promises";
 import type { ChatOutputDto, ChatOutputSource } from "@rome/api-types/chat-outputs";
+import type { OutputShareRefusal } from "@rome/api-types/shares";
 import { describeFile } from "@rome/api-types/file-kinds";
-import { openRegularFile, resolveShowablePath } from "../../assets/store.js";
+import { MAX_ASSET_BYTES, openRegularFile, resolveShowablePath } from "../../assets/store.js";
+import { sha256OfFile } from "../../lib/file-hash.js";
 import { createLogger } from "../../logger.js";
 import { getAssetsDir, getProfileMemoryDir, getProjectsRoot } from "../../paths.js";
 import type { BackfillMessage, ChatOutputRow, ChatOutputsRepository } from "./repository.js";
@@ -37,6 +39,8 @@ export interface ChatOutputsDeps {
   roots?: { projects: string; assets: string; memory?: string; showable?: string[] };
   /** Told when a chat's earlier outputs are read back (`ChatOutputChanges`). */
   changes?: { notify: (sessionId: string) => void };
+  /** The live share links of the files these share keys name, by key. */
+  sharedFiles?: (keys: readonly string[]) => Promise<ReadonlyMap<string, OutputLiveLink>>;
   /**
    * How long reading a chat back waits after each failure before it tries
    * again. Once every wait is spent, the next failure gives up on the chat.
@@ -56,6 +60,26 @@ export interface OpenOutputFile {
   /** The path that was opened, for its type. */
   path: string;
   name: string;
+}
+
+/** A file's live share link, and what tells whether the file changed since its copy. */
+export interface OutputLiveLink {
+  id: string;
+  /** The copy's size in bytes, or null when the link does not say. */
+  size: number | null;
+  /** The SHA-256 of the copy's bytes, or null when the link does not say. */
+  sourceHash: string | null;
+  /** When the link's copy was made, or null when the link does not say. */
+  copiedAt: Date | null;
+}
+
+/** An output's file as a share link copies it, and what names the file. */
+export interface OutputShareSource {
+  /** The real path to copy: the written file, or the shown copy. */
+  path: string;
+  name: string;
+  /** One per file, so the file keeps one live link. */
+  key: string;
 }
 
 /** A chat's outputs, and whether earlier ones are still being read back. */
@@ -84,6 +108,9 @@ function isInferred(row: ChatOutputRow): boolean {
  * docs/domains/chats.md#outputs
  */
 export class ChatOutputs {
+  /** The hashes of shared files, by path, while they stay unchanged ({@link hashOf}). */
+  private readonly hashes = new Map<string, { stamp: string; hash: string }>();
+
   constructor(private deps: ChatOutputsDeps) {}
 
   private recordedSince: Date | null = null;
@@ -175,14 +202,92 @@ export class ChatOutputs {
       for (const link of this.linksOf(entry)) links.add(link);
     }
 
+    const realMemory = await this.realMemoryDir();
+    const shareKeys = newest.flatMap((entry) => {
+      const key = this.shareKeyOf(entry, realMemory);
+      return key ? [key] : [];
+    });
+    const shared = (await this.deps.sharedFiles?.(shareKeys)) ?? new Map<string, OutputLiveLink>();
+
     return {
       outputs: await Promise.all(
         newest.map((entry) =>
-          this.toDto(chatId, entry, fromTask, [...(aliases.get(identityOf(entry)) ?? [])]),
+          this.toDto(
+            chatId,
+            entry,
+            fromTask,
+            [...(aliases.get(identityOf(entry)) ?? [])],
+            shared,
+            realMemory,
+          ),
         ),
       ),
       indexing: waiting.length > 0,
     };
+  }
+
+  /**
+   * Output `outputId` of chat `chatId`'s list as a share link copies it; a
+   * refusal saying why it may not be shared; or null when the list has no
+   * such output.
+   */
+  async shareSource(
+    chatId: string,
+    outputId: string,
+    taskChats: readonly ChatOutputSource[] = [],
+  ): Promise<OutputShareSource | { refused: OutputShareRefusal } | null> {
+    const row = await this.deps.repo.get(outputId);
+    if (!row) return null;
+    const { sessionIds } = await this.sessionsOf(chatId, taskChats);
+    if (!sessionIds.includes(row.sessionId)) return null;
+    const entry = this.locate(row, await this.deps.chat(row.sessionId));
+    const refusal = this.shareRefusalOf(entry, await this.realMemoryDir());
+    if (refusal) return { refused: refusal };
+    const path = await this.servable(entry);
+    if (!path) return { refused: "missing" };
+    // A file reached through a link into memory is memory's.
+    if (row.kind === "written" && (await this.inMemory(path))) return { refused: "memory" };
+    return { path, name: row.name, key: entry.identity };
+  }
+
+  /**
+   * Why an output may not be shared, by its record alone: a file in memory,
+   * also when a shown copy's record says a link led there, or a shown copy
+   * that does not name the file it copied. `realMemory` is the memory
+   * folder's real path.
+   */
+  private shareRefusalOf(entry: Located, realMemory: string): OutputShareRefusal | null {
+    const { row } = entry;
+    if (row.kind === "shown" && !row.sourcePath) return "unknown_source";
+    const file = row.kind === "shown" ? resolve(row.sourcePath ?? "") : entry.file;
+    if (this.memoryLink(file) !== null) return "memory";
+    const real = row.kind === "shown" ? row.sourceRealPath : null;
+    if (
+      real &&
+      (this.memoryLink(real) !== null || routeLink("/memory", realMemory, real) !== null)
+    ) {
+      return "memory";
+    }
+    return null;
+  }
+
+  /** The key that keeps one live link per file, or null when the output may not be shared. */
+  private shareKeyOf(entry: Located, realMemory: string): string | null {
+    return this.shareRefusalOf(entry, realMemory) ? null : entry.identity;
+  }
+
+  /** The memory folder's real path, or its path when it has none. */
+  private realMemoryDir(): Promise<string> {
+    return realpath(this.memoryDir).catch(() => this.memoryDir);
+  }
+
+  /** Whether real path `path` is inside the memory folder, as its own real path names it. */
+  async isInMemory(path: string): Promise<boolean> {
+    return this.inMemory(path);
+  }
+
+  private async inMemory(path: string): Promise<boolean> {
+    return routeLink("/memory", await this.realMemoryDir(), path) !== null;
   }
 
   /** The chat, its task chats, and the subagent sessions under each, by what they stand for. */
@@ -386,6 +491,8 @@ export class ChatOutputs {
     entry: Located,
     fromTask: ReadonlyMap<string, ChatOutputSource>,
     links: string[],
+    shared: ReadonlyMap<string, OutputLiveLink>,
+    realMemory: string,
   ): Promise<ChatOutputDto> {
     const { row } = entry;
     const missing = !(await this.exists(entry));
@@ -394,6 +501,12 @@ export class ChatOutputs {
       ? `/api/chat/sessions/${encodeURIComponent(chatId)}/outputs/${encodeURIComponent(row.id)}`
       : null;
     const described = describeFile(row.path);
+    // A written file reached through a link into memory is memory's, as the share route says.
+    const shareKey =
+      served && row.kind === "written" && (await this.inMemory(served))
+        ? null
+        : this.shareKeyOf(entry, realMemory);
+    const link = shareKey === null ? undefined : shared.get(shareKey);
     return {
       id: row.id,
       kind: row.kind,
@@ -413,13 +526,71 @@ export class ChatOutputs {
         outputUrl && THUMBNAIL_IMAGE_TYPES.has(described.mimeType)
           ? `${outputUrl}/thumbnail`
           : null,
+      shareable: served !== null && shareKey !== null && !(await this.tooLargeToShare(served)),
+      share: link
+        ? {
+            id: link.id,
+            url: `/share/${link.id}`,
+            // A shown copy never changes: it is new only when shown after the
+            // link's copy was made, so an older one never rolls the link back.
+            stale:
+              (row.kind !== "shown" || (link.copiedAt !== null && row.createdAt > link.copiedAt)) &&
+              (await this.changedSince(served, link)),
+          }
+        : null,
     };
+  }
+
+  /**
+   * Whether the file at `served` differs from the copy `link` opens, by its
+   * bytes: a different size, else a different SHA-256. Never its modified
+   * time, which a copy or a checkout changes with the same bytes. False when
+   * the file is gone or the link does not say what it copied.
+   */
+  /** Whether the file at `served` is larger than a share link's copy may be. */
+  private async tooLargeToShare(served: string | null): Promise<boolean> {
+    if (!served) return false;
+    try {
+      return (await stat(served)).size > MAX_ASSET_BYTES;
+    } catch {
+      return false;
+    }
+  }
+
+  private async changedSince(served: string | null, link: OutputLiveLink): Promise<boolean> {
+    if (!served || link.sourceHash === null) return false;
+    try {
+      const info = await stat(served);
+      if (link.size !== null && info.size !== link.size) return true;
+      return (await this.hashOf(served, info)) !== link.sourceHash;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The SHA-256 of the file at `path`, kept while its inode, size and change
+   * times stay the same, so a list read hashes a shared file again only once
+   * it was written to.
+   */
+  private async hashOf(
+    path: string,
+    info: { ino: number; size: number; mtimeMs: number; ctimeMs: number },
+  ): Promise<string> {
+    const stamp = `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+    const kept = this.hashes.get(path);
+    if (kept?.stamp === stamp) return kept.hash;
+    const hash = await sha256OfFile(path);
+    this.hashes.set(path, { stamp, hash });
+    if (this.hashes.size > 256) this.hashes.delete(this.hashes.keys().next().value as string);
+    return hash;
   }
 }
 
 /** `<route>/<path>` for a file inside folder `root`, else null. */
 function routeLink(route: string, root: string, file: string): string | null {
   const rel = relative(root, file);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+  // A parent segment, not a name such as "..notes.md" that starts with dots.
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
   return `${route}/${rel.split(sep).join("/")}`;
 }

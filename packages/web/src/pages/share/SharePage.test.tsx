@@ -235,4 +235,32 @@ describe("SharePage", () => {
     expect(robots()).toBe("noindex, nofollow");
     expect(within(screen.getByRole("banner")).getByRole("link", { name: /^Rome/ })).toBeTruthy();
   });
+
+  it("shows a shared picture in the page with a download, and only a download for other files", async () => {
+    const file = (name: string, fileKind: "image" | "text", mimeType: string) => ({
+      id: "tok",
+      kind: "file" as const,
+      title: name,
+      file: { name, fileKind, mimeType, size: 2048, copiedAt: "2026-12-18T10:00:00.000Z" },
+      contentUrl: "/api/share/tok/file",
+    });
+    rs.mocked(fetchSharedChat).mockResolvedValue(file("chart.png", "image", "image/png"));
+    renderAt("tok");
+    expect(await screen.findByRole("heading", { name: "chart.png" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "chart.png" }).getAttribute("src")).toBe(
+      "/api/share/tok/file",
+    );
+    expect(screen.getByText("2 kB")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
+      "/api/share/tok/file?download=1",
+    );
+    cleanup();
+
+    rs.mocked(fetchSharedChat).mockResolvedValue(file("page.html", "text", "text/html"));
+    renderAt("tok");
+    expect(await screen.findByRole("heading", { name: "page.html" })).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "page.html" })).toBeNull();
+    expect(document.querySelector("iframe")).toBeNull();
+    expect(screen.getByRole("link", { name: "Download" })).toBeTruthy();
+  });
 });
