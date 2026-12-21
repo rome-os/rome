@@ -272,7 +272,7 @@ describe("the Slack app talker", () => {
     );
     await settle();
     expect(faults).toEqual([]);
-    expect(c.connect).toHaveBeenCalledWith(DEPOSIT_URL);
+    expect(c.connect).toHaveBeenCalledWith(DEPOSIT_URL, expect.any(AbortSignal));
 
     const body = new TextEncoder().encode(
       JSON.stringify({
@@ -599,6 +599,81 @@ describe("the Slack app talker", () => {
 
       expect(calls).toBe(2);
       expect(await k.reader()?.(signed)).toMatchObject({ messages: [] });
+      await talker?.stop();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("keeps a deposit checked before Rome Cloud's answer landed, though it lands while reading", async () => {
+    let answer: (connected: { depositKey: string; workspaces: SlackAppWorkspace[] }) => void =
+      () => {};
+    const c = cloud({
+      connect: rs.fn(
+        () =>
+          new Promise<{ depositKey: string; workspaces: SlackAppWorkspace[] }>((resolve) => {
+            answer = resolve;
+          }),
+      ),
+    });
+    const k = kit();
+    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
+      { material: MATERIAL, expiresAt: "never" },
+      k.kit,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    await settle();
+    const body = new TextEncoder().encode(
+      JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev8", event: {} }),
+    );
+    const reader = k.reader();
+    if (!reader) throw new Error("no mailbox reader");
+    const read = reader({
+      headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-2") },
+      body,
+    });
+    answer({ depositKey: "key-2", workspaces: [WORKSPACE] });
+    expect(await read).toBe("not_yet");
+    await talker?.stop();
+  });
+
+  it("asks nothing of Rome Cloud once it stopped, also when stopped right after starting", async () => {
+    const connect = rs.fn(async () => ({ depositKey: "key-1", workspaces: [WORKSPACE] }));
+    const talker = descriptor({ cloud: cloud({ connect }) }).capabilities.talker?.build(
+      { material: MATERIAL, expiresAt: "never" },
+      kit().kit,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    await talker?.stop();
+    await settle();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("asks again when it could not read where its mailbox is", async () => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let lookups = 0;
+      const connect = rs.fn(async () => ({ depositKey: "key-1", workspaces: [WORKSPACE] }));
+      const talker = descriptor({
+        cloud: cloud({ connect }),
+        depositUrl: async () => {
+          lookups += 1;
+          if (lookups === 1) throw new Error("settings unavailable");
+          return "https://ingest.test/h/a.b";
+        },
+      }).capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, kit().kit);
+      talker?.start(
+        () => {},
+        () => {},
+      );
+      await rs.advanceTimersByTimeAsync(KEY_RETRY_MS);
+      expect(connect).toHaveBeenCalledTimes(1);
       await talker?.stop();
     } finally {
       rs.useRealTimers();

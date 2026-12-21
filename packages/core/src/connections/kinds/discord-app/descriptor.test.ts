@@ -370,6 +370,75 @@ describe("Rome's Discord bot connection", () => {
     }
   });
 
+  it("asks nothing of the Worker once it stopped, also when stopped right after starting", async () => {
+    const connect = rs.fn(async () => ({ botId: "1", botUsername: "Rome", depositKey: "key-1" }));
+    const bindings = rs.fn(async () => ({ servers: [], users: [] }));
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({ connect, bindings }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      {
+        connectionId: "conn-1",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      } as unknown as RuntimeKit,
+    ) as Talker;
+    talker.start(
+      () => Promise.resolve(),
+      () => {},
+    );
+    await talker.stop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(connect).not.toHaveBeenCalled();
+    expect(bindings).not.toHaveBeenCalled();
+  });
+
+  it("keeps a request checked before the Worker's answer landed, though it lands while reading", async () => {
+    let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;
+    let answer: (connected: { botId: string; botUsername: string; depositKey: string }) => void =
+      () => {};
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({
+        connect: () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      {
+        connectionId: "conn-1",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
+          reader = read;
+          return () => {};
+        },
+        registerIngress: () => () => {},
+      } as unknown as RuntimeKit,
+    ) as Talker;
+    talker.start(
+      () => Promise.resolve(),
+      () => {},
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (!reader) throw new Error("no mailbox reader");
+    const body = new TextEncoder().encode("{}");
+    const read = reader({
+      body,
+      headers: {
+        "x-rome-discord-signature": createHmac("sha256", "key-2").update(body).digest("hex"),
+      },
+    });
+    answer({ botId: "1", botUsername: "Rome", depositKey: "key-2" });
+    expect(await read).toBe("not_yet");
+    await talker.stop();
+  });
+
   it("needs adding to a server while it is bound nowhere, and works once it is in one", async () => {
     const kit = {
       connectionId: "conn-1",

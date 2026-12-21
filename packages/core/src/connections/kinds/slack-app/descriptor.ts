@@ -415,15 +415,19 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
           };
           // Whether Rome Cloud has said which key it signs with since start.
           let keyConfirmed = false;
+          // Ended by stop: nothing asked after it lands.
+          const life = new AbortController();
           const refresh = async () => {
-            const depositUrl = await deps.depositUrl();
-            // With no mailbox address, Rome Cloud deposits nothing.
-            if (!depositUrl) {
-              keyConfirmed = true;
-              return;
-            }
             try {
-              const connected = await deps.cloud.connect(depositUrl);
+              const depositUrl = await deps.depositUrl();
+              if (life.signal.aborted) return;
+              // With no mailbox address, Rome Cloud deposits nothing.
+              if (!depositUrl) {
+                keyConfirmed = true;
+                return;
+              }
+              const connected = await deps.cloud.connect(depositUrl, life.signal);
+              if (life.signal.aborted) return;
               keyConfirmed = true;
               if (!holds(connected.workspaces)) {
                 routeFault(
@@ -444,6 +448,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
                 });
               });
             } catch (error) {
+              if (life.signal.aborted) return;
               // This Rome's own token refused, or not linked: its link to
               // Rome Cloud, retried, never Slack needing approval again.
               if (isSlackAppCredentialError(error)) {
@@ -463,10 +468,10 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
           // with, so the requests the mailbox keeps meanwhile are read once it
           // does. Stopping ends it.
           let asking: ReturnType<typeof setTimeout> | null = null;
-          let stopped = false;
           const refreshUntilConfirmed = async (attempt = 0): Promise<void> => {
+            if (life.signal.aborted) return;
             await refresh();
-            if (keyConfirmed || stopped) return;
+            if (keyConfirmed || life.signal.aborted) return;
             asking = setTimeout(
               () => void refreshUntilConfirmed(attempt + 1),
               Math.min(KEY_RETRY_MS * 2 ** attempt, KEY_RETRY_MAX_MS),
@@ -520,16 +525,20 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               const cached = useCached();
               unregister = kit.registerMailboxReader(async (request) => {
                 await cached;
+                // The key the frame is checked with, and whether Rome Cloud
+                // had said it then.
+                const key = depositKey;
+                const confirmed = keyConfirmed;
                 const read = await adapter.read(request);
-                // Only a frame the key in hand does not verify waits; one for
+                // Only a frame that key does not verify waits; one for
                 // another workspace is another connection's.
                 const unverified =
                   read === "not_mine" &&
-                  !keyConfirmed &&
+                  !confirmed &&
                   !isDepositedFor({
                     headers: request.headers,
                     body: request.body ?? new Uint8Array(0),
-                    depositKey,
+                    depositKey: key,
                   });
                 return unverified ? "not_yet" : read;
               });
@@ -538,7 +547,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               void cached.then(() => refreshUntilConfirmed());
             },
             stop() {
-              stopped = true;
+              life.abort();
               if (asking) clearTimeout(asking);
               asking = null;
               unregister?.();

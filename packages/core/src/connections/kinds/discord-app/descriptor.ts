@@ -261,15 +261,19 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           };
           // Whether the Worker has said which key it signs with since start.
           let keyConfirmed = false;
+          // Ended by stop: nothing asked after it lands.
+          const life = new AbortController();
           const refresh = async () => {
-            const depositUrl = await deps.depositUrl();
-            // With no mailbox address, the Worker deposits nothing.
-            if (!depositUrl) {
-              keyConfirmed = true;
-              return;
-            }
             try {
-              const connected = await deps.cloud.connect(depositUrl);
+              const depositUrl = await deps.depositUrl();
+              if (life.signal.aborted) return;
+              // With no mailbox address, the Worker deposits nothing.
+              if (!depositUrl) {
+                keyConfirmed = true;
+                return;
+              }
+              const connected = await deps.cloud.connect(depositUrl, life.signal);
+              if (life.signal.aborted) return;
               keyConfirmed = true;
               const next: DiscordAppMaterial = {
                 depositKey: connected.depositKey,
@@ -283,6 +287,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
                 });
               });
             } catch (error) {
+              if (life.signal.aborted) return;
               if (isDiscordAppCredentialError(error)) {
                 fault?.(new CredentialRejected({ grant: "bot", cause: error }));
                 return;
@@ -297,10 +302,10 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           // with, so the requests the mailbox keeps meanwhile are read once it
           // does. Stopping ends it.
           let asking: ReturnType<typeof setTimeout> | null = null;
-          let stopped = false;
           const refreshUntilConfirmed = async (attempt = 0): Promise<void> => {
+            if (life.signal.aborted) return;
             await refresh();
-            if (keyConfirmed || stopped) return;
+            if (keyConfirmed || life.signal.aborted) return;
             asking = setTimeout(
               () => void refreshUntilConfirmed(attempt + 1),
               Math.min(KEY_RETRY_MS * 2 ** attempt, KEY_RETRY_MAX_MS),
@@ -363,18 +368,22 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               const cached = useCached();
               unregister = kit.registerMailboxReader(async (request) => {
                 await cached;
+                // Whether the Worker had said the key the frame is checked with.
+                const confirmed = keyConfirmed;
                 const read = await adapter.read(
                   request.body ?? new Uint8Array(0),
                   headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
                 );
-                return read === "not_mine" && !keyConfirmed ? "not_yet" : read;
+                return read === "not_mine" && !confirmed ? "not_yet" : read;
               });
-              void cached.then(() => refreshUntilConfirmed()).then(readBindings);
+              void cached
+                .then(() => refreshUntilConfirmed())
+                .then(() => (life.signal.aborted ? undefined : readBindings()));
               rereading = setInterval(() => void readBindings(), SERVERS_REREAD_MS);
               rereading.unref?.();
             },
             stop() {
-              stopped = true;
+              life.abort();
               if (asking) clearTimeout(asking);
               asking = null;
               if (rereading) clearInterval(rereading);
