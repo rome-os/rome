@@ -662,6 +662,13 @@
     <string name="retry">重试</string>
     <string name="loading">加载中</string>
     <string name="check_network_hint">检查网络后再试一次</string>
+    <string name="search">搜索</string>
+    <string name="search_messages">搜索消息</string>
+    <string name="search_hint">搜索 Chat 和任务里的消息</string>
+    <string name="search_none">没有找到相关消息</string>
+    <string name="search_none_hint">换个词再试试。</string>
+    <string name="search_failed">搜索失败</string>
+
     <!-- Routine card (iOS RoutineDraftCardView) -->
     <string name="routine_kind_schedule">定时例程</string>
     <string name="routine_kind_event">事件例程</string>

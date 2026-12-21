@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.net.AccountIdentity
 import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
@@ -26,6 +27,7 @@ import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -127,6 +129,47 @@ class NewTopicStartTest {
         waitFor { fresh.ready }
         assertTrue(fresh.draft.isEmpty)
         assertNull(drafts.unsent(Workspace.NEW_CHAT, emptySet()))
+        space.close()
+    }
+
+    @Test fun theFirstSendReplacesTheBlankChatUnderSearchAndItsTask() = runBlocking {
+        holdStart = CountDownLatch(1)
+        val space = workspace()
+        space.load()
+        space.newChat()
+        space.current.value!!.send("Plan the trip")
+        waitFor { starts().size == 1 }
+        space.openSearch()
+        val search = space.search.value!!
+        search.type("trip")
+        space.openTask("task")
+        val task = space.task.value!!
+
+        holdStart!!.countDown()
+        waitFor { sendsTo("topic-1").isNotEmpty() }
+        assertSame(task, space.task.value)
+        space.back()
+        assertSame(search, space.search.value)
+        assertEquals("trip", search.state.value.query)
+        space.back()
+        assertNull(space.search.value)
+        assertEquals("topic-1", space.current.value?.sessionId)
+        space.close()
+    }
+
+    @Test fun theFirstSendDismissesTheBlankChatsAgentPage() = runBlocking {
+        holdStart = CountDownLatch(1)
+        val space = workspace()
+        space.load()
+        space.newChat()
+        space.current.value!!.send("Plan the trip")
+        waitFor { starts().size == 1 }
+        space.openAgentPage(AgentTab.Outputs)
+        assertEquals(AgentTab.Outputs, space.agentPage.value)
+        holdStart!!.countDown()
+        waitFor { sendsTo("topic-1").isNotEmpty() }
+        assertNull(space.agentPage.value)
+        assertEquals("topic-1", space.current.value?.sessionId)
         space.close()
     }
 

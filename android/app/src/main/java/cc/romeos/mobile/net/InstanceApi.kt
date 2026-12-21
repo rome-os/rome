@@ -266,6 +266,10 @@ class InstanceApi(
     /** Every chat of the caller, with whether it runs and whether it waits on the guardian. */
     suspend fun sessions(): List<ChatSession> = RomeJson.decodeFromString(call("/chat/sessions"))
 
+    /** Searches the messages of Chat, the topic chats and the task chats: one hit per chat, newest first. */
+    suspend fun search(query: String): List<SearchHit> =
+        RomeJson.decodeFromString(call("/chat/sessions/search", query = mapOf("q" to query)))
+
     /** Fires a card's event: an answer (`send`) or a dismissal of a card the agent waits on. */
     suspend fun widgetEvent(widgetId: String, name: String, context: JsonObject?): JsonObject {
         val body = buildMap<String, JsonElement> {
