@@ -625,8 +625,7 @@ final class TranscriptStore {
     static func keepSentPhotos(_ photos: [ComposerImage], of message: ChatMessage) {
         let raw = message.parts.compactMap(\.textContent).first ?? ""
         let files = UploadLines.split(raw).uploads
-        let uploads = files.filter(\.isImage)
-        let photos = photos.filter { !$0.isVideo }
+        let uploads = files.filter { $0.isImage || $0.isVideo }
         guard uploads.count == photos.count else { return }
         let width = files.count == 1 ? ImageThumbnailWidths.chat : ImageThumbnailWidths.smallTile
         for (photo, upload) in zip(photos, uploads) {
@@ -1301,12 +1300,13 @@ final class TranscriptStore {
         message.parts.lazy.compactMap(\.replyQuote).first.map { ReplyTarget(messageId: $0.messageId) }
     }
 
-    /// A stored message's files: pictures as photos, anything else as the
-    /// file it was. Nil when one cannot be read.
+    /// Keep photos and videos together: the text can refer to their file
+    /// numbers, which the instance assigns in multipart order.
     private func readBack(_ uploads: [UploadLines.Upload]) async -> ([ComposerImage], [OutgoingFile])? {
         var images: [ComposerImage] = []
         var files: [OutgoingFile] = []
         let backend = backend
+        let mediaOnly = uploads.allSatisfy { $0.isImage || $0.isVideo }
         for upload in uploads {
             guard let data = try? await ImageFetch.data(
                 upload.source,
@@ -1317,6 +1317,11 @@ final class TranscriptStore {
                 let photo = await Task.detached { ComposerImage.prepared(from: data) }.value
                 guard let photo else { return nil }
                 images.append(photo)
+            } else if mediaOnly && upload.isVideo {
+                let ext = (upload.name as NSString).pathExtension
+                var video = ComposerImage(data: data, fileExtension: ext)
+                video.originalName = upload.name
+                images.append(video)
             } else {
                 files.append(OutgoingFile(name: upload.name, mimeType: OutgoingFile.mimeType(of: upload.name), data: data))
             }

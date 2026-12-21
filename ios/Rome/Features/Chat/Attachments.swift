@@ -158,13 +158,27 @@ struct LibraryMovie: Transferable {
     init(from url: URL) async throws {
         let asset = AVURLAsset(url: url)
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        let preset = size > APIClient.imageLimit ? AVAssetExportPresetMediumQuality : AVAssetExportPresetPassthrough
-        guard try await !asset.loadTracks(withMediaType: .video).isEmpty,
-              let session = AVAssetExportSession(asset: asset, presetName: preset)
-        else { throw CocoaError(.fileReadCorruptFile) }
+        guard try await !asset.loadTracks(withMediaType: .video).isEmpty else { throw CocoaError(.fileReadCorruptFile) }
 
+        let presets = size <= APIClient.imageLimit
+            ? [AVAssetExportPresetPassthrough, AVAssetExportPresetMediumQuality]
+            : [AVAssetExportPreset1280x720, AVAssetExportPresetMediumQuality]
+        for preset in presets {
+            if let clip = try await Self.export(asset, preset: preset) {
+                video = clip
+                return
+            }
+        }
+        video = nil
+    }
+
+    /// The file length limit is a target. Check the actual bytes before
+    /// accepting the export, even when only the container changed.
+    private static func export(_ asset: AVAsset, preset: String) async throws -> ComposerImage? {
+        guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { return nil }
         let output = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).mov")
         defer { try? FileManager.default.removeItem(at: output) }
+        session.fileLengthLimit = Int64(APIClient.imageLimit)
         session.metadataItemFilter = .forSharing()
         if #available(iOS 18, macOS 15, *) {
             try await session.export(to: output, as: .mov)
@@ -174,16 +188,14 @@ struct LibraryMovie: Transferable {
             await session.export()
             guard session.status == .completed else { throw CocoaError(.fileWriteUnknown) }
         }
-        guard let bytes = try output.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes <= APIClient.imageLimit else {
-            video = nil
-            return
-        }
+        guard let bytes = try output.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              bytes > 0, bytes <= APIClient.imageLimit else { return nil }
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         let edge = ComposerImage.thumbnailPixels
         generator.maximumSize = CGSize(width: edge, height: edge)
         let frame = try? await generator.image(at: .zero).image
-        video = ComposerImage(data: try Data(contentsOf: output), fileExtension: "mov", frame: frame)
+        return ComposerImage(data: try Data(contentsOf: output), fileExtension: "mov", frame: frame)
     }
 }
 
@@ -194,7 +206,9 @@ struct ComposerImage: Identifiable, Hashable, Sendable {
     /// The file that is sent.
     let data: Data
     let fileExtension: String
-    var isVideo: Bool { fileExtension == "mov" }
+    let isVideo: Bool
+    /// A video sent from another client can have its own name on retry.
+    var originalName: String? = nil
     /// Made once, for the composer and the bubble.
     let thumbnail: CGImage?
 
@@ -206,7 +220,8 @@ struct ComposerImage: Identifiable, Hashable, Sendable {
         self.id = id
         self.data = data
         self.fileExtension = fileExtension
-        thumbnail = fileExtension == "mov" ? frame : ImageCompressor.thumbnail(from: data, maxPixel: Self.thumbnailPixels)
+        isVideo = FileKind(name: "file.\(fileExtension)") == .video
+        thumbnail = isVideo ? frame : ImageCompressor.thumbnail(from: data, maxPixel: Self.thumbnailPixels)
     }
 
     /// A picture's bytes made ready to send (`ImageCompressor.upload`); nil
@@ -218,7 +233,7 @@ struct ComposerImage: Identifiable, Hashable, Sendable {
 
     /// The MIME type its file is sent as.
     var mimeType: String {
-        UTType(filenameExtension: fileExtension)?.preferredMIMEType ?? "image/jpeg"
+        UTType(filenameExtension: fileExtension)?.preferredMIMEType ?? (isVideo ? "application/octet-stream" : "image/jpeg")
     }
 
     static func == (a: ComposerImage, b: ComposerImage) -> Bool { a.id == b.id }
@@ -358,7 +373,7 @@ struct OutgoingFile: Hashable, Sendable {
     static func media(_ items: [ComposerImage]) -> [OutgoingFile] {
         items.enumerated().map { index, item in
             let prefix = item.isVideo ? "video" : "photo"
-            return OutgoingFile(name: "\(prefix)-\(index + 1).\(item.fileExtension)", mimeType: item.mimeType, data: item.data)
+            return OutgoingFile(name: item.originalName ?? "\(prefix)-\(index + 1).\(item.fileExtension)", mimeType: item.mimeType, data: item.data)
         }
     }
 }
@@ -372,6 +387,8 @@ enum UploadLines {
         let name: String
         /// `/api/assets/<id>.<ext>`, or `/projects/…` for an older message.
         let linkPath: String
+
+        var isVideo: Bool { FileKind(name: name) == .video }
 
         var isImage: Bool {
             ["jpg", "jpeg", "png", "heic", "gif", "webp"].contains((name as NSString).pathExtension.lowercased())

@@ -350,8 +350,11 @@ private struct UserImageGrid: View {
         switch image {
         case .local(let item) where item.isVideo:
             VideoThumbnail(frame: item.thumbnail, side: Self.tileSide)
-        case .stored(let upload) where upload.name.lowercased().hasSuffix(".mov"):
-            VideoThumbnail(frame: nil, side: Self.tileSide)
+        case .stored(let upload) where upload.isVideo:
+            let cache = StoredImageCache.shared
+            let key = cache.key(UserImageTile.cacheName(upload, width: width))
+            VideoThumbnail(frame: cache.image(key), side: Self.tileSide)
+                .accessibilityLabel(Text(verbatim: upload.name))
         default:
             UserImageTile(image: image, width: width, shape: shape)
                 .contentShape(Rectangle())
