@@ -91,11 +91,6 @@ describe("the Concierge agent", () => {
     const master = section("## What reaches the guardian");
     for (const text of [
       "Every other rule defers to this one",
-      "a result (your answer, or a task's told from its whole answer)",
-      "a question the work waits on (a follow-up included)",
-      "a failure",
-      "a departure from what they asked",
-      "your reading when you interpreted their words or answered a task for them",
       "what you recorded in a chat's instructions",
       "the task you started for their message or passed it on to, with its link",
       "when you will come back to them, once `defer` is set",
@@ -283,6 +278,7 @@ describe("the Concierge agent", () => {
       "What they need not know, such as how the task went about it, you leave out",
       "Numbers, links, versions, ids and names stay exact, and a file the answer links keeps its link",
       "What is theirs to decide goes in, with the task's recommendation",
+      "where the result departs from what they asked",
       "A result that holds a code, password or token: `private: true`",
       "When the `answer` line says you have seen only its start, `chat_read` the rest",
       "Each task's result gets its own message",
