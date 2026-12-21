@@ -149,7 +149,7 @@ enum OutputShareAction: Hashable {
         switch self {
         case .share: return String(localized: "Share")
         case .copyLink: return String(localized: "Copy share link")
-        case .update: return String(localized: "Update share link")
+        case .update: return String(localized: "Share latest version")
         case .stop: return String(localized: "Stop sharing")
         }
     }
@@ -170,7 +170,7 @@ extension ChatOutput {
 
     /// The share link entries of its menu, as the web's `shareActions` gives
     /// them: Share while the file has no link; once it has one, Copy share
-    /// link, Update share link while the file differs from the link's copy,
+    /// link, Share latest version while the file differs from the link's copy,
     /// and Stop sharing. A file that moved or went keeps Copy share link and
     /// Stop sharing.
     var shareActions: [OutputShareAction] {
@@ -188,7 +188,7 @@ struct OutputShareQuestion: Identifiable {
 
     var title: String {
         switch action {
-        case .update: return String(localized: "Update the shared copy of \(output.name)?")
+        case .update: return String(localized: "Share the latest version of \(output.name)?")
         case .stop: return String(localized: "Stop sharing \(output.name)?")
         default: return String(localized: "Share \(output.name)?")
         }
@@ -196,7 +196,7 @@ struct OutputShareQuestion: Identifiable {
 
     var message: String {
         switch action {
-        case .update: return String(localized: "The copy shared earlier is out of date: this file changed after it was shared. Updating gives the link the latest version. The link stays the same.")
+        case .update: return String(localized: "People with the link still see the version shared earlier, and this file changed since. They'll see the latest version instead, at the same link.")
         case .stop: return String(localized: "The link stops working for everyone who has it, and its copy is deleted. Sharing the file again makes a new link.")
         default: return String(localized: "Anyone with the link can open a copy of this file as it is now, without signing in. Later changes to the file don't reach the copy.")
         }
@@ -204,7 +204,7 @@ struct OutputShareQuestion: Identifiable {
 
     var confirm: String {
         switch action {
-        case .update: return String(localized: "Update and copy link")
+        case .update: return String(localized: "Share latest version")
         case .stop: return String(localized: "Stop sharing")
         default: return String(localized: "Share and copy link")
         }
@@ -641,7 +641,7 @@ struct AgentOutputsView: View {
                 switch await store.share(output, update: update) {
                 case .link(let url):
                     UIPasteboard.general.url = url
-                    notice = .done(update ? String(localized: "Link updated and copied") : String(localized: "Link copied"))
+                    notice = .done(update ? String(localized: "Latest version shared, link copied") : String(localized: "Link copied"))
                 case .superseded:
                     // Something else was copied meanwhile: it stays on the pasteboard.
                     break

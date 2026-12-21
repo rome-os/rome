@@ -292,7 +292,7 @@ private let outputsJSON = #"""
     }
 
     /// The menu offers what the web's does: Share with no link; Copy share
-    /// link and Stop sharing once it has one, with Update share link between
+    /// link and Stop sharing once it has one, with Share latest version between
     /// them while the file changed since its copy. A file that went keeps
     /// Copy and Stop only.
     @Test func theMenuOffersTheLinksEntriesAsTheWebDoes() throws {
@@ -311,7 +311,7 @@ private let outputsJSON = #"""
         output.shareable = false
         #expect(output.shareActions.isEmpty)
         #expect(output.sharesFiles)
-        #expect(OutputShareAction.update.label == "Update share link")
+        #expect(OutputShareAction.update.label == "Share latest version")
     }
 
     @Test func sharingAFileMakesItsLinkAndCopiesItWhole() async throws {
