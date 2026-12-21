@@ -24,15 +24,16 @@ final class ChatOutputsStore {
     /// Goes up with every read: only the newest read's answer is kept, so a
     /// slow read never brings back a link stopped since.
     @ObservationIgnored private var reads = 0
-    /// Goes up with every link the guardian asks to copy: a share still on
-    /// its way when another link is copied copies nothing.
-    @ObservationIgnored private var copies = 0
+    /// The pasteboard's change count: a share still on its way when anything
+    /// else is copied, here or anywhere, copies nothing.
+    @ObservationIgnored private let pasteboardChanges: @MainActor () -> Int
 
     @ObservationIgnored private let backend: RomeBackend
 
-    init(chatId: String, backend: RomeBackend) {
+    init(chatId: String, backend: RomeBackend, pasteboardChanges: @escaping @MainActor () -> Int = { UIPasteboard.general.changeCount }) {
         self.chatId = chatId
         self.backend = backend
+        self.pasteboardChanges = pasteboardChanges
     }
 
     /// Reads the list, then again each time the instance says it changed
@@ -85,7 +86,8 @@ final class ChatOutputsStore {
     enum ShareOutcome: Equatable {
         /// The file's link, made absolute, to copy.
         case link(URL)
-        /// Made, but another link was copied meanwhile, so this one is not.
+        /// Made, but something else was copied meanwhile, here or in
+        /// another app, so this one is not.
         case superseded
         case failed
     }
@@ -93,22 +95,18 @@ final class ChatOutputsStore {
     /// Makes the file's link, or with `update` gives its link a copy of the
     /// file as it is now, then reads the list again. A file that got a link
     /// since the list was read answers that link as it is, as the web does.
+    /// The row shows the link at once, so a read that fails keeps it.
     func share(_ output: ChatOutput, update: Bool) async -> ShareOutcome {
-        copies += 1
-        let copy = copies
+        let pasteboard = pasteboardChanges()
         sharing.insert(output.id)
         defer { sharing.remove(output.id) }
         let result = try? await backend.shareOutput(chatId: chatId, outputId: output.id, update: update)
+        if let result, let index = outputs.firstIndex(where: { $0.id == output.id }) {
+            outputs[index].share = ChatOutput.ShareLink(id: result.id, url: result.url, stale: false)
+        }
         await load()
         guard let result, let url = url(of: result.url) else { return .failed }
-        return copy == copies ? .link(url) : .superseded
-    }
-
-    /// The link a file has, to copy now. Any share still on its way then
-    /// copies nothing.
-    func copyLink(of output: ChatOutput) -> URL? {
-        copies += 1
-        return output.share.flatMap { url(of: $0.url) }
+        return pasteboardChanges() == pasteboard ? .link(url) : .superseded
     }
 
     /// Revokes the file's link, then reads the list again. A link the
@@ -124,6 +122,10 @@ final class ChatOutputsStore {
             // Gone already.
         } catch {
             stopped = false
+        }
+        // The rows drop the link at once, so a read that fails keeps it gone.
+        if stopped {
+            for index in outputs.indices where outputs[index].share?.id == link.id { outputs[index].share = nil }
         }
         await load()
         return stopped
@@ -615,7 +617,7 @@ struct AgentOutputsView: View {
             asking = OutputShareQuestion(action: action, output: output)
             return
         }
-        if let url = store.copyLink(of: output) {
+        if let url = output.share.flatMap({ store.url(of: $0.url) }) {
             UIPasteboard.general.url = url
             notice = .done(String(localized: "Link copied"))
         } else {
@@ -637,7 +639,7 @@ struct AgentOutputsView: View {
                     UIPasteboard.general.url = url
                     notice = .done(update ? String(localized: "Link updated and copied") : String(localized: "Link copied"))
                 case .superseded:
-                    // Another link was copied meanwhile: it stays on the pasteboard.
+                    // Something else was copied meanwhile: it stays on the pasteboard.
                     break
                 case .failed:
                     notice = .error(String(localized: "Couldn't share this file"))

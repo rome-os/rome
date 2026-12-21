@@ -365,26 +365,41 @@ private let outputsJSON = #"""
         #expect(throws: APIError.notFound) { try OutputShareResult.of(reply(404, "{}"), update: false) }
     }
 
-    /// A share still on its way when another link is copied copies nothing,
-    /// so the link copied last stays on the pasteboard.
+    /// A share still on its way when anything else is copied, in this list
+    /// or anywhere, copies nothing, so what was copied last stays.
     @Test func aLaterCopySupersedesAShareOnItsWay() async throws {
         let backend = FakeBackend()
         var a = try decoded().outputs[0]
         a.shareable = true
-        var b = try decoded().outputs[1]
-        b.share = .init(id: "b", url: "/share/b", stale: false)
-        let store = ChatOutputsStore(chatId: "c1", backend: backend)
-        var copied: URL?
+        var changes = 0
+        let store = ChatOutputsStore(chatId: "c1", backend: backend, pasteboardChanges: { changes })
         backend.duringShareOutput = {
             #expect(store.sharing == ["o1"])
-            copied = store.copyLink(of: b)
+            changes += 1
         }
         #expect(await store.share(a, update: false) == .superseded)
-        #expect(copied?.absoluteString == "https://test/share/b")
         #expect(store.sharing.isEmpty)
         // Alone, it copies its link.
         backend.duringShareOutput = nil
         #expect(await store.share(a, update: false) == .link(URL(string: "https://test/share/tok")!))
+    }
+
+    /// A share or stop the instance took shows on its row at once, so a
+    /// list read that fails after it keeps it.
+    @Test func aDoneChangeStaysWhenTheReadAfterItFails() async throws {
+        var output = try decoded().outputs[0]
+        output.shareable = true
+        let backend = FakeBackend()
+        backend.outputReplies = [ChatOutputsResponse(outputs: [output])]
+        let store = ChatOutputsStore(chatId: "c1", backend: backend)
+        await store.load()
+        backend.outputsError = .network
+        #expect(await store.share(output, update: false) == .link(URL(string: "https://test/share/tok")!))
+        let shared = try #require(store.outputs.first)
+        #expect(shared.share == ChatOutput.ShareLink(id: "tok", url: "/share/tok", stale: false))
+        #expect(await store.stopSharing(shared))
+        #expect(store.outputs.first?.share == nil)
+        #expect(backend.revoked == ["tok"])
     }
 
     /// Only the newest read's answer is kept: an older read that ends last

@@ -391,8 +391,11 @@ final class FakeBackend: RomeBackend {
     var outputReads = 0
     /// Runs once inside the next outputs read, after it took its answer.
     var duringOutputRead: (() async -> Void)?
+    /// Set, every outputs read fails with it.
+    var outputsError: APIError?
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse {
         outputReads += 1
+        if let outputsError { throw outputsError }
         let reply = outputReplies.count > 1 ? outputReplies.removeFirst() : (outputReplies.first ?? ChatOutputsResponse(outputs: []))
         if let during = duringOutputRead {
             duringOutputRead = nil
