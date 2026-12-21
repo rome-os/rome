@@ -243,7 +243,7 @@ it("saves a language choice before the first settings read finishes", async () =
   expect(i18n.resolvedLanguage).toBe("zh-CN");
 });
 
-it("rereads a renamed agent on reveal even with an unfinished warm read", async () => {
+it("rereads the settings map on reveal without invalidating Favors", async () => {
   const warmSettings = {
     agentName: "Before",
     guardianLanguage: "en",
@@ -272,6 +272,8 @@ it("rereads a renamed agent on reveal even with an unfinished warm read", async 
     .catch(() => undefined);
   await waitFor(() => expect(reads).toBe(1));
   expect(client.getQueryData(["settings"])).toBeUndefined();
+  const favorsKey = ["settings", "favors"];
+  client.setQueryData(favorsKey, { balance: { available: 4 } });
 
   act(() => window.dispatchEvent(new Event("rome:settings-open")));
 
@@ -280,6 +282,7 @@ it("rereads a renamed agent on reveal even with an unfinished warm read", async 
   await act(async () => warm.resolve(Response.json(warmSettings)));
   await initial;
   expect(client.getQueryData(["settings"])).toEqual(latestSettings);
+  expect(client.getQueryState(favorsKey)?.isInvalidated).toBe(false);
   expect(fetch.mock.calls.filter(([url]) => url === "/api/settings")).toHaveLength(2);
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
 });

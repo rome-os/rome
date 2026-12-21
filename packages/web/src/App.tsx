@@ -100,7 +100,7 @@ export default function App({ pendingChatDrafts }: { pendingChatDrafts?: Promise
   useEffect(() => {
     if (prerendering || !refreshSettingsOnReveal.current) return;
     refreshSettingsOnReveal.current = false;
-    if (hideBackdrop) void invalidateSettings({ cancelInFlight: true });
+    if (hideBackdrop) void invalidateSettings({ cancelInFlight: true, exact: true });
   }, [hideBackdrop, invalidateSettings, prerendering]);
   const resumeRemix = useAppRemixResume();
   const cloudLoginReturn = useCloudLoginReturn();

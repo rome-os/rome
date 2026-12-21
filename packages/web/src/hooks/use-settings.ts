@@ -22,8 +22,14 @@ export function useSettings(enabled = true) {
 export function useInvalidateSettings() {
   const qc = useQueryClient();
   return useCallback(
-    async ({ cancelInFlight = false }: { cancelInFlight?: boolean } = {}) => {
-      const filters = { queryKey: SETTINGS_QUERY_KEY };
+    async ({
+      cancelInFlight = false,
+      exact = false,
+    }: {
+      cancelInFlight?: boolean;
+      exact?: boolean;
+    } = {}) => {
+      const filters = { queryKey: SETTINGS_QUERY_KEY, exact };
       if (cancelInFlight) await qc.cancelQueries(filters);
       await qc.invalidateQueries(filters);
     },
