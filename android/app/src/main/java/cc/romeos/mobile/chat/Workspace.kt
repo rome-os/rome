@@ -684,6 +684,7 @@ class Workspace(
 
     fun close() {
         closed = true
+        webSettingsSupport.releaseClosingView()
         watchFront.cancel()
         listRead?.cancel()
         accountRead?.cancel()

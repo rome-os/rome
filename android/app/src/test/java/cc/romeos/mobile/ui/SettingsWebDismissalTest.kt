@@ -1,5 +1,6 @@
 package cc.romeos.mobile.ui
 
+import android.app.Activity
 import android.content.Context
 import android.os.Looper
 import android.webkit.WebView
@@ -7,21 +8,26 @@ import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.settings.SettingsWebSupport
+import java.time.Duration
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -55,23 +61,83 @@ class SettingsWebDismissalTest {
         try {
             settings.requestClose()
             assertNotNull(settings.shown)
-            advanceTimeBy(1_000)
-            runCurrent()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
             assertNull(settings.shown)
         } finally {
             settings.dispose()
         }
     }
 
-    private suspend fun TestScope.openSettings(): Pair<SettingsWeb, WebView> {
+    @Test fun recreationLetsTheOldPageFinishBeforeTheWorkspaceOpensAnother() = runTest {
+        val session = session()
+        val support = SettingsWebSupport(session.origin, backgroundScope)
+        val outgoingScope = CoroutineScope(backgroundScope.coroutineContext + Job())
+        val (settings, web) = openSettings(session, support, outgoingScope)
+        val main = shadowOf(Looper.getMainLooper())
+        try {
+            settings.detach(web.parent as FrameLayout)
+            outgoingScope.cancel()
+            settings.dispose(recreatingActivity = true)
+            settings.cancelPreload()
+            assertTrue(shadowOf(web).lastEvaluatedJavascript.contains("rome:host-close-settings"))
+            assertFalse(shadowOf(web).wasDestroyCalled())
+
+            Robolectric.buildActivity(Activity::class.java).setup().use { activity ->
+                val background = FrameLayout(activity.get())
+                activity.get().setContentView(background)
+                assertTrue(background.isAttachedToWindow)
+                val foreground = FrameLayout(activity.get())
+                val replacement = SettingsWeb(activity.get(), session, support, backgroundScope, { 0 }, {}, {})
+                try {
+                    replacement.attach(background, foreground = false)
+                    replacement.attach(foreground, foreground = true)
+                    replacement.prepare()
+                    assertEquals(0, background.childCount)
+
+                    val destination = server.url("/settings/connections/feishu").toString()
+                    assertTrue(replacement.open(destination))
+                    runCurrent()
+                    assertEquals(0, foreground.childCount)
+
+                    val closeUrl = server.url("/settings/general#rome-close-settings").toString()
+                    web.webViewClient.doUpdateVisitedHistory(web, closeUrl, false)
+                    assertTrue(shadowOf(web).wasDestroyCalled())
+                    runCurrent()
+                    main.idle()
+                    assertEquals(destination, (foreground.getChildAt(0) as WebView).url)
+                } finally {
+                    replacement.dispose()
+                }
+            }
+        } finally {
+            outgoingScope.cancel()
+            settings.dispose()
+            support.releaseClosingView()
+        }
+    }
+
+    @Test fun recreationReleasesTheOldPageAtTheDeadlineWithoutAnAnswer() = runTest {
+        val (settings, web) = openSettings()
+        val main = shadowOf(Looper.getMainLooper())
+        settings.dispose(recreatingActivity = true)
+        main.idleFor(Duration.ofMillis(499))
+        assertFalse(shadowOf(web).wasDestroyCalled())
+        main.idleFor(Duration.ofMillis(1))
+        assertTrue(shadowOf(web).wasDestroyCalled())
+    }
+
+    private fun session() = InstanceSession(server.url("/").toString(), "fixture", renew = { null })
+
+    private suspend fun TestScope.openSettings(
+        session: InstanceSession = session(),
+        support: SettingsWebSupport = SettingsWebSupport(session.origin, backgroundScope),
+        scope: CoroutineScope = backgroundScope,
+    ): Pair<SettingsWeb, WebView> {
         server.enqueue(MockResponse.Builder().body("rome-settings-prerender-v1").build())
-        val origin = server.url("/").toString()
-        val session = InstanceSession(origin, "fixture", renew = { null })
-        val support = SettingsWebSupport(origin, backgroundScope)
         assertTrue(support.check())
         val context = ApplicationProvider.getApplicationContext<Context>()
         val host = FrameLayout(context)
-        val settings = SettingsWeb(context, session, support, backgroundScope, { 0 }, {}, {})
+        val settings = SettingsWeb(context, session, support, scope, { 0 }, {}, {})
         settings.attach(host, foreground = true)
         val url = server.url("/settings/general").toString()
         assertTrue(settings.open(url))

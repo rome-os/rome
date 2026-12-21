@@ -3,6 +3,7 @@ package cc.romeos.mobile.settings
 import cc.romeos.mobile.net.Http
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -16,11 +17,17 @@ import okhttp3.Request
 
 /** The open workspace keeps its Dashboard capability and its one preparation attempt. */
 internal class SettingsWebSupport(origin: String, private val scope: CoroutineScope) {
+    private class ClosingView(val release: () -> Unit) {
+        val released = CompletableDeferred<Unit>()
+    }
+
     private val capability = origin.toHttpUrl().newBuilder().encodedPath("/native-settings-prerender.txt").build()
     private val _supported = MutableStateFlow(false)
     val supported = _supported.asStateFlow()
     private var capabilityRead: Deferred<Boolean>? = null
     private var attempted = false
+    private var closingView: ClosingView? = null
+    val pendingClose: Deferred<Unit>? get() = closingView?.released
     var revision = 0
         private set
 
@@ -51,6 +58,20 @@ internal class SettingsWebSupport(origin: String, private val scope: CoroutineSc
         if (attempted || !supported.value) return false
         attempted = true
         return true
+    }
+
+    fun holdClosingView(release: () -> Unit) {
+        closingView = ClosingView(release)
+    }
+
+    fun releaseClosingView() {
+        val closing = closingView ?: return
+        closingView = null
+        try {
+            closing.release()
+        } finally {
+            closing.released.complete(Unit)
+        }
     }
 
     suspend fun refreshAfterUpgrade() {

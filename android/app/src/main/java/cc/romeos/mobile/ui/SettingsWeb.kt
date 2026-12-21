@@ -105,7 +105,8 @@ internal class SettingsWeb(
     private var wroteCookie = false
     private var readiness: Job? = null
     private var expiration: Job? = null
-    private var dismissal: Job? = null
+    private var dismissing = false
+    private val dismissOnTimeout = Runnable { close() }
     @Volatile private var readOnlyView: WebView? = null
 
     var shown by mutableStateOf<Opening?>(null)
@@ -161,8 +162,7 @@ internal class SettingsWeb(
         support.claimPreparation()
         generation++
         expiration?.cancel()
-        dismissal?.cancel()
-        dismissal = null
+        cancelDismissal()
         val web = view
         val reuse = web != null && (phase == Phase.Warming || phase == Phase.Prepared) &&
             preparationIsCurrent() && SystemClock.elapsedRealtime() - startedAt < LIFETIME_MS
@@ -180,33 +180,44 @@ internal class SettingsWeb(
             if (phase == Phase.Prepared) route(requested, web)
         } else {
             mode = "direct"
-            startDirect(requested)
+            val pending = support.pendingClose
+            if (pending == null) startDirect(requested) else scope.launch {
+                pending.await()
+                if (!disposed && shown === request) startDirect(requested)
+            }
         }
         return true
     }
 
     fun requestClose() {
-        val request = shown ?: return
-        if (dismissal?.isActive == true) return
-        val web = view
-        if (web == null || covering || !session.isOpen.value || web.url?.let { settingsUrl(it, origin) } == null) {
-            close()
-            return
-        }
+        if (shown == null || dismissing) return
+        val web = dismissibleView()
+        if (web == null) close() else beginDismissal(web)
+    }
+
+    private fun dismissibleView(): WebView? {
+        if (shown == null || covering || !session.isOpen.value) return null
+        return view?.takeIf { it.url?.let { url -> settingsUrl(url, origin) } != null }
+    }
+
+    private fun beginDismissal(web: WebView) {
+        if (dismissing) return
+        dismissing = true
         canGoBack = false
         setInteractive(web, false)
-        dismissal = scope.launch {
-            delay(DISMISS_TIMEOUT_MS)
-            if (shown === request) close()
-        }
+        main.postDelayed(dismissOnTimeout, DISMISS_TIMEOUT_MS)
         web.evaluateJavascript("window.dispatchEvent(new Event('rome:host-close-settings'))", null)
     }
 
+    private fun cancelDismissal() {
+        dismissing = false
+        main.removeCallbacks(dismissOnTimeout)
+    }
+
     private fun close() {
-        dismissal?.cancel()
-        dismissal = null
+        cancelDismissal()
         shown = null
-        dropPopup()
+        if (disposed) support.releaseClosingView() else dropPopup()
     }
 
     fun didClose(closed: Opening) {
@@ -230,21 +241,41 @@ internal class SettingsWeb(
     }
 
     fun cancelPreload() {
-        if (opening != null) return
+        if (disposed || opening != null) return
         generation++
         dropView()
     }
 
-    fun dispose() {
+    fun dispose(recreatingActivity: Boolean = false) {
+        if (disposed) return
+        val web = if (recreatingActivity) dismissibleView() else null
         disposed = true
         generation++
-        dismissal?.cancel()
-        dismissal = null
-        dropView()
+        shown = null
         if (opening != null) {
             opening = null
             onCoverChanged(false)
         }
+        if (web == null) {
+            destroy()
+            return
+        }
+
+        // The Activity's scope is ending. The workspace lets this WebView finish
+        // setup cleanup before its next Activity can write the session cookie.
+        readiness?.cancel()
+        expiration?.cancel()
+        dropPopup()
+        support.holdClosingView {
+            destroy()
+            onDismissed()
+        }
+        beginDismissal(web)
+    }
+
+    private fun destroy() {
+        cancelDismissal()
+        dropView()
         if (wroteCookie) {
             WebStorage.getInstance().deleteOrigin(origin.toString().trimEnd('/'))
         }
@@ -451,9 +482,9 @@ internal class SettingsWeb(
 
     private fun invalidate(web: WebView, rendererExited: Boolean = false) {
         if (view !== web) return
-        if (dismissal?.isActive == true) {
-            close()
+        if (dismissing) {
             dropView(rendererExited)
+            close()
             return
         }
         val request = opening
@@ -494,7 +525,7 @@ internal class SettingsWeb(
 
     private inner class PopupClient : WebChromeClient() {
         override fun onCreateWindow(web: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
-            if (web !== view || readOnlyView === web || !isUserGesture) return false
+            if (web !== view || dismissing || readOnlyView === web || !isUserGesture) return false
             val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
             val window = try { WebView(context) } catch (error: RuntimeException) {
                 Log.w(TAG, "Could not reserve a platform page", error)
@@ -539,7 +570,7 @@ internal class SettingsWeb(
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return false
-            if (web !== view) return true
+            if (web !== view || dismissing) return true
             val url = request.url.toString().toHttpUrlOrNull()
             if (readOnlyView === web) {
                 if (phase == Phase.Warming && url == preloadUrl && request.method == "GET") return false
@@ -563,7 +594,7 @@ internal class SettingsWeb(
         }
 
         override fun onPageFinished(web: WebView, url: String) {
-            if (view !== web || phase != Phase.Direct) return
+            if (view !== web || dismissing || phase != Phase.Direct) return
             loading = false
             canGoBack = web.canGoBack()
             settingsUrl(url, origin)?.let { waitFor(it, web, Phase.Direct) }
@@ -571,13 +602,14 @@ internal class SettingsWeb(
 
         override fun doUpdateVisitedHistory(web: WebView, url: String, isReload: Boolean) {
             if (view !== web) return
-            canGoBack = web.canGoBack()
             val target = settingsUrl(url, origin)
+            if (readOnlyView !== web && (shown != null || dismissing) && target?.fragment == "rome-close-settings") {
+                close()
+                return
+            }
+            if (dismissing) return
+            canGoBack = web.canGoBack()
             if (readOnlyView !== web && shown != null && target != null) {
-                if (target.fragment == "rome-close-settings") {
-                    close()
-                    return
-                }
                 opening?.destination = target
             }
             if (phase != Phase.Presented) return

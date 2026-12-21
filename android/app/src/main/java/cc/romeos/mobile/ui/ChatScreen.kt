@@ -1,6 +1,7 @@
 package cc.romeos.mobile.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.AnchoredDraggableState
@@ -113,6 +114,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     val drawerNotices = remember(workspace) { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val settingsWeb = remember(workspace, context) {
         SettingsWeb(
             context, workspace.api.session, workspace.webSettingsSupport, scope,
@@ -129,7 +131,12 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     val canUseInstance = sessionOpen && account?.guardian == true
     val canOpenWebSettings = canUseInstance && supportsWebSettings
     val canPrepareSettings = canUseInstance && (phase as? Phase.Ready)?.workspace === workspace && !update.blocking
-    DisposableEffect(settingsWeb) { onDispose { settingsWeb.dispose() } }
+    DisposableEffect(settingsWeb, activity) {
+        onDispose {
+            val workspaceStillOpen = (app.phase.value as? Phase.Ready)?.workspace === workspace
+            settingsWeb.dispose(recreatingActivity = activity?.isChangingConfigurations == true && workspaceStillOpen)
+        }
+    }
     LifecycleStartEffect(settingsWeb, canPrepareSettings) {
         val preparation = if (canPrepareSettings) scope.launch {
             withFrameNanos { }
