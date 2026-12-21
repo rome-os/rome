@@ -292,7 +292,12 @@ export default function SettingsPage() {
               loading={connections.loading}
               error={connections.error}
               onRefresh={connections.refresh}
-              onFlash={(message) => toast.error(message)}
+              onFlash={(message, retry) =>
+                toast.error(
+                  message,
+                  retry ? { action: { label: t("page.retry"), onClick: retry } } : undefined,
+                )
+              }
             />
           )}
           {activeTab === "Devices" && (

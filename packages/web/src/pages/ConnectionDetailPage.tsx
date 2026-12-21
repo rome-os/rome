@@ -60,8 +60,11 @@ export default function ConnectionDetailPage() {
   useSettingsBack(backToList);
 
   const refresh = async () => {
-    if ((await connectionsQuery.refetch()).isError)
-      toast.error(t("connections.loadFailedFallback"));
+    if ((await connectionsQuery.refetch()).isError) {
+      toast.error(t("connections.loadFailedFallback"), {
+        action: { label: t("page.retry"), onClick: () => void refresh() },
+      });
+    }
   };
   const flash = (message: string) => toast(message);
   // A freshly added account has no card until the list refetches; navigating

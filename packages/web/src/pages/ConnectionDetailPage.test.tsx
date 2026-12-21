@@ -413,12 +413,14 @@ describe("ConnectionDetailPage — OAuth service (github)", () => {
   it("reports a failed refresh after disconnecting while keeping the detail open", async () => {
     const connections = [...minimalConnections(), oauth("github", "authorized")];
     let disconnected = false;
+    let failRefresh = true;
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === "/api/connections/conn-github" && init?.method === "DELETE") disconnected = true;
       if (url === "/api/connections") {
-        if (disconnected) return Response.json({}, { status: 503 });
-        return Response.json({ kinds: kindsOf(connections), connections });
+        if (disconnected && failRefresh) return Response.json({}, { status: 503 });
+        const list = disconnected ? [...minimalConnections(), oauth("github")] : connections;
+        return Response.json({ kinds: kindsOf(list), connections: list });
       }
       return Response.json({});
     });
@@ -429,8 +431,16 @@ describe("ConnectionDetailPage — OAuth service (github)", () => {
     const confirmation = await screen.findByRole("dialog", { name: /^Disconnect/ });
     fireEvent.click(within(confirmation).getByRole("button", { name: "Disconnect" }));
 
-    await waitFor(() => expect(error).toHaveBeenCalledWith("Failed to load connections."));
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith("Failed to load connections.", {
+        action: { label: "Retry", onClick: expect.any(Function) },
+      }),
+    );
     expect(screen.getByRole("button", { name: "Reconnect GitHub" })).toBeTruthy();
+    failRefresh = false;
+    const retry = error.mock.calls[0]?.[1]?.action as { onClick: () => void };
+    await act(async () => retry.onClick());
+    expect(await screen.findByRole("button", { name: "Connect GitHub" })).toBeTruthy();
   });
 });
 
