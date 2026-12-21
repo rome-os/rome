@@ -104,8 +104,11 @@ export function selectionOfDepth(
 ): { model: ModelSelectionId; effort: ModelReasoningEffort } {
   const rule = TASK_DEPTH_RULES[provider][depth];
   const own = overrides[provider]?.[depth];
+  // The guardian's own model holds only where the login may run it.
+  const ownModel =
+    own?.model && (!allows || allows(MODEL_SELECTIONS[own.model].model)) ? own.model : undefined;
   const model =
-    own?.model ??
+    ownModel ??
     (allows
       ? firstAllowedSelection(rule.models, (m) => allows(m))
       : (rule.models[0] as ModelSelectionId));

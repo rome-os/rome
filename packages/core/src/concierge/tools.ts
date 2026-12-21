@@ -2014,9 +2014,6 @@ export async function buildConciergeTools(
           }
           // New work for a task the guardian or you stopped takes it up again.
           if (task) await tasks.repo.resume(task.id);
-          // Before the send, so a turn that starts with it runs at the new
-          // depth. One it is steered into keeps the depth it started at.
-          const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
           // A scheduled task's runs are no work for one message, but a
           // follow-up is: it links and moves no start message (below).
           const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
@@ -2025,6 +2022,9 @@ export async function buildConciergeTools(
           // read them in its system prompt when it opened: the task chat shows
           // only the Concierge's words.
           const changed = await service.changedTaskInstructions(chatId);
+          // Before the send, so a turn that starts with it runs at the new
+          // depth. One it is steered into keeps the depth it started at.
+          const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
           let landing: SendLanding | undefined;
           const deliver = async () => {
             landing = await sendInput(sender, chatId, text, undefined, changed?.section);

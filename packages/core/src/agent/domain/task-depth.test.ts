@@ -42,6 +42,14 @@ describe("selectionOfDepth", () => {
   });
 });
 
+describe("selectionOfDepth with an override the login may not run", () => {
+  it("falls back to Rome's list", () => {
+    const overrides = readTaskDepthOverrides({ openai: { quick: { model: "openai/gpt-6-luna" } } });
+    const noLuna = (model: string) => model !== "gpt-6-luna";
+    expect(selectionOfDepth("openai", "quick", noLuna, overrides).model).toBe("openai/gpt-6.2-sol");
+  });
+});
+
 describe("readTaskDepthOverrides", () => {
   it("drops what is malformed, unknown or on another provider", () => {
     expect(
