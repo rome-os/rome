@@ -89,9 +89,11 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
   const registry: SetupRegistry = {
     getDescriptor: () => descriptor,
     admitSetup: async ({ connectionId }) => {
-      if (!connectionId) return "admitted";
-      if (disconnecting.has(connectionId)) return "disconnecting";
-      return connected.some((c) => c.id === connectionId) ? "admitted" : "gone";
+      if (!connectionId) return { admitted: true };
+      if (disconnecting.has(connectionId)) return { admitted: false, why: "disconnecting" };
+      return connected.some((c) => c.id === connectionId)
+        ? { admitted: true, into: connectionId }
+        : { admitted: false, why: "gone" };
     },
     inGroup: (_kind, work) => {
       const turn = turns.then(work);
@@ -581,6 +583,40 @@ describe("SetupManager over the registry's mailbox", () => {
       });
       release();
       await disconnected;
+    } finally {
+      db.close();
+    }
+  });
+
+  it("ends a setup started by kind when the kind's own account is disconnected", async () => {
+    const { db, registry, mgr, kind } = pasteRegistry();
+    try {
+      const first = await mgr.start({ connectionKind: kind }, "bot");
+      await mgr.provideInput(first.cid, { token: "abc" });
+      const [connection] = registry.find(kind);
+      const byKind = await mgr.start({ connectionKind: kind }, "bot");
+      await registry.disconnect(connection!.id, {
+        disconnecting: () => mgr.endSetupsOf(connection!.id),
+      });
+      expect(mgr.state(byKind.cid)).toEqual({ status: "cancelled" });
+      await mgr.provideInput(byKind.cid, { token: "late" });
+      expect(registry.find(kind)).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("refuses a reconnect when the account cannot be read, and starts nothing", async () => {
+    const { db, registry, mgr, deps, kind } = pasteRegistry();
+    try {
+      const first = await mgr.start({ connectionKind: kind }, "bot");
+      await mgr.provideInput(first.cid, { token: "abc" });
+      const [connection] = registry.find(kind);
+      rs.spyOn(registry, "grantOf").mockRejectedValueOnce(new Error("read failed"));
+      expect(
+        await startConnectionSetup(deps, { idOrKind: connection!.id, grant: "bot" }),
+      ).toMatchObject({ status: "refused", code: 409 });
+      expect(mgr.activeFor(connection!.id, "bot")).toBeNull();
     } finally {
       db.close();
     }

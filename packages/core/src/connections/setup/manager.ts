@@ -26,7 +26,7 @@
 import { randomUUID } from "node:crypto";
 import { platformOf } from "@rome/api-types/platform";
 import type { ConnectOrigin } from "../connect-origins.js";
-import type { GiveGrantOptions } from "../registry.js";
+import type { GiveGrantOptions, SetupAdmission } from "../registry.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
 import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from "./types.js";
@@ -50,7 +50,7 @@ export interface SetupRegistry {
   inGroup<T>(connectionKind: string, work: () => Promise<T>): Promise<T>;
   /** In a turn: whether the connection a setup for `target` grants into
    *  takes it, after removing an account a disconnect left behind. */
-  admitSetup(target: SetupTarget): Promise<"admitted" | "gone" | "disconnecting" | "stuck">;
+  admitSetup(target: SetupTarget): Promise<SetupAdmission>;
 }
 
 export interface SetupManagerDeps {
@@ -111,6 +111,10 @@ export interface SetupStart {
 interface Managed {
   cid: string;
   target: SetupTarget;
+  /** The connection the setup grants into, decided at its start: the one it
+   *  names, or for a start by kind the kind's own. A disconnect of it ends
+   *  the setup. */
+  into?: string;
   grant: string;
   session: SetupSession;
   /** The Rome Cloud account of the person who started the setup. */
@@ -209,8 +213,8 @@ export class SetupManager {
     grant: string,
     opts: SetupStartOptions,
   ): Promise<{ managed: Managed; reattached: boolean }> {
-    const admitted = await this.#deps.registry.admitSetup(target);
-    if (admitted !== "admitted") throw new SetupRefusedError(admitted);
+    const admission = await this.#deps.registry.admitSetup(target);
+    if (!admission.admitted) throw new SetupRefusedError(admission.why);
     const key = keyOfTarget(target, grant);
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
@@ -242,6 +246,7 @@ export class SetupManager {
       target,
       grant,
       session,
+      ...(admission.into ? { into: admission.into } : {}),
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       ...(opts.returnOrigin ? { returnOrigin: opts.returnOrigin } : {}),
       ...(opts.origin ? { origin: opts.origin } : {}),
@@ -254,7 +259,7 @@ export class SetupManager {
   /** In the turn of a disconnect of `connectionId`: end every setup on it. */
   endSetupsOf(connectionId: string): void {
     for (const managed of this.#byKey.values()) {
-      if (managed.target.connectionId === connectionId && !managed.session.isTerminal) {
+      if (managed.into === connectionId && !managed.session.isTerminal) {
         void this.#cancelManaged(managed);
       }
     }

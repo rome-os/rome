@@ -79,6 +79,12 @@ const KIND_OF: Record<Capability, CapabilityKind> = {
   watch: "watcher",
 };
 
+/** Whether a setup may start, and the connection it grants into when one
+ *  exists, or why it may not. */
+export type SetupAdmission =
+  | { admitted: true; into?: ConnectionId }
+  | { admitted: false; why: "gone" | "disconnecting" | "stuck" };
+
 /** How {@link ConnectionRegistry.giveGrant} writes. */
 export interface GiveGrantOptions {
   /** A participant run in the grant's transaction (an own-account connect's write). */
@@ -502,32 +508,48 @@ export class ConnectionRegistry {
    *  kind the kind's own; another account of a kind starts beside them. An
    *  account a disconnect left behind is removed first, so a setup that names
    *  it is refused: it connects again as a new account. "stuck" when that
-   *  removal fails. While Rome stops, no setup starts. */
+   *  removal fails. While Rome stops, no setup starts. Answers the
+   *  connection the setup grants into, when one exists. */
   async admitSetup(target: {
     connectionKind: string;
     connectionId?: ConnectionId;
     another?: boolean;
-  }): Promise<"admitted" | "gone" | "disconnecting" | "stuck"> {
+  }): Promise<SetupAdmission> {
     if (this.stopping) throw new Error("Rome is stopping, so it changes no connection now.");
     if (!target.connectionId) {
-      if (target.another) return "admitted";
+      if (target.another) return { admitted: true };
       const own = this.find(target.connectionKind)[0] as ConnectionImpl | undefined;
-      return own?.phase === "disconnecting" ? "disconnecting" : "admitted";
+      if (!own) return { admitted: true };
+      if (own.phase === "disconnecting") return { admitted: false, why: "disconnecting" };
+      try {
+        // A leftover account is not the kind's own: the grant mints one beside it.
+        return (await isUnconnectedAccount(this, own))
+          ? { admitted: true }
+          : { admitted: true, into: own.id };
+      } catch (error) {
+        this.log.warn("could not read an account before its setup", {
+          connectionId: own.id,
+          error: errMsg(error),
+        });
+        return { admitted: false, why: "stuck" };
+      }
     }
     const current = this.connections.get(target.connectionId);
-    if (!current) return "gone";
-    if (current.phase === "disconnecting") return "disconnecting";
-    if (!(await isUnconnectedAccount(this, current))) return "admitted";
+    if (!current) return { admitted: false, why: "gone" };
+    if (current.phase === "disconnecting") return { admitted: false, why: "disconnecting" };
     try {
+      if (!(await isUnconnectedAccount(this, current))) {
+        return { admitted: true, into: current.id };
+      }
       this.removeInTurn(current);
     } catch (error) {
       this.log.warn("could not remove a disconnected account before its setup", {
         connectionId: current.id,
         error: errMsg(error),
       });
-      return "stuck";
+      return { admitted: false, why: "stuck" };
     }
-    return "gone";
+    return { admitted: false, why: "gone" };
   }
 
   /** Run `work` as a turn of the mailbox of `connectionKind`'s group, once

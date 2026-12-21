@@ -257,7 +257,7 @@ describe("Telegram-user setup discovery", () => {
       // grants. Present only to satisfy SetupRegistry.
       giveGrant: async () => ({ id: "conn-tgu" }) as unknown as Connection,
       inGroup: (_kind, work) => work(),
-      admitSetup: async () => "admitted",
+      admitSetup: async () => ({ admitted: true }),
     };
   }
 
