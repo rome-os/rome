@@ -581,8 +581,8 @@ final class DemoBackend: RomeBackend {
         guard let output = Self.outputs(chatId: chatId).first(where: { $0.id == outputId }) else { throw APIError.notFound }
         guard !output.missing else { throw APIError.server(status: 422, message: "This file cannot be shared (missing)") }
         if let link = outputLinks[outputId] {
-            guard update else { throw APIError.server(status: 409, message: "This file already has a share link") }
-            outputLinks[outputId] = (link.id, false)
+            // A plain Share answers the link as it is, as the instance's 409 does.
+            if update { outputLinks[outputId] = (link.id, false) }
             return OutputShareResult(id: link.id, url: "/share/\(link.id)")
         }
         let id = "file-\(nextID())"

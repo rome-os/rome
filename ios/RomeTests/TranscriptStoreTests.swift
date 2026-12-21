@@ -389,10 +389,24 @@ final class FakeBackend: RomeBackend {
     var outputReplies: [ChatOutputsResponse] = []
     /// How many times a chat's outputs were read.
     var outputReads = 0
+    /// Runs once inside the next outputs read, after it took its answer.
+    var duringOutputRead: (() async -> Void)?
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse {
         outputReads += 1
-        if outputReplies.count > 1 { return outputReplies.removeFirst() }
-        return outputReplies.first ?? ChatOutputsResponse(outputs: [])
+        let reply = outputReplies.count > 1 ? outputReplies.removeFirst() : (outputReplies.first ?? ChatOutputsResponse(outputs: []))
+        if let during = duringOutputRead {
+            duringOutputRead = nil
+            await during()
+        }
+        return reply
+    }
+
+    /// What each output share answers; runs `duringShareOutput` first.
+    var shareOutputAnswer: Result<OutputShareResult, APIError> = .success(OutputShareResult(id: "tok", url: "/share/tok"))
+    var duringShareOutput: (() async -> Void)?
+    func shareOutput(chatId: String, outputId: String, update: Bool) async throws -> OutputShareResult {
+        await duringShareOutput?()
+        return try shareOutputAnswer.get()
     }
 
     /// The task list each read answers, by chat; a missing one fails.

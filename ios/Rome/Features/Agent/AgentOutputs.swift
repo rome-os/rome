@@ -18,6 +18,15 @@ final class ChatOutputsStore {
     private(set) var loaded = false
     /// The last read failed.
     private(set) var loadFailed = false
+    /// The outputs whose share request runs: their share entries wait for it.
+    private(set) var sharing: Set<String> = []
+
+    /// Goes up with every read: only the newest read's answer is kept, so a
+    /// slow read never brings back a link stopped since.
+    @ObservationIgnored private var reads = 0
+    /// Goes up with every link the guardian asks to copy: a share still on
+    /// its way when another link is copied copies nothing.
+    @ObservationIgnored private var copies = 0
 
     @ObservationIgnored private let backend: RomeBackend
 
@@ -53,8 +62,11 @@ final class ChatOutputsStore {
     }
 
     func load() async {
+        reads += 1
+        let read = reads
         do {
             let response = try await backend.chatOutputs(chatId: chatId)
+            guard read == reads else { return }
             outputs = response.outputs
             indexing = response.indexing
             loaded = true
@@ -62,6 +74,7 @@ final class ChatOutputsStore {
         } catch is CancellationError {
             // A read given up on says nothing about the list.
         } catch {
+            guard read == reads else { return }
             // A list read once stays up; the failure shows only without one.
             loadFailed = true
             indexing = false
@@ -70,8 +83,10 @@ final class ChatOutputsStore {
 
     /// What became of a share request.
     enum ShareOutcome: Equatable {
-        /// The file's link, made absolute.
+        /// The file's link, made absolute, to copy.
         case link(URL)
+        /// Made, but another link was copied meanwhile, so this one is not.
+        case superseded
         case failed
     }
 
@@ -79,24 +94,29 @@ final class ChatOutputsStore {
     /// file as it is now, then reads the list again. A file that got a link
     /// since the list was read answers that link as it is, as the web does.
     func share(_ output: ChatOutput, update: Bool) async -> ShareOutcome {
-        do {
-            let result = try await backend.shareOutput(chatId: chatId, outputId: output.id, update: update)
-            await load()
-            return url(of: result.url).map(ShareOutcome.link) ?? .failed
-        } catch APIError.server(status: 409, _) where !update {
-            await load()
-            let link = outputs.first { $0.id == output.id }?.share
-            return link.flatMap { url(of: $0.url) }.map(ShareOutcome.link) ?? .failed
-        } catch {
-            await load()
-            return .failed
-        }
+        copies += 1
+        let copy = copies
+        sharing.insert(output.id)
+        defer { sharing.remove(output.id) }
+        let result = try? await backend.shareOutput(chatId: chatId, outputId: output.id, update: update)
+        await load()
+        guard let result, let url = url(of: result.url) else { return .failed }
+        return copy == copies ? .link(url) : .superseded
+    }
+
+    /// The link a file has, to copy now. Any share still on its way then
+    /// copies nothing.
+    func copyLink(of output: ChatOutput) -> URL? {
+        copies += 1
+        return output.share.flatMap { url(of: $0.url) }
     }
 
     /// Revokes the file's link, then reads the list again. A link the
     /// instance no longer knows was revoked already.
     func stopSharing(_ output: ChatOutput) async -> Bool {
         guard let link = output.share else { return false }
+        sharing.insert(output.id)
+        defer { sharing.remove(output.id) }
         var stopped = true
         do {
             try await backend.revokeShare(id: link.id)
@@ -339,8 +359,6 @@ struct AgentOutputsView: View {
     @State private var filter: OutputsFilter = .all
     /// The share question waiting for its answer.
     @State private var asking: OutputShareQuestion?
-    /// The outputs whose share request runs: a second tap waits for it.
-    @State private var sharing: Set<String> = []
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -531,6 +549,7 @@ struct AgentOutputsView: View {
                 last: place.last,
                 onOpen: { open(output, among: rows) },
                 onOpenChat: output.from.map { from in { onOpenChat(.init(id: from.chatId, name: from.name)) } },
+                sharing: store?.sharing.contains(output.id) ?? false,
                 onShare: { ask($0, about: output) }
             )
             .groupedRow(place)
@@ -591,11 +610,12 @@ struct AgentOutputsView: View {
     /// A share entry of a row's menu: Copy share link copies at once, the
     /// rest ask first.
     private func ask(_ action: OutputShareAction, about output: ChatOutput) {
+        guard let store, !store.sharing.contains(output.id) else { return }
         guard action == .copyLink else {
             asking = OutputShareQuestion(action: action, output: output)
             return
         }
-        if let path = output.share?.url, let url = store?.url(of: path) {
+        if let url = store.copyLink(of: output) {
             UIPasteboard.general.url = url
             notice = .done(String(localized: "Link copied"))
         } else {
@@ -607,10 +627,8 @@ struct AgentOutputsView: View {
     /// updated is copied, as the web copies it.
     private func answer(_ question: OutputShareQuestion) {
         let output = question.output
-        guard let store, !sharing.contains(output.id) else { return }
-        sharing.insert(output.id)
+        guard let store else { return }
         Task {
-            defer { sharing.remove(output.id) }
             switch question.action {
             case .share, .update:
                 let update = question.action == .update
@@ -618,6 +636,9 @@ struct AgentOutputsView: View {
                 case .link(let url):
                     UIPasteboard.general.url = url
                     notice = .done(update ? String(localized: "Link updated and copied") : String(localized: "Link copied"))
+                case .superseded:
+                    // Another link was copied meanwhile: it stays on the pasteboard.
+                    break
                 case .failed:
                     notice = .error(String(localized: "Couldn't share this file"))
                 }
@@ -669,6 +690,8 @@ private struct OutputRow: View {
     let last: Bool
     let onOpen: () -> Void
     let onOpenChat: (() -> Void)?
+    /// Its share request runs: the share entries wait for it.
+    let sharing: Bool
     let onShare: (OutputShareAction) -> Void
 
     /// The "…" button's width, kept free at the row's end.
@@ -738,6 +761,7 @@ private struct OutputRow: View {
             } label: {
                 Label(action.label, systemImage: action.symbol)
             }
+            .disabled(sharing)
         }
         if let onOpenChat {
             if !output.shareActions.isEmpty { Divider() }

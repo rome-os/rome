@@ -350,6 +350,59 @@ private let outputsJSON = #"""
         #expect(store.outputs.first { $0.id == "out-report" }?.shareActions == [.share])
     }
 
+    /// A plain Share of a file that has a link gets a 409 carrying that
+    /// link, which is copied as it is; a 409 without one, or to Update, fails.
+    @Test func a409CarriesTheLinkTheFileHas() throws {
+        func reply(_ status: Int, _ json: String) -> APIClient.RawReply {
+            APIClient.RawReply(status: status, data: Data(json.utf8), retryAfter: nil)
+        }
+        let made = #"{"id":"a","url":"/share/a","title":"plan.md","updated":false}"#
+        #expect(try OutputShareResult.of(reply(201, made), update: false) == OutputShareResult(id: "a", url: "/share/a"))
+        let conflict = #"{"error":"This file already has a share link","link":{"id":"b","url":"/share/b"}}"#
+        #expect(try OutputShareResult.of(reply(409, conflict), update: false) == OutputShareResult(id: "b", url: "/share/b"))
+        #expect(throws: APIError.self) { try OutputShareResult.of(reply(409, conflict), update: true) }
+        #expect(throws: APIError.self) { try OutputShareResult.of(reply(409, #"{"error":"Try again"}"#), update: false) }
+        #expect(throws: APIError.notFound) { try OutputShareResult.of(reply(404, "{}"), update: false) }
+    }
+
+    /// A share still on its way when another link is copied copies nothing,
+    /// so the link copied last stays on the pasteboard.
+    @Test func aLaterCopySupersedesAShareOnItsWay() async throws {
+        let backend = FakeBackend()
+        var a = try decoded().outputs[0]
+        a.shareable = true
+        var b = try decoded().outputs[1]
+        b.share = .init(id: "b", url: "/share/b", stale: false)
+        let store = ChatOutputsStore(chatId: "c1", backend: backend)
+        var copied: URL?
+        backend.duringShareOutput = {
+            #expect(store.sharing == ["o1"])
+            copied = store.copyLink(of: b)
+        }
+        #expect(await store.share(a, update: false) == .superseded)
+        #expect(copied?.absoluteString == "https://test/share/b")
+        #expect(store.sharing.isEmpty)
+        // Alone, it copies its link.
+        backend.duringShareOutput = nil
+        #expect(await store.share(a, update: false) == .link(URL(string: "https://test/share/tok")!))
+    }
+
+    /// Only the newest read's answer is kept: an older read that ends last
+    /// never brings back a link stopped since.
+    @Test func anOlderReadEndingLastIsDropped() async throws {
+        var linked = try decoded().outputs[0]
+        linked.share = .init(id: "tok", url: "/share/tok", stale: false)
+        var stopped = linked
+        stopped.share = nil
+        let backend = FakeBackend()
+        backend.outputReplies = [ChatOutputsResponse(outputs: [linked]), ChatOutputsResponse(outputs: [stopped])]
+        let store = ChatOutputsStore(chatId: "c1", backend: backend)
+        // The first read holds the old list and ends after a second read.
+        backend.duringOutputRead = { await store.load() }
+        await store.load()
+        #expect(store.outputs.first?.share == nil)
+    }
+
     /// Settings lists chat and file links, each by its kind's icon, and
     /// leaves out a kind this build does not know.
     @Test func settingsTellsAFileLinkFromAChatLink() throws {

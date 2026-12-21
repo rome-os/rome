@@ -147,7 +147,8 @@ protocol RomeBackend: AnyObject, Sendable {
     /// `POST /chat/sessions/:id/outputs/:outputId/share`: makes a link to the
     /// output's file, or with `update` gives the file's link a copy of the
     /// file as it is now, keeping its address. Sharing a file that already
-    /// has a link without `update` throws a 409. docs/domains/chats.md#share-link
+    /// has a link without `update` answers that link as it is.
+    /// docs/domains/chats.md#share-link
     func shareOutput(chatId: String, outputId: String, update: Bool) async throws -> OutputShareResult
     /// A file a chat links to (`/projects/download`, `/memory/download` or an
     /// asset) or an output's `contentUrl`, as large as an output may be, in a
@@ -579,11 +580,10 @@ final class LiveBackend: RomeBackend {
     }
 
     func shareOutput(chatId: String, outputId: String, update: Bool) async throws -> OutputShareResult {
-        try await client.post(
-            "/chat/sessions/\(escape(chatId))/outputs/\(escape(outputId))/share",
-            json: .object(["update": .bool(update)]),
-            as: OutputShareResult.self
-        )
+        // Raw, as a 409 carries the link the file already has.
+        let body = try JSONEncoder().encode(JSONValue.object(["update": .bool(update)]))
+        let reply = try await client.raw("POST", "/chat/sessions/\(escape(chatId))/outputs/\(escape(outputId))/share", json: body)
+        return try OutputShareResult.of(reply, update: update)
     }
 
     func linkedFile(_ file: LinkedFile) async throws -> URL {
