@@ -1497,39 +1497,15 @@ describe("Slack app reads a direct message (R13)", () => {
 });
 
 describe("Slack app reads take turns with Slack's allowance (R13)", () => {
-  it("shares one Slack request between two reads of the same chat", async () => {
+  it("holds a read up to a minute for Slack's next turn, hearing messages meanwhile, and refuses one that would wait longer", async () => {
+    rs.useFakeTimers();
+    onTestFinished(() => {
+      rs.useRealTimers();
+    });
     const slack = fakeSlackHistory();
     slack.say(1);
     const mailbox = fakeMailbox();
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
-    const { adapter: a } = historyAdapter(mailbox, slack, { gate });
-    await a.start();
-
-    const [one, two] = await Promise.all([
-      a.readHistory("D_GUARDIAN" as never, { limit: 5 }),
-      a.readHistory("D_GUARDIAN" as never, { limit: 5 }),
-    ]);
-    expect(one).toEqual(two);
-    expect(slack.calls).toHaveLength(1);
-  });
-
-  it("holds a read up to a minute for Slack's next turn, hearing messages meanwhile, and refuses one that would wait longer", async () => {
-    const slack = fakeSlackHistory();
-    slack.say(1);
-    const mailbox = fakeMailbox();
-    let release: () => void = () => {};
-    const waits: number[] = [];
-    const gate = new SlackReadGate({
-      intervalMs: 60_000,
-      maxWaitMs: 60_000,
-      now: () => 0,
-      sleep: (ms) => {
-        waits.push(ms);
-        return new Promise<void>((resolve) => {
-          release = resolve;
-        });
-      },
-    });
     const { adapter: a, delivered } = historyAdapter(mailbox, slack, { gate });
     await a.start();
     await a.readHistory("D_GUARDIAN" as never, { limit: 5 });
@@ -1538,8 +1514,8 @@ describe("Slack app reads take turns with Slack's allowance (R13)", () => {
       olderThan: "1700000000.000050",
       limit: 5,
     });
-    await mailbox.settle();
-    expect(waits).toEqual([60_000]);
+    await rs.advanceTimersByTimeAsync(0);
+    expect(slack.calls).toHaveLength(1);
     await expect(a.readHistory("D_OTHER" as never, { limit: 5 })).rejects.toThrow(
       /Try again in 120 seconds/,
     );
@@ -1549,14 +1525,19 @@ describe("Slack app reads take turns with Slack's allowance (R13)", () => {
     await mailbox.deposit(frame(dmEvent(2)));
     expect(texts(delivered)).toEqual(["message 2"]);
 
-    release();
+    await rs.advanceTimersByTimeAsync(60_000);
     expect(texts(await waiting)).toEqual(["message 2", "message 1"]);
     expect(texts(delivered)).toEqual(["message 2"]);
+
+    // The refused read booked no turn: the next read waits one turn, not two.
+    const next = a.readHistory("D_OTHER" as never, { limit: 5 });
+    await rs.advanceTimersByTimeAsync(60_000);
+    await expect(next).resolves.toBeDefined();
   });
 });
 
 describe("Slack app reads Slack refused as too soon", () => {
-  it("waits out Slack's Retry-After and asks again, and starts the next turn from Slack's answer", async () => {
+  it("waits out Slack's Retry-After and asks again", async () => {
     const asked: number[] = [];
     let refuse = true;
     const fetchImpl = (async () => {
@@ -1573,38 +1554,25 @@ describe("Slack app reads Slack refused as too soon", () => {
       async () => "instance-jwt",
     );
     const gate = new SlackReadGate({ intervalMs: 300, maxWaitMs: 60_000 });
-    const replies = (ts: string) =>
-      gate.run(`replies:C1:${ts}`, () =>
-        api.conversationReplies("t", { channel: "C1", ts, limit: 15 }),
-      );
 
-    const [first, second] = await Promise.all([replies("1.0"), replies("2.0")]);
-    expect(first.messages.map((m) => m.text)).toEqual(["root"]);
-    expect(second.messages).toHaveLength(1);
-    expect(asked).toHaveLength(3);
-    // Retry-After held the first read a second before it asked again.
+    const read = await gate.run(() =>
+      api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 }),
+    );
+    expect(read.messages.map((m) => m.text)).toEqual(["root"]);
+    expect(asked).toHaveLength(2);
     expect(asked[1] - asked[0]).toBeGreaterThanOrEqual(1_000 - TIMER_SLACK_MS);
-    // The second thread's turn began when Slack answered, not when the
-    // first read started.
-    expect(asked[2] - asked[1]).toBeGreaterThanOrEqual(300 - TIMER_SLACK_MS);
   });
 
-  it("answers a read that waited its full turn behind one still in flight", async () => {
+  it("asks for a read that waited its turn a turn after the one before", async () => {
     const asked: number[] = [];
     const gate = new SlackReadGate({ intervalMs: 300, maxWaitMs: 300 });
-    const slow = () =>
-      new Promise<string>((resolve) => {
-        asked.push(Date.now());
-        setTimeout(() => resolve("page"), 100);
-      });
+    const page = async () => {
+      asked.push(Date.now());
+      return "page";
+    };
 
-    const first = gate.run("a", slow);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    const second = gate.run("b", slow);
-
-    await expect(Promise.all([first, second])).resolves.toEqual(["page", "page"]);
-    // The second asked a full turn after Slack answered the first.
-    expect(asked[1] - asked[0]).toBeGreaterThanOrEqual(400 - TIMER_SLACK_MS);
+    await expect(Promise.all([gate.run(page), gate.run(page)])).resolves.toEqual(["page", "page"]);
+    expect(asked[1] - asked[0]).toBeGreaterThanOrEqual(300 - TIMER_SLACK_MS);
   });
 
   it("refuses a read whose Retry-After would take it past its limit, without asking Slack again", async () => {
@@ -1621,9 +1589,7 @@ describe("Slack app reads Slack refused as too soon", () => {
     const gate = new SlackReadGate({ intervalMs: 300, maxWaitMs: 500 });
 
     await expect(
-      gate.run("replies:C1:1.0", () =>
-        api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 }),
-      ),
+      gate.run(() => api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 })),
     ).rejects.toThrow(/Try again in 20 seconds/);
     expect(asked).toHaveLength(1);
   });
