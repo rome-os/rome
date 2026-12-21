@@ -4,7 +4,7 @@ import { actionExecutionContext } from "../apps/actions/context.js";
 import { callMain } from "../apps/actions/worker-rpc-client.js";
 import type { WorkerRpcHandler } from "../apps/actions/worker-rpc.js";
 import { parseWorkerCallParams } from "../lib/worker-call-params.js";
-import { COMPOSIO_ACTION, registerComposioActionProxy } from "../connections/composio/actions.js";
+import { COMPOSIO_ACTION, registerComposioActionProxy } from "../composio/actions.js";
 
 const METHOD = "composio.call";
 const paramsSchema = z.object({ args: z.record(z.string(), z.unknown()) }).strict();

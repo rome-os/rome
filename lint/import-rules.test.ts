@@ -382,7 +382,7 @@ describe("checkImports with the Connections state rules", () => {
   put("src/connections/registry.ts", 'import "effect";\nexport const registry = 1;\n');
   put("src/connections/setup/manager.ts", "export const manager = 1;\n");
   put("src/connections/index.ts", 'export * from "./registry.js";\n');
-  put("src/connections/composio/index.ts", 'import "effect";\n');
+  put("src/composio/index.ts", 'import "effect";\n');
   put(
     "src/chats/probe.ts",
     [
@@ -404,7 +404,7 @@ describe("checkImports with the Connections state rules", () => {
       "chats/probe.ts:2 → ../connections/registry.js [connections-state-through-index]",
       "chats/probe.ts:3 → ../connections/setup/manager.js [connections-state-through-index]",
       "chats/probe.ts:4 → effect/Effect [effect-stays-in-connections]",
-      "connections/composio/index.ts:1 → effect [effect-stays-in-connections]",
+      "composio/index.ts:1 → effect [effect-stays-in-connections]",
     ]);
   });
 });

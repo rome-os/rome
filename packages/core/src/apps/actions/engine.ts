@@ -183,7 +183,7 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // The Notion actions (connections/notion). Only main holds the Notion credential.
   "core:notion_call",
   "core:notion_write",
-  // Composio through Rome Cloud's gateway (connections/composio). Only main
+  // Composio through Rome Cloud's gateway (composio/). Only main
   // holds the gateway's credential.
   "core:composio",
   // The device actions (connections/device/actions.ts). The node client that

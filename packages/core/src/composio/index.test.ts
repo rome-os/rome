@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@rstest/core";
-import { actionExecutionContext } from "../../apps/actions/context.js";
+import { actionExecutionContext } from "../apps/actions/context.js";
 import { COMPOSIO_ACTION, registerComposioAction, registerComposioActionProxy } from "./actions.js";
 import { type ComposioGateway, ComposioGatewayError, RomeCloudUnlinkedError } from "./gateway.js";
 import { COMPOSIO_SERVICES, ComposioConnections, composioServiceOf } from "./index.js";
-import type { Action } from "../../apps/actions/types.js";
+import type { Action } from "../apps/actions/types.js";
 
 interface Row {
   account: string;
