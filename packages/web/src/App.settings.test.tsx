@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { IDBFactory } from "fake-indexeddb";
 import { type ReactNode, useEffect } from "react";
-import { MemoryRouter, Outlet, useLocation } from "react-router-dom";
+import { MemoryRouter, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useChatDraft } from "@/components/chat/composer/use-chat-draft";
 import { readAiToolsStatus } from "@/hooks/use-ai-tools-status";
 import { markSessionRead } from "@/lib/chat-api";
@@ -29,6 +29,7 @@ rs.mock("./shell/AuthGate", () => ({
   AuthGate: ({ children }: { children: ReactNode }) => children,
 }));
 rs.mock("./shell/RomeShellLayout", () => ({ RomeShellLayout: Outlet }));
+rs.mock("./pages/MemoryPage", () => ({ default: () => <p>Memory</p> }));
 rs.mock("./pages/free/FreePage", () => ({
   default: function MainChat() {
     const { search } = useLocation();
@@ -85,7 +86,15 @@ afterEach(async () => {
 
 function DashboardLocation() {
   const { pathname, search, hash } = useLocation();
-  return <output aria-label="Dashboard location">{pathname + search + hash}</output>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <output aria-label="Dashboard location">{pathname + search + hash}</output>
+      <button type="button" onClick={() => navigate(-1)}>
+        Router back
+      </button>
+    </>
+  );
 }
 
 function openPhoneSettings(
@@ -382,7 +391,15 @@ function startedAccountSetup() {
 
 async function startAddAccount(
   start: Response | Promise<Response>,
-  { poll, cancelResponse }: { poll?: () => Response; cancelResponse?: Promise<Response> } = {},
+  {
+    poll,
+    cancelResponse,
+    visitMemory = false,
+  }: {
+    poll?: () => Response;
+    cancelResponse?: Promise<Response>;
+    visitMemory?: boolean;
+  } = {},
 ) {
   const cancel = rs.fn();
   const platformPage = rs.spyOn(window, "open").mockReturnValue({} as Window);
@@ -411,14 +428,32 @@ async function startAddAccount(
       }),
     );
   });
-  const add = await screen.findByRole("button", { name: "Add another account" });
+  let add = await screen.findByRole("button", { name: "Add another account" });
   act(() => window.dispatchEvent(new Event("rome:settings-open")));
+  if (visitMemory) {
+    act(() =>
+      window.dispatchEvent(
+        new CustomEvent("rome:host-navigate", {
+          detail: { path: "/memory/voice-terms.md" },
+        }),
+      ),
+    );
+    await screen.findByText("Memory");
+    fireEvent.click(screen.getByRole("button", { name: "Router back" }));
+    add = await screen.findByRole("button", { name: "Add another account" });
+  }
   fireEvent.click(add);
   return { cancel, fetch, platformPage };
 }
 
-it.each(["web", "host"])("cancels a waiting add-account setup on %s dismissal", async (source) => {
-  const { cancel, fetch, platformPage } = await startAddAccount(startedAccountSetup());
+it.each([
+  ["web", false],
+  ["host", false],
+  ["host", true],
+] as const)("cancels a waiting add-account setup on %s dismissal (returned from Memory=%s)", async (source, visitMemory) => {
+  const { cancel, fetch, platformPage } = await startAddAccount(startedAccountSetup(), {
+    visitMemory,
+  });
   await waitFor(() => expect(platformPage).toHaveBeenCalledWith(platformUrl, "_blank"));
 
   if (source === "web") fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));

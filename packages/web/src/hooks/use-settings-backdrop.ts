@@ -68,16 +68,17 @@ export function useSettingsBackdrop() {
     if (backdrop.search !== search) behind.current = backdrop = { ...backdrop, search };
   }
   const hideBackdrop = settingsOpen && synthetic && inPhoneAppWebView(navigator.userAgent);
-  const nativeOwnsDismissal = hideBackdrop && /\bRomeSettings\/1\b/.test(navigator.userAgent);
+  const nativeSettingsView = /\bRomeSettings\/1\b/.test(navigator.userAgent);
+  const nativeOwnsDismissal = hideBackdrop && nativeSettingsView;
   const [nativeDismissal, setNativeDismissal] = useState<Location | null>(null);
 
   useEffect(() => {
-    if (!nativeOwnsDismissal) return;
+    if (!settingsOpen || !nativeSettingsView) return;
     // Start setup cleanup before the host's evaluated script returns.
     const close = () => flushSync(() => setNativeDismissal(location));
     window.addEventListener("rome:host-close-settings", close);
     return () => window.removeEventListener("rome:host-close-settings", close);
-  }, [location, nativeOwnsDismissal]);
+  }, [location, nativeSettingsView, settingsOpen]);
 
   useEffect(() => {
     if (!nativeDismissal || location.key !== nativeDismissal.key) return;

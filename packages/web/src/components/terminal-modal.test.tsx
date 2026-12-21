@@ -78,7 +78,7 @@ describe("TerminalModal Claude login completion", () => {
     await act(async () => {
       await rs.advanceTimersByTimeAsync(1200);
     });
-    expect(onClose).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledWith(true);
   });
 
   it("points to the agent browser as another place to sign in", async () => {

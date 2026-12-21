@@ -990,8 +990,11 @@ export function AiToolsPanel({
   useEffect(() => {
     if (prerendering || loadingStatus || refreshPending || !retryStatusOnReveal.current) return;
     retryStatusOnReveal.current = false;
-    if (!statusLoaded) void fetchStatus();
-  }, [fetchStatus, loadingStatus, prerendering, refreshPending, statusLoaded]);
+    const unread = [toolStatus.claude, toolStatus.codex].some(
+      (status) => status !== undefined && status.loggedIn === undefined,
+    );
+    if (!statusLoaded || unread) void fetchStatus();
+  }, [fetchStatus, loadingStatus, prerendering, refreshPending, statusLoaded, toolStatus]);
 
   useEffect(() => {
     if (
@@ -1044,12 +1047,10 @@ export function AiToolsPanel({
     return () => window.clearInterval(interval);
   }, [fetchStatus, fetchRomeCredits, fetchesRomeCredits, refreshPending]);
 
-  function handleTerminalClose() {
+  function handleTerminalClose(authenticated: boolean) {
     setTerminalPreset(null);
-    // Re-fetch status in case the user just logged in
-    fetchStatus().catch(() => {
-      /* ignore */
-    });
+    if (authenticated) void refreshAfterAccountChange();
+    else void fetchStatus();
   }
 
   function resetCustomEnvEditor(configured: AnthropicCompatibleConfiguredSummary | null) {

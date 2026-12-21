@@ -14,7 +14,7 @@ type Status = "connecting" | "connected" | "error";
 
 interface TerminalModalProps {
   preset: string;
-  onClose: () => void;
+  onClose: (authenticated: boolean) => void;
 }
 
 interface AIToolStatus {
@@ -110,7 +110,7 @@ export default function TerminalModal({ preset, onClose }: TerminalModalProps) {
   // success beat, then close. No countdown text — the morphing button is the cue.
   useEffect(() => {
     if (!authComplete) return;
-    const timer = setTimeout(onClose, SUCCESS_EXIT_DELAY_MS);
+    const timer = setTimeout(() => onClose(true), SUCCESS_EXIT_DELAY_MS);
     return () => clearTimeout(timer);
   }, [authComplete, onClose]);
 
@@ -231,10 +231,11 @@ export default function TerminalModal({ preset, onClose }: TerminalModalProps) {
   }, []);
 
   const title = t("terminal.claudeLogin.title");
+  const close = () => onClose(authComplete);
 
   return (
-    <Dialog open onClose={onClose} size="md" ariaLabel={title}>
-      <DialogHeader onClose={onClose} closeLabel={t("terminal.close")}>
+    <Dialog open onClose={close} size="md" ariaLabel={title}>
+      <DialogHeader onClose={close} closeLabel={t("terminal.close")}>
         <DialogTitle>{title}</DialogTitle>
       </DialogHeader>
 

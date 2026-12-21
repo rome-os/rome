@@ -18,6 +18,14 @@ import { AiToolsPanel } from "@/components/ai-tools-panel";
 import { readAiToolsStatus, useAiToolsAccountChanges } from "@/hooks/use-ai-tools-status";
 import { prepareSettingsPrerender } from "@/lib/settings-prerender";
 
+rs.mock("@/components/terminal-modal", () => ({
+  default: ({ onClose }: { onClose: (authenticated: boolean) => void }) => (
+    <button type="button" onClick={() => onClose(true)}>
+      Complete Claude login
+    </button>
+  ),
+}));
+
 function AiToolsAccountChanges() {
   useAiToolsAccountChanges();
   return null;
@@ -82,23 +90,31 @@ function preparePhoneSettings() {
 }
 
 describe("AI Tools refresh", () => {
-  it.each([true, false])("opens prepared General after an initial failure=%s", async (failed) => {
+  it.each([
+    "failed",
+    "complete",
+    "unread",
+  ])("opens prepared General when startup status is %s", async (warmStatus) => {
     preparePhoneSettings();
     let reads = 0;
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) === "/api/ai-tools/default") return ok({ defaultProvider: null });
       if (String(input) !== "/api/ai-tools/status") return ok({});
       reads += 1;
-      if (failed && reads === 1) return new Response(null, { status: 503 });
-      return ok({ codex: { loggedIn: true, authMode: "chatgpt" } });
+      if (reads === 1 && warmStatus === "failed") return new Response(null, { status: 503 });
+      if (reads === 1 && warmStatus === "unread") {
+        return ok({ claude: { loggedIn: false }, codex: { quotaExhausted: false } });
+      }
+      return ok({ claude: { loggedIn: false }, codex: { loggedIn: true, authMode: "chatgpt" } });
     });
     render(<AiToolsPanel />);
-    if (failed) await screen.findAllByText("Not connected");
-    else await screen.findByText("Connected");
+    if (warmStatus === "complete") await screen.findByText("Connected");
+    else await screen.findAllByText("Not connected");
     expect(reads).toBe(1);
 
     act(() => window.dispatchEvent(new Event("rome:settings-open")));
     expect(await screen.findByText("Connected")).toBeTruthy();
-    expect(reads).toBe(failed ? 2 : 1);
+    expect(reads).toBe(warmStatus === "complete" ? 1 : 2);
   });
 
   it("keeps a manual refresh after a warm failure and updates the logout decision", async () => {
@@ -1108,6 +1124,33 @@ describe("AI Tools refresh", () => {
     fireEvent.click(screen.getByRole("link", { name: "General" }));
     expect(await readAiToolsStatus(client, { fresh: false })).toEqual(signedOut);
     expect(screen.queryByText("Connected")).toBeNull();
+  });
+
+  it("keeps a Claude login when an earlier Refresh finishes after a return to General", async () => {
+    const refresh = Promise.withResolvers<Response>();
+    const signedOut = { claude: { loggedIn: false }, codex: { loggedIn: false } };
+    const signedIn = { ...signedOut, claude: { loggedIn: true } };
+    let loggedIn = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") return ok(loggedIn ? signedIn : signedOut);
+      if (url === "/api/ai-tools/refresh") return refresh.promise;
+      return ok({ defaultProvider: null });
+    });
+    const { client } = renderGeneralWithConnections();
+    await screen.findAllByText("Not connected");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("link", { name: "Connections" }));
+    fireEvent.click(screen.getByRole("link", { name: "General" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    const complete = await screen.findByRole("button", { name: "Complete Claude login" });
+    loggedIn = true;
+    fireEvent.click(complete);
+    await screen.findByText("Connected");
+
+    await act(async () => refresh.resolve(ok(signedOut)));
+    expect(screen.getByText("Connected")).toBeTruthy();
+    expect(await readAiToolsStatus(client, { fresh: false })).toEqual(signedIn);
   });
 
   it.each([
