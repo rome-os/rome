@@ -16,6 +16,14 @@ import {
   type ReplyEvent,
   type ReplyTurn,
 } from "./conversation.js";
+import {
+  ANSWER_WITHIN_MS,
+  ASK_AFTER_MS,
+  IDLE_FAREWELL,
+  MUTED_HANG_UP_MS,
+  STILL_THERE,
+  TIME_LEFT,
+} from "./idle.js";
 import type { LateTask } from "./late-results.js";
 import type { OverSpeech } from "./over-speech.js";
 import { THINKING_TONE_MS } from "./thinking-tone.js";
@@ -122,6 +130,7 @@ function setup(
   const said: { id: string; text: string }[] = [];
   let stops = 0;
   let ends = 0;
+  const endReasons: (string | undefined)[] = [];
   let failed: string | null = null;
   const speaker: SpeakerSession = {
     format: { encoding: "pcm_s16le", sampleRate: RATE },
@@ -150,8 +159,9 @@ function setup(
     fail: (reason) => {
       failed = reason;
     },
-    end: () => {
+    end: (reason) => {
       ends++;
+      endReasons.push(reason);
     },
     schedule: clock.schedule,
     now: clock.now,
@@ -187,6 +197,7 @@ function setup(
     speak,
     stops: () => stops,
     ends: () => ends,
+    endReasons,
     failed: () => failed,
   };
 }
@@ -973,6 +984,267 @@ describe("saying goodbye", () => {
     t.clock.advance(FAREWELL_LIMIT_MS);
     expect(t.ends()).toBe(0);
     expect(t.sent).toEqual(["好的", "就这样吧", "要挂了吗？"]);
+  });
+});
+
+describe("a call no one speaks on", () => {
+  // The microphone sends audio every 100 ms for `ms`, as when not muted.
+  function listening(t: ReturnType<typeof setup>, ms: number) {
+    for (let gone = 0; gone < ms; gone += 100) {
+      t.conversation.listened();
+      t.clock.advance(100);
+    }
+  }
+
+  // Rome answers the turn `text` with `reply`, which plays for 2 s.
+  async function answered(t: ReturnType<typeof setup>, text: string, reply: string) {
+    t.conversation.heard(text, "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns.at(-1)?.push({ type: "text", content: reply });
+    t.turns.at(-1)?.end();
+    await settled();
+    t.speak(t.said.length - 1, 2000);
+    listening(t, 2000);
+  }
+
+  it("asks whether the guardian is still there after 3 minutes of quiet, in their last language", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    listening(t, ASK_AFTER_MS - 100);
+    expect(t.said.at(-1)?.text).toBe("明天上午十点。");
+    listening(t, 100);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
+    expect(t.sent).toEqual(["明天几点开会？"]);
+    expect(t.ends()).toBe(0);
+  });
+
+  it("hangs up 30 s after its question has played, saying so, and ends as idle", async () => {
+    const t = setup();
+    await answered(t, "What's on tomorrow?", "A meeting at ten.");
+    listening(t, ASK_AFTER_MS);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.en);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000 + ANSWER_WITHIN_MS - 100);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.en);
+    listening(t, 100);
+    expect(t.said.at(-1)?.text).toBe(IDLE_FAREWELL.en);
+    t.speak(t.said.length - 1, 1500);
+    listening(t, 1500 + FAREWELL_TAIL_MS);
+    expect(t.ends()).toBe(1);
+    expect(t.endReasons).toEqual(["idle"]);
+    expect(t.failed()).toBeNull();
+    expect(t.sent).toEqual(["What's on tomorrow?"]);
+  });
+
+  it("sends nothing for an answer that only says the guardian is there, and waits anew", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    listening(t, ASK_AFTER_MS);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000);
+    t.conversation.heard("嗯，在呢", "");
+    t.conversation.endpoint();
+    expect(t.sent).toEqual(["明天几点开会？"]);
+    expect(t.messages.filter((m) => m.type === "turn")).toHaveLength(1);
+    // The quiet starts anew: no hang up 30 s on, a new question 3 minutes on.
+    const said = t.said.length;
+    listening(t, ANSWER_WITHIN_MS + 1000);
+    expect(t.said.length).toBe(said);
+    expect(t.ends()).toBe(0);
+    listening(t, ASK_AFTER_MS - ANSWER_WITHIN_MS - 1000);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
+  });
+
+  it("sends an answer that says more as a turn", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    listening(t, ASK_AFTER_MS);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000);
+    t.conversation.heard("在，帮我订个会议室", "");
+    t.conversation.endpoint();
+    expect(t.sent).toEqual(["明天几点开会？", "在，帮我订个会议室"]);
+  });
+
+  it("does not take its own question coming back as an answer", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    listening(t, ASK_AFTER_MS);
+    t.speak(t.said.length - 1, 1000);
+    t.conversation.heard("你还在吗", "");
+    t.conversation.endpoint();
+    listening(t, 1000 + ANSWER_WITHIN_MS);
+    expect(t.sent).toEqual(["明天几点开会？"]);
+    expect(t.said.at(-1)?.text).toBe(IDLE_FAREWELL.zh);
+  });
+
+  it("does not count the quiet while the agent works or Rome speaks", async () => {
+    const t = setup();
+    t.conversation.heard("帮我查一下航班", "");
+    t.conversation.endpoint();
+    await settled();
+    // The agent works for 5 minutes, the tone playing now and then.
+    listening(t, ASK_AFTER_MS + 2 * 60_000);
+    expect(t.said.map((s) => s.text)).not.toContain(STILL_THERE.zh);
+    t.turns[0]?.push({ type: "text", content: "查到了，下午三点起飞。" });
+    t.turns[0]?.end();
+    await settled();
+    t.speak(t.said.length - 1, 2000);
+    listening(t, 2000 + ASK_AFTER_MS - 100);
+    expect(t.said.at(-1)?.text).toBe("查到了，下午三点起飞。");
+    listening(t, 100);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
+  });
+
+  it("does not wait for work still running elsewhere, such as the chat's own turn", async () => {
+    const t = setup({ chatBusy: () => true });
+    await answered(t, "帮我开个任务", "好，任务开好了。");
+    listening(t, ASK_AFTER_MS);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
+  });
+
+  it("does not ask while muted, and hangs up after 10 minutes", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    // Muted: no audio comes.
+    t.clock.advance(MUTED_HANG_UP_MS - 100);
+    expect(t.said.at(-1)?.text).toBe("明天上午十点。");
+    expect(t.ends()).toBe(0);
+    t.clock.advance(100);
+    expect(t.said.at(-1)?.text).toBe(IDLE_FAREWELL.zh);
+    t.clock.advance(FAREWELL_LIMIT_MS);
+    expect(t.endReasons).toEqual(["idle"]);
+  });
+
+  it("waits anew once the microphone is back", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    t.clock.advance(5 * 60_000);
+    // Unmuted: the guardian is there.
+    listening(t, ASK_AFTER_MS - 100);
+    expect(t.said.at(-1)?.text).toBe("明天上午十点。");
+    listening(t, 100);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
+  });
+
+  it("sends nothing for such an answer said over its question", async () => {
+    const t = setup();
+    await answered(t, "What's on tomorrow?", "A meeting at ten.");
+    listening(t, ASK_AFTER_MS);
+    t.speak(t.said.length - 1, 1500);
+    listening(t, 300);
+    // Enough words to stop the question.
+    const stops = t.stops();
+    t.conversation.heard("I'm here", "");
+    expect(t.stops()).toBe(stops + 1);
+    t.conversation.endpoint();
+    expect(t.sent).toEqual(["What's on tomorrow?"]);
+  });
+
+  it("still hangs up when a late result is offered while it waits for an answer", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    listening(t, ASK_AFTER_MS);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000);
+    t.conversation.arrived({
+      sessionId: "concierge",
+      turnId: "system-1",
+      role: "assistant",
+      content: JSON.stringify([{ type: "text", content: "会议室订好了。" }]),
+    });
+    await settled();
+    listening(t, OFFER_AFTER_QUIET_MS);
+    expect(t.said.at(-1)?.text).not.toBe(STILL_THERE.zh);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000 + ANSWER_WITHIN_MS);
+    expect(t.said.at(-1)?.text).toBe(IDLE_FAREWELL.zh);
+  });
+
+  it("takes a short answer to a late result offered since as that offer's answer", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    listening(t, ASK_AFTER_MS);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000);
+    t.conversation.arrived({
+      sessionId: "concierge",
+      turnId: "system-1",
+      role: "assistant",
+      content: JSON.stringify([{ type: "text", content: "会议室订好了。" }]),
+    });
+    await settled();
+    listening(t, OFFER_AFTER_QUIET_MS);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000);
+    t.conversation.heard("好的", "");
+    t.conversation.endpoint();
+    expect(t.sent).toEqual(["明天几点开会？", "好的"]);
+    expect(t.notes[1]).toContain("会议室订好了。");
+  });
+
+  it("forgets a late result left unanswered once it asks whether the guardian is there", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    t.conversation.arrived({
+      sessionId: "concierge",
+      turnId: "system-1",
+      role: "assistant",
+      content: JSON.stringify([{ type: "text", content: "会议室订好了。" }]),
+    });
+    await settled();
+    listening(t, OFFER_AFTER_QUIET_MS);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000 + ASK_AFTER_MS);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000);
+    t.conversation.heard("在", "");
+    t.conversation.endpoint();
+    expect(t.sent).toEqual(["明天几点开会？"]);
+  });
+
+  it("watches the quiet after a reply that ends silently while its tone plays", async () => {
+    const t = setup();
+    t.conversation.heard("把这个存一下", "");
+    t.conversation.endpoint();
+    await settled();
+    listening(t, THINKING_TONE_AFTER_MS + 100);
+    // The reply says nothing, and ends as its tone still plays.
+    t.turns[0]?.end();
+    await settled();
+    listening(t, ASK_AFTER_MS + THINKING_TONE_MS);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
+  });
+
+  it("says once when a minute is left, after the reply playing", async () => {
+    const t = setup();
+    await answered(t, "讲个故事", "从前有座山。");
+    t.conversation.heard("然后呢", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[1]?.push({ type: "text", content: "山里有座庙。" });
+    await settled();
+    t.speak(t.said.length - 1, 3000);
+    t.conversation.timeNearlyUp();
+    expect(t.said.at(-1)?.text).toBe("山里有座庙。");
+    t.turns[1]?.end();
+    await settled();
+    listening(t, 3000);
+    expect(t.said.at(-1)?.text).toBe(TIME_LEFT.zh);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 2000);
+    expect(t.said.filter((s) => s.text === TIME_LEFT.zh)).toHaveLength(1);
+  });
+
+  it("says it while the agent works, before anything is said", async () => {
+    const t = setup();
+    t.conversation.heard("What flights are there?", "");
+    t.conversation.endpoint();
+    await settled();
+    t.conversation.timeNearlyUp();
+    expect(t.said.at(-1)?.text).toBe(TIME_LEFT.en);
   });
 });
 

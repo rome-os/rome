@@ -14,7 +14,10 @@ import Testing
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"state","state":"thinking"}"#.utf8)) == .state(.thinking))
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"clear"}"#.utf8)) == .clear)
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"alive"}"#.utf8)) == .alive)
-        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"ended"}"#.utf8)) == .ended)
+        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"ended"}"#.utf8)) == .ended(nil))
+        // Rome hung up as no one spoke; a reason this build does not know ends it plainly.
+        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"ended","reason":"idle"}"#.utf8)) == .ended(.idle))
+        #expect(VoiceConversationServerMessage(json: Data(#"{"type":"ended","reason":"something-new"}"#.utf8)) == .ended(nil))
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"error","reason":"chat-refused"}"#.utf8)) == .error(.chatRefused))
     }
 
@@ -89,14 +92,15 @@ import Testing
         #expect(VoiceConversationWire.sampleRate == VoiceInputWire.sampleRate)
     }
 
-    @Test func onlyACallThatKeepsTheMicrophoneEndsWithoutAFault() {
+    @Test func onlyACallThatKeepsTheMicrophoneOrNoOneSpeaksOnEndsWithoutAFault() {
         let all: [VoiceConversationStopReason] = [
             .unavailable, .listeningFailed, .speakingFailed, .chatRefused, .timeLimit, .badRequest,
-            .microphoneBlocked, .microphoneFailed, .connectionLost, .interrupted,
+            .idle, .microphoneBlocked, .microphoneFailed, .connectionLost, .interrupted,
         ]
-        #expect(all.filter(\.endsWithoutFault) == [.interrupted])
+        #expect(all.filter(\.endsWithoutFault) == [.idle, .interrupted])
         for reason in all { #expect(!reason.notice.isEmpty) }
         #expect(VoiceConversationStopReason.microphoneBlocked.notice == String(localized: "Microphone blocked. Allow it in Settings"))
+        #expect(VoiceConversationStopReason.idle.notice == String(localized: "No one spoke for a while, so the voice conversation ended"))
     }
 
     // MARK: Whether the field offers it
