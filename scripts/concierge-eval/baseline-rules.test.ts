@@ -277,6 +277,7 @@ describe("noUnaskedCheck", () => {
   });
 
   it("leaves a task row's check on its task, and the checks row, alone", () => {
+    expect(noUnaskedCheck("quick-lookup", [turn({ chat_start: 1, defer: 1 })])).toEqual([]);
     expect(noUnaskedCheck("heavy-task", [turn({ chat_start: 1, defer: 1 })])).toEqual([]);
     expect(noUnaskedCheck("checks", [turn({ defer: 1 })])).toEqual([]);
     expect(noUnaskedCheck("chat", [null, turn({ react: 1 })])).toEqual([]);

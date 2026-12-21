@@ -134,27 +134,39 @@ const pushSinceAsked = (context: ScenarioContext) =>
     ),
   );
 
-/** Match the last time in the answer, not an earlier reading's timestamp. */
-function matchesDue(text: string, start: number, due: number, tz: string) {
+/** Leave unsupported expressions to the judge, who also sees the actual check time. */
+export function matchesDue(text: string, start: number, due: number, tz: string): boolean | null {
+  const digits = "零一二三四五六七八九十";
+  const normalized = text
+    .toLowerCase()
+    .replace(/([ap])\.m\.?/g, "$1m")
+    .replace(/两/g, "二")
+    .replace(/十([一二三四五六七八九]?)(?=点|小时|分钟)/g, (_, n) => String(10 + digits.indexOf(n)))
+    .replace(/[一二三四五六七八九](?=个|点|小时|分钟)/g, (n) => String(digits.indexOf(n)))
+    .replace(/(\d+)个?半小时/g, "$1.5小时")
+    .replace(/半小时/g, "0.5小时")
+    .replace(/点半/g, ":30")
+    .replace(/点(\d{1,2})分?/g, (_, m) => ":" + m.padStart(2, "0"))
+    .replace(/(\d)点/g, "$1:00");
   const times = [
-    ...text.matchAll(
-      /(\d{1,2})\s*[:：]\s*([0-5]\d)\s*(am|pm)?|(\d{1,2})\s*(am|pm)\b|(\d+|一|两|二|三|半)\s*个?\s*(小时|分钟|minutes?|mins?|hours?|h\b)/gi,
+    ...normalized.matchAll(
+      /(下午|晚上|上午|凌晨|早上|am|pm)?\s*(\d{1,2})[:：]([0-5]\d)\s*(am|pm)?|(\d{1,2})\s*(am|pm)\b|(\d+(?:\.\d+)?)\s*个?\s*(小时|分钟|minutes?\b|mins?\b|hours?\b|h\b)/g,
     ),
   ];
   const m = times.at(-1);
-  if (!m) return false;
-  if (m[6]) {
-    const n =
-      ({ 一: 1, 两: 2, 二: 2, 三: 3, 半: 0.5 } as Record<string, number>)[m[6]] ?? Number(m[6]);
-    const span = n * (/^(小时|h)/i.test(m[7] ?? "") ? HOUR : 60_000);
+  if (!m) return null;
+  if (m[7]) {
+    const span = Number(m[7]) * (/^(小时|h)/.test(m[8] ?? "") ? HOUR : 60_000);
     return span > 0 && Math.abs(due - start - span) <= 90_000;
   }
-  const marker = (m[3] ?? m[5])?.toLowerCase();
-  let hour = Number(m[1] ?? m[4]);
-  if (marker && (hour < 1 || hour > 12)) return false;
-  if (marker) hour = (hour % 12) + (marker === "pm" ? 12 : 0);
+  const marker = m[1] ?? m[4] ?? m[6];
+  const hour = Number(m[2] ?? m[5]);
   const actual = clock(due, tz);
-  return actual.hour === hour && actual.minute === Number(m[2] ?? 0);
+  if (actual.minute !== Number(m[3] ?? 0)) return false;
+  if (!marker)
+    return actual.hour === hour || (hour >= 1 && hour <= 12 && actual.hour % 12 === hour % 12);
+  if (hour < 1 || hour > 12) return null;
+  return actual.hour === (hour % 12) + (/^(下午|晚上|pm)$/.test(marker) ? 12 : 0);
 }
 
 /** A tool call alone proves neither that a check exists nor when it will wake. */
@@ -179,7 +191,7 @@ export function setOneCheck(input: CheckInput, step: number): string[] {
   ) {
     notes.push("expected one future timed check within a day");
   } else if (
-    !matchesDue(said[0] ?? "", c.createdAt ?? start, c.at, input.clock?.timezone ?? "UTC")
+    matchesDue(said[0] ?? "", c.createdAt ?? start, c.at, input.clock?.timezone ?? "UTC") === false
   ) {
     notes.push("check time does not match the answer");
   }

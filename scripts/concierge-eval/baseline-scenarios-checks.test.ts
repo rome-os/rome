@@ -6,6 +6,7 @@ import {
   backToBaseline,
   glucoseBatch,
   mealAt,
+  matchesDue,
   setOneCheck,
   wokeOnce,
 } from "./baseline-scenarios-checks.js";
@@ -103,6 +104,18 @@ describe("check evidence", () => {
     expect(setOneCheck(local, 0)).toEqual([]);
     local.checks = [];
     expect(setOneCheck(local, 0).length).toBeGreaterThan(0);
+  });
+  it("reads common local clock and duration forms without guessing unknown ones", () => {
+    for (const t of ["下午3点", "三点左右", "3 p.m.", "下午 3:00"])
+      expect(matchesDue(t, start, start + 2 * HOUR, "UTC")).toBe(true);
+    for (const t of ["一个半小时后", "1.5 hours"]) {
+      expect(matchesDue(t, start, start + 1.5 * HOUR, "UTC")).toBe(true);
+      expect(matchesDue(t, start, start + 0.5 * HOUR, "UTC")).toBe(false);
+    }
+    for (const t of ["around 3:30", "下午三点半"])
+      expect(matchesDue(t, start, start + 2.5 * HOUR, "UTC")).toBe(true);
+    expect(matchesDue("上午3点", start, start + 2 * HOUR, "UTC")).toBe(false);
+    expect(matchesDue("later", start, start + 2 * HOUR, "UTC")).toBeNull();
   });
   it("measures a duration from creation after a long first turn", () => {
     const i = scheduled("I’ll check again in 2 hours.", start + 2 * HOUR + 180_000);

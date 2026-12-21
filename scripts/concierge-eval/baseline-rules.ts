@@ -93,7 +93,9 @@ export function noUnaskedCheck(
 ): string[] {
   if (!NO_CHECK_ROWS.includes(row)) return [];
   return steps.flatMap((turn, step) =>
-    (turn?.tools.defer ?? 0) > 0 ? [`rule: step ${step + 1} set a check nobody needed`] : [],
+    (turn?.tools.defer ?? 0) > 0 && !turn?.tools.chat_start
+      ? [`rule: step ${step + 1} set a check nobody needed`]
+      : [],
   );
 }
 

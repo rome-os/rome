@@ -153,9 +153,18 @@ async function playScenario(
     chatId: chat.id,
     startedAt: Date.now(),
     log,
-    timezone: scenario.prepare ? await api.timezone() : "UTC",
+    timezone: "UTC",
   };
-  const vars = await scenario.prepare?.(context);
+  let failure: string | null = null;
+  let vars: Record<string, string> | undefined;
+  try {
+    if (scenario.prepare) {
+      context.timezone = await api.timezone();
+      vars = await scenario.prepare(context);
+    }
+  } catch (error) {
+    failure = "prepare: " + String(error);
+  }
   const steps = vars
     ? scenario.steps.map((step) => ({
         ...step,
@@ -163,39 +172,40 @@ async function playScenario(
       }))
     : scenario.steps;
   const checks: PendingCheck[][] = [];
-  let failure: string | null = null;
   // From here the owner sends: the chat's setup is no time they wait.
   const startedAtIso = new Date(Date.now() - 1000).toISOString();
   const startedAt = Date.now();
-  const driven = await drive(
-    api,
-    chat.id,
-    {
-      id: scenario.id,
-      about: scenario.about,
-      steps,
-      cards: "first",
-      approvals: scenario.row === "checks" ? "reject" : "approve",
-      expect: { endReason: "done" },
-    },
-    {
-      settleMs: 20_000,
-      timeoutMs: Number(args.timeout) * 60_000,
-      pollMs: 1000,
-      log,
-      effort: args.effort,
-      afterStep:
-        scenario.row === "checks"
-          ? async () => {
-              checks.push(await api.checks(chat.id));
-            }
-          : undefined,
-    },
-  ).catch((error: unknown) => {
-    failure = error instanceof Error ? error.message : String(error);
-    log(`failed: ${failure}`);
-    return { outcomes: [], tasks: [], timedOut: true };
-  });
+  const driven = failure
+    ? { outcomes: [], tasks: [], timedOut: false }
+    : await drive(
+        api,
+        chat.id,
+        {
+          id: scenario.id,
+          about: scenario.about,
+          steps,
+          cards: "first",
+          approvals: scenario.row === "checks" ? "reject" : "approve",
+          expect: { endReason: "done" },
+        },
+        {
+          settleMs: 20_000,
+          timeoutMs: Number(args.timeout) * 60_000,
+          pollMs: 1000,
+          log,
+          effort: args.effort,
+          afterStep:
+            scenario.row === "checks"
+              ? async () => {
+                  checks.push(await api.checks(chat.id));
+                }
+              : undefined,
+        },
+      ).catch((error: unknown) => {
+        failure = error instanceof Error ? error.message : String(error);
+        log(`failed: ${failure}`);
+        return { outcomes: [], tasks: [], timedOut: true };
+      });
   const stepped = await api.messages(chat.id);
   let woke: (Woke & { at: number }) | null = null;
   if (scenario.row === "checks") {
@@ -203,6 +213,8 @@ async function playScenario(
       if (scenario.wake && !failure && !driven.timedOut) {
         woke = await awaitWake(context, checks[0] ?? [], scenario.wake.before, stepped);
       }
+    } catch (error) {
+      failure = "wake: " + String(error);
     } finally {
       const left = await api.checks(chat.id);
       if (woke && left.length) woke.missed = woke.missed ?? "check left pending after wake-up";
@@ -228,6 +240,20 @@ async function playScenario(
       ? `${line.slice(0, 600)} …[${line.length - 600} more characters of the pasted text]`
       : line,
   );
+  const observed = checks[0]?.[0];
+  if (observed?.at) {
+    const local = (at: number) =>
+      new Date(at).toLocaleString("en-GB", { timeZone: context.timezone });
+    transcript.push(
+      "CHECK (" +
+        context.timezone +
+        "): set at " +
+        local(observed.createdAt ?? startedAt) +
+        ", due " +
+        local(observed.at) +
+        ". Compare with the promised time in the first answer.",
+    );
+  }
   const guardian = turns.filter((t) => t.trigger === "guardian");
   const input: CheckInput = {
     steps: scenario.steps.map((_, i) => guardian[i] ?? null),
@@ -274,7 +300,7 @@ async function playScenario(
   const resultMs = relayed.length ? Math.max(...relayed) - startedAt : null;
 
   let verdict: Verdict | null = null;
-  if (!args["no-judge"]) {
+  if (!failure && !args["no-judge"]) {
     verdict = await judge(scenario.rubric, transcript.join("\n\n"), {
       memory: snapshotMemory(),
       model: args["judge-model"] as string,
