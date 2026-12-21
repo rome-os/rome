@@ -81,6 +81,22 @@ private let composio = MessagePart.ConnectEntry.composio(
         #expect(browser.closed == 1)
     }
 
+    /// An instance from before Rome Cloud's gateway asks for a Composio
+    /// sign-in: its dashboard's Connections page offers it.
+    @Test func aComposioSignInOpensTheDashboard() async {
+        let backend = FakeBackend()
+        let browser = FakeBrowser()
+        var opened: [URL] = []
+        backend.connectorReads = [[ConnectorState(service: "gmail", state: nil, connect: composio)]]
+        backend.replies = [
+            "/api/apps/connector/connect": [ConnectReply(ok: false, body: .object(["error": .string("no_api_key"), "message": .string("Log in to Composio first")]))],
+        ]
+        let phase = await runner(backend, browser, dashboard: { opened.append($0) }, attempts: 1).run(service: "gmail", chatId: nil)
+        #expect(phase == .failed(nil))
+        #expect(opened.map(\.absoluteString) == ["https://me.romeos.cc/settings/connections"])
+        #expect(browser.opened.isEmpty)
+    }
+
     /// Only the dashboard can connect it: its Connections page on the instance.
     @Test func dashboardOpensSettingsOnTheWeb() async {
         let backend = FakeBackend()
