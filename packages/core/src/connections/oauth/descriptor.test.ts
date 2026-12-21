@@ -422,10 +422,23 @@ describe.each([
     expect(await storedAccessToken(ledger, conn.id)).toBe("shpat_new");
   });
 
-  it("keeps a still-valid grant when an early refresh fails, so the next pass can retry", async () => {
+  it("breaks a still-valid grant whose early refresh is refused", async () => {
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
-      throw new Error("Rome Cloud unavailable");
+      throw new Error("invalid_grant");
+    });
+    const { registry, conn } = await connectedRegistry(ledger, refresh, 5 * 60_000);
+
+    await registry.renewExpiring(10 * 60_000);
+
+    expect(refresh).toHaveBeenCalled();
+    expect(conn.auth.grants()[grant]).toBe("degraded");
+  });
+
+  it("keeps a still-valid grant when an early refresh gets no answer, so the next pass can retry", async () => {
+    const ledger = makeLedger();
+    const refresh = rs.fn(async (): Promise<Credential> => {
+      throw new RenewalUnavailable("Rome Cloud OAuth refresh did not complete.");
     });
     const { registry, conn } = await connectedRegistry(ledger, refresh, 5 * 60_000);
 

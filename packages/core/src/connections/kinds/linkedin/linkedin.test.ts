@@ -622,6 +622,26 @@ describe("LinkedInInboxPoller fault handling", () => {
     expect(poller.getRuntimeDegradation()).toBeNull();
   });
 
+  it("retries an auth wall whoami does not confirm, rather than rejecting the session", async () => {
+    const sink = new FakeSink();
+    const run = rs.fn(async (args: string[]): Promise<OpencliResult> => {
+      if (args[1] === "whoami") {
+        return { code: 0, stdout: JSON.stringify({ logged_in: true, name: "Me" }), stderr: "" };
+      }
+      return { code: 69, stdout: "ok: false\nerror:\n  code: AUTH_REQUIRED", stderr: "" };
+    });
+    const poller = makePoller(sink, run);
+    const onAuthRejected = rs.fn();
+
+    poller.start({ onAuthRejected });
+    await rs.waitFor(() =>
+      expect(run.mock.calls.some(([args]) => (args as string[])[1] === "whoami")).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    poller.stop();
+    expect(onAuthRejected).not.toHaveBeenCalled();
+  });
+
   it("reports a runtime degradation after two consecutive transient failures, and clears it on success", async () => {
     const sink = new FakeSink();
     let failing = true;

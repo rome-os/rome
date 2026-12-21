@@ -816,10 +816,12 @@ class ConnectionImpl implements Connection {
   private readonly grantState = new Map<GrantName, GrantState>();
   /** Live credential per grant name (present ⇔ state !== "unauthorized"). */
   private readonly liveCreds = new Map<GrantName, Credential>();
-  /** Grants renewed since their last grant — a second rejection degrades. */
-  private readonly renewedSinceGranted = new Set<GrantName>();
-  /** In-flight renewal promise per grant (single-flight coalescing). */
-  private readonly renewalsInFlight = new Map<GrantName, Promise<void>>();
+  /** The renewal running for each grant and the credential it renews: one
+   *  at a time, joined only by a rejection of that same credential. */
+  private readonly renewalsInFlight = new Map<
+    GrantName,
+    { cred: Credential; done: Promise<void> }
+  >();
   // The last mailbox delivery of each chat, so the next waits for it.
   private readonly chatDeliveries = new Map<string, Promise<void>>();
   /** The stop() drains of transports torn down without waiting. */
@@ -930,12 +932,10 @@ class ConnectionImpl implements Connection {
   }
 
   /** Renew each authorized grant whose credential expires within `withinMs`.
-   *  Runs under the grant's lock, so it serializes with grant.
-   *  Unlike the fault-driven renew, a failure here does not degrade a credential
-   *  that still works: it keeps the current one and the next pass retries. A
-   *  renewer that can't answer (`RenewalUnavailable`) never degrades the grant,
-   *  even once the credential has expired. Only a refusal (`fix`, or any
-   *  other throw) degrades, and only an already-expired credential. */
+   *  Runs under the grant's lock, so it serializes with grant. A renewer that
+   *  can't answer (`RenewalUnavailable`) never degrades the grant, even once
+   *  the credential has expired: the next pass retries. A refusal (`fix`, or
+   *  any other throw) degrades it, as a refusal after a rejection does. */
   async renewExpiring(withinMs: number): Promise<void> {
     const deadline = this.registry.now().getTime() + withinMs;
     for (const [grant, scheme] of [[this.descriptor.grant, this.descriptor.auth] as const]) {
@@ -955,6 +955,24 @@ class ConnectionImpl implements Connection {
     const cred = this.liveCreds.get(grant);
     if (this.grantState.get(grant) !== "authorized" || !cred || cred.expiresAt === "never") return;
     if (cred.expiresAt.getTime() > this.registry.now().getTime() + withinMs) return;
+    // One renewal at a time per credential: a renewal a rejection started
+    // answers this pass too, and one started now answers a rejection of the
+    // same credential that comes while it runs.
+    if (this.renewalsInFlight.get(grant)?.cred === cred) return;
+    const renewal = { cred, done: this.renewExpiringNow(grant, scheme, cred) };
+    this.renewalsInFlight.set(grant, renewal);
+    try {
+      await renewal.done;
+    } finally {
+      if (this.renewalsInFlight.get(grant) === renewal) this.renewalsInFlight.delete(grant);
+    }
+  }
+
+  private async renewExpiringNow(
+    grant: GrantName,
+    scheme: AuthScheme,
+    cred: Credential,
+  ): Promise<void> {
     const stillCurrent = () => this.liveCreds.get(grant) === cred;
 
     let renewed: Credential | "needs-fix";
@@ -971,9 +989,7 @@ class ConnectionImpl implements Connection {
     }
     if (!stillCurrent()) return;
     if (renewed === "needs-fix") {
-      if (this.isExpired(cred)) {
-        await this.degradeLocked(grant, "credential expired and renew failed", stillCurrent);
-      }
+      await this.degradeLocked(grant, "renew refused", stillCurrent);
       return;
     }
     const now = this.registry.now();
@@ -1537,7 +1553,6 @@ class ConnectionImpl implements Connection {
   private async activateGrantInMemory(grant: GrantName, cred: Credential): Promise<void> {
     this.grantState.set(grant, "authorized");
     this.liveCreds.set(grant, cred);
-    this.renewedSinceGranted.delete(grant);
     this.reconcile(grant);
     await this.syncCustody(grant, cred);
   }
@@ -1565,7 +1580,7 @@ class ConnectionImpl implements Connection {
       // waits at most TAKE_BACK_TIMEOUT_MS; past that it takes back what it
       // holds, and a renewal that lands later finds its epoch dead.
       const takesBack = this.descriptor.onDisconnect !== undefined;
-      const renewal = takesBack ? this.renewalsInFlight.get(grant) : undefined;
+      const renewal = takesBack ? this.renewalsInFlight.get(grant)?.done : undefined;
       if (renewal && !renewalWaitedOut) {
         renewalWaitedOut = !(await within(renewal, TAKE_BACK_TIMEOUT_MS));
       }
@@ -1693,7 +1708,6 @@ class ConnectionImpl implements Connection {
     });
     this.grantState.set(grant, "unauthorized");
     this.liveCreds.delete(grant);
-    this.renewedSinceGranted.delete(grant);
     this.teardownAll();
     await this.clearCustody(grant);
   }
@@ -1756,7 +1770,7 @@ class ConnectionImpl implements Connection {
     });
   }
 
-  /** Resolve the suspect grant(s) and run renew-once-then-degrade on each. */
+  /** Resolve the suspect grant(s) and run renew-or-degrade on each. */
   private async handleCredentialRejected(
     slot: CapabilitySlot,
     err: CredentialRejected,
@@ -1772,36 +1786,35 @@ class ConnectionImpl implements Connection {
     const stillCurrent = () => !source.dead && slot.epoch === source;
     const targets = err.grant !== undefined ? [err.grant] : [this.descriptor.grant];
     for (const grant of targets) {
-      await this.renewOnceOrDegrade(grant, err, stillCurrent);
+      await this.renewOrDegrade(grant, err, stillCurrent);
     }
   }
 
-  /** Single-flight renew-once-then-degrade for one grant. `stillCurrent` reports
+  /** Single-flight renew-or-degrade for one grant. Every rejection renews:
+   *  no count is kept, so a platform that renews a credential and then
+   *  refuses it is not defended against. `stillCurrent` reports
    *  whether the faulting epoch is still the slot's live epoch; the flow aborts
    *  (no-op) the moment it turns false — a superseded fault must never mutate
    *  the fresh grant's grant state. */
-  private renewOnceOrDegrade(
+  private renewOrDegrade(
     grant: GrantName,
     cause: CredentialRejected,
     stillCurrent: () => boolean,
   ): Promise<void> {
+    const cred = this.liveCreds.get(grant);
+    // A renewal of the rejected credential answers this rejection too; one of
+    // a credential it already replaced does not.
     const existing = this.renewalsInFlight.get(grant);
-    if (existing) return existing;
+    if (existing && existing.cred === cred) return existing.done;
     const scheme = this.schemeOf(grant);
     if (!scheme) return Promise.resolve();
-    const promise = (async () => {
+    let renewal: { cred: Credential; done: Promise<void> } | undefined;
+    const done = (async () => {
       if (!stillCurrent()) return;
-      // Already renewed since last grant → degrade instead of renewing again.
-      if (this.renewedSinceGranted.has(grant)) {
-        await this.degradeGrant(grant, `credential rejected again: ${cause.message}`, stillCurrent);
-        return;
-      }
-      const cred = this.liveCreds.get(grant);
       if (!cred) {
         await this.degradeGrant(grant, "credential rejected with no live credential", stillCurrent);
         return;
       }
-      this.renewedSinceGranted.add(grant);
       await this.renewGrant(
         grant,
         scheme,
@@ -1810,10 +1823,15 @@ class ConnectionImpl implements Connection {
         stillCurrent,
       );
     })().finally(() => {
-      this.renewalsInFlight.delete(grant);
+      if (renewal && this.renewalsInFlight.get(grant) === renewal) {
+        this.renewalsInFlight.delete(grant);
+      }
     });
-    this.renewalsInFlight.set(grant, promise);
-    return promise;
+    if (cred) {
+      renewal = { cred, done };
+      this.renewalsInFlight.set(grant, renewal);
+    }
+    return done;
   }
 
   /** Attempt renewal. An unavailable answer stays retryable; a refusal degrades.
@@ -1822,12 +1840,9 @@ class ConnectionImpl implements Connection {
    *  If the durable write throws, the renewal is NOT applied: the mirror is
    *  untouched, so the grant stays authorized with its PRIOR (still-live)
    *  credential and its epoch alive — a failed renew write cannot half-apply a
-   *  new credential. The throw propagates up through renewOnceOrDegrade into the
+   *  new credential. The throw propagates up through renewOrDegrade into the
    *  fault flow, where runFaultFlow's .catch swallows it (a store blip must not
-   *  crash the process). Note `renewOnceOrDegrade` sets `renewedSinceGranted`
-   *  BEFORE calling us, and we deliberately leave it set on a failed write: the
-   *  renew was genuinely attempted, so the next CredentialRejected degrades
-   *  rather than looping renew attempts against a flaky store. */
+   *  crash the process). */
   private async renewGrant(
     grant: GrantName,
     scheme: AuthScheme,
@@ -1840,9 +1855,7 @@ class ConnectionImpl implements Connection {
       renewed = await scheme.renew(cred);
     } catch (err) {
       if (err instanceof RenewalUnavailable) {
-        // No renewal answer means no authority to mark the grant broken or
-        // consume its one fault-driven renewal attempt.
-        if (stillCurrent()) this.renewedSinceGranted.delete(grant);
+        // No renewal answer means no authority to mark the grant broken.
         this.log.warn("fault-driven renewal unavailable; will retry", {
           connectionId: this.id,
           grant,
