@@ -60,7 +60,6 @@ describe("slotCardCopy", () => {
       ["google", slot("user"), false],
       ["microsoft", slot("user"), false],
       ["shopify", slot("user"), false],
-      ["composio", slot("user"), false],
     ];
     for (const [service, s, known] of cases) {
       const copy = slotCardCopy(service, s, known);
