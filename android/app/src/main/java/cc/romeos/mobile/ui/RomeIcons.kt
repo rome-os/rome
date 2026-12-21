@@ -9,7 +9,8 @@ import cc.romeos.mobile.R
 /**
  * The app's icons: Material Symbols Rounded, weight 400, 24 dp (Apache 2.0), as vector
  * drawables in `res/drawable/ic_*.xml`. Icons that point a way (back, reply, log out) mirror
- * in right-to-left languages.
+ * in right-to-left languages. The main chat's mark is the dashboard's own round bubble
+ * (Lucide `message-circle`, ISC), so it reads the same as on the web.
  */
 object RomeIcons {
     val Add @Composable get() = icon(R.drawable.ic_add)
@@ -24,7 +25,7 @@ object RomeIcons {
     val CalendarClock @Composable get() = icon(R.drawable.ic_calendar_clock)
     val Camera @Composable get() = icon(R.drawable.ic_photo_camera)
     val Cancel @Composable get() = icon(R.drawable.ic_cancel)
-    val Chat @Composable get() = icon(R.drawable.ic_chat_bubble)
+    val Chat @Composable get() = icon(R.drawable.ic_chat_round)
     val Check @Composable get() = icon(R.drawable.ic_check)
     val CheckCircle @Composable get() = icon(R.drawable.ic_check_circle)
     val CheckCircleOutline @Composable get() = icon(R.drawable.ic_check_circle_outline)
