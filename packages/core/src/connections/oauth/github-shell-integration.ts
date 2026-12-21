@@ -110,9 +110,6 @@ async function clearPersistentGithubCliAuth(): Promise<void> {
   await runCli("gh", ["auth", "logout", "--hostname", "github.com"]);
 }
 
-/** A failed login logs gh out when gh holds another token, so gh and git
- *  never act as an account the token file no longer holds. A login that fails
- *  only because GitHub is out of reach keeps the same token logged in. */
 async function tryConfigurePersistentGithubCliAuth(accessToken: string): Promise<void> {
   try {
     await configurePersistentGithubCliAuth(accessToken);
@@ -120,9 +117,15 @@ async function tryConfigurePersistentGithubCliAuth(accessToken: string): Promise
     log.warn("failed to persist GitHub CLI auth", {
       error: error instanceof Error ? error.message : String(error),
     });
-    const held = await runCli("gh", ["auth", "token", "--hostname", "github.com"]).catch(() => "");
-    if (held.trim() !== accessToken) await tryClearPersistentGithubCliAuth();
   }
+}
+
+/** Logs gh out of another token before logging in, so gh holds at most one
+ *  account: a failed login leaves no account the token file no longer holds,
+ *  and a plain `gh auth logout` never has two accounts to choose from. */
+async function retireOtherGithubCliAuth(accessToken: string): Promise<void> {
+  const held = await runCli("gh", ["auth", "token", "--hostname", "github.com"]).catch(() => "");
+  if (held.trim() && held.trim() !== accessToken) await tryClearPersistentGithubCliAuth();
 }
 
 async function tryConfigureGitIdentity(profile: ProfileRecord): Promise<void> {
@@ -171,6 +174,7 @@ export async function syncGithubShellIntegrationForProvider(
     return;
   }
 
+  await retireOtherGithubCliAuth(accessToken);
   await tryConfigurePersistentGithubCliAuth(accessToken);
   await tryConfigureGitIdentity(profile);
 }

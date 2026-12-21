@@ -14,6 +14,11 @@ path_value="${PATH:-/usr/local/bin:/usr/bin:/bin}"
 home_value="${HOME:-/tmp}"
 tmp_value="${TMPDIR:-/tmp}"
 
+# The gh login and token files Rome keeps for a GitHub connection live in a
+# throwaway folder, so a test that loads connections never logs the developer's
+# own gh out or overwrites a real token file.
+local_state="$(mktemp -d "${tmp_value}/rome-test-XXXXXX")"
+
 test_env=(
   "PATH=${path_value}"
   "HOME=${home_value}"
@@ -26,6 +31,9 @@ test_env=(
   "LC_ALL=C"
   # Tests provision Rome's required settings themselves, as a deployment does.
   "ROME_JWT_SECRET=test-login-secret"
+  "GH_CONFIG_DIR=${local_state}/gh"
+  "ROME_GITHUB_TOKEN_FILE=${local_state}/github-oauth-token"
+  "ROME_SHOPIFY_TOKEN_FILE=${local_state}/shopify-oauth-token"
 )
 
 # Preserve runner context, not arbitrary application configuration. Test runners

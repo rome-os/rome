@@ -27,7 +27,7 @@ let gitConfig: Map<string, string>;
 
 /** `failing` names a `gh auth` subcommand that exits 1; `ghToken` is the
  *  token `gh auth token` prints. */
-function mockGhSuccess(failing?: string, ghToken = "gho_a") {
+function mockGhSuccess(failing?: string, ghToken = "") {
   childProcess.spawn.mockImplementation((command: string, args: string[]) => {
     const child = new EventEmitter() as EventEmitter & {
       stdout: Stream;
@@ -96,7 +96,7 @@ describe("github shell integration", () => {
     await syncGithubShellIntegrationForProvider("github", { accessToken: " gho_test_token\n" }, {});
 
     expect(childProcess.spawn).toHaveBeenNthCalledWith(
-      1,
+      2,
       "gh",
       ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token"],
       expect.objectContaining({
@@ -107,7 +107,7 @@ describe("github shell integration", () => {
       }),
     );
     expect(childProcess.spawn).toHaveBeenNthCalledWith(
-      2,
+      3,
       "gh",
       ["auth", "setup-git", "--hostname", "github.com"],
       expect.any(Object),
@@ -122,7 +122,7 @@ describe("github shell integration", () => {
     );
 
     expect(childProcess.spawn).toHaveBeenNthCalledWith(
-      1,
+      2,
       "gh",
       ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token"],
       expect.any(Object),
@@ -216,8 +216,8 @@ describe("github shell integration", () => {
     expect(childProcess.spawn.mock.calls.some(([command]) => command === "git")).toBe(false);
   });
 
-  it("logs gh out when it cannot log in with the new token", async () => {
-    mockGhSuccess("login");
+  it("logs gh out of another account before logging in", async () => {
+    mockGhSuccess(undefined, "gho_a");
 
     await syncGithubShellIntegrationForProvider("github", { accessToken: "gho_b" }, {});
 
