@@ -428,6 +428,18 @@ final class StreamingProtocol: URLProtocol, @unchecked Sendable {
         #expect(shared.url.lastPathComponent == "Hotel   front.png")
         #expect(try Data(contentsOf: shared.url) == png)
     }
+
+    /// An Outputs picture's name is its file's own, extension and all.
+    @Test func aSharedFileNameNeverDoublesItsExtension() throws {
+        #expect(SharedFile.fileName("hotel.jpg", ext: "jpeg") == "hotel.jpg")
+        #expect(SharedFile.fileName("hotel.JPG", ext: "jpeg") == "hotel.JPG")
+        #expect(SharedFile.fileName("hotel.png", ext: "jpeg") == "hotel.jpeg")
+        #expect(SharedFile.fileName("Version 2.0", ext: "png") == "Version 2.0.png")
+        #expect(SharedFile.fileName("", ext: "jpg") == "Image.jpg")
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { _ in }
+        let shared = try #require(SharedFile.write(png, name: "route-map.png"))
+        #expect(shared.url.lastPathComponent == "route-map.png")
+    }
 }
 
 /// A tap on one photo of a message opens the viewer at that photo.
