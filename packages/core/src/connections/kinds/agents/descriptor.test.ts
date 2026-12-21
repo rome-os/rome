@@ -253,6 +253,9 @@ describe("agents channel", () => {
       calls++;
       throw error;
     };
+    client.agents = async () => {
+      throw error;
+    };
     const talker = createAgentsTalker(client);
     const faults: StreamFault[] = [];
     talker.start(
@@ -263,6 +266,26 @@ describe("agents channel", () => {
     expect(faults[0]).toBeInstanceOf(CredentialRejected);
     expect((faults[0] as CredentialRejected).grant).toBe("cloud");
     await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toBe(1);
+    await talker.stop();
+  });
+
+  it("retries with backoff when only the message endpoint refuses a token the agents list takes", async () => {
+    const client = fakeClient([]);
+    let calls = 0;
+    client.poll = async () => {
+      calls++;
+      throw new AgentMessagingError("forbidden", 403);
+    };
+    const talker = createAgentsTalker(client);
+    const faults: StreamFault[] = [];
+    talker.start(
+      () => {},
+      (fault) => faults.push(fault),
+    );
+    await until(() => calls === 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(faults).toEqual([]);
     expect(calls).toBe(1);
     await talker.stop();
   });

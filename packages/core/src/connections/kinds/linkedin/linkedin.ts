@@ -20,10 +20,12 @@ import { createLogger } from "../../../logger.js";
 import {
   OpencliAuthError,
   parseInbox,
+  parseWhoami,
   parseThreadParticipants,
   parseThreadSnapshot,
   type LinkedInInboxRow,
   type RunOpencli,
+  WHOAMI_TIMEOUT_MS,
 } from "./linkedin-cli.js";
 import {
   LinkedInParticipantProfileSynchronizer,
@@ -388,6 +390,23 @@ export class LinkedInInboxPoller {
     }
   }
 
+  /** Whether `whoami` finds the session signed out. A probe that fails for
+   *  any other reason says nothing about the session. */
+  private async sessionRefused(): Promise<boolean> {
+    const signal = this.abort?.signal;
+    try {
+      parseWhoami(
+        await this.run(["linkedin", "whoami"], {
+          timeoutMs: WHOAMI_TIMEOUT_MS,
+          ...(signal ? { signal } : {}),
+        }),
+      );
+      return false;
+    } catch (err) {
+      return err instanceof OpencliAuthError;
+    }
+  }
+
   private async tick(): Promise<void> {
     if (this.ticking || this.stopped) return;
     this.ticking = true;
@@ -399,7 +418,12 @@ export class LinkedInInboxPoller {
       this.startupRetriesLeft = 0;
     } catch (err) {
       if (this.stopped) return; // an aborted in-flight command is not a failure
-      if (err instanceof OpencliAuthError) {
+      // A checkpoint interstitial looks like an auth wall, so only a session
+      // whoami also finds signed out is rejected; any other is retried like a
+      // failure, since renewing cannot change it.
+      const refused = err instanceof OpencliAuthError && (await this.sessionRefused());
+      if (this.stopped) return;
+      if (refused) {
         // Grant state owns the user-facing warning from here; the epoch is
         // torn down by the registry, which calls stop().
         this.callbacks?.onAuthRejected(err);

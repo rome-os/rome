@@ -159,6 +159,9 @@ export interface LinkedInWhoami {
 
 /** Parse `linkedin whoami`. A clean `logged_in: false` is an auth error — the
  *  command ran fine, the session is simply signed out. */
+/** How long a `linkedin whoami` probe may take. */
+export const WHOAMI_TIMEOUT_MS = 90_000;
+
 export function parseWhoami(result: OpencliResult): LinkedInWhoami {
   const parsed = whoamiSchema.safeParse(parseJsonOutput("linkedin whoami", result));
   if (!parsed.success) {
