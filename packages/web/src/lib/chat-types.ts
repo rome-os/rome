@@ -38,6 +38,11 @@ export interface ChatSession {
   } | null;
   /** Concrete model pinned by the session’s last successful turn, when known. */
   model?: string | null;
+  /**
+   * The model the chat's next turn runs, as core resolves it, reading only.
+   * Null when Rome cannot name it; absent from an older server.
+   */
+  nextModel?: string | null;
   /** Effort the session’s last successful turn ran with, in the provider’s own terms, when known. */
   reasoningEffort?: string | null;
   projectName: string;

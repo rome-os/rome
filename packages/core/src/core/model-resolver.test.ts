@@ -61,24 +61,24 @@ describe("ModelResolver", () => {
       codexLogins: loginsOn(false, null),
       defaults: { ready: async () => {}, current: () => current },
     });
-    await expect(r.preview("large")).resolves.toEqual({
+    await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toEqual({
       providerId: "anthropic",
       model: "claude-opus-5-5[1m]",
     });
     current = "openai";
-    await expect(r.preview("large")).resolves.toEqual({
+    await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toEqual({
       providerId: "openai",
       model: "gpt-6.3-astra",
     });
     // A default that cannot run names no model, where a turn would fail.
     reports.openai = reportOf("unauthorized");
-    await expect(r.preview("large")).resolves.toBeNull();
+    await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toBeNull();
     expect(refresh).not.toHaveBeenCalled();
   });
 
   it("previews the guardian's own model for a tier", async () => {
     const r = resolver({}, { tierModelMappings: { openai: { large: "custom-codex" } } });
-    await expect(r.preview("large")).resolves.toEqual({
+    await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toEqual({
       providerId: "openai",
       model: "custom-codex",
     });

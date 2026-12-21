@@ -76,25 +76,13 @@ export function aiToolsRoutes(
     | "codexAccountService"
     | "claudeAccount"
     | "defaultProviders"
-    | "autoModel"
+    | "nextModel"
     | "providerFailures"
     | "chatProviders"
     | "romeCreditsUsable"
   >,
 ): Hono {
   const app = new Hono();
-
-  // The model a new chat on Auto runs, at its large tier. An
-  // Anthropic-compatible provider maps Claude's models to its own, so Rome
-  // cannot name the one it runs.
-  const autoModelJson = async (): Promise<string | null> => {
-    const auto = await deps.autoModel?.preview("large").catch(() => null);
-    if (!auto || auto.providerId === "mock") return null;
-    if (auto.providerId === "anthropic" && (await deps.claudeAccount.storedCredential())) {
-      return null;
-    }
-    return auto.model;
-  };
 
   // The default provider, the providers it can be, the note a logout left,
   // how many chats a change moves, whether Rome credits could run chats
@@ -111,7 +99,8 @@ export function aiToolsRoutes(
       ...(note ? { note } : {}),
       followingChats: followingChats ?? 0,
       romeCreditsUsable: deps.romeCreditsUsable?.() ?? false,
-      autoModel: await autoModelJson(),
+      // The model a new chat on Auto runs, at its large tier.
+      autoModel: (await deps.nextModel?.forNewChat()) ?? null,
     };
   };
 

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, it, expect, rs } from "@rstest/core";
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { aiToolsRoutes } from "./ai-tools.js";
+import { createNextModel } from "../../webchat/next-model.js";
 import { createTestDb, buildTestDeps, type TestDb } from "../../test/helpers.js";
 import { ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING } from "../../agent/index.js";
 import { settings } from "../../db/schema.js";
@@ -350,7 +351,15 @@ describe("default provider API", () => {
         providerId: "anthropic" as const,
         model: "claude-opus-5-5[1m]",
       }));
-      deps.autoModel = { preview };
+      deps.nextModel = createNextModel({
+        preview,
+        claudeCompatible: async () => Boolean(await deps.claudeAccount.storedCredential()),
+        agent: () => undefined,
+        storedModel: () => null,
+        sessionPin: async () => undefined,
+        onRomeCredits: () => false,
+        heldProvider: () => undefined,
+      });
       const app = new Hono().route("/", aiToolsRoutes(deps));
       const read = async () =>
         (
@@ -360,7 +369,7 @@ describe("default provider API", () => {
         ).defaultProvider.autoModel;
 
       expect(await read()).toBe("claude-opus-5-5[1m]");
-      expect(preview).toHaveBeenCalledWith("large");
+      expect(preview).toHaveBeenCalledWith({ kind: "tier", tier: "large" });
 
       // DeepSeek runs its own model for Claude's, so Auto names the provider instead.
       await testDb.db.insert(settings).values({

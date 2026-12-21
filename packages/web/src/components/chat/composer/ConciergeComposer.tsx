@@ -104,13 +104,13 @@ export interface ConciergeComposerProps {
    */
   voiceControlsHidden?: boolean;
   /**
-   * The chat's own model pick, and the model Rome stored for it while it
-   * follows the default, which Auto runs. Unset hides the model row.
+   * The chat's own model pick, and the model its next turn runs, which Auto
+   * names. Unset hides the model row.
    */
   modelSelection?: {
     value: string;
     onChange: (next: string) => void;
-    followedSelection?: string | null;
+    nextModel?: string | null;
   };
   /**
    * A box for plain text only, as a visitor chat's: no `+` menu, files, `/`
@@ -433,7 +433,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     // own pick first, every model after "show all".
     // Only models a signed-in provider can run, plus the chat's own pick.
     const signedInProviders = useSignedInProviders();
-    const autoModelName = useAutoModelName(modelSelection?.followedSelection);
+    const autoModelName = useAutoModelName(modelSelection?.nextModel);
     const modelOptions = (value: string) => runnableLargeModelOptions(signedInProviders, value);
     const modelRows = (value: string) => {
       return showAllModels

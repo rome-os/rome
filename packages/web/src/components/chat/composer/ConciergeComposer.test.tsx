@@ -10,8 +10,7 @@ import { ConciergeComposer, type ConciergeComposerProps } from "./ConciergeCompo
 import { ReplyDraftHarness } from "../reply/reply-draft-harness";
 import type { DraftComment, ReplyTarget } from "../reply/reply-draft";
 
-/** The default provider and the model `/api/ai-tools/default` says a new chat on Auto runs. */
-let defaultProvider = "anthropic";
+/** The model `/api/ai-tools/default` says a new chat on Auto runs. */
 let autoModel: string | null = null;
 
 beforeAll(async () => {
@@ -21,7 +20,6 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
-  defaultProvider = "anthropic";
   autoModel = null;
 });
 
@@ -58,7 +56,7 @@ function renderComposer(
         "/api/ai-tools/default": () =>
           Response.json({
             defaultProvider: {
-              provider: defaultProvider,
+              provider: "anthropic",
               signedIn: { anthropic: true, openai: true, rome_credits: false },
               autoModel,
             },
@@ -303,21 +301,16 @@ describe("ConciergeComposer", () => {
   });
 
   it.each([
-    ["anthropic", "claude-opus-5-5[1m]", null, "Auto (Opus 5.5)"],
-    ["anthropic", "claude-opus-5-5[1m]", "anthropic/claude-sonnet-5-5", "Auto (Sonnet 5.5)"],
-    // The default moved to another provider: the chat's own model no longer runs.
-    ["openai", "gpt-6.3-astra", "anthropic/claude-sonnet-5-5", "Auto (GPT-6.3 Astra)"],
-    // Rome cannot name the default's model, so it names no stored one either.
-    ["anthropic", null, "anthropic/claude-sonnet-5-5", "Auto (default provider)"],
-    // A custom tier model: the chat's own model on the same provider still runs.
-    ["openai", "custom-codex", "openai/gpt-6-luna", "Auto (GPT-6 Luna)"],
-    // Rome credits may not serve the chat's own model.
-    ["rome_credits", "gpt-6.2-sol", "openai/gpt-6.3-astra", "Auto (GPT-6.2 Sol)"],
-  ])("names the model Auto runs: default %s %s, the chat's own %s", async (provider, preview, followed, row) => {
-    defaultProvider = provider;
-    autoModel = preview;
+    // Not read yet: a new chat's model.
+    [undefined, "Auto (Opus 5.5)"],
+    // The chat's next turn runs Sonnet, as core says.
+    ["claude-sonnet-5-5", "Auto (Sonnet 5.5)"],
+    // Core cannot name it.
+    [null, "Auto (default provider)"],
+  ])("names the model the chat's next turn runs: %s", async (nextModel, row) => {
+    autoModel = "claude-opus-5-5[1m]";
     renderComposer({
-      modelSelection: { value: "auto", onChange: rs.fn(), followedSelection: followed },
+      modelSelection: { value: "auto", onChange: rs.fn(), nextModel },
     });
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     screen.getByRole("button", { name: "Add files or change the model" }).focus();

@@ -2002,6 +2002,29 @@ export class ConciergeService {
   }
 
   /**
+   * The model `followDefault` stores for `chat` before its next turn, read
+   * only: a model Rome chose, on the default provider now. Null when the
+   * chat's stored model is not Rome's choice, which its turn runs as stored.
+   */
+  followingModel(chat: {
+    id: string;
+    agentName?: string | null;
+    largeModelSelection?: string | null;
+    largeModelSelectionBy?: string | null;
+  }): ModelSelectionId | null {
+    const stored = chat.largeModelSelection;
+    if (chat.largeModelSelectionBy !== "auto" || !isModelSelectionId(stored)) return null;
+    return (
+      this.romeModel(chat) ??
+      followingSelection(
+        stored,
+        this.deps.defaults?.current() ?? null,
+        this.deps.accounts.read().openai?.account,
+      )
+    );
+  }
+
+  /**
    * Before a turn in chat `chatId`: a model Rome chose for it follows the
    * default provider, a Concierge chat's on its strong model and any other at
    * the same strength. A saved choice with no recorded provenance stays on its
@@ -2014,13 +2037,7 @@ export class ConciergeService {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     const stored = chat?.largeModelSelection;
     if (!chat || chat.largeModelSelectionBy !== "auto" || !isModelSelectionId(stored)) return null;
-    const next =
-      this.romeModel(chat) ??
-      followingSelection(
-        stored,
-        this.deps.defaults?.current() ?? null,
-        this.deps.accounts.read().openai?.account,
-      );
+    const next = this.followingModel(chat) ?? stored;
     if (next === stored) return null;
     await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
     const agentName = chat.agentName ?? CONCIERGE_AGENT_ID;

@@ -180,12 +180,11 @@ export interface ChatComposerProps {
   // An open chat's own model pick. When set, the picker shows and changes it,
   // and sends carry no selection: the chat stores it. A draft leaves it unset,
   // so the picker edits the default for new chats.
-  // `followedSelection` is the model Rome stored for the chat while it follows
-  // the default, which Auto runs.
+  // `nextModel` is the model the chat's next turn runs, which Auto names.
   chatModelSelection?: {
     value: string;
     onChange: (next: string) => void;
-    followedSelection?: string | null;
+    nextModel?: string | null;
   };
   // Seed for the draft project name. Honored once at mount and again when it
   // changes from undefined → defined (i.e., transitioning into a new draft).
@@ -349,7 +348,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
 
   const { data: settings } = useSettings();
   const signedInProviders = useSignedInProviders();
-  const autoModelName = useAutoModelName(chatModelSelection?.followedSelection);
+  const autoModelName = useAutoModelName(chatModelSelection?.nextModel);
   const invalidateSettings = useInvalidateSettings();
   const toolbarRail = useHorizontalScrollRail(`${showProjectSelector}:${showModelSelector}`);
   // Persisted preferences are seeded from settings on first load, then owned

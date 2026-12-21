@@ -11,8 +11,9 @@ import {
   startUsageLimitContinuation,
   usageLimitContinuationTakes,
 } from "./webchat/usage-limit-continuation.js";
-import { webchatSessionKey } from "./core/agent-session-key.js";
+import { chatSessionKey, webchatSessionKey } from "./core/agent-session-key.js";
 import { createChatProviders, type ChatProviders } from "./webchat/chat-providers.js";
+import { createNextModel } from "./webchat/next-model.js";
 import { createProviderFailures } from "./webchat/provider-failures.js";
 import { ChatSessionSettings } from "./webchat/chat-session-settings.js";
 import { AgentRecordedSessions } from "./sessions/agent-recorded-sessions.js";
@@ -266,6 +267,7 @@ import {
   MODEL_SELECTIONS,
   type DefaultProvider,
   type ModelResolutionErrorPayload,
+  type ProviderId,
   DrizzleSessionRepository,
   codexLoginKind,
   SharedCodexAccountService,
@@ -3443,7 +3445,22 @@ async function main() {
       codexAccountService,
       claudeAccount,
       defaultProviders,
-      autoModel: modelResolver,
+      nextModel: createNextModel({
+        preview: (request) => modelResolver.preview(request),
+        claudeCompatible: async () => Boolean(await claudeAccount.storedCredential()),
+        agent: (agentName) => agentLoader.find(agentName)?.definition,
+        storedModel: (chat) => concierge.followingModel(chat) ?? chat.largeModelSelection ?? null,
+        sessionPin: async (chat, agentName) => {
+          const agent = agentLoader.find(agentName)?.name ?? agentName;
+          const session = await sessionRepository.current(chatSessionKey(chat), agent);
+          return session?.provider && session.model
+            ? { providerId: session.provider as ProviderId, model: session.model }
+            : undefined;
+        },
+        onRomeCredits: () =>
+          runsOnRomeCredits(defaultProviders.current(), defaultProviders.signedIn()),
+        heldProvider: (chat) => chatProviders.heldProvider(chatSessionKey(chat)),
+      }),
       providerFailures,
       turnTiers,
       chatProviders,

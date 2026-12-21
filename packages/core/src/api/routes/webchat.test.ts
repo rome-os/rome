@@ -5702,6 +5702,26 @@ describe("Webchat API", () => {
       });
     });
 
+    it("answers a pick and a read with the model the chat's next turn runs", async () => {
+      const forChat = rs.fn(async () => "claude-sonnet-5-5");
+      deps.nextModel = { forNewChat: async () => null, forChat };
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      const picked = await app.request(`/chat/sessions/${id}/model`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ largeModelSelection: "auto" }),
+      });
+      // A pick answers as a read does, with the model the session last ran too.
+      const body = await picked.json();
+      expect(body).toMatchObject({ nextModel: "claude-sonnet-5-5" });
+      expect(body).toHaveProperty("model");
+      expect(await (await app.request(`/chat/sessions/${id}`)).json()).toMatchObject({
+        nextModel: "claude-sonnet-5-5",
+      });
+      expect(forChat).toHaveBeenCalledWith(expect.objectContaining({ id }), expect.any(String));
+    });
+
     it("applies the saved default when a chat is created, and keeps Auto picked before its first turn", async () => {
       await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6-luna");
       mockScriptedManager();

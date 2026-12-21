@@ -1461,7 +1461,11 @@ const chatSessions: ChatSession[] = [
   // The guardian's main chat, which Chat and `/` open at /message.
   session(CONCIERGE_CHAT_ID, "Main chat", "default", CONCIERGE_AGENT_ID),
   // Topic chats, which the Concierge section lists under the main chat.
-  session("mock-topic-travel", "Travel planning", "default", CONCIERGE_AGENT_ID),
+  {
+    ...session("mock-topic-travel", "Travel planning", "default", CONCIERGE_AGENT_ID),
+    // What its model menu's Auto and the header menu name.
+    nextModel: "claude-opus-5-5[1m]",
+  },
   session("mock-topic-news", "Weekly news digest", "default", CONCIERGE_AGENT_ID),
   session("mock-other-owner-topic", "Release notes", "default", CONCIERGE_AGENT_ID),
   // Kept on ChatGPT by a card's switch: it shows the pinned hint.
@@ -1479,12 +1483,14 @@ const chatSessions: ChatSession[] = [
     ...session("mock-chat-1", "Morning brief tweaks", "default"),
     running: true,
     model: "claude-opus-5-5[1m]",
+    nextModel: "claude-opus-5-5[1m]",
     reasoningEffort: "high",
   },
   {
     ...session("mock-chat-2", "Draft launch email", "website-redesign"),
     unread: true,
     model: "gpt-5.6-sol",
+    nextModel: "gpt-5.6-sol",
     reasoningEffort: "xhigh",
   },
   { ...session("mock-chat-lisbon", "Lisbon flights"), triggerKind: "concierge", kind: "task" },

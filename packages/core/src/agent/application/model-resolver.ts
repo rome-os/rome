@@ -9,7 +9,6 @@ import type { AccountedProviderId, ModelAccountReports } from "../domain/model-a
 import type { CodexLogins } from "../domain/model-login.js";
 import type { DefaultProviders } from "./default-providers.js";
 import type { ModelProvider, ProviderId } from "../domain/model-port.js";
-import type { ModelTier } from "../domain/model-tier.js";
 import {
   resolveModel,
   type ModelResolutionFailure,
@@ -101,14 +100,16 @@ export interface ModelResolver {
   resolve(request: ModelResolutionRequest): Promise<ModelResolution>;
 }
 
-/** What a chat on Auto runs, for the model menu to name. */
-export interface AutoModelPreview {
+/** What an ask resolves to now, for the model menu to name. */
+export interface ModelPreview {
   /**
-   * The provider and model a tier that follows the default runs on now, or
-   * null when none can. It only reads: no limit check starts and no account
-   * is read again.
+   * The provider and model `request` runs on now, as `resolve` decides it,
+   * or null when none can. It only reads: no limit check starts and no
+   * account is read again.
    */
-  preview(tier: ModelTier): Promise<{ providerId: ProviderId; model: string } | null>;
+  preview(
+    request: ModelResolutionRequest,
+  ): Promise<{ providerId: ProviderId; model: string } | null>;
 }
 
 export interface CreateModelResolverOptions {
@@ -188,7 +189,7 @@ export const LIMIT_CHECK_MAX_MS = 30 * 60 * 1000;
 
 export function createModelResolver(
   options: CreateModelResolverOptions,
-): ModelResolver & AutoModelPreview {
+): ModelResolver & ModelPreview {
   const providers = new Map(options.providers.map((provider) => [provider.id, provider]));
   // One check of an unconfirmed usage limit per provider at a time: the turn
   // checking it, until it ends or the hold runs out.
@@ -282,13 +283,11 @@ export function createModelResolver(
       if (request.providerId) known(request.providerId);
       return decide(request, tierModels);
     },
-    async preview(tier) {
-      const tierModels = (await options.tierModels?.read()) ?? {};
+    async preview(request) {
+      const tierModels =
+        request.kind === "tier" ? ((await options.tierModels?.read()) ?? {}) : undefined;
       await options.defaults?.ready();
-      const outcome = resolveModel(
-        { kind: "tier", tier },
-        factsOf(options.accounts.read(), tierModels),
-      );
+      const outcome = resolveModel(request, factsOf(options.accounts.read(), tierModels));
       return outcome.ok ? { providerId: outcome.providerId, model: outcome.model } : null;
     },
   };

@@ -6,7 +6,6 @@ import { artifactOwnerId } from "@/lib/artifact-name";
 import { prettyAgentName } from "@/lib/agent-name";
 import { usePresentationMode } from "@/lib/presentation-mode";
 import { useSessionsChanged } from "@/lib/session-events";
-import { MODEL_CATALOG } from "@rome/api-types/models";
 
 export interface SessionIdentity {
   /**
@@ -19,8 +18,11 @@ export interface SessionIdentity {
   model: string | null;
   /** The model picked for this chat, or null when it follows its pin. */
   largeModelSelection: string | null;
-  /** The model Auto runs while the chat follows the default, as `followedSelectionOf` reads it. */
-  followedSelection: string | null;
+  /**
+   * The model the chat's next turn runs, as core names it: null when it
+   * cannot, undefined while unknown, as for a draft or from an older server.
+   */
+  nextModel: string | null | undefined;
   /** A fork chat promoted to a chat: it still runs on its branch. */
   isForkChat: boolean;
   /** Provider-reported effort of the session's last successful turn, or null when unknown. */
@@ -70,17 +72,6 @@ export function shownSelection(session: ChatSession | null | undefined): string 
   return session?.largeModelSelection ?? null;
 }
 
-/**
- * The model Auto runs in a chat that follows the default, or null: the
- * session's pin, the model its last turn ran, else the model Rome stored for
- * the chat. docs/concepts/sessions.md#model-pin
- */
-export function followedSelectionOf(session: ChatSession | null | undefined): string | null {
-  if (session?.followsDefault !== true) return null;
-  const pinned = MODEL_CATALOG.find((entry) => entry.modelId === session.model)?.id;
-  return pinned ?? session.largeModelSelection ?? null;
-}
-
 /** The pin a session reports, or null while it follows the default. */
 function pinnedModelOf(session: ChatSession | null | undefined) {
   return session?.followsDefault === false ? (session.pinnedModel ?? null) : null;
@@ -103,7 +94,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
   const sessionGeneration = useRef(0);
   const [model, setModel] = useState<string | null>(null);
   const [largeModelSelection, setLargeModelSelection] = useState<string | null>(null);
-  const [followedSelection, setFollowedSelection] = useState<string | null>(null);
+  const [nextModel, setNextModel] = useState<string | null | undefined>(undefined);
   const [isForkChat, setIsForkChat] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState<string | null>(null);
   const [sessionName, setSessionName] = useState<string | null>(null);
@@ -127,7 +118,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
       setPinnedAgentMention(null);
       setModel(null);
       setLargeModelSelection(null);
-      setFollowedSelection(null);
+      setNextModel(undefined);
       setIsForkChat(false);
       setReasoningEffort(null);
       setSessionName(null);
@@ -143,7 +134,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     setPinnedModel(null);
     setModel(null);
     setLargeModelSelection(null);
-    setFollowedSelection(null);
+    setNextModel(undefined);
     setIsForkChat(false);
     setReasoningEffort(null);
     // Drop the previous session's identity so it never shows under the new id.
@@ -161,7 +152,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setSessionName(session?.name ?? null);
         setModel(session?.model ?? null);
         setLargeModelSelection(shownSelection(session));
-        setFollowedSelection(followedSelectionOf(session));
+        setNextModel(session?.nextModel);
         setIsForkChat(!!session?.parentSessionId);
         setReasoningEffort(session?.reasoningEffort ?? null);
         setArchivedAt(session?.archivedAt ?? null);
@@ -195,7 +186,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
           setSettledSessionId(sessionId);
           setModel(null);
           setLargeModelSelection(null);
-          setFollowedSelection(null);
+          setNextModel(undefined);
           setIsForkChat(false);
           setReasoningEffort(null);
           setSessionName(null);
@@ -233,7 +224,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setSessionName(session?.name ?? null);
         setModel(session?.model ?? null);
         setLargeModelSelection(shownSelection(session));
-        setFollowedSelection(followedSelectionOf(session));
+        setNextModel(session?.nextModel);
         setIsForkChat(!!session?.parentSessionId);
         setReasoningEffort(session?.reasoningEffort ?? null);
         setArchivedAt(session?.archivedAt ?? null);
@@ -259,7 +250,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     if (session.id !== openSessionId.current) return;
     setModel(session.model ?? null);
     setLargeModelSelection(shownSelection(session));
-    setFollowedSelection(followedSelectionOf(session));
+    setNextModel(session?.nextModel);
     setPinnedModel(pinnedModelOf(session));
   }, []);
 
@@ -268,7 +259,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     sessionName,
     model,
     largeModelSelection,
-    followedSelection,
+    nextModel,
     isForkChat,
     reasoningEffort,
     pinnedAgentMention: presentationMode ? null : pinnedAgentMention,

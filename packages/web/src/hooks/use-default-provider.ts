@@ -3,7 +3,7 @@ import { emitSessionsChanged } from "@/lib/session-events";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DefaultModelProvider, ProviderFailureReason } from "@rome/api-types/chat";
 import { fetchJson } from "@/lib/fetch-json";
-import { canonicalModelSelection, MODEL_CATALOG, modelDisplayName } from "@rome/api-types/models";
+import { modelDisplayName } from "@rome/api-types/models";
 
 export type { DefaultModelProvider };
 
@@ -144,23 +144,14 @@ export function useProviderOutages() {
 }
 
 /**
- * The name of the model a chat on Auto runs: the chat's own, such as its pin
- * or a task chat's strength, while it is on the default provider; else the
- * one a new chat runs on the default. Null when Rome cannot name the
- * default's model.
- *
- * Known limits: right after the default moves to another provider, such a
- * chat names the default's model until its next turn picks the replacement;
- * on Rome credits every chat names the model a new chat runs.
+ * The name of the model a chat on Auto runs, as core names it: `nextModel`,
+ * the chat's next turn's, else, for a draft or before the chat is read, the
+ * one a new chat runs. Null when Rome cannot name it.
  */
-export function useAutoModelName(followedSelection?: string | null): string | null {
+export function useAutoModelName(nextModel?: string | null): string | null {
   const { data } = useDefaultProvider();
-  const autoModel = data?.autoModel;
-  if (!autoModel) return null;
-  const own = canonicalModelSelection(followedSelection);
-  const ownEntry = own ? MODEL_CATALOG.find((entry) => entry.id === own) : undefined;
-  if (ownEntry && ownEntry.providerId === data.provider) return ownEntry.name;
-  return modelDisplayName(autoModel);
+  const model = nextModel === undefined ? data?.autoModel : nextModel;
+  return model ? modelDisplayName(model) : null;
 }
 
 /** Signed-in providers, or null while the answer is unknown. */

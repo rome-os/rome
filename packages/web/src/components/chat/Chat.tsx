@@ -741,9 +741,8 @@ export function Chat({
   const {
     loading: sessionLoading,
     sessionName,
-    model,
     largeModelSelection: storedModelSelection,
-    followedSelection,
+    nextModel,
     isForkChat,
     pinnedAgentMention: identityAgentMention,
     archivedAt,
@@ -2752,10 +2751,8 @@ export function Chat({
   // holds while what it is handed keeps its identity.
   const composerModelSelection = useMemo(
     () =>
-      chatModelPickable
-        ? { value: chatModelValue, onChange: pickChatModel, followedSelection }
-        : undefined,
-    [chatModelPickable, chatModelValue, pickChatModel, followedSelection],
+      chatModelPickable ? { value: chatModelValue, onChange: pickChatModel, nextModel } : undefined,
+    [chatModelPickable, chatModelValue, pickChatModel, nextModel],
   );
   const stopComposerTurn = useCallback(() => void stopMessage(), [stopMessage]);
   useChatTabStatus(
@@ -3142,13 +3139,14 @@ export function Chat({
       ];
   const headerMenu: HeaderMenu = {
     sections: [opens, actions],
-    caption: model ? (
+    // The model the chat's next turn runs, as the model menu's Auto names it.
+    caption: nextModel ? (
       <span
         className="flex min-w-0 items-center gap-2"
-        title={t("chatHeader.lastModel", { model })}
+        title={t("chatHeader.nextModel", { model: modelDisplayName(nextModel) })}
       >
         <Cpu aria-hidden />
-        <span className="truncate">{modelDisplayName(model)}</span>
+        <span className="truncate">{modelDisplayName(nextModel)}</span>
       </span>
     ) : undefined,
   };
@@ -3666,7 +3664,7 @@ export function Chat({
                         chatName={isMainChat ? null : sessionName?.trim() || null}
                         modelSelection={
                           chatModelPickable
-                            ? { value: chatModelValue, onChange: pickChatModel, followedSelection }
+                            ? { value: chatModelValue, onChange: pickChatModel, nextModel }
                             : undefined
                         }
                       />

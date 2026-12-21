@@ -960,7 +960,7 @@
   "chatHeader": {
     "menu": "Chat menu",
     "project": "Project · {{name}}",
-    "lastModel": "Last answered by {{model}}"
+    "nextModel": "Answers next on {{model}}"
   },
   "taskLink": {
     "status": {

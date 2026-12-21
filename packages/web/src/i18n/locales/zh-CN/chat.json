@@ -960,7 +960,7 @@
   "chatHeader": {
     "menu": "聊天菜单",
     "project": "项目 · {{name}}",
-    "lastModel": "上次回答：{{model}}"
+    "nextModel": "下次回答：{{model}}"
   },
   "taskLink": {
     "status": {
