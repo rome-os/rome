@@ -321,7 +321,16 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
                   }
                   return withoutSessionActor(() => withTaskInputActor(source, chatId, body, send));
                 });
-              return Object.assign(sender, { isCurrent: () => !source || source.isCurrent() });
+              // Whether the turn still holds. A person's turn is stopped as any
+              // other even when its sends carry no actor, as a recovery turn's
+              // do; autonomous work goes on past its turn, as its sends do. A
+              // host with no liveness fact cannot tell, so it holds.
+              const turnHolds = source
+                ? source.isCurrent
+                : actor && isPerson(actor) && (turn.captureTaskInputLiveness || turn.live)
+                  ? sourceCurrent
+                  : () => true;
+              return Object.assign(sender, { isCurrent: turnHolds });
             },
           })) ?? [])
         : [];
