@@ -1948,7 +1948,7 @@ export function AiToolsPanel({
             variant="ghost"
             size="sm"
             onClick={() => void handleRefresh()}
-            disabled={refreshPending || loadingStatus}
+            disabled={refreshPending}
             className="text-muted-foreground"
           >
             {refreshPending ? (

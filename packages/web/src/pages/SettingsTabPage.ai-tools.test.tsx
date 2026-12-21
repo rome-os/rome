@@ -137,18 +137,13 @@ describe("AI Tools refresh", () => {
 
     nativeLogout = true;
     act(() => window.dispatchEvent(new Event("rome:ai-tools-changed")));
-    const button = screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    fireEvent.click(button);
-    expect(manual).not.toHaveBeenCalled();
-
-    await act(async () => status.resolve(ok({ codex: { loggedIn: false } })));
-    expect(button.disabled).toBe(false);
-    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Could not refresh AI tools. Please try again.",
     );
+    expect(manual).toHaveBeenCalledTimes(1);
+    await act(async () => status.resolve(ok({ codex: { loggedIn: false } })));
     expect(screen.queryByText("Connected")).toBeNull();
   });
 
@@ -622,26 +617,24 @@ describe("AI Tools refresh", () => {
     expect(document.activeElement).toBe(settingsButton);
   });
 
-  it("shows pending state and replaces the displayed provider state", async () => {
-    let resolveRefresh!: (response: Response) => void;
-    const refreshResponse = new Promise<Response>((resolve) => {
-      resolveRefresh = resolve;
-    });
+  it("lets manual refresh replace a stalled status read without restoring its old answer", async () => {
+    const status = Promise.withResolvers<Response>();
+    const manual = Promise.withResolvers<Response>();
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
       const url = String(input);
       if (url === "/api/ai-tools/status") {
-        return ok({ claude: { loggedIn: false }, codex: { loggedIn: false } });
+        return status.promise;
       }
       if (url === "/api/ai-tools/anthropic-compatible-providers") {
         return ok({ providers: [], configured: null });
       }
       if (url === "/api/ai-tools/refresh" && init?.method === "POST") {
-        return await refreshResponse;
+        return manual.promise;
       }
       return ok({});
     }) as typeof fetch);
 
-    render(<AiToolsPanel showUsage />);
+    const { client } = render(<AiToolsPanel showUsage />);
     const user = userEvent.setup();
     const refresh = await screen.findByRole("button", { name: "Refresh" });
     await user.click(refresh);
@@ -650,23 +643,27 @@ describe("AI Tools refresh", () => {
       ((await screen.findByRole("button", { name: "Refreshing…" })) as HTMLButtonElement).disabled,
     ).toBe(true);
 
-    resolveRefresh(
-      ok({
-        claude: { loggedIn: false, quotaExhausted: false },
-        codex: {
-          loggedIn: true,
-          quotaExhausted: false,
-          solAccess: true,
-          lunaAccess: true,
-          authMethod: "ChatGPT",
-        },
-      }),
-    );
+    const refreshed = {
+      claude: { loggedIn: false, quotaExhausted: false },
+      codex: {
+        loggedIn: true,
+        quotaExhausted: false,
+        solAccess: true,
+        lunaAccess: true,
+        authMethod: "ChatGPT",
+      },
+    };
+    manual.resolve(ok(refreshed));
 
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement).disabled).toBe(
       false,
     );
+    await act(async () =>
+      status.resolve(ok({ claude: { loggedIn: false }, codex: { loggedIn: false } })),
+    );
+    expect(await readAiToolsStatus(client, { fresh: false })).toEqual(refreshed);
+    expect(screen.getByText("Connected")).toBeTruthy();
   });
 
   it("shows a usage probe failure instead of an old percentage and recovers on refresh", async () => {

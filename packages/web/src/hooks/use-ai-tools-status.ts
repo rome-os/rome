@@ -6,6 +6,11 @@ import { useInvalidateDefaultProvider } from "./use-default-provider";
 const AI_TOOLS_STATUS_QUERY_KEY = ["ai-tools-status"] as const;
 const statusRevisions = new WeakMap<QueryClient, number>();
 
+function supersedeStatusReads(queryClient: QueryClient) {
+  statusRevisions.set(queryClient, (statusRevisions.get(queryClient) ?? 0) + 1);
+  void queryClient.cancelQueries({ queryKey: AI_TOOLS_STATUS_QUERY_KEY });
+}
+
 // How long one read of `/api/ai-tools/status` answers the next one that asks
 // for a shared read. The chat's AI tools card probes the status, then mounts
 // the panel, which reads it again on mount: within this window the panel takes
@@ -49,10 +54,11 @@ export function useNativeAiToolsChanges() {
   const invalidateDefaultProvider = useInvalidateDefaultProvider();
   useEffect(() => {
     const invalidate = () => {
-      statusRevisions.set(queryClient, (statusRevisions.get(queryClient) ?? 0) + 1);
-      const filters = { queryKey: AI_TOOLS_STATUS_QUERY_KEY };
-      void queryClient.cancelQueries(filters);
-      void queryClient.invalidateQueries({ ...filters, refetchType: "none" });
+      supersedeStatusReads(queryClient);
+      void queryClient.invalidateQueries({
+        queryKey: AI_TOOLS_STATUS_QUERY_KEY,
+        refetchType: "none",
+      });
       void invalidateDefaultProvider({ cancelInFlight: true });
     };
     // Invalidate before a mounted General panel handles the same event.
@@ -80,11 +86,13 @@ export function useAiToolsStatusRevision() {
 export function usePatchAiToolsStatus() {
   const queryClient = useQueryClient();
   return useCallback(
-    (patch: AiToolsStatusResponse) =>
-      queryClient.setQueryData<AiToolsStatusResponse>(AI_TOOLS_STATUS_QUERY_KEY, (prev) => ({
+    (patch: AiToolsStatusResponse) => {
+      supersedeStatusReads(queryClient);
+      return queryClient.setQueryData<AiToolsStatusResponse>(AI_TOOLS_STATUS_QUERY_KEY, (prev) => ({
         ...prev,
         ...patch,
-      })),
+      }));
+    },
     [queryClient],
   );
 }
