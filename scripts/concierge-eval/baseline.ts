@@ -180,7 +180,7 @@ async function playScenario(
   const turns = timedTurns(logsSince(startedAtIso)).filter((t) => t.chatId === chat.id);
   const messages = await api.messages(chat.id);
 
-  const { lines, saidAfter, cardsAfter, reactions } = transcriptOf(messages);
+  const { lines, saidAfter, cardsAfter, reactions, connectsAfter } = transcriptOf(messages);
   // A pasted preload would bury the answers the judge scores, so a setup
   // message is cut short; every other line, each answer included, stays whole.
   const setupLines = new Set(
@@ -197,6 +197,7 @@ async function playScenario(
     turns,
     saidAfter,
     cardsAfter,
+    connectsAfter,
     reactions,
     said: saidAfter.flat(),
     shown: [...saidAfter.flat(), ...cardsAfter.flat()],

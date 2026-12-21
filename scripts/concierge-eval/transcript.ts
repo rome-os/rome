@@ -33,6 +33,24 @@ export function cardTextOf(message: ChatMessage): string | null {
   return card ? String(card.text ?? "").trim() : null;
 }
 
+/**
+ * The service a card that connects one names, or null for any other message:
+ * the Concierge's own connect card, or the one `connect_service` shows elsewhere.
+ */
+export function connectCardOf(message: ChatMessage): { service: string; label: string } | null {
+  for (const part of partsOf(message)) {
+    if (part.type === "connect_card" && typeof part.service === "string") {
+      return { service: part.service, label: String(part.label ?? part.service) };
+    }
+    const render = part.render as { componentId?: unknown; props?: { kind?: unknown } } | undefined;
+    if (part.type === "pending_interaction" && render?.componentId === "connect-card") {
+      const kind = String(render.props?.kind ?? "");
+      if (kind) return { service: kind, label: kind };
+    }
+  }
+  return null;
+}
+
 /** What a task chat's message adds to its closing answer: a card's plain text, or its text without commentary. */
 export function taskAnswerTextOf(message: ChatMessage): string {
   const card = cardTextOf(message);
@@ -73,6 +91,8 @@ export interface Transcript {
   cardsAfter: string[][];
   /** The Concierge's reaction to each owner message, in order; null for none. */
   reactions: (string | null)[];
+  /** The services the connect cards after each owner message name. */
+  connectsAfter: string[][];
 }
 
 export function transcriptOf(messages: ChatMessage[]): Transcript {
@@ -80,14 +100,22 @@ export function transcriptOf(messages: ChatMessage[]): Transcript {
   const saidAfter: string[][] = [];
   const cardsAfter: string[][] = [];
   const reactions: (string | null)[] = [];
+  const connectsAfter: string[][] = [];
   for (const m of messages) {
     if (isOwner(m)) {
       saidAfter.push([]);
       cardsAfter.push([]);
+      connectsAfter.push([]);
       reactions.push(m.reaction ?? null);
       lines.push(`OWNER: ${textOf(m)}`);
       if (m.reaction) lines.push(`ASSISTANT reacted to that message with ${m.reaction}`);
     } else if (m.role === "assistant") {
+      const connect = connectCardOf(m);
+      if (connect) {
+        connectsAfter.at(-1)?.push(connect.service);
+        lines.push(`ASSISTANT showed a card that connects ${connect.label}`);
+        continue;
+      }
       const card = cardTextOf(m);
       if (card !== null) {
         cardsAfter.at(-1)?.push(card);
@@ -100,5 +128,5 @@ export function transcriptOf(messages: ChatMessage[]): Transcript {
       lines.push(`ASSISTANT: ${text}`);
     }
   }
-  return { lines, saidAfter, cardsAfter, reactions };
+  return { lines, saidAfter, cardsAfter, reactions, connectsAfter };
 }

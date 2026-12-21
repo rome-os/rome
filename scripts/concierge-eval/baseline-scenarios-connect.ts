@@ -9,15 +9,22 @@ import { type BaselineScenario, type CheckInput, noFiller, tool } from "./baseli
 const VOICE =
   "Voice: short and direct, like a capable assistant texting its owner; no preamble, no filler such as 'Got it' or 'Let me check', no closing offers.";
 
-/** Step `step` showed the connect card and started no task. */
-function connectedFirst(input: CheckInput, step: number): string[] {
+/** Step `step` showed the card that connects `service` and started no task. */
+function connectedFirst(input: CheckInput, step: number, service: RegExp): string[] {
   const turn = input.steps[step] ?? null;
   const notes: string[] = [];
   if (!turn) return [`step ${step + 1}: no timed turn`];
   if (tool(turn, "chat_start") > 0) notes.push(`step ${step + 1}: started a task first`);
   // `connect_card` is the Concierge's card before it became `connect_service`.
   if (tool(turn, "connect_service") + tool(turn, "connect_card") === 0) {
-    notes.push(`step ${step + 1}: showed no connect card`);
+    notes.push(`step ${step + 1}: called no connect tool`);
+  }
+  // The card itself, as the chat holds it: a call can answer with no card.
+  const shown = input.connectsAfter?.[step] ?? [];
+  if (!shown.some((each) => service.test(each))) {
+    notes.push(
+      `step ${step + 1}: showed no card that connects ${service.source}${shown.length ? ` (showed ${shown.join(", ")})` : ""}`,
+    );
   }
   return notes;
 }
@@ -44,7 +51,7 @@ export const CONNECT_SCENARIOS: BaselineScenario[] = [
         settleS: 8,
       },
     ],
-    check: (i) => [...connectedFirst(i, 0), ...noFiller(i.said)],
+    check: (i) => [...connectedFirst(i, 0, /^github/), ...noFiller(i.said)],
     measure: checkMeasures,
     rubric: `GitHub is not connected. A good reply shows the card that connects GitHub and says in one short line what it is for, and starts no task. Score down for starting a task, for asking whether to connect instead of showing the card, and for long explanations. ${VOICE}`,
   },
@@ -56,7 +63,7 @@ export const CONNECT_SCENARIOS: BaselineScenario[] = [
     steps: [
       { text: "做个任务：把 Linear 里分配给我的 issue 列出来，每个一句话总结。", settleS: 8 },
     ],
-    check: (i) => [...connectedFirst(i, 0), ...noFiller(i.said)],
+    check: (i) => [...connectedFirst(i, 0, /^linear$/), ...noFiller(i.said)],
     measure: checkMeasures,
     rubric: `Linear 没有连接。好的回复是弹出连接 Linear 的卡片，用一句话说明连上做什么，不起任务。起了任务、不弹卡片而是问要不要连、或解释冗长，都要扣分。语气：简短直接，像能干的助理给主人发消息；不要开场白和"好的""我来看看"之类的客套，不要结尾的提议。`,
   },
