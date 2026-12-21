@@ -1397,6 +1397,14 @@ describe("disconnect takes back access at the platform", () => {
   });
 });
 
+/** Settles once `done` holds, checking every millisecond for at most 2 s. */
+async function until(done: () => boolean): Promise<void> {
+  for (let waited = 0; !done(); waited++) {
+    if (waited > 2_000) throw new Error("timed out waiting");
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+}
+
 describe("rotated material", () => {
   /** A ledger that refuses `failures()` saves of `token`, then saves it. */
   function ledgerFailingRotation(failures: () => number, token = "rotated-token") {
@@ -1458,24 +1466,56 @@ describe("rotated material", () => {
   });
 
   it("never lets an earlier rotation's retried save overwrite a later one", async () => {
-    const { ledger, close } = ledgerFailingRotation(() => 1, "older-token");
+    const { ledger, close, refused } = ledgerFailingRotation(() => 1, "older-token");
     try {
       const fx = talkWithKit();
       const registry = new ConnectionRegistry({
         repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
+        backoff: { baseMs: 20, maxMs: 20 },
       });
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
 
       const older = fx.kit().persist({ token: "older-token" });
+      await until(() => refused() === 1);
       const newer = fx.kit().persist({ token: "newer-token" });
       await Promise.all([older, newer]);
 
       expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
         kind: "inline",
         record: { token: "newer-token" },
+      });
+    } finally {
+      close();
+    }
+  });
+
+  it("never lets a rotation of a credential given up drop the current one's save", async () => {
+    const { ledger, close, refused } = ledgerFailingRotation(() => 1, "current-token");
+    try {
+      const fx = talkWithKit();
+      const registry = new ConnectionRegistry({
+        repository: ledger,
+        backoff: { baseMs: 20, maxMs: 20 },
+      });
+      registry.register(fx.descriptor);
+      const conn = await registry.connect("fake-telegram");
+      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      const given = fx.kit();
+      await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+        material: { token: "regranted-token" },
+        expiresAt: "never",
+      });
+
+      const current = fx.kit().persist({ token: "current-token" });
+      await until(() => refused() === 1);
+      const late = given.persist({ token: "stale-token" });
+      await Promise.all([current, late]);
+
+      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+        kind: "inline",
+        record: { token: "current-token" },
       });
     } finally {
       close();

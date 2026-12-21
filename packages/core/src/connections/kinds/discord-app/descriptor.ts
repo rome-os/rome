@@ -238,6 +238,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           // after it forgot this instance (a disconnect, or its daily check),
           // which the grant then keeps. A failure keeps the stored key, which
           // still checks what the mailbox holds.
+          let refreshing: Promise<void> | null = null;
           const refresh = async () => {
             const depositUrl = await deps.depositUrl();
             if (!depositUrl) return;
@@ -317,15 +318,19 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
                   headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
                 ),
               );
-              void refresh().then(readBindings);
+              refreshing = refresh();
+              void refreshing.then(readBindings);
               rereading = setInterval(() => void readBindings(), SERVERS_REREAD_MS);
               rereading.unref?.();
             },
-            stop() {
+            // A key the Worker made anew at start is saved before it stops:
+            // the Worker has already retired the old one.
+            async stop() {
               if (rereading) clearInterval(rereading);
               rereading = null;
               unregister?.();
               unregister = null;
+              await refreshing;
             },
             // A bot bound nowhere hears nothing, so it needs adding to a
             // server before it is of use (docs/design/connections.md). Each

@@ -398,6 +398,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
           // after it forgot this instance, which the grant then keeps. A
           // failure to reach it keeps the stored key, which still checks what
           // the mailbox holds.
+          let refreshing: Promise<void> | null = null;
           const refresh = async () => {
             const depositUrl = await deps.depositUrl();
             if (!depositUrl) return;
@@ -477,14 +478,17 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               unregister = kit.registerMailboxReader((request) => adapter.read(request));
               // Last, so the first frame the mailbox delivers finds the ingress.
               releaseMailbox = deps.claimMailbox?.() ?? null;
-              void refresh();
+              refreshing = refresh();
             },
-            stop() {
+            // A key the Worker made anew at start is saved before it stops:
+            // the Worker has already retired the old one.
+            async stop() {
               unregister?.();
               unregister = null;
               releaseMailbox?.();
               releaseMailbox = null;
               adapter.stop();
+              await refreshing;
             },
             async send(chatId, message) {
               try {

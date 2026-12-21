@@ -461,7 +461,9 @@ export interface Talker extends TalkFeatures {
   communities?(): Community[];
   /** Stop the transport. May return a promise the runtime awaits on graceful
    *  shutdown (`ConnectionRegistry.stopAll`) so in-flight sends / long-poll
-   *  drain before the process exits; relock teardown does NOT await it. */
+   *  drain before the process exits; relock teardown does NOT await it.
+   *  A talker that rotated material settles only once that material is
+   *  saved (`kit.persist`): the platform has already retired the old. */
   stop(): void | Promise<void>;
   send(chatId: ChatId, msg: OutgoingMessage): Promise<MessageReceipt>;
 }

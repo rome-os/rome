@@ -176,6 +176,47 @@ describe("Rome's Discord bot connection", () => {
     );
   });
 
+  it("stops only once a key the Worker made anew at start is saved", async () => {
+    let save!: () => void;
+    const saving = new Promise<void>((resolve) => {
+      save = resolve;
+    });
+    let asked = false;
+    const kit = {
+      connectionId: "conn-1",
+      persist: async () => {
+        asked = true;
+        await saving;
+      },
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({
+        connect: async () => ({ botId: "1", botUsername: "Rome", depositKey: "key-2" }),
+      }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    talker.start(
+      () => Promise.resolve(),
+      () => {},
+    );
+    while (!asked) await new Promise((resolve) => setTimeout(resolve, 0));
+    let stopped = false;
+    const stopping = Promise.resolve(talker.stop()).then(() => {
+      stopped = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(stopped).toBe(false);
+    save();
+    await stopping;
+    expect(stopped).toBe(true);
+  });
+
   it("reads its requests from the mailbox, and keeps a key the Worker made anew on start", async () => {
     const persisted: unknown[] = [];
     let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;

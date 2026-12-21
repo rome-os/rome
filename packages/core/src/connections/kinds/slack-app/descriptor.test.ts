@@ -336,6 +336,37 @@ describe("the Slack app talker", () => {
     expect(claims).toBe(0);
   });
 
+  it("stops only once a key the Worker gave at start is saved", async () => {
+    let save!: () => void;
+    const saving = new Promise<void>((resolve) => {
+      save = resolve;
+    });
+    const asked = rs.fn();
+    const k = kit({
+      persist: async () => {
+        asked();
+        await saving;
+      },
+    });
+    const talker = descriptor({
+      cloud: cloud({ connect: async () => ({ depositKey: "key-2", workspaces: [WORKSPACE] }) }),
+    }).capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, k.kit);
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    await rs.waitFor(() => expect(asked).toHaveBeenCalled());
+    let stopped = false;
+    const stopping = Promise.resolve(talker?.stop()).then(() => {
+      stopped = true;
+    });
+    await settle();
+    expect(stopped).toBe(false);
+    save();
+    await stopping;
+    expect(stopped).toBe(true);
+  });
+
   it("keeps a new deposit key the Worker gives, and checks deposits with it", async () => {
     const c = cloud({
       connect: rs.fn(async () => ({ depositKey: "key-2", workspaces: [WORKSPACE] })),

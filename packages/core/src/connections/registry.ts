@@ -1122,7 +1122,7 @@ class ConnectionImpl implements Connection {
 
   /** In a turn: a capability built on the credential `ticket` rotated its
    *  material. Saved in place: no capability is rebuilt. */
-  private async rotate(ticket: number, material: SecretRecord): Promise<void> {
+  private async rotate(ticket: number, material: SecretRecord, order: number): Promise<void> {
     await this.handle(
       { type: "rotated", ticket },
       {
@@ -1130,6 +1130,7 @@ class ConnectionImpl implements Connection {
           const next: Credential = { material, expiresAt: this.cred?.expiresAt ?? "never" };
           await this.replaceGrant((current) => ({ ...current, credential: toPersisted(next) }));
           this.cred = next;
+          this.savedRotation = { ticket, order };
         },
       },
     );
@@ -1594,9 +1595,11 @@ class ConnectionImpl implements Connection {
     }
   }
 
-  /** The material a capability rotated last; an earlier rotation's save
-   *  that has not landed yet ends without writing. */
-  private latestRotation: SecretRecord | null = null;
+  /** Counts rotations in the order capabilities make them. */
+  private rotations = 0;
+  /** The rotation whose material is stored, by its credential's ticket. A
+   *  save of earlier material for that credential ends without writing. */
+  private savedRotation: { ticket: number; order: number } | null = null;
 
   /** The kit a capability built on the credential `ticket` gets. persist
    *  saves rotated material as a turn of the group's mailbox, and tries a
@@ -1609,14 +1612,16 @@ class ConnectionImpl implements Connection {
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       persist: (material: SecretRecord) => {
-        this.latestRotation = material;
+        const order = ++this.rotations;
         return this.registry.besideGroup(
           this.connectionKind,
           saveUntilLanded(
             () =>
               this.registry.inGroup(this.connectionKind, async () => {
-                // A later rotation supersedes this one, and saves itself.
-                if (this.latestRotation === material) await this.rotate(ticket, material);
+                // Newer material of this credential is stored already.
+                const saved = this.savedRotation;
+                if (saved?.ticket === ticket && saved.order > order) return;
+                await this.rotate(ticket, material, order);
               }),
             this.registry.getBackoff(),
             (error) =>
