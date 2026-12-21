@@ -1598,14 +1598,14 @@ class ConnectionImpl implements Connection {
    *  ticket, holding the latest material that credential's capability made. */
   private readonly rotatedSaves = new Map<
     number,
-    { material: SecretRecord; landed: Promise<void> }
+    { material: SecretRecord; landed: Promise<void>; wake: () => void }
   >();
 
   /** The kit a capability built on the credential `ticket` gets. persist
    *  saves rotated material as a turn of the group's mailbox, and tries a
    *  failed save again until it lands. While Rome stops it waits at most
-   *  {@link STOP_TIMEOUT_MS} for that: the next boot finds the old material
-   *  refused at its first use, and the connection broken. */
+   *  {@link STOP_TIMEOUT_MS} for that: the next boot starts from the old
+   *  material, which the platform may refuse. */
   private makeKit(ticket: number): RuntimeKit {
     return {
       connectionId: this.id,
@@ -1616,9 +1616,17 @@ class ConnectionImpl implements Connection {
         const pending = this.rotatedSaves.get(ticket);
         if (pending) {
           pending.material = material;
+          // Tried at once, not after the wait a failed save left.
+          pending.wake();
           return pending.landed;
         }
-        const save = { material, landed: Promise.resolve() };
+        let wake!: () => void;
+        const sleeping = () =>
+          new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+        let woken = sleeping();
+        const save = { material, landed: Promise.resolve(), wake: () => wake() };
         this.rotatedSaves.set(ticket, save);
         save.landed = this.registry
           .besideGroup(
@@ -1639,7 +1647,12 @@ class ConnectionImpl implements Connection {
               (error) =>
                 this.log.warn("rotated material was not saved; trying again", {
                   connectionId: this.id,
-                  error: errMsg(error),
+                  // The store's own message may quote the material it was writing.
+                  error: causeOf(error),
+                }),
+              () =>
+                woken.then(() => {
+                  woken = sleeping();
                 }),
             ),
           )
@@ -1801,6 +1814,16 @@ class AuthStateImpl implements AuthState {
 
 function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** What failed, by the innermost error's name and code only: a store's
+ *  message may quote what it was writing, such as a credential. */
+function causeOf(err: unknown): string {
+  let inner = err;
+  while (inner instanceof Error && inner.cause instanceof Error) inner = inner.cause;
+  if (!(inner instanceof Error)) return typeof inner;
+  const { code } = inner as { code?: unknown };
+  return typeof code === "string" ? `${inner.name} ${code}` : inner.name;
 }
 
 /** Whether `work` settles within `ms`. It goes on alone when it does not. */

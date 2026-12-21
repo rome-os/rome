@@ -1526,6 +1526,73 @@ describe("rotated material", () => {
     }
   });
 
+  it("tries newer material at once, not after the wait a failed save left", async () => {
+    let down = true;
+    const { ledger, close, refused } = ledgerFailingRotation(() => (down ? Infinity : 0), "");
+    try {
+      const fx = talkWithKit();
+      const registry = new ConnectionRegistry({
+        repository: ledger,
+        backoff: { baseMs: 60_000, maxMs: 60_000 },
+      });
+      registry.register(fx.descriptor);
+      const conn = await registry.connect("fake-telegram");
+      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+
+      const older = fx.kit().persist({ token: "rotated-1" });
+      await until(() => refused() === 1);
+      down = false;
+      // Well inside the minute the failed save waits.
+      await fx.kit().persist({ token: "rotated-2" });
+      await older;
+
+      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+        kind: "inline",
+        record: { token: "rotated-2" },
+      });
+    } finally {
+      close();
+    }
+  });
+
+  it("logs a failed save without what the store said about the material", async () => {
+    const { db, close } = createTestDb();
+    let refused = 0;
+    class QuotingLedger extends DrizzleConnectionsRepository {
+      override save(...args: Parameters<DrizzleConnectionsRepository["save"]>) {
+        const material = args[1].grant.credential?.material;
+        if (material?.kind === "inline" && material.record.token === "secret-key" && !refused++) {
+          throw new Error("Failed query: insert ... params: secret-key", {
+            cause: new Error("disk full"),
+          });
+        }
+        super.save(...args);
+      }
+    }
+    const logged: unknown[] = [];
+    const record = (...args: unknown[]) => void logged.push(args);
+    const logger = { debug: record, info: record, warn: record, error: record } as never;
+    try {
+      const fx = talkWithKit();
+      const registry = new ConnectionRegistry({
+        repository: new QuotingLedger(db),
+        backoff: { baseMs: 1, maxMs: 1 },
+        logger,
+      });
+      registry.register(fx.descriptor);
+      const conn = await registry.connect("fake-telegram");
+      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+
+      await fx.kit().persist({ token: "secret-key" });
+
+      expect(refused).toBe(2);
+      expect(JSON.stringify(logged)).toContain("rotated material was not saved");
+      expect(JSON.stringify(logged)).not.toContain("secret-key");
+    } finally {
+      close();
+    }
+  });
+
   it("never lets a rotation of a credential given up drop the current one's save", async () => {
     const { ledger, close, refused } = ledgerFailingRotation(() => 1, "current-token");
     try {
