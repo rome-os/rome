@@ -564,6 +564,23 @@
     <string name="shared_links_load_failed">无法加载链接。</string>
     <string name="shared_chat">分享的聊天</string>
     <string name="shared_links_actions">%1$s 的操作</string>
+    <string name="shared_file">分享的文件</string>
+    <string name="shared_link_file">文件</string>
+    <string name="shared_link_chat">聊天</string>
+    <string name="output_copy_link">复制分享链接</string>
+    <string name="output_update_link">分享最新版本</string>
+    <string name="output_share_title">分享 %1$s？</string>
+    <string name="output_share_body">拿到链接的任何人都能免登录打开这个文件当前版本的副本。之后修改文件不会影响这份副本。</string>
+    <string name="output_share_confirm">分享并复制链接</string>
+    <string name="output_update_title">分享 %1$s 的最新版本？</string>
+    <string name="output_update_body">拿到链接的人看到的还是之前分享的版本，这个文件之后改过。确认后，他们用同一个链接打开就是最新版本。</string>
+    <string name="output_stop_title">停止分享 %1$s？</string>
+    <string name="output_stop_body">拿到链接的人都将无法再打开，副本也会删除。再次分享会生成新链接。</string>
+    <string name="output_link_copied">已复制链接</string>
+    <string name="output_link_updated">已分享最新版本，链接已复制</string>
+    <string name="output_share_stopped">已停止分享</string>
+    <string name="output_share_failed">无法分享这个文件。</string>
+    <string name="output_stop_failed">无法停止分享这个文件。</string>
 
     <!-- The app's update from its GitHub releases (ui/UpdateSheet.kt). -->
     <string name="update_title">Rome %1$s</string>

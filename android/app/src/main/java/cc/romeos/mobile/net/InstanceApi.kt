@@ -618,8 +618,26 @@ class InstanceApi(
         }
     }
 
-    /** Every live share link of the signed-in person, across their chats. */
-    suspend fun shares(): List<ChatShareLink> = RomeJson.decodeFromString(call("/chat/shares"))
+    /** Every live share link of the signed-in person, across their chats, without a kind this build does not know. */
+    suspend fun shares(): List<ChatShareLink> = RomeJson.decodeFromString<List<ChatShareLink>>(call("/chat/shares")).filter { it.known }
+
+    /**
+     * `POST /chat/sessions/:id/outputs/:outputId/share`: makes a link to the output's file, or
+     * with `update` gives the file's link a copy of the file as it is now, keeping its address.
+     * A plain share of a file that already has a link answers 409 with that link, which comes
+     * back as it is. docs/domains/chats.md#share-link
+     */
+    suspend fun shareOutput(chatId: String, outputId: String, update: Boolean): OutputShareResult {
+        val body = JsonObject(mapOf("update" to JsonPrimitive(update)))
+        val text = try {
+            call("/chat/sessions/${seg(chatId)}/outputs/${seg(outputId)}/share", "POST", body)
+        } catch (e: ApiException) {
+            if (e.status != 409 || update) throw e
+            val link = runCatching { (RomeJson.parseToJsonElement(e.body) as? JsonObject)?.get("link") }.getOrNull() ?: throw e
+            return runCatching { RomeJson.decodeFromJsonElement(OutputShareResult.serializer(), link) }.getOrElse { throw e }
+        }
+        return RomeJson.decodeFromString(text)
+    }
 
     /** Stops a share link from opening. */
     suspend fun revokeShare(id: String) {

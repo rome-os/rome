@@ -348,7 +348,33 @@ data class ChatOutput(
     /** `/api/...` route of the file's bytes; null when it cannot be read. */
     val contentUrl: String? = null,
     val thumbnailUrl: String? = null,
+    /**
+     * Its file may get a share link: it can be served, is not in memory, and a shown copy names
+     * the file it copied. Null from a server that shares no files.
+     */
+    val shareable: Boolean? = null,
+    /** Its file's live share link; null while it has none, and from a server that shares no files. */
+    val share: OutputShare? = null,
 )
+
+/** The live share link of an output's file. docs/domains/chats.md#share-link */
+@Serializable
+data class OutputShare(
+    /** The link's id, which `DELETE /chat/shares/:id` revokes. */
+    val id: String,
+    /** `/share/<token>`, on the instance. */
+    val url: String,
+    /** The file differs from the copy the link opens, so updating the link would show something new. */
+    val stale: Boolean = false,
+)
+
+/**
+ * The answer of `POST /chat/sessions/:id/outputs/:outputId/share`, or the link a 409 carries:
+ * the file's link, new or given a fresh copy. Only the fields the app reads; the wire type is
+ * `packages/api-types/src/shares.ts`.
+ */
+@Serializable
+data class OutputShareResult(val id: String, val url: String)
 
 @Serializable
 data class OutputFrom(val chatId: String, val name: String = "")
@@ -653,7 +679,10 @@ data class RomeCreditsResponse(val credits: Credits? = null) {
 @Serializable
 data class TeamMembers(val cloudEmailAccess: List<String> = emptyList(), val joined: List<String>? = null)
 
-/** A chat's share link (`GET /chat/shares`): what it opens, its title, and the chat it was made from as named now. */
+/**
+ * A share link (`GET /chat/shares`) to some turns of a chat or to one file of its outputs: what
+ * it opens, its title (a file link's is the file's name), and the chat it was made from as named now.
+ */
 @Serializable
 data class ChatShareLink(
     val id: String,
@@ -663,7 +692,15 @@ data class ChatShareLink(
     val chatId: String? = null,
     /** The chat's name now; the main Chat's is "Chat". */
     val chatName: String? = null,
-)
+    /** `chat` or `file`; null from a server that shares chats only. */
+    val kind: String? = null,
+) {
+    /** It opens one file, not turns of a chat. */
+    val isFile: Boolean get() = kind == "file"
+
+    /** A kind this build knows, which it lists; a link of another is left out. */
+    val known: Boolean get() = kind == null || kind == "chat" || kind == "file"
+}
 
 /**
  * One hit of `GET /chat/sessions/search`: a chat and its newest message that holds every word
