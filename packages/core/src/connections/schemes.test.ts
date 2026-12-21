@@ -18,7 +18,7 @@ describe("pasted", () => {
 
 describe("romeCloudOAuth", () => {
   it("answers fix from renew when no refresh is wired", async () => {
-    const scheme = romeCloudOAuth({ provider: "github" });
+    const scheme = romeCloudOAuth({});
     await expect(
       scheme.renew({
         material: { accessToken: "gho_x", refreshToken: "ghr_y" },
@@ -30,7 +30,7 @@ describe("romeCloudOAuth", () => {
   it("renews through the wired refresh with the credential's refresh token", async () => {
     const next = { material: { accessToken: "shpat_new" }, expiresAt: new Date(0) };
     const refresh = rs.fn(async () => next);
-    const scheme = romeCloudOAuth({ provider: "shopify", refresh });
+    const scheme = romeCloudOAuth({ refresh });
 
     await expect(
       scheme.renew({
@@ -43,7 +43,7 @@ describe("romeCloudOAuth", () => {
 
   it("answers fix when the credential carries no refresh token", async () => {
     const refresh = rs.fn(async () => ({ material: {}, expiresAt: "never" as const }));
-    const scheme = romeCloudOAuth({ provider: "shopify", refresh });
+    const scheme = romeCloudOAuth({ refresh });
 
     await expect(
       scheme.renew({ material: { accessToken: "shpat_old" }, expiresAt: new Date(0) }),

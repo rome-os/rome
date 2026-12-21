@@ -1587,9 +1587,8 @@ class ConnectionImpl implements Connection {
   }
 
   /** Null when the kind took back the access or holds nothing to take back;
-   *  otherwise why it failed or did not answer in time, which is logged. The
-   *  time limit covers resolving the material too. A take-back that runs out
-   *  of time never calls the kind later, and the kind's signal aborts, so it
+   *  otherwise why it failed or did not answer in time, which is logged. A
+   *  take-back that runs out of time never calls the kind later, and the kind's signal aborts, so it
    *  changes nothing at the platform once the connection is gone. */
   private async takeBack(): Promise<string | null> {
     const onDisconnect = this.descriptor.onDisconnect;
@@ -1600,10 +1599,10 @@ class ConnectionImpl implements Connection {
       const held = await this.store.grantOf(this.id);
       if (!held?.credential) return null;
       const { material } = fromPersisted(held.credential);
-      const taking = (async () => {
-        if (stop.signal.aborted) return;
-        await onDisconnect({ material, profile: held.profile ?? {} }, { signal: stop.signal });
-      })();
+      const taking = onDisconnect(
+        { material, profile: held.profile ?? {} },
+        { signal: stop.signal },
+      );
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           stop.abort();

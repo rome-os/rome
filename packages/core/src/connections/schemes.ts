@@ -35,7 +35,6 @@ export function pasted(setup?: AuthScheme["setup"]): AuthScheme {
  * never reaches `renew()` at all.
  */
 export function romeCloudOAuth(opts: {
-  provider: string;
   /** Exchange a refresh token for a renewed credential through Rome Cloud. */
   refresh?: (refreshToken: string) => Promise<Credential>;
 }): AuthScheme {
