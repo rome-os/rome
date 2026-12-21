@@ -5,6 +5,7 @@ import {
   readdirSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -15,7 +16,7 @@ import { sql } from "drizzle-orm";
 import type { ChatOutputsResponse } from "@rome/api-types/chat-outputs";
 import type { ShareLinkSummary, SharedFilePayload } from "@rome/api-types/shares";
 import { runWithSessionActor } from "../../access/session-actor.js";
-import { storeAssetBytes, storeAssetFromPath } from "../../assets/store.js";
+import { MAX_ASSET_BYTES, storeAssetBytes, storeAssetFromPath } from "../../assets/store.js";
 import { getAssetsDir, getProfileMemoryDir } from "../../paths.js";
 import { buildTestDeps, createTestDb, type TestDb, type TestDeps } from "../../test/helpers.js";
 import { asGuardian } from "../../test/signed-in.js";
@@ -326,6 +327,14 @@ describe("File links", () => {
     expect(updated.status).toBe(200);
     // This chat's shown copy is older than the link's: nothing to update.
     expect(await outputNamed("chart.png")).toMatchObject({ share: { stale: false } });
+  });
+
+  it("offers no Share for a file larger than a copy may be", async () => {
+    const video = join(projects, "demo", "talk.mp4");
+    writeFileSync(video, "");
+    truncateSync(video, MAX_ASSET_BYTES + 1);
+    await record("w8", video);
+    expect(await outputNamed("talk.mp4")).toMatchObject({ shareable: false, share: null });
   });
 
   it("shares a shown copy as its own copy, which updating leaves alone", async () => {

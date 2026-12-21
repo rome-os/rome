@@ -4,7 +4,7 @@ import { setImmediate as nextTick } from "node:timers/promises";
 import type { ChatOutputDto, ChatOutputSource } from "@rome/api-types/chat-outputs";
 import type { OutputShareRefusal } from "@rome/api-types/shares";
 import { describeFile } from "@rome/api-types/file-kinds";
-import { openRegularFile, resolveShowablePath } from "../../assets/store.js";
+import { MAX_ASSET_BYTES, openRegularFile, resolveShowablePath } from "../../assets/store.js";
 import { sha256OfFile } from "../../lib/file-hash.js";
 import { createLogger } from "../../logger.js";
 import { getAssetsDir, getProfileMemoryDir, getProjectsRoot } from "../../paths.js";
@@ -526,7 +526,7 @@ export class ChatOutputs {
         outputUrl && THUMBNAIL_IMAGE_TYPES.has(described.mimeType)
           ? `${outputUrl}/thumbnail`
           : null,
-      shareable: served !== null && shareKey !== null,
+      shareable: served !== null && shareKey !== null && !(await this.tooLargeToShare(served)),
       share: link
         ? {
             id: link.id,
@@ -547,6 +547,16 @@ export class ChatOutputs {
    * time, which a copy or a checkout changes with the same bytes. False when
    * the file is gone or the link does not say what it copied.
    */
+  /** Whether the file at `served` is larger than a share link's copy may be. */
+  private async tooLargeToShare(served: string | null): Promise<boolean> {
+    if (!served) return false;
+    try {
+      return (await stat(served)).size > MAX_ASSET_BYTES;
+    } catch {
+      return false;
+    }
+  }
+
   private async changedSince(served: string | null, link: OutputLiveLink): Promise<boolean> {
     if (!served || link.sourceHash === null) return false;
     try {
