@@ -145,6 +145,7 @@ async function approved(
   signal: AbortSignal,
 ): Promise<SlackAppWorkspace> {
   const boundAt = new Map(before.map((workspace) => [workspace.teamId, workspace.boundAt]));
+  const until = Date.now() + approval.limitMs;
   const poll = Effect.tryPromise(() => cloud.workspaces(signal)).pipe(
     Effect.map((now) => now.find((w) => w.boundAt > (boundAt.get(w.teamId) ?? 0))),
     Effect.catch(({ cause }) => {
@@ -155,14 +156,12 @@ async function approved(
       return Effect.succeed(undefined);
     }),
     Effect.delay(approval.pollMs),
-    Effect.repeat({ until: (added) => added !== undefined }),
-    Effect.timeoutOrElse({
-      duration: approval.limitMs,
-      orElse: () =>
-        Effect.fail(new Error("Slack was not added. Press Connect again when you are ready.")),
-    }),
+    // A poll asked before the deadline counts, however late it is answered.
+    Effect.repeat({ until: (added) => added !== undefined || Date.now() >= until }),
   );
-  return (await runtime.runPromise(poll, { signal })) as SlackAppWorkspace;
+  const added = await runtime.runPromise(poll, { signal });
+  if (!added) throw new Error("Slack was not added. Press Connect again when you are ready.");
+  return added;
 }
 
 /**

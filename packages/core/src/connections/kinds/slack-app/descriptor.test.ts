@@ -187,6 +187,20 @@ describe("connecting Rome's Slack app (R1)", () => {
     ).rejects.toThrow(/was not added/);
   });
 
+  it("takes an approval that a poll asked before the deadline answers after it", async () => {
+    const late = cloud({}, [[]]);
+    late.workspaces = rs
+      .fn<SlackAppCloud["workspaces"]>()
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 40, [WORKSPACE])));
+    const grant = await makeSlackAppSetup({
+      cloud: late,
+      depositUrl: async () => DEPOSIT_URL,
+      approval: { pollMs: 1, limitMs: 20 },
+    })(interaction().interact, ctx);
+    expect(grant.profile).toMatchObject({ teamId: WORKSPACE.teamId });
+  });
+
   it("waits for a mailbox before asking Slack", async () => {
     const c = cloud();
     await expect(setup(c, null)(interaction().interact, ctx)).rejects.toThrow(

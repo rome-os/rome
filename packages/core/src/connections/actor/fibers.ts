@@ -22,7 +22,11 @@ export function makeFiberRuntime(): ManagedRuntime.ManagedRuntime<never, never> 
 
 const sleeper = makeFiberRuntime();
 
-/** Resolves after `ms`, or rejects once `signal` aborts. */
-export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return sleeper.runPromise(Effect.sleep(ms), signal ? { signal } : undefined);
+/** Resolves after `ms`, or rejects with `signal`'s reason once it aborts. */
+export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  try {
+    await sleeper.runPromise(Effect.sleep(ms), signal ? { signal } : undefined);
+  } catch (error) {
+    throw signal?.aborted ? signal.reason : error;
+  }
 }
