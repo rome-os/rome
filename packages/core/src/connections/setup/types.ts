@@ -194,7 +194,7 @@ export interface SetupContext {
   /** The setup's cancellation signal — aborts when the guardian cancels. */
   readonly signal: AbortSignal;
   /** The setup renews a connection that already names its account. Another
-   *  account would end that connection and start a new one, so a flow that
+   *  account would be refused, so a flow that
    *  always creates a new account offers only the existing one's credentials
    *  here. */
   readonly renewing?: boolean;

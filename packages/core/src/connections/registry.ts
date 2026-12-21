@@ -1020,8 +1020,8 @@ class ConnectionImpl implements Connection {
     return { ended: this.ending?.promise ?? Promise.resolve({}) };
   }
 
-  /** In a turn: the connection is removed with no disconnect operation (an
-   *  account switch, or remove()). Its capabilities stop, and whatever it
+  /** In a turn: the connection is removed with no disconnect operation
+   *  (remove()). Its capabilities stop, and whatever it
    *  waits for is dropped when it comes. */
   end(): void {
     this.enter({ phase: "unauthorized" });
