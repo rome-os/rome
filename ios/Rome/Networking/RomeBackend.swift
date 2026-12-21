@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// One search hit from `GET /chat/sessions/search`.
 struct SearchHit: Codable, Identifiable, Hashable, Sendable {
@@ -301,6 +302,7 @@ protocol RomeBackend: AnyObject, Sendable {
 }
 
 @MainActor
+@Observable
 final class LiveBackend: RomeBackend {
     let client: APIClient
     let events: LiveEventSource

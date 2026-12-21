@@ -13,6 +13,7 @@ import { RomeShellLayout } from "./shell/RomeShellLayout";
 import { useHostNavigation } from "./hooks/use-host-navigation";
 import { useAppRemixResume } from "./hooks/use-app-remix-resume";
 import { useCloudLoginReturn } from "./hooks/use-cloud-login-return";
+import { useNativeAiToolsChanges } from "./hooks/use-ai-tools-status";
 import { useGuardianLanguageSync } from "./hooks/use-guardian-language-sync";
 import { useSettingsBackdrop } from "./hooks/use-settings-backdrop";
 import { useSettingsPrerender } from "./lib/settings-prerender";
@@ -90,6 +91,7 @@ export default function App({ pendingChatDrafts }: { pendingChatDrafts?: Promise
   // One root-level bridge turns SDK `navigateRome`/`startChat` events into
   // react-router navigations for every surface (shell, full-mode apps, auth).
   useHostNavigation();
+  useNativeAiToolsChanges();
   const { backdrop, hideBackdrop, settingsOpen, close: closeSettings } = useSettingsBackdrop();
   const resumeRemix = useAppRemixResume();
   const cloudLoginReturn = useCloudLoginReturn();

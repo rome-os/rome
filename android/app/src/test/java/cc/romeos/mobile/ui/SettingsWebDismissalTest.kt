@@ -6,16 +6,24 @@ import android.os.Looper
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
+import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.settings.AiModelStore
 import cc.romeos.mobile.settings.SettingsWebSupport
 import java.time.Duration
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.After
@@ -124,6 +132,31 @@ class SettingsWebDismissalTest {
         assertFalse(shadowOf(web).wasDestroyCalled())
         main.idleFor(Duration.ofMillis(1))
         assertTrue(shadowOf(web).wasDestroyCalled())
+    }
+
+    @Test fun aChatDefaultSwitchNotifiesTheVisibleSettingsPageWhenItCompletes() = runTest {
+        val session = session()
+        val api = InstanceApi(session)
+        val aiModel = AiModelStore(api, backgroundScope)
+        val (settings, web) = openSettings(session)
+        backgroundScope.launch { aiModel.accountChanges.drop(1).collect { settings.refreshAiTools() } }
+        try {
+            runCurrent()
+            server.enqueue(MockResponse.Builder().body("{}").bodyDelay(100, TimeUnit.MILLISECONDS).build())
+            val switching = async {
+                api.switchProviderFailure("card", JsonObject(mapOf("makeDefault" to JsonPrimitive(true))))
+            }
+            runCurrent()
+            assertEquals(0, aiModel.accountRevision)
+            assertNotNull(settings.shown)
+
+            assertFalse(switching.await())
+            runCurrent()
+            assertEquals(1, aiModel.accountRevision)
+            assertTrue(shadowOf(web).lastEvaluatedJavascript.contains("rome:ai-tools-changed"))
+        } finally {
+            settings.dispose()
+        }
     }
 
     private fun session() = InstanceSession(server.url("/").toString(), "fixture", renew = { null })

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import Rome
 
@@ -75,6 +76,24 @@ import Testing
         #expect(!workspace.aiModel.showsUsage)
     }
 
+    @Test func aChatDefaultSwitchNotifiesTheObservedSettingsRevision() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SettingsMarkerResponse.self]
+        let client = APIClient(origin: URL(string: "https://switch.rome.test")!, token: { "test" }, configuration: configuration)
+        let backend = LiveBackend(client: client)
+        let model = AIModelStore(backend: backend)
+        try await confirmation { changed in
+            withObservationTracking {
+                #expect(model.accountRevision == 0)
+            } onChange: {
+                changed()
+            }
+            let refreshed = try await backend.switchProviderFailure(messageId: "card", change: .object(["makeDefault": .bool(true)]))
+            #expect(!refreshed)
+            #expect(model.accountRevision == 1)
+        }
+    }
+
     @Test func aForegroundRetryRecoversTheGuardianInTheStartedWorkspace() async {
         let backend = FakeBackend()
         backend.identity = .failure(APIError.network)
@@ -126,6 +145,13 @@ private final class SettingsMarkerResponse: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         let url = request.url!
+        if url.host() == "switch.rome.test", url.path.hasSuffix("/provider-failures/card/switch") {
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data("{}".utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let supported: Bool
         if url.host() == "upgraded.rome.test", url.path == "/native-settings-prerender.txt" {
             supported = Self.lock.withLock {

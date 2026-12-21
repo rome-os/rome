@@ -1,8 +1,10 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { fetchJson } from "@/lib/fetch-json";
+import { useInvalidateDefaultProvider } from "./use-default-provider";
 
 const AI_TOOLS_STATUS_QUERY_KEY = ["ai-tools-status"] as const;
+const statusRevisions = new WeakMap<QueryClient, number>();
 
 // How long one read of `/api/ai-tools/status` answers the next one that asks
 // for a shared read. The chat's AI tools card probes the status, then mounts
@@ -28,8 +30,11 @@ export async function readAiToolsStatus<T = AiToolsStatusResponse>(
   { fresh }: { fresh: boolean },
 ): Promise<T> {
   if (fresh) {
+    const revision = statusRevisions.get(queryClient);
     const status = await fetchStatus<T>();
-    queryClient.setQueryData(AI_TOOLS_STATUS_QUERY_KEY, status);
+    if (statusRevisions.get(queryClient) === revision) {
+      queryClient.setQueryData(AI_TOOLS_STATUS_QUERY_KEY, status);
+    }
     return status;
   }
   return queryClient.fetchQuery({
@@ -37,6 +42,23 @@ export async function readAiToolsStatus<T = AiToolsStatusResponse>(
     queryFn: ({ signal }) => fetchStatus<T>(signal),
     staleTime: SHARED_READ_MS,
   });
+}
+
+export function useNativeAiToolsChanges() {
+  const queryClient = useQueryClient();
+  const invalidateDefaultProvider = useInvalidateDefaultProvider();
+  useEffect(() => {
+    const invalidate = () => {
+      statusRevisions.set(queryClient, (statusRevisions.get(queryClient) ?? 0) + 1);
+      const filters = { queryKey: AI_TOOLS_STATUS_QUERY_KEY };
+      void queryClient.cancelQueries(filters);
+      void queryClient.invalidateQueries({ ...filters, refetchType: "none" });
+      void invalidateDefaultProvider({ cancelInFlight: true });
+    };
+    // Invalidate before a mounted General panel handles the same event.
+    window.addEventListener("rome:ai-tools-changed", invalidate, true);
+    return () => window.removeEventListener("rome:ai-tools-changed", invalidate, true);
+  }, [invalidateDefaultProvider, queryClient]);
 }
 
 /** `readAiToolsStatus` bound to the dashboard's query client. */

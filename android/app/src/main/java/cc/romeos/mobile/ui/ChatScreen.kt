@@ -139,7 +139,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
         }
     }
     LaunchedEffect(settingsWeb) {
-        workspace.aiModel.nativeAccountChanges.drop(1).collect { settingsWeb.refreshAiTools() }
+        workspace.aiModel.accountChanges.drop(1).collect { settingsWeb.refreshAiTools() }
     }
     LifecycleStartEffect(settingsWeb, canPrepareSettings) {
         val preparation = if (canPrepareSettings) scope.launch {

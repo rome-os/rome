@@ -6,6 +6,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { type ReactNode, useEffect } from "react";
 import { MemoryRouter, Outlet, useLocation } from "react-router-dom";
 import { useChatDraft } from "@/components/chat/composer/use-chat-draft";
+import { readAiToolsStatus } from "@/hooks/use-ai-tools-status";
 import { markSessionRead } from "@/lib/chat-api";
 import {
   currentAuthEpoch,
@@ -187,6 +188,45 @@ it("saves the selected language once prepared Settings is visible", async () => 
     ),
   );
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
+});
+
+it("reads fresh AI status on returning to General after a native logout on Connections", async () => {
+  const connected = { codex: { loggedIn: true } };
+  const loggedOut = { codex: { loggedIn: false } };
+  const stale = Promise.withResolvers<Response>();
+  let reads = 0;
+  const { client } = openPhoneSettings("/settings/general?romePrerender=1", {
+    reply(url) {
+      if (url !== "/api/ai-tools/status") return;
+      reads++;
+      if (reads === 2) return stale.promise;
+      return Response.json(reads === 1 ? connected : loggedOut);
+    },
+  });
+  await screen.findByLabelText("Settings section");
+  expect(await readAiToolsStatus(client, { fresh: false })).toEqual(connected);
+  const previous = readAiToolsStatus(client, { fresh: true });
+
+  act(() => {
+    window.dispatchEvent(new Event("rome:settings-open"));
+    window.dispatchEvent(
+      new CustomEvent("rome:host-navigate", { detail: { path: "/settings/connections" } }),
+    );
+  });
+  expect(screen.getByLabelText("Settings section").textContent).toBe("/settings/connections");
+  act(() => window.dispatchEvent(new Event("rome:ai-tools-changed")));
+  stale.resolve(Response.json(connected));
+  await previous;
+  expect(reads).toBe(2);
+
+  act(() =>
+    window.dispatchEvent(
+      new CustomEvent("rome:host-navigate", { detail: { path: "/settings/general" } }),
+    ),
+  );
+  expect(screen.getByLabelText("Settings section").textContent).toBe("/settings/general");
+  expect(await readAiToolsStatus(client, { fresh: false })).toEqual(loggedOut);
+  expect(reads).toBe(3);
 });
 
 it("waits for the saved draft if prepared Settings closes before drafts load", async () => {

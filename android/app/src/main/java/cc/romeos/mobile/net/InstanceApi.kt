@@ -7,13 +7,13 @@ import cc.romeos.mobile.settings.LanguageSync
 import java.io.File
 import java.io.IOException
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -124,8 +124,12 @@ class InstanceApi(
     private val language: () -> String = { LanguageSync.code(Locale.getDefault().language) },
 ) : UpgradeBackend {
     val originUrl: HttpUrl = session.origin.toHttpUrl()
-    private val failureDefaultChanges = AtomicInteger()
-    internal val failureDefaultRevision: Int get() = failureDefaultChanges.get()
+    private val _aiAccountRevision = MutableStateFlow(0)
+    internal val aiAccountRevision = _aiAccountRevision.asStateFlow()
+
+    internal fun aiAccountChanged() {
+        _aiAccountRevision.update { it + 1 }
+    }
 
     /** Every request to the Rome, the live socket's too, waits for a held session to open. */
     val http: OkHttpClient = client.newBuilder().addInterceptor(session.gate).build()
@@ -466,7 +470,7 @@ class InstanceApi(
     suspend fun switchProviderFailure(messageId: String, change: JsonObject): Boolean {
         val refreshed = ((RomeJson.parseToJsonElement(call("/ai-tools/provider-failures/${seg(messageId)}/switch", "POST", change)) as? JsonObject)
             ?.get("refreshed") as? JsonPrimitive)?.contentOrNull == "true"
-        if (!refreshed && change["makeDefault"] == JsonPrimitive(true)) failureDefaultChanges.incrementAndGet()
+        if (!refreshed && change["makeDefault"] == JsonPrimitive(true)) aiAccountChanged()
         return refreshed
     }
 
