@@ -55,6 +55,7 @@ function operations(overrides: Partial<ConnectionToolDeps> = {}) {
     all: rs.fn(() => [connection]),
     getDescriptor: rs.fn(() => ({ label: "Slack", onDisconnect: async () => {} }) as never),
     disconnect: rs.fn(async () => ({})),
+    inPlaceOf: (id: string) => id,
   };
   // Access's record, which the wiring hands in.
   const trusted = new Set<string>();

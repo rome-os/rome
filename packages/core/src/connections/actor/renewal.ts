@@ -1,0 +1,64 @@
+// One renewal of a connection's credential, as it runs beside the mailbox:
+// the platform's answer, retried while the platform cannot answer.
+
+import { Effect, Option, Schedule } from "effect";
+import { RenewalUnavailable } from "../errors.js";
+import type { Credential } from "../types.js";
+
+export type RenewalOutcome =
+  | { readonly answer: "renewed"; readonly credential: Credential }
+  | { readonly answer: "refused"; readonly reason: string }
+  | { readonly answer: "unavailable"; readonly reason: string };
+
+/** Tries again this many times while the platform cannot answer, waiting
+ *  the first wait, then twice it, then four times it. */
+const RETRIES = 3;
+/** A renewal that has no answer by then counts as unavailable. */
+const ANSWER_LIMIT_MS = 30_000;
+
+/** Runs `renew`, the kind's renewer, until the platform answers. A renewer
+ *  that throws {@link RenewalUnavailable} could not reach it, and is tried
+ *  again after `firstWaitMs` (1 s in Rome: 1, 2, 4 s); any other throw, or a "needs-fix" answer, is a refusal. A renewal
+ *  with no answer after the retries, or within 30 s, is unavailable. */
+export function renewal(
+  renew: () => Promise<Credential | "needs-fix">,
+  firstWaitMs: number,
+): Effect.Effect<RenewalOutcome> {
+  const attempt = Effect.flatMap(
+    Effect.promise(() =>
+      renew().then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error }),
+      ),
+    ),
+    (tried): Effect.Effect<RenewalOutcome, RenewalUnavailable> => {
+      if (!("value" in tried)) {
+        if (tried.error instanceof RenewalUnavailable) return Effect.fail(tried.error);
+        return Effect.succeed({ answer: "refused", reason: errMsg(tried.error) });
+      }
+      if (tried.value === "needs-fix") {
+        return Effect.succeed({ answer: "refused", reason: "the platform asks for a new sign-in" });
+      }
+      return Effect.succeed({ answer: "renewed", credential: tried.value });
+    },
+  );
+  return attempt.pipe(
+    Effect.retry({ schedule: Schedule.exponential(firstWaitMs), times: RETRIES }),
+    Effect.catch((err: RenewalUnavailable) =>
+      Effect.succeed<RenewalOutcome>({ answer: "unavailable", reason: err.message }),
+    ),
+    Effect.timeoutOption(ANSWER_LIMIT_MS),
+    Effect.map(
+      Option.getOrElse(
+        (): RenewalOutcome => ({
+          answer: "unavailable",
+          reason: `no answer within ${ANSWER_LIMIT_MS / 1000}s`,
+        }),
+      ),
+    ),
+  );
+}
+
+function errMsg(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

@@ -435,7 +435,7 @@ describe("telegram_user probe → grant degradation (registry)", () => {
       // The status surface reads `degradedReason` off this — a non-empty reason
       // naming the credential rejection (the registry's renew-once-then-degrade
       // wording; a user session's renew can only answer "needs-fix").
-      expect(grant?.degraded?.reason).toContain("credential rejected");
+      expect(grant?.degraded?.reason).toContain("renewal refused");
       expect(grant?.degraded?.at).toBeInstanceOf(Date);
     } finally {
       clock.uninstall();

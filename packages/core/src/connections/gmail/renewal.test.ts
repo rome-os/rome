@@ -24,6 +24,8 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
   try {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
+      // Retries of a renewal Rome Cloud cannot answer wait 1, 2 and 4 ms.
+      backoff: { baseMs: 1, maxMs: 1 },
     });
     let offline = true;
     const refresh = rs.fn(async () => {
@@ -69,7 +71,8 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
     expect(await read.execute({ path: "/gmail/v1/users/me/profile" })).toMatchObject({
       status: "error",
     });
-    await rs.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    // The boot pass and the rejection each renew once and retry three times.
+    await rs.waitFor(() => expect(refresh).toHaveBeenCalledTimes(8));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(connection.state()).toBe("working");
     offline = false;

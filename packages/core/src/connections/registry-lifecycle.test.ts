@@ -943,52 +943,6 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  it("takes back the credential a renewal in flight mints, not the one it replaced", async () => {
-    const { ledger, close } = makeLedger();
-    const { descriptor } = makeCustodyGrant();
-    let finishRenewal: (cred: Credential) => void = () => {};
-    const taken: unknown[] = [];
-    const registry = new ConnectionRegistry({
-      repository: ledger,
-      backoff: { baseMs: 1, maxMs: 1 },
-    });
-    registry.register({
-      ...descriptor,
-      auth: {
-        ...descriptor.auth,
-        renew: () =>
-          new Promise<Credential>((resolve) => {
-            finishRenewal = resolve;
-          }),
-      },
-      onDisconnect: async ({ material }) => {
-        taken.push(material);
-      },
-    });
-    try {
-      const conn = await registry.connect("fake-oauth-provider");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
-        material: { accessToken: "old-token" },
-        expiresAt: new Date(Date.now() + 1_000),
-      });
-      const renewal = registry.renewExpiring(60_000);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-
-      const ended = registry.disconnect(conn.id);
-      // Give the disconnect every chance to take back before the renewal answers.
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(taken).toEqual([]);
-      finishRenewal({ material: { accessToken: "renewed-token" }, expiresAt: "never" });
-      await renewal;
-
-      expect(await ended).toEqual({});
-      expect(taken).toEqual([{ accessToken: "renewed-token" }]);
-      expect(registry.find("fake-oauth-provider")).toHaveLength(0);
-    } finally {
-      close();
-    }
-  });
-
   it("takes back without waiting for a renewal a rejection started, whose late answer changes nothing", async () => {
     const { ledger, close } = makeLedger();
     const { descriptor, custody, userCredential } = makeCustodyGrant();

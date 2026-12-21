@@ -46,6 +46,14 @@ function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** Settles once `done` holds, checking every millisecond for at most 2 s. */
+async function until(done: () => boolean): Promise<void> {
+  for (let waited = 0; !done(); waited++) {
+    if (waited > 2_000) throw new Error("timed out waiting");
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+}
+
 // A fresh drizzle-backed ledger per test.
 function makeLedger(): ConnectionsRepository {
   return new DrizzleConnectionsRepository(createTestDb().db);
@@ -67,7 +75,10 @@ function makeFailingLedger(shouldFail: (grant: GrantValue) => boolean): Connecti
 describe("registry faults", () => {
   it("keeps an unavailable fault renewal retryable, including after an expired-token read", async () => {
     const ledger = makeLedger();
-    const registry = new ConnectionRegistry({ repository: ledger });
+    const registry = new ConnectionRegistry({
+      repository: ledger,
+      backoff: { baseMs: 1, maxMs: 1 },
+    });
     const fx = makeRenewableAct();
     let unavailable = true;
     let calls = 0;
@@ -82,22 +93,25 @@ describe("registry faults", () => {
       material: { token: "expired" },
       expiresAt: new Date(0),
     });
+    // Each renewal tries once and again three times before it counts as
+    // unavailable.
     await registry.renewExpiring(60_000);
+    expect(calls).toBe(4);
     expect(conn.auth.grants().user).toBe("authorized");
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
       fx.actorFactory.instances.at(-1)!.state.nextInvokeError = new CredentialRejected();
       await expect(conn.act!.invoke({ operation: "read" })).rejects.toBeInstanceOf(
         CredentialRejected,
       );
+      await until(() => calls === 4 + 4 * attempt);
       await flush();
       expect(conn.auth.grants().user).toBe("authorized");
       expect(conn.act).not.toBeNull();
     }
-    expect(calls).toBe(3);
     unavailable = false;
     await registry.renewExpiring(60_000);
     expect(conn.auth.grants().user).toBe("authorized");
-    expect(calls).toBe(4);
+    expect(calls).toBe(13);
     expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
       kind: "inline",
       record: { token: "renewed" },

@@ -22,14 +22,16 @@ export type DisconnectOutcome =
  * left open, is cancelled first, so it cannot bring the access back after the
  * disconnect. A fix that finished on another account as the cancel landed
  * ended this connection and started one to that account; the disconnect ends
- * that one, since it is the access the guardian asked to take away.
+ * that one, since it is the access the guardian asked to take away, as it
+ * does when that fix finished before the disconnect came.
  */
 export async function disconnectConnection(
-  registry: Pick<ConnectionRegistry, "all" | "disconnect">,
+  registry: Pick<ConnectionRegistry, "all" | "disconnect" | "inPlaceOf">,
   setups: Pick<SetupManager, "cancelActive"> | undefined,
   connectionId: string,
 ): Promise<DisconnectOutcome> {
-  const found = registry.all().find((c) => c.id === connectionId);
+  const current = registry.inPlaceOf(connectionId);
+  const found = registry.all().find((c) => c.id === current);
   if (!found) return { status: "not-found" };
   let target = found.id;
   for (const grant of setups ? Object.keys(found.auth.grants()) : []) {

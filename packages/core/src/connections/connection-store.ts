@@ -101,8 +101,9 @@ export class ConnectionStore implements ConnectionsRepository {
     if (!saved) return;
     this.see(saved);
     // A change the copies do not show, such as the account a boot pass
-    // records, writes none.
-    if (!copied) await this.follow(new Set([saved.connectionKind]));
+    // records, writes none. The copies follow without being waited for, as
+    // after a transaction; settled() waits.
+    if (!copied) void this.follow(new Set([saved.connectionKind]));
   }
 
   /** Brings the copies of every kind in `kinds` in step with what is kept,
@@ -115,6 +116,12 @@ export class ConnectionStore implements ConnectionsRepository {
   /** Settles once every copy asked for so far is written or cleared. */
   async settled(): Promise<void> {
     await Promise.all(this.chains.values());
+  }
+
+  /** Settles once every copy of `connectionKind` asked for so far is written
+   *  or cleared. */
+  async settledFor(connectionKind: string): Promise<void> {
+    await this.chains.get(sharingOf(connectionKind).join("+"));
   }
 
   private see(connection: StoredConnection): void {
@@ -146,7 +153,7 @@ export class ConnectionStore implements ConnectionsRepository {
   private follow(kinds: Set<string>): Promise<void> {
     const sharers = new Map<string, readonly string[]>();
     for (const kind of kinds) {
-      const sharing = [kind, ...(KIND_EXCLUDES[kind] ?? [])].sort();
+      const sharing = sharingOf(kind);
       if (sharing.some((k) => this.custodyOf(k))) sharers.set(sharing.join("+"), sharing);
     }
     return Promise.all(
@@ -187,6 +194,12 @@ export class ConnectionStore implements ConnectionsRepository {
       await clearing?.clear().catch(() => {});
     }
   }
+}
+
+/** The kinds whose copies `connectionKind` shares: itself and those it
+ *  excludes. */
+function sharingOf(connectionKind: string): readonly string[] {
+  return [connectionKind, ...(KIND_EXCLUDES[connectionKind] ?? [])].sort();
 }
 
 function isHeld(connection: StoredConnection): boolean {

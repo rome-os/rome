@@ -48,7 +48,7 @@ export interface ConnectionToolDeps {
     trust(installationId: string): Promise<void>;
     stopTrusting(installationId: string): Promise<void>;
   };
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "disconnect">;
+  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "disconnect" | "inPlaceOf">;
   /** The setups, so a disconnect cancels one still running on the connection. */
   setups?: Pick<SetupManager, "cancelActive">;
 }
