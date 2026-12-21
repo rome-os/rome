@@ -5,7 +5,7 @@ import type { ChatOutputDto, ChatOutputSource } from "@rome/api-types/chat-outpu
 import type { OutputShareRefusal } from "@rome/api-types/shares";
 import { describeFile } from "@rome/api-types/file-kinds";
 import { MAX_ASSET_BYTES, openRegularFile, resolveShowablePath } from "../../assets/store.js";
-import { sha256OfFile } from "../../lib/file-hash.js";
+import { differsFromCopy, sha256OfFile } from "../../lib/file-hash.js";
 import { createLogger } from "../../logger.js";
 import { getAssetsDir, getProfileMemoryDir, getProjectsRoot } from "../../paths.js";
 import type { BackfillMessage, ChatOutputRow, ChatOutputsRepository } from "./repository.js";
@@ -290,6 +290,58 @@ export class ChatOutputs {
     return routeLink("/memory", await this.realMemoryDir(), path) !== null;
   }
 
+  /**
+   * Project file `logicalPath` (`projects/<project>/<path>`, as the projects
+   * browser names it) as a share link copies it. `key` names the file as an
+   * output written there names it, so the two share one live link. Null when
+   * the path is not in the projects folder; a refusal, with that key, when the
+   * file may not be shared now.
+   */
+  async projectFileShareSource(
+    logicalPath: string,
+  ): Promise<
+    | (OutputShareSource & { refused?: undefined })
+    | { key: string; refused: OutputShareRefusal }
+    | null
+  > {
+    if (!logicalPath.startsWith("projects/")) return null;
+    const key = resolve(this.projectsRoot, logicalPath.slice("projects/".length));
+    if (this.projectLink(key) === null) return null;
+    let real: string;
+    try {
+      real = await realpath(key);
+    } catch {
+      return { key, refused: "missing" };
+    }
+    const refused = await this.projectCopyRefusal(real);
+    if (refused) return { key, refused };
+    // What the asset store will not copy, such as a credentials file, is refused here
+    // too, so the menu never offers a Share that cannot succeed.
+    try {
+      await resolveShowablePath(real, this.deps.roots?.showable);
+    } catch {
+      return { key, refused: "sensitive" };
+    }
+    try {
+      const info = await stat(real);
+      if (!info.isFile()) return { key, refused: "missing" };
+      if (info.size > MAX_ASSET_BYTES) return { key, refused: "too_large" };
+    } catch {
+      return { key, refused: "missing" };
+    }
+    return { path: real, name: basename(key), key };
+  }
+
+  /**
+   * Why a project file read at real path `real` may not be shared: it is in
+   * memory, or a link led it out of the projects folder.
+   */
+  async projectCopyRefusal(real: string): Promise<OutputShareRefusal | null> {
+    if (await this.inMemory(real)) return "memory";
+    const root = await realpath(this.projectsRoot).catch(() => this.projectsRoot);
+    return routeLink("/projects", root, real) === null ? "outside_projects" : null;
+  }
+
   /** The chat, its task chats, and the subagent sessions under each, by what they stand for. */
   private async sessionsOf(chatId: string, taskChats: readonly ChatOutputSource[]) {
     const task = new Map(taskChats.map((chat) => [chat.chatId, chat]));
@@ -541,12 +593,6 @@ export class ChatOutputs {
     };
   }
 
-  /**
-   * Whether the file at `served` differs from the copy `link` opens, by its
-   * bytes: a different size, else a different SHA-256. Never its modified
-   * time, which a copy or a checkout changes with the same bytes. False when
-   * the file is gone or the link does not say what it copied.
-   */
   /** Whether the file at `served` is larger than a share link's copy may be. */
   private async tooLargeToShare(served: string | null): Promise<boolean> {
     if (!served) return false;
@@ -557,15 +603,21 @@ export class ChatOutputs {
     }
   }
 
+  /**
+   * Whether the file at `path` differs from a link's copy (`differsFromCopy`),
+   * hashing it again only once it was written to, as the outputs list does.
+   */
+  changedSinceCopy(
+    path: string,
+    copy: { size: number | null; sourceHash: string | null },
+  ): Promise<boolean> {
+    return differsFromCopy(path, copy, (file, info) => this.hashOf(file, info));
+  }
+
+  /** Whether the file at `served` differs from the copy `link` opens (`differsFromCopy`). */
   private async changedSince(served: string | null, link: OutputLiveLink): Promise<boolean> {
-    if (!served || link.sourceHash === null) return false;
-    try {
-      const info = await stat(served);
-      if (link.size !== null && info.size !== link.size) return true;
-      return (await this.hashOf(served, info)) !== link.sourceHash;
-    } catch {
-      return false;
-    }
+    if (!served) return false;
+    return differsFromCopy(served, link, (path, info) => this.hashOf(path, info));
   }
 
   /**

@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rst
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 import { MemoryRouter } from "react-router-dom";
 import type { ChatOutputDto } from "@rome/api-types/chat-outputs";
 import { chatSessionTopicName, chatTasksTopicName } from "@rome/api-types/live-events";
@@ -45,6 +45,7 @@ rs.mock("@/components/file-browser-page", () => ({
     singleFile,
     embedded,
     logicalRootPath,
+    fileHeader,
   }: {
     apiBasePath: string;
     externalSelection: { path: string; type: string } | null;
@@ -53,6 +54,7 @@ rs.mock("@/components/file-browser-page", () => ({
     singleFile?: boolean;
     embedded?: boolean;
     logicalRootPath: string;
+    fileHeader?: (parts: { controls: ReactNode; actions: [] }) => ReactNode;
   }) => {
     // Mounts, not renders: a remount is what would drop the editor.
     useEffect(() => {
@@ -70,17 +72,21 @@ rs.mock("@/components/file-browser-page", () => ({
       };
     }, [leaveGuard]);
     return (
-      <div
-        data-testid="project-browser"
-        data-api={apiBasePath}
-        data-root={logicalRootPath}
-        data-type={externalSelection?.type}
-        data-autosave={autoSave === getProjectsAutoSavePolicy ? "projects" : "other"}
-        data-single={singleFile ? "yes" : "no"}
-        data-embedded={embedded ? "yes" : "no"}
-      >
-        {externalSelection?.path}
-      </div>
+      <>
+        {/* The host's header, with the editor's own parts. */}
+        {fileHeader?.({ controls: <button type="button">Save</button>, actions: [] })}
+        <div
+          data-testid="project-browser"
+          data-api={apiBasePath}
+          data-root={logicalRootPath}
+          data-type={externalSelection?.type}
+          data-autosave={autoSave === getProjectsAutoSavePolicy ? "projects" : "other"}
+          data-single={singleFile ? "yes" : "no"}
+          data-embedded={embedded ? "yes" : "no"}
+        >
+          {externalSelection?.path}
+        </div>
+      </>
     );
   },
 }));
@@ -1115,7 +1121,8 @@ describe("editing an output in the projects folder", () => {
   async function findEdit(user = userEvent.setup(), choose = true) {
     const menu = await openHeaderMenu(user);
     const edit = await within(menu).findByRole("menuitem", { name: "Edit" });
-    expect(menuItems(menu)[0]).toBe("Edit");
+    // Edit heads the menu, then Copy path and Download, as in every file's menu.
+    expect(menuItems(menu).slice(0, 3)).toEqual(["Edit", "Copy path", "Download"]);
     if (choose) await user.click(edit);
     else {
       await user.keyboard("{Escape}");
@@ -1221,6 +1228,10 @@ describe("editing an output in the projects folder", () => {
     // The preview is not drawn under it, and Done stands beside a menu without Edit.
     expect(screen.queryByText("hello")).toBeNull();
     expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+    // One header: the editor's Save sits in the output's own, beside Done.
+    expect(screen.getByRole("button", { name: "Save" }).parentElement).toBe(
+      screen.getByRole("button", { name: "Done" }).parentElement,
+    );
     expect(await editOffered()).toBe(false);
   });
 

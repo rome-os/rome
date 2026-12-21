@@ -125,6 +125,7 @@ function WidgetContent({
           dragging={dragging}
           placementId={widget.id}
           initialSelectedPath={widget.selectedPath}
+          chatId={sessionId}
         />
       );
     case "app":

@@ -2,16 +2,32 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useFileBrowserStore, useFileBrowserStoreApi } from "./store/context";
 import { SearchResults } from "./SearchResults";
-import { FileViewHeader, FileViewBody } from "./FileView";
+import { FileDetail } from "@/components/file-detail";
+import {
+  FileViewBody,
+  FileViewHeader,
+  type FileViewHeaderParts,
+  type HostFileActions,
+  FileViewHostHeader,
+} from "./FileView";
 import { HistoryPanel, HistoryMobileSheet } from "./HistoryPanel";
 
 interface ContentProps {
   folderPanel?: (props: { path: string }) => ReactNode;
   /** Always shown, with no way back to a file list that is not there. */
   singleFile?: boolean;
+  /** The file's header as the host draws it, with the file's own parts. */
+  fileHeader?: (parts: FileViewHeaderParts) => ReactNode;
+  /** What the host adds to the file's own header's ⋯ menu. */
+  useHostActions?: HostFileActions;
 }
 
-export function Content({ folderPanel, singleFile = false }: ContentProps) {
+export function Content({
+  folderPanel,
+  singleFile = false,
+  fileHeader,
+  useHostActions,
+}: ContentProps) {
   const { t } = useTranslation("files");
   const store = useFileBrowserStoreApi();
   const selectedPath = useFileBrowserStore((s) => s.selection.selectedPath);
@@ -47,18 +63,29 @@ export function Content({ folderPanel, singleFile = false }: ContentProps) {
       {showSearch ? (
         <SearchResults onMobileBack={handleMobileBack} />
       ) : selectedPath ? (
-        <>
-          <FileViewHeader
-            onMobileBack={singleFile ? undefined : handleMobileBack}
-            singleFile={singleFile}
-          />
-          <div className="flex flex-1 overflow-hidden">
+        <FileDetail
+          header={
+            fileHeader ? (
+              <FileViewHostHeader render={fileHeader} singleFile={singleFile} />
+            ) : (
+              <FileViewHeader
+                onMobileBack={singleFile ? undefined : handleMobileBack}
+                singleFile={singleFile}
+                useHostActions={useHostActions}
+              />
+            )
+          }
+        >
+          <div className="flex h-full overflow-hidden">
             <div className="flex-1 overflow-hidden">
               <FileViewBody />
             </div>
             {showHistory && <HistoryPanel />}
           </div>
-        </>
+        </FileDetail>
+      ) : fileHeader ? (
+        // The host's header stays while the file it chose loads.
+        <FileDetail header={fileHeader({ controls: null, actions: [] })}>{null}</FileDetail>
       ) : hasFolderPanel && selectedFolderPath ? (
         folderPanel!({ path: selectedFolderPath })
       ) : (

@@ -8,7 +8,7 @@ import { CONCIERGE_CHAT_ID } from "@/hooks/use-concierge";
 import { outputShareLinks, outputsOf } from "./chat-outputs";
 
 // Share links, held in memory: a chat's selected turns, frozen at share time,
-// or one of its outputs, read back on `/share/:token`. Mirrors
+// or one of its outputs or project files, read back on `/share/:token`. Mirrors
 // `/chat/sessions/:id/share`, the listing and the revoke in
 // packages/core/src/api/routes/webchat.ts, the output share in
 // chat-outputs.ts, and the public read in share.ts.
@@ -19,6 +19,8 @@ interface MockShare {
   payload: SharedChatPayload | SharedFilePayload;
   /** The output a file link copies. */
   outputId?: string;
+  /** The project file a file link copies, `projects/…`. */
+  projectPath?: string;
 }
 
 let nextToken = 1;
@@ -78,6 +80,36 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
     return id;
   };
 
+  /** The output written at project file `path`, which shares its one link. */
+  const outputAt = (chatId: string, path: string) =>
+    outputsOf(chatId).find((output) => output.link === `/${path}`);
+
+  /** Gives project file `path` a file link, or `existing` a new copy; answers the token. */
+  const shareProjectPath = (chatId: string, path: string, existing?: MockShare) => {
+    const id = existing?.payload.id ?? `mock-share-${nextToken++}`;
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const described = describeFile(name);
+    shares.set(id, {
+      sessionId: existing?.sessionId ?? chatId,
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+      projectPath: path,
+      payload: {
+        id,
+        kind: "file",
+        title: name,
+        file: {
+          name,
+          mimeType: described.mimeType,
+          fileKind: described.kind,
+          size: 1_024,
+          copiedAt: new Date().toISOString(),
+        },
+        contentUrl: `/api/projects/asset?path=${encodeURIComponent(path)}`,
+      },
+    });
+    return id;
+  };
+
   // The demo's trip plan was shared, then changed, so its menu offers Update.
   const plan = outputsOf(CONCIERGE_CHAT_ID).find((output) => output.id === "out-notes");
   if (plan && !outputShareLinks.has(plan.id)) {
@@ -101,6 +133,49 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
       const id = shareFile(chatId, output, existing);
       return HttpResponse.json(
         { id, url: `/share/${id}`, title: output.name, updated: Boolean(existing) },
+        { status: existing ? 200 : 201 },
+      );
+    }),
+    // A project file's link, from the chat whose Projects panel shows it.
+    // A file an output wrote there keeps that output's link.
+    http.get("/api/chat/sessions/:id/files/share", ({ params, request }) => {
+      const chatId = String(params.id);
+      const path = new URL(request.url).searchParams.get("path") ?? "";
+      if (!path.startsWith("projects/")) {
+        return HttpResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      const output = outputAt(chatId, path);
+      const own = [...shares.values()].find((share) => share.projectPath === path);
+      const share = output
+        ? (output.share ?? null)
+        : own
+          ? { id: own.payload.id, url: `/share/${own.payload.id}`, stale: false }
+          : null;
+      return HttpResponse.json({ shareable: true, reason: null, share });
+    }),
+    http.post("/api/chat/sessions/:id/files/share", async ({ params, request }) => {
+      const chatId = String(params.id);
+      const { path = "", update } = (await request.json().catch(() => ({}))) as {
+        path?: string;
+        update?: boolean;
+      };
+      if (!path.startsWith("projects/")) {
+        return HttpResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      const output = outputAt(chatId, path);
+      const existing = [...shares.values()].find((share) =>
+        output ? share.outputId === output.id : share.projectPath === path,
+      );
+      if (existing && !update) {
+        const link = { id: existing.payload.id, url: `/share/${existing.payload.id}` };
+        return HttpResponse.json({ error: "Already shared", link }, { status: 409 });
+      }
+      const id = output
+        ? shareFile(chatId, output, existing)
+        : shareProjectPath(chatId, path, existing);
+      const title = path.slice(path.lastIndexOf("/") + 1);
+      return HttpResponse.json(
+        { id, url: `/share/${id}`, title, updated: Boolean(existing) },
         { status: existing ? 200 : 201 },
       );
     }),
