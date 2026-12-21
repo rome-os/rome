@@ -386,6 +386,7 @@ describe("AI Tools refresh", () => {
     const afterEnv = { ANTHROPIC_BASE_URL: "https://new.example" };
     const warmProvider = Promise.withResolvers<Response>();
     const latestProvider = Promise.withResolvers<Response>();
+    const refresh = Promise.withResolvers<Response>();
     const warmList = () => ok({ providers, configured: { ...before, env: beforeEnv } });
     let providerReads = 0;
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -401,17 +402,25 @@ describe("AI Tools refresh", () => {
         });
       }
       if (url === "/api/ai-tools/refresh") {
-        return ok({
-          claude: { loggedIn: true, authMethod: "stored-compatible", anthropicCompatible: after },
-          codex: { loggedIn: false },
-        });
+        return refresh.promise;
       }
       return ok({ defaultProvider: null });
     });
     render(<AiToolsPanel />);
-    await screen.findByRole("button", { name: "Change" });
+    const change = await screen.findByRole("button", { name: "Change" });
     act(() => window.dispatchEvent(new Event("rome:settings-open")));
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(change.hasAttribute("disabled")).toBe(true);
+    await userEvent.click(change);
+    expect(screen.queryByRole("dialog", { name: "Other API providers" })).toBeNull();
+    await act(async () =>
+      refresh.resolve(
+        ok({
+          claude: { loggedIn: true, authMethod: "stored-compatible", anthropicCompatible: after },
+          codex: { loggedIn: false },
+        }),
+      ),
+    );
     await screen.findByRole("button", { name: "Refresh" });
     if (lateList) await act(async () => warmProvider.resolve(warmList()));
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
@@ -1416,6 +1425,7 @@ describe("AI Tools provider presentation", () => {
 
   it("edits a stored custom API token as a literal value", async () => {
     let savedBody: Record<string, unknown> | null = null;
+    let providerReads = 0;
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
       const url = String(input);
       if (url === "/api/ai-tools/status") {
@@ -1431,6 +1441,7 @@ describe("AI Tools provider presentation", () => {
         });
       }
       if (url === "/api/ai-tools/anthropic-compatible-providers") {
+        providerReads++;
         return ok({
           providers: [{ id: "custom", name: "Custom", kind: "custom" }],
           configured: {
@@ -1456,7 +1467,8 @@ describe("AI Tools provider presentation", () => {
     render(<AiToolsPanel showUsage />);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Change" }));
-    const json = screen.getByRole("textbox", { name: "Custom environment JSON" });
+    const json = await screen.findByRole("textbox", { name: "Custom environment JSON" });
+    expect(providerReads).toBe(2);
     expect((json as HTMLTextAreaElement).value).toContain('"ANTHROPIC_AUTH_TOKEN": "ark-key"');
     fireEvent.change(json, {
       target: { value: (json as HTMLTextAreaElement).value.replace("ep-one", "ep-two") },
@@ -1574,7 +1586,10 @@ describe("AI Tools Rome credits", () => {
     expect(screen.getByText("of $10.00")).toBeTruthy();
   });
 
-  it("keeps the manual credits balance when an older reveal read answers later", async () => {
+  it.each([
+    false,
+    true,
+  ])("keeps the latest successful credits result when an older read answers later (manual read failed=%s)", async (manualFailed) => {
     preparePhoneSettings();
     const revealRead = Promise.withResolvers<Response>();
     let creditReads = 0;
@@ -1586,7 +1601,8 @@ describe("AI Tools Rome credits", () => {
       if (url === "/api/ai-tools/rome-credits") {
         creditReads++;
         if (creditReads === 1) return new Response(null, { status: 503 });
-        return creditReads === 2 ? revealRead.promise : ok({ credits });
+        if (creditReads === 2) return revealRead.promise;
+        return manualFailed ? new Response(null, { status: 503 }) : ok({ credits });
       }
       return ok({ defaultProvider: null });
     });
@@ -1594,9 +1610,11 @@ describe("AI Tools Rome credits", () => {
     await screen.findAllByText("Not connected");
     act(() => window.dispatchEvent(new Event("rome:settings-open")));
     await waitFor(() => expect(creditReads).toBe(2));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(await screen.findByText("$7.42")).toBeTruthy();
-    await act(async () => revealRead.resolve(ok({ credits: null })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh" })));
+    expect(creditReads).toBe(3);
+    if (manualFailed) expect(screen.queryByText("$7.42")).toBeNull();
+    else expect(screen.getByText("$7.42")).toBeTruthy();
+    await act(async () => revealRead.resolve(ok({ credits: manualFailed ? credits : null })));
     expect(screen.getByText("$7.42")).toBeTruthy();
   });
 

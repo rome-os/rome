@@ -844,6 +844,7 @@ export function AiToolsPanel({
   const [fetchedRomeCredits, setRomeCredits] = useState<RomeCreditsView | null>();
   const [creditsReadFinished, setCreditsReadFinished] = useState(false);
   const creditsRequest = useRef(0);
+  const appliedCreditsRequest = useRef(0);
   const defaultDecision = useDefaultProvider({ refreshOnMount: true });
   const defaultProvider = defaultDecision.data;
   const waitingForDefault = !defaultDecision.isSuccess || defaultDecision.fetchStatus !== "idle";
@@ -856,9 +857,11 @@ export function AiToolsPanel({
   const fetchRomeCredits = useCallback(async () => {
     const request = ++creditsRequest.current;
     const credits = await readRomeCredits();
-    if (request !== creditsRequest.current) return;
-    if (credits !== undefined) setRomeCredits(credits);
-    setCreditsReadFinished(true);
+    if (credits !== undefined && request > appliedCreditsRequest.current) {
+      appliedCreditsRequest.current = request;
+      setRomeCredits(credits);
+    }
+    if (request === creditsRequest.current) setCreditsReadFinished(true);
   }, []);
 
   const fetchAnthropicProviders = useCallback(async () => {
@@ -1044,10 +1047,7 @@ export function AiToolsPanel({
     setAnthropicProviderMessage("");
     setSelectedAnthropicProvider("");
     setAnthropicProviderDialogOpen(true);
-    const needsEditableEnv =
-      configuredAnthropicProvider?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
-      configuredAnthropicProvider.env === undefined;
-    if (providerListStatus === "failed" || needsEditableEnv) void fetchAnthropicProviders();
+    void fetchAnthropicProviders();
   }
 
   function closeAnthropicProviderDialog() {
@@ -1471,6 +1471,7 @@ export function AiToolsPanel({
                   <Button
                     variant="outline"
                     className={AI_TOOL_ACTION_BUTTON_CLASS}
+                    disabled={refreshPending}
                     onClick={openAnthropicProviderDialog}
                   >
                     {t("aiTools.otherProviders.changeProvider")}
@@ -1493,6 +1494,7 @@ export function AiToolsPanel({
                       variant="outline"
                       className={AI_TOOL_ACTION_BUTTON_CLASS}
                       title={t("aiTools.otherProviders.apiProvidersTooltip")}
+                      disabled={refreshPending}
                       onClick={openAnthropicProviderDialog}
                     >
                       {t("aiTools.otherProviders.apiKey")}
@@ -1565,6 +1567,7 @@ export function AiToolsPanel({
                       variant="outline"
                       className={AI_TOOL_ACTION_BUTTON_CLASS}
                       title={t("aiTools.otherProviders.apiProvidersTooltip")}
+                      disabled={refreshPending}
                       onClick={openAnthropicProviderDialog}
                     >
                       {t("aiTools.otherProviders.apiKey")}
