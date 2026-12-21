@@ -60,7 +60,12 @@ export class SlackReadGate {
       Effect.andThen(ask),
       Effect.catchIf(
         (error) => error instanceof SlackTooSoonError,
-        (error) => Effect.andThen(wait((error as SlackTooSoonError).retryAfterMs), ask),
+        (error) => {
+          // The retry takes Slack's next turn: later reads book after it.
+          const retryAt = Date.now() + (error as SlackTooSoonError).retryAfterMs;
+          this.#nextAt = Math.max(this.#nextAt, retryAt + this.options.intervalMs);
+          return Effect.andThen(wait(retryAt - Date.now()), ask);
+        },
       ),
     );
     return runtime.runPromise(read, signal ? { signal } : undefined).catch((error: unknown) => {

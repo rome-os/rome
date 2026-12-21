@@ -6,7 +6,7 @@ import { type MailboxFrame, SlackAppAdapter } from "./slack-app.js";
 import { createSlackAppWebApi, ROME_CLOUD_UNAVAILABLE, type SlackAppWebApi } from "./web-api.js";
 import { slackMessage, type SlackWireMessage } from "./message.js";
 import { isSlackCredentialError, SlackApiError } from "../slack/slack.js";
-import { SlackReadGate } from "./read-gate.js";
+import { SlackReadGate, SlackTooSoonError } from "./read-gate.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import type { Message } from "../../message.js";
 import { RecordingStopped } from "../../types.js";
@@ -1573,6 +1573,33 @@ describe("Slack app reads Slack refused as too soon", () => {
 
     await expect(Promise.all([gate.run(page), gate.run(page)])).resolves.toEqual(["page", "page"]);
     expect(asked[1] - asked[0]).toBeGreaterThanOrEqual(300 - TIMER_SLACK_MS);
+  });
+
+  it("books the next read a turn after a retry Slack asked for, not after the first ask", async () => {
+    rs.useFakeTimers();
+    onTestFinished(() => {
+      rs.useRealTimers();
+    });
+    rs.setSystemTime(0);
+    const asked: number[] = [];
+    let refuse = true;
+    const page = async () => {
+      asked.push(Date.now());
+      if (refuse) {
+        refuse = false;
+        throw new SlackTooSoonError(5_000);
+      }
+      return "page";
+    };
+    const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
+
+    const first = gate.run(page);
+    await rs.advanceTimersByTimeAsync(10_000);
+    await expect(first).resolves.toBe("page");
+    const next = gate.run(page);
+    await rs.advanceTimersByTimeAsync(60_000);
+    await expect(next).resolves.toBe("page");
+    expect(asked).toEqual([0, 5_000, 65_000]);
   });
 
   it("refuses a read whose Retry-After would take it past its limit, without asking Slack again", async () => {
