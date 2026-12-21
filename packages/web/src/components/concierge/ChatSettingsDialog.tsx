@@ -176,7 +176,11 @@ export function ChatSettingsDialog({
         const picked = shownSelection(session) ?? DEFAULT_LARGE_MODEL_SELECTION;
         modelReadRef.current = picked;
         setModel(picked);
-        setReadModel({ value: picked, nextModel: session?.nextModel });
+        // A chat held on a provider shows Auto too: its Auto names none.
+        setReadModel({
+          value: picked,
+          nextModel: session?.followsDefault === false ? null : session?.nextModel,
+        });
       })
       .catch(() => {});
     getChatSettings(chatId)

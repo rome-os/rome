@@ -1017,6 +1017,26 @@ export class ConciergeService {
   }
 
   /**
+   * The model `connectionTurnSetup` runs a turn of chat on a connection
+   * `chat` on, read only: its owner's pick, else the strong model of the
+   * provider the chat runs on.
+   */
+  connectionModel(chat: {
+    type?: string;
+    id: string;
+    sourceChannel?: string | null;
+    sourceThreadId?: string | null;
+    largeModelSelection?: string | null;
+    largeModelSelectionBy?: string | null;
+  }): ModelSelectionId | null {
+    // The owner's pick stays: only Auto (none picked) is Rome's to choose.
+    const stored = chat.largeModelSelection;
+    if (chat.largeModelSelectionBy !== "auto" && isModelSelectionId(stored)) return stored;
+    const held = this.deps.chatProviders?.heldProvider(chatSessionKey(chat)) ?? null;
+    return this.taskModel("strong", held);
+  }
+
+  /**
    * What a Concierge turn in chat on a connection `chatId` takes from the
    * chat: its header (`connectionTurnHeader`), and the model it runs: the one
    * its owner picked in its Settings, else, as a topic chat's, the strong
@@ -1032,13 +1052,11 @@ export class ConciergeService {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (chat?.type !== "channel") return null;
     const opening = await this.connectionTurnHeader(chatId);
-    // The owner's pick stays: only Auto (none picked) is Rome's to choose.
     const stored = chat.largeModelSelection;
+    const model = this.connectionModel(chat);
     if (chat.largeModelSelectionBy !== "auto" && isModelSelectionId(stored)) {
-      return { opening, model: stored };
+      return { opening, model };
     }
-    const held = this.deps.chatProviders?.heldProvider(chatSessionKey(chat)) ?? null;
-    const model = this.taskModel("strong", held);
     if (stored !== model || chat.largeModelSelectionBy !== "auto") {
       await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, model, "auto");
     }

@@ -3451,7 +3451,11 @@ async function main() {
         claudeCompatible: async () =>
           modelAccounts.read().anthropic?.account.authMethod === "stored-compatible",
         agent: (agentName) => agentLoader.find(agentName)?.definition,
-        storedModel: (chat) => concierge.followingModel(chat) ?? chat.largeModelSelection ?? null,
+        // A chat on a connection runs what its connection's turn picks.
+        storedModel: (chat) =>
+          chat.type === "channel"
+            ? concierge.connectionModel(chat)
+            : (concierge.followingModel(chat) ?? chat.largeModelSelection ?? null),
         sessionPin: async (chat, agentName) => {
           const agent = agentLoader.find(agentName)?.name ?? agentName;
           const session = await sessionRepository.current(chatSessionKey(chat), agent);

@@ -762,6 +762,10 @@ export function Chat({
   // The open chat's model pick, shown as soon as the guardian makes it. It is
   // stored on the chat and the next turn runs on it.
   const [pickedModel, setPickedModel] = useState<{ sessionId: string; value: string } | null>(null);
+  // What Auto names: the model the next turn runs, only while the chat
+  // follows the default. A chat held on a provider shows Auto with no model of
+  // its own, and picking Auto lets it go, so it names none.
+  const autoNextModel = pinnedModel ? null : nextModel;
   const chatModelValue =
     (pickedModel && pickedModel.sessionId === mainSessionId ? pickedModel.value : null) ??
     storedModelSelection ??
@@ -2751,8 +2755,10 @@ export function Chat({
   // holds while what it is handed keeps its identity.
   const composerModelSelection = useMemo(
     () =>
-      chatModelPickable ? { value: chatModelValue, onChange: pickChatModel, nextModel } : undefined,
-    [chatModelPickable, chatModelValue, pickChatModel, nextModel],
+      chatModelPickable
+        ? { value: chatModelValue, onChange: pickChatModel, nextModel: autoNextModel }
+        : undefined,
+    [chatModelPickable, chatModelValue, pickChatModel, autoNextModel],
   );
   const stopComposerTurn = useCallback(() => void stopMessage(), [stopMessage]);
   useChatTabStatus(
@@ -3664,7 +3670,11 @@ export function Chat({
                         chatName={isMainChat ? null : sessionName?.trim() || null}
                         modelSelection={
                           chatModelPickable
-                            ? { value: chatModelValue, onChange: pickChatModel, nextModel }
+                            ? {
+                                value: chatModelValue,
+                                onChange: pickChatModel,
+                                nextModel: autoNextModel,
+                              }
                             : undefined
                         }
                       />
