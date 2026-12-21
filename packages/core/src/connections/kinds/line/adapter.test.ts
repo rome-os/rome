@@ -60,7 +60,6 @@ async function ingest(
   const read = await adapter.read(body, signature);
   if (read === "not_mine") return { status: 401 };
   if (read === "rejected") return { status: 400 };
-  if (read === "not_yet") return { status: 503 };
   try {
     for (const message of read.messages) await deliver(message);
   } catch {

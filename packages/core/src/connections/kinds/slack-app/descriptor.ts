@@ -25,7 +25,6 @@ import {
   type SlackAppWorkspace,
 } from "./rome-cloud.js";
 import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
-import { isDepositedFor } from "./deposit.js";
 import { SlackAppAdapter, type SlackAppAdapterConfig } from "./slack-app.js";
 import { romeCloudUnavailable, type SlackAppWebApi } from "./web-api.js";
 import type { SetupFn } from "../../setup/types.js";
@@ -113,11 +112,6 @@ function materialOf(material: unknown): SlackAppMaterial | null {
  *  not make: a token approved before the app asked for `reactions:write`, or
  *  a Worker that does not yet make Slack's reaction calls. */
 const REACTIONS_REFUSED = new Set(["missing_scope", "method_not_allowed"]);
-
-/** How long a start that could not learn the key waits before asking again,
- *  doubling up to the most. */
-export const KEY_RETRY_MS = 5_000;
-export const KEY_RETRY_MAX_MS = 5 * 60_000;
 
 /** How often the setup asks the Worker whether Slack's approve screen was
  *  passed, and for how long: Rome Cloud's link lasts ten minutes. */
@@ -413,22 +407,15 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               adapter.setDepositKey(depositKey);
             }
           };
-          // Whether Rome Cloud has said which key it signs with since start.
-          let keyConfirmed = false;
-          // Ended by stop: nothing asked after it lands.
+          // Ended by stop: nothing is asked after it, and a late answer is
+          // dropped.
           const life = new AbortController();
           const refresh = async () => {
+            const depositUrl = await deps.depositUrl();
+            if (!depositUrl || life.signal.aborted) return;
             try {
-              const depositUrl = await deps.depositUrl();
-              if (life.signal.aborted) return;
-              // With no mailbox address, Rome Cloud deposits nothing.
-              if (!depositUrl) {
-                keyConfirmed = true;
-                return;
-              }
               const connected = await deps.cloud.connect(depositUrl, life.signal);
               if (life.signal.aborted) return;
-              keyConfirmed = true;
               if (!holds(connected.workspaces)) {
                 routeFault(
                   new SlackApiError(
@@ -462,21 +449,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
                 error: describe(error),
               });
             }
-          };
-
-          // Asked again while Rome Cloud has not said which key it signs
-          // with, so the requests the mailbox keeps meanwhile are read once it
-          // does. Stopping ends it.
-          let asking: ReturnType<typeof setTimeout> | null = null;
-          const refreshUntilConfirmed = async (attempt = 0): Promise<void> => {
-            if (life.signal.aborted) return;
-            await refresh();
-            if (keyConfirmed || life.signal.aborted) return;
-            asking = setTimeout(
-              () => void refreshUntilConfirmed(attempt + 1),
-              Math.min(KEY_RETRY_MS * 2 ** attempt, KEY_RETRY_MAX_MS),
-            );
-            asking.unref?.();
           };
 
           // Refused once, the app takes no reaction until its grant is built
@@ -517,39 +489,19 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             start(_deliver, fault): void {
               faultSink = fault;
               adapter.start();
-              // A frame is checked with the kept key once it is loaded. Until
-              // Rome Cloud has said which key it signs with, a frame signed
-              // with another key may be signed with that one, so it stays in
-              // the mailbox to come again, also after a start that could not
-              // reach Rome Cloud.
+              // A frame read before the kept key is known would be checked
+              // with an older one; Rome Cloud's answer is not waited for.
               const cached = useCached();
               unregister = kit.registerMailboxReader(async (request) => {
                 await cached;
-                // The key the frame is checked with, and whether Rome Cloud
-                // had said it then.
-                const key = depositKey;
-                const confirmed = keyConfirmed;
-                const read = await adapter.read(request);
-                // Only a frame that key does not verify waits; one for
-                // another workspace is another connection's.
-                const unverified =
-                  read === "not_mine" &&
-                  !confirmed &&
-                  !isDepositedFor({
-                    headers: request.headers,
-                    body: request.body ?? new Uint8Array(0),
-                    depositKey: key,
-                  });
-                return unverified ? "not_yet" : read;
+                return adapter.read(request);
               });
               // Last, so the first frame the mailbox delivers finds the ingress.
               releaseMailbox = deps.claimMailbox?.() ?? null;
-              void cached.then(() => refreshUntilConfirmed());
+              void cached.then(refresh);
             },
             stop() {
               life.abort();
-              if (asking) clearTimeout(asking);
-              asking = null;
               unregister?.();
               unregister = null;
               releaseMailbox?.();

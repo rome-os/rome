@@ -8,7 +8,6 @@ import { ROME_CLOUD_UNAVAILABLE, type SlackAppWebApi } from "./web-api.js";
 import type { SetupForm, SetupInteraction, SetupView } from "../../setup/types.js";
 import type { MailboxDelivery, MailboxRead, RuntimeKit } from "../../types.js";
 import {
-  KEY_RETRY_MS,
   makeSlackAppDescriptor,
   makeSlackAppSetup,
   REAPPROVE_FOR_GATEWAY,
@@ -442,7 +441,7 @@ describe("the Slack app talker", () => {
     expect(k.persisted).toEqual([]);
   });
 
-  it("checks deposits with the newest key it kept while the Worker is unreachable, and keeps the others", async () => {
+  it("checks deposits with the newest key it kept while the Worker is unreachable", async () => {
     const c = cloud({
       connect: rs.fn(async () => {
         throw new SlackAppRefused("http_503", "unavailable", 503);
@@ -465,10 +464,8 @@ describe("the Slack app talker", () => {
       headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, key) },
       body,
     });
-    // Rome Cloud never said which key it signs with, so a deposit signed
-    // with another key stays in the mailbox.
-    expect(await k.reader()?.(signed("key-1"))).toBe("not_yet");
-    expect(await k.reader()?.(signed("key-2"))).toMatchObject({ messages: [] });
+    expect(await k.reader()?.(signed("key-1"))).toBe("not_mine");
+    expect(await k.reader()?.(signed("key-2"))).not.toBe("not_mine");
     await talker?.stop();
   });
 
@@ -496,150 +493,6 @@ describe("the Slack app talker", () => {
     await talker?.stop();
   });
 
-  it("keeps a deposit signed with another key in the mailbox until Rome Cloud has answered", async () => {
-    let answer: (connected: { depositKey: string; workspaces: SlackAppWorkspace[] }) => void =
-      () => {};
-    const c = cloud({
-      connect: rs.fn(
-        () =>
-          new Promise<{ depositKey: string; workspaces: SlackAppWorkspace[] }>((resolve) => {
-            answer = resolve;
-          }),
-      ),
-    });
-    const k = kit({
-      privateState: {
-        load: async () => {
-          throw new Error("store unavailable");
-        },
-        save: async () => {},
-      },
-    });
-    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
-      { material: MATERIAL, expiresAt: "never" },
-      k.kit,
-    );
-    talker?.start(
-      () => {},
-      () => {},
-    );
-    const body = new TextEncoder().encode(
-      JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev5", event: {} }),
-    );
-    const signed = (key: string) => ({
-      headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, key) },
-      body,
-    });
-    expect(await k.reader()?.(signed("key-2"))).toBe("not_yet");
-
-    answer({ depositKey: "key-2", workspaces: [WORKSPACE] });
-    await settle();
-
-    expect(await k.reader()?.(signed("key-2"))).toMatchObject({ messages: [] });
-    expect(await k.reader()?.(signed("key-3"))).toBe("not_mine");
-    await talker?.stop();
-  });
-
-  it("passes on a deposit for another workspace while Rome Cloud has not said the key", async () => {
-    const c = cloud({ connect: rs.fn(() => new Promise<never>(() => {})) });
-    const k = kit();
-    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
-      { material: MATERIAL, expiresAt: "never" },
-      k.kit,
-    );
-    talker?.start(
-      () => {},
-      () => {},
-    );
-    const body = new TextEncoder().encode(
-      JSON.stringify({ type: "event_callback", team_id: "T_B", event_id: "Ev7", event: {} }),
-    );
-    const reader = k.reader();
-    if (!reader) throw new Error("no mailbox reader");
-    expect(
-      await reader({
-        headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-1") },
-        body,
-      }),
-    ).toBe("not_mine");
-    await talker?.stop();
-  });
-
-  it("asks Rome Cloud again until it says the key, and reads the deposits kept meanwhile", async () => {
-    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      let calls = 0;
-      const c = cloud({
-        connect: rs.fn(async () => {
-          calls += 1;
-          if (calls === 1) throw new SlackAppRefused("http_503", "unavailable", 503);
-          return { depositKey: "key-2", workspaces: [WORKSPACE] };
-        }),
-      });
-      const k = kit();
-      const talker = descriptor({ cloud: c }).capabilities.talker?.build(
-        { material: MATERIAL, expiresAt: "never" },
-        k.kit,
-      );
-      talker?.start(
-        () => {},
-        () => {},
-      );
-      const body = new TextEncoder().encode(
-        JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev6", event: {} }),
-      );
-      const signed = {
-        headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-2") },
-        body,
-      };
-      await rs.advanceTimersByTimeAsync(0);
-      expect(await k.reader()?.(signed)).toBe("not_yet");
-
-      await rs.advanceTimersByTimeAsync(KEY_RETRY_MS);
-
-      expect(calls).toBe(2);
-      expect(await k.reader()?.(signed)).toMatchObject({ messages: [] });
-      await talker?.stop();
-    } finally {
-      rs.useRealTimers();
-    }
-  });
-
-  it("keeps a deposit checked before Rome Cloud's answer landed, though it lands while reading", async () => {
-    let answer: (connected: { depositKey: string; workspaces: SlackAppWorkspace[] }) => void =
-      () => {};
-    const c = cloud({
-      connect: rs.fn(
-        () =>
-          new Promise<{ depositKey: string; workspaces: SlackAppWorkspace[] }>((resolve) => {
-            answer = resolve;
-          }),
-      ),
-    });
-    const k = kit();
-    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
-      { material: MATERIAL, expiresAt: "never" },
-      k.kit,
-    );
-    talker?.start(
-      () => {},
-      () => {},
-    );
-    await settle();
-    const body = new TextEncoder().encode(
-      JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev8", event: {} }),
-    );
-    const reader = k.reader();
-    if (!reader) throw new Error("no mailbox reader");
-    const read = reader({
-      headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-2") },
-      body,
-    });
-    answer({ depositKey: "key-2", workspaces: [WORKSPACE] });
-    expect(await read).toBe("not_yet");
-    await talker?.stop();
-  });
-
   it("asks nothing of Rome Cloud once it stopped, also when stopped right after starting", async () => {
     const connect = rs.fn(async () => ({ depositKey: "key-1", workspaces: [WORKSPACE] }));
     const talker = descriptor({ cloud: cloud({ connect }) }).capabilities.talker?.build(
@@ -653,54 +506,6 @@ describe("the Slack app talker", () => {
     await talker?.stop();
     await settle();
     expect(connect).not.toHaveBeenCalled();
-  });
-
-  it("asks again when it could not read where its mailbox is", async () => {
-    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      let lookups = 0;
-      const connect = rs.fn(async () => ({ depositKey: "key-1", workspaces: [WORKSPACE] }));
-      const talker = descriptor({
-        cloud: cloud({ connect }),
-        depositUrl: async () => {
-          lookups += 1;
-          if (lookups === 1) throw new Error("settings unavailable");
-          return "https://ingest.test/h/a.b";
-        },
-      }).capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, kit().kit);
-      talker?.start(
-        () => {},
-        () => {},
-      );
-      await rs.advanceTimersByTimeAsync(KEY_RETRY_MS);
-      expect(connect).toHaveBeenCalledTimes(1);
-      await talker?.stop();
-    } finally {
-      rs.useRealTimers();
-    }
-  });
-
-  it("stops asking Rome Cloud for the key once it stops", async () => {
-    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const connect = rs.fn(async () => {
-        throw new SlackAppRefused("http_503", "unavailable", 503);
-      });
-      const talker = descriptor({ cloud: cloud({ connect }) }).capabilities.talker?.build(
-        { material: MATERIAL, expiresAt: "never" },
-        kit().kit,
-      );
-      talker?.start(
-        () => {},
-        () => {},
-      );
-      await rs.advanceTimersByTimeAsync(0);
-      await talker?.stop();
-      await rs.advanceTimersByTimeAsync(60 * 60_000);
-      expect(connect).toHaveBeenCalledTimes(1);
-    } finally {
-      rs.useRealTimers();
-    }
   });
 
   it("says a grant that held a Slack token on this Rome needs approving again (R15)", async () => {

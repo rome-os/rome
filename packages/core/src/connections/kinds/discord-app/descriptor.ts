@@ -38,11 +38,6 @@ export const SERVERS_RECHECK_MS = 30_000;
 /** How long a status read waits for Discord to name the servers. */
 export const SERVER_NAMES_TIMEOUT_MS = 5_000;
 
-/** How long a start that could not learn the key waits before asking again,
- *  doubling up to the most. */
-export const KEY_RETRY_MS = 5_000;
-export const KEY_RETRY_MAX_MS = 5 * 60_000;
-
 /** The setting a bot bound nowhere needs: in no server and taking no one's
  *  direct messages, it hears nothing until it is in a server. */
 export const ADD_TO_SERVER: NeededSetting = {
@@ -259,22 +254,15 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               .catch(() => null);
             if (cached) use(cached);
           };
-          // Whether the Worker has said which key it signs with since start.
-          let keyConfirmed = false;
-          // Ended by stop: nothing asked after it lands.
+          // Ended by stop: nothing is asked after it, and a late answer is
+          // dropped.
           const life = new AbortController();
           const refresh = async () => {
+            const depositUrl = await deps.depositUrl();
+            if (!depositUrl || life.signal.aborted) return;
             try {
-              const depositUrl = await deps.depositUrl();
-              if (life.signal.aborted) return;
-              // With no mailbox address, the Worker deposits nothing.
-              if (!depositUrl) {
-                keyConfirmed = true;
-                return;
-              }
               const connected = await deps.cloud.connect(depositUrl, life.signal);
               if (life.signal.aborted) return;
-              keyConfirmed = true;
               const next: DiscordAppMaterial = {
                 depositKey: connected.depositKey,
                 botId: connected.botId,
@@ -296,21 +284,6 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
                 error: describe(error),
               });
             }
-          };
-
-          // Asked again while the Worker has not said which key it signs
-          // with, so the requests the mailbox keeps meanwhile are read once it
-          // does. Stopping ends it.
-          let asking: ReturnType<typeof setTimeout> | null = null;
-          const refreshUntilConfirmed = async (attempt = 0): Promise<void> => {
-            if (life.signal.aborted) return;
-            await refresh();
-            if (keyConfirmed || life.signal.aborted) return;
-            asking = setTimeout(
-              () => void refreshUntilConfirmed(attempt + 1),
-              Math.min(KEY_RETRY_MS * 2 ** attempt, KEY_RETRY_MAX_MS),
-            );
-            asking.unref?.();
           };
 
           // A failed read keeps the last answer, refused or not: the status
@@ -360,32 +333,24 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             // delivered by Connections (connections/mailbox.ts).
             start(_deliver, onFault): void {
               fault = onFault;
-              // A frame is checked with the kept key once it is loaded. Until
-              // the Worker has said which key it signs with, a frame signed
-              // with another key may be signed with that one, so it stays in
-              // the mailbox to come again, also after a start that could not
-              // reach the Worker.
+              // A frame read before the kept key is known would be checked
+              // with an older one; the Worker's answer is not waited for.
               const cached = useCached();
               unregister = kit.registerMailboxReader(async (request) => {
                 await cached;
-                // Whether the Worker had said the key the frame is checked with.
-                const confirmed = keyConfirmed;
-                const read = await adapter.read(
+                return adapter.read(
                   request.body ?? new Uint8Array(0),
                   headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
                 );
-                return read === "not_mine" && !confirmed ? "not_yet" : read;
               });
               void cached
-                .then(() => refreshUntilConfirmed())
+                .then(refresh)
                 .then(() => (life.signal.aborted ? undefined : readBindings()));
               rereading = setInterval(() => void readBindings(), SERVERS_REREAD_MS);
               rereading.unref?.();
             },
             stop() {
               life.abort();
-              if (asking) clearTimeout(asking);
-              asking = null;
               if (rereading) clearInterval(rereading);
               rereading = null;
               unregister?.();

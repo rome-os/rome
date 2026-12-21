@@ -378,8 +378,7 @@ export interface MailboxContents {
 /** A kind's reading of a mailbox request for one connection: `not_mine` when
  *  no account of this connection signed it, `rejected` when it is signed but
  *  holds nothing Rome can read, else what it holds (design issue #3322, D15). */
-/** `not_yet` keeps a request in the mailbox to be delivered again. */
-export type MailboxRead = "not_mine" | "not_yet" | "rejected" | MailboxContents;
+export type MailboxRead = "not_mine" | "rejected" | MailboxContents;
 
 /** A capability's own state, kept beside its grant: one per grant, which
  *  today only a talker keeps (WhatsApp's, Slack's and Discord's apps'). A
