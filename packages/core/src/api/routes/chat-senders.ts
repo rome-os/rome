@@ -171,9 +171,14 @@ export async function resolveConnectionSenders(
     const who = byAccount.get(key);
     if (!who) continue;
     // A name the platform holds, else the one this message or another of the
-    // account's showed, else its handle.
+    // account's showed, else its handle, else its id, so two people with no
+    // name still read apart.
     const platformName =
-      who.displayName ?? shownOf(speaker) ?? shownByAccount.get(key) ?? who.handle;
+      who.displayName ??
+      shownOf(speaker) ??
+      shownByAccount.get(key) ??
+      who.handle ??
+      speaker.accountId;
     senders.set(messageId, {
       kind: "participant",
       accountId: speaker.accountId,

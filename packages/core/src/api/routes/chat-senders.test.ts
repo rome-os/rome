@@ -231,7 +231,7 @@ describe("resolveConnectionSenders", () => {
       avatarUrl: null,
     });
   });
-  it("names each message by the account's profile, else a name any of its messages showed, whatever their order", async () => {
+  it("names each message by the account's profile, else a name any of its messages showed whatever their order, else the handle, else the id", async () => {
     const deps = { db: testDb.db, settingsRepo: { get: async () => null } } as never;
     const said = (name: string | null) => ({ platform: "slack", accountId: "T1/U1", name });
     for (const order of [
@@ -260,5 +260,14 @@ describe("resolveConnectionSenders", () => {
       new Map([["3", { platform: "slack", accountId: "T1/U2", name: "T1/U2" }]]),
     );
     expect(senders.get("3")?.name).toBe("bo");
+    // Nothing at all: each by their id, so two people still read apart.
+    const unnamed = await resolveConnectionSenders(
+      deps,
+      new Map([
+        ["4", { platform: "slack", accountId: "T_A/U_1", name: "T_A/U_1" }],
+        ["5", { platform: "slack", accountId: "T_A/U_3", name: null }],
+      ]),
+    );
+    expect([unnamed.get("4")?.name, unnamed.get("5")?.name]).toEqual(["T_A/U_1", "T_A/U_3"]);
   });
 });
