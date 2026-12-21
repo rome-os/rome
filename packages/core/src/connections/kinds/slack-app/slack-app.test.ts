@@ -1624,7 +1624,11 @@ describe("Slack app reads Slack refused as too soon", () => {
     const queued = gate.run(page);
     await rs.advanceTimersByTimeAsync(70_000);
     await expect(Promise.all([first, queued])).resolves.toEqual(["page", "page"]);
-    expect(asked).toEqual([0, 6_000, 66_000]);
+    // A read after them waits a turn after the held read's ask.
+    const after = gate.run(page);
+    await rs.advanceTimersByTimeAsync(60_000);
+    await expect(after).resolves.toBe("page");
+    expect(asked).toEqual([0, 6_000, 66_000, 126_000]);
   });
 
   it("books no turn for a retry it refuses, so the next read waits only Slack's cooldown", async () => {

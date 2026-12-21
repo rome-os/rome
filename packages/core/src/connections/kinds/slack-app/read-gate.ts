@@ -2,7 +2,7 @@
 // workspace, so the connection asks it at most that often. A read waits for
 // its turn up to a limit, past which it is refused with when to try again.
 
-import { Effect } from "effect";
+import { Effect, Semaphore } from "effect";
 import { makeFiberRuntime } from "../../actor/fibers.js";
 import { SlackApiError } from "../slack/slack.js";
 
@@ -33,50 +33,61 @@ function tooSoon(waitMs: number): Error {
 }
 
 export class SlackReadGate {
-  /** When the next read may ask Slack. Only a read that will wait books it,
-   *  so a refused read keeps no one else waiting. */
+  /** When the next read may ask Slack: a turn after the last ask, or when
+   *  Slack said to ask again. */
   #nextAt = 0;
-  /** Until when a retry Slack asked for holds Slack's turn. */
-  #heldUntil = 0;
+  /** Reads waiting for their turn, or in it and not yet asking. */
+  #queued = 0;
+  /** One read at a time waits for Slack's turn and asks. */
+  readonly #turn = Semaphore.makeUnsafe(1);
 
   constructor(private readonly options: SlackReadGateOptions) {}
 
-  /** Runs `call` in its turn, and once more after a wait Slack asks for. A
+  /** Runs `call` in its turn, and once more when Slack asks it to wait. A
    *  read whose turn or wait is further off than `maxWaitMs` is refused. */
   run<T>(call: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const { intervalMs, maxWaitMs } = this.options;
+    const ahead = Math.max(0, this.#nextAt - Date.now()) + this.#queued * intervalMs;
+    if (ahead > maxWaitMs) return Promise.reject(tooSoon(ahead));
     // With a minute's wait, one retry within LATE_MS and requests of up to
     // 15 s, a read ends within the 90 s its callers allow.
-    const deadline = Date.now() + this.options.maxWaitMs + LATE_MS;
-    const late = (ms: number) => ms > this.options.maxWaitMs || Date.now() + ms > deadline;
-    const wait = (ms: number) => (late(ms) ? Effect.fail(tooSoon(ms)) : Effect.sleep(ms));
-    const ask = Effect.tryPromise({ try: call, catch: (error) => error });
-    const turn = Effect.suspend(() => {
-      const now = Date.now();
-      const at = Math.max(now, this.#nextAt);
-      if (at - now <= this.options.maxWaitMs) this.#nextAt = at + this.options.intervalMs;
-      return wait(at - now);
+    const deadline = Date.now() + maxWaitMs + LATE_MS;
+    let queued = true;
+    this.#queued++;
+    const leave = Effect.sync(() => {
+      if (queued) this.#queued--;
+      queued = false;
     });
-    // A read booked before a retry Slack asked for waits until the retry's
-    // turn has passed.
-    const clear = Effect.suspend(() => wait(Math.max(0, this.#heldUntil - Date.now())));
-    const read = turn.pipe(
-      Effect.andThen(clear),
-      Effect.andThen(ask),
+    const ask = Effect.suspend(() => {
+      const ms = Math.max(0, this.#nextAt - Date.now());
+      return ms > maxWaitMs || Date.now() + ms > deadline
+        ? Effect.fail(tooSoon(ms))
+        : Effect.sleep(ms);
+    }).pipe(
+      Effect.andThen(leave),
+      Effect.andThen(
+        Effect.sync(() => {
+          this.#nextAt = Date.now() + intervalMs;
+        }),
+      ),
+      Effect.andThen(Effect.tryPromise({ try: call, catch: (error) => error })),
+    );
+    const read = ask.pipe(
       Effect.catchIf(
         (error) => error instanceof SlackTooSoonError,
         (error) => {
-          const retryIn = (error as SlackTooSoonError).retryAfterMs;
-          // Slack's cooldown holds every read; a retry that will run also
-          // takes the turn after it.
-          const held = Date.now() + retryIn + (late(retryIn) ? 0 : this.options.intervalMs);
-          this.#nextAt = Math.max(this.#nextAt, held);
-          this.#heldUntil = Math.max(this.#heldUntil, held);
-          return Effect.andThen(wait(retryIn), ask);
+          this.#nextAt = Date.now() + (error as SlackTooSoonError).retryAfterMs;
+          return ask;
         },
       ),
     );
-    return runtime.runPromise(read, signal ? { signal } : undefined).catch((error: unknown) => {
-      throw signal?.aborted ? signal.reason : error;
-    });
+    return runtime
+      .runPromise(
+        this.#turn.withPermits(1)(read).pipe(Effect.ensuring(leave)),
+        signal ? { signal } : undefined,
+      )
+      .catch((error: unknown) => {
+        throw signal?.aborted ? signal.reason : error;
+      });
   }
 }
