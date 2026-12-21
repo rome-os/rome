@@ -640,13 +640,23 @@ describe("AI Tools refresh", () => {
   ])("uses manual refresh to replace a stalled status read with General remounted=%s", async (remount) => {
     const status = Promise.withResolvers<Response>();
     const manual = Promise.withResolvers<Response>();
+    const configured = {
+      provider: "custom",
+      providerName: "Custom",
+      hasApiKey: true,
+      updatedAt: "2026-07-16T00:00:00.000Z",
+    };
+    const env = { ANTHROPIC_BASE_URL: "https://provider.example" };
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
       const url = String(input);
       if (url === "/api/ai-tools/status") {
         return status.promise;
       }
       if (url === "/api/ai-tools/anthropic-compatible-providers") {
-        return ok({ providers: [], configured: null });
+        return ok({
+          providers: [{ id: "custom", name: "Custom", kind: "custom" }],
+          configured: { ...configured, env },
+        });
       }
       if (url === "/api/ai-tools/refresh" && init?.method === "POST") {
         return manual.promise;
@@ -684,9 +694,10 @@ describe("AI Tools refresh", () => {
       await user.click(screen.getByRole("link", { name: "Connections" }));
       await user.click(screen.getByRole("link", { name: "General" }));
     }
+    await screen.findByRole("button", { name: "Change" });
 
     const refreshed = {
-      claude: { loggedIn: false, quotaExhausted: false },
+      claude: { loggedIn: true, authMethod: "stored-compatible", anthropicCompatible: configured },
       codex: {
         loggedIn: true,
         quotaExhausted: false,
@@ -704,8 +715,15 @@ describe("AI Tools refresh", () => {
     await act(async () =>
       status.resolve(ok({ claude: { loggedIn: false }, codex: { loggedIn: false } })),
     );
-    expect(await readAiToolsStatus(client, { fresh: false })).toEqual(refreshed);
     expect(screen.getByText("Connected")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
+    expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({ env });
+    expect(await readAiToolsStatus(client, { fresh: false })).toEqual({
+      ...refreshed,
+      anthropicCompatible: configured,
+    });
   });
 
   it("shows a usage probe failure instead of an old percentage and recovers on refresh", async () => {

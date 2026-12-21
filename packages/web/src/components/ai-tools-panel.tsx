@@ -908,7 +908,8 @@ export function AiToolsPanel({
         // A sign-in or sign-out changes which providers can be the default.
         void invalidateDefaultProvider();
         setConfiguredAnthropicProvider((current) => {
-          const next = data.anthropicCompatible ?? null;
+          const next = data.anthropicCompatible;
+          if (next === undefined) return current;
           if (
             next?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
             current?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID
@@ -1097,7 +1098,9 @@ export function AiToolsPanel({
     try {
       const res = await fetch("/api/ai-tools/refresh", { method: "POST" });
       const data = (await res.json().catch(() => ({}))) as {
-        claude: AIToolStatus;
+        claude: AIToolStatus & {
+          anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
+        };
         codex: AIToolStatus;
         error?: string;
       };
@@ -1108,7 +1111,13 @@ export function AiToolsPanel({
       setLoadingStatus(false);
       setStatusLoaded(true);
       setStatusRefreshFailed(false);
-      patchAiToolsStatus({ claude: data.claude, codex: data.codex });
+      // /refresh nests the summary, while shared status readers expect it at the top level.
+      const anthropicCompatible = data.claude?.anthropicCompatible;
+      patchAiToolsStatus({
+        claude: data.claude,
+        codex: data.codex,
+        ...(anthropicCompatible === undefined ? {} : { anthropicCompatible }),
+      });
     } catch (error) {
       if (isCurrent())
         setRefreshError(error instanceof Error ? error.message : t("aiTools.refreshFailed"));
