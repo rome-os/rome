@@ -17,9 +17,8 @@ data class Picture(
     /** Only a local send supplies the original. Never derive a file to share from message text. */
     val picked: OutgoingFile? = null,
     /**
-     * Set for a file that can change at its address, such as an output: the viewer reads its
-     * bytes anew for each opening, never from what an earlier one kept, and keeps them for
-     * this opening only.
+     * Set for a file that can change at its address, such as an output: the viewer draws it
+     * from bytes read anew for each opening, never from what an earlier opening cached.
      */
     val session: String? = null,
 )

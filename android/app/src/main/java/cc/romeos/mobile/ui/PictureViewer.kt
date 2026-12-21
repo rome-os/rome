@@ -421,8 +421,10 @@ private fun ViewerPage(
         Box(
             Modifier.fillMaxSize().zoomLayer(zoom),
         ) {
-            if (shown != src) {
-                AsyncImage(model = shown ?: picture.thumb, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            // A thumb that is the original itself would load it twice, and past the opening's own cache.
+            val under = shown ?: picture.thumb.takeIf { it != src }
+            if (shown != src && under != null) {
+                AsyncImage(model = under, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             }
             if (src != null) {
                 key(src, attempt) {
