@@ -156,6 +156,7 @@ final class Workspace {
     /// so a slow network never hides the owner's controls.
     enum Role: Equatable { case unknown, guardian, visitor }
     private(set) var role: Role = .unknown
+    @ObservationIgnored private var retryingRole = false
     /// Apps shows for the guardian only, once that is known.
     var isGuardian: Bool { role == .guardian }
     var isVisitor: Bool { role == .visitor }
@@ -173,11 +174,19 @@ final class Workspace {
         } catch {}
     }
 
+    func retryUnknownRole() async {
+        guard hasStarted, role == .unknown, !retryingRole, backend.account.isCurrent else { return }
+        retryingRole = true
+        defer { retryingRole = false }
+        await readRole()
+    }
+
     func refreshAfterWebSettings() async {
         guard backend.account.isCurrent else { return }
         async let role: Void = readRole()
         async let tools: Void = aiModel.refresh()
-        _ = await (role, tools)
+        async let settings: Void = readSettings()
+        _ = await (role, tools, settings)
     }
 
     /// Who this session was last time on this instance, shown at once on a
@@ -2139,8 +2148,11 @@ final class AppModel {
         syncLanguage()
         // Notifications turned on in the Settings app register this phone.
         Task { await push.launch() }
-        if foreground.becameActive(at: .now) {
-            workspace?.backend.events.resume()
+        if foreground.becameActive(at: .now), let workspace {
+            workspace.backend.events.resume()
+            if workspace.role == .unknown && !sessionExpired {
+                Task { await workspace.retryUnknownRole() }
+            }
         }
     }
 

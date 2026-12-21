@@ -64,12 +64,35 @@ import Testing
         backend.aiStatus = AIToolsStatus(defaultProvider: .init(provider: .anthropic))
         await workspace.aiModel.refresh()
         #expect(workspace.aiModel.defaultProvider == .anthropic)
+        #expect(workspace.aiModel.showsUsage)
 
         backend.identity = .success(AccountIdentity(name: "After"))
         backend.aiStatus = AIToolsStatus(defaultProvider: .init(provider: .openai))
+        backend.instanceSettingsAnswer = InstanceSettings(showsAIToolUsage: false)
         await workspace.refreshAfterWebSettings()
         #expect(workspace.accountLabel == "After")
         #expect(workspace.aiModel.defaultProvider == .openai)
+        #expect(!workspace.aiModel.showsUsage)
+    }
+
+    @Test func aForegroundRetryRecoversTheGuardianInTheStartedWorkspace() async {
+        let backend = FakeBackend()
+        backend.identity = .failure(APIError.network)
+        let drafts = DraftStore(root: FileManager.default.temporaryDirectory.appending(path: "rome-web-settings-\(UUID().uuidString)/Drafts"), instance: "test")
+        let workspace = Workspace(backend: backend, instanceName: "Test", host: "test", accountLabel: "Before", drafts: drafts)
+        await workspace.start()
+        await workspace.readRole()
+        #expect(workspace.role == .unknown)
+
+        backend.identity = .success(AccountIdentity(name: "Guardian"))
+        await workspace.retryUnknownRole()
+        #expect(workspace.isGuardian)
+        #expect(workspace.accountLabel == "Guardian")
+
+        backend.identity = .success(AccountIdentity(name: "Visitor", isGuardian: false))
+        await workspace.retryUnknownRole()
+        #expect(workspace.isGuardian)
+        workspace.stop()
     }
 
     @Test func aPreparedNavigationMayCompleteAtItsCanonicalRoute() {

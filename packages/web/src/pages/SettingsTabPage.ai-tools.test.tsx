@@ -40,11 +40,15 @@ function ok(json: unknown): Response {
   return { ok: true, status: 200, json: async () => structuredClone(json) } as Response;
 }
 
+function preparePhoneSettings() {
+  rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeAndroid/1");
+  window.history.replaceState(null, "", "/settings/general?romePrerender=1");
+  prepareSettingsPrerender();
+}
+
 describe("AI Tools refresh", () => {
   it.each([true, false])("opens prepared General after an initial failure=%s", async (failed) => {
-    rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeAndroid/1");
-    window.history.replaceState(null, "", "/settings/general?romePrerender=1");
-    prepareSettingsPrerender();
+    preparePhoneSettings();
     let reads = 0;
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       if (String(input) !== "/api/ai-tools/status") return ok({});
@@ -875,6 +879,45 @@ describe("AI Tools Rome credits", () => {
     availableMicros: "7420000",
     enabled: true,
   };
+
+  it.each([
+    "failure before reveal",
+    "failure after reveal",
+    "no credits",
+  ])("opens prepared General with %s on the initial credits read", async (outcome) => {
+    preparePhoneSettings();
+    let creditReads = 0;
+    let statusReads = 0;
+    const firstCreditRead = Promise.withResolvers<Response>();
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        statusReads += 1;
+        return ok({ claude: { loggedIn: false }, codex: { loggedIn: false } });
+      }
+      if (url === "/api/ai-tools/rome-credits") {
+        creditReads += 1;
+        return creditReads === 1 ? firstCreditRead.promise : ok({ credits });
+      }
+      return ok({ providers: [], configured: null });
+    });
+    render(<AiToolsPanel showRomeCredits />);
+    await screen.findAllByText("Not connected");
+    expect(creditReads).toBe(1);
+
+    const failed = outcome !== "no credits";
+    const firstReply = failed ? new Response(null, { status: 503 }) : ok({ credits: null });
+    if (outcome !== "failure after reveal")
+      await act(async () => firstCreditRead.resolve(firstReply));
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    if (outcome === "failure after reveal")
+      await act(async () => firstCreditRead.resolve(firstReply));
+
+    if (failed) expect(await screen.findByText("$7.42")).toBeTruthy();
+    else expect(screen.queryByText("Rome credits")).toBeNull();
+    expect(creditReads).toBe(failed ? 2 : 1);
+    expect(statusReads).toBe(1);
+  });
 
   it("shows what is left while credits pay", async () => {
     mockPanel(false, credits);

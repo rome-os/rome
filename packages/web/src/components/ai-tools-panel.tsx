@@ -820,13 +820,15 @@ export function AiToolsPanel({
   const [anthropicProviderMessage, setAnthropicProviderMessage] = useState("");
   const [loadingStatus, setLoadingStatus] = useState(true);
   const prerendering = useSettingsPrerender();
-  const retryOnReveal = useRef(prerendering);
+  const retryStatusOnReveal = useRef(prerendering);
+  const retryCreditsOnReveal = useRef(prerendering);
   // The credits row waits for the first successful status only, since its
   // state depends on the ChatGPT login; a later re-read keeps it in place.
   const [statusLoaded, setStatusLoaded] = useState(false);
   const [refreshPending, setRefreshPending] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const [fetchedRomeCredits, setRomeCredits] = useState<RomeCreditsView | null>(null);
+  const [fetchedRomeCredits, setRomeCredits] = useState<RomeCreditsView | null>();
+  const [creditsReadFinished, setCreditsReadFinished] = useState(false);
   const { data: defaultProvider } = useDefaultProvider();
   const invalidateDefaultProvider = useInvalidateDefaultProvider();
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
@@ -837,6 +839,7 @@ export function AiToolsPanel({
   const fetchRomeCredits = useCallback(async () => {
     const credits = await readRomeCredits();
     if (credits !== undefined) setRomeCredits(credits);
+    setCreditsReadFinished(true);
   }, []);
 
   const fetchAnthropicProviders = useCallback(async () => {
@@ -911,10 +914,22 @@ export function AiToolsPanel({
   }, [fetchStatus, fetchAnthropicProviders, fetchRomeCredits, fetchesRomeCredits]);
 
   useEffect(() => {
-    if (prerendering || loadingStatus || !retryOnReveal.current) return;
-    retryOnReveal.current = false;
+    if (prerendering || loadingStatus || !retryStatusOnReveal.current) return;
+    retryStatusOnReveal.current = false;
     if (!statusLoaded) void fetchStatus();
   }, [fetchStatus, loadingStatus, prerendering, statusLoaded]);
+
+  useEffect(() => {
+    if (
+      prerendering ||
+      !fetchesRomeCredits ||
+      !creditsReadFinished ||
+      !retryCreditsOnReveal.current
+    )
+      return;
+    retryCreditsOnReveal.current = false;
+    if (fetchedRomeCredits === undefined) void fetchRomeCredits();
+  }, [creditsReadFinished, fetchesRomeCredits, fetchedRomeCredits, fetchRomeCredits, prerendering]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {

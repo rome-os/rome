@@ -364,7 +364,8 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             if !recovered && (phase != .direct || rendererExited) {
                 recovered = true
                 openMode = "fallback"
-                let url = phase == .presented ? shownURL ?? target : target
+                let lastSettingsURL = shownURL.flatMap { Self.contains($0, origin: session.origin) ? $0 : nil }
+                let url = waitingForPresentation ? target : lastSettingsURL ?? target
                 startDirect(url, in: session)
             } else {
                 dropWeb()
