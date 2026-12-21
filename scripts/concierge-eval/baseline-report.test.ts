@@ -169,6 +169,21 @@ describe("taskPath relay", () => {
     expect(path.relayWaitMs).toBe(1_300);
     expect(path.relayFirstSayMs).toBe(3_100);
   });
+
+  it("gives a silent relay no first say, though a later turn on its trace speaks", () => {
+    const rows = [
+      span({
+        name: "agent:core:main",
+        agent: "core:main",
+        thread: "webchat:task",
+        start: 0,
+        ms: 1_000,
+      }),
+      span({ name: "agent:core:concierge", thread: "webchat:con", start: 2_000, ms: 1_000 }),
+      span({ thread: "webchat:con", tool: "say", start: 9_000, ms: 100 }),
+    ];
+    expect(taskPath(rows, "con", "task", 0).relayFirstSayMs).toBeNull();
+  });
 });
 
 describe("taskPath subagent calls", () => {

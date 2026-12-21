@@ -128,7 +128,10 @@ export function requestCost(
   const taskKeys = new Set(tasks.map((id) => `webchat:${id}`));
   const taskTraces = new Set(rows.filter((r) => taskKeys.has(r.thread)).map((r) => r.trace));
   const skip = new Set(skipTurns);
-  const turns = rows.filter((r) => r.name === "model.turn" && !skip.has(r.turn));
+  // A trace can hold another chat's turns, such as a relay delivered in the
+  // same flush: a turn that names a chat counts only when it names one of these.
+  const ours = (r: CostRow) => !r.thread || r.thread === conciergeKey || taskKeys.has(r.thread);
+  const turns = rows.filter((r) => r.name === "model.turn" && !skip.has(r.turn) && ours(r));
   const isTask = (r: CostRow) =>
     taskKeys.has(r.thread) || (r.thread !== conciergeKey && taskTraces.has(r.trace));
   return {
@@ -137,6 +140,29 @@ export function requestCost(
     total: side(turns),
     models: [...new Set(turns.map((r) => r.model).filter(Boolean))].sort(),
   };
+}
+
+/**
+ * Why the rows cannot price the play, or null when they can: spans not yet
+ * exported, or not at all, would read as a free or cheaper play. `timed` are
+ * the Concierge turns the log timed, `tasks` the task chats that ran.
+ */
+export function costGap(
+  rows: CostRow[],
+  tasks: string[],
+  timed: string[],
+  skipTurns: string[] = [],
+): string | null {
+  const skip = new Set(skipTurns);
+  const turns = rows.filter((r) => r.name === "model.turn" && !skip.has(r.turn));
+  if (!turns.length) return "no model spans";
+  const spanned = new Set(turns.map((r) => r.turn));
+  const unspanned = timed.filter((id) => !skip.has(id) && !spanned.has(id));
+  if (unspanned.length) return `no model spans for ${unspanned.length} timed turn(s)`;
+  const threads = new Set(turns.map((r) => r.thread));
+  const silent = tasks.filter((id) => !threads.has(`webchat:${id}`));
+  if (silent.length) return `no model spans for ${silent.length} task chat(s)`;
+  return null;
 }
 
 /** The SQL that reads the model turns of the chats, and the agent spans that place them, for rome-obs ClickHouse. */

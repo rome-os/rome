@@ -17,7 +17,7 @@ import {
   type CheckInput,
 } from "./baseline-scenarios.js";
 import { baselineMarkdown, type ScenarioRun } from "./baseline-report.js";
-import { type RequestCost, readCostRows, requestCost } from "./cost.js";
+import { type RequestCost, costGap, readCostRows, requestCost } from "./cost.js";
 import { drive } from "./drive.js";
 import { judge, type Verdict } from "./judge.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
@@ -261,16 +261,17 @@ async function playScenario(
     ? null
     : await readCostRows(args.obs as string, [chat.id, ...tasks], startedAtIso)
         .then((rows) => {
-          const found = requestCost(rows, chat.id, tasks, setupTurnIds);
-          // Spans not yet exported, or not at all, would read as a free play.
-          const timed = turns.filter((t) => !setupTurnIds.includes(t.turnId));
-          const spanned = new Set(rows.filter((r) => r.name === "model.turn").map((r) => r.turn));
-          const missing = timed.filter((t) => !spanned.has(t.turnId));
-          if (missing.length) {
-            log(`cost unknown: no model spans for ${missing.length} timed turn(s)`);
+          const gap = costGap(
+            rows,
+            tasks,
+            turns.map((t) => t.turnId),
+            setupTurnIds,
+          );
+          if (gap) {
+            log(`cost unknown: ${gap}`);
             return null;
           }
-          return found;
+          return requestCost(rows, chat.id, tasks, setupTurnIds);
         })
         .catch((error: unknown) => {
           log(`cost failed: ${error instanceof Error ? error.message : String(error)}`);

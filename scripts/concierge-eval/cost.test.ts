@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { type ScenarioRun, costOverview } from "./baseline-report.js";
-import { type CostRow, costSql, requestCost, turnUsd } from "./cost.js";
+import { type CostRow, costGap, costSql, requestCost, turnUsd } from "./cost.js";
 
 const turn = (over: Partial<CostRow>): CostRow => ({
   trace: "t1",
@@ -90,6 +90,41 @@ describe("requestCost", () => {
     const cost = requestCost([turn({ model: "llama-3", input: 1 })], "c", []);
     expect(cost.concierge.usd).toBeNull();
     expect(cost.task.usd?.total).toBe(0);
+  });
+});
+
+describe("requestCost on shared traces", () => {
+  it("leaves out another chat's turns, though they share a trace", () => {
+    const cost = requestCost(
+      [
+        turn({ input: 400_000 }),
+        { ...turn({ thread: "webchat:task" }), name: "agent:main" },
+        turn({ thread: "webchat:task", input: 200_000 }),
+        // Another chat's relay, delivered in the same flush.
+        turn({ thread: "webchat:other", input: 200_000 }),
+      ],
+      "c",
+      ["task"],
+    );
+    expect(cost.total.usd?.total).toBeCloseTo(3);
+    expect(cost.total.turns).toBe(2);
+  });
+});
+
+describe("costGap", () => {
+  it("prices no play rome-obs holds none of", () => {
+    expect(costGap([], [], [])).toBe("no model spans");
+  });
+
+  it("prices no play whose timed turn or task has no model span", () => {
+    const rows = [turn({ turn: "ask" })];
+    expect(costGap(rows, [], ["ask", "relay"])).toBe("no model spans for 1 timed turn(s)");
+    expect(costGap(rows, ["task"], ["ask"])).toBe("no model spans for 1 task chat(s)");
+    expect(costGap([...rows, turn({ thread: "webchat:task" })], ["task"], ["ask"])).toBeNull();
+  });
+
+  it("asks no span of a setup turn", () => {
+    expect(costGap([turn({ turn: "ask" })], [], ["setup", "ask"], ["setup"])).toBeNull();
   });
 });
 
