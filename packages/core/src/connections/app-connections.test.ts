@@ -83,7 +83,10 @@ function harness(
     capabilities: {
       actor: {
         operations: actorOperations,
-        build(_credential, kit) {
+        build(credential, kit) {
+          if ((credential.material as { token?: string }).token === "broken-token") {
+            throw new Error("actor failed to start");
+          }
           return {
             operations: () => actorOperations,
             async invoke(call) {
@@ -181,6 +184,27 @@ describe("App connection broker", () => {
         "request-direct-write",
         "request-direct-write",
       ]);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("reports an authorized connection whose actor failed to start as unhealthy", async () => {
+    const h = harness();
+    try {
+      const connection = await connect(h, "broken");
+      const app = h.broker.forApp("app-a");
+      const described = await app.describe({ connectionId: connection.id, identity: "account" });
+      expect(described.act.state).toBe("unhealthy");
+      await expect(
+        app.invoke({
+          connectionId: connection.id,
+          identity: "account",
+          operation: "documents.get",
+          input: { workspaceId: "one", documentId: "doc" },
+        }),
+      ).rejects.toMatchObject({ detail: { code: "connection_unhealthy" } });
+      expect(h.invocations).toHaveLength(0);
     } finally {
       h.close();
     }

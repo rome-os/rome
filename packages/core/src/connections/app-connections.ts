@@ -314,6 +314,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
       appId,
       connectionId: connection.id,
       operation: input.operation,
+      executionId,
       outcome: outcome.ok ? outcome.value.status : outcome.error.code,
     });
     return outcome;
