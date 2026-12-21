@@ -348,7 +348,11 @@ describe("ClaudeAccount", () => {
       account: { modelsDenied: ["claude-fable-5-1[1m]"] },
     });
 
-    // Another plan or account may run it.
+    // Another organization, plan or account may run it.
+    const inOrg = account;
+    status = { ...status, orgId: "org-b" } as typeof status;
+    expect((await inOrg.report()).account.modelsDenied).toBeUndefined();
+    inOrg.refusedTurn({ kind: "model", model: "claude-fable-5-1[1m]" });
     status = { ...status, accountType: "max" };
     expect((await account.report()).account.modelsDenied).toBeUndefined();
     status = { ...status, accountType: "pro" };

@@ -46,7 +46,9 @@ const UNLIMITED_AUTH_METHODS = new Set(["stored-compatible", "environment"]);
 
 /** Who the status says is signed in, so models refused to one login never deny another. */
 function loginOf(status: ModelAccountStatus): string {
-  return [status.authMethod, status.email, status.accountType].join("\u0000");
+  // An organization may withhold models another one of the same person allows.
+  const { orgId } = status as { orgId?: unknown };
+  return [status.authMethod, status.email, status.accountType, orgId].join("\u0000");
 }
 
 export interface ClaudeAccountOptions {
