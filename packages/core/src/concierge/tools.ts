@@ -1773,7 +1773,11 @@ export async function buildConciergeTools(
             // its title or its brief.
             // The title as given, not as cut, so two long titles that cut alike
             // stay two starts.
-            const startKeys = [requestedTitle, `brief:${brief}`];
+            // Scoped to the guardian message, so a failed start for one
+            // never refuses another message's task of the same title.
+            const startKeys = [requestedTitle, `brief:${brief}`].map((key) =>
+              prompt ? JSON.stringify([prompt, key]) : key,
+            );
             // The task chat is the owner's, private to them as their Concierge is.
             const requestedModel = optionalEnum(args, "model", [
               ...TASK_MODELS,
@@ -1891,6 +1895,13 @@ export async function buildConciergeTools(
                   ...lines,
                   "If this start is one of them, do not start it again. If it is other work, call chat_start again with otherWork: true.",
                 ].join("\n"),
+              );
+            }
+            // A Stop of the turn this start came from, while it waited for the
+            // lock, wins: nothing starts, as a send would refuse it.
+            if (sender?.isCurrent?.() === false) {
+              throw new Error(
+                "Not started: the turn this start came from was stopped while it waited.",
               );
             }
             // One request splits into one task per independent part, but a

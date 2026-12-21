@@ -23,7 +23,7 @@ import {
   proposeRoutineTools,
   type RoutineActivationGate,
 } from "../routines/propose-routine-tool.js";
-import type { SessionToolsProvider } from "./session-tools.js";
+import type { SessionToolsProvider, TaskInputSender } from "./session-tools.js";
 import {
   CONNECT_SERVICE_TOOL,
   type ConnectServiceSources,
@@ -314,13 +314,14 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
                       isCurrent: sourceCurrent,
                     }
                   : undefined;
-              return async (chatId, body, send) =>
+              const sender: TaskInputSender = async (chatId, body, send) =>
                 turn.inTurn(() => {
                   if (source && !source.isCurrent()) {
                     throw new Error("Task input source changed before delivery; it was not sent");
                   }
                   return withoutSessionActor(() => withTaskInputActor(source, chatId, body, send));
                 });
+              return Object.assign(sender, { isCurrent: () => !source || source.isCurrent() });
             },
           })) ?? [])
         : [];

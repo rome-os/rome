@@ -2537,6 +2537,33 @@ describe("Concierge tools", () => {
       }
     });
 
+    it("keeps a failed start for one message from refusing another message's start of the same title", async () => {
+      const s = setup({ said: false });
+      s.inTurn("two");
+      guardianSays(s, { id: "g1", turnId: "two" }, "Flights to Paris");
+      guardianSays(s, { id: "g2", turnId: "two" }, "Flights to Tokyo");
+      rs.mocked(s.send).mockImplementationOnce(
+        async () =>
+          ({
+            ok: false,
+            error: "down",
+            delivery: { state: "failed", error: "down", at: new Date(0) },
+          }) as never,
+      );
+      const paris = await s.tool("chat_start", { title: "Flights", brief: "Paris", answers: "g1" });
+      expect(paris.isError).toBe(true);
+      const tokyo = await s.tool("chat_start", { title: "Flights", brief: "Tokyo", answers: "g2" });
+      expect(tokyo.isError).toBeFalsy();
+      // A renamed retry for Paris is still refused.
+      const retry = await s.tool("chat_start", {
+        title: "Paris flights",
+        brief: "Paris",
+        answers: "g1",
+      });
+      expect(retry.content[0].text).toContain("already failed to start");
+      expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    });
+
     it("keeps two titles that clip alike apart", async () => {
       const s = setup({ said: false });
       s.inTurn("ask");
