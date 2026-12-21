@@ -826,6 +826,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
     if (speakingNow() || deciding || queue.length > 0 || now() < Math.max(playsUntil, toneUntil)) {
       return;
     }
+    // Stalled words are left unsent, as before the question: what is heard
+    // next, such as the line coming back, is a turn of its own. Muted, nothing
+    // comes back, and the turn may go on once the microphone is back.
+    if (begun && !muted()) forgetTurn();
     // While the agent works on a turn, it is a line of that turn's, said in
     // the quiet, before anything else is said or after what was has played.
     if (reply && !reply.ended) {

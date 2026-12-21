@@ -1406,6 +1406,21 @@ describe("a call no one speaks on", () => {
     expect(t.said.map((s) => s.text)).toContain(TIME_LEFT.zh);
   });
 
+  it("leaves stalled words out of what is heard after it", async () => {
+    const t = setup();
+    await answered(t, "What's on tomorrow?", "A meeting at ten.");
+    t.conversation.heard("book my ", "");
+    listening(t, STALLED_AFTER_MS + 1000);
+    t.conversation.timeNearlyUp();
+    expect(t.said.at(-1)?.text).toBe(TIME_LEFT.en);
+    t.speak(t.said.length - 1, 1500);
+    listening(t, 500);
+    // The line coming back is no turn.
+    t.conversation.heard("One minute left on this call.", "");
+    t.conversation.endpoint();
+    expect(t.sent).toEqual(["What's on tomorrow?"]);
+  });
+
   it("says it while the agent works, before anything is said", async () => {
     const t = setup();
     t.conversation.heard("What flights are there?", "");
