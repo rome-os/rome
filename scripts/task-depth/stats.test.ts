@@ -101,7 +101,7 @@ describe("turnsByTask", () => {
 });
 
 describe("depthStats", () => {
-  it("counts a move up for the depth the task started at, and prices each turn at the depth it ran", () => {
+  it("counts a move up, and the task's whole cost, at the depth the task started at", () => {
     const stats = depthStats(
       [
         event({ task: "t1", at: 0 }),
@@ -120,39 +120,23 @@ describe("depthStats", () => {
     expect(standard.movedUp).toBe(1);
     expect(standard.usd?.mean).toBeCloseTo(2.25);
     expect(standard.redone).toBeNull();
-    expect(stats.byTurn).toEqual([
-      { depth: "standard", effort: "medium", turns: 2, priced: 2, usd: 1.5 },
-      { depth: "deep", effort: "high", turns: 1, priced: 1, usd: 3 },
-    ]);
+    expect(stats.unattributed).toBe(0);
   });
 
-  it("counts the turn a move started at the new depth, though the move's line came after it", () => {
+  it("says how many turns it left out for a trace several task chats share", () => {
     const stats = depthStats(
-      [event({ at: 0 }), event({ at: 2 * HOUR, via: "chat_send", depth: "deep", effort: "high" })],
-      [turn({ at: 1_000 }), turn({ trace: "tr2", at: 2 * HOUR - 5_000 })],
+      [event({ task: "t1" }), event({ task: "t2" })],
+      [
+        turn({ thread: "webchat:t1", trace: "a" }),
+        turn({ thread: "webchat:t2", trace: "a" }),
+        turn({ thread: "", trace: "a" }),
+      ],
       null,
     );
-    expect(stats.byTurn.map((row) => [row.depth, row.turns])).toEqual([
-      ["standard", 1],
-      ["deep", 1],
-    ]);
-  });
-
-  it("moves only the turn that started last before the move's line", () => {
-    const stats = depthStats(
-      [event({ at: 0 }), event({ at: 20_000, via: "chat_send", depth: "deep", effort: "high" })],
-      [turn({ at: 1_000, ms: 5_000 }), turn({ trace: "tr2", at: 19_900 })],
-      null,
+    expect(stats.unattributed).toBe(1);
+    expect(statsMarkdown(stats, { since: "2026-12-07", instances: 1 })).toContain(
+      "1 model turn(s) left out",
     );
-    expect(stats.byTurn.map((row) => [row.depth, row.turns])).toEqual([
-      ["standard", 1],
-      ["deep", 1],
-    ]);
-  });
-
-  it("counts the first turn at the start depth when the start's line came just after it", () => {
-    const stats = depthStats([event({ at: 2_000 })], [turn({ at: 1_000 })], null);
-    expect(stats.byTurn[0]?.depth).toBe("standard");
   });
 
   it("leaves out a task whose start is not in the window", () => {
@@ -189,11 +173,8 @@ describe("depthStats", () => {
     );
     const standard = stats.byStart.find((row) => row.depth === "standard")!;
     expect(standard.usd).toMatchObject({ mean: 2, priced: 1 });
-    expect(stats.byTurn).toEqual([
-      { depth: "standard", effort: "medium", turns: 2, priced: 1, usd: 2 },
-    ]);
     expect(statsMarkdown(stats, { since: "2026-12-07", instances: 1 })).toContain(
-      "| standard | medium | 2 | $2.00 (1 priced) | $2.00 |",
+      "| standard | 2 | $2.00 / $2.00 / $2.00 (1 priced) |",
     );
   });
 

@@ -159,6 +159,25 @@ export function ownTurns<R extends CostRow>(
   });
 }
 
+/**
+ * The model turns `ownTurns` leaves out because no owner can be told: they
+ * name no chat, and their trace holds several of the task chats.
+ */
+export function sharedTraceTurns(rows: CostRow[], tasks: string[]): number {
+  const taskKeys = new Set(tasks.map((id) => `webchat:${id}`));
+  const traceTasks = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const chat = r.thread ? walkToRoot(r.thread).stored : "";
+    if (!taskKeys.has(chat)) continue;
+    const chats = traceTasks.get(r.trace) ?? new Set<string>();
+    chats.add(chat);
+    traceTasks.set(r.trace, chats);
+  }
+  return rows.filter(
+    (r) => r.name === "model.turn" && !r.thread && (traceTasks.get(r.trace)?.size ?? 0) > 1,
+  ).length;
+}
+
 /** The play's cost, by `ownTurns`. */
 export function requestCost(
   rows: CostRow[],
@@ -190,6 +209,8 @@ export function costGap(
 ): string | null {
   const turns = ownTurns(rows, concierge, tasks, skipTurns);
   if (!turns.length) return "no model spans";
+  const shared = sharedTraceTurns(rows, tasks);
+  if (shared) return `${shared} model turn(s) on a trace several task chats share`;
   const spanned = new Set(turns.map((r) => r.turn));
   const unspanned = timed.filter((id) => !skipTurns.includes(id) && !spanned.has(id));
   if (unspanned.length) return `no model spans for ${unspanned.length} timed turn(s)`;

@@ -4,7 +4,7 @@
 // already records: the `concierge.task_depth` log line of each start and move,
 // and the `model.turn` span of each turn. docs/domains/agents.md#task-depth
 
-import { type CostRow, ownTurns, turnUsd } from "../concierge-eval/cost.js";
+import { type CostRow, ownTurns, sharedTraceTurns, turnUsd } from "../concierge-eval/cost.js";
 
 export const DEPTHS = ["quick", "standard", "deep"] as const;
 export type Depth = (typeof DEPTHS)[number];
@@ -44,18 +44,12 @@ export interface StatsOptions {
   redoWindowMs: number;
   /** How alike two names must be, 0 to 1, to count as the same work. */
   redoSimilarity: number;
-  /**
-   * A move's line is logged once its message is delivered, so a turn that
-   * starts this much before it is the one the move started.
-   */
-  moveGraceMs: number;
 }
 
 export const DEFAULT_STATS_OPTIONS: StatsOptions = {
   fastCalls: 5,
   redoWindowMs: 7 * 24 * 60 * 60 * 1000,
   redoSimilarity: 0.5,
-  moveGraceMs: 30_000,
 };
 
 export interface TaskStat {
@@ -88,18 +82,8 @@ export interface DepthRow {
   movedUp: number;
   /** Of the tasks the database names; null without the database. */
   redone: { redone: number; named: number } | null;
-  /** Deep tasks only. */
   /** Deep tasks only: those within the fast calls so far, of those whose calls are known. */
   endedFast: { fast: number; known: number } | null;
-}
-
-export interface TurnDepthRow {
-  depth: Depth;
-  effort: string;
-  turns: number;
-  /** The turns that could be priced, and what they cost. */
-  priced: number;
-  usd: number;
 }
 
 export interface RedonePair {
@@ -113,8 +97,9 @@ export interface RedonePair {
 export interface DepthStats {
   tasks: TaskStat[];
   byStart: DepthRow[];
-  byTurn: TurnDepthRow[];
   redone: RedonePair[] | null;
+  /** Turns left out: they name no chat, and their trace holds several task chats. */
+  unattributed: number;
 }
 
 /** Reads one JSON row of the depth query; null for a task started with no depth, such as one on another agent. */
@@ -244,51 +229,13 @@ export function depthStats(
   const started = [...byTaskEvents.entries()].filter(([, list]) => list[0]?.via === "chat_start");
   const taskTurns = turnsByTask(turns, new Set(started.map(([task]) => task)));
   const tasks: TaskStat[] = [];
-  const byTurn = new Map<string, TurnDepthRow>();
   for (const [task, list] of started) {
     const start = list[0]!;
     const rows = taskTurns.get(task) ?? [];
     let usd: number | null = rows.length ? 0 : null;
-    // A move's line comes after its delivery: the task's own turn that started
-    // last within the grace before the line, with its subagents, is the turn
-    // the move started.
-    const movedBy = new Map<TurnRow, DepthEvent>();
-    for (const event of list) {
-      if (event.via !== "chat_send") continue;
-      const moveTurn = rows
-        .filter(
-          (row) =>
-            row.thread === `webchat:${task}` &&
-            row.at < event.at &&
-            row.at >= event.at - options.moveGraceMs,
-        )
-        .sort((a, b) => b.at - a.at)[0];
-      if (!moveTurn) continue;
-      for (const row of rows) {
-        if (row.trace === moveTurn.trace && row.at >= moveTurn.at && row.at < event.at) {
-          movedBy.set(row, event);
-        }
-      }
-    }
     for (const row of rows) {
       const cost = usdOf(row);
       usd = cost === null || usd === null ? null : usd + cost;
-      const at =
-        movedBy.get(row) ?? [...list].reverse().find((event) => event.at <= row.at) ?? start;
-      const key = `${at.depth}\u0000${at.effort ?? "?"}`;
-      const line = byTurn.get(key) ?? {
-        depth: at.depth,
-        effort: at.effort ?? "?",
-        turns: 0,
-        priced: 0,
-        usd: 0,
-      };
-      line.turns += 1;
-      if (cost !== null) {
-        line.priced += 1;
-        line.usd += cost;
-      }
-      byTurn.set(key, line);
     }
     const top = list.reduce(
       (max, event) => (rank(event.depth) > rank(max) ? event.depth : max),
@@ -346,10 +293,11 @@ export function depthStats(
   return {
     tasks,
     byStart,
-    byTurn: [...byTurn.values()].sort(
-      (a, b) => rank(a.depth) - rank(b.depth) || a.effort.localeCompare(b.effort),
-    ),
     redone,
+    unattributed: sharedTraceTurns(
+      turns,
+      started.map(([task]) => task),
+    ),
   };
 }
 
@@ -390,15 +338,13 @@ export function statsMarkdown(
       return `| ${cells.join(" | ")} |`;
     }),
     "",
-    "| Turn ran at | Effort | Turns | Cost | Cost per turn |",
-    "|---|---|---|---|---|",
-    ...stats.byTurn.map((row) => {
-      const partial = row.priced < row.turns ? ` (${row.priced} priced)` : "";
-      const cost = row.priced ? `${usd(row.usd)}${partial}` : "–";
-      const perTurn = row.priced ? usd(row.usd / row.priced) : "–";
-      return `| ${row.depth} | ${row.effort} | ${row.turns} | ${cost} | ${perTurn} |`;
-    }),
+    "A task's cost counts at the depth it started at, its turns after a move up included.",
   ];
+  if (stats.unattributed) {
+    lines.push(
+      `${stats.unattributed} model turn(s) left out: they name no chat, and their trace holds several task chats.`,
+    );
+  }
   if (stats.redone?.length) {
     lines.push(
       "",

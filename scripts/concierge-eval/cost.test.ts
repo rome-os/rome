@@ -142,6 +142,17 @@ describe("costGap", () => {
     expect(costGap([...rows, turn({ thread: "webchat:task" })], "c", ["task"], ["ask"])).toBeNull();
   });
 
+  it("prices no play with a turn whose task chat its trace cannot tell", () => {
+    const rows = [
+      turn({ thread: "webchat:a", trace: "t" }),
+      turn({ thread: "webchat:b", trace: "t" }),
+      turn({ thread: "", trace: "t" }),
+    ];
+    expect(costGap(rows, "c", ["a", "b"], [])).toBe(
+      "1 model turn(s) on a trace several task chats share",
+    );
+  });
+
   it("prices no play with a turn the provider never accounted for", () => {
     expect(costGap([turn({ turn: "ask", accounted: false })], "c", [], ["ask"])).toBe(
       "1 model turn(s) without the provider's accounting",
