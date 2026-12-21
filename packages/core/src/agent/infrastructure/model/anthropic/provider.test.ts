@@ -1646,6 +1646,62 @@ describe("AnthropicProvider", () => {
       expect(messages.at(-1)).not.toHaveProperty("providerError");
     });
 
+    it.each([
+      [
+        "a 404 the CLI words as an issue with the model",
+        "model_not_found",
+        404,
+        "There's an issue with the selected model (claude-test). It may not exist or you may not have access to it.",
+      ],
+      [
+        "a 403 the CLI words as a failed authentication",
+        "authentication_failed",
+        403,
+        "Failed to authenticate. API Error: 403 Your account does not have access to model: claude-test",
+      ],
+    ])("reads %s as the model refused to the login, not the credential", async (_, error, status, text) => {
+      mockQuery([
+        { ...syntheticApiError(text), error, user_message_uuid: SENT },
+        { ...apiErrorResult(text), api_error_status: status },
+      ]);
+      const refusedTurn = rs.fn();
+      const session = await new AnthropicProvider({
+        env: { PATH: "/usr/bin" },
+        account: { refusedTurn },
+      }).openSession(buildParams());
+      await session.sendUserInput({ text: "hi", inputId: SENT });
+      const messages = await collectEvents(session);
+
+      expect(messages.at(-1)).toMatchObject({
+        type: "error",
+        error: text,
+        code: "model_unavailable",
+        provider: "anthropic",
+        reason: "model_access_denied",
+        httpStatus: status,
+      });
+      expect(refusedTurn).toHaveBeenCalledWith({ kind: "model", model: "claude-test" });
+      expect(markAnthropicAuthRevokedMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps a 403 that names no model a failed authentication", async () => {
+      const text = "Failed to authenticate. API Error: 403 OAuth token has been revoked";
+      mockQuery([
+        { ...syntheticApiError(text), error: "authentication_failed", user_message_uuid: SENT },
+        { ...apiErrorResult(text), api_error_status: 403 },
+      ]);
+      const refusedTurn = rs.fn();
+      const session = await new AnthropicProvider({
+        env: { PATH: "/usr/bin" },
+        account: { refusedTurn },
+      }).openSession(buildParams());
+      await session.sendUserInput({ text: "hi", inputId: SENT });
+      const messages = await collectEvents(session);
+
+      expect(messages.at(-1)).not.toHaveProperty("reason");
+      expect(refusedTurn).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "model" }));
+    });
+
     it("ends the turn with an error terminal and publishes none of its text as the answer", async () => {
       // The turn's first frame carries the echo of the send it answers.
       mockQuery([

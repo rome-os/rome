@@ -51,6 +51,7 @@ import {
 import { ANTHROPIC_AUTH_REVOKED_CODE, isAnthropicAuthRevokedError } from "./auth-revoked.js";
 import { anthropicToolName, buildAnthropicMcpServers } from "./mcp-servers.js";
 import { anthropicUsageLimitReset, isAnthropicUsageLimitError } from "./usage-limit.js";
+import { isAnthropicModelRefusal } from "./model-refusal.js";
 import { createClaudeQueryProcess } from "./query-process.js";
 import { RunningCost } from "./running-cost.js";
 import { claudeLoginFrom } from "./login.js";
@@ -1109,6 +1110,26 @@ export class AnthropicProvider implements ModelProvider {
               if (isAnthropicUsageLimitError(errors) || isAnthropicUsageLimitError(errorText)) {
                 account?.refusedTurn({ kind: "usage", until: anthropicUsageLimitReset(errorText) });
                 terminal = { type: "error", error: errorText, code: "usage_limit", accounting };
+              } else if (
+                isAnthropicModelRefusal({
+                  text: errorText,
+                  providerError,
+                  httpStatus: (isResultSuccess(message) && message.api_error_status) || undefined,
+                })
+              ) {
+                // The login works and only its model is refused, even when
+                // Claude Code words it as a failed authentication. The account
+                // learns the model, so later turns resolve another one. A model
+                // the environment forces is not the one Rome asked for.
+                if (effectiveModel === model) account?.refusedTurn({ kind: "model", model });
+                terminal = {
+                  type: "error",
+                  error: errorText,
+                  code: "model_unavailable",
+                  provider: "anthropic",
+                  reason: "model_access_denied",
+                  accounting,
+                };
               } else if (
                 isAnthropicAuthRevokedError(errors) ||
                 isAnthropicAuthRevokedError(errorText)
