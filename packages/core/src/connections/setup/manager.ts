@@ -271,11 +271,11 @@ export class SetupManager {
 
   /** At shutdown: end every live setup as `cancelled`, interrupting what it
    *  waits on, and refuse every later start. A setup whose grant is already
-   *  being written ends as that write does; this resolves once all have
-   *  ended. */
+   *  being written, a replaced one included, ends as that write does; this
+   *  resolves once all have ended. */
   async stop(): Promise<void> {
     this.#stopped = true;
-    const live = [...this.#byKey.values()].filter((managed) => !managed.session.isTerminal);
+    const live = [...this.#byCid.values()].filter((managed) => !managed.session.isTerminal);
     await Promise.all(live.map((managed) => this.#cancelManaged(managed)));
   }
 

@@ -613,6 +613,43 @@ describe("SetupManager", () => {
     expect(mgr.activeFor("discord", "bot")).toBeNull();
   });
 
+  it("waits at shutdown for a replaced setup whose grant is still landing", async () => {
+    const { registry } = fakeRegistry(discordSetup);
+    let land!: () => void;
+    const landing = new Promise<void>((resolve) => {
+      land = resolve;
+    });
+    let granting = false;
+    // The grant's turn takes the setup, then the grant lands outside the
+    // mailbox, as the real one waits for its copies to settle.
+    const mgr = new SetupManager({
+      registry: {
+        ...registry,
+        giveGrant: async (_kind, _id, _grant, _credential, _profile, opts) => {
+          const wanted = await registry.inGroup("discord", async () => opts?.wanted?.() ?? true);
+          if (!wanted) throw new GrantNotWanted();
+          granting = true;
+          await landing;
+          return mkConn("conn-new");
+        },
+      },
+    });
+    const first = await mgr.start(PLACEHOLDER, "bot");
+    void mgr.provideInput(first.cid, { token: "abc" });
+    await rs.waitFor(() => expect(granting).toBe(true));
+    await mgr.start(PLACEHOLDER, "bot", { force: true });
+
+    let stopped = false;
+    const stopping = mgr.stop().then(() => {
+      stopped = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(stopped).toBe(false);
+    land();
+    await stopping;
+    expect(mgr.state(first.cid)?.status).toBe("done");
+  });
+
   it("refuses a start after shutdown without reaching the registry", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const admitting = rs.fn(registry.admitSetup);
