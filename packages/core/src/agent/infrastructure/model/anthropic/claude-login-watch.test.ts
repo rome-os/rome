@@ -376,8 +376,8 @@ const SHORT_URL_OUTPUT =
 
 describe("claude login watcher on the short sign-in link", () => {
   it("surfaces the link from its hyperlink target", () => {
-    const { events } = collect();
-    activeWatchers[activeWatchers.length - 1]!.push(SHORT_URL_OUTPUT);
+    const { events, watcher } = collect();
+    watcher.push(SHORT_URL_OUTPUT);
     expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
   });
 
