@@ -1282,6 +1282,30 @@ describe("Slack app reads a direct message (R13)", () => {
     }
   });
 
+  it("keeps a name Slack gives after a read stopped waiting for it", async () => {
+    rs.useFakeTimers();
+    onTestFinished(() => {
+      rs.useRealTimers();
+    });
+    const slack = fakeSlackHistory();
+    slack.say(1);
+    const userName = rs.fn<SlackAppWebApi["userName"]>(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(resolve, 5_000, { displayName: "Ouou", username: "ouou", teamId: TEAM });
+        }),
+    );
+    const { adapter: a } = historyAdapter(fakeMailbox(), slack, { userName });
+    await a.start();
+    const first = a.readHistory("D_GUARDIAN" as never, { limit: 1 });
+    await rs.advanceTimersByTimeAsync(3_000);
+    expect((await first)[0]?.senderDisplayName).toBeUndefined();
+    await rs.advanceTimersByTimeAsync(2_000);
+    const again = await a.readHistory("D_GUARDIAN" as never, { limit: 1 });
+    expect(again[0]?.senderDisplayName).toBe("Ouou");
+    expect(userName).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps Slack's answer about an account for five minutes, then asks again", async () => {
     // Effect's clock reads the faked Date.
     rs.useFakeTimers({ toFake: ["Date"] });
