@@ -128,6 +128,8 @@ const WATCH_CONFIG = {
   speed: "moderate",
   reliability: "high",
   sideEffects: "write",
+  // Signs what the gateway deposits: no record keeps it.
+  secretArgs: ["depositSecret"],
 } as const;
 
 const errorOf = (result: ActionResult) =>
