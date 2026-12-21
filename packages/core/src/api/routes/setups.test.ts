@@ -597,7 +597,7 @@ describe("a dashboard tab loaded before the grant rename", () => {
   });
 });
 
-describe("another account", () => {
+describe("a new connection of a kind that holds several", () => {
   function severalAccountsHarness() {
     const harnessed = harness();
     const descriptor = harnessed.registry.getDescriptor("fake-telegram");
@@ -611,7 +611,7 @@ describe("another account", () => {
     await submitInput(app, first.json.cid, "good");
     const [existing] = registry.find("fake-telegram");
 
-    const added = await start(app, "fake-telegram", { another: true });
+    const added = await start(app, "fake-telegram");
     expect(added.json.reattached).toBe(false);
     expect(added.json.cid).not.toBe(first.json.cid);
     expect(registry.find("fake-telegram")).toHaveLength(1);
@@ -630,7 +630,7 @@ describe("another account", () => {
     const first = await start(app);
     await submitInput(app, first.json.cid, "good");
 
-    const added = await start(app, "fake-telegram", { another: true });
+    const added = await start(app, "fake-telegram");
     await app.request(`/setups/${added.json.cid}/cancel`, {
       method: "POST",
       headers: SAME_ORIGIN,
@@ -646,16 +646,9 @@ describe("another account", () => {
     const descriptor = registry.getDescriptor("fake-telegram");
     if (descriptor) descriptor.deprecated = true;
 
-    const { res } = await start(app, "fake-telegram", { another: true });
+    const { res } = await start(app, "fake-telegram");
     expect(res.status).toBe(409);
     expect(registry.find("fake-telegram")).toHaveLength(1);
-  });
-
-  it("refuses another account of a service that does not offer several", async () => {
-    const { app, registry } = harness();
-    const { res } = await start(app, "fake-telegram", { another: true });
-    expect(res.status).toBe(400);
-    expect(registry.find("fake-telegram")).toEqual([]);
   });
 });
 
@@ -1018,11 +1011,17 @@ describe("POST /connections/:idOrKind/start", () => {
     expect(registry.find("fake-telegram")).toHaveLength(2);
   });
 
-  it("refuses a second account for a kind that allows one", async () => {
+  it("refuses a new connection of a kind that holds one while it holds one", async () => {
     const { app } = harness();
     const first = await start(app);
     await submitInput(app, first.json.cid, "good");
-    expect((await startAt(app, "fake-telegram")).res.status).toBe(400);
+    const { res, json } = await startAt(app, "fake-telegram");
+    expect(res.status).toBe(409);
+    expect(json).toEqual({
+      error: expect.stringMatching(
+        /already has a .* connection\. Fix it, or disconnect it first\./,
+      ),
+    });
   });
 
   it("reconnects the account an id names", async () => {

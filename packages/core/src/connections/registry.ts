@@ -82,16 +82,17 @@ const KIND_OF: Record<Capability, CapabilityKind> = {
 /** Whether a setup may start, and the connection it grants into when one
  *  exists, or why it may not. */
 export type SetupAdmission =
-  | { admitted: true; into?: ConnectionId }
-  | { admitted: false; why: "gone" | "disconnecting" | "stuck" };
+  | { admitted: true }
+  | { admitted: false; why: "gone" | "disconnecting" | "stuck" | "held" };
 
 /** How {@link ConnectionRegistry.giveGrant} writes. */
 export interface GiveGrantOptions {
   /** A participant run in the grant's transaction (an own-account connect's write). */
   inTx?: (tx: DrizzleTx) => void;
-  /** Mint another account of the connection kind rather than fill its first one. Only
-   *  read when no connection id is addressed. */
-  another?: boolean;
+  /** Connect a new connection of the connection kind rather than fill its
+   *  first one. Only read when no connection id is addressed. A kind that
+   *  holds one account takes none while it holds a connection. */
+  newConnection?: boolean;
   /** The grant comes from signing in to Rome. A sign-in never disturbs a
    *  connection (docs/adrs/sign-in-links-separate-from-provider-connections.md),
    *  so one that reaches another account grants nothing and leaves the
@@ -331,8 +332,8 @@ export class ConnectionRegistry {
 
   /** Mint a new Connection from a registered descriptor. Persists the record
    *  and makes sure its grant row exists ("unauthorized"). Refuses a connection kind
-   *  that already holds a Connection; a grant asked for another account
-   *  (`grant` with `another`) adds a second. */
+   *  that already holds a Connection; a grant asked for a new connection
+   *  (`giveGrant` with `newConnection`) adds a second. */
   async connect(connectionKind: string, label?: string): Promise<Connection> {
     return this.command(connectionKind, async () => {
       const existing = this.find(connectionKind);
@@ -482,8 +483,8 @@ export class ConnectionRegistry {
    *  `connectionId` addresses an existing connection (fails if it vanished
    *  mid-setup rather than resurrecting into `find()[0]`); omit it for an
    *  offerable placeholder (reuse the first existing connection of the connection kind,
-   *  else mint one), or omit it with `opts.another` to mint another account of
-   *  the connection kind whether or not it holds one. Refused while the
+   *  else mint one), or omit it with `opts.newConnection` to mint a new
+   *  connection of the kind. Refused while the
    *  connection, or a kind it excludes, is still disconnecting (a sign-in
    *  then grants nothing and is not refused), and when it
    *  reaches another account than the connection it fills. A connection
@@ -503,43 +504,29 @@ export class ConnectionRegistry {
     return conn;
   }
 
-  /** In the turn of a setup's start: whether the connection it would grant
-   *  into takes it. That is the connection `target` names, or for a start by
-   *  kind the kind's own; another account of a kind starts beside them. An
-   *  account a disconnect left behind is removed first, so a setup that names
-   *  it is refused: it connects again as a new account. "stuck" when that
-   *  removal fails. While Rome stops, no setup starts. Answers the
-   *  connection the setup grants into, when one exists. */
+  /** In the turn of a setup's start: whether what it would grant into takes
+   *  it. A start by kind connects a new connection, which a kind that holds
+   *  one account takes only while it holds none, one being disconnected
+   *  included ("held"). A start by id fixes that connection: an account a
+   *  disconnect left behind is removed first, so a setup that names it is
+   *  refused, and it connects again as a new one; "stuck" when that removal
+   *  fails. While Rome stops, no setup starts. */
   async admitSetup(target: {
     connectionKind: string;
     connectionId?: ConnectionId;
-    another?: boolean;
   }): Promise<SetupAdmission> {
     if (this.stopping) throw new Error("Rome is stopping, so it changes no connection now.");
     if (!target.connectionId) {
-      if (target.another) return { admitted: true };
-      const own = this.find(target.connectionKind)[0] as ConnectionImpl | undefined;
-      if (!own) return { admitted: true };
-      if (own.phase === "disconnecting") return { admitted: false, why: "disconnecting" };
-      try {
-        // A leftover account is not the kind's own: the grant mints one beside it.
-        return (await isUnconnectedAccount(this, own))
-          ? { admitted: true }
-          : { admitted: true, into: own.id };
-      } catch (error) {
-        this.log.warn("could not read an account before its setup", {
-          connectionId: own.id,
-          error: errMsg(error),
-        });
-        return { admitted: false, why: "stuck" };
-      }
+      const held = this.holding(target.connectionKind);
+      if (!held) return { admitted: true };
+      return { admitted: false, why: held.phase === "disconnecting" ? "disconnecting" : "held" };
     }
     const current = this.connections.get(target.connectionId);
     if (!current) return { admitted: false, why: "gone" };
     if (current.phase === "disconnecting") return { admitted: false, why: "disconnecting" };
     try {
       if (!(await isUnconnectedAccount(this, current))) {
-        return { admitted: true, into: current.id };
+        return { admitted: true };
       }
       this.removeInTurn(current);
     } catch (error) {
@@ -579,6 +566,18 @@ export class ConnectionRegistry {
     if (this.connections.get(conn.id) === conn) this.connections.delete(conn.id);
   }
 
+  /** The connection that keeps `connectionKind` from taking a new one: any
+   *  it holds, one being disconnected included, when the kind holds one
+   *  account. A kind that holds one keeps its stores under one channel, and
+   *  some (Slack's and Discord's apps) give the whole of Rome back to the
+   *  platform when one is disconnected. */
+  private holding(connectionKind: string): ConnectionImpl | undefined {
+    if (this.descriptors.get(connectionKind)?.descriptor.severalAccounts) return undefined;
+    return (this.find(connectionKind) as ConnectionImpl[]).find(
+      (conn) => conn.phase !== "unauthorized",
+    );
+  }
+
   /** The Connection a placeholder grant fills: the connection kind's own, unless
    *  that is an account a failed removal left behind, which a connecting
    *  account must not inherit, so a fresh one is minted beside it. */
@@ -609,9 +608,19 @@ export class ConnectionRegistry {
         `${label(excluding.connectionKind)} is connected, and only one of it and ${label(connectionKind)} can be. Disconnect it in Settings → Connections first.`,
       );
     }
+    const beingDisconnected = new Error(
+      `${label(connectionKind)} is being disconnected. Connect it again once that finishes.`,
+    );
+    const held = !connectionId && opts.newConnection ? this.holding(connectionKind) : undefined;
+    if (held?.phase === "disconnecting") throw beingDisconnected;
+    if (held) {
+      throw new Error(
+        `This Rome already has a ${label(connectionKind)} connection. Fix it, or disconnect it first.`,
+      );
+    }
     let conn: ConnectionImpl | undefined = connectionId
       ? this.connections.get(connectionId)
-      : opts.another
+      : opts.newConnection
         ? undefined
         : await this.placeholderTarget(connectionKind);
     if (connectionId && !conn) {
@@ -636,9 +645,6 @@ export class ConnectionRegistry {
         conn = undefined;
       }
     }
-    const beingDisconnected = new Error(
-      `${label(connectionKind)} is being disconnected. Connect it again once that finishes.`,
-    );
     const minting = !conn;
     if (minting && !registered) {
       throw new Error(`no registered descriptor for connection kind "${connectionKind}"`);

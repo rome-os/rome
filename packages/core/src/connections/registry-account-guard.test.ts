@@ -231,7 +231,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       expect(done?.state.status).toBe("done");
       const [first] = registry.find(SERVICE);
 
-      const secondSetup = await manager.start({ connectionKind: SERVICE, another: true }, "bot");
+      const secondSetup = await manager.start({ connectionKind: SERVICE }, "bot");
       const outcome = await manager.provideInput(secondSetup.cid, { token: "t-1b", botId: "100" });
 
       expect(outcome?.state).toEqual({

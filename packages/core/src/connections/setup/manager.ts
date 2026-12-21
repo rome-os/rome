@@ -59,15 +59,12 @@ export interface SetupManagerDeps {
   participant?: ConnectParticipant;
 }
 
-/** What a setup addresses: the connection kind, plus the connection id when the route
- *  targeted an existing connection (absent for an offerable placeholder — the
- *  terminal grant mints the row). `another` asks for a new account of the
- *  connection kind, minted by the terminal grant like a placeholder's, so an
- *  abandoned setup leaves no account behind. */
+/** What a setup addresses: the connection id of the connection it fixes, or
+ *  only the connection kind to connect a new one, which its grant mints, so an
+ *  abandoned setup leaves no connection behind. */
 export interface SetupTarget {
   connectionKind: string;
   connectionId?: string;
-  another?: boolean;
 }
 
 /** How a return leg was taken, and the dashboard origin to send the
@@ -86,16 +83,23 @@ export class NoSetupError extends Error {
 }
 
 const REFUSED = {
-  gone: "This account was disconnected. Connect it again from Connections.",
-  disconnecting: "This account is being disconnected. Connect it again once that finishes.",
-  stuck: "Rome could not clear this disconnected account. Restart Rome, then connect it again.",
+  gone: () => "This account was disconnected. Connect it again from Connections.",
+  disconnecting: (label: string) =>
+    `${label} is being disconnected. Connect it again once that finishes.`,
+  stuck: () =>
+    "Rome could not clear this disconnected account. Restart Rome, then connect it again.",
+  held: (label: string) =>
+    `This Rome already has a ${label} connection. Fix it, or disconnect it first.`,
 } as const;
 
-/** Raised when a start addresses a connection being disconnected, or one
- *  a disconnect ended. */
+/** Raised when a start fixes a connection being disconnected, or one a
+ *  disconnect ended, or connects a new one of a kind that holds one. */
 export class SetupRefusedError extends Error {
-  constructor(readonly why: "gone" | "disconnecting" | "stuck") {
-    super(REFUSED[why]);
+  constructor(
+    readonly why: keyof typeof REFUSED,
+    label: string,
+  ) {
+    super(REFUSED[why](label));
     this.name = "SetupRefusedError";
   }
 }
@@ -111,10 +115,6 @@ export interface SetupStart {
 interface Managed {
   cid: string;
   target: SetupTarget;
-  /** The connection the setup grants into, decided at its start: the one it
-   *  names, or for a start by kind the kind's own. A disconnect of it ends
-   *  the setup. */
-  into?: string;
   grant: string;
   session: SetupSession;
   /** The Rome Cloud account of the person who started the setup. */
@@ -151,18 +151,9 @@ function keyOf(idOrKind: string, grant: string): string {
   return `${idOrKind}\u0000${grant}`;
 }
 
-/** What a new account of `connectionKind` is keyed by in place of a connection id. A
- *  connection kind never holds the separator, so it names no connection or
- *  placeholder. */
-export function anotherAccountKey(connectionKind: string): string {
-  return `${connectionKind}\u0001another`;
-}
-
+/** A fix is keyed by its connection, a new connection by its kind. */
 function keyOfTarget(target: SetupTarget, grant: string): string {
-  const address =
-    target.connectionId ??
-    (target.another ? anotherAccountKey(target.connectionKind) : target.connectionKind);
-  return keyOf(address, grant);
+  return keyOf(target.connectionId ?? target.connectionKind, grant);
 }
 
 /** The `state` query param carried by a redirect URL — the return-leg
@@ -214,7 +205,10 @@ export class SetupManager {
     opts: SetupStartOptions,
   ): Promise<{ managed: Managed; reattached: boolean }> {
     const admission = await this.#deps.registry.admitSetup(target);
-    if (!admission.admitted) throw new SetupRefusedError(admission.why);
+    if (!admission.admitted) {
+      const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
+      throw new SetupRefusedError(admission.why, descriptor?.label ?? target.connectionKind);
+    }
     const key = keyOfTarget(target, grant);
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
@@ -246,7 +240,6 @@ export class SetupManager {
       target,
       grant,
       session,
-      ...(admission.into ? { into: admission.into } : {}),
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       ...(opts.returnOrigin ? { returnOrigin: opts.returnOrigin } : {}),
       ...(opts.origin ? { origin: opts.origin } : {}),
@@ -259,7 +252,7 @@ export class SetupManager {
   /** In the turn of a disconnect of `connectionId`: end every setup on it. */
   endSetupsOf(connectionId: string): void {
     for (const managed of this.#byKey.values()) {
-      if (managed.into === connectionId && !managed.session.isTerminal) {
+      if (managed.target.connectionId === connectionId && !managed.session.isTerminal) {
         void this.#cancelManaged(managed);
       }
     }
@@ -446,7 +439,7 @@ export class SetupManager {
       given.profile,
       {
         ...(joined ? { inTx: joined } : {}),
-        ...(target.another ? { another: true } : {}),
+        ...(target.connectionId ? {} : { newConnection: true }),
         wanted: () => managed.session.takeGrant(),
         origin: () => managed.origin,
       },

@@ -1033,7 +1033,7 @@ describe("GET /connections by account", () => {
       "bot",
       telegram.validCredential(),
       { id: 42 },
-      { another: true },
+      { newConnection: true },
     );
     const list = async (query = "") => {
       const res = await makeApp(registry, { db }).request(`/connections${query}`);

@@ -54,7 +54,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
 ## Behavior at the edges
 
-1. **A grant answers once the grant is saved and its capabilities started.** A grant to a connection that is disconnecting, to a kind whose excluded kind holds a grant, or that reaches another account than the connection's, is refused. A guardian who wants another account disconnects the old one first. A grant its caller has given up, such as one from a setup cancelled before the grant's turn, writes nothing: the caller's check is read first in the turn.
+1. **A grant answers once the grant is saved and its capabilities started.** A grant to a connection that is disconnecting, to a kind whose excluded kind holds a grant, or that reaches another account than the connection's, is refused, and so is a grant that makes a new connection of a kind that holds one account while it holds one. A guardian who wants another account disconnects the old one first. A grant its caller has given up, such as one from a setup cancelled before the grant's turn, writes nothing: the caller's check is read first in the turn.
 2. **A disconnect answers once the connection is deleted.** It carries why the platform may still hold access when the disconnect operation failed. A second disconnect waits for the same end. When the delete fails, those waiting hear the failure, and the disconnect runs again on its own. A restart before it ends runs it again at boot. Checked by `registry-lifecycle.test.ts`.
 3. **A renewal never holds up a grant or a disconnect.** Checked by `registry-concurrency.test.ts`.
 
