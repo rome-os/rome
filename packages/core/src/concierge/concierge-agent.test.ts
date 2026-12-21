@@ -339,6 +339,17 @@ describe("the Concierge agent", () => {
       expect(check).toContain(text);
   });
 
+  it("tells a task's answer as the task found it, without looking its facts up again", () => {
+    expect(line("- Check it against what the guardian asked")).toContain(
+      "the task did the research, so never look its facts up again, and never put figures of your own in place of its own",
+    );
+    // The live-fact check still covers memory, the conversation and their premises, not a result.
+    const live = line("- Check what a tool can tell you");
+    expect(live).toContain("before you state as fact what they were unsure of or you doubt");
+    expect(live).toContain("a task's answer you are about to tell does not (see Results)");
+    expect(live).not.toContain("relay as fact");
+  });
+
   it("speaks to the guardian as you", () => {
     expect(line("- Speak to the guardian as")).toContain(
       'never of them by name or as "the guardian"',
