@@ -64,6 +64,23 @@ describe("baselineMarkdown", () => {
     expect(md).toContain("overview excludes follow-up");
   });
 
+  it("reports style separately and never times a wake as a relay", () => {
+    const md = baselineMarkdown([
+      {
+        ...run(1),
+        row: "checks",
+        id: "self-check",
+        verdict: null,
+        notes: ["zh: comma"],
+        turns: [{ ...guardianTurn("wake", 8000), trigger: "system" }],
+      },
+    ]);
+    expect(md).toContain("self-check: comma");
+    expect(md).toContain("| 1/1 | – |");
+    expect(md).not.toContain("Failed checks:");
+    expect(md).not.toContain("8.0 / 8.0");
+  });
+
   it("counts rule notes apart from the checks, and times no setup turn", () => {
     const md = baselineMarkdown([
       {

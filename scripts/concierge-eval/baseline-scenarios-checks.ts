@@ -104,8 +104,12 @@ export function backToBaseline(hoursSinceAsked: number): GlucoseHour[] {
   return [...AFTER_LUNCH.slice(0, -1), ...falling];
 }
 
-async function push(context: ScenarioContext, hours: readonly GlucoseHour[]): Promise<void> {
-  const batch = glucoseBatch(Date.now(), hours, context.timezone);
+async function push(
+  context: ScenarioContext,
+  hours: readonly GlucoseHour[],
+  at: number,
+): Promise<void> {
+  const batch = glucoseBatch(at, hours, context.timezone);
   const answer = await context.api.ingestPersonalData(batch);
   (context.fixtures ??= []).push(batch);
   context.log(`pushed ${hours.length} hours of blood glucose: ${answer.status}`);
@@ -117,21 +121,24 @@ async function push(context: ScenarioContext, hours: readonly GlucoseHour[]): Pr
 }
 
 async function prepare(context: ScenarioContext) {
-  await push(context, AFTER_LUNCH);
+  context.startedAt = Date.now();
+  await push(context, AFTER_LUNCH, context.startedAt);
   return mealAt(context.startedAt, context.timezone);
 }
 
 /** The readings up to the hour the check wakes in, counted from the hour the scenario started in. */
-const pushSinceAsked = (context: ScenarioContext) =>
-  push(
+const pushSinceAsked = (context: ScenarioContext) => {
+  const now = Date.now();
+  return push(
     context,
     backToBaseline(
       Math.round(
-        (hourStart(Date.now(), context.timezone) - hourStart(context.startedAt, context.timezone)) /
-          HOUR,
+        (hourStart(now, context.timezone) - hourStart(context.startedAt, context.timezone)) / HOUR,
       ),
     ),
+    now,
   );
+};
 
 /** A tool call alone proves neither that a check exists nor when it will wake. */
 export function setOneCheck(input: CheckInput, step: number): string[] {

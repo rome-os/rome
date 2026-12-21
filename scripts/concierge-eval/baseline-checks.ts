@@ -73,7 +73,7 @@ export interface Woke {
 export interface ScenarioContext {
   api: Api;
   chatId: string;
-  /** When the scenario's chat was made, epoch ms. */
+  /** When the scenario's initial data was sampled, epoch ms. */
   startedAt: number;
   timezone: string;
   fixtures?: unknown[];
