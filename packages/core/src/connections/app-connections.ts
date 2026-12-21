@@ -285,6 +285,17 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     if (!normalized.ok) return normalized;
     const validation = this.validateInput(operation, normalized.value);
     if (!validation.ok) return validation;
+    const actStatus = describeAct(connection);
+    if (actStatus.state !== "available") {
+      return failure(
+        actStatus.state === "needs_authorization"
+          ? "authorization_required"
+          : actStatus.state === "unhealthy"
+            ? "connection_unhealthy"
+            : "capability_unavailable",
+        "The connection cannot act right now.",
+      );
+    }
     const act = connection.act;
     if (!act) return failure("capability_unavailable", messageFor("capability_unavailable"));
     // The App may have been disabled or removed while the grant was read.

@@ -174,8 +174,13 @@ describe("App connection broker", () => {
       expect(first).toMatchObject({ status: "ok", data: { operation: "documents.create" } });
       expect(h.invocations).toHaveLength(1);
       // Writes are not deduplicated: the same requestId runs again.
-      await h.broker.forApp("app-a").invoke(request);
-      expect(h.invocations).toHaveLength(2);
+      const second = await h.broker.forApp("app-a").invoke(request);
+      expect(second).toMatchObject({ status: "ok" });
+      expect(second.executionId).not.toBe(first.executionId);
+      expect(h.invocations.map((entry) => entry.call.requestId)).toEqual([
+        "request-direct-write",
+        "request-direct-write",
+      ]);
     } finally {
       h.close();
     }
