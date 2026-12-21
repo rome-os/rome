@@ -52,7 +52,8 @@ final class OutputsTabTests: XCTestCase {
     }
 
     /// A picture opens among the list's pictures (Hotel, Route map, Kitchen),
-    /// and a swipe sideways shows the next without closing the viewer.
+    /// and a swipe sideways shows the next without closing the viewer. The
+    /// top names the file shown, as Quick Look does, and follows the swipe.
     @MainActor
     func testAPictureSwipesToTheNextOne() {
         let app = openOutputs()
@@ -60,9 +61,14 @@ final class OutputsTabTests: XCTestCase {
         let pages = app.pageIndicators.firstMatch
         XCTAssertTrue(pages.waitForExistence(timeout: 10), "the viewer did not open:\n\(app.debugDescription)")
         XCTAssertEqual(pages.value as? String, "page 1 of 3")
+        let name = app.staticTexts["viewer-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5), "the viewer does not name the file:\n\(app.debugDescription)")
+        XCTAssertEqual(name.label, "hotel.jpg")
         app.swipeLeft()
         let next = expectation(for: NSPredicate(format: "value == %@", "page 2 of 3"), evaluatedWith: pages)
         wait(for: [next], timeout: 10)
+        let renamed = expectation(for: NSPredicate(format: "label == %@", "route-map.jpg"), evaluatedWith: name)
+        wait(for: [renamed], timeout: 5)
         keep("outputs-viewer-second-picture")
     }
 
