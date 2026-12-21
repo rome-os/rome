@@ -1833,6 +1833,8 @@ export async function buildConciergeTools(
             // way, sees what this one made. Taken after every refusal above,
             // so no start waits on a fixable error.
             // A start for no guardian message checks nothing, so it takes no lock.
+            // Who starts it, read before any wait: the turn may end meanwhile.
+            const starter = await starterHere(actor);
             unlock = prompt ? await service.lockStarts(conciergeChatId) : undefined;
             const startKey = JSON.stringify([
               requestedTitle,
@@ -1910,7 +1912,7 @@ export async function buildConciergeTools(
                 ...(exactModel ? { modelBy: "owner" as const } : {}),
                 ...(effort ? { reasoningEffort: effort } : {}),
               },
-              await starterHere(actor),
+              starter,
             );
             // The first message would rename the chat, so it is named again once
             // that is sent. The task already runs, so a failure here must not read
@@ -1943,10 +1945,7 @@ export async function buildConciergeTools(
               });
               made = true;
               if (schedule) {
-                await service.deps.schedules?.set(
-                  { id: chatId, title, owner: await starterHere(actor) },
-                  schedule,
-                );
+                await service.deps.schedules?.set({ id: chatId, title, owner: starter }, schedule);
               } else {
                 await sendLinked(
                   chatId,
