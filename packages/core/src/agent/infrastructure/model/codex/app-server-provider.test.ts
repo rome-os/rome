@@ -497,7 +497,12 @@ describe("CodexAppServerProvider", () => {
   };
   const threadRequest = (method: string) =>
     requestMock.mock.calls.find((call) => call[0] === method)?.[1] as
-      | { sandbox?: string; approvalPolicy?: string; config: Record<string, unknown> }
+      | {
+          sandbox?: string;
+          approvalPolicy?: string;
+          baseInstructions?: string;
+          config: Record<string, unknown>;
+        }
       | undefined;
   const switchedOff = (config: Record<string, unknown>) =>
     Object.fromEntries(
@@ -659,6 +664,16 @@ describe("CodexAppServerProvider", () => {
     expect(switchedOff(resume.config)).toEqual(CODEX_TOOLS_OFF);
   });
 
+  it("asks Codex to credit Rome OS in commits and PRs after the system prompt", async () => {
+    const provider = new CodexAppServerProvider();
+    await provider.openSession(buildParams());
+
+    const instructions = threadRequest("thread/start")?.baseInstructions;
+    expect(instructions).toMatch(/^system\n\n<rome_attribution>\n[\s\S]*\n<\/rome_attribution>$/);
+    expect(instructions).toContain("Co-Authored-By: Rome OS <noreply@romeos.cc>");
+    expect(instructions).toContain("🤖 Generated with [Rome OS](https://github.com/rome-os/rome)");
+  });
+
   it("handshakes once and starts a thread with Rome dynamic tools", async () => {
     const provider = new CodexAppServerProvider();
     await provider.openSession(buildParams());
@@ -673,7 +688,7 @@ describe("CodexAppServerProvider", () => {
     expect(startCall).toBeTruthy();
     expect(startCall![1]).toMatchObject({
       approvalPolicy: "never",
-      baseInstructions: "system",
+      baseInstructions: expect.stringMatching(/^system\n\n<rome_attribution>/),
       historyMode: "paginated",
     });
     expect(startCall![1]).not.toHaveProperty("skipGitRepoCheck");
@@ -1127,6 +1142,9 @@ describe("CodexAppServerProvider", () => {
         excludeTurns: true,
       }),
     );
+    expect(threadRequest("thread/fork")?.baseInstructions).toMatch(
+      /^system\n\n<rome_attribution>[\s\S]*<\/rome_attribution>\n\n<rome_isolated_fork>/,
+    );
     const forkCall = requestMock.mock.calls.find((call) => call[0] === "thread/fork");
     expect(forkCall?.[1]).not.toHaveProperty("dynamicTools");
     expect(forkCall?.[1]).not.toHaveProperty("historyMode");
@@ -1444,7 +1462,7 @@ describe("CodexAppServerProvider", () => {
         cwd: null,
         sandbox: "danger-full-access",
         approvalPolicy: "never",
-        baseInstructions: "system",
+        baseInstructions: expect.stringMatching(/^system\n\n<rome_attribution>/),
         ephemeral: false,
         lastTurnId: "provider-turn-t2",
       }),

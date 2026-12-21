@@ -29,6 +29,7 @@ import type {
 } from "../../../domain/model-port.js";
 import type { ModelLoginKind } from "../../../domain/model-login.js";
 import { ROME_TOOL_GROUPS, type RomeTools } from "../../../domain/rome-tools.js";
+import { ROME_ATTRIBUTION } from "../attribution.js";
 import { buildAgentAccounting } from "../provider-accounting.js";
 import type { LearnsRefusedTurns } from "../refused-turn.js";
 import { anthropicStop, claudeStoppedTurnResult } from "./stop.js";
@@ -131,10 +132,7 @@ export function builtinGateHooks(gate: BuiltinToolGate, tools: RomeTools): HookC
 }
 
 export const CLAUDE_AGENT_SDK_SETTINGS = {
-  attribution: {
-    commit: "Co-Authored-By: Rome OS <noreply@romeos.cc>",
-    pr: "🤖 Generated with [Rome OS](https://github.com/rome-os/rome)",
-  },
+  attribution: ROME_ATTRIBUTION,
 } as const;
 
 // Tools whose call ends the turn (`RomeToolDefinition.endsTurn`): the turn
