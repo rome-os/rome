@@ -368,7 +368,7 @@ for (const pauseAt of ["chat-creation", "cold-open"] as const) {
           failedStart: () => null,
           noteFailedStart: rs.fn(),
           // No default provider: the task runs by its agent's tier, kept nowhere.
-          taskModel: () => null,
+          taskDepth: async () => ({ model: null, effort: "medium" }),
           taskProvider: async () => null,
           deps: {
             webchatRepo: repo,

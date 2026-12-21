@@ -183,6 +183,14 @@ export {
   selectionOfStrength,
   type ModelStrength,
 } from "./domain/model-strength.js";
+export {
+  DEFAULT_TASK_DEPTH,
+  TASK_DEPTHS,
+  TASK_DEPTH_MAPPINGS_SETTING_KEY,
+  readTaskDepthOverrides,
+  selectionOfDepth,
+  type TaskDepth,
+} from "./domain/task-depth.js";
 export { sameProviderTarget, type UsageSwitchTarget } from "./domain/usage-switch.js";
 export {
   createModelAccounts,

@@ -375,6 +375,9 @@ function setup(
           sessions.set(id, { ...sessions.get(id), largeModelSelection, largeModelSelectionBy });
         },
       ),
+      updateSessionReasoningEffort: rs.fn(async (id: string, reasoningEffort: string) => {
+        sessions.set(id, { ...sessions.get(id), reasoningEffort });
+      }),
       updateSessionName: rs.fn(async (id: string, name: string) => {
         order.push("rename");
         sessions.set(id, { ...sessions.get(id), name });
@@ -2286,6 +2289,7 @@ describe("Concierge tools", () => {
       expect(Object.keys((send.inputSchema as { properties: object }).properties)).toEqual([
         "chatId",
         "text",
+        "depth",
         "answers",
       ]);
     });
@@ -2536,7 +2540,7 @@ describe("Concierge tools", () => {
         project: join(root, "rome-oss"),
       });
       expect(s.chats.startChat).toHaveBeenCalledWith(
-        { agentName: undefined, projectPath: "rome-oss" },
+        { agentName: undefined, projectPath: "rome-oss", reasoningEffort: "medium" },
         "guardian",
       );
     } finally {
@@ -2545,7 +2549,7 @@ describe("Concierge tools", () => {
     }
   });
 
-  it("chat_start runs a task on the strength and effort it names, on the default provider whoever picked the Concierge chat's model", async () => {
+  it("chat_start runs a task at the depth it names, on the default provider whoever picked the Concierge chat's model", async () => {
     const s = setup();
     s.service.deps.defaults = { current: () => "anthropic" };
     s.sessions.set(CONCIERGE_CHAT, {
@@ -2553,33 +2557,112 @@ describe("Concierge tools", () => {
       largeModelSelection: "anthropic/claude-opus-5-5[1m]",
       largeModelSelectionBy: "owner",
     });
-    await s.tool("chat_start", {
-      title: "Hours",
-      brief: "Find the hours",
-      model: "fast",
-      effort: "low",
-    });
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", depth: "quick" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5", reasoningEffort: "medium" }),
+      "guardian",
+    );
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it", depth: "deep" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]", reasoningEffort: "high" }),
+      "guardian",
+    );
+    // Left out, a task runs standard, as the tool says.
+    await s.tool("chat_start", { title: "Other", brief: "Other" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      {
+        agentName: undefined,
+        projectPath: undefined,
+        model: "anthropic/claude-opus-5-5[1m]",
+        reasoningEffort: "medium",
+      },
+      "guardian",
+    );
+    // An effort the guardian named wins over the depth's.
+    await s.tool("chat_start", { title: "Sum", brief: "Sum it", depth: "quick", effort: "low" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
       expect.objectContaining({ model: "anthropic/claude-sonnet-5-5", reasoningEffort: "low" }),
       "guardian",
     );
-    await s.tool("chat_start", { title: "Plan", brief: "Plan it", model: "strong" });
-    expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]" }),
+    // A strength from a session that read the tool before depths is a depth.
+    // A turn starts at most four tasks, so the rest runs in a new one.
+    const t = setup();
+    t.service.deps.defaults = { current: () => "anthropic" };
+    await t.tool("chat_start", { title: "Look", brief: "Look", model: "fast" });
+    expect(t.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5", reasoningEffort: "medium" }),
       "guardian",
     );
-    // Left out, a task runs strong, as the tool says.
-    await s.tool("chat_start", { title: "Other", brief: "Other" });
-    expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      { agentName: undefined, projectPath: undefined, model: "anthropic/claude-opus-5-5[1m]" },
-      "guardian",
-    );
-    const refused = await s.tool("chat_start", { title: "X", brief: "X", model: "huge" });
+    const refused = await t.tool("chat_start", { title: "X", brief: "X", depth: "huge" });
     expect(refused.isError).toBe(true);
-    expect(refused.content[0].text).toContain("model must be one of fast, strong");
+    expect(refused.content[0].text).toContain("depth must be one of quick, standard, deep");
     // A floating name is no exact model.
-    const alias = await s.tool("chat_start", { title: "X", brief: "X", model: "opus" });
+    const alias = await t.tool("chat_start", { title: "X", brief: "X", model: "opus" });
     expect(alias.isError).toBe(true);
+  });
+
+  it("chat_start runs Codex depths on Sol, then Astra at medium and at high", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "openai" };
+    s.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("unauthorized"),
+      openai: reportOf("available"),
+    });
+    const ran = async (depth: string) => {
+      await s.tool("chat_start", { title: depth, brief: depth, depth });
+      const [input] = rs.mocked(s.chats.startChat).mock.calls.at(-1) as unknown as [
+        Record<string, unknown>,
+      ];
+      return [input.model, input.reasoningEffort];
+    };
+    expect(await ran("quick")).toEqual(["openai/gpt-6.2-sol", "medium"]);
+    expect(await ran("standard")).toEqual(["openai/gpt-6.3-astra", "medium"]);
+    expect(await ran("deep")).toEqual(["openai/gpt-6.3-astra", "high"]);
+    // A plan that withholds Astra and Sol 6.2 falls down each list.
+    const t = setup();
+    t.service.deps.defaults = { current: () => "openai" };
+    t.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("unauthorized"),
+      openai: reportOf("available", { modelsDenied: ["gpt-6.3-astra", "gpt-6.2-sol"] }),
+    });
+    await t.tool("chat_start", { title: "quick", brief: "quick", depth: "quick" });
+    await t.tool("chat_start", { title: "deep", brief: "deep", depth: "deep" });
+    expect(
+      rs
+        .mocked(t.chats.startChat)
+        .mock.calls.map(([input]) => [input.model, input.reasoningEffort]),
+    ).toEqual([
+      ["openai/gpt-6.1-sol", "medium"],
+      ["openai/gpt-6.1-sol", "high"],
+    ]);
+  });
+
+  it("chat_start takes the guardian's own model and effort for a depth from settings", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    s.service.deps.settingsRepo = {
+      get: (async (key: string) =>
+        key === "taskDepthMappings"
+          ? {
+              anthropic: {
+                quick: { model: "anthropic/claude-opus-5-5[1m]", effort: "low" },
+                deep: { model: "openai/gpt-6.3-astra" },
+              },
+            }
+          : null) as never,
+      set: async () => {},
+    };
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", depth: "quick" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]", reasoningEffort: "low" }),
+      "guardian",
+    );
+    // A model on another provider is no choice for this one.
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it", depth: "deep" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]", reasoningEffort: "high" }),
+      "guardian",
+    );
   });
 
   it("chat_start takes medium effort, and not Ultrathink", async () => {
@@ -2741,7 +2824,7 @@ describe("Concierge tools", () => {
       model: "fast",
     });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ agentName: "image_gen", model: "openai/gpt-6-luna" }),
+      expect.objectContaining({ agentName: "image_gen", model: "openai/gpt-6.2-sol" }),
       "guardian",
     );
     expect(keep).toHaveBeenLastCalledWith("task-2", "openai");
@@ -2761,7 +2844,7 @@ describe("Concierge tools", () => {
     });
     await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      { agentName: undefined, projectPath: undefined },
+      { agentName: undefined, projectPath: undefined, reasoningEffort: "medium" },
       "guardian",
     );
   });
@@ -2858,6 +2941,43 @@ describe("Concierge tools", () => {
       { text: "Trains too" },
       CONCIERGE_ACCOUNT,
     );
+  });
+
+  it("chat_send moves a task to the depth it names before the task reads the message", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    await s.tool("chat_start", { title: "Audit", brief: "Audit it", depth: "quick" });
+    // Stored as the dashboard's startChat stores it.
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "anthropic/claude-sonnet-5-5",
+      largeModelSelectionBy: "auto",
+    });
+    const update = rs.mocked(s.service.deps.webchatRepo.updateSessionLargeModelSelection);
+    const effort = rs.mocked(s.service.deps.webchatRepo.updateSessionReasoningEffort);
+    const result = await s.tool("chat_send", {
+      chatId: "task-1",
+      text: "Look again, all of it",
+      depth: "deep",
+    });
+    expect(result.isError).toBeFalsy();
+    expect(update).toHaveBeenLastCalledWith("task-1", "anthropic/claude-opus-5-5[1m]", "auto");
+    expect(effort).toHaveBeenLastCalledWith("task-1", "high");
+    expect(s.send).toHaveBeenCalled();
+    // A model its owner picked stays: only the effort moves.
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "anthropic/claude-haiku-5-5",
+      largeModelSelectionBy: "owner",
+    });
+    const before = update.mock.calls.length;
+    await s.tool("chat_send", { chatId: "task-1", text: "Quick pass", depth: "standard" });
+    expect(update.mock.calls).toHaveLength(before);
+    expect(effort).toHaveBeenLastCalledWith("task-1", "medium");
+    // Without a depth, nothing moves.
+    const efforts = effort.mock.calls.length;
+    await s.tool("chat_send", { chatId: "task-1", text: "Thanks" });
+    expect(effort.mock.calls).toHaveLength(efforts);
   });
 
   it("chat_start refuses a fifth task in one turn, before anything starts", async () => {
@@ -4345,6 +4465,7 @@ describe("Concierge tools", () => {
           agentName: undefined,
           projectPath: undefined,
           deviceFolder: { deviceId: "mac-1", path: "/Users/ray/code/rome" },
+          reasoningEffort: "medium",
         },
         "guardian",
       );
@@ -4368,6 +4489,7 @@ describe("Concierge tools", () => {
           agentName: undefined,
           projectPath: undefined,
           deviceFolder: { deviceId: "mac-1", path: "/x" },
+          reasoningEffort: "medium",
         },
         "guardian",
       );
