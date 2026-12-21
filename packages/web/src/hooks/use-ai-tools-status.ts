@@ -101,7 +101,7 @@ export function useStartAiToolsStatusRefresh() {
   }, [queryClient]);
 }
 
-/** Publishes status obtained outside the shared read to mounted panels. */
+/** Updates the shared status and notifies mounted panels. */
 export function usePatchAiToolsStatus() {
   const queryClient = useQueryClient();
   return useCallback(
