@@ -176,13 +176,16 @@ export function TileConnect({
   }, [platformPage, followable]);
 
   const asks = state !== null && asksHere(state);
+  // A form or QR code read from the server waits behind Continue: another card
+  // or tab may show it already, and one dialog per setup is enough.
+  const offered = asks && setup.adopted;
   // A form answered with a page to go to (Shopify's store, then its sign-in)
   // leaves the dialog for the wait beside the button, which offers the page
   // when the browser would not open it. The setup keeps running.
   useEffect(() => {
-    if (asks) setDialog(true);
+    if (asks && !offered) setDialog(true);
     else if (platformPage) setDialog(false);
-  }, [asks, platformPage]);
+  }, [asks, offered, platformPage]);
 
   // A setup that failed or was cancelled puts the tile back to Connect.
   const ended = state?.status === "failed" || state?.status === "cancelled";
@@ -264,7 +267,7 @@ export function TileConnect({
   };
   const stop = () => void cancel();
 
-  const waiting = started && !dialog && (setup.busy || (state !== null && !asks));
+  const waiting = started && !dialog && (setup.busy || (state !== null && (!asks || offered)));
   return (
     <>
       {waiting ? (
@@ -282,6 +285,10 @@ export function TileConnect({
               >
                 {t("connections.openPlatform", { name })}
               </a>
+            </Button>
+          ) : offered ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => setDialog(true)}>
+              {t("connections.setup.actions.continue")}
             </Button>
           ) : (
             <Spinner size="sm" label={t("common.connecting")} />

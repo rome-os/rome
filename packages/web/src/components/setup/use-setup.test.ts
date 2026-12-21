@@ -144,6 +144,17 @@ describe("useSetup stale-state handling", () => {
     );
   });
 
+  it("leaves a new account's setup it only read from the server running when the card goes away", async () => {
+    const fetchMock = rs.spyOn(globalThis, "fetch");
+    const { result, unmount } = renderHook(() => useSetup({ startAt: START, cancelOnLeave: true }));
+    // Another tab started it; this card only shows it.
+    act(() => result.current.adopt("cid-other-tab", PRESENTING));
+
+    unmount();
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/cancel"))).toBe(false);
+  });
+
   it("cancels a new account's setup it re-attached to when the card goes away", async () => {
     const started = JSON.stringify({
       cid: "cid-other",

@@ -354,6 +354,7 @@ describe("ChannelConnectCard — shared frame", () => {
         onRefresh={() => {}}
       />,
     );
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     expect(await screen.findByText("Link your account")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith("/api/setups/live-cid");
   });
@@ -376,6 +377,7 @@ describe("ChannelConnectCard — shared frame", () => {
         onRefresh={() => {}}
       />,
     );
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     await screen.findByLabelText("Discord bot token");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
 
@@ -602,6 +604,8 @@ describe("ChannelConnectCard — custom components", () => {
         onRefresh={() => {}}
       />,
     );
+    // Read from the server, so it waits behind Continue: another card may show it.
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     const dialog = await screen.findByRole("dialog");
     const img = within(dialog).getByAltText("Scan to authorize") as HTMLImageElement;
     expect(img.src).toBe("data:image/png;base64,QQ==");
@@ -653,6 +657,7 @@ describe("ChannelConnectCard — custom components", () => {
       />,
     );
 
+    fireEvent.click(await screen.findByRole("button", { name: "继续" }));
     const dialog = await screen.findByRole("dialog");
     const img = within(dialog).getByAltText("用飞书或 Lark 扫码") as HTMLImageElement;
     expect(img.src).toBe("data:image/png;base64,QQ==");

@@ -171,6 +171,19 @@ describe("TileConnect", () => {
     expect(opened).toEqual([]);
   });
 
+  it("offers a form the server has running behind Continue, not in a dialog of its own", async () => {
+    running.cid = "cid-1";
+    fakeSetups({
+      status: "awaiting-input",
+      step: 1,
+      form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
+    });
+    renderTile("telegram");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    expect(await screen.findByLabelText("Bot token")).toBeTruthy();
+  });
+
   it("keeps the setup a click started when the read of a running one answers later", async () => {
     running.cid = "cid-old";
     let answerRead: () => void = () => {};

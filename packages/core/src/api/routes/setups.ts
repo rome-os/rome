@@ -83,7 +83,10 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const idOrKind = c.req.param("idOrKind");
     const registry = requireConnectionRegistry(deps);
     const kind = registry.all().find((conn) => conn.id === idOrKind)?.connectionKind ?? idOrKind;
-    return runningAt(c, idOrKind, registry.getDescriptor(kind)?.grant);
+    // Shopify's start is its install page, with no setup behind it; the setup
+    // at its grant is the separate own-app flow.
+    const grant = kind === "shopify" ? undefined : registry.getDescriptor(kind)?.grant;
+    return runningAt(c, idOrKind, grant);
   });
 
   // Start or re-attach a setup for one grant.

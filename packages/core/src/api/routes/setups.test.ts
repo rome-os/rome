@@ -1124,6 +1124,24 @@ describe("POST /connections/:idOrKind/start", () => {
       },
     };
 
+    it("names no attempt at Shopify's install start while its own-app setup runs", async () => {
+      process.env.PANTHEON_BASE_ORIGIN = "https://cloud.example";
+      const { app, registry } = harness();
+      registry.register(makeOAuthProviderDescriptor("shopify", brokered));
+      const own = await app.request("/connections/shopify/grants/store/setup", {
+        method: "POST",
+        headers: SAME_ORIGIN,
+        body: "{}",
+      });
+      const { cid } = (await own.json()) as { cid: string };
+      expect(cid).toBeTruthy();
+
+      const install = await app.request("/connections/shopify/start");
+      expect(await install.json()).toEqual({ cid: null });
+      const grant = await app.request("/connections/shopify/grants/store/setup");
+      expect(await grant.json()).toMatchObject({ cid });
+    });
+
     it("starts GitHub through the setup, which a client follows by its cid", async () => {
       const { app, registry } = harness();
       registry.register(makeOAuthProviderDescriptor("github", brokered));
