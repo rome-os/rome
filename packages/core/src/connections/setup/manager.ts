@@ -376,21 +376,15 @@ export class SetupManager {
         ...(joined ? { inTx: joined } : {}),
         ...(target.another ? { another: true } : {}),
       };
-      let ended: string | undefined;
       const connection = await this.#deps.registry.giveGrant(
         target.connectionKind,
         target.connectionId,
         grant,
         given.credential,
         given.profile,
-        {
-          ...opts,
-          onEnded: (id) => {
-            ended = id;
-          },
-        },
+        opts,
       );
-      return { connectionId: connection.id, ...(ended ? { ended } : {}) };
+      return { connectionId: connection.id };
     });
   }
 }

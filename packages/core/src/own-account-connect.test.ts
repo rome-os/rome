@@ -93,14 +93,14 @@ describe("ownAccountConnected", () => {
     expect(db.select().from(links).all()).toEqual([]);
   });
 
-  it("keeps the guardian's account a fix ended, beside the one it reached", async () => {
+  it("refuses a fix that reaches another account, and records none for the guardian", async () => {
     const { members, guardian, registry, run } = await connect(setupReaching());
     await run("100");
-    await run("900", registry.find(KIND)[0]?.id);
 
+    expect(await run("900", registry.find(KIND)[0]?.id)).toBe("failed");
     expect(
       (await members.identity.accountsOf(guardian.id)).map((account) => account.accountId),
-    ).toEqual(["100", "900"]);
+    ).toEqual(["100"]);
   });
 
   it("fails the connect and keeps no credential when Identity cannot be written", async () => {

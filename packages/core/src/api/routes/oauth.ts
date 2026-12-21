@@ -190,19 +190,12 @@ export function oauthRoutes(deps: ApiDeps): Hono {
       const connecting = redeemed.intent
         ? redeemed.intent === "connect"
         : existingSession !== null || (await attemptIntentOf(c, deps.db)) === "connect";
-      // Set when the redeem reached another account and ended the connection.
-      let ended = false;
       const imported = await importProviderBundle(
         deps.connectionRegistry,
         redeemed.provider,
         redeemed.tokens,
         redeemed.profile ?? {},
-        {
-          signIn: !connecting,
-          onEnded: () => {
-            ended = true;
-          },
-        },
+        { signIn: !connecting },
       );
       if (!imported) {
         throw new Error("OAuth redemption produced no usable credential for the grant ledger.");
@@ -224,7 +217,6 @@ export function oauthRoutes(deps: ApiDeps): Hono {
         ok: true,
         provider: redeemed.provider,
         nextPath,
-        ...(ended ? { ended: true } : {}),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "OAuth handoff redemption failed.";

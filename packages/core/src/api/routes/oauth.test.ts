@@ -176,7 +176,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     expect(conn.auth.grants().user).toBe("authorized");
   });
 
-  it("reads a trusted-loopback guardian's redeem as a connect, which ends the connection to another account", async () => {
+  it("reads a trusted-loopback guardian's redeem as a connect, which refuses another account", async () => {
     const registry = makeRegistry();
     redeemRomeCloudOAuthHandoff.mockResolvedValueOnce({
       provider: "github",
@@ -196,11 +196,11 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     });
     const res = await postRedeem(makeDeps(registry));
 
-    expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toMatchObject({ ended: true });
-    const connections = registry.find("github");
-    expect(connections).toHaveLength(1);
-    expect(connections[0]!.id).not.toBe(first!.id);
+    expect(res.status).toBe(502);
+    await expect(res.json()).resolves.toMatchObject({
+      error: expect.stringMatching(/connected to another account/),
+    });
+    expect(registry.find("github").map((connection) => connection.id)).toEqual([first!.id]);
   });
 
   it("leaves the connection alone when a sign-in redeem reaches another account", async () => {

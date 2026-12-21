@@ -63,7 +63,7 @@ export function installPageAfterConnect(
       }
       if (isTerminalSetup(setup)) {
         if (setup.status === "failed") return { failed: setup.reason };
-        if (setup.status !== "done" || setup.grant?.ended) return null;
+        if (setup.status !== "done") return null;
         const connectionId = setup.grant?.connectionId;
         const connections = await fetchConnections().catch(() => null);
         if (!connections) return null;

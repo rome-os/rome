@@ -70,7 +70,7 @@ The language is the model. The code holds most of it and owes the rest. A reader
 - Rome's own routines, which watch a follow's events or run someone's daily briefs, are routines no one pauses, renames or deletes as a routine. Core decides which routines they are. The Routines page shows a person their own daily briefs read-only and leaves a follow's routines out. A follow and the daily briefs show in Tasks. Mail is collected by core, not by a routine, for as long as its connection lasts.
 - The grant names the account it reaches, by platform and the platform's own id.
 - At most one connection reaches an account across every kind of connection on its platform.
-- A fix that reaches another account ends the connection and starts a new one to that account, in one step, for every kind of connection, email, WhatsApp and the sign-ins such as GitHub included. The dashboard says so when the setup finishes.
+- A fix that reaches another account is refused, for every kind of connection, email, WhatsApp and the sign-ins such as GitHub included. The guardian disconnects the connection first, then connects the other account.
 - Connecting through a setup flow is one step: the connection exists only once setup succeeds.
 - What a connection lets Rome do is fixed by its kind.
 - Connections answers working, needs setup or broken for each connection, and the dashboard shows it as given.
@@ -91,7 +91,6 @@ Diffs still owed to the model, each a change of its own:
 
 - Only [Access's steps on members](../design/access.md) read or write [Identity](../design/identity.md) yet. The parts that work with a person move onto it one at a time.
 - Every check of who may use the dashboard still recognizes the guardian by the guardian's seat, not by the guardian's role among the [members](../design/access.md).
-- A fix that reaches another account ends the connection and starts a new one to that account, in one step, and the dashboard says so. Today it is refused.
 - Chat replaces conversation in the dashboard, the docs and the code.
 - The per-chat agent override is removed, with a migration.
 - The connected account still stores an agent, written from its kind of connection and read by nothing that answers. It is dropped, with Rome's listening check that reads it.
