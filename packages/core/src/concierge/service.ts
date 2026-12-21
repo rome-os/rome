@@ -43,6 +43,7 @@ import { resolveWebchatLargeModelSelection } from "../core/model-selector.js";
 import type { AgentTurnFailedBeforeStart } from "../agent/index.js";
 import type { Sessions } from "../agent/index.js";
 import {
+  CODEX_SOL_MODEL,
   followingSelection,
   isModelSelectionId,
   MODEL_SELECTIONS,
@@ -2248,7 +2249,23 @@ export class ConciergeService {
       MODEL_SELECTIONS[selectionOfStrength(from, "strong", report?.account)].model;
     // A model each Concierge chat left, so one chat's move never blocks another's.
     const modelKey = (model: string) => `${chatId}\u0000${model.replace(/\[.*\]$/, "")}`;
-    const target = sameProviderTarget(state, from, fromModel);
+    // Rome credits do not count on GPT-6.2 Sol before the gateway lists it,
+    // so a move on them takes the Sol they have always served.
+    const openai = state.openai;
+    const switchState =
+      credits && from === "openai" && openai
+        ? {
+            ...state,
+            openai: {
+              ...openai,
+              account: {
+                ...openai.account,
+                modelsDenied: [...(openai.account.modelsDenied ?? []), CODEX_SOL_MODEL],
+              },
+            },
+          }
+        : state;
+    const target = sameProviderTarget(switchState, from, fromModel);
     if (
       !target ||
       (this.leftModels.get(modelKey(MODEL_SELECTIONS[target.selectionId].model)) ?? 0) > Date.now()

@@ -7507,8 +7507,8 @@ describe("Concierge provider recovery", () => {
         CONCIERGE_CHAT,
         failure("Selected model is at capacity.", "openai"),
       ),
-    ).toMatchObject({ from: "openai", to: "openai", selectionId: "openai/gpt-6-luna" });
-    expect(selectModelForOneTurn).toHaveBeenCalledWith("openai/gpt-6-luna");
+    ).toMatchObject({ from: "openai", to: "openai", selectionId: "openai/gpt-6.1-sol" });
+    expect(selectModelForOneTurn).toHaveBeenCalledWith("openai/gpt-6.1-sol");
   });
   it("a chat held on its own account is not on Rome credits when its model hits its limit", async () => {
     const { s } = await prepared({ startEvents: false });

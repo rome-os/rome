@@ -3,8 +3,13 @@
 // (docs/adrs/default-provider-over-automatic-failover.md). Neither Rome credits
 // nor ChatGPT credits may fund the move.
 
-import { CODEX_LUNA_MODEL } from "./model-selection.js";
-import { codexFastSelection } from "./model-strength.js";
+import {
+  CODEX_LUNA_MODEL,
+  CODEX_MEDIUM_SELECTIONS,
+  CODEX_STRONG_SELECTIONS,
+  MODEL_SELECTIONS,
+} from "./model-selection.js";
+import { firstAllowedSelection } from "./model-strength.js";
 import type { ModelSelectionId } from "./model-selection.js";
 import {
   accountAllowsModel,
@@ -25,8 +30,20 @@ function subscription(report: ModelAccountReport | undefined): boolean {
   return report !== undefined && report.account.usageLimited !== false;
 }
 
-const codexSmallSelection = (codex: ModelAccountReport): ModelSelectionId =>
-  codexFastSelection(codex.account);
+/**
+ * Where a Codex chat on Astra or Sol moves: from Astra to the Sol its plan
+ * allows, from Sol to Astra, as Claude moves between Opus and Sonnet. Never
+ * to a small model. Null when the plan allows neither.
+ */
+function codexFrontierSwitch(codex: ModelAccountReport, model: string): ModelSelectionId | null {
+  const allows = (m: string) => accountAllowsModel(codex.account, m);
+  if (/astra/.test(model)) {
+    const sol = firstAllowedSelection(CODEX_MEDIUM_SELECTIONS, allows);
+    return /sol/.test(sol) && allows(MODEL_SELECTIONS[sol].model) ? sol : null;
+  }
+  const astra = CODEX_STRONG_SELECTIONS[0];
+  return allows(MODEL_SELECTIONS[astra].model) ? astra : null;
+}
 
 /** A different model of the same provider when it is available and the chat's model hit a limit. */
 export function sameProviderTarget(
@@ -51,7 +68,10 @@ export function sameProviderTarget(
   else if (/terra/.test(model)) {
     if (!accountAllowsModel(source.account, CODEX_LUNA_MODEL)) return null;
     selectionId = "openai/gpt-6-luna";
-  } else if (/sol|astra/.test(model)) selectionId = codexSmallSelection(source);
-  else return null;
+  } else if (/sol|astra/.test(model)) {
+    const target = codexFrontierSwitch(source, model);
+    if (!target) return null;
+    selectionId = target;
+  } else return null;
   return { provider: from, selectionId };
 }
