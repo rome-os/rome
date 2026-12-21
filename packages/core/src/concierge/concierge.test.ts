@@ -2485,6 +2485,41 @@ describe("Concierge tools", () => {
       expect(s.service.failedStart(CONCIERGE_CHAT, "a", "Flights")).toBeNull();
     });
 
+    it("sends no follow-up for a task stopped while the follow-up waited for the lock", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      s.inTurn("next");
+      guardianSays(s, { id: "g1", turnId: "next" }, "Book a hotel");
+      guardianSays(s, { id: "g2", turnId: "next" }, "Make it Saturday");
+      // A start for g1 holds the chat's lock in its chat creation.
+      const startChat = rs.mocked(s.chats.startChat);
+      const create = startChat.getMockImplementation();
+      let release!: () => void;
+      const created = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      startChat.mockImplementationOnce(async (...call: Parameters<typeof startChat>) => {
+        await created;
+        if (!create) throw new Error("startChat has no implementation");
+        return create(...call);
+      });
+      const hotel = s.tool("chat_start", { title: "Hotel", brief: "Book a hotel", answers: "g1" });
+      for (let i = 0; i < 100 && startChat.mock.calls.length < 2; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const sends = s.send.mock.calls.length;
+      const followUp = s.tool("chat_send", { chatId, text: "Make it Saturday", answers: "g2" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await s.service.stopTask(chatId, "guardian");
+      release();
+      await hotel;
+      const sent = await followUp;
+      expect(sent.isError).toBe(true);
+      expect(sent.content[0].text).toContain("stopped while this follow-up waited");
+      // Only the hotel's brief went out.
+      expect(s.send.mock.calls.length - sends).toBe(1);
+    });
+
     it("keeps two titles that clip alike apart", async () => {
       const s = setup({ said: false });
       s.inTurn("ask");

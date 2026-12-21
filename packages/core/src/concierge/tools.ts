@@ -2066,6 +2066,7 @@ export async function buildConciergeTools(
           // The turn this call came in, though a newer one may begin meanwhile.
           const entryTurn = currentTurn();
           const asking = askingDeviceOf(context.getThreadContext());
+          const enteredAt = Date.now();
           const chatId = requireString(args, "chatId");
           const chat = await taskChatHere(chatId);
           const task = await tasks.repo.findBySession(chatId);
@@ -2079,137 +2080,160 @@ export async function buildConciergeTools(
           const relayed = onConnection
             ? undefined
             : await relayedMessage(optionalString(args, "answers"));
-          // A send no person's message carries is the Concierge's own. To a
-          // task waiting on the guardian's answer, it answers for them, and
-          // the task's note records it once sent; an approval is the
-          // guardian's to give, so its note records none. In a turn that
-          // checks the task's result, it sends the result back for what is
-          // missing, at most SEND_BACK_MAX times per request. Any other send,
-          // such as a routine's or a deferred reminder's, counts as neither.
-          // New work from a person starts the count again.
-          const own = task && !relayed && !(await personWroteThisTurn());
-          let decided: string | null = null;
-          let sendBack: { taskId: string; request: string | null } | null = null;
-          if (task && !own) service.resetSendBacks(task.id);
-          if (task && own) {
-            const status = (await tasks.statusOf([task])).get(task.id);
-            if (status?.status === "needs_you") {
-              if (status.openWait?.kind !== "approval") {
-                decided = `${DECIDED_PREFIX}${new Date().toISOString().slice(0, 10)}): ${Array.from(text.replace(/\s+/g, " ").trim()).slice(0, DECIDED_NOTE_CHARS).join("")}`;
-              }
-            } else if (service.checksResult(currentTurn().chatId, task.id)) {
-              sendBack = { taskId: task.id, request: task.sourceMessageId?.toString() ?? null };
-              if (!service.countSendBack(sendBack.taskId, sendBack.request)) {
-                throw new Error(
-                  `Not sent: this request already went back to the task ${SEND_BACK_MAX} times. Tell the guardian the result there is, and in one clause what is still missing.`,
-                );
+          // A follow-up that passes a guardian message on takes the chat's
+          // start lock before it decides anything about the task, so what it
+          // read still holds when it sends, and a start never reads a link it
+          // is moving.
+          const unlock = relayed ? await service.lockStarts(entryTurn.chatId) : undefined;
+          try {
+            // A Stop or Done while it waited for the lock wins: nothing goes.
+            const stoppedAt = task ? (await tasks.repo.get(task.id))?.stoppedAt : null;
+            if (stoppedAt && stoppedAt.getTime() >= enteredAt) {
+              throw new Error(
+                "Not sent: the task was stopped while this follow-up waited. Tell the guardian, or start the work again if they ask.",
+              );
+            }
+            // A send no person's message carries is the Concierge's own. To a
+            // task waiting on the guardian's answer, it answers for them, and
+            // the task's note records it once sent; an approval is the
+            // guardian's to give, so its note records none. In a turn that
+            // checks the task's result, it sends the result back for what is
+            // missing, at most SEND_BACK_MAX times per request. Any other send,
+            // such as a routine's or a deferred reminder's, counts as neither.
+            // New work from a person starts the count again.
+            const own = task && !relayed && !(await personWroteThisTurn());
+            let decided: string | null = null;
+            let sendBack: { taskId: string; request: string | null } | null = null;
+            if (task && !own) service.resetSendBacks(task.id);
+            if (task && own) {
+              const status = (await tasks.statusOf([task])).get(task.id);
+              if (status?.status === "needs_you") {
+                if (status.openWait?.kind !== "approval") {
+                  decided = `${DECIDED_PREFIX}${new Date().toISOString().slice(0, 10)}): ${Array.from(text.replace(/\s+/g, " ").trim()).slice(0, DECIDED_NOTE_CHARS).join("")}`;
+                }
+              } else if (service.checksResult(currentTurn().chatId, task.id)) {
+                sendBack = { taskId: task.id, request: task.sourceMessageId?.toString() ?? null };
+                if (!service.countSendBack(sendBack.taskId, sendBack.request)) {
+                  throw new Error(
+                    `Not sent: this request already went back to the task ${SEND_BACK_MAX} times. Tell the guardian the result there is, and in one clause what is still missing.`,
+                  );
+                }
               }
             }
-          }
-          // New work for a task the guardian or you stopped takes it up again.
-          if (task) await tasks.repo.resume(task.id);
-          // A scheduled task's runs are no work for one message, but a
-          // follow-up is: it links and moves no start message (below).
-          const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
-          // Instructions of its chat that changed since the task read them
-          // ride this follow-up as a note only the task reads, as its session
-          // read them in its system prompt when it opened: the task chat shows
-          // only the Concierge's words.
-          const changed = await service.changedTaskInstructions(chatId);
-          // The depth this follow-up moved the task to, once its send landed.
-          const depthMove: { moved: Awaited<ReturnType<typeof service.setTaskDepth>> | null } = {
-            moved: null,
-          };
-          let landing: SendLanding | undefined;
-          const deliver = async () => {
-            // Right before the send, under the chat's start lock when it
-            // links a message, so a turn that starts with it runs at the new
-            // depth and a follow-up queued behind this one sets its own after.
-            // One it is steered into keeps the depth it started at.
-            const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
+            // New work for a task the guardian or you stopped takes it up again.
+            if (task) await tasks.repo.resume(task.id);
+            // A scheduled task's runs are no work for one message, but a
+            // follow-up is: it links and moves no start message (below).
+            const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
+            // Instructions of its chat that changed since the task read them
+            // ride this follow-up as a note only the task reads, as its session
+            // read them in its system prompt when it opened: the task chat shows
+            // only the Concierge's words.
+            const changed = await service.changedTaskInstructions(chatId);
+            // The depth this follow-up moved the task to, once its send landed.
+            const depthMove: { moved: Awaited<ReturnType<typeof service.setTaskDepth>> | null } = {
+              moved: null,
+            };
+            let landing: SendLanding | undefined;
+            const deliver = async () => {
+              // Right before the send, under the chat's start lock when it
+              // links a message, so a turn that starts with it runs at the new
+              // depth and a follow-up queued behind this one sets its own after.
+              // One it is steered into keeps the depth it started at.
+              const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
+              try {
+                landing = await sendInput(
+                  sender,
+                  chatId,
+                  text,
+                  undefined,
+                  changed?.section,
+                  asking,
+                );
+              } catch (error) {
+                // Nothing reached the task: it keeps its depth.
+                await moved?.undo().catch((undoError: unknown) =>
+                  log.warn("failed to put back a task's depth", {
+                    taskChatId: chatId,
+                    error: undoError instanceof Error ? undoError.message : String(undoError),
+                  }),
+                );
+                throw error;
+              }
+              depthMove.moved = moved;
+            };
+            let waits: FollowUpWait | null = null;
             try {
-              landing = await sendInput(sender, chatId, text, undefined, changed?.section, asking);
+              if (task) {
+                await sendLinked(task.id, relayed, deliver, { turn: entryTurn, locked: true });
+                waits = waitsOf(chatId, landing);
+                // A scheduled task's later runs answer its own start message,
+                // so a follow-up moves none. One the task cannot read yet is
+                // what its results answer only once a turn of the task takes
+                // it, so the report of the turn ahead of it still answers the
+                // message before it. The newest follow-up wins either way.
+                if (relayed) {
+                  service.dropFollowUps(task.id);
+                  // Queued behind any turn, even one of the queue that may not
+                  // take it, it waits until a turn of the task does. So does
+                  // any follow-up to a scheduled task, which keeps its start
+                  // message: the turn that takes it is the one that answers it.
+                  if (landing && (landing.landed === "queued" || scheduled)) {
+                    if (!(await rowOwnedElsewhere(task.id))) {
+                      service.followUpWhenTaken(landing.inputId, {
+                        taskId: task.id,
+                        chatId: currentTurn().chatId,
+                        messageKey: relayed,
+                        moveStart: !scheduled,
+                      });
+                    }
+                  } else if (!scheduled) await pointTaskTo(chatId, relayed);
+                }
+              } else {
+                await deliver();
+                waits = waitsOf(chatId, landing);
+              }
             } catch (error) {
-              // Nothing reached the task: it keeps its depth.
-              await moved?.undo().catch((undoError: unknown) =>
-                log.warn("failed to put back a task's depth", {
-                  taskChatId: chatId,
-                  error: undoError instanceof Error ? undoError.message : String(undoError),
-                }),
-              );
+              // Nothing reached the task: it went back no time.
+              if (sendBack) service.uncountSendBack(sendBack.taskId, sendBack.request);
               throw error;
             }
-            depthMove.moved = moved;
-          };
-          let waits: FollowUpWait | null = null;
-          try {
-            if (task) {
-              await sendLinked(task.id, relayed, deliver, { turn: entryTurn });
-              waits = waitsOf(chatId, landing);
-              // A scheduled task's later runs answer its own start message,
-              // so a follow-up moves none. One the task cannot read yet is
-              // what its results answer only once a turn of the task takes
-              // it, so the report of the turn ahead of it still answers the
-              // message before it. The newest follow-up wins either way.
-              if (relayed) {
-                service.dropFollowUps(task.id);
-                // Queued behind any turn, even one of the queue that may not
-                // take it, it waits until a turn of the task does. So does
-                // any follow-up to a scheduled task, which keeps its start
-                // message: the turn that takes it is the one that answers it.
-                if (landing && (landing.landed === "queued" || scheduled)) {
-                  if (!(await rowOwnedElsewhere(task.id))) {
-                    service.followUpWhenTaken(landing.inputId, {
-                      taskId: task.id,
-                      chatId: currentTurn().chatId,
-                      messageKey: relayed,
-                      moveStart: !scheduled,
-                    });
-                  }
-                } else if (!scheduled) await pointTaskTo(chatId, relayed);
-              }
-            } else {
-              await deliver();
-              waits = waitsOf(chatId, landing);
+            const { moved } = depthMove;
+            if (depth && moved) {
+              log.info("concierge.task_depth", {
+                chatId: currentTurn().chatId,
+                taskChatId: chatId,
+                via: "chat_send",
+                depth,
+                asked: depth,
+                model: moved.model,
+                effort: moved.effort,
+              });
             }
-          } catch (error) {
-            // Nothing reached the task: it went back no time.
-            if (sendBack) service.uncountSendBack(sendBack.taskId, sendBack.request);
-            throw error;
+            // The task read the instructions it was sent.
+            changed?.given();
+            if (task && decided) {
+              const now = (await tasks.repo.get(task.id)) ?? task;
+              await tasks.repo.write(task.id, { note: withDecided(now.note, decided) });
+              log.info("concierge.decided", { chatId: currentTurn().chatId, taskChatId: chatId });
+            }
+            // The line that tells the guardian which task took their message names it by this link.
+            const link = taskLink(chat.name, chatId);
+            if (waits) {
+              return {
+                sent: true,
+                link,
+                waits,
+                note:
+                  waits.behind === "turn"
+                    ? "The task chat is in a turn this did not start and reads this only when that turn ends."
+                    : "The task chat is inside one tool call and reads this when that call returns.",
+              };
+            }
+            return { sent: true, link, note: "The task chat takes it as input." };
+          } finally {
+            unlock?.();
           }
-          const { moved } = depthMove;
-          if (depth && moved) {
-            log.info("concierge.task_depth", {
-              chatId: currentTurn().chatId,
-              taskChatId: chatId,
-              via: "chat_send",
-              depth,
-              asked: depth,
-              model: moved.model,
-              effort: moved.effort,
-            });
-          }
-          // The task read the instructions it was sent.
-          changed?.given();
-          if (task && decided) {
-            const now = (await tasks.repo.get(task.id)) ?? task;
-            await tasks.repo.write(task.id, { note: withDecided(now.note, decided) });
-            log.info("concierge.decided", { chatId: currentTurn().chatId, taskChatId: chatId });
-          }
-          // The line that tells the guardian which task took their message names it by this link.
-          const link = taskLink(chat.name, chatId);
-          if (waits) {
-            return {
-              sent: true,
-              link,
-              waits,
-              note:
-                waits.behind === "turn"
-                  ? "The task chat is in a turn this did not start and reads this only when that turn ends."
-                  : "The task chat is inside one tool call and reads this when that call returns.",
-            };
-          }
-          return { sent: true, link, note: "The task chat takes it as input." };
         }),
     },
     {
