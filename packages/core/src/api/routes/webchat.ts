@@ -169,7 +169,12 @@ import {
   refreshTaskInputActor,
   type TaskInputClaim,
 } from "../../webchat/task-input-actor.js";
-import { resolveAutomatedSender, resolveChatSenders, whoWrote } from "./chat-senders.js";
+import {
+  resolveAutomatedSender,
+  resolveChatSenders,
+  resolveConnectionSenders,
+  whoWrote,
+} from "./chat-senders.js";
 import { artifactLocalName, isCoreMainAgentId } from "../../apps/artifact-id.js";
 import { automatedSenderId, automatedSource } from "../../webchat/automated-source.js";
 import {
@@ -2080,21 +2085,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const actors = await deps.webchatRepo.getUserMessageActors(sessionId, userIds);
     const sources = await deps.webchatRepo.getUserMessageSources(sessionId, userIds);
     const senders = await resolveChatSenders(deps, actors, sources);
-    // On a connection, a person said it on the platform: by the name it gave
-    // (docs/domains/chats.md#chat-on-a-connection). None on the dashboard.
+    // On a connection, a person said it on the platform: the guardian, a
+    // member, or someone else there (docs/domains/chats.md#chat-on-a-connection).
+    // None on the dashboard.
     const unnamed = [...userIds.filter((id) => !senders.has(id)), ...heardIds];
     const heard = new Set<string>();
     if (unnamed.length > 0) {
-      for (const [id, speaker] of await deps.webchatRepo.getConnectionSpeakers(
-        sessionId,
-        unnamed,
-      )) {
-        senders.set(id, {
-          kind: "participant",
-          accountId: speaker.accountId,
-          name: speaker.name,
-          avatarUrl: null,
-        });
+      const speakers = await deps.webchatRepo.getConnectionSpeakers(sessionId, unnamed);
+      for (const [id, sender] of await resolveConnectionSenders(deps, speakers)) {
+        senders.set(id, sender);
         if (heardIds.includes(id)) heard.add(id);
       }
     }

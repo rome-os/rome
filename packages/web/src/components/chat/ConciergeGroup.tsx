@@ -22,6 +22,8 @@ import { isSettledUserMessage } from "@/components/chat/reply/reply-source";
 import type { ArrivalProps } from "@/components/chat/use-bubble-arrivals";
 import type { ChatMessage, TranscriptPart } from "@/lib/chat-types";
 import { cn } from "@/lib/utils";
+import { SenderAvatar, sentByViewer } from "@/components/chat/SenderAvatar";
+import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 
 // Room every guardian bubble keeps above it for its reaction, whose badge
 // stands 14px above the bubble's top-left corner (reaction.tsx).
@@ -238,6 +240,14 @@ export const ConciergeGroup = memo(function ConciergeGroup({
   drawings?: ReadonlyMap<string, ReplyDrawing>;
 }) {
   const { t } = useTranslation("chat");
+  const { data: viewer } = useDashboardIdentity();
+  const first = group.entries[0]?.message.sender;
+  const named =
+    first &&
+    (group.sender === "participant" ||
+      (group.sender === "guardian" && !sentByViewer(first, viewer)))
+      ? first
+      : undefined;
   return (
     <div
       className={cn(
@@ -247,13 +257,24 @@ export const ConciergeGroup = memo(function ConciergeGroup({
         group.sender === "guardian" ? "items-end" : "items-start",
       )}
     >
-      {/* Someone on the platform is named over their messages, as on iOS. */}
-      {group.sender === "participant" ? (
+      {/* Someone else is named over their messages, with their picture: a
+          person on the platform, or a teammate on the team's side. */}
+      {named ? (
         <span
-          data-participant-name
-          className="-mb-3 max-w-full truncate px-1 text-aux text-muted-foreground"
+          data-sender-label
+          className={cn(
+            "-mb-3 flex max-w-full items-center gap-1.5 px-1",
+            group.sender === "guardian" && "flex-row-reverse",
+          )}
         >
-          {group.entries[0]?.message.sender?.name?.trim() || t("senderParticipant")}
+          <SenderAvatar sender={named} size="sm" />
+          <span
+            {...(group.sender === "participant" ? { "data-participant-name": true } : {})}
+            className="min-w-0 truncate text-aux text-muted-foreground"
+          >
+            {named.name?.trim() ||
+              t(group.sender === "participant" ? "senderParticipant" : "senderGuardian")}
+          </span>
         </span>
       ) : null}
       {group.entries.map((entry) => {

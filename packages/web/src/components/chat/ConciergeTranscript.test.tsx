@@ -94,6 +94,33 @@ function entering(container: HTMLElement): string[] {
 const history = [user("u1", "t1"), agent("a1", "t1"), agent("a2", "t1")];
 
 describe("ConciergeTranscript bubble arrival", () => {
+  it("names others over their messages with their picture, and the viewer on the team's side by nothing", () => {
+    const said = (id: string, sender: ChatMessage["sender"]): ChatMessage => ({
+      ...user(id, `turn-${id}`),
+      content: JSON.stringify([{ type: "text", content: `said ${id}` }]),
+      sender,
+    });
+    render(
+      transcript([
+        said("p1", {
+          kind: "participant",
+          accountId: "discord:ann",
+          name: "Ann",
+          avatarUrl: "https://cdn.example/ann.png",
+        }),
+        said("m1", { kind: "visitor", accountId: "cloud:mei", name: "Mei", avatarUrl: null }),
+        said("g1", { kind: "guardian", name: "Ray", avatarUrl: null }),
+      ]),
+    );
+    const labels = [...document.querySelectorAll("[data-sender-label]")];
+    expect(labels.map((label) => label.textContent)).toEqual(["AAnn", "MMei"]);
+    // Ann reads as received, Mei on the team's side with the viewer.
+    expect(labels[0].parentElement?.className).toContain("items-start");
+    expect(labels[1].parentElement?.className).toContain("items-end");
+    expect(labels[1].className).toContain("flex-row-reverse");
+    expect(screen.getByText("said g1").closest(".items-end")).toBeTruthy();
+  });
+
   it("shows the history in place and brings later bubbles in, stepped per batch", () => {
     const { container, rerender } = render(transcript(history));
     expect(entering(container)).toEqual([]);

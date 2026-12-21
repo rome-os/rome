@@ -33,6 +33,7 @@ import type { SessionRecords } from "../sessions/session-records.js";
 import {
   approvalCardNeedle,
   type EnsureRomeSessionInput,
+  type ConnectionSpeaker,
   type InterruptedTurn,
   type MessagePageCursor,
   type MessagePageOptions,
@@ -1081,12 +1082,18 @@ export class ChatsWebChatRepository extends WebChatRepository {
   override async getConnectionSpeakers(
     sessionId: string,
     ids: readonly string[],
-  ): Promise<Map<string, { accountId: string; name: string | null }>> {
+  ): Promise<Map<string, ConnectionSpeaker>> {
     if (ids.length === 0) return new Map();
     // Said on the platform by a person, not by an agent or the account the
     // session answers as.
-    const rows = this.db.all<{ id: string; account_id: string; name: string | null }>(sql`
-      SELECT m.key AS id, m.sender_account_id AS account_id, m.sender_name AS name
+    const rows = this.db.all<{
+      id: string;
+      platform: string;
+      account_id: string;
+      name: string | null;
+    }>(sql`
+      SELECT m.key AS id, c.platform AS platform, m.sender_account_id AS account_id,
+        m.sender_name AS name
       FROM rome_sessions s
       JOIN ${CHATS} c ON c.id = s.chat_id AND c.platform != ${WEBCHAT_PLATFORM}
       JOIN ${CHAT_MESSAGES} m ON m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
@@ -1097,7 +1104,10 @@ export class ChatsWebChatRepository extends WebChatRepository {
         AND m.key IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
     `);
     return new Map(
-      rows.map((row) => [row.id, { accountId: row.account_id, name: row.name }] as const),
+      rows.map(
+        (row) =>
+          [row.id, { platform: row.platform, accountId: row.account_id, name: row.name }] as const,
+      ),
     );
   }
 

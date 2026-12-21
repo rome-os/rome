@@ -152,6 +152,20 @@ describe("buildConciergeItems", () => {
     expect(shape(build(rows))).toEqual(["sep", "P:p1,p2", "P:p3", "G:u1", "A:a1"]);
   });
 
+  it("puts the team's members on the owner's side, each in a group of their own", () => {
+    const member = (id: string, offsetMs: number, accountId: string): ChatMessage => ({
+      ...guardian(id, offsetMs),
+      sender: { kind: "visitor", accountId, name: accountId, avatarUrl: null },
+    });
+    const rows = [
+      userRow(member("m1", 0, "cloud:mei")),
+      userRow(member("m2", 10_000, "cloud:mei")),
+      userRow(member("m3", 20_000, "cloud:eric")),
+      userRow(guardian("u1", 30_000)),
+    ];
+    expect(shape(build(rows))).toEqual(["sep", "G:m1,m2", "G:m3", "G:u1"]);
+  });
+
   it("groups the bubbles of one agent turn", () => {
     const rows = [agentRow(say("a1", 0), say("a2", 4_000), say("a3", 9_000))];
     expect(shape(build(rows))).toEqual(["sep", "A:a1,a2,a3"]);

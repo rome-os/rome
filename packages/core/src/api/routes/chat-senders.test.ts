@@ -4,7 +4,15 @@ import { TurnLinks } from "../../sessions/turn-links.js";
 import { buildAgent, createTestDb, type TestDb } from "../../test/helpers.js";
 import { ChatsWebChatRepository } from "../../webchat/chats-webchat-repository.js";
 import { WebChatRepository } from "../../webchat/repository.js";
-import { resolveChatSenders, whoWrote } from "./chat-senders.js";
+import {
+  guardianSeatCreated,
+  inviteMember,
+  memberContext,
+  ROME_CLOUD_EMAIL_PLATFORM,
+} from "../../access/application/members.js";
+import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
+import { AccountProfilesRepository } from "../../db/repositories/account-profiles.js";
+import { resolveChatSenders, resolveConnectionSenders, whoWrote } from "./chat-senders.js";
 import { resolveReply } from "./webchat-reply.js";
 
 const text = (content: string) => JSON.stringify([{ type: "text", content }]);
@@ -143,5 +151,81 @@ describe("whoWrote", () => {
       "routine Morning brief",
     );
     expect(whoWrote({ ...automated, sourceType: null, name: null })).toBe("automation");
+  });
+});
+
+describe("resolveConnectionSenders", () => {
+  let testDb: TestDb;
+  beforeEach(() => {
+    testDb = createTestDb();
+  });
+  afterEach(() => testDb.close());
+
+  it("reads the guardian and a member as themselves, and anyone else as a participant with their picture", async () => {
+    const ctx = memberContext(testDb.db);
+    const guardian = await guardianSeatCreated(ctx, {
+      accounts: [{ platform: ROME_CLOUD_EMAIL_PLATFORM, accountId: "ray@example.com" }],
+    });
+    await ctx.identity.addAccount(guardian.id, { platform: "discord", accountId: "g-1" });
+    const member = await inviteMember(ctx, "eric@example.com");
+    await ctx.identity.addAccount(member.id, { platform: "discord", accountId: "m-1" });
+    await new VisitorProfilesRepository(testDb.db).record("cloud-eric", {
+      email: "eric@example.com",
+      avatarUrl: "https://cloud.example/eric.png",
+    });
+    const profiles = new AccountProfilesRepository(testDb.db);
+    for (const [id, displayName, avatarUrl] of [
+      ["m-1", "Eric D", "https://cdn.example/m-1.png"],
+      ["p-1", "Ana", "https://cdn.example/p-1.png"],
+    ] as const) {
+      await profiles.fromMessage(
+        { platform: "discord", id },
+        { displayName, handle: null, avatarUrl },
+      );
+    }
+    const deps = {
+      db: testDb.db,
+      settingsRepo: { get: async (key: string) => (key === "guardianName" ? "Ray" : null) },
+      accountNames: {
+        displayNames: async (accounts: { id: string }[]) =>
+          accounts.map((account) => (account.id === "p-1" ? "Ana" : account.id)),
+      },
+    } as never;
+    const speaker = (accountId: string, name: string | null) => ({
+      platform: "discord",
+      accountId,
+      name,
+    });
+
+    const senders = await resolveConnectionSenders(
+      deps,
+      new Map([
+        ["1", speaker("g-1", "ray_on_discord")],
+        ["2", speaker("m-1", "eric_on_discord")],
+        ["3", speaker("p-1", "ana_on_discord")],
+        ["4", speaker("p-2", "Bo")],
+      ]),
+    );
+
+    expect(senders.get("1")).toEqual({ kind: "guardian", name: "Ray", avatarUrl: null });
+    expect(senders.get("2")).toEqual({
+      kind: "visitor",
+      accountId: "cloud-eric",
+      name: "eric_on_discord",
+      avatarUrl: "https://cloud.example/eric.png",
+    });
+    expect(senders.get("3")).toEqual({
+      kind: "participant",
+      accountId: "p-1",
+      name: "Ana",
+      avatarUrl: "https://cdn.example/p-1.png",
+    });
+    // No profile yet: the name the message showed, and no picture.
+    expect(senders.get("4")).toEqual({
+      kind: "participant",
+      accountId: "p-2",
+      name: "Bo",
+      avatarUrl: null,
+    });
   });
 });

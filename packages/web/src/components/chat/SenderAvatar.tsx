@@ -39,7 +39,14 @@ export function sentByViewer(
 
 /** A round avatar marks a person. A rounded square marks automation,
  * with a clock for a routine. */
-export function SenderAvatar({ sender }: { sender: ChatMessageSender }) {
+export function SenderAvatar({
+  sender,
+  size,
+}: {
+  sender: ChatMessageSender;
+  /** `sm` for one that sits beside a name, over a group of messages. */
+  size?: "sm";
+}) {
   if (sender.kind === "automated" && sender.onBehalfOf) sender = sender.onBehalfOf;
   if (sender.kind === "automated") {
     return (
@@ -54,7 +61,7 @@ export function SenderAvatar({ sender }: { sender: ChatMessageSender }) {
   }
   const initial = sender.name?.trim().charAt(0).toUpperCase();
   return (
-    <Avatar title={sender.name ?? undefined}>
+    <Avatar title={sender.name ?? undefined} size={size}>
       {sender.avatarUrl ? <AvatarImage src={sender.avatarUrl} alt={sender.name ?? ""} /> : null}
       <AvatarFallback className="bg-primary/15 text-primary-text">
         {initial || <UserRound className="size-4" aria-hidden />}

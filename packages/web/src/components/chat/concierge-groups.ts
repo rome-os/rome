@@ -305,7 +305,10 @@ export function buildConciergeItems(
       } else if (isRenderable(row.message)) {
         // Someone on a chat on a connection's platform said it, not its owner.
         if (sender?.kind === "participant") add(row.message, "participant", sender.accountId);
-        else add(row.message, "guardian");
+        // A member on the team's side is told from the guardian, and from
+        // each other, as people on the platform are.
+        else
+          add(row.message, "guardian", sender?.kind === "visitor" ? sender.accountId : undefined);
       }
     } else if (row.kind === "agent") {
       for (const message of row.messages) {

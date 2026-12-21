@@ -982,6 +982,14 @@ function decodeProjectSessionCursor(cursor: string | undefined): ProjectSessionC
   return null;
 }
 
+/** Who said a message on a chat on a connection's platform: their account
+ *  there, as the platform and its own id, and the name the message showed. */
+export interface ConnectionSpeaker {
+  platform: string;
+  accountId: string;
+  name: string | null;
+}
+
 export class WebChatRepository {
   private readonly backendMessageWrites = new Map<string, Promise<StoredWebchatMessage>>();
   private messageInsertedListeners = new Set<WebchatMessageInsertedListener>();
@@ -3216,7 +3224,7 @@ export class WebChatRepository {
   async getConnectionSpeakers(
     _sessionId: string,
     _ids: readonly string[],
-  ): Promise<Map<string, { accountId: string; name: string | null }>> {
+  ): Promise<Map<string, ConnectionSpeaker>> {
     return new Map();
   }
 

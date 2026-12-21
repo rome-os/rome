@@ -1378,37 +1378,50 @@ transcripts[SENT_PICTURES_CHAT_ID] = [
 /**
  * A Discord channel the Concierge answers (docs/domains/chats.md#chat-on-a-connection):
  * its people's messages, each with who said it there, and the Concierge's
- * replies. The dashboard lists it with `includeChannelChats=1` and reads it.
+ * replies. Ann and Ben are not on the team; Mei is a member and the guardian
+ * writes there too, both on accounts of theirs. The dashboard lists it with
+ * `includeChannelChats=1` and reads it.
  */
 const MOCK_CONNECTION_CHAT_ID = "channel:discord_app:301";
+const connectionAvatar = (color: string) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${color}"/><circle cx="32" cy="26" r="12" fill="#fff"/><rect x="14" y="42" width="36" height="16" rx="8" fill="#fff"/></svg>`,
+  )}`;
+const connectionPeople = {
+  ann: {
+    kind: "participant",
+    accountId: "discord:ann",
+    name: "Ann",
+    avatarUrl: connectionAvatar("#5865f2"),
+  },
+  ben: { kind: "participant", accountId: "discord:ben", name: "Ben", avatarUrl: null },
+  mei: {
+    kind: "visitor",
+    accountId: "cloud:mei",
+    name: "Mei",
+    avatarUrl: connectionAvatar("#eb459e"),
+  },
+  guardian: { kind: "guardian", name: "Rome Demo", avatarUrl: null },
+} satisfies Record<string, NonNullable<ChatMessage["sender"]>>;
 const connectionLine = (
   id: string,
   at: string,
-  said: { by: string; name: string } | null,
+  sender: NonNullable<ChatMessage["sender"]> | null,
   content: string,
 ): ChatMessage => ({
   id,
   sessionId: MOCK_CONNECTION_CHAT_ID,
   turnId: `${id}-turn`,
-  role: said ? "user" : "assistant",
+  role: sender ? "user" : "assistant",
   content: JSON.stringify([text(content)]),
   createdAt: at,
-  ...(said
-    ? {
-        sender: {
-          kind: "participant" as const,
-          accountId: said.by,
-          name: said.name,
-          avatarUrl: null,
-        },
-      }
-    : {}),
+  ...(sender ? { sender } : {}),
 });
 transcripts[MOCK_CONNECTION_CHAT_ID] = [
   connectionLine(
     "discord-1",
     "2026-08-04T18:00:00.000Z",
-    { by: "discord:ann", name: "Ann" },
+    connectionPeople.ann,
     "@Rome can you check whether Tokyo flights on Jan 12 dropped below $900?",
   ),
   connectionLine(
@@ -1420,7 +1433,7 @@ transcripts[MOCK_CONNECTION_CHAT_ID] = [
   connectionLine(
     "discord-3",
     "2026-08-04T18:05:00.000Z",
-    { by: "discord:ben", name: "Ben" },
+    connectionPeople.ben,
     "Returning Jan 19 works for me too",
   ),
   connectionLine(
@@ -1428,6 +1441,18 @@ transcripts[MOCK_CONNECTION_CHAT_ID] = [
     "2026-08-04T18:09:00.000Z",
     null,
     "Two nonstops are under $900 on Jan 12: ZIPAIR at $742 and United at $886. Coming back on Jan 19 adds $40 to the ZIPAIR fare.",
+  ),
+  connectionLine(
+    "discord-5",
+    "2026-08-04T18:10:00.000Z",
+    connectionPeople.mei,
+    "ZIPAIR works for me. Can we hold seats together?",
+  ),
+  connectionLine(
+    "discord-6",
+    "2026-08-04T18:11:00.000Z",
+    connectionPeople.guardian,
+    "Book ZIPAIR for all four, I'll cover it",
   ),
 ];
 
