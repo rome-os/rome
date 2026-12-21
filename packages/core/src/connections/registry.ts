@@ -157,11 +157,11 @@ interface RegisteredDescriptor {
   readonly descriptor: ConnectionDescriptor;
 }
 
-/** How long a guardian's disconnect waits for each step before a kind takes
- *  back its access: a renewal in flight, the transports' drain, and the
- *  take-back at the platform. The kind's connection lock is held across all
- *  three, so a connect or disconnect of the same kind can wait about three
- *  times this. */
+/** How long a guardian's disconnect waits for each of its two timed steps:
+ *  the transports' drain, and the take-back at the platform. The kind's
+ *  connection lock is held across both, so a connect or disconnect of the
+ *  same kind can wait about twice this. A renewal still running is not waited
+ *  for: its answer finds its epoch dead and is dropped. */
 const TAKE_BACK_TIMEOUT_MS = 10 * 1000;
 
 /** Thrown by {@link ConnectionRegistry.ingest} for a connection that has
@@ -1845,9 +1845,9 @@ class ConnectionImpl implements Connection {
       return;
     }
     // scheme.renew is the flow's longest await, and runs outside the grant's
-    // lock so a slow renewer never holds up a grant. A disconnect that takes
-    // back access waits for it, so it takes back what it mints. A grant completing during it superseded this fault, so the result is
-    // applied under the lock, and only while the faulting epoch is current.
+    // lock so a slow renewer never holds up a grant or a disconnect. A grant
+    // or disconnect that lands during it supersedes this fault, so the result
+    // is applied under the lock, and only while the faulting epoch is current.
     if (renewed === "needs-fix") {
       await this.degradeGrant(grant, `renew returned fix (${reason})`, stillCurrent);
       return;
