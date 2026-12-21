@@ -1,5 +1,10 @@
 import { useCallback, useRef, useState } from "react";
-import { type QueryObserverResult, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryObserverResult,
+  type RefetchOptions,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   connectionsRefreshInterval,
@@ -20,13 +25,18 @@ export function useLastConnectionsView(data: ConnectionsView | undefined) {
 
 export function useRefetchConnections(
   queryKey: readonly string[],
-  refetch: () => Promise<QueryObserverResult<ConnectionsView>>,
+  refetch: (options?: RefetchOptions) => Promise<QueryObserverResult<ConnectionsView>>,
 ) {
   const queryClient = useQueryClient();
   return useCallback(async () => {
     // The locale can change during an account action, and a refetch can join its pending first read.
     await queryClient.cancelQueries({ queryKey });
-    return refetch();
+    // The observer that began the action may have been replaced while the request was pending.
+    const [, result] = await Promise.all([
+      queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }),
+      refetch({ cancelRefetch: false }),
+    ]);
+    return result;
   }, [queryClient, queryKey, refetch]);
 }
 

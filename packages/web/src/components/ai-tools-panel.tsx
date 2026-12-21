@@ -815,6 +815,7 @@ export function AiToolsPanel({
   const [providerListStatus, setProviderListStatus] = useState<"loading" | "ready" | "failed">(
     "loading",
   );
+  const providerListRequest = useRef(0);
   const [configuredAnthropicProvider, setConfiguredAnthropicProvider] =
     useState<AnthropicCompatibleConfiguredSummary | null>(null);
   const [selectedAnthropicProvider, setSelectedAnthropicProvider] = useState("");
@@ -855,23 +856,22 @@ export function AiToolsPanel({
   }, []);
 
   const fetchAnthropicProviders = useCallback(async () => {
+    const request = ++providerListRequest.current;
     setProviderListStatus("loading");
     try {
-      const res = await fetch("/api/ai-tools/anthropic-compatible-providers");
-      if (!res.ok) {
-        setProviderListStatus("failed");
-        return;
-      }
-      const data = (await res.json()) as {
+      const data = await fetchJson<{
         providers?: AnthropicCompatibleProviderSummary[];
         configured?: AnthropicCompatibleConfiguredSummary | null;
-      };
+      }>("/api/ai-tools/anthropic-compatible-providers", {
+        fallback: "Failed to load API providers",
+      });
+      if (request !== providerListRequest.current) return;
       const providers = Array.isArray(data.providers) ? data.providers : [];
       setAnthropicProviders(providers);
       setConfiguredAnthropicProvider(data.configured ?? null);
       setProviderListStatus("ready");
     } catch {
-      setProviderListStatus("failed");
+      if (request === providerListRequest.current) setProviderListStatus("failed");
     }
   }, []);
 
@@ -886,7 +886,9 @@ export function AiToolsPanel({
       setConfiguredAnthropicProvider((current) => {
         if (
           next?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
-          current?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID
+          current?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
+          next.updatedAt &&
+          next.updatedAt === current.updatedAt
         ) {
           return { ...next, env: current.env };
         }
@@ -1022,7 +1024,10 @@ export function AiToolsPanel({
     setAnthropicProviderMessage("");
     setSelectedAnthropicProvider("");
     setAnthropicProviderDialogOpen(true);
-    if (providerListStatus === "failed") void fetchAnthropicProviders();
+    const needsEditableEnv =
+      configuredAnthropicProvider?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
+      configuredAnthropicProvider.env === undefined;
+    if (providerListStatus === "failed" || needsEditableEnv) void fetchAnthropicProviders();
   }
 
   function closeAnthropicProviderDialog() {

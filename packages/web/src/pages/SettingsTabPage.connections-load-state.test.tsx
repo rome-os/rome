@@ -83,9 +83,11 @@ function renderConnectionsSettings(
 
 describe("Settings connections request states", () => {
   it.each([
-    "grid",
-    "detail",
-  ])("reloads the %s after disconnecting during a locale read", async (surface) => {
+    ["grid", false],
+    ["detail", false],
+    ["grid", true],
+    ["detail", true],
+  ])("reloads the %s after disconnecting during a locale read (remounted=%s)", async (surface, remount) => {
     const github: ApiConnection = {
       ...EMAIL,
       id: "conn-github",
@@ -108,11 +110,17 @@ describe("Settings connections request states", () => {
     const before = { kinds: kindsOf([github]), connections: [github] };
     const after = { kinds: kindsOf([closed]), connections: [closed] };
     const stale = Promise.withResolvers<Response>();
+    const disconnect = Promise.withResolvers<void>();
+    const disconnectStarted = Promise.withResolvers<void>();
     let localizedReads = 0;
     let disconnected = false;
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url === "/api/connections/conn-github" && init?.method === "DELETE") disconnected = true;
+      if (url === "/api/connections/conn-github" && init?.method === "DELETE") {
+        disconnectStarted.resolve();
+        await disconnect.promise;
+        disconnected = true;
+      }
       if (url === "/api/connections") {
         if (
           new Headers(init?.headers).get("Accept-Language") === "zh-CN" &&
@@ -125,21 +133,33 @@ describe("Settings connections request states", () => {
       return ok({});
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    renderConnectionsSettings(client, surface === "detail" ? "github" : undefined);
+    const detail = surface === "detail" ? "github" : undefined;
+    const { unmount } = renderConnectionsSettings(client, detail);
     if (surface === "grid")
       fireEvent.click(await screen.findByRole("button", { name: "Open GitHub" }));
     fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+    if (remount) {
+      const confirm = within(screen.getByRole("dialog", { name: /^Disconnect/ }));
+      fireEvent.click(confirm.getByRole("button", { name: "Disconnect" }));
+      await disconnectStarted.promise;
+      unmount();
+    }
     await act(() => i18n.changeLanguage("zh-CN"));
+    if (remount) renderConnectionsSettings(client, detail);
     await waitFor(() => expect(localizedReads).toBe(1));
 
-    const confirm = within(screen.getByRole("dialog", { name: /^断开/ }));
-    fireEvent.click(confirm.getByRole("button", { name: "断开" }));
+    if (!remount) {
+      const confirm = within(screen.getByRole("dialog", { name: /^断开/ }));
+      fireEvent.click(confirm.getByRole("button", { name: "断开" }));
+    }
+    await act(async () => disconnect.resolve());
 
     const key =
       surface === "detail" ? ["connection-detail", "connections"] : ["settings-connections"];
     await waitFor(() => expect(client.getQueryData([...key, "zh-CN"])).toEqual(after));
     await act(async () => stale.resolve(ok(before)));
     expect(client.getQueryData([...key, "zh-CN"])).toEqual(after);
+    expect(localizedReads).toBe(2);
     expect(screen.queryByRole("button", { name: "断开" })).toBeNull();
   });
 

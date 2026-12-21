@@ -321,6 +321,57 @@ describe("AI Tools refresh", () => {
     expect(providerReads).toBe(2);
   });
 
+  it("loads the current custom environment when Refresh reports a newer configuration", async () => {
+    preparePhoneSettings();
+    const before = {
+      provider: "custom",
+      providerName: "Custom",
+      hasApiKey: true,
+      updatedAt: "2026-07-16T00:00:00.000Z",
+    };
+    const after = { ...before, updatedAt: "2026-07-16T00:01:00.000Z" };
+    const providers = [{ id: "custom", name: "Custom", kind: "custom" }];
+    const beforeEnv = { ANTHROPIC_BASE_URL: "https://old.example" };
+    const afterEnv = { ANTHROPIC_BASE_URL: "https://new.example" };
+    const latestProvider = Promise.withResolvers<Response>();
+    let providerReads = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/anthropic-compatible-providers") {
+        return ++providerReads === 1
+          ? ok({ providers, configured: { ...before, env: beforeEnv } })
+          : latestProvider.promise;
+      }
+      if (url === "/api/ai-tools/status") {
+        return ok({
+          claude: { loggedIn: true, authMethod: "stored-compatible" },
+          anthropicCompatible: before,
+        });
+      }
+      if (url === "/api/ai-tools/refresh") {
+        return ok({
+          claude: { loggedIn: true, authMethod: "stored-compatible", anthropicCompatible: after },
+          codex: { loggedIn: false },
+        });
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    await screen.findByRole("button", { name: "Change" });
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByRole("button", { name: "Refresh" });
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    await waitFor(() => expect(providerReads).toBe(2));
+    expect(screen.queryByRole("textbox", { name: "Custom environment JSON" })).toBeNull();
+
+    await act(async () =>
+      latestProvider.resolve(ok({ providers, configured: { ...after, env: afterEnv } })),
+    );
+    const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
+    expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({ env: afterEnv });
+  });
+
   it("waits for the logout decision after opening a prepared connection and returning to General", async () => {
     preparePhoneSettings();
     const state = {
