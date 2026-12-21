@@ -1602,6 +1602,43 @@ describe("Slack app reads Slack refused as too soon", () => {
     expect(asked).toEqual([0, 5_000, 65_000]);
   });
 
+  it("holds a read booked before Slack asked for a wait until the retry's turn has passed", async () => {
+    rs.useFakeTimers();
+    onTestFinished(() => {
+      rs.useRealTimers();
+    });
+    rs.setSystemTime(0);
+    const asked: number[] = [];
+    let refuse = true;
+    const page = () => {
+      asked.push(Date.now());
+      if (!refuse) return Promise.resolve("page");
+      refuse = false;
+      return new Promise<string>((_, reject) => {
+        setTimeout(() => reject(new SlackTooSoonError(5_000)), 1_000);
+      });
+    };
+    const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
+
+    const first = gate.run(page);
+    const queued = gate.run(page);
+    await rs.advanceTimersByTimeAsync(70_000);
+    await expect(Promise.all([first, queued])).resolves.toEqual(["page", "page"]);
+    expect(asked).toEqual([0, 6_000, 66_000]);
+  });
+
+  it("books no turn for a retry it refuses, so the next read waits only Slack's cooldown", async () => {
+    rs.useFakeTimers();
+    onTestFinished(() => {
+      rs.useRealTimers();
+    });
+    rs.setSystemTime(0);
+    const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
+    const refused = gate.run(() => Promise.reject(new SlackTooSoonError(90_000)));
+    await expect(refused).rejects.toThrow(/Try again in 90 seconds/);
+    await expect(gate.run(async () => "page")).rejects.toThrow(/Try again in 90 seconds/);
+  });
+
   it("refuses a read whose Retry-After would take it past its limit, without asking Slack again", async () => {
     const asked: number[] = [];
     const fetchImpl = (async () => {

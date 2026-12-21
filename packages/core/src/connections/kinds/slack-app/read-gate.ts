@@ -36,6 +36,8 @@ export class SlackReadGate {
   /** When the next read may ask Slack. Only a read that will wait books it,
    *  so a refused read keeps no one else waiting. */
   #nextAt = 0;
+  /** Until when a retry Slack asked for holds Slack's turn. */
+  #heldUntil = 0;
 
   constructor(private readonly options: SlackReadGateOptions) {}
 
@@ -45,10 +47,8 @@ export class SlackReadGate {
     // With a minute's wait, one retry within LATE_MS and requests of up to
     // 15 s, a read ends within the 90 s its callers allow.
     const deadline = Date.now() + this.options.maxWaitMs + LATE_MS;
-    const wait = (ms: number) =>
-      ms > this.options.maxWaitMs || Date.now() + ms > deadline
-        ? Effect.fail(tooSoon(ms))
-        : Effect.sleep(ms);
+    const late = (ms: number) => ms > this.options.maxWaitMs || Date.now() + ms > deadline;
+    const wait = (ms: number) => (late(ms) ? Effect.fail(tooSoon(ms)) : Effect.sleep(ms));
     const ask = Effect.tryPromise({ try: call, catch: (error) => error });
     const turn = Effect.suspend(() => {
       const now = Date.now();
@@ -56,15 +56,22 @@ export class SlackReadGate {
       if (at - now <= this.options.maxWaitMs) this.#nextAt = at + this.options.intervalMs;
       return wait(at - now);
     });
+    // A read booked before a retry Slack asked for waits until the retry's
+    // turn has passed.
+    const clear = Effect.suspend(() => wait(Math.max(0, this.#heldUntil - Date.now())));
     const read = turn.pipe(
+      Effect.andThen(clear),
       Effect.andThen(ask),
       Effect.catchIf(
         (error) => error instanceof SlackTooSoonError,
         (error) => {
-          // The retry takes Slack's next turn: later reads book after it.
-          const retryAt = Date.now() + (error as SlackTooSoonError).retryAfterMs;
-          this.#nextAt = Math.max(this.#nextAt, retryAt + this.options.intervalMs);
-          return Effect.andThen(wait(retryAt - Date.now()), ask);
+          const retryIn = (error as SlackTooSoonError).retryAfterMs;
+          // Slack's cooldown holds every read; a retry that will run also
+          // takes the turn after it.
+          const held = Date.now() + retryIn + (late(retryIn) ? 0 : this.options.intervalMs);
+          this.#nextAt = Math.max(this.#nextAt, held);
+          this.#heldUntil = Math.max(this.#heldUntil, held);
+          return Effect.andThen(wait(retryIn), ask);
         },
       ),
     );
