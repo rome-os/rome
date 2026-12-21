@@ -204,7 +204,8 @@ class Workspace(
                 // its button's dot, or named a topic chat.
                 is LiveEvent.Running -> {
                     readSessions()
-                    if (!event.running && (_search.value != null || event.sessionId != _current.value?.sessionId) && _chats.value.any { it.id == event.sessionId }) refreshChats()
+                    val hidden = _search.value != null || event.sessionId != _current.value?.sessionId
+                    if (!event.running && hidden && _chats.value.any { it.id == event.sessionId }) refreshChats()
                 }
                 is LiveEvent.AgentName -> {
                     _agentName.value = event.name

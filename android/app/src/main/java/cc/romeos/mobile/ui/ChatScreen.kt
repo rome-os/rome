@@ -85,6 +85,7 @@ import cc.romeos.mobile.chat.LoadBar
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
+import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -222,8 +223,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                 // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
                 // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
                 CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
-                    // The screens over each other, as the workspace stands: the chat, the Agent page,
-                    // a task chat. Each keeps its saved state and its ViewModel while covered.
                     val screens = Screen.stack(store, agentPage = agentPage != null, task = task, search = search)
                     // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
                     if (screens.isNotEmpty()) SharedTransitionLayout {
@@ -299,14 +298,16 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         )
                                     }
                                     entry<Screen.Task>(metadata = ScreenMotion.page) { (openTask) ->
-                                        val session = openTask.sessionDetails() ?: sessions[openTask.sessionId]
+                                        val listed = sessions[openTask.sessionId]
+                                        val session = openTask.sessionDetails() ?: listed
+                                        val name = listed?.name?.takeIf { it.isNotBlank() } ?: session?.name?.takeIf { it.isNotBlank() }
                                         ChatScreen(
                                             store = openTask,
                                             footer = if (session?.archivedAt != null) {
                                                 { Text(stringResource(R.string.chat_archived), Modifier.navigationBarsPadding().padding(16.dp)) }
                                             } else null,
                                             workspace = workspace,
-                                            title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: session?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            title = { Text(name ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             navigation = {
                                                 IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
                                             },
@@ -326,8 +327,10 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
 }
 
 @Composable
-private fun ChatStore.sessionDetails() = remember(this) { state.map { it.chat }.distinctUntilChanged() }
-    .collectAsStateWithLifecycle(initialValue = state.value.chat).value
+private fun ChatStore.sessionDetails(): ChatSession? {
+    val current = state.collectAsStateWithLifecycle()
+    return remember(current) { derivedStateOf { current.value.chat } }.value
+}
 
 @Composable
 private fun chatTitle(chat: ConciergeChat): String = when {

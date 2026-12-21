@@ -41,6 +41,13 @@ class Rome(BaseHTTPRequestHandler):
             self.reply({"groups": [{"key": "active", "items": [row]}]})
         elif path == "/api/concierge/chats":
             self.reply({"chats": [{"id": "concierge", "main": True}]})
+        elif path == "/api/chat/sessions/search":
+            self.reply([{"session": {"id": "past", "kind": "task", "name": "Past trip"},
+                         "message": {"id": "m1", "snippet": "Lisbon in June"}}])
+        elif path == "/api/chat/sessions/past":
+            self.reply({"id": "past", "name": "Past trip", "archivedAt": "2026-12-19T11:00:00Z"})
+        elif path == "/api/chat/sessions/past/messages":
+            self.reply({"messages": []})
         elif path == "/api/chat/sessions":
             self.reply([TASK])
         elif path.endswith("/turns"):
@@ -111,6 +118,17 @@ class ChatFixture(unittest.TestCase):
 
 
 class ChatNavigationTest(ChatFixture):
+    def test_search_opens_a_task_archived_after_the_search_and_keeps_the_query(self):
+        tap(self.chat["Open menu"][0])
+        tap(screen("Search")["Search"][0])
+        screen("Search messages in Chat and tasks")
+        adb("shell", "input", "text", "Lisbon")
+        tap(screen("Lisbon in June")["Lisbon in June"][0])
+        task = screen("Back", "This chat is archived")
+        self.assertNotIn("Message", task)
+        tap(task["Back"][0])
+        screen("Lisbon", "Lisbon in June")
+
     def test_back_closes_drawer_before_reply_chain(self):
         # The quote inside the outgoing bubble is to the right of the original.
         tap(max(self.chat[QUOTE]))
