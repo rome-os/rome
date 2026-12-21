@@ -38,7 +38,7 @@ Not yet as B2 says: a disconnect that takes access back calls the platform insid
 | Message | Unauthorized | Working | Renewing | Broken |
 |---|---|---|---|---|
 | Grant | → working | → working | cancel renewal → working | → working |
-| Revoke | nothing | → unauthorized | cancel → unauthorized | → unauthorized |
+| Revoke | saved (its participant runs), custody left alone | → unauthorized | cancel → unauthorized | → unauthorized |
 | Remove | leaves the registry | leaves, custody cleared | leaves, custody cleared | leaves, custody cleared again |
 | Renewal pass | drop | due: → renewing (due) | drop | drop |
 | Credential rejected (gen) | drop | stale gen: drop; renewed after a rejection: → broken; else → renewing (rejected) | stale gen: drop; renewed after a rejection: → broken; else the running renewal answers it | drop |
@@ -52,7 +52,7 @@ Not yet as B2 says: a disconnect that takes access back calls the platform insid
 - **One renewal per rejection.** A credential a rejection renewed is broken by the next rejection.
 - **A timed renewal breaks nothing early.** A renewer can refuse with no platform asked (no refresh token), so a credential no use rejected is kept until it expires.
 - **Custody belongs to a grant that was given.** Two kinds may share the artifacts (github and github_app), so removing a grant never given leaves them alone; removing a broken one clears them again, since a failed clear is only logged.
-- **Rotated material is a message like any other.** A turn waits on no capability except a disconnect that takes access back, which waits at most 10 s for them to stop, and no such kind saves material as it stops. At shutdown turns are refused, so a capability's last flush saves once the running turns finish, when nothing can change the grant beside it.
+- **Rotated material is a message like any other,** saved in the order the capability saved it. A turn waits on no capability except a disconnect that takes access back, which waits at most 10 s for them to stop, and no such kind saves material as it stops. At shutdown turns are refused, so a capability's last flush saves once the running turns finish, when nothing can change the grant beside it.
 - **A turn runs in its caller's async context,** not the context of whoever created the group's actor, so the logger names the right session.
 - **A renewal pass waits for no platform.** The timer sends the pass and schedules the next one; a connection already renewing ignores it.
 - **A cancelled renewal lets its waiters go at once,** and its answer is dropped before it reaches the actor. Once the platform has answered there is nothing to cancel: applying the answer is a turn like any other.

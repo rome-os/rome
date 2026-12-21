@@ -43,8 +43,10 @@ describe("decide: revoke and remove", () => {
     });
   });
 
-  it("answers a revoke of no grant without a write", () => {
-    expect(decide(unauthorized, { type: "revoke" }, FRESH)).toEqual({
+  it("saves a revoke of no grant, so its participant runs, and leaves custody alone", () => {
+    const inTx = () => {};
+    expect(decide(unauthorized, { type: "revoke", inTx }, FRESH)).toEqual({
+      write: { kind: "revoked", inTx },
       next: unauthorized,
       after: [],
     });

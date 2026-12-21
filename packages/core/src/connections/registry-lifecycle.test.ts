@@ -557,6 +557,23 @@ describe("Scenario 13 — kit.persist write-through", () => {
     }
   });
 
+  it("keeps rotations in the order they were saved across a shutdown", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { registry, kits, give, stored } = await persistingRegistry(ledger);
+      await give("first");
+
+      const first = kits[0].persist({ token: "A" });
+      const stopping = registry.stopAll();
+      const last = kits[0].persist({ token: "B" });
+      await Promise.all([first, stopping, last]);
+
+      expect(await stored()).toEqual({ kind: "inline", record: { token: "B" } });
+    } finally {
+      close();
+    }
+  });
+
   it("next build after kit.persist sees new material", async () => {
     const { ledger, close } = makeLedger();
     try {
@@ -957,6 +974,32 @@ describe("custody follows grant state", () => {
 
       expect(conn.auth.grants().user).toBe("authorized");
       expect(custody.clears).toBe(0);
+    } finally {
+      close();
+    }
+  });
+
+  it("runs every revoke's participant when two revokes queue", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { descriptor, custody, userCredential } = makeCustodyGrant();
+      const registry = new ConnectionRegistry({
+        repository: ledger,
+        backoff: { baseMs: 1, maxMs: 1 },
+      });
+      registry.register(descriptor);
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+      const ran: string[] = [];
+
+      await Promise.all([
+        registry.revoke(conn.id, "user", { inTx: () => ran.push("first") }),
+        registry.revoke(conn.id, "user", { inTx: () => ran.push("second") }),
+      ]);
+
+      expect(ran).toEqual(["first", "second"]);
+      expect(conn.auth.grants().user).toBe("unauthorized");
+      expect(custody.clears).toBe(1);
     } finally {
       close();
     }

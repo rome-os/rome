@@ -87,7 +87,11 @@ export function decide(status: GrantStatus, message: GrantMessage, fresh: number
         after: [{ do: "reconcile" }, { do: "syncCustody" }],
       };
     case "revoke":
-      if (status.tag === "unauthorized") return { next: status, after: [] };
+      // Saved even with no grant, so the caller's participant runs; custody
+      // is left alone, since another kind may share it.
+      if (status.tag === "unauthorized") {
+        return { write: { kind: "revoked", inTx: message.inTx }, next: status, after: [] };
+      }
       return {
         write: { kind: "revoked", inTx: message.inTx },
         next: { tag: "unauthorized" },

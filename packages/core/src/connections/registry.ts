@@ -936,6 +936,8 @@ class ConnectionImpl implements Connection {
   private grantStatus: GrantStatus = { tag: "unauthorized" };
   /** A count {@link decide} takes fresh numbers from. */
   private seq = 0;
+  /** The last rotated material saved or being saved. */
+  private rotations: Promise<unknown> = Promise.resolve();
   /** The renewals running beside the mailbox, by task. */
   private readonly renewals = new Map<number, RenewalTask>();
 
@@ -1640,7 +1642,14 @@ class ConnectionImpl implements Connection {
    *  dropped. Runs in a turn, so a disconnect that waits for capabilities
    *  to stop (at most {@link TAKE_BACK_TIMEOUT_MS}) holds up a save made
    *  while stopping; no kind that takes back access saves then. */
-  private async persistMaterial(gen: number, material: SecretRecord): Promise<void> {
+  private persistMaterial(gen: number, material: SecretRecord): Promise<void> {
+    // In the order the capability saved them, whichever way each one goes.
+    const saved = this.rotations.then(() => this.saveRotated(gen, material));
+    this.rotations = saved.catch(() => {});
+    return saved;
+  }
+
+  private async saveRotated(gen: number, material: SecretRecord): Promise<void> {
     const rotated = () => this.handle({ type: "rotated", gen, material });
     try {
       return await this.registry.inGroupTurn(this.connectionKind, rotated);
