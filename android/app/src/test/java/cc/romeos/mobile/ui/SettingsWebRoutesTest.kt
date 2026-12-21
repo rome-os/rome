@@ -2,7 +2,9 @@ package cc.romeos.mobile.ui
 
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsWebRoutesTest {
@@ -24,6 +26,16 @@ class SettingsWebRoutesTest {
             "https://rome.example/settings-copy",
             "https://rome.example/settings/../api/auth/login",
         )) assertNull(route(url))
+    }
+
+    @Test fun theRequestedNavigationMayCompleteAtItsCanonicalRoute() {
+        val target = "/settings/connections/github?installed=1"
+        val canonical = "/settings/connections/github_app?installed=1"
+        assertTrue(SettingsWeb.matchesReadyRoute(target, canonical, "request", "request"))
+        assertFalse(SettingsWeb.matchesReadyRoute(target, "/settings/general", "request", ""))
+        assertFalse(SettingsWeb.matchesReadyRoute(target, canonical, "request", "old-request"))
+        assertTrue(SettingsWeb.matchesReadyRoute("/settings/general", "/settings/general", null, ""))
+        assertFalse(SettingsWeb.matchesReadyRoute(target, canonical, null, ""))
     }
 
     private fun route(url: String) = SettingsWeb.settingsUrl(url, origin)?.toString()

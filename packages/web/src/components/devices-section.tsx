@@ -7,6 +7,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { DeviceConnectionCards, LinkDeviceMenu } from "@/components/device-connection-cards";
+import { SettingsContentReady } from "@/components/settings-content-ready";
 import { SettingsGroup } from "@/components/settings-group";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -68,30 +69,35 @@ export function DevicesSection() {
   const devices = data?.devices ?? [];
   const thisDevice = useThisDevice(() => void query.refetch());
   const manage = useDeviceManage();
+  // The order is set when the cards first draw, so they wait to learn which is this computer.
+  const loading = !data || thisDevice === undefined;
 
   // While the first read is pending, the devices page shows placeholder cards.
   if (!unavailable)
     return (
-      <NodeDevices
-        url={nodeConsoleUrl()}
-        devices={devices}
-        navigation={navigation}
-        locale={i18n.language}
-        thisDevice={thisDevice ?? undefined}
-        manage={manage}
-        setup={{
-          action: <LinkDeviceMenu />,
-          empty: <DeviceConnectionCards />,
-        }}
-        // The order is set when the cards first draw, so they wait to learn which is this computer.
-        loading={!data || thisDevice === undefined}
-      />
+      <>
+        {!loading && <SettingsContentReady />}
+        <NodeDevices
+          url={nodeConsoleUrl()}
+          devices={devices}
+          navigation={navigation}
+          locale={i18n.language}
+          thisDevice={thisDevice ?? undefined}
+          manage={manage}
+          setup={{
+            action: <LinkDeviceMenu />,
+            empty: <DeviceConnectionCards />,
+          }}
+          loading={loading}
+        />
+      </>
     );
 
   // Without a working device service there is no activity to show, so the tab explains how to
   // bring the service back and how to link a device.
   return (
     <Measure className="space-y-6">
+      <SettingsContentReady />
       {/* The Mac app's computer works without Rome's device service. */}
       {thisDevice && (
         <NodeDeviceCard

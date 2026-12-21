@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SettingsContentReady } from "@/components/settings-content-ready";
+import { SettingsContentReady, SettingsRedirect } from "@/components/settings-content-ready";
 import { useSettingsBack } from "@/hooks/use-settings-back";
 import { KindDetailPane } from "@/components/connections/kind-detail";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
@@ -51,7 +51,7 @@ export default function ConnectionDetailPage() {
   const language = useActiveLocale();
   const connectionsQuery = useConnections(language);
 
-  const loading = connectionsQuery.isLoading;
+  const loading = connectionsQuery.isPending;
   const backToList = () => navigate(BACK_TO_LIST);
   // Registered here as well as by the pane, which is absent while loading or
   // after a failed load, so Escape steps back in those states too.
@@ -81,6 +81,7 @@ export default function ConnectionDetailPage() {
   if (connectionsQuery.isError) {
     return (
       <Page>
+        <SettingsContentReady />
         <Measure>
           <Alert variant="destructive">
             <AlertTitle>Couldn&apos;t load this connection</AlertTitle>
@@ -114,7 +115,7 @@ export default function ConnectionDetailPage() {
 
   // Unknown / unmatched route — back to the list.
   if (!view) {
-    return <Navigate to={BACK_TO_LIST} replace />;
+    return <SettingsRedirect to={BACK_TO_LIST} />;
   }
   // An older route opens the kind that holds it at the kind's own route,
   // keeping the query (GitHub's connect returns with one).
@@ -122,9 +123,8 @@ export default function ConnectionDetailPage() {
   if (route !== serviceId) {
     const query = searchParams.toString();
     return (
-      <Navigate
+      <SettingsRedirect
         to={`${BACK_TO_LIST}/${encodeURIComponent(route)}${query ? `?${query}` : ""}`}
-        replace
       />
     );
   }

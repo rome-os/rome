@@ -12,7 +12,7 @@ import { ShortcutsGroup } from "@/components/shortcuts-group";
 import { ChatListLayoutRow } from "@/components/chat-list-layout-row";
 import { SpokenRecapsRows } from "@/components/spoken-recaps-section";
 import { Trans, useTranslation } from "react-i18next";
-import { Link, Navigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   CODEX_MEDIUM_SELECTIONS,
@@ -118,7 +118,7 @@ import {
 import { Page } from "@rome-os/ui/page";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { useSettingsConnections } from "@/hooks/use-settings-connections";
-import { SettingsContentReady } from "@/components/settings-content-ready";
+import { SettingsContentReady, SettingsRedirect } from "@/components/settings-content-ready";
 
 import { ThisMacSettings } from "@/components/this-mac-settings";
 import { desktopMacPermissions } from "@/lib/electron-shell";
@@ -241,20 +241,21 @@ export default function SettingsPage() {
   // default instead of rendering General under a stale URL.
   // Chat rules moved from their own tab onto each connection's page.
   if (params.tab === "channels") {
-    return <Navigate to="/settings/connections" replace />;
+    return <SettingsRedirect to="/settings/connections" />;
   }
   // AI Tools moved from its own tab to the top of General.
   if (params.tab === "ai-tools") {
-    return <Navigate to="/settings/general" replace />;
+    return <SettingsRedirect to="/settings/general" />;
   }
   if (params.tab && !normalizedTab) {
-    return <Navigate to="/settings/general" replace />;
+    return <SettingsRedirect to="/settings/general" />;
   }
 
   // The frame, heading and nav render unconditionally: gating them on `loading`
   // reintroduced the whole-page swap this page is supposed to have stopped, and
   // it hid the nav during the wait so no other tab was reachable.
   const tabNeedsSettings = SETTINGS_BACKED_TABS.has(activeTab);
+  const tabSignalsReady = activeTab === "Team" || activeTab === "Devices" || activeTab === "Favors";
 
   return (
     <Page>
@@ -264,6 +265,7 @@ export default function SettingsPage() {
         <Measure>
           <Card>
             <CardContent className="flex flex-col items-start gap-3">
+              <SettingsContentReady />
               <p className="text-ui text-destructive">{loadError}</p>
               <Button type="button" size="sm" onClick={() => void settingsQuery.refetch()}>
                 <RefreshCw data-icon="inline-start" />
@@ -274,7 +276,7 @@ export default function SettingsPage() {
         </Measure>
       ) : (
         <>
-          {(activeTab !== "Connections" || (!connections.loading && !connections.error)) && (
+          {!tabSignalsReady && (activeTab !== "Connections" || !connections.loading) && (
             <SettingsContentReady />
           )}
           {activeTab === "General" && <GeneralSection />}
@@ -675,6 +677,7 @@ function FavorsSection() {
     return (
       <Card>
         <CardContent>
+          <SettingsContentReady />
           <p className="text-ui text-destructive">
             {query.error instanceof Error ? query.error.message : "Failed to load favors."}
           </p>
@@ -705,6 +708,7 @@ function FavorsSection() {
 
   return (
     <Section className="gap-8">
+      <SettingsContentReady />
       <div className="grid gap-3 sm:grid-cols-3">
         <Card>
           <CardContent>

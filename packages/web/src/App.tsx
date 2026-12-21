@@ -7,6 +7,7 @@ import { lazy } from "./lib/lazy-with-reload";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { Toaster } from "./components/ui/sonner";
 import { SlotProvider } from "./components/slot";
+import { SettingsRedirect } from "./components/settings-content-ready";
 import { AuthGate } from "./shell/AuthGate";
 import { RomeShellLayout } from "./shell/RomeShellLayout";
 import { useHostNavigation } from "./hooks/use-host-navigation";
@@ -219,7 +220,7 @@ export default function App() {
                       unknown-id redirect. */}
                   <Route
                     path="/settings/connections/app-keys"
-                    element={<Navigate to="/settings/advanced" replace />}
+                    element={<SettingsRedirect to="/settings/advanced" />}
                   />
                   <Route
                     path="/settings/connections/:serviceId"

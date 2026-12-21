@@ -47,8 +47,10 @@ import cc.romeos.mobile.net.Http
 import cc.romeos.mobile.net.InstanceSession
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -208,7 +210,6 @@ internal class SettingsWeb(
         generation++
         dropView()
         if (wroteCookie) {
-            CookieManager.getInstance().setCookie(origin.toString(), cookie("", "; Max-Age=0"))
             WebStorage.getInstance().deleteOrigin(origin.toString().trimEnd('/'))
         }
     }
@@ -266,6 +267,9 @@ internal class SettingsWeb(
             if (!rendererExited) web.stopLoading()
             (web.parent as? ViewGroup)?.removeView(web)
             web.destroy()
+            if (wroteCookie) {
+                CookieManager.getInstance().setCookie(origin.toString(), cookie("", "; Max-Age=0"))
+            }
         }
     }
 
@@ -307,34 +311,49 @@ internal class SettingsWeb(
             reveal(web)
         } else {
             phase = Phase.Routing
-            val target = JSONObject.quote(path(url))
-            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('rome:host-navigate', {detail: {path: $target, replace: true}}))", null)
-            waitFor(url, web, Phase.Routing)
+            waitFor(url, web, Phase.Routing, UUID.randomUUID().toString())
         }
     }
 
-    private fun waitFor(url: HttpUrl, web: WebView, expected: Phase) {
+    private fun waitFor(url: HttpUrl, web: WebView, expected: Phase, navigationId: String? = null) {
         readiness?.cancel()
         val expectedPath = path(url)
         val site = JSONObject.quote(origin.toString())
         val script = """
             (() => {
               if (location.origin !== new URL($site).origin) return null;
+              if (location.pathname !== '/settings' && !location.pathname.startsWith('/settings/')) return null;
               const path = location.pathname + location.search + location.hash;
               const ready = [...document.querySelectorAll('[data-rome-settings-ready]')]
-                .some(element => element.dataset.romeSettingsReady === path && element.parentElement?.getClientRects().length);
-              return ready ? [path, String(performance.timeOrigin), document.documentElement.dataset.romeSettingsPrerender ?? ''] : null;
+                .find(element => element.dataset.romeSettingsReady === path && element.parentElement?.getClientRects().length);
+              return ready ? [path, String(performance.timeOrigin), document.documentElement.dataset.romeSettingsPrerender ?? '',
+                ready.dataset.romeSettingsNavigationId ?? ''] : null;
             })()
         """.trimIndent()
         readiness = scope.launch {
             val rendered = withTimeoutOrNull(READY_TIMEOUT_MS) {
+                if (navigationId != null) {
+                    val id = JSONObject.quote(navigationId)
+                    val target = JSONObject.quote(expectedPath)
+                    val preparedDocument = JSONObject.quote(document.orEmpty())
+                    val navigate = """
+                        (() => {
+                          if (location.origin !== new URL($site).origin || String(performance.timeOrigin) !== $preparedDocument) return false;
+                          if (document.documentElement.dataset.romeSettingsPrerenderRouting !== '1') return false;
+                          window.dispatchEvent(new CustomEvent('rome:host-navigate',
+                            {detail: {path: $target, replace: true, settingsNavigationId: $id}}));
+                          return document.documentElement.dataset.romeSettingsNavigationId === $id;
+                        })()
+                    """.trimIndent()
+                    if (web.evaluate(navigate) != "true") return@withTimeoutOrNull null
+                }
                 var found: String? = null
                 while (view === web && phase == expected && found == null) {
                     if (readOnlyView === web && preparedToken != session.token) break
                     if (web.isAttachedToWindow && web.width > 0 && web.height > 0) {
                         val probe = web.evaluate(script)
                         val result = probe?.let { runCatching { JSONArray(it) }.getOrNull() }
-                        if (result?.optString(0) == expectedPath &&
+                        if (result != null && matchesReadyRoute(expectedPath, result.optString(0), navigationId, result.optString(3)) &&
                             (readOnlyView !== web || result.optString(2) == "waiting")) {
                             val id = result.optString(1)
                             if (expected == Phase.Routing && document != id) break
@@ -470,6 +489,26 @@ internal class SettingsWeb(
         private const val LIFETIME_MS = 60_000L
         private const val READY_TIMEOUT_MS = 12_000L
         private val capabilityClient by lazy { Http.client.newBuilder().followRedirects(false).callTimeout(3, TimeUnit.SECONDS).build() }
+
+        /** The Dashboard keeps the navigation ID through its canonical redirects. */
+        internal fun matchesReadyRoute(expected: String, actual: String, navigationId: String?, readyId: String): Boolean =
+            if (navigationId == null) actual == expected else readyId == navigationId
+
+        /** Sign-out can happen before the Chat shell that wrote the cookie is recreated. */
+        internal suspend fun forgetAccount() {
+            try {
+                WebStorage.getInstance().deleteAllData()
+                suspendCancellableCoroutine<Unit> { continuation ->
+                    CookieManager.getInstance().removeAllCookies {
+                        if (continuation.isActive) continuation.resume(Unit)
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Could not clear Settings WebView data", error)
+            }
+        }
 
         internal fun settingsUrl(raw: String, origin: HttpUrl): HttpUrl? {
             val url = raw.toHttpUrlOrNull() ?: return null

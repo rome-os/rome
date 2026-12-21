@@ -41,6 +41,7 @@ struct AppWebScreen: View {
     /// The app's details page, over the app, from its menu.
     @State private var detailsPage: InstancePageLink?
     @State private var settingsPresentation = UUID()
+    @State private var settingsPage: SettingsWebPage?
 
     /// The app's own menu, as the web's: for an app, not a page of the
     /// instance, and never for a visitor.
@@ -62,7 +63,6 @@ struct AppWebScreen: View {
         return SettingsWebPage.Session(backend: workspace.backend, origin: origin, appearance: model.appearance.current)
     }
 
-    private var settingsPage: SettingsWebPage? { settingsSession == nil ? nil : workspace.settingsWeb }
     private var loadProgress: Double { settingsPage?.progress ?? progress }
     private var openingFailed: Bool { settingsPage?.failed ?? failed }
     private var loading: Bool { loadProgress < 1 || (waitsForApp && !appShown) }
@@ -72,11 +72,23 @@ struct AppWebScreen: View {
             header
             ZStack(alignment: .top) {
                 if let pageURL, let settingsSession {
-                    SettingsWebHost(page: workspace.settingsWeb, presentation: settingsPresentation)
-                        .task { workspace.settingsWeb.open(pageURL, in: settingsSession, presentation: settingsPresentation) }
-                        .onDisappear { workspace.settingsWeb.close(settingsPresentation) }
-                    if workspace.settingsWeb.waitingForPresentation {
-                        Palette.secondaryPage.accessibilityHidden(true)
+                    ZStack {
+                        if let settingsPage {
+                            SettingsWebHost(page: settingsPage, presentation: settingsPresentation)
+                        }
+                        if settingsPage?.waitingForPresentation != false {
+                            Palette.secondaryPage.accessibilityHidden(true)
+                        }
+                    }
+                    .task {
+                        guard !Task.isCancelled else { return }
+                        let page = workspace.settingsWeb.page(for: settingsPresentation)
+                        page.open(pageURL, in: settingsSession, presentation: settingsPresentation)
+                        settingsPage = page
+                    }
+                    .onDisappear {
+                        workspace.settingsWeb.close(settingsPresentation)
+                        settingsPage = nil
                     }
                 } else {
                     AppWebView(

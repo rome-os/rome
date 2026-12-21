@@ -7,7 +7,11 @@ export function inPhoneAppWebView(userAgent: string): boolean {
   return /\bRome(?:iOS|Android)\//.test(userAgent);
 }
 
-/** The hosts check native-settings-prerender.txt before loading this document. */
+/**
+ * The hosts check native-settings-prerender.txt before loading this document.
+ * Dashboard effects that write on mount must go through afterSettingsPrerender
+ * or useSettingsPrerender. WKWebView's navigation delegate cannot gate fetches.
+ */
 export function prepareSettingsPrerender(): void {
   const { pathname, search, hash } = window.location;
   if (pathname !== "/settings/general" || !inPhoneAppWebView(navigator.userAgent)) return;
@@ -24,11 +28,13 @@ export function prepareSettingsPrerender(): void {
 
   waiting = true;
   document.documentElement.dataset.romeSettingsPrerender = "waiting";
+  document.documentElement.dataset.romeSettingsPrerenderRouting = "1";
   window.addEventListener(
     OPEN_EVENT,
     () => {
       waiting = false;
       document.documentElement.dataset.romeSettingsPrerender = "open";
+      delete document.documentElement.dataset.romeSettingsNavigationId;
     },
     { once: true },
   );
@@ -37,6 +43,19 @@ export function prepareSettingsPrerender(): void {
 export function afterSettingsPrerender(run: () => void): void {
   if (waiting) window.addEventListener(OPEN_EVENT, run, { once: true });
   else run();
+}
+
+export function acceptSettingsNavigation(path: string, id: unknown) {
+  if (!waiting || typeof id !== "string" || !id || !path.startsWith("/settings/")) return undefined;
+  document.documentElement.dataset.romeSettingsNavigationId = id;
+  return { settingsNavigationId: id };
+}
+
+export function settingsNavigationId(state: unknown): string | undefined {
+  if (state && typeof state === "object" && "settingsNavigationId" in state) {
+    const id = state.settingsNavigationId;
+    if (typeof id === "string") return id;
+  }
 }
 
 function subscribe(onOpen: () => void): () => void {

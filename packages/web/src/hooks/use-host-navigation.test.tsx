@@ -1,7 +1,9 @@
 // @rstest-environment jsdom
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { SettingsContentReady, SettingsRedirect } from "@/components/settings-content-ready";
+import { prepareSettingsPrerender } from "@/lib/settings-prerender";
 import { useHostNavigation } from "./use-host-navigation";
 
 function Harness() {
@@ -32,6 +34,61 @@ function renderHarness() {
 afterEach(() => cleanup());
 
 describe("useHostNavigation", () => {
+  it("only marks the prepared route ready for the host request after a canonical redirect", async () => {
+    const userAgent = rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeiOS/1");
+    const original = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/settings/general?romePrerender=1");
+      prepareSettingsPrerender();
+      const { container } = render(
+        <MemoryRouter initialEntries={["/settings/general"]}>
+          <Harness />
+          <Routes>
+            <Route
+              path="/settings/general"
+              element={
+                <div>
+                  <SettingsContentReady />
+                </div>
+              }
+            />
+            <Route
+              path="/settings/ai-tools"
+              element={<SettingsRedirect to="/settings/general" />}
+            />
+          </Routes>
+        </MemoryRouter>,
+      );
+      expect(container.querySelector("[data-rome-settings-navigation-id]")).toBeNull();
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent("rome:host-navigate", {
+            detail: {
+              path: "/settings/ai-tools",
+              replace: true,
+              settingsNavigationId: "native-request",
+            },
+          }),
+        );
+      });
+      expect(document.documentElement.dataset.romeSettingsNavigationId).toBe("native-request");
+      await waitFor(() =>
+        expect(
+          container
+            .querySelector("[data-rome-settings-ready]")
+            ?.getAttribute("data-rome-settings-navigation-id"),
+        ).toBe("native-request"),
+      );
+      expect(screen.getByTestId("pathname").textContent).toBe("/settings/general");
+    } finally {
+      window.dispatchEvent(new Event("rome:settings-open"));
+      delete document.documentElement.dataset.romeSettingsPrerender;
+      delete document.documentElement.dataset.romeSettingsPrerenderRouting;
+      window.history.replaceState(null, "", original);
+      userAgent.mockRestore();
+    }
+  });
+
   it("handles same-origin host navigation messages from iframes", async () => {
     renderHarness();
 

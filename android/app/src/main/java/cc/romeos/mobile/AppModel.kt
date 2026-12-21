@@ -28,6 +28,7 @@ import cc.romeos.mobile.romeupdate.UpdateKeep
 import cc.romeos.mobile.settings.AiConsent
 import cc.romeos.mobile.settings.LanguageSync
 import cc.romeos.mobile.ui.DiagramRenderer
+import cc.romeos.mobile.ui.SettingsWeb
 import cc.romeos.mobile.ui.StackGameLaunch
 import cc.romeos.mobile.update.AppUpdater
 import cc.romeos.mobile.update.ReleaseFeed
@@ -365,9 +366,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         local = null
         dropPreview()
         lastOpened.forget()
-        forgetAccountFiles()
         _phase.value = Phase.Connecting()
         viewModelScope.launch {
+            forgetAccountFiles()
             val result = auth.endAccount(resetKey)
             signingOut = false
             _phase.value = when {
@@ -383,7 +384,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * What the account left on this phone: its drafts, its chats' newest messages, the pictures
      * it saw and the files it opened. Queued after the writes of the Rome just closed.
      */
-    private fun forgetAccountFiles() {
+    private suspend fun forgetAccountFiles() {
         DraftStore.removeAll(draftRoot, workingAttachments)
         TranscriptCache.removeAll(transcriptRoot)
         val app = getApplication<Application>()
@@ -392,6 +393,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             ImageAuth.forget(app, images)
             DiagramRenderer.forgetAll(app)
         }
+        SettingsWeb.forgetAccount()
     }
 
     // Instances

@@ -184,7 +184,7 @@ it("opens an account's old channel route at its kind", async () => {
   });
 });
 
-it("opens GitHub's whole-account route at Rome's GitHub App, under Advanced", async () => {
+it("resolves the native GitHub request to the GitHub App and keeps the query", async () => {
   mockApi([
     oauth("github"),
     connection({
@@ -200,9 +200,17 @@ it("opens GitHub's whole-account route at Rome's GitHub App, under Advanced", as
   });
   const locations: string[] = [];
 
-  render(
+  const { container } = render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/settings/connections/github?installed=1"]}>
+      <MemoryRouter
+        initialEntries={[
+          {
+            pathname: "/settings/connections/github",
+            search: "?installed=1",
+            state: { settingsNavigationId: "native-request" },
+          },
+        ]}
+      >
         <Routes>
           <Route
             path="/settings/connections/:serviceId"
@@ -220,6 +228,14 @@ it("opens GitHub's whole-account route at Rome's GitHub App, under Advanced", as
 
   expect(await screen.findByRole("button", { name: "Advanced" })).toBeTruthy();
   expect(locations.at(-1)).toBe("/settings/connections/github_app");
+  expect(
+    container.querySelector("[data-rome-settings-ready]")?.getAttribute("data-rome-settings-ready"),
+  ).toBe("/settings/connections/github_app?installed=1");
+  expect(
+    container
+      .querySelector("[data-rome-settings-ready]")
+      ?.getAttribute("data-rome-settings-navigation-id"),
+  ).toBe("native-request");
 });
 
 it("opens an own Discord bot at its own route", async () => {

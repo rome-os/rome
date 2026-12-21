@@ -245,13 +245,11 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             reveal(view)
         } else {
             phase = .routing
-            let path = Self.path(in: url)
-            view.evaluateJavaScript("window.dispatchEvent(new CustomEvent('rome:host-navigate', {detail: {path: \(Self.literal(path)), replace: true}}))")
-            wait(for: url, on: view, phase: .routing)
+            wait(for: url, on: view, phase: .routing, navigationID: UUID().uuidString)
         }
     }
 
-    private func wait(for url: URL, on view: WKWebView, phase expected: Phase) {
+    private func wait(for url: URL, on view: WKWebView, phase expected: Phase, navigationID: String? = nil) {
         readiness?.cancel()
         guard let session else { return }
         let origin = Self.literal(session.origin.absoluteString)
@@ -259,15 +257,35 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         let script = """
         (() => {
           if (location.origin !== new URL(\(origin)).origin) return null;
+          if (location.pathname !== '/settings' && !location.pathname.startsWith('/settings/')) return null;
           const path = location.pathname + location.search + location.hash;
           const ready = [...document.querySelectorAll('[data-rome-settings-ready]')]
-            .some(element => element.dataset.romeSettingsReady === path && element.parentElement?.getClientRects().length);
-          return ready ? [path, String(performance.timeOrigin), document.documentElement.dataset.romeSettingsPrerender ?? ''] : null;
+            .find(element => element.dataset.romeSettingsReady === path && element.parentElement?.getClientRects().length);
+          return ready ? [path, String(performance.timeOrigin), document.documentElement.dataset.romeSettingsPrerender ?? '',
+            ready.dataset.romeSettingsNavigationId ?? ''] : null;
         })()
         """
         if expected != .direct { scheduleDeadline(for: view, phase: expected) }
         readiness = Task { [weak self, weak view] in
             let end = ContinuousClock.now.advanced(by: Self.readyTimeout)
+            if let navigationID {
+                guard !Task.isCancelled, let self, let view, self.web === view, self.phase == expected else { return }
+                let id = Self.literal(navigationID)
+                let target = Self.literal(path)
+                let document = Self.literal(self.document ?? "")
+                let navigate = """
+                (() => {
+                  if (location.origin !== new URL(\(origin)).origin || String(performance.timeOrigin) !== \(document)) return false;
+                  if (document.documentElement.dataset.romeSettingsPrerenderRouting !== '1') return false;
+                  window.dispatchEvent(new CustomEvent('rome:host-navigate',
+                    {detail: {path: \(target), replace: true, settingsNavigationId: \(id)}}));
+                  return document.documentElement.dataset.romeSettingsNavigationId === \(id);
+                })()
+                """
+                let accepted = (try? await view.evaluateJavaScript(navigate)) as? Bool
+                guard !Task.isCancelled, self.web === view, self.phase == expected else { return }
+                if accepted != true { self.invalidate(view); return }
+            }
             while !Task.isCancelled, ContinuousClock.now < end {
                 guard let self, let view, self.web === view, self.phase == expected else { return }
                 if expected != .direct && session.cookie?.value != self.preparedCookie?.value {
@@ -275,8 +293,9 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                     return
                 }
                 if view.window != nil, !view.bounds.isEmpty,
-                   let result = (try? await view.evaluateJavaScript(script)) as? [String], result.count == 3,
-                   (expected == .direct || result[2] == "waiting"), result[0] == path {
+                   let result = (try? await view.evaluateJavaScript(script)) as? [String], result.count == 4,
+                   (expected == .direct || result[2] == "waiting"),
+                   Self.matchesReadyRoute(expected: path, actual: result[0], navigationID: navigationID, readyID: result[3]) {
                     if expected == .routing, result[1] != self.document { self.invalidate(view); return }
                     let snapshot = WKSnapshotConfiguration()
                     snapshot.snapshotWidth = 64
@@ -396,6 +415,12 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         return components.percentEncodedPath + (components.percentEncodedQuery.map { "?" + $0 } ?? "") + (components.percentEncodedFragment.map { "#" + $0 } ?? "")
     }
 
+    /// The Dashboard keeps the navigation ID through its canonical redirects.
+    static func matchesReadyRoute(expected: String, actual: String, navigationID: String?, readyID: String) -> Bool {
+        if let navigationID { return readyID == navigationID }
+        return actual == expected
+    }
+
     private static func literal(_ value: String) -> String {
         String(decoding: (try? JSONEncoder().encode(value)) ?? Data("null".utf8), as: UTF8.self)
     }
@@ -404,6 +429,29 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let start else { return 0 }
         let elapsed = start.duration(to: .now).components
         return elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000
+    }
+}
+
+/// A workspace prepares one document. Each visible sheet owns its page until it closes.
+@MainActor
+final class SettingsWebPages {
+    let preload = SettingsWebPage()
+    private var presentations: [UUID: SettingsWebPage] = [:]
+
+    func page(for id: UUID) -> SettingsWebPage {
+        if let page = presentations[id] { return page }
+        let page = presentations.values.contains(where: { $0 === preload }) ? SettingsWebPage() : preload
+        presentations[id] = page
+        return page
+    }
+
+    func close(_ id: UUID) {
+        presentations.removeValue(forKey: id)?.close(id)
+    }
+
+    func reset() {
+        preload.reset()
+        for page in presentations.values where page !== preload { page.reset() }
     }
 }
 

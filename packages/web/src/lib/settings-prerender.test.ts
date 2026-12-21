@@ -14,6 +14,7 @@ it("defers page visits until the native host opens the prepared document", async
     prerender.afterSettingsPrerender(analytics.initAnalytics);
     expect(window.location.search).toBe("?hideSidebar=1");
     expect(document.documentElement.dataset.romeSettingsPrerender).toBe("waiting");
+    expect(document.documentElement.dataset.romeSettingsPrerenderRouting).toBe("1");
     expect(window.gtag).toBeUndefined();
 
     window.dispatchEvent(new Event("rome:settings-open"));
@@ -28,6 +29,7 @@ it("defers page visits until the native host opens the prepared document", async
     window.dataLayer = undefined;
     window.gtag = undefined;
     delete document.documentElement.dataset.romeSettingsPrerender;
+    delete document.documentElement.dataset.romeSettingsPrerenderRouting;
     document.querySelector('script[src*="googletagmanager"]')?.remove();
   }
 });

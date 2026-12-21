@@ -121,13 +121,16 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     val canOpenWebSettings = sessionOpen && account?.guardian == true
     val canPrepareSettings = canOpenWebSettings && (phase as? Phase.Ready)?.workspace === workspace && !update.blocking
     DisposableEffect(settingsWeb) { onDispose { settingsWeb.dispose() } }
-    LifecycleStartEffect(settingsWeb) { onStopOrDispose { settingsWeb.cancelPreload() } }
-    LaunchedEffect(settingsWeb, canPrepareSettings) {
-        if (canPrepareSettings) {
+    LifecycleStartEffect(settingsWeb, canPrepareSettings) {
+        val preparation = if (canPrepareSettings) scope.launch {
             withFrameNanos { }
             delay(1_000)
             settingsWeb.prepare()
-        } else settingsWeb.cancelPreload()
+        } else null
+        onStopOrDispose {
+            preparation?.cancel()
+            settingsWeb.cancelPreload()
+        }
     }
     val resources = LocalResources.current
     val actions = remember(workspace, resources) {

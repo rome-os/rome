@@ -143,18 +143,18 @@ struct MainShell: View {
     var body: some View {
         // Split in two: as one chain, the type checker gives up on CI.
         presented
-        .background { SettingsWebHost(page: workspace.settingsWeb).allowsHitTesting(false).accessibilityHidden(true) }
+        .background { SettingsWebHost(page: workspace.settingsWeb.preload).allowsHitTesting(false).accessibilityHidden(true) }
         .task(id: canPrepareSettings, priority: .utility) {
             guard canPrepareSettings, let origin = workspace.backend.origin else { return }
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             let session = SettingsWebPage.Session(backend: workspace.backend, origin: origin, appearance: model.appearance.current)
-            await workspace.settingsWeb.prepare(in: session)
+            await workspace.settingsWeb.preload.prepare(in: session)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { workspace.settingsWeb.cancelPreload() }
+            if phase == .background { workspace.settingsWeb.preload.cancelPreload() }
         }
-        .onChange(of: model.appearance.current) { workspace.settingsWeb.cancelPreload() }
+        .onChange(of: model.appearance.current) { workspace.settingsWeb.preload.cancelPreload() }
         .onChange(of: path) { Keyboard.dismiss() }
         .onChange(of: appPath) { Keyboard.dismiss() }
         .onChange(of: agentPage) { _, shown in

@@ -125,7 +125,7 @@ final class Workspace {
     let services: ServiceConnectionsStore
     /// An app's menu: its upgrades, pins and writes (`AppActionsStore`).
     let appActions: AppActionsStore
-    let settingsWeb = SettingsWebPage()
+    let settingsWeb = SettingsWebPages()
     private(set) var hasStarted = false
     /// The opened topic chats' transcripts, the newest `keptStores` of them
     /// kept while the instance is open, so coming back to a chat does not
