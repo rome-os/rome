@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ConciergeTaskRow } from "../db/repositories/concierge-tasks.js";
 import type { ConciergeBriefSchedules } from "./brief-schedules.js";
 import type { ConciergeFollowItemRow } from "../db/repositories/concierge-follow-items.js";
 import type { AgentPlan, SystemInputSource } from "@rome/api-types/trace-segments";
@@ -666,6 +667,9 @@ function deferTaskIds(prompt: string): string[] {
   return id ? [id.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&amp;", "&")] : [];
 }
 
+/** How long a task start or follow-up waits for its chat's start lock before it gives up. */
+const START_LOCK_WAIT_MS = 60_000;
+
 export class ConciergeService {
   private readonly leftModels = new Map<string, number>();
   /** The main chat being created, per owner, so concurrent calls share one. */
@@ -673,7 +677,20 @@ export class ConciergeService {
   /** The app main chat being created, per chat id, so concurrent opens share one. */
   private readonly creatingAppMain = new Map<string, Promise<string>>();
   private attached: ConciergeDashboard | null = null;
-  private failedStarts = new Map<string, { turnId: string; starts: Map<string, string> }>();
+  /**
+   * Per Concierge chat, what each of its latest turns did for guardian
+   * messages: the tasks it made for one, and the tasks it started, by message
+   * and all the start's arguments.
+   */
+  private turnMessageTasks = new Map<
+    string,
+    Map<
+      string,
+      { made: Map<string, number | null>; starts: Map<string, string>; failed: Map<string, string> }
+    >
+  >();
+  /** Per Concierge chat, the end of the line of starts and follow-ups waiting for its lock. */
+  private readonly startLocks = new Map<string, Promise<void>>();
   private approvalExpiry: ((chatId: string, turnDown: TurnDown) => Promise<number>) | null = null;
   /** The stopped-run backlog's writes, one after another. */
   private stoppedRunWrites: Promise<void> = Promise.resolve();
@@ -3132,15 +3149,131 @@ export class ConciergeService {
    * start in the same turn makes no second task.
    */
   failedStart(chatId: string, turnId: string, key: string): string | null {
-    const failed = this.failedStarts.get(chatId);
-    return failed?.turnId === turnId ? (failed.starts.get(key) ?? null) : null;
+    return this.turnRecord(chatId, turnId).failed.get(key) ?? null;
   }
 
-  /** Task `taskId` failed to start as `key` in Concierge chat `chatId`'s turn `turnId`. Only that turn's are kept. */
+  /**
+   * Takes Concierge chat `chatId`'s lock for task starts and follow-ups,
+   * waiting for whoever holds it, and answers its release. A start holds it
+   * from reading which tasks its message already has until its task holds the
+   * message, and a follow-up while it moves a message's link, so each reads
+   * the links as the one before left them. One lock per chat, never taken
+   * twice by one call, so no two calls wait for each other.
+   */
+  async lockStarts(chatId: string, timeoutMs = START_LOCK_WAIT_MS): Promise<() => void> {
+    const before = this.startLocks.get(chatId) ?? Promise.resolve();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const end = before.then(() => held);
+    this.startLocks.set(chatId, end);
+    void end.then(() => {
+      if (this.startLocks.get(chatId) === end) this.startLocks.delete(chatId);
+    });
+    // A start or follow-up that hangs holds the chat's lock; one waiting
+    // behind it gives up and gives its place back, having read nothing.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<"gave_up">((resolve) => {
+      timer = setTimeout(() => resolve("gave_up"), timeoutMs);
+      timer.unref?.();
+    });
+    const turn = await Promise.race([before.then(() => "held" as const), gaveUp]);
+    clearTimeout(timer);
+    if (turn === "gave_up") {
+      release();
+      throw new Error(
+        "Another task start or follow-up in this chat is still under way. Try again in a moment.",
+      );
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      release();
+    };
+  }
+
+  /**
+   * Concierge chat `chatId`'s record of turn `turnId`. A start that ends
+   * after a newer turn began still writes to its own turn's; only a chat's
+   * latest few turns are kept.
+   */
+  private turnRecord(chatId: string, turnId: string) {
+    let turns = this.turnMessageTasks.get(chatId);
+    // Kept in order of use, so the chats dropped past the cap are the idlest.
+    if (turns) this.turnMessageTasks.delete(chatId);
+    else turns = new Map();
+    this.turnMessageTasks.set(chatId, turns);
+    while (this.turnMessageTasks.size > 100) {
+      this.turnMessageTasks.delete(this.turnMessageTasks.keys().next().value as string);
+    }
+    let turn = turns.get(turnId);
+    if (!turn) {
+      turn = { made: new Map(), starts: new Map(), failed: new Map() };
+      turns.set(turnId, turn);
+      while (turns.size > 4) turns.delete(turns.keys().next().value as string);
+    }
+    return turn;
+  }
+
+  /**
+   * The task Concierge chat `chatId`'s turn `turnId` started for guardian
+   * message `messageKey` with the arguments `start` names, or null.
+   */
+  startedThisTurn(
+    chatId: string,
+    turnId: string,
+    messageKey: string,
+    start: string,
+  ): string | null {
+    return this.turnRecord(chatId, turnId).starts.get(JSON.stringify([messageKey, start])) ?? null;
+  }
+
+  /** Concierge chat `chatId`'s turn `turnId` started task `taskId` for message `messageKey` with the arguments `start` names. */
+  noteStarted(
+    chatId: string,
+    turnId: string,
+    messageKey: string,
+    start: string,
+    taskId: string,
+  ): void {
+    this.turnRecord(chatId, turnId).starts.set(JSON.stringify([messageKey, start]), taskId);
+  }
+
+  /**
+   * The tasks an earlier turn of Concierge chat `chatId` made for guardian
+   * message `messageKey` that still work on it, oldest first. Tasks turn
+   * `turnId` made itself are left out. Read under {@link lockStarts}.
+   */
+  async earlierTasksFor(
+    chatId: string,
+    turnId: string,
+    messageKey: string,
+  ): Promise<ConciergeTaskRow[]> {
+    const made = this.turnRecord(chatId, turnId).made;
+    const { repo } = this.deps.tasks;
+    // A task this turn linked counts as its own only while that link holds:
+    // a later move by another turn makes it an earlier task again.
+    const earlier = repo
+      .tasksFollowing(chatId, messageKey)
+      .filter((id) => !made.has(id) || made.get(id) !== repo.liveLinkSeq(id));
+    if (earlier.length === 0) return [];
+    const rows = await repo.getMany(earlier);
+    return rows.sort((a, b) => (repo.liveLinkSeq(a.id) ?? 0) - (repo.liveLinkSeq(b.id) ?? 0));
+  }
+
+  /**
+   * Concierge chat `chatId`'s turn `turnId` linked task `taskId` to a guardian
+   * message, by the link it has now.
+   */
+  noteTurnTask(chatId: string, turnId: string, taskId: string): void {
+    this.turnRecord(chatId, turnId).made.set(taskId, this.deps.tasks.repo.liveLinkSeq(taskId));
+  }
+
+  /** Task `taskId` failed to start as `key` in Concierge chat `chatId`'s turn `turnId`, kept with that turn's starts. */
   noteFailedStart(chatId: string, turnId: string, key: string, taskId: string): void {
-    const failed = this.failedStarts.get(chatId);
-    if (failed?.turnId === turnId) failed.starts.set(key, taskId);
-    else this.failedStarts.set(chatId, { turnId, starts: new Map([[key, taskId]]) });
+    this.turnRecord(chatId, turnId).failed.set(key, taskId);
   }
 
   /**
