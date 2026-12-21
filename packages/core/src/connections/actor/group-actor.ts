@@ -28,7 +28,8 @@ export interface GroupActor {
    *  would post after that is never handled. Settles when `work` ends, and
    *  rejects when it fails or is interrupted. */
   spawn(work: Effect.Effect<void>): Promise<void>;
-  /** Stop: no turn is handled after it, and spawned work is interrupted. */
+  /** Stop: no turn is handled after it, a turn still queued is rejected, and
+   *  spawned work is interrupted. */
   stop(): Promise<void>;
 }
 
@@ -72,6 +73,8 @@ export class GroupActors {
     );
     const fiber = runtime.runFork(loop);
     const spawned = new Set<Fiber.Fiber<void>>();
+    /** The callers of turns not yet started. */
+    const queued = new Set<(err: unknown) => void>();
     let stopped = false;
     return {
       turn<T>(work: () => Promise<T>): Promise<T> {
@@ -79,9 +82,11 @@ export class GroupActors {
         // A turn runs in the caller's async context, as an await would.
         const inContext = AsyncLocalStorage.snapshot();
         return new Promise<T>((resolve, reject) => {
-          Queue.offerUnsafe(mailbox, () =>
-            inContext(() => work()).then(resolve, (err: unknown) => reject(err)),
-          );
+          queued.add(reject);
+          Queue.offerUnsafe(mailbox, () => {
+            queued.delete(reject);
+            return inContext(() => work()).then(resolve, (err: unknown) => reject(err));
+          });
         });
       },
       spawn(work: Effect.Effect<void>): Promise<void> {
@@ -101,6 +106,8 @@ export class GroupActors {
         await runtime.runPromise(
           Effect.andThen(Fiber.interruptAll([...spawned]), Fiber.interrupt(fiber)),
         );
+        for (const reject of queued) reject(new Error("connection group stopped"));
+        queued.clear();
       },
     };
   }

@@ -897,6 +897,41 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
+  it("gives a second disconnect the outcome of the one already running", async () => {
+    let release: () => void = () => {};
+    const { registry, conn, taken, close } = await connected(
+      () =>
+        new Promise<void>((_, reject) => {
+          release = () => reject(new Error("Slack is unreachable"));
+        }),
+    );
+    try {
+      const first = registry.disconnect(conn.id);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const second = registry.disconnect(conn.id);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      release();
+      const outcomes = await Promise.all([first, second]);
+      expect(outcomes[0].notTakenBack).toBe("Slack is unreachable");
+      expect(outcomes[1]).toEqual(outcomes[0]);
+      expect(taken).toHaveLength(1);
+    } finally {
+      close();
+    }
+  });
+
+  it("tells a disconnect still running that Rome stopped", async () => {
+    const { registry, conn, close } = await connected(() => new Promise<void>(() => {}));
+    try {
+      const ending = registry.disconnect(conn.id);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await registry.stopAll();
+      await expect(ending).rejects.toThrow("Rome stopped before the disconnect finished.");
+    } finally {
+      close();
+    }
+  });
+
   it("still ends the connection when taking back fails, and says why", async () => {
     const { registry, conn, close } = await connected(async () => {
       throw new Error("Slack is unreachable");

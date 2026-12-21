@@ -18,18 +18,24 @@ const ANSWER_LIMIT_MS = 30_000;
 
 /** Runs `renew`, the kind's renewer, until the platform answers. A renewer
  *  that throws {@link RenewalUnavailable} could not reach it, and is tried
- *  again after `firstWaitMs` (1 s in Rome: 1, 2, 4 s); any other throw, or a "needs-fix" answer, is a refusal. A renewal
+ *  again after `firstWaitMs` (1 s in Rome: 1, 2, 4 s), while `wanted` holds;
+ *  any other throw, or a "needs-fix" answer, is a refusal. A renewal
  *  with no answer after the retries, or within 30 s, is unavailable. */
 export function renewal(
   renew: () => Promise<Credential | "needs-fix">,
   firstWaitMs: number,
+  wanted: () => boolean,
 ): Effect.Effect<RenewalOutcome> {
   const attempt = Effect.flatMap(
+    // A renewer that throws before it returns a promise answers as one that
+    // rejects.
     Effect.promise(() =>
-      renew().then(
-        (value) => ({ value }),
-        (error: unknown) => ({ error }),
-      ),
+      Promise.resolve()
+        .then(renew)
+        .then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error }),
+        ),
     ),
     (tried): Effect.Effect<RenewalOutcome, RenewalUnavailable> => {
       if (!("value" in tried)) {
@@ -43,7 +49,12 @@ export function renewal(
     },
   );
   return attempt.pipe(
-    Effect.retry({ schedule: Schedule.exponential(firstWaitMs), times: RETRIES }),
+    // Once nothing waits for the answer, no further request is made.
+    Effect.retry({
+      schedule: Schedule.exponential(firstWaitMs),
+      times: RETRIES,
+      while: () => wanted(),
+    }),
     Effect.catch((err: RenewalUnavailable) =>
       Effect.succeed<RenewalOutcome>({ answer: "unavailable", reason: err.message }),
     ),

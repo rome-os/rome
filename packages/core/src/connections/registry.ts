@@ -394,6 +394,7 @@ export class ConnectionRegistry {
     this.capabilityActivationPaused = true;
     for (const conn of this.connections.values()) await conn.teardownAllAwaiting();
     await this.groups.stop();
+    for (const conn of this.connections.values()) conn.stopped();
   }
 
   /** Stop every capability instance and delete the connection plus its grants,
@@ -431,8 +432,10 @@ export class ConnectionRegistry {
     if (!conn) throw new Error(`unknown connection "${id}"`);
     const { connectionKind } = conn;
     const grant = conn.descriptor.grant;
-    return await this.withGrantSection(connectionKind, grant, async () => {
-      const { ended } = await this.command(connectionKind, async () => {
+    // The section orders the disconnect against a setup's terminal write;
+    // the end is waited for outside it, so a second disconnect joins this one.
+    const { ended } = await this.withGrantSection(connectionKind, grant, () =>
+      this.command(connectionKind, async () => {
         // A disconnect that ran while this one waited may have removed it. A
         // fix that reached another account ended it and started a connection
         // to that account, and the guardian asked to take away the access
@@ -440,11 +443,11 @@ export class ConnectionRegistry {
         const current = this.connections.get(this.inPlaceOf(id));
         if (!current) return { ended: Promise.resolve({}) };
         return current.requestDisconnect();
-      });
-      const outcome = await ended;
-      await this.store.settledFor(connectionKind);
-      return outcome;
-    });
+      }),
+    );
+    const outcome = await ended;
+    await this.store.settledFor(connectionKind);
+    return outcome;
   }
 
   /** The terminal grant write: authorize `grant` with a proven
@@ -1066,6 +1069,12 @@ class ConnectionImpl implements Connection {
     this.ending?.settle({});
   }
 
+  /** Rome stopped: whoever waits for a disconnect hears that it did not
+   *  finish. The store keeps the connection as it was. */
+  stopped(): void {
+    this.ending?.fail(new Error("Rome stopped before the disconnect finished."));
+  }
+
   /** Renew the credential in use beside the mailbox, then post the answer
    *  with `ticket`. Settles once the answer's turn has run. */
   private startRenewal(ticket: number): Promise<void> {
@@ -1085,7 +1094,11 @@ class ConnectionImpl implements Connection {
       .besideGroup(
         this.connectionKind,
         Effect.flatMap(
-          renewal(() => scheme.renew(cred), this.registry.getBackoff().baseMs),
+          renewal(
+            () => scheme.renew(cred),
+            this.registry.getBackoff().baseMs,
+            () => this.machine.renewal === ticket,
+          ),
           (outcome) => Effect.promise(() => answer(outcome)),
         ),
       )
