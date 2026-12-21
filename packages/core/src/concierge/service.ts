@@ -43,7 +43,6 @@ import { resolveWebchatLargeModelSelection } from "../core/model-selector.js";
 import type { AgentTurnFailedBeforeStart } from "../agent/index.js";
 import type { Sessions } from "../agent/index.js";
 import {
-  accountAllowsModel,
   followingSelection,
   isModelSelectionId,
   MODEL_SELECTIONS,
@@ -2020,8 +2019,7 @@ export class ConciergeService {
    * as `taskModel` picks, with the guardian's own choices for the depth from
    * settings. On Codex the model is the first the login may run: a held task
    * runs on the guardian's account, one that follows a Rome credits default
-   * on the gateway's models. On Claude it is one the provider has not refused
-   * to the login. The model is null where `taskModel`'s is; the
+   * on the gateway's models. The model is null where `taskModel`'s is; the
    * effort holds there too.
    */
   async taskDepth(
@@ -2047,13 +2045,10 @@ export class ConciergeService {
       );
     // Without a provider, the effort is the one both providers give the depth.
     const effortOn = on === "openai" ? "openai" : "anthropic";
-    // On Claude, the guardian's model for the depth holds while the provider
-    // has not refused it to the login.
-    const claudeAllows = (model: string) => !claude || accountAllowsModel(claude.account, model);
     const picked = selectionOfDepth(
       effortOn,
       depth,
-      effortOn === "openai" ? allows : claudeAllows,
+      effortOn === "openai" ? allows : undefined,
       overrides,
     );
     if (!on) return { model: null, effort: picked.effort };
