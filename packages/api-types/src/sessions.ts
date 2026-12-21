@@ -92,6 +92,24 @@ export interface RomeSessionStats {
   outcomes: RunOutcomeSummary;
 }
 
+/** Add already summarized runs to the target, keeping cost unknown until a priced run contributes. */
+export function mergeSessionStats(target: RomeSessionStats, source: RomeSessionStats): void {
+  target.runCount += source.runCount;
+  target.usage.inputTokens += source.usage.inputTokens;
+  target.usage.outputTokens += source.usage.outputTokens;
+  target.usage.cacheReadTokens += source.usage.cacheReadTokens;
+  target.usage.cacheWriteTokens += source.usage.cacheWriteTokens;
+  target.usage.totalTokens += source.usage.totalTokens;
+  if (source.usage.costUsd !== null) {
+    target.usage.costUsd = (target.usage.costUsd ?? 0) + source.usage.costUsd;
+  }
+  target.usage.costedRunCount += source.usage.costedRunCount;
+  target.outcomes.completed += source.outcomes.completed;
+  target.outcomes.interrupted += source.outcomes.interrupted;
+  target.outcomes.error += source.outcomes.error;
+  target.outcomes.unknown += source.outcomes.unknown;
+}
+
 export interface RomeSessionExplorerRecord {
   id: string;
   name: string;

@@ -7,9 +7,20 @@ cases:
     steps:
       - app.open:
           path: /chat/mock-chat-4
+      - aiWaitFor:
+          prompt: >-
+            The pending "send_message" request asks for guardian approval to send a message to
+            dm-42 on telegram and offers Approve and Reject.
+          options:
+            timeoutMs: 30000
+            checkIntervalMs: 2000
       - aiAct: >-
-          Click the orange "Approve" button on the visible "Guardian approval needed" card once,
-          then stop.
+          Click "Approve" on the pending request once and wait for the card to collapse.
       - aiAssert: >-
-          The approval card reads "Approved & done", its Approve and Reject buttons are gone, and
-          the green footer says "✓ Action approved and executed successfully."
+          The collapsed "send_message" card says "Approved". Approve and Reject are gone.
+      - aiAct: >-
+          Click the collapsed "send_message Approved" row once. Wait for the success message in the
+          expanded card.
+      - aiAssert: >-
+          The expanded card reads "Approved & done" and "Action approved and executed
+          successfully." The recipient is still dm-42 on telegram.

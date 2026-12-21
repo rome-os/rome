@@ -5,11 +5,14 @@ import type {
   RomeSessionsPageResult,
   RunOutcomeSummary,
   RunUsageSummary,
+  SessionMetricsRequest,
+  SessionMetricsResponse,
   SessionOwnerFilter,
   SessionQueryRequest,
   SessionSourceFilter,
   SessionsSort,
 } from "@rome/api-types/sessions";
+import { mergeSessionStats } from "@rome/api-types/sessions";
 import { http, HttpResponse } from "msw";
 import type { ChatMessage, ChatSession } from "@/lib/chat-types";
 
@@ -485,9 +488,8 @@ const facet = (values: (string | null)[]): { value: string | null; count: number
  * These are a different namespace from the `/api/chat/sessions/*` routes the
  * chat surface uses, and answering one does not answer the other.
  *
- * `scope.runs` is ignored. Its model and outcome filters only ever arrive from a
- * drill-in on the `/sessions` overview, whose metrics endpoint mock mode does
- * not answer, and a fixture record carries no per-run model to filter on.
+ * The fixture has session totals but no individual runs. It cannot model
+ * `scope.runs` filters or break down the totals by model or time bucket.
  */
 export function sessionQueryHandlers(
   chats: ChatSession[],
@@ -503,6 +505,52 @@ export function sessionQueryHandlers(
   // in the fixture, which reads as a session with nothing recorded rather than
   // as a missing one.
   const transcriptFor = (id: string): ChatMessage[] => transcripts[id] ?? [];
+
+  function inScope(scope: SessionQueryRequest["scope"]) {
+    const from =
+      scope.time.kind === "preset"
+        ? Date.now() - PRESET_MS[scope.time.value]
+        : scope.time.kind === "absolute"
+          ? Date.parse(scope.time.from)
+          : null;
+    const to = scope.time.kind === "absolute" ? Date.parse(scope.time.to) : Date.now();
+    const sessionScope = scope.sessions;
+
+    const matched = inventory.filter((session) => {
+      const at = Date.parse(session.activityAt);
+      if (at > to) return false;
+      if (from !== null && at < from) return false;
+      if (sessionScope?.ids && !sessionScope.ids.includes(session.id)) return false;
+      if (sessionScope?.types && !sessionScope.types.includes(session.type)) return false;
+      if (sessionScope?.agentNames && !sessionScope.agentNames.includes(session.agentName ?? ""))
+        return false;
+      if (
+        sessionScope?.owners &&
+        !sessionScope.owners.some((filter) => matchesOwner(session.owner, filter))
+      )
+        return false;
+      if (
+        sessionScope?.sources &&
+        !sessionScope.sources.some((filter) => matchesSource(session.platform, filter))
+      )
+        return false;
+      const prefix = sessionScope?.projectPathPrefix?.replace(/\/+$/, "");
+      if (
+        prefix &&
+        session.projectPath !== prefix &&
+        !session.projectPath?.startsWith(`${prefix}/`)
+      )
+        return false;
+      return true;
+    });
+
+    return {
+      sessions: matched,
+      from: from === null ? null : new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+      timeZone: scope.timeZone,
+    };
+  }
 
   return [
     http.get("/api/sessions/:sessionId", ({ params }) => {
@@ -522,48 +570,43 @@ export function sessionQueryHandlers(
       return HttpResponse.json(transcriptFor(id));
     }),
 
+    http.post("/api/sessions/metrics", async ({ request }) => {
+      const body = (await request.json()) as SessionMetricsRequest;
+      const { sessions, ...scope } = inScope(body.scope);
+      const totals: SessionMetricsResponse["totals"] = {
+        sessionCount: 0,
+        runCount: 0,
+        usage: usage(0, 0, 0, 0, null, 0),
+        outcomes: outcomes(0),
+      };
+      for (const { stats } of sessions) {
+        if (stats.runCount === 0) continue;
+        totals.sessionCount += 1;
+        mergeSessionStats(totals, stats);
+      }
+      return HttpResponse.json({
+        scope,
+        totals,
+        projections: body.projections.map(({ id, groupBy, interval, rankBy }) => ({
+          id,
+          groupBy,
+          interval,
+          rankBy,
+          groups: [],
+          buckets: [],
+        })),
+      } satisfies SessionMetricsResponse);
+    }),
+
     http.post("/api/sessions/query", async ({ request }) => {
       const body = (await request.json()) as SessionQueryRequest;
-      const { scope } = body;
-      const from =
-        scope.time.kind === "preset"
-          ? Date.now() - PRESET_MS[scope.time.value]
-          : scope.time.kind === "absolute"
-            ? Date.parse(scope.time.from)
-            : null;
-      const to = scope.time.kind === "absolute" ? Date.parse(scope.time.to) : Date.now();
+      const { sessions } = inScope(body.scope);
       const search = body.search?.trim().toLowerCase() ?? "";
-      const sessionScope = scope.sessions;
-
-      const matched = inventory.filter((session) => {
-        const at = Date.parse(session.activityAt);
-        if (at > to) return false;
-        if (from !== null && at < from) return false;
-        if (sessionScope?.ids && !sessionScope.ids.includes(session.id)) return false;
-        if (sessionScope?.types && !sessionScope.types.includes(session.type)) return false;
-        if (sessionScope?.agentNames && !sessionScope.agentNames.includes(session.agentName ?? ""))
-          return false;
-        if (
-          sessionScope?.owners &&
-          !sessionScope.owners.some((filter) => matchesOwner(session.owner, filter))
-        )
-          return false;
-        if (
-          sessionScope?.sources &&
-          !sessionScope.sources.some((filter) => matchesSource(session.platform, filter))
-        )
-          return false;
-        const prefix = sessionScope?.projectPathPrefix?.replace(/\/+$/, "");
-        if (
-          prefix &&
-          session.projectPath !== prefix &&
-          !session.projectPath?.startsWith(`${prefix}/`)
-        )
-          return false;
-        if (search && !searchFields(session).some((field) => field?.toLowerCase().includes(search)))
-          return false;
-        return true;
-      });
+      const matched = search
+        ? sessions.filter((session) =>
+            searchFields(session).some((field) => field?.toLowerCase().includes(search)),
+          )
+        : sessions;
 
       const field = body.sort?.field ?? "activity";
       const direction = body.sort?.direction === "asc" ? 1 : -1;

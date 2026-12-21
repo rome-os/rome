@@ -9,6 +9,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { checkBrowserBoundary } from "./browser-boundary.js";
 import { installBrowserNetworkGuard } from "./browser-network-guard.js";
 import { startMockServer } from "./mock-server.js";
+import { waitForShell } from "./wait-for-shell.js";
 
 loadEnv({ path: fileURLToPath(new URL(".env", import.meta.url)) });
 
@@ -196,10 +197,7 @@ const appOpen = defineNode<typeof openInput, void, ProjectContext>({
     if (input.waitUntil === "shell") {
       // The authenticated sidebar only renders after MSW answers /api/health,
       // /api/bootstrap and /api/auth/me, so this doubles as the mock-ready wait.
-      await page.locator('a[href="/chat"]').first().waitFor({
-        state: "visible",
-        timeout: 60_000,
-      });
+      await waitForShell(page);
     } else if (input.waitUntil === "login") {
       await page.waitForURL(/\/login/, { timeout: 60_000 });
       // The URL matches immediately after domcontentloaded; wait until the
