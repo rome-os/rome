@@ -203,17 +203,13 @@ function requireChatName(args: Record<string, unknown>, field: string): string {
 }
 
 /**
- * A chat name from `field`, cut to fit instead of refused. chat_start takes
- * it: a refused start loses the whole task when the model does not retry,
- * which the Concierge eval saw with an English title over 50 characters.
+ * The spoken name from `field`, or undefined when left out or longer than a
+ * chat name may be. A cut phrase reads badly aloud mid-sentence, and without
+ * one Rome names the task by its title.
  */
-function clippedChatName(args: Record<string, unknown>, field: string): string {
-  return clipConversationTitle(requireString(args, field));
-}
-
-/** Like {@link clippedChatName}, but undefined when left out. */
-function optionalClippedChatName(args: Record<string, unknown>, field: string): string | undefined {
-  return optionalString(args, field) === undefined ? undefined : clippedChatName(args, field);
+function optionalSpokenName(args: Record<string, unknown>, field: string): string | undefined {
+  const name = optionalString(args, field);
+  return name && conversationTitleLength(name) <= CONVERSATION_TITLE_MAX_LENGTH ? name : undefined;
 }
 
 function optionalString(args: Record<string, unknown>, field: string): string | undefined {
@@ -1628,7 +1624,7 @@ export async function buildConciergeTools(
           },
           spokenName: {
             type: "string",
-            description: `How you would say the task aloud to the guardian, in their language: a short spoken phrase of what they asked you to do, such as "查语音第二句不念的事" or "find a hotel in Hawaii". When its result comes during a voice call, Rome asks with it, as in "你让我查语音第二句不念的事，有结果了，要听吗？", instead of reading out the title. Always give it. At most ${CONVERSATION_TITLE_MAX_LENGTH} characters.`,
+            description: `How you would say the task aloud to the guardian, in their language: a short spoken phrase of what they asked you to do, such as "查语音第二句不念的事" or "find a hotel in Hawaii". When its result comes during a voice call, Rome asks with it, as in "你让我查语音第二句不念的事，有结果了，要听吗？", instead of reading out the title. Always give it. At most ${CONVERSATION_TITLE_MAX_LENGTH} characters: a longer one is left out.`,
           },
           brief: {
             type: "string",
@@ -1701,8 +1697,11 @@ export async function buildConciergeTools(
           let started = false;
           try {
             // Checked before anything starts, so a refusal leaves nothing behind.
-            const title = clippedChatName(args, "title");
-            const spokenName = optionalClippedChatName(args, "spokenName");
+            // Cut to fit instead of refused: a refused start loses the whole
+            // task when the model does not retry with a shorter title.
+            const requestedTitle = requireString(args, "title");
+            const title = clipConversationTitle(requestedTitle);
+            const spokenName = optionalSpokenName(args, "spokenName");
             const brief = requireString(args, "brief");
             const requestedSkill = optionalString(args, "skill");
             const skill = requestedSkill
@@ -1738,7 +1737,9 @@ export async function buildConciergeTools(
             const { chatId: conciergeChatId, turnId } = currentTurn();
             // A retry may rename the task: a start counts as failed before by
             // its title or its brief.
-            const startKeys = [title, `brief:${brief}`];
+            // The title as given, not as cut, so two long titles that cut alike
+            // stay two starts.
+            const startKeys = [requestedTitle, `brief:${brief}`];
             const failedBefore = startKeys
               .map((key) => service.failedStart(conciergeChatId, turnId, key))
               .find((id) => id !== null);

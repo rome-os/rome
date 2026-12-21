@@ -2476,7 +2476,7 @@ describe("Concierge tools", () => {
     expect(await s.tasks.repo.get("task-1")).toMatchObject({ title: clipped });
   });
 
-  it("chat_start keeps how the task is said aloud, and cuts one too long", async () => {
+  it("chat_start keeps how the task is said aloud, and leaves out one too long", async () => {
     const s = setup();
     const started = await s.tool("chat_start", {
       title: "Voice bug",
@@ -2495,10 +2495,7 @@ describe("Concierge tools", () => {
       brief: "Find a hotel",
     });
     expect(long.isError).not.toBe(true);
-    expect(await s.tasks.repo.get("task-2")).toMatchObject({
-      title: "Hotels",
-      spokenName: `${"找".repeat(49)}…`,
-    });
+    expect(await s.tasks.repo.get("task-2")).toMatchObject({ title: "Hotels", spokenName: null });
   });
 
   it("chat_start leaves a task it gave no spoken name without one", async () => {
@@ -3596,6 +3593,22 @@ describe("Concierge tools", () => {
     expect(renamed.content[0].text).toContain("Task chat task-1 already failed to start");
     expect(s.chats.startChat).toHaveBeenCalledTimes(1);
     expect(await s.tasks.repo.listForAgent(true)).toHaveLength(1);
+  });
+
+  it("chat_start tells a failed start from another by the title as given, not as cut", async () => {
+    const s = setup();
+    const error = "The chat cannot take a message";
+    s.refuseSends({ ok: false, error, delivery: { state: "failed", error, at: new Date(0) } });
+    const boston = "Compare gas boiler vs heat pump install costs for Boston homes";
+    const denver = "Compare gas boiler vs heat pump install costs for Denver homes";
+    await s.tool("chat_start", { title: boston, brief: "Compare in Boston" });
+    // Both titles cut to the same name, but Denver is another task.
+    const other = await s.tool("chat_start", { title: denver, brief: "Compare in Denver" });
+    expect(other.content[0].text).not.toContain("already failed to start");
+    expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    const retry = await s.tool("chat_start", { title: boston, brief: "Compare in Boston" });
+    expect(retry.content[0].text).toContain("Task chat task-1 already failed to start");
+    expect(s.chats.startChat).toHaveBeenCalledTimes(2);
   });
 
   it("chat_list labels each chat with its kind, and a task chat with the Concierge chat it came from", async () => {
