@@ -792,7 +792,7 @@ describe("OutputsPanel", () => {
     expect(shareRequests).toHaveLength(1);
   });
 
-  it("offers Update share link once the file changed, and asks first", async () => {
+  it("offers Share latest version once the file changed, and asks first", async () => {
     const user = userEvent.setup();
     outputs = [
       output("plan", {

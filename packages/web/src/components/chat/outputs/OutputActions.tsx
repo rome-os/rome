@@ -53,9 +53,9 @@ export type OutputAction = {
 
 /**
  * The share link entries of an output's menu: Share while the file has no
- * link; once it has one, Copy share link, Update share link while the file
- * differs from the link's copy (labelled Share latest version), and Stop sharing. A file that moved or went
- * keeps Copy share link and Stop sharing. On a loopback host, whose links
+ * link; once it has one, Copy share link, Share latest version while the
+ * file differs from the link's copy, and Stop sharing. A file that moved or
+ * went keeps Copy share link and Stop sharing. On a loopback host, whose links
  * open on this machine only, only Stop sharing.
  */
 function shareActions(
