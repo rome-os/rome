@@ -35,6 +35,7 @@ describe("SetupSession", () => {
     expect(session.state).toEqual({
       status: "awaiting-input",
       form: { fields: [{ name: "token", label: "Token", secret: true }] },
+      step: 1,
     });
   });
 
@@ -78,6 +79,7 @@ describe("SetupSession", () => {
       status: "awaiting-input",
       form: { fields: [{ name: "token", label: "Token", secret: true }] },
       error: "That token was rejected.",
+      step: 2,
     });
 
     const second = await session.provideInput({ token: "good" });

@@ -145,7 +145,9 @@ export interface SetupGrant {
  * shown view, or a default working view).
  */
 export type SetupState =
-  | { status: "awaiting-input"; form: SetupForm; error?: string }
+  /** `step` numbers the forms and links of one setup, a form asked again
+   *  included, so an answer names the one it answers. */
+  | { status: "awaiting-input"; form: SetupForm; error?: string; step: number }
   | { status: "awaiting-redirect"; url: string }
   | { status: "presenting"; view: SetupView }
   | { status: "done"; grant: SetupDoneView }

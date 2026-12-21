@@ -73,6 +73,7 @@ describe("SetupRenderer standard renderers", () => {
     renderState(
       {
         status: "awaiting-input",
+        step: 1,
         form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
       },
       { onSubmit },
@@ -88,6 +89,7 @@ describe("SetupRenderer standard renderers", () => {
     renderState(
       {
         status: "awaiting-input",
+        step: 1,
         form: { fields: [{ name: "region", label: "Region", options: ["us", "eu"] }] },
       },
       { onSubmit },
@@ -106,6 +108,7 @@ describe("SetupRenderer standard renderers", () => {
     renderState(
       {
         status: "awaiting-input",
+        step: 1,
         form: {
           fields: [
             { name: "region", label: "Region", options: ["us", "eu"], value: "eu" },
@@ -128,6 +131,7 @@ describe("SetupRenderer standard renderers", () => {
   it("awaiting-input renders the form's setup guide — numbered steps and links", () => {
     renderState({
       status: "awaiting-input",
+      step: 1,
       form: {
         instructions: "Create a Telegram bot with @BotFather, then paste its token below.",
         steps: [{ text: "Open Telegram and chat with @BotFather." }, { text: "Send /newbot." }],
@@ -144,6 +148,7 @@ describe("SetupRenderer standard renderers", () => {
   it("awaiting-input renders a trailing note below the fields", () => {
     renderState({
       status: "awaiting-input",
+      step: 1,
       form: {
         fields: [{ name: "token", label: "Bot token", secret: true }],
         note: 'Common issue — "View Channels" permission.',
@@ -155,6 +160,7 @@ describe("SetupRenderer standard renderers", () => {
   it("awaiting-input surfaces a re-prompt validation error", () => {
     renderState({
       status: "awaiting-input",
+      step: 1,
       form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
       error: "That token was rejected.",
     });
@@ -274,6 +280,7 @@ describe("setup form option labels and i18n", () => {
     renderState(
       {
         status: "awaiting-input",
+        step: 1,
         form: {
           fields: [
             {
@@ -308,6 +315,7 @@ describe("setup form option labels and i18n", () => {
     renderState(
       {
         status: "awaiting-input",
+        step: 1,
         form: {
           id: "feishu.mode",
           fields: [

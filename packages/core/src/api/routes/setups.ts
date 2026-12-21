@@ -5,7 +5,7 @@
 // `setup`, never here:
 //   POST /api/connections/:id/grants/:name/setup  — start or re-attach
 //   GET  /api/setups/:cid                          — poll state
-//   POST /api/setups/:cid/input                    — feed answers
+//   POST /api/setups/:cid/input                    — feed answers to a step
 //   POST /api/setups/:cid/cancel                   — cancel
 //
 // `:id` is a connection id, to fix that connection, or a bare connection kind,
@@ -162,13 +162,16 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     if (blocked) return blocked;
     const manager = requireSetupManager(deps);
     const body = await c.req
-      .json<{ answers?: unknown }>()
-      .catch(() => ({}) as { answers?: unknown });
+      .json<{ answers?: unknown; step?: unknown }>()
+      .catch(() => ({}) as { answers?: unknown; step?: unknown });
     const answers =
       body.answers && typeof body.answers === "object" && !Array.isArray(body.answers)
         ? (body.answers as Record<string, string>)
         : {};
-    const pending = manager.provideInput(c.req.param("cid"), answers);
+    // The form these answers are for; a client that names none answers the
+    // one shown now.
+    const step = typeof body.step === "number" ? body.step : undefined;
+    const pending = manager.provideInput(c.req.param("cid"), answers, step);
     if (!pending) return c.json({ error: "Unknown setup." }, 404);
     const outcome = await pending;
     c.header("Cache-Control", "no-store");

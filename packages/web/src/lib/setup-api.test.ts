@@ -27,7 +27,7 @@ describe("startSetup", () => {
   it("POSTs to the per-grant setup route and returns the start payload", async () => {
     const body = {
       cid: "c1",
-      state: { status: "awaiting-input", form: { fields: [] } },
+      state: { status: "awaiting-input", form: { fields: [] }, step: 1 },
       reattached: false,
     };
     const fetchMock = stubFetch(() => new Response(JSON.stringify(body), { status: 200 }));
@@ -139,7 +139,7 @@ describe("isTerminalSetup", () => {
     [{ status: "done", grant: {} }, true],
     [{ status: "failed", reason: "x" }, true],
     [{ status: "cancelled" }, true],
-    [{ status: "awaiting-input", form: { fields: [] } }, false],
+    [{ status: "awaiting-input", form: { fields: [] }, step: 1 }, false],
     [{ status: "presenting", view: {} }, false],
   ] as Array<[SetupState, boolean]>)("%o → %s", (state, expected) => {
     expect(isTerminalSetup(state)).toBe(expected);

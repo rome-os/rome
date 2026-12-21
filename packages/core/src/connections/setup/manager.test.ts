@@ -315,6 +315,30 @@ describe("SetupManager", () => {
     expect(answered).toEqual(["mode=manual"]);
   });
 
+  it("refuses an answer sent for a form that has passed when it arrives after the next one shows", async () => {
+    const answered: string[] = [];
+    const { registry } = fakeRegistry(async (interact) => {
+      for (const step of ["mode", "secret"]) {
+        const { value } = await interact.prompt({
+          fields: [{ name: "value", label: step, secret: false }],
+        });
+        answered.push(`${step}=${value}`);
+      }
+      return { credential: CRED };
+    });
+    const mgr = new SetupManager({ registry });
+    const started = await mgr.start(PLACEHOLDER, "bot");
+    const shown = started.state;
+    if (shown.status !== "awaiting-input") throw new Error("expected a form");
+    // A second tab answers the first form; the first tab's answer to that
+    // form arrives once the second form shows.
+    const ahead = await mgr.provideInput(started.cid, { value: "manual" }, shown.step)!;
+    expect(ahead.state).toMatchObject({ status: "awaiting-input", step: shown.step + 1 });
+    const late = await mgr.provideInput(started.cid, { value: "manual" }, shown.step)!;
+    expect(late).toMatchObject({ accepted: false, reason: "That step has passed." });
+    expect(answered).toEqual(["mode=manual"]);
+  });
+
   it("ends the setups of a connection being disconnected, and takes no new one", async () => {
     const { registry, disconnecting } = fakeRegistry(discordSetup, [mkConn("conn-A")]);
     const mgr = new SetupManager({ registry });

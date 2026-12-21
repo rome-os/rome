@@ -237,6 +237,26 @@ describe("POST /setups/:cid/input", () => {
     expect(grant?.state).toBe("authorized");
   });
 
+  it("409s an answer to a form that was asked again since, and changes nothing", async () => {
+    const { app, registry } = harness();
+    const { json } = await start(app);
+    const step = (json.state as { step: number }).step;
+    const answer = (token: string) =>
+      app.request(`/setups/${json.cid}/input`, {
+        method: "POST",
+        headers: SAME_ORIGIN,
+        body: JSON.stringify({ answers: { token }, step }),
+      });
+    expect((await answer("bad")).status).toBe(200);
+    const late = await answer("good");
+    expect(late.status).toBe(409);
+    expect(await late.json()).toMatchObject({
+      accepted: false,
+      state: { status: "awaiting-input", step: step + 1 },
+    });
+    expect(registry.find("fake-telegram")).toHaveLength(0);
+  });
+
   it("409s a late input once the setup is done", async () => {
     const { app } = harness();
     const { json } = await start(app);

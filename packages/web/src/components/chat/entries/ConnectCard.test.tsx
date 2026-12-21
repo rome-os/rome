@@ -345,6 +345,7 @@ describe("ConnectCard when the browser blocks the tab", () => {
 describe("ConnectCard for a Rome connection", () => {
   const asksPhone = {
     status: "awaiting-input",
+    step: 1,
     form: { fields: [{ name: "phone", label: "Phone number", secret: false }] },
   };
 
