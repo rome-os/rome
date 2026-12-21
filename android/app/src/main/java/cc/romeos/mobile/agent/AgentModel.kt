@@ -142,6 +142,7 @@ object Outputs {
      * them (its order, its filter), and the page of `output`; null when `output` is not one
      * of them. Each page loads its own original and shows its row's thumbnail meanwhile:
      * the viewer does not yet ask for the smaller copy the instance makes of an output's picture.
+     * Each page shows its file's name at the top, as `title` writes it for a file's sheet.
      * A written file can change at its address, so each opening reads it anew (`Picture.session`).
      */
     fun gallery(output: ChatOutput, rows: List<ChatOutput>, origin: String?, sdk: Int): Pair<List<Picture>, Int>? {
@@ -154,7 +155,7 @@ object Outputs {
             val link = picture.contentUrl ?: return@mapNotNull null
             val thumb = origin?.let { base -> picture.thumbnailUrl?.let { thumbnailAddress(base, it) } }
                 ?: Pictures.address(link, origin, null)
-            Picture(link, thumb, picture.name, session = session)
+            Picture(link, thumb, picture.name, session = session, title = title(picture.name))
         } to start
     }
 }

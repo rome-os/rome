@@ -21,6 +21,11 @@ data class Picture(
      * from bytes read anew for each opening, never from what an earlier opening cached.
      */
     val session: String? = null,
+    /**
+     * The name the viewer shows at its top, as a file's sheet does, set for a file such as
+     * an output. A message's pictures have none, so the chat's viewer shows no name.
+     */
+    val title: String? = null,
 )
 
 /** How a `pictures` fence lays its pictures out: two columns of 4:3 tiles, or rows with a 3:4 picture beside its text. */
