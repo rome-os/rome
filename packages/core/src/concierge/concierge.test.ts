@@ -2456,18 +2456,27 @@ describe("Concierge tools", () => {
     expect(s.send).toHaveBeenCalledWith(expect.anything(), { text: "Build it" }, CONCIERGE_ACCOUNT);
   });
 
-  it("chat_start refuses a title longer than a chat name may be, before starting anything", async () => {
+  it("chat_start cuts a title longer than a chat name may be and starts the task", async () => {
     const s = setup();
-    const title = "Folder picker: hide dotfiles, search, new folder/project";
-    const result = await s.tool("chat_start", { title, brief: "Build it" });
-    expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain("title is too long: 56 characters, at most 50");
-    expect(s.chats.startChat).not.toHaveBeenCalled();
-    expect(s.send).not.toHaveBeenCalled();
-    expect(await s.tasks.repo.listForAgent(false)).toEqual([]);
+    // An English title over 50 characters, like the one the Concierge eval lost a task to.
+    const title = "Compare gas boiler vs heat pump install costs for a 1950s house in Boston";
+    const result = await s.tool("chat_start", { title, brief: "Compare them" });
+    expect(result.isError).not.toBe(true);
+    const clipped = "Compare gas boiler vs heat pump install costs for…";
+    expect(JSON.parse(result.content[0].text)).toMatchObject({
+      chatId: "task-1",
+      link: `[${clipped}](#rome-task=task-1)`,
+    });
+    expect(s.deps.webchatRepo.updateSessionName).toHaveBeenCalledWith("task-1", clipped);
+    expect(s.send).toHaveBeenCalledWith(
+      expect.anything(),
+      { text: "Compare them" },
+      CONCIERGE_ACCOUNT,
+    );
+    expect(await s.tasks.repo.get("task-1")).toMatchObject({ title: clipped });
   });
 
-  it("chat_start keeps how the task is said aloud, and refuses one too long before starting anything", async () => {
+  it("chat_start keeps how the task is said aloud, and cuts one too long", async () => {
     const s = setup();
     const started = await s.tool("chat_start", {
       title: "Voice bug",
@@ -2480,14 +2489,16 @@ describe("Concierge tools", () => {
       spokenName: "查语音第二句不念的事",
     });
 
-    const refused = await s.tool("chat_start", {
+    const long = await s.tool("chat_start", {
       title: "Hotels",
-      spokenName: "a".repeat(51),
+      spokenName: "找".repeat(51),
       brief: "Find a hotel",
     });
-    expect(refused.isError).toBe(true);
-    expect(refused.content[0].text).toContain("spokenName is too long: 51 characters, at most 50");
-    expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+    expect(long.isError).not.toBe(true);
+    expect(await s.tasks.repo.get("task-2")).toMatchObject({
+      title: "Hotels",
+      spokenName: `${"找".repeat(49)}…`,
+    });
   });
 
   it("chat_start leaves a task it gave no spoken name without one", async () => {

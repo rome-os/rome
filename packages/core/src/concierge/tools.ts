@@ -38,6 +38,7 @@ import type { SendLanding, SendResult } from "../chats/send.js";
 import type { ConciergeTaskWithChat } from "../db/repositories/concierge-tasks.js";
 import {
   CONVERSATION_TITLE_MAX_LENGTH,
+  clipConversationTitle,
   conversationTitleLength,
 } from "../core/conversation-title.js";
 import {
@@ -188,7 +189,7 @@ function requireString(args: Record<string, unknown>, field: string): string {
 
 /**
  * A chat name from `field`, refused when longer than a chat name may be, so
- * chat_start and chat_update hold the same rule as every other rename.
+ * chat_update holds the same rule as every other rename.
  */
 function requireChatName(args: Record<string, unknown>, field: string): string {
   const name = requireString(args, field);
@@ -201,9 +202,18 @@ function requireChatName(args: Record<string, unknown>, field: string): string {
   return name;
 }
 
-/** Like {@link requireChatName}, but undefined when left out. */
-function optionalChatName(args: Record<string, unknown>, field: string): string | undefined {
-  return optionalString(args, field) === undefined ? undefined : requireChatName(args, field);
+/**
+ * A chat name from `field`, cut to fit instead of refused. chat_start takes
+ * it: a refused start loses the whole task when the model does not retry,
+ * which the Concierge eval saw with an English title over 50 characters.
+ */
+function clippedChatName(args: Record<string, unknown>, field: string): string {
+  return clipConversationTitle(requireString(args, field));
+}
+
+/** Like {@link clippedChatName}, but undefined when left out. */
+function optionalClippedChatName(args: Record<string, unknown>, field: string): string | undefined {
+  return optionalString(args, field) === undefined ? undefined : clippedChatName(args, field);
 }
 
 function optionalString(args: Record<string, unknown>, field: string): string | undefined {
@@ -1614,7 +1624,7 @@ export async function buildConciergeTools(
         properties: {
           title: {
             type: "string",
-            description: `A short name for the chat, which is the task's name: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters. A longer one is refused before anything starts.`,
+            description: `A short name for the chat, which is the task's name: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters. A longer one is cut short.`,
           },
           spokenName: {
             type: "string",
@@ -1691,8 +1701,8 @@ export async function buildConciergeTools(
           let started = false;
           try {
             // Checked before anything starts, so a refusal leaves nothing behind.
-            const title = requireChatName(args, "title");
-            const spokenName = optionalChatName(args, "spokenName");
+            const title = clippedChatName(args, "title");
+            const spokenName = optionalClippedChatName(args, "spokenName");
             const brief = requireString(args, "brief");
             const requestedSkill = optionalString(args, "skill");
             const skill = requestedSkill
