@@ -1406,7 +1406,7 @@ export async function buildConciergeTools(
     {
       name: "brief_configure",
       description:
-        "Change this owner's unified daily briefs (one routine with morning/evening occurrences) when they ask. Briefs are off until the owner turns them on; turning them on creates the routine. Off pauses the actual routine, not memory. No change affects Health or a task they scheduled.",
+        "Change this owner's unified daily briefs (one routine with morning/evening occurrences) when they ask. The guardian starts with briefs on unless a prior schedule says otherwise. Other owners opt in unless they have a migrated schedule. A paused schedule alone tells you neither who paused it nor whether it was ever on. Off pauses the actual routine, not memory. No change affects Health or a task they scheduled.",
       inputSchema: {
         type: "object",
 
