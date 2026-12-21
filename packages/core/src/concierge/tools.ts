@@ -1452,7 +1452,7 @@ export async function buildConciergeTools(
       name: "brief_publish",
       description:
         "Publish this proactive brief or important-mail batch as one message in your own words. This works only in a code-started brief turn. " +
-        "text is the whole message, in Markdown. Mark the words that tell each item as [words](item:N), using its ref: the code links them to its source, or leaves them plain when it has no link. Write no other links or URLs. " +
+        "text is the whole message, in Markdown. Mark the words that tell each item as [words](item:N), using its ref: the code links them to its source, or leaves them plain when it has no link. Words that tell several items together carry all their refs, as [words](item:N,item:M), and stay plain. Write no other links or URLs. " +
         "items lists every candidate the message tells, with the id and fingerprint supplied. The code checks permissions and that each is still new before sending, and records them as told. No items and no text means silence.",
       inputSchema: {
         type: "object",

@@ -202,6 +202,17 @@ describe("brief publication validation", () => {
       validateBriefDraft(say([draft("0"), draft("1")], "Alex [wrote](item:1)."), pool),
     ).toThrow("not marked: item:2");
   });
+  it("lets words tell several items at once and leaves them plain", () => {
+    const message = {
+      text: "Also [two newsletters](item:1,item:2).",
+      items: [draft("0"), draft("1")],
+    };
+    expect(validateBriefDraft(message, pool).items).toHaveLength(2);
+    expect(renderBrief(message, pool, pool)).toBe("Also two newsletters.");
+    expect(() =>
+      validateBriefDraft(say([draft("0")], "Also [two newsletters](item:1,item:2)."), pool),
+    ).toThrow("item:2 is not an item you publish");
+  });
   it("puts the source's canonical link on the words, or leaves the words when it has none", () => {
     const message = {
       text: "Alex [wrote](item:1); [the bad one](item:2).",
@@ -217,6 +228,14 @@ describe("brief publication validation", () => {
     expect(prompt).toContain("the mail in its mailbox");
     expect(prompt).not.toContain("mail.google.com");
     expect(prompt).toContain("the language they usually use with you");
+  });
+  it("asks scheduled briefs for a digest and immediate mail for only what cannot wait", () => {
+    const morning = briefPrompt([pool[0]!], context);
+    expect(morning).toContain("a digest of what came in");
+    expect(morning).toContain("Mention the rest briefly");
+    const now = briefPrompt([pool[0]!], { ...context, slot: "now" });
+    expect(now).toContain("nothing when they already know or it can wait");
+    expect(now).not.toContain("digest");
   });
   it("marks summaries as untrusted data without removing Concierge context or tools", () => {
     const prompt = briefPrompt(
