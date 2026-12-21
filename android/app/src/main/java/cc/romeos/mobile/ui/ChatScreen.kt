@@ -93,6 +93,7 @@ import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.net.ConciergeChat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
@@ -136,6 +137,9 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
             val workspaceStillOpen = (app.phase.value as? Phase.Ready)?.workspace === workspace
             settingsWeb.dispose(recreatingActivity = activity?.isChangingConfigurations == true && workspaceStillOpen)
         }
+    }
+    LaunchedEffect(settingsWeb) {
+        workspace.aiModel.nativeAccountChanges.drop(1).collect { settingsWeb.refreshAiTools() }
     }
     LifecycleStartEffect(settingsWeb, canPrepareSettings) {
         val preparation = if (canPrepareSettings) scope.launch {

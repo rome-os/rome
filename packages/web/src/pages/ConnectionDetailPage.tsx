@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -44,6 +45,7 @@ function useConnections(language: string) {
 }
 
 export default function ConnectionDetailPage() {
+  const { t } = useTranslation("settings");
   const { serviceId } = useParams<{ serviceId: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -57,8 +59,9 @@ export default function ConnectionDetailPage() {
   // after a failed load, so Escape steps back in those states too.
   useSettingsBack(backToList);
 
-  const refresh = () => {
-    void connectionsQuery.refetch();
+  const refresh = async () => {
+    if ((await connectionsQuery.refetch()).isError)
+      toast.error(t("connections.loadFailedFallback"));
   };
   const flash = (message: string) => toast(message);
   // A freshly added account has no card until the list refetches; navigating

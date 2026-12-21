@@ -1,9 +1,10 @@
 // @rstest-environment jsdom
 import { KIND_LABELS } from "@/test/kind-labels";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { toast } from "sonner";
 import i18n from "@/i18n";
 import ConnectionDetailPage from "@/pages/ConnectionDetailPage";
 import SettingsDialog from "@/pages/SettingsDialog";
@@ -407,6 +408,29 @@ describe("ConnectionDetailPage — OAuth service (github)", () => {
 
     expect(await screen.findByRole("button", { name: "Reconnect GitHub" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+  });
+
+  it("reports a failed refresh after disconnecting while keeping the detail open", async () => {
+    const connections = [...minimalConnections(), oauth("github", "authorized")];
+    let disconnected = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/connections/conn-github" && init?.method === "DELETE") disconnected = true;
+      if (url === "/api/connections") {
+        if (disconnected) return Response.json({}, { status: 503 });
+        return Response.json({ kinds: kindsOf(connections), connections });
+      }
+      return Response.json({});
+    });
+    const error = rs.spyOn(toast, "error");
+    renderDetail("github");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+    const confirmation = await screen.findByRole("dialog", { name: /^Disconnect/ });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Disconnect" }));
+
+    await waitFor(() => expect(error).toHaveBeenCalledWith("Failed to load connections."));
+    expect(screen.getByRole("button", { name: "Reconnect GitHub" })).toBeTruthy();
   });
 });
 

@@ -67,6 +67,34 @@ describe("AI Tools refresh", () => {
     expect(reads).toBe(failed ? 2 : 1);
   });
 
+  it("updates an open prepared General page when a native logout finishes", async () => {
+    preparePhoneSettings();
+    const logout = Promise.withResolvers<void>();
+    let loggedIn = true;
+    let statusReads = 0;
+    const completed = logout.promise.then(() => {
+      loggedIn = false;
+      window.dispatchEvent(new Event("rome:ai-tools-changed"));
+    });
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) !== "/api/ai-tools/status") return ok({});
+      statusReads += 1;
+      return ok({ codex: { loggedIn, authMode: "chatgpt" } });
+    });
+    render(<AiToolsPanel />);
+    await screen.findByText("Connected");
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    expect(statusReads).toBe(1);
+
+    await act(async () => {
+      logout.resolve();
+      await completed;
+    });
+
+    expect(screen.queryByText("Connected")).toBeNull();
+    expect(statusReads).toBe(2);
+  });
+
   it.each([
     true,
     false,

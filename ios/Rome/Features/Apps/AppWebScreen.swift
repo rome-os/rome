@@ -99,6 +99,9 @@ struct AppWebScreen: View {
                     .onChange(of: settingsPage?.closeRequested) { _, close in
                         if close == true { dismiss() }
                     }
+                    .onChange(of: settingsSession.aiModel.accountRevision) {
+                        settingsPage?.refreshAITools()
+                    }
                 } else {
                     AppWebView(
                         url: origin.flatMap { pageURL ?? startURL ?? AppLinks.fullURL(origin: $0, app: app) },

@@ -232,6 +232,11 @@ internal class SettingsWeb(
         view?.takeIf { it.canGoBack() }?.goBack()
     }
 
+    fun refreshAiTools() {
+        if (dismissing) return
+        dismissibleView()?.evaluateJavascript("window.dispatchEvent(new Event('rome:ai-tools-changed'))", null)
+    }
+
     fun retry() {
         val url = opening?.destination ?: return
         recovered = false

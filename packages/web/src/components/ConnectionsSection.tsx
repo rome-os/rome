@@ -149,7 +149,9 @@ export function ConnectionsSection({
     </div>
   );
 
-  const refreshInBackground = () => void onRefresh(true);
+  const refreshInBackground = async () => {
+    if ((await onRefresh(true)) === null) onFlash(t("connections.loadFailedFallback"));
+  };
 
   // A tile whose name opens the kind and whose own actions sit beside it.
   const actionTile = (kind: Kind, name: ReactNode, actions: ReactNode) =>

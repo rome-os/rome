@@ -872,11 +872,13 @@ export function AiToolsPanel({
 
   const readAiToolsStatus = useReadAiToolsStatus();
   const patchAiToolsStatus = usePatchAiToolsStatus();
+  const statusRequest = useRef(0);
 
   // `shared` takes a read made a moment ago, such as the chat card's probe
   // just before it mounted this panel; every other read asks the instance.
   const fetchStatus = useCallback(
     async ({ shared = false }: { shared?: boolean } = {}) => {
+      const request = ++statusRequest.current;
       setLoadingStatus(true);
       try {
         const data = await readAiToolsStatus<{
@@ -884,6 +886,7 @@ export function AiToolsPanel({
           codex?: AIToolStatus;
           anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
         }>({ fresh: !shared });
+        if (request !== statusRequest.current) return;
         setToolStatus({
           ...(data.claude ? { claude: data.claude } : {}),
           ...(data.codex ? { codex: data.codex } : {}),
@@ -907,7 +910,7 @@ export function AiToolsPanel({
       } catch {
         /* ignore */
       } finally {
-        setLoadingStatus(false);
+        if (request === statusRequest.current) setLoadingStatus(false);
       }
     },
     [invalidateDefaultProvider, readAiToolsStatus],
@@ -924,6 +927,12 @@ export function AiToolsPanel({
       });
     }
   }, [fetchStatus, fetchAnthropicProviders, fetchRomeCredits, fetchesRomeCredits]);
+
+  useEffect(() => {
+    const refresh = () => void fetchStatus();
+    window.addEventListener("rome:ai-tools-changed", refresh);
+    return () => window.removeEventListener("rome:ai-tools-changed", refresh);
+  }, [fetchStatus]);
 
   useEffect(() => {
     if (prerendering || !refreshDefaultOnReveal.current) return;

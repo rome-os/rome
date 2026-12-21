@@ -140,6 +140,12 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         startDirect(url, in: session)
     }
 
+    func refreshAITools() {
+        guard !waitingForPresentation, !closeRequested, let web, let session, session.backend.account.isCurrent,
+              let url = web.url, Self.contains(url, origin: session.origin) else { return }
+        web.evaluateJavaScript("window.dispatchEvent(new Event('rome:ai-tools-changed'))", completionHandler: nil)
+    }
+
     func reset() {
         dropWeb()
         session = nil

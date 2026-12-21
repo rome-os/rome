@@ -344,7 +344,8 @@ describe("ConnectionsSection — several accounts", () => {
 
   it("lists each account in the detail, with its status, fix and Disconnect", async () => {
     const onRefresh = rs.fn(async () => null);
-    renderSection([telegramBot("authorized", "@rome_bot"), second()], { onRefresh });
+    const onFlash = rs.fn();
+    renderSection([telegramBot("authorized", "@rome_bot"), second()], { onRefresh, onFlash });
     fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
 
     const pane = screen.getByRole("dialog", { name: "Telegram bot" });
@@ -360,6 +361,8 @@ describe("ConnectionsSection — several accounts", () => {
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
     expect(requests).toContain("DELETE /api/connections/conn-telegram-2");
+    await waitFor(() => expect(onFlash).toHaveBeenCalledWith("Failed to load connections."));
+    expect(within(pane).getByText("@ops_bot")).toBeTruthy();
   });
 
   it("says in a row's confirm that Rome stops answering in a linked account's chats, which keep their history", () => {
