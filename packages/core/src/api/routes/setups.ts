@@ -25,7 +25,7 @@ import type { ApiDeps } from "../deps.js";
 import { kindOffered } from "../kinds-on-trial.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
 import { sourceOwning } from "../connection-source.js";
-import { connectionSourcesOf } from "./connection-sources.js";
+import { STATUS_OF_REFUSAL, connectionSourcesOf } from "./connection-sources.js";
 
 function crossOriginBlocked(c: Context): Response | null {
   if (!isSameOriginMutationRequest(c.req.raw)) {
@@ -79,7 +79,24 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const idOrKind = c.req.param("idOrKind");
     const source = sourceOwning(connectionSourcesOf(deps), idOrKind);
     if (!source) return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
-    return source.start(c, idOrKind);
+    const body = await c.req
+      .json<{ force?: unknown; returnOrigin?: unknown; chatId?: unknown }>()
+      .catch(() => ({}) as { force?: unknown; returnOrigin?: unknown; chatId?: unknown });
+    const startedBy = await requestRomeCloudAccount();
+    const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
+    const outcome = await source.start(idOrKind, {
+      ...(await originOf(body.chatId)),
+      // Cancels the live setup and starts over, as the grant's setup route does.
+      force: body.force === true,
+      ...(startedBy ? { startedBy } : {}),
+      ...(returnOrigin ? { returnOrigin } : {}),
+    });
+    if (outcome.status === "refused") {
+      return c.json({ error: outcome.error }, STATUS_OF_REFUSAL[outcome.reason]);
+    }
+    const { status: _, ...started } = outcome;
+    c.header("Cache-Control", "no-store");
+    return c.json({ ...started, state: wireState(started.state) });
   });
 
   // Poll a setup's current state.

@@ -22,7 +22,7 @@ import type { ApiDeps } from "../deps.js";
 import { requireConnectionRegistry } from "../helpers.js";
 import { readerLanguage } from "../reader-language.js";
 import { requestRomeCloudAccount } from "../setup-wire.js";
-import { connectionSourcesOf } from "./connection-sources.js";
+import { STATUS_OF_REFUSAL, connectionSourcesOf } from "./connection-sources.js";
 
 export function connectionsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
@@ -85,7 +85,11 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     const id = c.req.param("id");
     const source = sourceOwning(connectionSourcesOf(deps), id);
     if (!source) return c.json({ error: "Unknown connection." }, 404);
-    return source.disconnect(c, id);
+    const outcome = await source.disconnect(id);
+    if (outcome.status === "refused") {
+      return c.json({ error: outcome.error }, STATUS_OF_REFUSAL[outcome.reason]);
+    }
+    return c.json({ ok: true, ...(outcome.warning ? { warning: outcome.warning } : {}) });
   });
 
   return app;
