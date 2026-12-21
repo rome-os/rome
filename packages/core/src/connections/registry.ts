@@ -1106,24 +1106,14 @@ class ConnectionImpl implements Connection {
   }
 
   /** In a turn: a capability built on the credential `ticket` rotated its
-   *  material. Saved in place: no running capability is rebuilt. */
+   *  material. Saved in place: no capability is rebuilt. */
   private async rotate(ticket: number, material: SecretRecord): Promise<void> {
     await this.handle(
       { type: "rotated", ticket },
       {
         "save-material": async () => {
-          let next: Credential | undefined;
-          // A broken grant holds no live credential: its expiry is the stored one.
-          await this.replaceGrant((current) => {
-            const expiresAt = this.cred?.expiresAt ?? current.credential?.expiresAt ?? "never";
-            next = { material, expiresAt };
-            return {
-              ...current,
-              state: "authorized",
-              degraded: undefined,
-              credential: toPersisted(next),
-            };
-          });
+          const next: Credential = { material, expiresAt: this.cred?.expiresAt ?? "never" };
+          await this.replaceGrant((current) => ({ ...current, credential: toPersisted(next) }));
           this.cred = next;
         },
       },

@@ -10,8 +10,7 @@ export type Phase = "unauthorized" | "working" | "renewing" | "broken" | "discon
 export interface MachineState {
   readonly phase: Phase;
   /** The ticket of the credential in use: new on each grant and renewal.
-   *  Capabilities built on that credential carry it. A broken grant keeps
-   *  it, so the material a stopping capability rotated still lands. */
+   *  Capabilities built on that credential carry it. */
   readonly credential?: number;
   /** The ticket of the renewal running, only while renewing. */
   readonly renewal?: number;
@@ -141,28 +140,23 @@ export function decide(state: MachineState, message: Message, issue: () => numbe
       }
       return {
         write: "save-broken",
-        next: { phase: "broken", credential: state.credential },
+        next: { phase: "broken" },
         onWriteFailed: noAnswer,
         actions: [{ type: "stop-capabilities" }],
         reply: "done",
       };
     }
     case "rotated": {
-      if (
-        (phase !== "working" && phase !== "renewing" && phase !== "broken") ||
-        message.ticket !== state.credential
-      ) {
+      if ((phase !== "working" && phase !== "renewing") || message.ticket !== state.credential) {
         return drop(state);
       }
       // Rotation ends a running renewal, whose answer would overwrite the new
       // material, but keeps the credential's ticket: the capability that
-      // rotated keeps running on it. A grant broken by a renewal that raced
-      // the rotation was wrong: the platform holds the rotated material, so
-      // the grant works again and its capabilities start.
+      // rotated keeps running on it.
       return {
         write: "save-material",
         next: { phase: "working", credential: state.credential },
-        actions: phase === "broken" ? [{ type: "start-capabilities" }] : [],
+        actions: [],
         reply: "done",
       };
     }
