@@ -843,6 +843,7 @@ export function AiToolsPanel({
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [fetchedRomeCredits, setRomeCredits] = useState<RomeCreditsView | null>();
   const [creditsReadFinished, setCreditsReadFinished] = useState(false);
+  const creditsRequest = useRef(0);
   const defaultDecision = useDefaultProvider({ refreshOnMount: true });
   const defaultProvider = defaultDecision.data;
   const waitingForDefault = !defaultDecision.isSuccess || defaultDecision.fetchStatus !== "idle";
@@ -853,7 +854,9 @@ export function AiToolsPanel({
   // Rome Cloud owns the balance. A failed read keeps the last known one rather
   // than hiding the row during a transient outage.
   const fetchRomeCredits = useCallback(async () => {
+    const request = ++creditsRequest.current;
     const credits = await readRomeCredits();
+    if (request !== creditsRequest.current) return;
     if (credits !== undefined) setRomeCredits(credits);
     setCreditsReadFinished(true);
   }, []);
@@ -1686,6 +1689,7 @@ export function AiToolsPanel({
                 <Select
                   value={selectedAnthropicProvider}
                   onValueChange={handleAnthropicProviderChange}
+                  disabled={providerListStatus !== "ready"}
                 >
                   <SelectTrigger id={`${uid}-anthropic-provider`} className="w-full">
                     <SelectValue placeholder={t("aiTools.otherProviders.providerPlaceholder")} />
@@ -1874,6 +1878,7 @@ export function AiToolsPanel({
             <Button
               onClick={() => void saveAnthropicProviderCredentials()}
               disabled={
+                providerListStatus !== "ready" ||
                 !selectedAnthropicProvider ||
                 (selectedProvider?.kind !== "custom" && !anthropicApiKey.trim()) ||
                 savingAnthropicProvider

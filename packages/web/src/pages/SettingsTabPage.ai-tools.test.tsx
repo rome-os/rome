@@ -416,6 +416,11 @@ describe("AI Tools refresh", () => {
     if (lateList) await act(async () => warmProvider.resolve(warmList()));
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     await waitFor(() => expect(providerReads).toBe(2));
+    const selector = screen.getByRole("combobox", { name: "Provider" });
+    expect(selector.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Save key" }).hasAttribute("disabled")).toBe(true);
+    await userEvent.click(selector);
+    expect(screen.queryByRole("listbox")).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Custom environment JSON" })).toBeNull();
 
     await act(async () =>
@@ -423,6 +428,7 @@ describe("AI Tools refresh", () => {
     );
     const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
     expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({ env: afterEnv });
+    expect(selector.hasAttribute("disabled")).toBe(false);
   });
 
   it("waits for the logout decision after opening a prepared connection and returning to General", async () => {
@@ -1566,6 +1572,32 @@ describe("AI Tools Rome credits", () => {
     expect(screen.getByText("In use")).toBeTruthy();
     expect(screen.getByText("$7.42")).toBeTruthy();
     expect(screen.getByText("of $10.00")).toBeTruthy();
+  });
+
+  it("keeps the manual credits balance when an older reveal read answers later", async () => {
+    preparePhoneSettings();
+    const revealRead = Promise.withResolvers<Response>();
+    let creditReads = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status" || url === "/api/ai-tools/refresh") {
+        return ok({ claude: { loggedIn: false }, codex: { loggedIn: false } });
+      }
+      if (url === "/api/ai-tools/rome-credits") {
+        creditReads++;
+        if (creditReads === 1) return new Response(null, { status: 503 });
+        return creditReads === 2 ? revealRead.promise : ok({ credits });
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel showRomeCredits />);
+    await screen.findAllByText("Not connected");
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    await waitFor(() => expect(creditReads).toBe(2));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("$7.42")).toBeTruthy();
+    await act(async () => revealRead.resolve(ok({ credits: null })));
+    expect(screen.getByText("$7.42")).toBeTruthy();
   });
 
   it("hides credits while ChatGPT is logged in", async () => {
