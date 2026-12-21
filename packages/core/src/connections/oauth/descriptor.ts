@@ -17,7 +17,6 @@
 // grant. Shopify mints one offline token for a store, not a person → one
 // `store` grant. Notion mints one bot in a workspace → one `workspace` grant.
 
-import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { z } from "zod";
 import { createGmailActor } from "../gmail/api.js";
 import { createNotionActor } from "../notion/api.js";
@@ -424,7 +423,6 @@ export function makeOAuthProviderDescriptor(
     // Shopify the store.
     accountIdOf: (record) => (typeof record.subject === "string" && record.subject) || null,
     custody: makeOAuthProviderCustody(provider),
-    ...(KIND_EXCLUDES[provider] ? { excludes: KIND_EXCLUDES[provider] } : {}),
     // What the provider's own definition declares for once it is connected.
     ...(definition.suggestion ? { suggestion: definition.suggestion } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),

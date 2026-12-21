@@ -12,6 +12,7 @@
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
 import { composioKindEntries, kindEntries } from "./connection-kinds.js";
 import { withAbout } from "@rome/api-types/connection-about";
+import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { readerLanguage } from "../reader-language.js";
 import { disconnectComposioConnection, readComposioAccounts } from "./composio-connections.js";
 import { isComposioId } from "../../connections/composio/index.js";
@@ -550,7 +551,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     // the iOS app, which draw `kinds` as given (docs/design/connections.md).
     const kinds = [
       ...kindEntries(connections, {
-        excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],
+        excludesOf: (kind) => KIND_EXCLUDES[kind] ?? [],
         offers: (kind) => offersKind(registry, kind),
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
       }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),

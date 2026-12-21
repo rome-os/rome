@@ -1,5 +1,6 @@
 // Connection lifecycle registry. Vocabulary: docs/design/connections.md.
 
+import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import type { DrizzleTx } from "../db/index.js";
 import { KeyedMutex } from "../lib/keyed-mutex.js";
 import { createLogger, type Logger } from "../logger.js";
@@ -207,7 +208,7 @@ export class ConnectionRegistry {
    *  process, and one Rome process owns a system database. */
   private readonly connectionMutex = new KeyedMutex();
   /** Serializes grants and disconnects across kinds that exclude each other
-   *  (`excludes`), so two grants at once cannot both see the other unconnected,
+   *  (`KIND_EXCLUDES`), so two grants at once cannot both see the other unconnected,
    *  and a grant never lands while the other's disconnect still clears what they
    *  share. Taken before `connectionMutex`. */
   private readonly exclusionMutex = new KeyedMutex();
@@ -473,7 +474,7 @@ export class ConnectionRegistry {
    *  excludes, so a grant to one never lands while a disconnect of another is
    *  still clearing what the two share. */
   private withExclusion<T>(connectionKind: string, fn: () => Promise<T>): Promise<T> {
-    const excludes = this.descriptors.get(connectionKind)?.descriptor.excludes;
+    const excludes = KIND_EXCLUDES[connectionKind];
     if (!excludes?.length) return fn();
     return this.exclusionMutex.runExclusive([connectionKind, ...excludes].sort().join("+"), fn);
   }
@@ -495,7 +496,7 @@ export class ConnectionRegistry {
     opts: GiveGrantOptions,
   ): Promise<Connection> {
     const registered = this.descriptors.get(connectionKind);
-    const excluding = (registered?.descriptor.excludes ?? [])
+    const excluding = (KIND_EXCLUDES[connectionKind] ?? [])
       .flatMap((kind) => this.find(kind))
       .find((other) => other.state() !== null);
     if (excluding) {
