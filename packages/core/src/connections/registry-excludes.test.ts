@@ -9,19 +9,18 @@ import { ConnectionRegistry } from "./registry.js";
 import { makePasteTalk } from "./test-fixtures.js";
 import type { ConnectionDescriptor, Credential } from "./types.js";
 
-const A = "fake-github";
-const B = "fake-github-app";
+const A = "github";
+const B = "github_app";
 
 const order: string[] = [];
 let releaseClear: () => void = () => {};
 
-function excluding(kind: string, other: string): ConnectionDescriptor {
+function excluding(kind: string): ConnectionDescriptor {
   const { descriptor } = makePasteTalk();
   return {
     ...descriptor,
     connectionKind: kind,
     label: kind,
-    excludes: [other],
     // What the two share: written on a grant, cleared on a disconnect.
     custody: {
       async sync() {
@@ -43,8 +42,8 @@ function setupRegistry() {
   const db = createTestDb();
   const ledger = new DrizzleConnectionsRepository(db.db);
   const registry = new ConnectionRegistry({ repository: ledger });
-  registry.register(excluding(A, B));
-  registry.register(excluding(B, A));
+  registry.register(excluding(A));
+  registry.register(excluding(B));
   const grantOf = (kind: string) => registry.giveGrant(kind, undefined, "bot", credential);
   const granted = (kind: string) => registry.find(kind).some((c) => c.state() !== null);
   return { ...db, registry, grantOf, granted };
