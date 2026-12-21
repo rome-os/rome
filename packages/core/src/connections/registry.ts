@@ -208,7 +208,7 @@ export class ConnectionRegistry {
    *  process, and one Rome process owns a system database. */
   private readonly connectionMutex = new KeyedMutex();
   /** Serializes grants and disconnects across kinds that exclude each other
-   *  (`excludes`), so two grants at once cannot both see the other unconnected,
+   *  (`KIND_EXCLUDES`), so two grants at once cannot both see the other unconnected,
    *  and a grant never lands while the other's disconnect still clears what they
    *  share. Taken before `connectionMutex`. */
   private readonly exclusionMutex = new KeyedMutex();
