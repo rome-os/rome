@@ -12,7 +12,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
 **How does a change reach a connection?** Every change is a **message** to the connection's **group**: the kind and the kinds it excludes share one mailbox. A guardian sends **commands**: grant and disconnect. Rome sends **events**: the timed check, a rejection, a renewal's answer, a rotated credential, a disconnect operation that finished, and boot.
 
-**How is a late answer told apart?** Each piece of work a connection waits for has a **ticket** from one counter: the credential in use, the renewal running, the disconnect running. An event carries the ticket of the work it answers, and a ticket that is no longer current is dropped.
+**How is a late answer told apart?** Each piece of work a connection waits for has a **ticket** from one counter: the credential in use, the renewal running, the disconnect running. An event carries the ticket of the work it answers, and a ticket that is not the current one is dropped.
 
 | Word | What it is |
 |---|---|
