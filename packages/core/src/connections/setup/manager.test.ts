@@ -1,5 +1,5 @@
 // Seams under test: the SetupManager public interface — `start`, `state`,
-// `activeFor`, `endSetupsOf`, `provideInput`, `cancel` — over a fake registry
+// `activeFor`, `endSetupsOf`, `provideInput`, `cancel`, `stop` — over a fake registry
 // whose descriptor declares a setup. We observe re-attach semantics, that the
 // terminal write imports into the ADDRESSED connection (never blindly
 // find()[0]), and which connects the participant joins — never reaching into
@@ -552,6 +552,36 @@ describe("SetupManager", () => {
     await rs.waitFor(() => expect(joined).toBeDefined());
     release();
     expect(await joined).toMatchObject({ cid: started.cid, state: { status: "done" } });
+  });
+
+  it("ends every running setup at shutdown, writes no grant, and starts none after", async () => {
+    let stepSignal: AbortSignal | undefined;
+    let cleanedUp = false;
+    // Waits at a step whose wait ignores its signal, as WhatsApp's pairing does.
+    const pairingSetup: SetupFn = async (_interact, ctx) => {
+      try {
+        await ctx.step("paired", (signal) => {
+          stepSignal = signal;
+          return new Promise<never>(() => {});
+        });
+        return { credential: CRED };
+      } finally {
+        cleanedUp = true;
+      }
+    };
+    const { registry, imports } = fakeRegistry(pairingSetup, [mkConn("conn-A")]);
+    const mgr = new SetupManager({ registry });
+    const pairing = await mgr.start(PLACEHOLDER, "bot");
+    const fixing = await mgr.start({ connectionKind: "discord", connectionId: "conn-A" }, "bot");
+
+    await mgr.stop();
+
+    expect(mgr.state(pairing.cid)).toEqual({ status: "cancelled" });
+    expect(mgr.state(fixing.cid)).toEqual({ status: "cancelled" });
+    expect(stepSignal?.aborted).toBe(true);
+    await rs.waitFor(() => expect(cleanedUp).toBe(true));
+    expect(imports).toEqual([]);
+    await expect(mgr.start(PLACEHOLDER, "bot")).rejects.toBeInstanceOf(SetupRefusedError);
   });
 
   it("throws NoSetupError when the grant declares no setup", async () => {

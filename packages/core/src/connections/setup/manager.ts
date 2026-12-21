@@ -90,10 +90,12 @@ const REFUSED = {
     "Rome could not clear this disconnected account. Restart Rome, then connect it again.",
   held: (label: string) =>
     `This Rome already has a ${label} connection. Fix it, or disconnect it first.`,
+  stopping: () => "Rome is restarting. Connect again once it is back.",
 } as const;
 
 /** Raised when a start fixes a connection being disconnected, or one a
- *  disconnect ended, or connects a new one of a kind that holds one. */
+ *  disconnect ended, or connects a new one of a kind that holds one, or comes
+ *  after the manager stopped. */
 export class SetupRefusedError extends Error {
   constructor(
     readonly why: keyof typeof REFUSED,
@@ -171,6 +173,7 @@ export class SetupManager {
   readonly #deps: SetupManagerDeps;
   readonly #byKey = new Map<string, Managed>();
   readonly #byCid = new Map<string, Managed>();
+  #stopped = false;
   constructor(deps: SetupManagerDeps) {
     this.#deps = deps;
   }
@@ -204,6 +207,9 @@ export class SetupManager {
     grant: string,
     opts: SetupStartOptions,
   ): Promise<{ managed: Managed; reattached: boolean }> {
+    if (this.#stopped) {
+      throw new SetupRefusedError("stopping", target.connectionKind);
+    }
     const admission = await this.#deps.registry.admitSetup(target);
     if (!admission.admitted) {
       const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
@@ -256,6 +262,16 @@ export class SetupManager {
         void this.#cancelManaged(managed);
       }
     }
+  }
+
+  /** At shutdown: end every live setup as `cancelled`, interrupting what it
+   *  waits on, and refuse every later start. A setup whose grant is already
+   *  being written ends as that write does; this resolves once all have
+   *  ended. */
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    const live = [...this.#byKey.values()].filter((managed) => !managed.session.isTerminal);
+    await Promise.all(live.map((managed) => this.#cancelManaged(managed)));
   }
 
   /** Runs `command` on `managed`'s setup as a turn of its kind's mailbox, and

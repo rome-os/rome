@@ -3882,6 +3882,8 @@ async function main() {
     // Mail handlers still need the connection registry and action workers.
     // Stop inbound chats before closing the model providers they can call.
     await Promise.all([eventsStopped, relayStopped]);
+    // A setup still running would grant into a registry that refuses it.
+    await setupManager.stop();
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");
