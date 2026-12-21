@@ -1133,22 +1133,34 @@ describe("a call no one speaks on", () => {
     expect(t.said.map((s) => s.text)).not.toContain(STILL_THERE.en);
   });
 
-  it("asks again later when its question was never heard, and takes the next words as a turn", async () => {
+  it("asks once more when its question was never heard, then hangs up", async () => {
     const t = setup();
     await answered(t, "What's on tomorrow?", "A meeting at ten.");
     listening(t, ASK_AFTER_MS);
-    const question = t.said.at(-1);
-    expect(question?.text).toBe(STILL_THERE.en);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.en);
     // Speech fails before any of the question's audio.
-    t.conversation.speakerListener.onSentenceError(
-      question?.id ?? "",
-      new SpeakerError("provider-unavailable", "gone"),
-    );
+    const fails = () =>
+      t.conversation.speakerListener.onSentenceError(
+        t.said.at(-1)?.id ?? "",
+        new SpeakerError("provider-unavailable", "gone"),
+      );
+    fails();
     listening(t, ANSWER_WITHIN_MS + 1000);
     expect(t.said.at(-1)?.text).toBe(STILL_THERE.en);
     expect(t.ends()).toBe(0);
     listening(t, ASK_AFTER_MS - ANSWER_WITHIN_MS - 1000);
     expect(t.said.filter((s) => s.text === STILL_THERE.en)).toHaveLength(2);
+    fails();
+    listening(t, ASK_AFTER_MS);
+    expect(t.said.at(-1)?.text).toBe(IDLE_FAREWELL.en);
+    t.clock.advance(FAREWELL_LIMIT_MS);
+    expect(t.endReasons).toEqual(["idle"]);
+  });
+
+  it("takes the words after a question never heard as a turn", async () => {
+    const t = setup();
+    await answered(t, "What's on tomorrow?", "A meeting at ten.");
+    listening(t, ASK_AFTER_MS);
     t.conversation.speakerListener.onSentenceError(
       t.said.at(-1)?.id ?? "",
       new SpeakerError("provider-unavailable", "gone"),
@@ -1158,23 +1170,32 @@ describe("a call no one speaks on", () => {
     expect(t.sent).toEqual(["What's on tomorrow?", "Yes"]);
   });
 
-  it("waits anew once the guardian writes in the chat", async () => {
+  it("takes words begun before its question could be heard as a turn", async () => {
     const t = setup();
-    await answered(t, "明天几点开会？", "明天上午十点。");
+    await answered(t, "What's on tomorrow?", "A meeting at ten.");
     listening(t, ASK_AFTER_MS);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.en);
+    t.conversation.heard("Yes", "");
     t.speak(t.said.length - 1, 1000);
+    t.conversation.endpoint();
+    expect(t.sent).toEqual(["What's on tomorrow?", "Yes"]);
+  });
+
+  it("leaves stalled words out of what is heard after its question", async () => {
+    const t = setup();
+    await answered(t, "What's on tomorrow?", "A meeting at ten.");
+    t.conversation.heard("book my ", "");
+    listening(t, STALLED_AFTER_MS + ASK_AFTER_MS + 1000);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.en);
+    t.speak(t.said.length - 1, 1000);
+    // The question coming back is no turn.
+    t.conversation.heard("Are you still there?", "");
+    t.conversation.endpoint();
     listening(t, 1000);
-    t.conversation.arrived({
-      sessionId: "concierge",
-      turnId: null,
-      role: "user",
-      content: JSON.stringify([{ type: "text", content: "我打字" }]),
-    });
-    listening(t, ANSWER_WITHIN_MS + 1000);
-    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
-    expect(t.ends()).toBe(0);
-    listening(t, ASK_AFTER_MS - ANSWER_WITHIN_MS - 1000);
-    expect(t.said.filter((s) => s.text === STILL_THERE.zh)).toHaveLength(2);
+    t.conversation.heard("Yes", "");
+    t.conversation.endpoint();
+    expect(t.sent).toEqual(["What's on tomorrow?"]);
+    expect(t.messages.filter((m) => m.type === "turn")).toHaveLength(1);
   });
 
   it("sends an answer that says more as a turn", async () => {
@@ -1369,6 +1390,20 @@ describe("a call no one speaks on", () => {
     t.speak(t.said.length - 1, 1000);
     t.clock.advance(2000);
     expect(t.said.filter((s) => s.text === TIME_LEFT.zh)).toHaveLength(1);
+  });
+
+  it("says it in a quiet gap while the agent works after saying something", async () => {
+    const t = setup();
+    t.conversation.heard("查一下航班", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text", content: "我查一下。" });
+    await settled();
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000);
+    t.conversation.timeNearlyUp();
+    listening(t, THINKING_TONE_MS + 1000);
+    expect(t.said.map((s) => s.text)).toContain(TIME_LEFT.zh);
   });
 
   it("says it while the agent works, before anything is said", async () => {

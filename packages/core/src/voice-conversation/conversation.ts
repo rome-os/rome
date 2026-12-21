@@ -346,9 +346,12 @@ export function createConversation(deps: ConversationDeps): Conversation {
   // Rome asked whether the guardian is still there, its question has played,
   // and they have not spoken since.
   let stillThere = false;
-  // The sentence of Rome's question, until its audio plays. Only a question
-  // heard waits for an answer: one never played is asked again later.
+  // The sentence of Rome's question, until its audio plays or the guardian
+  // speaks. Only a question heard waits for an answer. One never played is
+  // asked once more; never played again, Rome hangs up.
   let question: string | null = null;
+  // Rome asked again after a question never played.
+  let askedAgain = false;
   // When the words of the turn under way last changed.
   let heardAt = now();
   // When microphone audio last came. None for a while means the guardian is muted.
@@ -433,9 +436,13 @@ export function createConversation(deps: ConversationDeps): Conversation {
       lastSaid = [...lastSaid, { text: head.text, startsAt }].slice(-50);
       if (head.id === question) {
         question = null;
-        stillThere = true;
-        // A late result asked about before goes unanswered: it stays in the chat.
-        asked = null;
+        askedAgain = false;
+        // A turn begun before the question could be heard is not its answer.
+        if (!begun) {
+          stillThere = true;
+          // A late result asked about before goes unanswered: it stays in the chat.
+          asked = null;
+        }
       }
     }
     if (begun && lateEcho && lateAfter.at(-1) !== head) lateAfter.push(head);
@@ -790,7 +797,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
       stopIdle = schedule(due - at, watchIdle);
       return;
     }
-    if (silent || stillThere) {
+    // A question asked again and still unheard was never played, as when speech fails.
+    if (silent || stillThere || (question !== null && askedAgain)) {
       log.info("no one spoke on the call: hanging up", { muted: silent });
       leftFor = "idle";
       const language = callLanguage();
@@ -798,9 +806,13 @@ export function createConversation(deps: ConversationDeps): Conversation {
       return;
     }
     log.info("no one spoke on the call: asking whether the guardian is still there");
+    // Stalled words are left unsent in the message field: what is heard next,
+    // such as the answer or the question coming back, is a turn of its own.
+    if (begun) forgetTurn();
     replies++;
     const to = replyIn(callLanguage());
     reply = to;
+    askedAgain = question !== null;
     question = `${replies}-${to.said}`;
     say(to, STILL_THERE[to.language]);
     to.ended = true;
@@ -808,15 +820,15 @@ export function createConversation(deps: ConversationDeps): Conversation {
   }
 
   // Says that a minute is left, once Rome says nothing and the guardian does
-  // not speak. While the agent works on a turn with nothing said yet, it is a
-  // line of that turn's; otherwise it waits for the reply to end.
+  // not speak.
   function sayTimeLeft() {
     if (!timeLeft || closed || leaving || !speaker || !clientReady) return;
     if (speakingNow() || deciding || queue.length > 0 || now() < Math.max(playsUntil, toneUntil)) {
       return;
     }
+    // While the agent works on a turn, it is a line of that turn's, said in
+    // the quiet, before anything else is said or after what was has played.
     if (reply && !reply.ended) {
-      if (reply.said > 0) return;
       timeLeft = false;
       say(reply, TIME_LEFT[reply.language], "time-left");
       return;
@@ -873,6 +885,22 @@ export function createConversation(deps: ConversationDeps): Conversation {
     stopTurnWait?.();
     stopTurnWait = null;
   };
+
+  // The turn under way is over: what follows is a turn of its own.
+  function forgetTurn() {
+    settled = "";
+    pending = "";
+    maybeEcho = false;
+    lateEcho = null;
+    lateAfter = [];
+    begun = false;
+    over = false;
+    verdict = null;
+    asking = null;
+    unjudged = false;
+    endTurnWait();
+    turnNo++;
+  }
 
   // The judge failed or was slow on this turn: the word count decides, as without a judge.
   // Words too few for the word count to stop Rome are left to the verdict
@@ -985,6 +1013,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
     lastLanguage = languageOf(text);
     // The guardian spoke: whether they are still there is answered.
     stillThere = false;
+    question = null;
+    askedAgain = false;
     // An answer to "want to hear it?" goes to the chat as any turn does. The
     // agent reads it, told what was asked and what the result says.
     const note = asked ? offerNote(asked.message, asked.question) : undefined;
@@ -1106,18 +1136,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       const overReply = over && !unjudged;
       const known = verdict;
       const out = asking;
-      settled = "";
-      pending = "";
-      maybeEcho = false;
-      lateEcho = null;
-      lateAfter = [];
-      begun = false;
-      over = false;
-      verdict = null;
-      asking = null;
-      unjudged = false;
-      endTurnWait();
-      turnNo++;
+      forgetTurn();
       // A goodbye ends the conversation, and goes to no one. Said back to
       // Rome's own farewell, or that farewell heard coming back, however long,
       // it means both have said goodbye: Rome finishes, and says nothing more.
@@ -1185,16 +1204,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     },
 
     arrived(added) {
-      if (closed) return;
-      // The guardian wrote in the chat: they are there, and the quiet starts anew.
-      if (added.role === "user") {
-        if (leaving) return;
-        stillThere = false;
-        busy = true;
-        update();
-        return;
-      }
-      if (added.role !== "assistant") return;
+      if (closed || added.role !== "assistant") return;
       if (added.turnId && ownTurns.has(added.turnId)) return;
       if (sending > 0) unsorted.push(added);
       else file(added);
@@ -1208,6 +1218,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
       // The microphone is back: the guardian is there, and the quiet starts anew.
       if (unmuted && !leaving) {
         stillThere = false;
+        question = null;
+        askedAgain = false;
         busy = true;
         watchIdle();
       }
