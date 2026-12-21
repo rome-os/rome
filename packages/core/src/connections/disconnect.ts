@@ -20,33 +20,22 @@ export type DisconnectOutcome =
  *
  * A setup still running on the connection, such as a reconnect the guardian
  * left open, is cancelled first, so it cannot bring the access back after the
- * disconnect. A fix that finished on another account as the cancel landed
- * ended this connection and started one to that account; the disconnect ends
- * that one, since it is the access the guardian asked to take away, as it
- * does when that fix finished before the disconnect came.
+ * disconnect.
  */
 export async function disconnectConnection(
-  registry: Pick<ConnectionRegistry, "all" | "disconnect" | "inPlaceOf">,
+  registry: Pick<ConnectionRegistry, "all" | "disconnect">,
   setups: Pick<SetupManager, "cancelActive"> | undefined,
   connectionId: string,
 ): Promise<DisconnectOutcome> {
-  const current = registry.inPlaceOf(connectionId);
-  const found = registry.all().find((c) => c.id === current);
-  if (!found) return { status: "not-found" };
-  let target = found.id;
-  for (const grant of setups ? Object.keys(found.auth.grants()) : []) {
-    const settled = await setups?.cancelActive(found.id, grant);
-    if (
-      settled?.status === "done" &&
-      settled.grant.ended === found.id &&
-      settled.grant.connectionId
-    ) {
-      target = settled.grant.connectionId;
-    }
+  const connection = registry.all().find((c) => c.id === connectionId);
+  if (!connection) return { status: "not-found" };
+  for (const grant of setups ? Object.keys(connection.auth.grants()) : []) {
+    await setups?.cancelActive(connection.id, grant);
   }
-  const connection = registry.all().find((c) => c.id === target);
   // Another disconnect, such as a second click, ended it during the cancel.
-  if (!connection) return { status: "disconnected", connection: found };
+  if (!registry.all().some((c) => c.id === connectionId)) {
+    return { status: "disconnected", connection };
+  }
   const ended = await registry.disconnect(connection.id);
   return { status: "disconnected", connection, ...accessKept(ended) };
 }

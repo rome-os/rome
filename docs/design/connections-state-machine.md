@@ -4,7 +4,7 @@ The part of [Connections](connections.md) that changes a connection's grant. Wor
 
 ## Purpose
 
-It decides what a connection does when a guardian grants or disconnects it, when a capability reports that the platform rejected its credential, and when a credential is about to expire, so that changes that arrive at once never leave a connection half changed.
+It decides what a connection does when a guardian grants or disconnects it, when a capability reports that the platform rejected its credential, and when a credential is about to expire, so that changes that arrive at once never leave a connection half changed. It answers for one connection at a time: no cell reaches another connection.
 
 ## Concepts
 
@@ -31,6 +31,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
   |---|---|---|---|---|---|
   | boot | stay | start missing capabilities | — | stay | rerun disconnect operation (new D) |
   | grant | save → working (new C), start capabilities | same | same | same | refused |
+  | grant, another account | — | refused | refused | refused | refused |
   | disconnect | → disconnecting (new D), stop capabilities, run disconnect operation | same | same | same | wait for the same end |
   | tick, due | drop | → renewing (new R), renew beside the mailbox | drop | drop | drop |
   | rejected (current C) | drop | → renewing (new R), renew | drop | drop | drop |
@@ -40,6 +41,8 @@ It decides what a connection does when a guardian grants or disconnects it, when
   | rotated (current C) | drop | save material, stay | save material → working (same C) | drop | drop |
   | disconnect done (current D) | drop | drop | drop | drop | delete; delete fails → rerun disconnect operation (same D) |
 
+  Whether a grant reaches another account is read from the kind's profile before the message reaches the machine, so `registry-account-guard.test.ts` checks that row.
+
   Rotation ends a running renewal because that renewal's answer would overwrite the new material; it keeps the credential's ticket because the capability that rotated keeps running on it. A renewal tries again after 1, 2 and 4 s while the platform cannot answer, and counts as unavailable after that or after 30 s. Any other refusal, including one before the credential expires, breaks the connection.
 
 - **Memory is never newer than the store, and the store never newer than the platform.** A write that fails means nothing happened.
@@ -47,7 +50,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
 ## Behavior at the edges
 
-1. **A grant answers once the grant is saved and its capabilities started.** A grant to a connection that is disconnecting, or to a kind whose excluded kind holds a grant, is refused.
+1. **A grant answers once the grant is saved and its capabilities started.** A grant to a connection that is disconnecting, to a kind whose excluded kind holds a grant, or that reaches another account than the connection's, is refused. A guardian who wants another account disconnects the old one first.
 2. **A disconnect answers once the connection is deleted.** It carries why the platform may still hold access when the disconnect operation failed. A second disconnect waits for the same end. When the delete fails, those waiting hear the failure, and the disconnect runs again on its own.
 3. **A renewal never holds up a grant or a disconnect.** Checked by `registry-concurrency.test.ts`.
 
@@ -66,8 +69,10 @@ It decides what a connection does when a guardian grants or disconnects it, when
 4. **Design for the worst case that cannot be avoided: any request may vanish.** A result never seen counts as never happened, and is retried later. A finding that reaches the same end another way, such as a renewal answer lost at shutdown, is accepted.
 5. **Defend only against what cannot be avoided.** A platform that breaks its own contract is fixed in its kind, not guarded against here.
 6. **The state machine knows nothing of a kind.** Each kind gives a renewer and a disconnect operation, and the machine treats every kind the same.
-7. **Storage is the layer below.** The machine decides to save; the store writes the database, and the copies a consumer outside Rome reads (token files, `gh`'s login) follow it in order without the turn waiting.
-8. **Boot is a message.** Rome reads only the store at boot and sends each connection a boot event, so a restart, a failed delete and a guardian's disconnect all reach "a disconnect operation is running" by the same cell.
+7. **Storage is the layer below.** The machine decides when to save, what and in which order; the store promises that each save is whole or not at all. The copies a consumer outside Rome reads (token files, `gh`'s login) follow the database in order without the turn waiting.
+8. **Every background operation has an end.** A renewal ends as unavailable after its retries or 30 s. Not yet true for the disconnect operation: rome-os/rome#3802 gives it a limited number of tries, then ends it with a warning, and counts a platform that answers "already gone" as done.
+9. **One connection, one machine.** Replacing one account with another is the guardian's two steps, a disconnect and a connect, never a cell that ends one connection and starts another.
+10. **Boot is a message.** Rome reads only the store at boot and sends each connection a boot event, so a restart, a failed delete and a guardian's disconnect all reach "a disconnect operation is running" by the same cell.
 
 ### Decided against
 

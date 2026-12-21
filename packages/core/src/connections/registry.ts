@@ -83,9 +83,6 @@ export interface GiveGrantOptions {
   /** Mint another account of the connection kind rather than fill its first one. Only
    *  read when no connection id is addressed. */
   another?: boolean;
-  /** Told the id of the connection the grant ended, when the grant reached
-   *  another account than the one that connection reaches. */
-  onEnded?: (id: ConnectionId) => void;
   /** The grant comes from signing in to Rome. A sign-in never disturbs a
    *  connection (docs/adrs/sign-in-links-separate-from-provider-connections.md),
    *  so one that reaches another account grants nothing and leaves the
@@ -202,10 +199,6 @@ export class ConnectionRegistry {
 
   private readonly descriptors = new Map<string, RegisteredDescriptor>();
   private readonly connections = new Map<ConnectionId, ConnectionImpl>();
-  /** The connection a fix that reached another account started in place of
-   *  each connection it ended, so a disconnect of the ended one ends the
-   *  connection it started. */
-  private readonly startedInPlaceOf = new Map<ConnectionId, ConnectionId>();
   private readonly unlockHandlers: Record<Capability, Array<(conn: Connection) => void>> = {
     chat: [],
     act: [],
@@ -428,7 +421,7 @@ export class ConnectionRegistry {
    *  the connection ends either way. A second disconnect while one runs waits
    *  for the same end. */
   async disconnect(id: ConnectionId): Promise<DisconnectOutcome> {
-    const conn = this.connections.get(this.inPlaceOf(id));
+    const conn = this.connections.get(id);
     if (!conn) throw new Error(`unknown connection "${id}"`);
     const { connectionKind } = conn;
     const grant = conn.descriptor.grant;
@@ -436,11 +429,8 @@ export class ConnectionRegistry {
     // the end is waited for outside it, so a second disconnect joins this one.
     const { ended } = await this.withGrantSection(connectionKind, grant, () =>
       this.command(connectionKind, async () => {
-        // A disconnect that ran while this one waited may have removed it. A
-        // fix that reached another account ended it and started a connection
-        // to that account, and the guardian asked to take away the access
-        // they were fixing, so this ends that connection.
-        const current = this.connections.get(this.inPlaceOf(id));
+        // A disconnect that ran while this one waited may have removed it.
+        const current = this.connections.get(id);
         if (!current) return { ended: Promise.resolve({}) };
         return current.requestDisconnect();
       }),
@@ -467,7 +457,8 @@ export class ConnectionRegistry {
    *  offerable placeholder (reuse the first existing connection of the connection kind,
    *  else mint one), or omit it with `opts.another` to mint another account of
    *  the connection kind whether or not it holds one. Refused while the
-   *  connection, or a kind it excludes, is still disconnecting. A connection
+   *  connection, or a kind it excludes, is still disconnecting, and when it
+   *  reaches another account than the connection it fills. A connection
    *  holds one grant, so the grant's name changes nothing. */
   async giveGrant(
     connectionKind: string,
@@ -482,18 +473,6 @@ export class ConnectionRegistry {
     );
     await this.store.settledFor(connectionKind);
     return conn;
-  }
-
-  /** The connection `id` is now: the last a run of fixes that reached other
-   *  accounts started in its place, or itself. */
-  inPlaceOf(id: ConnectionId): ConnectionId {
-    let current = id;
-    while (!this.connections.has(current)) {
-      const next = this.startedInPlaceOf.get(current);
-      if (next === undefined) break;
-      current = next;
-    }
-    return current;
   }
 
   /** Run `work` as a turn of the mailbox of `connectionKind`'s group, once
@@ -562,25 +541,26 @@ export class ConnectionRegistry {
     }
     const account =
       registered && profile !== undefined ? accountOf(registered.descriptor, profile) : undefined;
-    // A connection's account never changes. A grant that reaches another
-    // account than the one `conn` reaches ends `conn` and starts a new
-    // connection to that account, in the same transaction
-    // (docs/design/connections.md).
-    let ending: ConnectionImpl | undefined;
+    // A connection's account never changes, so a grant that reaches another
+    // account than the one `conn` reaches is refused: the guardian disconnects
+    // it first (docs/design/connections.md).
     if (registered && account && conn) {
       const held = (await this.store.grantOf(conn.id)) ?? NO_GRANT;
       if (reachesAnotherAccount(registered.descriptor, held, account)) {
         if (opts.signIn) return conn;
         // A grant that addresses no connection, on a kind that holds several
         // accounts, is adding an account: it mints beside the one it found.
-        if (connectionId || !registered.descriptor.severalAccounts) ending = conn;
+        if (connectionId || !registered.descriptor.severalAccounts) {
+          throw new Error(
+            `${label(connectionKind)} is connected to another account. Disconnect it in Settings → Connections first, then connect this account.`,
+          );
+        }
         conn = undefined;
       }
     }
     const beingDisconnected = new Error(
       `${label(connectionKind)} is being disconnected. Connect it again once that finishes.`,
     );
-    if (ending?.phase === "disconnecting") throw beingDisconnected;
     const minting = !conn;
     if (minting && !registered) {
       throw new Error(`no registered descriptor for connection kind "${connectionKind}"`);
@@ -605,16 +585,8 @@ export class ConnectionRegistry {
     };
 
     // One transaction spanning every durable write of the grant: mint (if a
-    // placeholder), the end of the connection it replaces, the
-    // credential/profile, and the caller's participant.
+    // placeholder), the credential/profile, and the caller's participant.
     const write = (tx: DrizzleTx) => {
-      if (ending) {
-        this.store.remove(tx, ending.id);
-        this.raise(tx, {
-          kind: "disconnected",
-          connection: { id: ending.id, connectionKind: ending.connectionKind },
-        });
-      }
       this.store.save(tx, { ...record, grant: grantValue });
       this.raise(
         tx,
@@ -630,24 +602,12 @@ export class ConnectionRegistry {
     if (minting) this.connections.set(id, target);
     let reply: Reply;
     try {
-      reply = await target.grant(credential, () => {
-        this.store.transaction(write);
-        if (ending) {
-          // The ended connection's capabilities stop before the new one's
-          // start.
-          ending.end();
-          this.connections.delete(ending.id);
-        }
-      });
+      reply = await target.grant(credential, () => this.store.transaction(write));
     } catch (err) {
       if (minting) this.connections.delete(id);
       throw err;
     }
     if (reply === "refused-disconnecting") throw beingDisconnected;
-    if (ending) {
-      this.startedInPlaceOf.set(ending.id, target.id);
-      opts.onEnded?.(ending.id);
-    }
     return target;
   }
 

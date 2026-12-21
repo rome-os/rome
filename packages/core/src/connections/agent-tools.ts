@@ -48,7 +48,7 @@ export interface ConnectionToolDeps {
     trust(installationId: string): Promise<void>;
     stopTrusting(installationId: string): Promise<void>;
   };
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "disconnect" | "inPlaceOf">;
+  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "disconnect">;
   /** The setups, so a disconnect cancels one still running on the connection. */
   setups?: Pick<SetupManager, "cancelActive">;
 }
@@ -88,10 +88,7 @@ export const disconnectService = agentTool({
   input: z.object({ connectionId }),
   approval: async (input, { deps }) => {
     const id = input.connectionId.trim();
-    // The connection a disconnect ends: the one a fix that reached another
-    // account started in place of `id`, if any.
-    const current = deps.registry.inPlaceOf(id);
-    const found = (await deps.connections()).find((c) => c.id !== null && c.id === current);
+    const found = (await deps.connections()).find((c) => c.id !== null && c.id === id);
     if (!found) return { title: "Disconnect a connection", summary: notFound(id) };
     const account = accountName(found);
     const what = `${found.kindLabel}${account ? ` (${account})` : ""}`;
