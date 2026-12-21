@@ -639,7 +639,11 @@ export class ConnectionRegistry {
       if (minting) this.connections.delete(id);
       throw err;
     }
-    if (reply === "refused-disconnecting") throw beingDisconnected;
+    if (reply === "refused-disconnecting") {
+      // A sign-in to Rome never disturbs a connection, so it grants nothing.
+      if (opts.signIn) return target;
+      throw beingDisconnected;
+    }
     return target;
   }
 
