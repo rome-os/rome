@@ -69,19 +69,15 @@ import {
   offeredChatRules,
 } from "../../chat-settings/rules.js";
 
-/** What a connection lets Rome do, by capability. `talk` repeats `chat` under
- *  its old name for dashboard tabs opened before the rename. */
-export type WireCapabilities = Record<Capability, CapabilityStatus> & {
-  /** @deprecated Read `chat`. */
-  talk: CapabilityStatus;
-};
+/** What a connection lets Rome do, by capability. */
+export type WireCapabilities = Record<Capability, CapabilityStatus>;
 
 function wireCapabilities(
   status: Record<Capability, CapabilityStatus>,
   descriptor: ConnectionDescriptor | null | undefined,
   grants: Record<GrantName, GrantState>,
 ): WireCapabilities {
-  return { ...status, act: actStatusOf(descriptor, status.act, grants), talk: status.chat };
+  return { ...status, act: actStatusOf(descriptor, status.act, grants) };
 }
 
 /** The live setup that a listing shows for `(idOrKind, grant)`, or null. */
@@ -146,9 +142,6 @@ export interface ConnectionView
   id: string | null;
   /** The kind of connection, such as `telegram_user`. */
   connectionKind: string;
-  /** @deprecated The kind of connection under its old name, which apps built
-   *  before the rename read. */
-  service: string;
   label: string;
   /** The kind's display name ("GitHub"), where `label` is the kind id until
    *  someone renames the connection. */
@@ -293,7 +286,6 @@ function buildConnectionView(
   return {
     id: conn.id,
     connectionKind: conn.connectionKind,
-    service: conn.connectionKind,
     label: conn.label,
     kindLabel: registry.getDescriptor(conn.connectionKind)?.label ?? conn.connectionKind,
     state: conn.state(),
@@ -388,7 +380,6 @@ function placeholderView(
   return {
     id: null,
     connectionKind,
-    service: connectionKind,
     label: connectionKind,
     kindLabel: descriptor.label ?? connectionKind,
     state: null,

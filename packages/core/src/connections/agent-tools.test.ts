@@ -31,7 +31,7 @@ const slack = {
   display: {
     bot: { displayName: "Acme", handle: "acme", email: null, avatarUrl: "https://x/a.png" },
   },
-  capabilities: { chat: unlocked, act: unlocked, watch: unsupported, talk: unlocked },
+  capabilities: { chat: unlocked, act: unlocked, watch: unsupported },
   connect: { url: "/api/oauth/slack/start", available: true, unavailableReason: null },
   setups: { bot: "setup-1" },
   agent: "main",
