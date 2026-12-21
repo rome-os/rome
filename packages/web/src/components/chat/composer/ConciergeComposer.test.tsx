@@ -301,10 +301,14 @@ describe("ConciergeComposer", () => {
   });
 
   it.each([
-    [null, "Auto (Opus 5.5)"],
-    ["anthropic/claude-sonnet-5-5", "Auto (Sonnet 5.5)"],
-  ])("names the model Auto runs, Rome's %s for the chat else the default's", async (followed, row) => {
-    autoModel = "claude-opus-5-5[1m]";
+    ["claude-opus-5-5[1m]", null, "Auto (Opus 5.5)"],
+    ["claude-opus-5-5[1m]", "anthropic/claude-sonnet-5-5", "Auto (Sonnet 5.5)"],
+    // The default moved to another provider: the stored model no longer runs.
+    ["gpt-6.3-astra", "anthropic/claude-sonnet-5-5", "Auto (GPT-6.3 Astra)"],
+    // Rome cannot name the default's model, so it names no stored one either.
+    [null, "anthropic/claude-sonnet-5-5", "Auto (default provider)"],
+  ])("names the model Auto runs: default %s, stored %s", async (preview, followed, row) => {
+    autoModel = preview;
     renderComposer({
       modelSelection: { value: "auto", onChange: rs.fn(), followedSelection: followed },
     });

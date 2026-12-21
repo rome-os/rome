@@ -19,6 +19,7 @@ import {
   type ProviderSwitch,
   switchProviderFailure,
   useDefaultProvider,
+  useInvalidateDefaultProvider,
 } from "@/hooks/use-default-provider";
 import { modelDisplayName } from "@/lib/model-display";
 import { cn } from "@/lib/utils";
@@ -397,6 +398,7 @@ export function ProviderFailureCard({
 }) {
   const { t, i18n } = useTranslation("chat");
   const providerName = useProviderName();
+  const invalidateDefaultProvider = useInvalidateDefaultProvider();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   // What a switch this view sent settled the card as, until the chat is read again.
@@ -437,7 +439,13 @@ export function ProviderFailureCard({
   };
   const onSwitch = (change: ProviderSwitch) => {
     if (!messageId) return;
-    void act(() => switchProviderFailure(messageId, change), {
+    const send = async () => {
+      const answer = await switchProviderFailure(messageId, change);
+      // A new default names another model in every chat's Auto row.
+      if (change.kind === "provider" && change.makeDefault) void invalidateDefaultProvider();
+      return answer;
+    };
+    void act(send, {
       at: new Date().toISOString(),
       by: "switched",
       ...(change.kind === "provider"
