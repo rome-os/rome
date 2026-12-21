@@ -105,6 +105,8 @@ const CONFIG = {
   // The Connector's route to Composio, never an agent's: agents use the
   // connector's actions, which keep each service's rules.
   visibility: "explicit",
+  // Signs what the gateway deposits: no record keeps it.
+  secretArgs: ["depositSecret"],
 } as const;
 
 const q = (params: Record<string, string | number | undefined>) => {
