@@ -312,7 +312,11 @@
     "unavailableTitle": "該分享對話不可用",
     "unavailableBody": "連結可能已被撤銷或失效。",
     "revokeTitle": "撤銷這個連結？",
-    "revokeBody": "所有拿到這個連結的人都將無法再開啟它。為這個對話新增的連結會是一個新地址。"
+    "revokeBody": "所有拿到這個連結的人都將無法再開啟它。為這個對話新增的連結會是一個新地址。",
+    "download": "下載",
+    "fileDownloadOnly": "這個檔案無法在此顯示，請下載後開啟。",
+    "kindChat": "對話",
+    "kindFile": "檔案"
   },
   "timeline": {
     "label": "提問時間線"
@@ -951,7 +955,21 @@
       "code": "程式碼",
       "file": "檔案"
     },
-    "indexing": "還在尋找較早的檔案。"
+    "indexing": "還在尋找較早的檔案。",
+    "share": {
+      "action": "複製分享連結",
+      "updateAction": "更新分享連結",
+      "title": "分享 {{name}}？",
+      "body": "拿到連結的任何人都能免登入開啟這個檔案目前版本的副本。之後修改檔案不會影響這份副本。",
+      "create": "複製連結",
+      "updateTitle": "更新 {{name}} 的分享副本？",
+      "updateBody": "會把對方看到的內容更新為目前版本。連結地址不變。",
+      "update": "更新並複製連結",
+      "copied": "已複製連結",
+      "updated": "已更新並複製連結",
+      "copyFailed": "連結已產生，請從這裡複製。",
+      "failed": "無法分享這個檔案"
+    }
   },
   "memoryFile": {
     "openPage": "在記憶頁開啟",

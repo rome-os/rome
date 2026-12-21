@@ -115,6 +115,9 @@ export interface StoredWebchatMessage {
   createdAt: Date;
 }
 
+/** What a share link opens: turns of a chat, or one of its outputs. */
+export type SharedChatKind = "chat" | "file";
+
 export interface StoredSharedChat {
   id: string;
   sessionId: string;
@@ -122,6 +125,9 @@ export interface StoredSharedChat {
   snapshot: string;
   layout: string;
   projectPath: string | null;
+  kind: SharedChatKind;
+  /** How the link reads what it opens: today always the copy it holds. */
+  mode: "snapshot";
   createdAt: Date;
   revokedAt: Date | null;
 }
@@ -129,6 +135,7 @@ export interface StoredSharedChat {
 export interface StoredSharedChatSummary {
   id: string;
   title: string;
+  kind: SharedChatKind;
   createdAt: Date;
 }
 
@@ -3814,6 +3821,10 @@ export class WebChatRepository {
       });
   }
 
+  /**
+   * Saves a new link. False, and nothing saved, when `sourceKey` names a file
+   * that already has a live link.
+   */
   async createSharedChat(input: {
     id: string;
     sessionId: string;
@@ -3821,16 +3832,70 @@ export class WebChatRepository {
     snapshot: string;
     layout: string;
     projectPath?: string | null;
-  }): Promise<void> {
-    await this.db.insert(sharedChats).values({
-      id: input.id,
-      sessionId: input.sessionId,
-      title: input.title,
-      snapshot: input.snapshot,
-      layout: input.layout,
-      projectPath: input.projectPath ?? null,
-      createdAt: new Date(),
-      revokedAt: null,
+    kind?: SharedChatKind;
+    sourceKey?: string | null;
+  }): Promise<boolean> {
+    const rows = await this.db
+      .insert(sharedChats)
+      .values({
+        id: input.id,
+        sessionId: input.sessionId,
+        title: input.title,
+        snapshot: input.snapshot,
+        layout: input.layout,
+        projectPath: input.projectPath ?? null,
+        kind: input.kind ?? "chat",
+        sourceKey: input.sourceKey ?? null,
+        createdAt: new Date(),
+        revokedAt: null,
+      })
+      .onConflictDoNothing()
+      .returning({ id: sharedChats.id });
+    return rows.length > 0;
+  }
+
+  /** The live link of the file `sourceKey` names, or null. */
+  async getLiveSharedFile(sourceKey: string): Promise<StoredSharedChat | null> {
+    const rows = await this.db
+      .select()
+      .from(sharedChats)
+      .where(and(eq(sharedChats.sourceKey, sourceKey), isNull(sharedChats.revokedAt)))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  /** Which of the files `sourceKeys` name have a live link. */
+  async liveSharedFileKeys(sourceKeys: readonly string[]): Promise<Set<string>> {
+    if (sourceKeys.length === 0) return new Set();
+    const rows = await this.db
+      .select({ sourceKey: sharedChats.sourceKey })
+      .from(sharedChats)
+      .where(and(inArray(sharedChats.sourceKey, [...sourceKeys]), isNull(sharedChats.revokedAt)));
+    return new Set(rows.flatMap((row) => (row.sourceKey ? [row.sourceKey] : [])));
+  }
+
+  /**
+   * Gives live file link `id` a new copy to open, keeping its token. Answers
+   * the copy it opened before, or null when the link is no longer live.
+   */
+  async updateSharedFile(
+    id: string,
+    input: { title: string; snapshot: string },
+  ): Promise<{ snapshot: string } | null> {
+    return this.db.transaction((tx) => {
+      const before = tx
+        .select({ snapshot: sharedChats.snapshot })
+        .from(sharedChats)
+        .where(
+          and(eq(sharedChats.id, id), eq(sharedChats.kind, "file"), isNull(sharedChats.revokedAt)),
+        )
+        .get();
+      if (!before) return null;
+      tx.update(sharedChats)
+        .set({ title: input.title, snapshot: input.snapshot })
+        .where(eq(sharedChats.id, id))
+        .run();
+      return before;
     });
   }
 
@@ -3844,6 +3909,8 @@ export class WebChatRepository {
         snapshot: sharedChats.snapshot,
         layout: sharedChats.layout,
         projectPath: sharedChats.projectPath,
+        kind: sharedChats.kind,
+        mode: sharedChats.mode,
         createdAt: sharedChats.createdAt,
         revokedAt: sharedChats.revokedAt,
       })
@@ -3861,6 +3928,7 @@ export class WebChatRepository {
       .select({
         id: sharedChats.id,
         title: sharedChats.title,
+        kind: sharedChats.kind,
         createdAt: sharedChats.createdAt,
       })
       .from(sharedChats)
@@ -3878,6 +3946,7 @@ export class WebChatRepository {
       .select({
         id: sharedChats.id,
         title: sharedChats.title,
+        kind: sharedChats.kind,
         createdAt: sharedChats.createdAt,
         sessionId: sharedChats.sessionId,
         chatName: romeSessions.name,
@@ -3897,14 +3966,17 @@ export class WebChatRepository {
       .orderBy(desc(sharedChats.createdAt), desc(sharedChats.id));
   }
 
-  /** Soft-delete (revoke) a share. Returns true if a live row was revoked. */
-  async revokeSharedChat(id: string): Promise<boolean> {
+  /**
+   * Soft-delete (revoke) a share. Answers the live row it revoked, its kind
+   * and what it held, or null when there was none.
+   */
+  async revokeSharedChat(id: string): Promise<{ kind: SharedChatKind; snapshot: string } | null> {
     const rows = await this.db
       .update(sharedChats)
       .set({ revokedAt: new Date() })
       .where(and(eq(sharedChats.id, id), isNull(sharedChats.revokedAt)))
-      .returning({ id: sharedChats.id });
-    return rows.length > 0;
+      .returning({ kind: sharedChats.kind, snapshot: sharedChats.snapshot });
+    return rows[0] ?? null;
   }
 
   async deleteMessagesBySession(sessionId: string) {

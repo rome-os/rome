@@ -1,16 +1,22 @@
 import { http, HttpResponse } from "msw";
+import { describeFile } from "@rome/api-types/file-kinds";
+import type { SharedFilePayload } from "@rome/api-types/shares";
 import type { ChatMessage, ChatSession } from "@/lib/chat-types";
 import type { SharedChatPayload } from "@/lib/chat-api";
+import { outputsOf, sharedOutputIds } from "./chat-outputs";
 
-// Share links, held in memory: a chat's selected turns, frozen at share time
-// and read back on `/share/:token`. Mirrors `/chat/sessions/:id/share`, the
-// listing and the revoke in packages/core/src/api/routes/webchat.ts, and the
-// public read in share.ts.
+// Share links, held in memory: a chat's selected turns, frozen at share time,
+// or one of its outputs, read back on `/share/:token`. Mirrors
+// `/chat/sessions/:id/share`, the listing and the revoke in
+// packages/core/src/api/routes/webchat.ts, the output share in
+// chat-outputs.ts, and the public read in share.ts.
 
 interface MockShare {
   sessionId: string;
   createdAt: string;
-  payload: SharedChatPayload;
+  payload: SharedChatPayload | SharedFilePayload;
+  /** The output a file link copies. */
+  outputId?: string;
 }
 
 let nextToken = 1;
@@ -34,7 +40,55 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
     return HttpResponse.json({ id, url: `/share/${id}`, title }, { status: 201 });
   };
 
+  const summary = (share: MockShare) => ({
+    id: share.payload.id,
+    title: share.payload.title,
+    url: `/share/${share.payload.id}`,
+    createdAt: share.createdAt,
+    kind: share.payload.kind ?? "chat",
+    previewUrl:
+      share.payload.kind === "file" ? share.payload.contentUrl : `/share/${share.payload.id}`,
+  });
+
   return [
+    http.post("/api/chat/sessions/:id/outputs/:outputId/share", async ({ params, request }) => {
+      const chatId = String(params.id);
+      const output = outputsOf(chatId).find((entry) => entry.id === params.outputId);
+      if (!output?.shareable || !output.contentUrl) {
+        return HttpResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      const { update } = (await request.json().catch(() => ({}))) as { update?: boolean };
+      const existing = [...shares.values()].find((share) => share.outputId === output.id);
+      if (existing && !update) {
+        const link = { id: existing.payload.id, url: `/share/${existing.payload.id}` };
+        return HttpResponse.json({ error: "Already shared", link }, { status: 409 });
+      }
+      const id = existing?.payload.id ?? `mock-share-${nextToken++}`;
+      const described = describeFile(output.name);
+      shares.set(id, {
+        sessionId: existing?.sessionId ?? chatId,
+        createdAt: existing?.createdAt ?? new Date().toISOString(),
+        outputId: output.id,
+        payload: {
+          id,
+          kind: "file",
+          title: output.name,
+          file: {
+            name: output.name,
+            mimeType: described.mimeType,
+            fileKind: described.kind,
+            size: 48_213,
+            copiedAt: new Date().toISOString(),
+          },
+          contentUrl: output.contentUrl,
+        },
+      });
+      sharedOutputIds.add(output.id);
+      return HttpResponse.json(
+        { id, url: `/share/${id}`, title: output.name, updated: Boolean(existing) },
+        { status: existing ? 200 : 201 },
+      );
+    }),
     http.post("/api/chat/sessions/:id/share", async ({ params, request }) => {
       const sessionId = String(params.id);
       const session = sessions.find((s) => s.id === sessionId);
@@ -60,19 +114,16 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
         [...shares.values()]
           .filter((share) => share.sessionId === params.id)
           .reverse()
-          .map((share) => ({
-            id: share.payload.id,
-            title: share.payload.title,
-            url: `/share/${share.payload.id}`,
-            createdAt: share.createdAt,
-          })),
+          .map(summary),
       ),
     ),
-    http.delete("/api/chat/shares/:shareId", ({ params }) =>
-      shares.delete(String(params.shareId))
-        ? HttpResponse.json({ ok: true })
-        : HttpResponse.json({ error: "Share not found" }, { status: 404 }),
-    ),
+    http.delete("/api/chat/shares/:shareId", ({ params }) => {
+      const share = shares.get(String(params.shareId));
+      if (!share) return HttpResponse.json({ error: "Share not found" }, { status: 404 });
+      shares.delete(String(params.shareId));
+      if (share.outputId) sharedOutputIds.delete(share.outputId);
+      return HttpResponse.json({ ok: true });
+    }),
     http.get("/api/share/:token", ({ params }) => {
       const share = shares.get(String(params.token));
       return share

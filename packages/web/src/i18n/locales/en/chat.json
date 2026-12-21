@@ -312,7 +312,11 @@
     "unavailableTitle": "This shared chat is unavailable",
     "unavailableBody": "The link may have been revoked or is no longer valid.",
     "revokeTitle": "Revoke this link?",
-    "revokeBody": "The link stops opening for everyone who has it. A new link for this chat gets a new address."
+    "revokeBody": "The link stops opening for everyone who has it. A new link for this chat gets a new address.",
+    "download": "Download",
+    "fileDownloadOnly": "This file can't be shown here. Download it to open it.",
+    "kindChat": "Chat",
+    "kindFile": "File"
   },
   "timeline": {
     "label": "Question timeline"
@@ -951,7 +955,21 @@
       "code": "Code",
       "file": "File"
     },
-    "indexing": "Still finding earlier files."
+    "indexing": "Still finding earlier files.",
+    "share": {
+      "action": "Copy share link",
+      "updateAction": "Update share link",
+      "title": "Share {{name}}?",
+      "body": "Anyone with the link can open a copy of this file as it is now, without signing in. Later changes to the file don't reach the copy.",
+      "create": "Copy link",
+      "updateTitle": "Update the shared copy of {{name}}?",
+      "updateBody": "People with the link will see the current version of this file instead. The link stays the same.",
+      "update": "Update and copy link",
+      "copied": "Link copied",
+      "updated": "Link updated and copied",
+      "copyFailed": "Link ready. Copy it from here.",
+      "failed": "Couldn't share this file"
+    }
   },
   "memoryFile": {
     "openPage": "Open in Memory",

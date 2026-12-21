@@ -1,7 +1,8 @@
-import { type FileHandle, lstat, stat } from "node:fs/promises";
+import { type FileHandle, lstat, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setImmediate as nextTick } from "node:timers/promises";
 import type { ChatOutputDto, ChatOutputSource } from "@rome/api-types/chat-outputs";
+import type { OutputShareRefusal } from "@rome/api-types/shares";
 import { describeFile } from "@rome/api-types/file-kinds";
 import { openRegularFile, resolveShowablePath } from "../../assets/store.js";
 import { createLogger } from "../../logger.js";
@@ -37,6 +38,8 @@ export interface ChatOutputsDeps {
   roots?: { projects: string; assets: string; memory?: string; showable?: string[] };
   /** Told when a chat's earlier outputs are read back (`ChatOutputChanges`). */
   changes?: { notify: (sessionId: string) => void };
+  /** Which of the files these share keys name have a live share link. */
+  sharedKeys?: (keys: readonly string[]) => Promise<ReadonlySet<string>>;
   /**
    * How long reading a chat back waits after each failure before it tries
    * again. Once every wait is spent, the next failure gives up on the chat.
@@ -56,6 +59,15 @@ export interface OpenOutputFile {
   /** The path that was opened, for its type. */
   path: string;
   name: string;
+}
+
+/** An output's file as a share link copies it, and what names the file. */
+export interface OutputShareSource {
+  /** The real path to copy: the written file, or the shown copy. */
+  path: string;
+  name: string;
+  /** One per file, so the file keeps one live link. */
+  key: string;
 }
 
 /** A chat's outputs, and whether earlier ones are still being read back. */
@@ -175,14 +187,65 @@ export class ChatOutputs {
       for (const link of this.linksOf(entry)) links.add(link);
     }
 
+    const shareKeys = newest.flatMap((entry) => {
+      const key = this.shareKeyOf(entry);
+      return key ? [key] : [];
+    });
+    const shared = (await this.deps.sharedKeys?.(shareKeys)) ?? new Set<string>();
+
     return {
       outputs: await Promise.all(
         newest.map((entry) =>
-          this.toDto(chatId, entry, fromTask, [...(aliases.get(identityOf(entry)) ?? [])]),
+          this.toDto(chatId, entry, fromTask, [...(aliases.get(identityOf(entry)) ?? [])], shared),
         ),
       ),
       indexing: waiting.length > 0,
     };
+  }
+
+  /**
+   * Output `outputId` of chat `chatId`'s list as a share link copies it; a
+   * refusal saying why it may not be shared; or null when the list has no
+   * such output.
+   */
+  async shareSource(
+    chatId: string,
+    outputId: string,
+    taskChats: readonly ChatOutputSource[] = [],
+  ): Promise<OutputShareSource | { refused: OutputShareRefusal } | null> {
+    const row = await this.deps.repo.get(outputId);
+    if (!row) return null;
+    const { sessionIds } = await this.sessionsOf(chatId, taskChats);
+    if (!sessionIds.includes(row.sessionId)) return null;
+    const entry = this.locate(row, await this.deps.chat(row.sessionId));
+    const refusal = this.shareRefusalOf(entry);
+    if (refusal) return { refused: refusal };
+    const path = await this.servable(entry);
+    if (!path) return { refused: "missing" };
+    // A file reached through a link into memory is memory's.
+    if (row.kind === "written" && (await this.inMemory(path))) return { refused: "memory" };
+    return { path, name: row.name, key: entry.identity };
+  }
+
+  /**
+   * Why an output may not be shared, by its record alone: a file in memory,
+   * or a shown copy that does not name the file it copied.
+   */
+  private shareRefusalOf(entry: Located): OutputShareRefusal | null {
+    if (entry.row.kind === "shown" && !entry.row.sourcePath) return "unknown_source";
+    const file = entry.row.kind === "shown" ? resolve(entry.row.sourcePath ?? "") : entry.file;
+    return this.memoryLink(file) === null ? null : "memory";
+  }
+
+  /** The key that keeps one live link per file, or null when the output may not be shared. */
+  private shareKeyOf(entry: Located): string | null {
+    return this.shareRefusalOf(entry) ? null : entry.identity;
+  }
+
+  /** Whether real path `path` is inside the memory folder, as its own real path names it. */
+  private async inMemory(path: string): Promise<boolean> {
+    const memory = await realpath(this.memoryDir).catch(() => this.memoryDir);
+    return routeLink("/memory", memory, path) !== null;
   }
 
   /** The chat, its task chats, and the subagent sessions under each, by what they stand for. */
@@ -386,6 +449,7 @@ export class ChatOutputs {
     entry: Located,
     fromTask: ReadonlyMap<string, ChatOutputSource>,
     links: string[],
+    shared: ReadonlySet<string>,
   ): Promise<ChatOutputDto> {
     const { row } = entry;
     const missing = !(await this.exists(entry));
@@ -394,6 +458,7 @@ export class ChatOutputs {
       ? `/api/chat/sessions/${encodeURIComponent(chatId)}/outputs/${encodeURIComponent(row.id)}`
       : null;
     const described = describeFile(row.path);
+    const shareKey = this.shareKeyOf(entry);
     return {
       id: row.id,
       kind: row.kind,
@@ -413,6 +478,8 @@ export class ChatOutputs {
         outputUrl && THUMBNAIL_IMAGE_TYPES.has(described.mimeType)
           ? `${outputUrl}/thumbnail`
           : null,
+      shareable: served !== null && shareKey !== null,
+      shared: shareKey !== null && shared.has(shareKey),
     };
   }
 }

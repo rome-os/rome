@@ -1,4 +1,4 @@
-import { Copy, Download, Ellipsis, ExternalLink } from "lucide-react";
+import { Copy, Download, Ellipsis, ExternalLink, Link2 } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -42,10 +42,15 @@ export type OutputAction = {
 
 /**
  * What the owner can do with an output from its row's menu and its header's:
- * copy its path, download it, and open a page in a tab of its own. Nothing for
- * an output that moved or went. `pageHref` is where a page opens, or null.
+ * copy its path, copy a share link, download it, and open a page in a tab of
+ * its own. Nothing for an output that moved or went. `pageHref` is where a
+ * page opens, or null; `onShare` shares the file, where it can be shared.
  */
-export function useOutputActions(output: ChatOutput, pageHref: string | null): OutputAction[] {
+export function useOutputActions(
+  output: ChatOutput,
+  pageHref: string | null,
+  onShare?: (output: ChatOutput) => void,
+): OutputAction[] {
   const { t } = useTranslation("chat");
   const { copy } = useCopyFeedback();
   if (output.missing) return [];
@@ -61,6 +66,14 @@ export function useOutputActions(output: ChatOutput, pageHref: string | null): O
           if (copied) toast.success(t("outputs.pathCopied"), { description: path });
           else toast.error(t("outputs.copyFailed"));
         }),
+    });
+  }
+  if (onShare && output.shareable) {
+    actions.push({
+      key: "share",
+      label: t(output.shared ? "outputs.share.updateAction" : "outputs.share.action"),
+      icon: <Link2 />,
+      onSelect: () => onShare(output),
     });
   }
   if (output.contentUrl) {

@@ -39,6 +39,11 @@ import type {
   RunOutcome,
 } from "@rome/api-types/sessions";
 import type { TraceSnapshot } from "@rome/api-types/trace-segments";
+import type {
+  OutputShareResult,
+  ShareLinkSummary,
+  SharedFilePayload,
+} from "@rome/api-types/shares";
 import type { WidgetPlacement } from "@/pages/free/use-free-cells";
 import { randomUUID } from "./random-uuid";
 import { isElectronShell } from "@/lib/electron-shell";
@@ -1019,17 +1024,14 @@ export interface ChatShareSnapshot {
 
 export interface SharedChatPayload {
   id: string;
+  /** Absent from servers that share chats only. */
+  kind?: "chat";
   title: string;
   snapshot: ChatShareSnapshot;
   layout: WidgetPlacement[];
 }
 
-export interface ShareSummary {
-  id: string;
-  title: string;
-  url: string;
-  createdAt: string;
-}
+export type ShareSummary = ShareLinkSummary;
 
 export interface CreateShareInput {
   turnIds: string[];
@@ -1058,9 +1060,35 @@ export async function createShare(
   return jsonOrThrow<CreateShareResult>(res);
 }
 
+const KNOWN_SHARE_KINDS = new Set<string>(["chat", "file"]);
+
+/** A chat's live links, chat and file links alike; a kind this client does not know is left out. */
 export async function listShares(sessionId: string): Promise<ShareSummary[]> {
   const res = await fetch(`/api/chat/sessions/${sessionId}/shares`, { credentials: "include" });
-  return jsonOrThrow<ShareSummary[]>(res);
+  const shares = await jsonOrThrow<ShareSummary[]>(res);
+  return shares.filter((share) => share.kind === undefined || KNOWN_SHARE_KINDS.has(share.kind));
+}
+
+/**
+ * Makes a link to output `outputId`'s file, or with `update` gives the file's
+ * link a copy of the file as it is now. A file that already has a link and no
+ * `update` throws a 409 `ChatApiError`.
+ */
+export async function shareOutput(
+  chatId: string,
+  outputId: string,
+  update: boolean,
+): Promise<OutputShareResult> {
+  const res = await fetch(
+    `/api/chat/sessions/${encodeURIComponent(chatId)}/outputs/${encodeURIComponent(outputId)}/share`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ update }),
+    },
+  );
+  return jsonOrThrow<OutputShareResult>(res);
 }
 
 export async function revokeShare(shareId: string): Promise<void> {
@@ -1073,9 +1101,11 @@ export async function revokeShare(shareId: string): Promise<void> {
   }
 }
 
-/** Public read of a shared chat. `null` when the token is missing or revoked. */
-export async function fetchSharedChat(token: string): Promise<SharedChatPayload | null> {
+/** Public read of a shared chat or file. `null` when the token is missing or revoked. */
+export async function fetchSharedChat(
+  token: string,
+): Promise<SharedChatPayload | SharedFilePayload | null> {
   const res = await fetch(`/api/share/${encodeURIComponent(token)}`);
   if (res.status === 404) return null;
-  return jsonOrThrow<SharedChatPayload>(res);
+  return jsonOrThrow<SharedChatPayload | SharedFilePayload>(res);
 }

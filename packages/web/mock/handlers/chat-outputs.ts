@@ -32,6 +32,9 @@ function projectBody(name: string): string | undefined {
   return outputProjectFolder.children?.find((node) => node.name === name)?.content;
 }
 
+/** The outputs with a live share link, which `shares.ts` keeps. */
+export const sharedOutputIds = new Set<string>();
+
 function output(
   chatId: string,
   id: string,
@@ -48,6 +51,8 @@ function output(
     missing: false,
     from: null,
     contentUrl: `/api/chat/sessions/${encodeURIComponent(chatId)}/outputs/${id}/content`,
+    shareable: !extra.missing,
+    shared: sharedOutputIds.has(id),
     ...extra,
   };
 }
@@ -56,7 +61,7 @@ function output(
  * The main chat lists more than ten files of several kinds, of its own and
  * from a task chat, so the tab shows its filters; every other chat none.
  */
-function outputsOf(chatId: string): ChatOutputDto[] {
+export function outputsOf(chatId: string): ChatOutputDto[] {
   if (chatId !== CONCIERGE_CHAT_ID) return [];
   return [
     output(chatId, "out-map", {

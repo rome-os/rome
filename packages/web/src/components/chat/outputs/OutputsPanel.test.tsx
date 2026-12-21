@@ -26,7 +26,7 @@ import { indexingRefetchOf, outputOfLink } from "./chat-outputs";
 import { projectPathOf } from "./OutputEditor";
 import { copyPathOf } from "./OutputActions";
 
-const toast = rs.hoisted(() => ({ success: rs.fn(), error: rs.fn() }));
+const toast = rs.hoisted(() => ({ success: rs.fn(), error: rs.fn(), info: rs.fn() }));
 rs.mock("sonner", () => ({ toast }));
 
 // The editor is the Projects page's own browser; here it shows what it was
@@ -97,6 +97,8 @@ let pushesChanges: boolean | undefined;
 let holdNextList: Promise<void> | null;
 /** What `/api/projects/resolve` answers for a logical path; anything else is missing. */
 let resolved: Record<string, { editable?: boolean; size?: number; kind?: string }>;
+/** The share requests sent, by output URL and body. */
+let shareRequests: { url: string; body: unknown }[];
 
 function output(id: string, extra: Partial<ChatOutputDto>): ChatOutputDto {
   return {
@@ -127,13 +129,22 @@ beforeEach(() => {
   pushesChanges = undefined;
   holdNextList = null;
   resolved = {};
+  shareRequests = [];
   browser.canLeave = true;
   browser.mounts = 0;
   browser.guardCalls = 0;
   rs.stubGlobal(
     "fetch",
-    rs.fn(async (input: RequestInfo | URL) => {
+    rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (init?.method === "POST" && url.endsWith("/share")) {
+        const body = JSON.parse(String(init.body)) as { update: boolean };
+        shareRequests.push({ url, body });
+        return new Response(
+          JSON.stringify({ id: "tok", url: "/share/tok", title: "x", updated: body.update }),
+          { status: body.update ? 200 : 201, headers: { "content-type": "application/json" } },
+        );
+      }
       if (url === "/api/chat/sessions/chat-1/outputs") {
         const body = JSON.stringify({ outputs, indexing, pushesChanges });
         const hold = holdNextList;
@@ -724,6 +735,56 @@ describe("OutputsPanel", () => {
     } finally {
       if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
     }
+  });
+
+  it("shares a file only after asking, and asks again before updating its link", async () => {
+    const user = userEvent.setup();
+    toast.success.mockClear();
+    outputs = [
+      output("plan", { name: "trip-plan.md", mimeType: "text/markdown", shareable: true }),
+    ];
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual([
+      "Copy path",
+      "Copy share link",
+      "Download",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Copy share link" }));
+    const ask = await screen.findByRole("dialog", { name: "Share trip-plan.md?" });
+    expect(shareRequests).toEqual([]);
+    // As the server lists it once it has a link.
+    outputs = [{ ...outputs[0], shared: true }];
+    await user.click(within(ask).getByRole("button", { name: "Copy link" }));
+    await waitFor(() =>
+      expect(shareRequests).toEqual([
+        { url: "/api/chat/sessions/chat-1/outputs/plan/share", body: { update: false } },
+      ]),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Link copied", {
+        description: expect.stringMatching(/\/share\/tok$/),
+      }),
+    );
+    expect(await navigator.clipboard.readText()).toMatch(/\/share\/tok$/);
+
+    // Once it has a link, the same item says it updates it, and asks so.
+    await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Update share link" }));
+    const update = await screen.findByRole("dialog", {
+      name: "Update the shared copy of trip-plan.md?",
+    });
+    expect(update.textContent).toContain("will see the current version of this file instead");
+    await user.click(within(update).getByRole("button", { name: "Update and copy link" }));
+    await waitFor(() => expect(shareRequests.at(-1)?.body).toEqual({ update: true }));
+  });
+
+  it("offers no share link for a file that cannot get one", async () => {
+    const user = userEvent.setup();
+    outputs = [output("note", { name: "note.md", shareable: false })];
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Actions for Note.md" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy path", "Download"]);
   });
 
   it("keeps a file open when the agent writes it again under a new record, and shows the new text", async () => {

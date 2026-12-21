@@ -1075,10 +1075,29 @@ export const sharedChats = sqliteTable(
     // root — so a share exposes one project's files, never every project. NULL
     // ⇒ the session had no project ⇒ public `/projects/*` reads 404.
     projectPath: text("project_path"),
+    // What the link opens: turns of the chat, or one of its outputs, whose
+    // `snapshot` is then a `SharedFileSnapshot` (api/output-shares.ts).
+    kind: text("kind", { enum: ["chat", "file"] })
+      .notNull()
+      .default("chat"),
+    // How the link reads what it opens. Every link today opens a copy made
+    // when it was shared or last updated; a link that reads live would read
+    // differently, and nothing else would change.
+    mode: text("mode", { enum: ["snapshot"] })
+      .notNull()
+      .default("snapshot"),
+    // The file a file link copies, as the chat's outputs name it: a file has
+    // at most one live link, which sharing it again updates.
+    sourceKey: text("source_key"),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
     revokedAt: integer("revoked_at", { mode: "timestamp" }),
   },
-  (table) => [index("idx_shared_chats_session_id").on(table.sessionId)],
+  (table) => [
+    index("idx_shared_chats_session_id").on(table.sessionId),
+    uniqueIndex("idx_shared_chats_live_source")
+      .on(table.sourceKey)
+      .where(sql`${table.revokedAt} IS NULL`),
+  ],
 );
 
 export const actionExecutions = sqliteTable(

@@ -75,6 +75,14 @@ export interface ChatOutputDto {
    * a query of its own, so a client adds `w` to it rather than after it.
    */
   thumbnailUrl?: string | null;
+  /**
+   * Its file may get a share link (`POST …/outputs/:id/share`): it can be
+   * served and is not in memory, and a shown copy names the file it copied.
+   * Absent from servers that share no files.
+   */
+  shareable?: boolean;
+  /** Its file has a live share link, which sharing it again updates. */
+  shared?: boolean;
 }
 
 /** `GET /api/chat/sessions/:id/outputs`, newest first. */

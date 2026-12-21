@@ -1,5 +1,11 @@
 import { Readable } from "node:stream";
 import type { ChatOutputSource, ChatOutputsResponse } from "@rome/api-types/chat-outputs";
+import type {
+  OutputShareConflict,
+  OutputShareRefusal,
+  OutputShareRequest,
+  OutputShareResult,
+} from "@rome/api-types/shares";
 import { IMAGE_THUMBNAIL_WIDTHS, imageThumbnailWidthOf } from "@rome/api-types/image-thumbnails";
 import { Hono } from "hono";
 import type { ChatOutputChanges } from "../../chats/outputs/changes.js";
@@ -12,6 +18,13 @@ import {
   THUMBNAIL_IMAGE_TYPES,
 } from "../../assets/thumbnails.js";
 import { describeFile, parseRangeHeader } from "../../lib/file-browser-server.js";
+import {
+  AssetSourceError,
+  AssetTooLargeError,
+  type StoredAsset,
+  storeAssetFromPath,
+} from "../../assets/store.js";
+import { newShareToken, removeSharedCopy, sharedFileSnapshot } from "../shared-files.js";
 import { resolveWebchatProjectPath } from "../../webchat/projects.js";
 import { ownerOf } from "../../webchat/owner.js";
 import { isConciergeChat } from "../../webchat/privacy.js";
@@ -81,6 +94,7 @@ export function chatOutputsRoutes(
     messages: (id) => deps.webchatRepo.getMessages(id),
     changes: options.changes,
     backfillRetryMs: options.backfillRetryMs,
+    sharedKeys: (keys) => deps.webchatRepo.liveSharedFileKeys(keys),
   });
 
   /** The chat, and the task chats it started when it is a Concierge chat; null when it is gone. */
@@ -218,6 +232,78 @@ export function chatOutputsRoutes(
         ...(range ? { "Content-Range": `bytes ${start}-${end}/${file.size}` } : {}),
       },
     });
+  });
+
+  // A link to one output's file: a copy of it as it is now, which anyone with
+  // the link opens at /share/<token>. A file has one live link; sharing it
+  // again gives that link a new copy when `update` says so, and answers 409
+  // with the link otherwise. docs/domains/chats.md#share-link
+  app.post("/chat/sessions/:id/outputs/:outputId/share", async (c) => {
+    const chatId = c.req.param("id");
+    const chat = await chatOf(chatId);
+    if (!chat) return c.json({ error: "Not found" }, 404);
+    const body = await c.req.json<OutputShareRequest>().catch((): OutputShareRequest => ({}));
+    const source = await outputs.shareSource(chatId, c.req.param("outputId"), chat.taskChats);
+    if (!source) return c.json({ error: "Not found" }, 404);
+    const refuse = (reason: OutputShareRefusal) =>
+      c.json({ error: `This file cannot be shared (${reason})`, reason }, 422);
+    if ("refused" in source) return refuse(source.refused);
+    const conflict = (link: { id: string }) =>
+      c.json(
+        {
+          error: "This file already has a share link",
+          link: { id: link.id, url: `/share/${link.id}` },
+        } satisfies OutputShareConflict,
+        409,
+      );
+    const existing = await deps.webchatRepo.getLiveSharedFile(source.key);
+    if (existing && body.update !== true) return conflict(existing);
+
+    let copy: StoredAsset;
+    try {
+      copy = await storeAssetFromPath(source.path);
+    } catch (error) {
+      if (error instanceof AssetTooLargeError) return refuse("too_large");
+      // Gone since it was checked.
+      if (error instanceof AssetSourceError) return refuse("missing");
+      throw error;
+    }
+    const snapshot = JSON.stringify(sharedFileSnapshot(copy, source.name));
+    const answer = (id: string, updated: boolean) =>
+      c.json(
+        { id, url: `/share/${id}`, title: source.name, updated } satisfies OutputShareResult,
+        updated ? 200 : 201,
+      );
+
+    if (existing) {
+      const before = await deps.webchatRepo.updateSharedFile(existing.id, {
+        title: source.name,
+        snapshot,
+      });
+      if (before) {
+        await removeSharedCopy(before.snapshot);
+        return answer(existing.id, true);
+      }
+      // Revoked meanwhile: the file has no link now, so it gets a new one.
+    }
+    const id = newShareToken();
+    const created = await deps.webchatRepo.createSharedChat({
+      id,
+      sessionId: chatId,
+      title: source.name,
+      snapshot,
+      layout: "[]",
+      projectPath: null,
+      kind: "file",
+      sourceKey: source.key,
+    });
+    if (!created) {
+      // Another request shared the same file first.
+      await removeSharedCopy(snapshot);
+      const winner = await deps.webchatRepo.getLiveSharedFile(source.key);
+      return winner ? conflict(winner) : c.json({ error: "Try again" }, 409);
+    }
+    return answer(id, false);
   });
 
   return app;

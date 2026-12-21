@@ -74,6 +74,8 @@ import type {
   TraceTokenUsage,
 } from "@rome/api-types/trace-segments";
 import { type ChatShareSnapshot, type ChatShareMessage, shareTitleOf } from "../share-snapshot.js";
+import { removeSharedCopy } from "../shared-files.js";
+import type { ShareLinkSummary } from "@rome/api-types/shares";
 import { createRegistryAppResolver } from "../registry-app-resolver.js";
 import {
   ensureWebchatProjectWorkspace,
@@ -99,7 +101,11 @@ import {
   isTurnFeedbackRating,
 } from "@rome/api-types/trace-segments";
 import type { SessionTurnFeedbackResponse, TurnFeedback } from "@rome/api-types/trace-segments";
-import type { MessagePageCursor, StoredTurnFeedback } from "../../webchat/repository.js";
+import type {
+  MessagePageCursor,
+  StoredSharedChatSummary,
+  StoredTurnFeedback,
+} from "../../webchat/repository.js";
 import type { AgentEvent, MessagePart } from "../../types.js";
 import { createAgentTurnRef } from "../../agent/index.js";
 import type { AgentSession, AgentTurnHandle } from "../../agent/index.js";
@@ -2265,6 +2271,20 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   // 256-bit URL-safe bearer token: the link IS the credential (Share Chat).
   const generateShareToken = (): string => randomBytes(32).toString("base64url");
 
+  // One live link as the lists give it: a chat link opens its page, a file
+  // link its file.
+  const shareLinkSummary = (s: StoredSharedChatSummary): ShareLinkSummary => {
+    const url = `/share/${s.id}`;
+    return {
+      id: s.id,
+      title: s.title,
+      url,
+      createdAt: s.createdAt.toISOString(),
+      kind: s.kind,
+      previewUrl: s.kind === "file" ? `/api/share/${encodeURIComponent(s.id)}/file` : url,
+    };
+  };
+
   /**
    * Start an exact fork from a resumable webchat session. Consuming
    * `turn_start` creates the fork's Rome session and persists its user prompt,
@@ -3879,14 +3899,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   app.get("/chat/sessions/:id/shares", async (c) => {
     const sessionId = c.req.param("id");
     const shares = await deps.webchatRepo.listSharedChatsBySession(sessionId);
-    return c.json(
-      shares.map((s) => ({
-        id: s.id,
-        title: s.title,
-        url: `/share/${s.id}`,
-        createdAt: s.createdAt.toISOString(),
-      })),
-    );
+    return c.json(shares.map((s) => shareLinkSummary(s)) satisfies ShareLinkSummary[]);
   });
 
   // Every live link of the signed-in person's chats, across all of them, for
@@ -3896,10 +3909,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const shares = await deps.webchatRepo.listSharedChatsByOwner(await currentChatOwner());
     return c.json(
       shares.map((s) => ({
-        id: s.id,
-        title: s.title,
-        url: `/share/${s.id}`,
-        createdAt: s.createdAt.toISOString(),
+        ...shareLinkSummary(s),
         chatId: s.sessionId,
         // The main Chat is labeled Chat, as every client shows it, not by
         // the name it was created with.
@@ -3914,10 +3924,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     );
   });
 
+  // The guardian and every dashboard admin revoke any link, whoever made it,
+  // as they open any chat it came from. docs/domains/chats.md#share-link
   app.delete("/chat/shares/:shareId", async (c) => {
     const shareId = c.req.param("shareId");
     const revoked = await deps.webchatRepo.revokeSharedChat(shareId);
     if (!revoked) return c.json({ error: "Share not found" }, 404);
+    if (revoked.kind === "file") await removeSharedCopy(revoked.snapshot);
     return c.json({ ok: true });
   });
 

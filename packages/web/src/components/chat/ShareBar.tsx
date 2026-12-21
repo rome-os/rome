@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Copy, Folder, Link2, Trash2, TriangleAlert, X } from "lucide-react";
+import {
+  Check,
+  Copy,
+  FileText,
+  Folder,
+  Link2,
+  MessagesSquare,
+  Trash2,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/rome-confirm-dialog";
@@ -293,11 +303,20 @@ export function ShareBar({
               const url = `${window.location.origin}${share.url}`;
               const displayUrl = `${window.location.host}${share.url}`;
               const justCopied = copiedUrl === url;
+              const file = share.kind === "file";
               return (
                 <div
                   key={share.id}
                   className="flex items-center gap-2 rounded-8 py-1 pl-1 pr-1 hover:bg-surface-hover"
                 >
+                  {/* A chat's links hold its turns or one of its files. */}
+                  <span
+                    className="flex size-8 shrink-0 items-center justify-center rounded-8 bg-surface-muted text-muted-foreground"
+                    role="img"
+                    aria-label={file ? t("share.kindFile") : t("share.kindChat")}
+                  >
+                    {file ? <FileText className="size-4" /> : <MessagesSquare className="size-4" />}
+                  </span>
                   <a
                     href={url}
                     target="_blank"
