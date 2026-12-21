@@ -18,7 +18,7 @@ final class MemberAIToolsTests: XCTestCase {
         settings.tap()
         let row = app.buttons["ai-model-row"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Notifications"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["settings-notifications"].exists)
         row.tap()
 
         let usage = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "12% of 5h used")).firstMatch

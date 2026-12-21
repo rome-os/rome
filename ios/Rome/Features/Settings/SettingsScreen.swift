@@ -283,6 +283,7 @@ struct SettingsScreen: View {
                                 .tint(Palette.primary)
                         }
                         .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("settings-notifications")
                         if model.push.needsSystemSettings {
                             SystemSettingsNote {
                                 if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
