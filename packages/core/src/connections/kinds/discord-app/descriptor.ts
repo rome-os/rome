@@ -147,11 +147,6 @@ export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
 /** Access comes through the setup only. A refused token needs the setup again. */
 function discordAppScheme(): AuthScheme {
   return {
-    async obtain(): Promise<Credential> {
-      throw new Error(
-        "Rome's Discord bot is connected through its setup, not a headless obtain().",
-      );
-    },
     async renew() {
       return "needs-fix";
     },

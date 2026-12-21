@@ -74,7 +74,6 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
     service: "discord",
     grant: "bot",
     auth: {
-      obtain: async () => CRED,
       renew: async () => "needs-fix" as const,
       ...(setup ? { setup } : {}),
     },

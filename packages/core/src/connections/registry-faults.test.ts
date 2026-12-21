@@ -135,7 +135,7 @@ describe("registry faults", () => {
       expect(conn.act).not.toBeNull();
       expect(conn.isUnlocked("chat")).toBe(true);
 
-      // Trigger CredentialRejected from act.invoke → tokenPaste fixes → degrade.
+      // Trigger CredentialRejected from act.invoke → a pasted grant fixes → degrade.
       const act = conn.act as Act;
       const actor = fx.actorFactory.instances.at(-1);
       if (!actor) throw new Error("actor not built");
@@ -846,9 +846,6 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       connectionKind: "fake-session-svc",
       grant: "session",
       auth: {
-        async obtain(): Promise<Credential> {
-          throw new Error("route-driven");
-        },
         async renew(): Promise<Credential | "needs-fix"> {
           renewStarted = true;
           await renewGate;
@@ -941,9 +938,6 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       connectionKind: "fake-session-svc",
       grant: "session",
       auth: {
-        async obtain(): Promise<Credential> {
-          throw new Error("route-driven");
-        },
         renew,
       },
       capabilities: {

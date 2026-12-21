@@ -18,7 +18,7 @@ import { z } from "zod";
 import type { ChatId, TalkFeatures } from "../../types.js";
 import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import { tokenPaste } from "../../schemes.js";
+import { pasted } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
@@ -195,15 +195,7 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
   const createBot: CreateTelegramBot = deps.createBot ?? ((token) => new Bot(token));
   const probeBotIdentity =
     deps.probeBotIdentity ?? ((token, signal) => pingTelegramIdentity(createBot, token, signal));
-  const botScheme = tokenPaste({
-    label: "Telegram bot token",
-    instructions: "Paste the bot token from @BotFather.",
-    // getMe ping: a 401 here means the pasted token is not accepted.
-    validate: async (token: string) => {
-      await createBot(token).api.getMe();
-    },
-  });
-  botScheme.setup = makeTelegramSetup({ probeBotIdentity });
+  const botScheme = pasted(makeTelegramSetup({ probeBotIdentity }));
 
   return {
     connectionKind: "telegram",

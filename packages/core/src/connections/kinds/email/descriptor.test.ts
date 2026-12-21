@@ -156,15 +156,6 @@ const validCred = (material: Partial<EmailInboxMaterial> = {}) => ({
 });
 
 describe("email descriptor shape", () => {
-  it("obtain() is setup-driven — throws, never prompts headlessly", async () => {
-    const desc = makeEmailDescriptor(makeDeps(makeProvider()));
-    await expect(
-      desc.auth.obtain({
-        prompt: () => Promise.reject(new Error("should not be called")),
-      }),
-    ).rejects.toThrow("grant driven by the connect setup");
-  });
-
   it("renew() always answers fix", async () => {
     const desc = makeEmailDescriptor(makeDeps(makeProvider()));
     await expect(desc.auth.renew(validCred())).resolves.toBe("needs-fix");

@@ -2,8 +2,8 @@
 //
 // Unlike the bot channel (kinds/telegram/descriptor.ts), this is a *user* session:
 // a single `session` grant holding a GramJS StringSession plus the account
-// identity fields (apiId/apiHash/phoneNumber/userId/…). There is no interactive
-// `obtain()`. The grant comes from the setup coroutine (`makeTelegramUserSetup`
+// identity fields (apiId/apiHash/phoneNumber/userId/…). The grant comes from
+// the setup coroutine (`makeTelegramUserSetup`
 // below): API credentials + phone number → phone code → optional 2FA password,
 // whose terminal return is the single ledger write of credential material +
 // identity profile. The transport core — connect, NewMessage streaming, the
@@ -129,7 +129,7 @@ export function telegramUserProfileFromSettings(
 }
 
 /**
- * A setup-driven session scheme: there is no headless `obtain()` — grant runs
+ * A setup-driven session scheme: grant runs
  * the interactive phone-code + optional 2FA login coroutine attached in
  * `makeTelegramUserDescriptor`, whose terminal return is the single
  * ledger write. `renew()` cannot refresh a user session without the guardian, so
@@ -137,9 +137,6 @@ export function telegramUserProfileFromSettings(
  */
 function telegramUserSession(): AuthScheme {
   return {
-    async obtain(): Promise<Credential> {
-      throw new Error("grant driven by the connection setup");
-    },
     async renew(): Promise<Credential | "needs-fix"> {
       return "needs-fix";
     },

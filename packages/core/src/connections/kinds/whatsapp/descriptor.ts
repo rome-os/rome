@@ -36,7 +36,6 @@ import type {
   AuthScheme,
   ConnectionDescriptor,
   Credential,
-  GuardianInteraction,
   ProfileDisplay,
   ProfileRecord,
   RuntimeKit,
@@ -73,14 +72,10 @@ export type WhatsAppSessionMaterial = WhatsAppAuthMaterial;
 
 /**
  * The `session` auth scheme: grant is driven by the setup attached
- * in `createWhatsAppDescriptor`, so `obtain()` must never run headlessly. A
- * linked session cannot renew without re-pairing, so renew() is "needs-fix".
+ * in `createWhatsAppDescriptor`. A linked session cannot renew without re-pairing, so renew() is "needs-fix".
  */
 export function whatsappSessionScheme(): AuthScheme {
   return {
-    async obtain(_interact: GuardianInteraction): Promise<Credential> {
-      throw new Error("grant driven by the connection setup");
-    },
     async renew(): Promise<Credential | "needs-fix"> {
       return "needs-fix";
     },

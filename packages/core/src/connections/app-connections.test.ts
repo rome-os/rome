@@ -81,9 +81,6 @@ function harness(
     connectionKind: "fake-docs",
     grant: "account",
     auth: {
-      async obtain() {
-        throw new Error("not used");
-      },
       async renew(credential) {
         return credential;
       },

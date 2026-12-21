@@ -22,7 +22,7 @@ import { DiscordAdapter, type GuildChannelInfo } from "./discord.js";
 import type { Commands } from "../../command.js";
 import type { SetupFn } from "../../setup/types.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import { tokenPaste } from "../../schemes.js";
+import { pasted } from "../../schemes.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
 import { directoryPage } from "../../directory-page.js";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
@@ -106,10 +106,6 @@ export interface DiscordDeps {
   /** The commands a Connection's bot offers as slash commands. Absent, it
    *  offers none. */
   commandsOf?: (connectionId: string) => Commands;
-  /** Injectable token validator so the connect route / tests can drive the
-   *  users/@me probe without hitting the network. Production pings the Discord
-   *  REST API; a 401/!ok means the pasted token is not accepted. */
-  validateToken?: (token: string) => Promise<void>;
   /** Injectable identity probe for the setup: validates the pasted
    *  token AND returns the bot's `users/@me` identity in one call. Production
    *  hits the Discord REST API (honoring the setup's abort signal so a cancel
@@ -119,16 +115,6 @@ export interface DiscordDeps {
     token: string,
     signal?: AbortSignal,
   ) => Promise<{ botId: string; botUsername: string }>;
-}
-
-/** Default `users/@me` probe: a non-ok response means the token is refused. */
-async function pingDiscordToken(token: string): Promise<void> {
-  const res = await fetch("https://discord.com/api/v10/users/@me", {
-    headers: { Authorization: `Bot ${token}` },
-  });
-  if (!res.ok) {
-    throw new Error("Invalid bot token — check the Discord Developer Portal");
-  }
 }
 
 /** Default identity probe: validate the token via `users/@me` and return the
@@ -233,15 +219,9 @@ function snapshotCursor(cursor: string | undefined): { token: string; offset: st
  * from index.ts where the repos exist.
  */
 export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
-  const validateToken = deps.validateToken ?? pingDiscordToken;
   const probeBotIdentity = deps.probeBotIdentity ?? pingDiscordIdentity;
 
-  const botScheme = tokenPaste({
-    label: "Discord bot token",
-    instructions: "Paste the bot token from the Discord Developer Portal.",
-    validate: validateToken,
-  });
-  botScheme.setup = makeDiscordSetup({ probeBotIdentity });
+  const botScheme = pasted(makeDiscordSetup({ probeBotIdentity }));
 
   return {
     connectionKind: "discord",
