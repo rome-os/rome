@@ -3559,6 +3559,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
               conciergeChatName: task.conciergeChat.name,
               main: task.conciergeChat.main,
             },
+            // The depth its next turn runs at, read back from its model and
+            // effort; null when they match no single depth.
+            taskDepth: (await deps.concierge?.taskDepthOf(sessionId).catch(() => null)) ?? null,
           }
         : {}),
     });

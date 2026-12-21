@@ -496,6 +496,12 @@
   },
   "composer": {
     "taskRunsAtHint": "Set by the task's depth. Ask the Concierge to change it.",
+    "taskRunsAtDepthHint": "{{depth}} depth. Ask the Concierge to change it.",
+    "taskDepth": {
+      "quick": "Quick",
+      "standard": "Standard",
+      "deep": "Deep"
+    },
     "placeholderDefault": "How can I help you today?",
     "lockedByCard": "Answer the card above to continue.",
     "placeholderInThread": "Message in thread",

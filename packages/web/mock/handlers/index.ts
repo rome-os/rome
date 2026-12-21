@@ -1530,6 +1530,7 @@ const chatSessions: ChatSession[] = [
     triggerKind: "concierge",
     kind: "task",
     savedReasoningEffort: "medium",
+    taskDepth: "standard",
   },
   // A task chat that is still working, for the chat list's Tasks section.
   {

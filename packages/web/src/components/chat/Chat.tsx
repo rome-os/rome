@@ -757,6 +757,7 @@ export function Chat({
     canChangeSettings,
     applySession,
     savedReasoningEffort,
+    taskDepth,
   } = useSessionIdentity(mainSessionId);
   // A main chat, the signed-in person's or another owner's, is never archived
   // or deleted, so its menu offers neither.
@@ -3727,6 +3728,7 @@ export function Chat({
                             ? {
                                 effort: chatEffort,
                                 model: nextModel ? modelDisplayName(nextModel) : undefined,
+                                depth: taskDepth,
                               }
                             : undefined
                         }

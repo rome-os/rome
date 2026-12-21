@@ -51,6 +51,8 @@ export interface ChatSession {
    * dashboard's; absent from an older server.
    */
   savedReasoningEffort?: string | null;
+  /** A task chat's depth, quick, standard or deep, when its model and effort tell it. */
+  taskDepth?: string | null;
   projectName: string;
   projectPath?: string | null;
   /** Folder on a rome-node device the chat works in, set when the chat was created. */

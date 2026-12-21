@@ -3,8 +3,10 @@ import { useTranslation } from "react-i18next";
 export interface TaskRunsAtProps {
   /** The model the task's next turn runs, as the model menu names it. */
   model: string;
-  /** The effort it runs at, as the effort menu names it. */
+  /** The effort it runs at, as the provider is asked for it, such as `medium`. */
   effort: string;
+  /** The task's depth, `quick`, `standard` or `deep`, when its model and effort tell it. */
+  depth: string | null;
 }
 
 /**
@@ -12,9 +14,12 @@ export interface TaskRunsAtProps {
  * the task's depth decides both, so they show as a plain label, not a menu.
  * docs/domains/agents.md#task-depth
  */
-export function TaskRunsAt({ model, effort }: TaskRunsAtProps) {
+export function TaskRunsAt({ model, effort, depth }: TaskRunsAtProps) {
   const { t } = useTranslation("chat");
-  const hint = t("composer.taskRunsAtHint");
+  const hint =
+    depth === "quick" || depth === "standard" || depth === "deep"
+      ? t("composer.taskRunsAtDepthHint", { depth: t(`composer.taskDepth.${depth}`) })
+      : t("composer.taskRunsAtHint");
   return (
     <span
       data-task-runs-at

@@ -28,7 +28,6 @@ import {
   DEFAULT_PROJECT_NAME,
   DEFAULT_REASONING_EFFORT,
   LARGE_MODEL_OPTIONS,
-  REASONING_EFFORT_LABEL_KEYS,
 } from "@/lib/chat-constants";
 import { modelOptionLabel } from "@/lib/model-options";
 import type { TFunction } from "i18next";
@@ -195,7 +194,7 @@ export interface ChatComposerProps {
   // own when it stores one. Unset, the menus edit the chat's model and the
   // dashboard's effort.
   // `model` names the model its next turn runs, when the chat's read says.
-  taskRunsAt?: { effort: ReasoningEffort; model?: string };
+  taskRunsAt?: { effort: ReasoningEffort; model?: string; depth?: string | null };
   // The effort menu takes no pick, as while an open chat is still read.
   effortLocked?: boolean;
   // Seed for the draft project name. Honored once at mount and again when it
@@ -1147,7 +1146,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
             {taskRunsAt ? (
               <TaskRunsAt
                 model={taskRunsAt.model ?? runsOnModel(chatModelSelection?.value, autoModelName, t)}
-                effort={t(REASONING_EFFORT_LABEL_KEYS[reasoningEffort])}
+                effort={reasoningEffort}
+                depth={taskRunsAt.depth ?? null}
               />
             ) : null}
             {showModelSelector && !taskRunsAt && (
