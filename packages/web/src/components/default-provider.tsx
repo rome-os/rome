@@ -147,7 +147,7 @@ export function MakeDefaultProviderButton({
                   disabled={decision.fetchStatus !== "idle"}
                   onClick={() => void decision.refetch()}
                 >
-                  {t("common.retry")}
+                  {t("page.retry")}
                 </Button>
               </div>
             )}
