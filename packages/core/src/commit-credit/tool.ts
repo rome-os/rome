@@ -102,14 +102,16 @@ async function answer(author: CommitAuthor, deps: CommitCreditToolDeps): Promise
       if (author.why === "several_people") {
         return `Commits in this turn name Rome as author: the turn holds several people's messages. ${ROME_IS_AUTHOR} In a pull request, write "Requested through Rome by" and the names the chat shows for each of them.`;
       }
+      // A member who keeps their name off commits is named nowhere.
+      if (author.why === "declined") {
+        return `Commits in this turn name Rome as author: the person who asked keeps their name off commits. ${ROME_IS_AUTHOR} In a pull request, write "Requested through Rome." in its description, and name no one.`;
+      }
       const name = author.personId ? await deps.nameOf(author.personId) : null;
       const who = name ?? "the person who asked, by the name the chat shows";
       const why =
-        author.why === "declined"
-          ? "the person who asked keeps their name off commits"
-          : author.why === "undecided"
-            ? "the person who asked has not connected their GitHub account"
-            : "the person who asked has no GitHub account on this Rome";
+        author.why === "undecided"
+          ? "the person who asked has not connected their GitHub account"
+          : "the person who asked has no GitHub account on this Rome";
       const base = `Commits in this turn name Rome as author: ${why}. ${ROME_IS_AUTHOR} In a pull request, write "Requested by ${who} through Rome." in its description.`;
       if (author.why !== "undecided" || !author.personId) return base;
       const asked = await deps.choices.markAsked(author.personId);

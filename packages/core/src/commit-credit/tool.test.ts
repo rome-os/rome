@@ -64,9 +64,10 @@ describe("commit_credit", () => {
     expect(group.first).not.toContain("https://");
   });
 
-  it("never asks someone who said no", async () => {
+  it("never names or asks someone who keeps their name off commits", async () => {
     const { first } = await call({ kind: "rome", why: "declined", personId: "mei" });
-    expect(first).toContain('"Requested by Mei through Rome."');
+    expect(first).toContain('"Requested through Rome."');
+    expect(first).not.toContain("Mei");
     expect(first).not.toContain("first time");
   });
 
