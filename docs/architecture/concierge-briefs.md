@@ -57,7 +57,7 @@ Within one lifecycle, turning mail alerts off survives authorization refresh, re
 
 ## Migration and recovery
 
-The migration saves the source preferences, connection offers and routine trigger/enabled state before old digest synchronization runs. It seeds existing mailbox lifecycles conservatively. An old owner with no reliable schedule evidence stays paused.
+The migration saves the source preferences, connection offers and routine trigger/enabled state before old digest synchronization runs. It seeds existing mailbox lifecycles conservatively. The guardian starts with briefs on unless a saved plan or routine says otherwise. The age of the instance does not change that default. Rome records explicit pauses. If the guardian has a paused daily routine with no record of a choice or digest schedule, Rome asks once in the main chat. Silence keeps the pause.
 
 A daily legacy cadence maps to one routine containing its explicitly enabled occurrences. Evening-only legacy cadence stays on the legacy path, so its overnight backlog remains reachable. Paused routines stay paused. Custom times, time zones and fixed/floating modes survive. More than two times, two times in one half of the day, or an unsupported recurrence retain the legacy digest path rather than guessing consent.
 

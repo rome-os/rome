@@ -6,7 +6,7 @@ import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-fol
 import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.js";
 import { runWithSessionActor, withoutSessionActor } from "../access/session-actor.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
-import { prepareConciergeBriefs } from "./brief-install.js";
+import { type BriefInstallDeps, prepareConciergeBriefs } from "./brief-install.js";
 import { BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
 import type { ConciergeService, SystemTurnOptions } from "./service.js";
 import type { Action } from "../apps/actions/types.js";
@@ -59,7 +59,10 @@ async function setup(existing = false, chats: { id: string; owner: string }[] = 
     statuses: new Map(),
     calendarZones: [] as (string | undefined)[],
   };
+  const sayAsRome = rs.fn<ConciergeService["sayAsRome"]>(async () => "notice");
   const service = {
+    sayAsRome,
+    language: async () => "zh-CN",
     briefPublisher: null,
     briefSchedules: null,
     deliverImportant: null,
@@ -106,7 +109,7 @@ async function setup(existing = false, chats: { id: string; owner: string }[] = 
       return true;
     },
   } as unknown as ConciergeService;
-  const prepared = await prepareConciergeBriefs(service, {
+  const deps: BriefInstallDeps = {
     settings: {
       get: (async (key: string) => settings.get(key) ?? null) as never,
       set: async (key, value) => {
@@ -132,7 +135,9 @@ async function setup(existing = false, chats: { id: string; owner: string }[] = 
       pool.calendarZones.push(context.timeZone);
       return pool.calendar;
     },
-  });
+  };
+  const boot = () => prepareConciergeBriefs(service, deps);
+  const prepared = await boot();
   await prepared.apply();
   const fire = (slot = "morning") =>
     actions
@@ -151,29 +156,78 @@ async function setup(existing = false, chats: { id: string; owner: string }[] = 
     fire,
     prepared,
     actions,
+    sayAsRome,
+    restart: async () => (await boot()).apply(),
   };
 }
 
 describe("proactive brief installation and exits", () => {
-  it("leaves ambiguous old owners paused and never opens an empty new-owner turn", async () => {
+  it("starts guardian briefs on an upgrade without opting existing mailboxes in", async () => {
     const old = await setup(true);
     expect(old.settings.get("mailAutoFollow:guardian:legacy-gmail")).toMatchObject({
       outcome: "legacy",
     });
     expect((await old.routines.findByKey(briefRoutineKey("guardian", "morning")))?.enabled).toBe(
-      false,
+      true,
     );
+    expect(old.sayAsRome).not.toHaveBeenCalled();
+  });
+  it("never opens an empty new-owner turn", async () => {
     const fresh = await setup();
     await fresh.fire();
     expect(fresh.turns).toHaveLength(0);
     expect(fresh.messages.size).toBe(0);
+  });
+  it("asks once about an unexplained pause without resuming or changing the times", async () => {
+    const s = await setup(true);
+    await s.service.briefSchedules!.configure("guardian", false, ["07:30"]);
+    const state = s.settings.get("conciergeBriefs") as {
+      owners: { guardian: { pausedByOwner?: boolean } };
+    };
+    delete state.owners.guardian.pausedByOwner;
+    await s.restart();
+    await s.restart();
+    expect(s.sayAsRome).toHaveBeenCalledTimes(1);
+    expect(s.sayAsRome).toHaveBeenCalledWith(
+      "main",
+      expect.objectContaining({ content: expect.stringContaining("开启") }),
+      expect.any(String),
+    );
+    expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toMatchObject({
+      enabled: false,
+      trigger: { localTime: "07:30" },
+    });
+  });
+  it("preserves a paused routine even if the saved plan is missing", async () => {
+    const s = await setup();
+    await s.service.briefSchedules!.configure("guardian", false, ["07:15", "19:30"]);
+    s.settings.delete("conciergeBriefs");
+    await s.restart();
+    expect(await s.service.briefSchedules!.configure("guardian", undefined)).toEqual({
+      enabled: false,
+      times: ["07:15", "19:30"],
+    });
+    expect(s.sayAsRome).toHaveBeenCalledTimes(1);
+  });
+  it("keeps a requested pause across time changes and restarts without asking", async () => {
+    const s = await setup();
+    await s.service.briefSchedules!.configure("guardian", false);
+    await s.service.briefSchedules!.configure("guardian", undefined, ["08:30"]);
+    await s.restart();
+    expect(s.sayAsRome).not.toHaveBeenCalled();
+    expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toMatchObject({
+      enabled: false,
+      trigger: { localTime: "08:30" },
+    });
   });
   it("makes a brief routine at boot only for the guardian, not for other chat owners", async () => {
     const s = await setup(true, [
       { id: "main", owner: "guardian" },
       { id: "ann-main", owner: "visitor:ann" },
     ]);
-    expect(await s.routines.findByKey(briefRoutineKey("guardian"))).not.toBeNull();
+    expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toMatchObject({
+      enabled: true,
+    });
     expect(await s.routines.findByKey(briefRoutineKey("visitor:ann"))).toBeNull();
     // Mail follows stay seeded for every owner who had a chat.
     expect(s.settings.get("mailAutoFollow:visitor:ann:legacy-gmail")).toMatchObject({

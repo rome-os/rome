@@ -18,12 +18,24 @@ export const briefRoutineKey = (owner: string, _oldSlot?: "morning" | "evening")
 const DEFAULT_TIMES = ["09:00", "18:00"];
 
 type RoutineRow = NonNullable<Awaited<ReturnType<RoutinesRepository["findById"]>>>;
+function routineTimes(row: RoutineRow): string[] | null {
+  const trigger = row.trigger as ScheduleTrigger;
+  try {
+    return trigger.type === "schedule" && !trigger.date && trigger.rrule
+      ? dailyClockTimes(trigger.rrule, trigger.localTime)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 type OldRoutine = { id: string; key: string; enabled: boolean; trigger: unknown };
 interface OwnerMigration {
   phase: "planned" | "active" | "legacy";
   times: string[];
   enabled: boolean;
   ownerZone: string;
+  pausedByOwner?: boolean;
   pinned?: boolean;
   trigger?: ScheduleTrigger;
   old: OldRoutine[];
@@ -172,8 +184,16 @@ export class ConciergeBriefSchedules {
       const known = new Map(owners.map((item) => [item.owner, item.existing]));
       for (const owner of grouped.keys()) if (!known.has(owner)) known.set(owner, true);
       for (const [owner, existing] of known) {
-        if (!state.owners[owner])
-          state.owners[owner] = await this.plan(owner, existing, grouped.get(owner) ?? []);
+        if (state.owners[owner]) continue;
+        const plan = await this.plan(owner, existing, grouped.get(owner) ?? []);
+        // A surviving routine is evidence of a schedule even if its settings are missing.
+        const live = rows.find((row) => row.key === briefRoutineKey(owner));
+        if (!plan.old.length && live?.actionName === BRIEF_ACTION) {
+          plan.phase = "active";
+          plan.enabled = live.enabled ?? true;
+          plan.times = routineTimes(live) ?? plan.times;
+        }
+        state.owners[owner] = plan;
       }
       await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
       return state;
@@ -191,20 +211,16 @@ export class ConciergeBriefSchedules {
   ): Promise<boolean> {
     let removedAll = true;
     for (const [owner, migration] of Object.entries(state.owners)) {
-      if (owner === "guardian" || migration.phase !== "active" || migration.old.length) continue;
+      if (
+        owner === "guardian" ||
+        migration.phase !== "active" ||
+        migration.old.length ||
+        migration.pausedByOwner
+      )
+        continue;
       const row = rows.find((item) => item.key === briefRoutineKey(owner));
       if (!row || row.actionName !== BRIEF_ACTION || row.enabled) continue;
-      const trigger = row.trigger as ScheduleTrigger;
-      let times: string[] | null = null;
-      try {
-        times =
-          trigger.type === "schedule" && !trigger.date && trigger.rrule
-            ? dailyClockTimes(trigger.rrule, trigger.localTime)
-            : null;
-      } catch {
-        times = null;
-      }
-      if (times?.join() !== DEFAULT_TIMES.join()) continue;
+      if (routineTimes(row)?.join() !== DEFAULT_TIMES.join()) continue;
       // Deleting a routine deletes its run history, which turning on would not bring back.
       if ((await this.deps.routineRuns.findByRoutineId(row.id, { limit: 1 })).length) continue;
       await this.deps.engine.deactivate(row.id);
@@ -285,7 +301,7 @@ export class ConciergeBriefSchedules {
           "A morning occurrence is required; choose at most one morning and one evening time",
         );
     }
-    // Briefs stay off, with no routine, until their owner turns them on.
+    // A pause or time change alone must not create a missing routine.
     if (
       enabled !== true &&
       (await this.state())?.owners[owner]?.phase !== "legacy" &&
@@ -309,6 +325,7 @@ export class ConciergeBriefSchedules {
           await this.deps.routines.update(old.id, { enabled: false });
           old.enabled = false;
         }
+        migration.pausedByOwner = true;
         await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
         return { enabled: false, times: [] };
       }
@@ -335,6 +352,7 @@ export class ConciergeBriefSchedules {
       if (updated.enabled) await this.deps.engine.activate(toRoutine(updated));
       migration.times = nextTimes;
       migration.enabled = nextEnabled;
+      if (enabled !== undefined) migration.pausedByOwner = !enabled;
       await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
       return {
         enabled: nextEnabled,

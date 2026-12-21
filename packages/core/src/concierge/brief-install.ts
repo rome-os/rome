@@ -36,6 +36,25 @@ export interface BriefInstallDeps {
   stoppedChats?: BriefSourceDeps["stoppedChats"];
 }
 
+async function askAboutPausedBriefs(
+  service: ConciergeService,
+  settings: BriefInstallDeps["settings"],
+) {
+  const key = "conciergeBriefPauseAsked:guardian";
+  if (await settings.get(key)) return;
+  const chatId = await service.ensureChatId("guardian");
+  const id = "brief-pause-question:1:guardian";
+  // A restart can fall between the message and the flag, even across a language change.
+  if (!(await service.deps.webchatRepo.getReplyTarget(chatId, id))) {
+    const language = await service.language();
+    const content = language?.startsWith("zh")
+      ? "每日简报目前已暂停。要按原来的时间开启吗？回复「开启每日简报」即可。不回复就保持暂停。"
+      : "Daily briefs are paused. Want to turn them on at the same times? Reply “Turn on daily briefs” or leave them paused by doing nothing.";
+    await service.sayAsRome(chatId, { type: "text", content }, id);
+  }
+  await settings.set(key, true);
+}
+
 /** Installs only proactive briefs. Dream and a shared external-data layer are outside this feature. */
 export async function prepareConciergeBriefs(
   service: ConciergeService,
@@ -54,7 +73,7 @@ export async function prepareConciergeBriefs(
   const newInstance = !(await deps.settings.get("system.lastBootedVersion")) && chats.length === 0;
   // Everyone else, admins included, gets a routine when they turn briefs on.
   // Owners of legacy digests are found by prepare itself.
-  const migration = await schedules.prepare([{ owner: "guardian", existing: !newInstance }]);
+  const migration = await schedules.prepare([{ owner: "guardian", existing: false }]);
   if (!migration.mailLifecycleSeeded) {
     if (!newInstance) {
       const existingOwners = new Set<string>(["guardian"]);
@@ -298,6 +317,15 @@ export async function prepareConciergeBriefs(
         await runtime.reconcile(
           localBriefContext(owner, "morning", await deps.timezone(owner), Date.now()),
         );
+      }
+      const guardian = state.owners.guardian;
+      if (guardian?.phase === "active" && !guardian.old.length && !guardian.pausedByOwner) {
+        const row = await deps.routines.findByKey(briefRoutineKey("guardian"));
+        if (row?.actionName === BRIEF_ACTION && !row.enabled) {
+          await askAboutPausedBriefs(service, deps.settings).catch((error) =>
+            log.warn("could not ask about paused briefs", { error: String(error) }),
+          );
+        }
       }
       for (const [owner, migration] of Object.entries(state.owners)) {
         if (migration.phase !== "active" || migration.old.length === 0) continue;
