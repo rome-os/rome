@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Card } from "@/components/ui/card";
+import { useSettingsPrerender } from "@/lib/settings-prerender";
 
 /** The first letter or digit of a name's first two words, as Discord and
  *  Slack mark a community that has no icon: "Rome (Ray's Lab)" is "RR". */
@@ -15,9 +16,10 @@ function initials(name: string): string {
 
 /** A community's mark: its icon, or its initials until one loads. */
 function CommunityMark({ name, icon }: { name: string; icon: string | null }) {
+  const prerendering = useSettingsPrerender();
   return (
     <Avatar className="size-9 rounded-8 after:rounded-8">
-      {icon && <AvatarImage src={icon} alt="" className="rounded-8" />}
+      {icon && !prerendering && <AvatarImage src={icon} alt="" className="rounded-8" />}
       <AvatarFallback className="rounded-8 text-aux">{initials(name) || "?"}</AvatarFallback>
     </Avatar>
   );

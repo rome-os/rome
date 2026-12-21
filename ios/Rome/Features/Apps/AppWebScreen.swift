@@ -88,6 +88,12 @@ struct AppWebScreen: View {
                     }
                     .onDisappear {
                         workspace.settingsWeb.close(settingsPresentation)
+                        if settingsPage != nil {
+                            Task {
+                                guard model.workspace === workspace, !model.sessionExpired else { return }
+                                await workspace.refreshAfterWebSettings()
+                            }
+                        }
                         settingsPage = nil
                     }
                     .onChange(of: settingsPage?.closeRequested) { _, close in

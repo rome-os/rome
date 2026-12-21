@@ -74,8 +74,11 @@ internal class SettingsWeb(
     private val scope: CoroutineScope,
     private val aiAccountRevision: () -> Int,
     private val onCoverChanged: (Boolean) -> Unit,
+    private val onDismissed: () -> Unit,
 ) {
-    class Opening(val url: HttpUrl)
+    class Opening(val url: HttpUrl) {
+        var destination: HttpUrl = url
+    }
 
     private enum class Phase { Warming, Prepared, Routing, Presented, Direct }
 
@@ -95,7 +98,6 @@ internal class SettingsWeb(
     private var preparedAccountRevision = 0
     private var preparedDashboardRevision = 0
     private var document: String? = null
-    private var currentUrl: HttpUrl? = null
     private var startedAt = 0L
     private var openedAt = 0L
     private var mode = "direct"
@@ -186,10 +188,11 @@ internal class SettingsWeb(
     }
 
     fun didClose(closed: Opening) {
-        if (opening !== closed || shown != null) return
+        if (disposed || opening !== closed || shown != null) return
         opening = null
         dropView()
         onCoverChanged(false)
+        onDismissed()
     }
 
     fun back() {
@@ -197,7 +200,7 @@ internal class SettingsWeb(
     }
 
     fun retry() {
-        val url = currentUrl ?: opening?.url ?: return
+        val url = opening?.destination ?: return
         recovered = false
         openedAt = SystemClock.elapsedRealtime()
         mode = "reload"
@@ -274,7 +277,6 @@ internal class SettingsWeb(
         readOnlyView = null
         phase = null
         document = null
-        currentUrl = null
         preparedToken = null
         canGoBack = false
         if (web != null) {
@@ -289,6 +291,7 @@ internal class SettingsWeb(
 
     private fun startDirect(url: HttpUrl, rendererExited: Boolean = false) {
         dropView(rendererExited)
+        opening?.destination = url
         failed = false
         loading = true
         val web = makeView(Phase.Direct)
@@ -404,7 +407,7 @@ internal class SettingsWeb(
 
     private fun reveal(web: WebView) {
         phase = Phase.Presented
-        currentUrl = web.url?.let { settingsUrl(it, origin) }
+        web.url?.let { settingsUrl(it, origin) }?.let { opening?.destination = it }
         readOnlyView = null
         loading = false
         canGoBack = web.canGoBack()
@@ -431,8 +434,7 @@ internal class SettingsWeb(
             !recovered && (phase != Phase.Direct || rendererExited) -> {
                 recovered = true
                 mode = "fallback"
-                val url = if (phase == Phase.Presented) currentUrl ?: request.url else request.url
-                startDirect(url, rendererExited)
+                startDirect(request.destination, rendererExited)
             }
             else -> {
                 dropView(rendererExited)
@@ -541,13 +543,15 @@ internal class SettingsWeb(
         override fun doUpdateVisitedHistory(web: WebView, url: String, isReload: Boolean) {
             if (view !== web) return
             canGoBack = web.canGoBack()
-            currentUrl = settingsUrl(url, origin)
-            if (readOnlyView !== web && shown != null && currentUrl?.fragment == "rome-close-settings") {
-                close()
-                return
+            val target = settingsUrl(url, origin)
+            if (readOnlyView !== web && shown != null && target != null) {
+                if (target.fragment == "rome-close-settings") {
+                    close()
+                    return
+                }
+                opening?.destination = target
             }
             if (phase != Phase.Presented) return
-            val target = currentUrl
             if (target?.encodedPath?.startsWith("/settings/connections") == true) {
                 openedAt = SystemClock.elapsedRealtime()
                 mode = "in-page"

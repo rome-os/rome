@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link2, Lock } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Card } from "@/components/ui/card";
+import { useSettingsPrerender } from "@/lib/settings-prerender";
 import { cn } from "@/lib/utils";
 import { slotCardCopy } from "@/lib/connection-capability-copy";
 import type { ConnectionSlot } from "@/lib/connection-cards";
@@ -105,6 +106,7 @@ export function ConnectionSlotCard({
 }: ConnectionSlotCardProps) {
   const { t } = useTranslation("settings");
   const bare = useContext(SoleSlotContext);
+  const prerendering = useSettingsPrerender();
   const connected = state === "connected";
   const copy = slotCardCopy(service, slot, identityTitle != null);
 
@@ -140,7 +142,7 @@ export function ConnectionSlotCard({
       >
         {connected ? (
           <Avatar key={avatarUrl ?? "fallback"} className="size-9">
-            {avatarUrl && <AvatarImage src={avatarUrl} alt="" />}
+            {avatarUrl && !prerendering && <AvatarImage src={avatarUrl} alt="" />}
             <AvatarFallback className="bg-surface-muted text-surface-muted-foreground">
               <Link2 className="size-4" aria-hidden />
             </AvatarFallback>

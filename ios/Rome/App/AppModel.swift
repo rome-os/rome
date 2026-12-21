@@ -173,6 +173,13 @@ final class Workspace {
         } catch {}
     }
 
+    func refreshAfterWebSettings() async {
+        guard backend.account.isCurrent else { return }
+        async let role: Void = readRole()
+        async let tools: Void = aiModel.refresh()
+        _ = await (role, tools)
+    }
+
     /// Who this session was last time on this instance, shown at once on a
     /// cached launch until `/auth/me` answers.
     func restore(_ kept: KeptIdentity) {

@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render as renderView,
@@ -13,6 +14,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import i18n from "@/i18n";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
+import { prepareSettingsPrerender } from "@/lib/settings-prerender";
 
 function render(ui: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -23,8 +25,14 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
+const originalLocation = window.location.href;
+
 afterEach(() => {
   cleanup();
+  window.dispatchEvent(new Event("rome:settings-open"));
+  window.history.replaceState(null, "", originalLocation);
+  delete document.documentElement.dataset.romeSettingsPrerender;
+  delete document.documentElement.dataset.romeSettingsPrerenderRouting;
   rs.restoreAllMocks();
 });
 
@@ -33,6 +41,27 @@ function ok(json: unknown): Response {
 }
 
 describe("AI Tools refresh", () => {
+  it.each([true, false])("opens prepared General after an initial failure=%s", async (failed) => {
+    rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeAndroid/1");
+    window.history.replaceState(null, "", "/settings/general?romePrerender=1");
+    prepareSettingsPrerender();
+    let reads = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) !== "/api/ai-tools/status") return ok({});
+      reads += 1;
+      if (failed && reads === 1) return new Response(null, { status: 503 });
+      return ok({ codex: { loggedIn: true, authMode: "chatgpt" } });
+    });
+    render(<AiToolsPanel />);
+    if (failed) await screen.findAllByText("Not connected");
+    else await screen.findByText("Connected");
+    expect(reads).toBe(1);
+
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(reads).toBe(failed ? 2 : 1);
+  });
+
   it.each([
     [true, "chatgpt", true],
     [true, "apikey", false],

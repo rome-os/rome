@@ -57,6 +57,21 @@ import Testing
         #expect(!SettingsWebPage.failsSettingsLoad(status: 503, preparing: false, directSettings: false))
     }
 
+    @Test func returningFromWebSettingsRefreshesTheNativeSummaries() async {
+        let backend = FakeBackend()
+        let drafts = DraftStore(root: FileManager.default.temporaryDirectory.appending(path: "rome-web-settings-\(UUID().uuidString)/Drafts"), instance: "test")
+        let workspace = Workspace(backend: backend, instanceName: "Test", host: "test", accountLabel: "Before", drafts: drafts)
+        backend.aiStatus = AIToolsStatus(defaultProvider: .init(provider: .anthropic))
+        await workspace.aiModel.refresh()
+        #expect(workspace.aiModel.defaultProvider == .anthropic)
+
+        backend.identity = .success(AccountIdentity(name: "After"))
+        backend.aiStatus = AIToolsStatus(defaultProvider: .init(provider: .openai))
+        await workspace.refreshAfterWebSettings()
+        #expect(workspace.accountLabel == "After")
+        #expect(workspace.aiModel.defaultProvider == .openai)
+    }
+
     @Test func aPreparedNavigationMayCompleteAtItsCanonicalRoute() {
         let target = "/settings/connections/github?installed=1"
         let canonical = "/settings/connections/github_app?installed=1"

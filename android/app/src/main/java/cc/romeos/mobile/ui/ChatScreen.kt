@@ -114,7 +114,12 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val settingsWeb = remember(workspace, context) {
-        SettingsWeb(context, workspace.api.session, workspace.webSettingsSupport, scope, { workspace.aiModel.accountRevision }, workspace::coverWithWebSettings)
+        SettingsWeb(
+            context, workspace.api.session, workspace.webSettingsSupport, scope,
+            aiAccountRevision = { workspace.aiModel.accountRevision },
+            onCoverChanged = workspace::coverWithWebSettings,
+            onDismissed = workspace::refreshAfterWebSettings,
+        )
     }
     val phase by app.phase.collectAsStateWithLifecycle()
     val update by app.romeUpdate.status.collectAsStateWithLifecycle()

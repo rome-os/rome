@@ -225,10 +225,12 @@ class Workspace(
         readAccount()
     }
 
-    private fun readAccount() {
-        if (closed || _account.value != null || accountRead?.isActive == true) return
+    private fun readAccount(refresh: Boolean = false) {
+        if (closed || (!refresh && (_account.value != null || accountRead?.isActive == true))) return
+        accountRead?.cancel()
         accountRead = scope.launch {
             val identity = runCatching { api.account() }.getOrNull()
+            ensureActive()
             if (!closed && identity != null) _account.value = identity
         }
     }
@@ -476,6 +478,12 @@ class Workspace(
     fun openSettings() {
         setSettings(listOf(SettingsPage.Main))
         if (_release.value == null) scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
+        aiModel.refreshSoon()
+    }
+
+    fun refreshAfterWebSettings() {
+        if (closed || !api.session.isOpen.value) return
+        readAccount(refresh = true)
         aiModel.refreshSoon()
     }
 

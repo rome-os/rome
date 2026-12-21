@@ -78,6 +78,7 @@ class WorkspaceLifecycleTest {
     @Volatile private var tasksCode = 200
     @Volatile private var voiceReply = json("""{"available":false}""")
     @Volatile private var accountReply = json("{}", 503)
+    @Volatile private var aiToolsReply = json("{}")
     @Volatile private var holdVoice: CountDownLatch? = null
     @Volatile private var liveListener: WebSocketListener? = null
 
@@ -97,6 +98,7 @@ class WorkspaceLifecycleTest {
                 }
                 return when {
                     path == "/api/auth/me" -> accountReply
+                    path == "/api/ai-tools/status" -> aiToolsReply
                     path == "/api/voice-input" -> {
                         gate?.await(10, TimeUnit.SECONDS)
                         reply
@@ -193,6 +195,28 @@ class WorkspaceLifecycleTest {
         front.value = true
         runCurrent()
         assertEquals(2, count("/api/auth/me"))
+        space.close()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun returningFromWebSettingsRefreshesTheNativeSummaries() = runTest {
+        accountReply = json("""{"kind":"guardian","displayName":"Before"}""")
+        aiToolsReply = json("""{"defaultProvider":{"provider":"anthropic"}}""")
+        val api = InstanceApi(session(), callDispatcher = StandardTestDispatcher(testScheduler))
+        val space = Workspace("Mine", api, backgroundScope, front = front)
+        space.live.pause()
+        space.load()
+        space.openSettings()
+        runCurrent()
+        assertEquals("Before", space.account.value?.name)
+        assertEquals("anthropic", space.aiModel.state.value.defaultProvider)
+
+        accountReply = json("""{"kind":"guardian","displayName":"After"}""")
+        aiToolsReply = json("""{"defaultProvider":{"provider":"openai"}}""")
+        space.refreshAfterWebSettings()
+        runCurrent()
+        assertEquals("After", space.account.value?.name)
+        assertEquals("openai", space.aiModel.state.value.defaultProvider)
         space.close()
     }
 

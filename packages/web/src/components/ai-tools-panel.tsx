@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
   type ComponentProps,
   type ReactNode,
@@ -71,6 +72,7 @@ import {
 } from "@/hooks/use-default-provider";
 import { fetchJson } from "@/lib/fetch-json";
 import { usePatchAiToolsStatus, useReadAiToolsStatus } from "@/hooks/use-ai-tools-status";
+import { useSettingsPrerender } from "@/lib/settings-prerender";
 import { Textarea } from "@/components/ui/textarea";
 import { getApiErrorMessage } from "@/lib/api-error";
 import {
@@ -817,6 +819,8 @@ export function AiToolsPanel({
   const [savingAnthropicProvider, setSavingAnthropicProvider] = useState(false);
   const [anthropicProviderMessage, setAnthropicProviderMessage] = useState("");
   const [loadingStatus, setLoadingStatus] = useState(true);
+  const prerendering = useSettingsPrerender();
+  const retryOnReveal = useRef(prerendering);
   // The credits row waits for the first successful status only, since its
   // state depends on the ChatGPT login; a later re-read keeps it in place.
   const [statusLoaded, setStatusLoaded] = useState(false);
@@ -905,6 +909,12 @@ export function AiToolsPanel({
       });
     }
   }, [fetchStatus, fetchAnthropicProviders, fetchRomeCredits, fetchesRomeCredits]);
+
+  useEffect(() => {
+    if (prerendering || loadingStatus || !retryOnReveal.current) return;
+    retryOnReveal.current = false;
+    if (!statusLoaded) void fetchStatus();
+  }, [fetchStatus, loadingStatus, prerendering, statusLoaded]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {

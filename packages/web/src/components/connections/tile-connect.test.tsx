@@ -133,14 +133,14 @@ describe("TileConnect", () => {
     renderTile("google");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    await screen.findByRole("button", { name: "Connect Gmail" });
+    const connect = await screen.findByRole("button", { name: "Connect Gmail" });
+    await waitFor(() => expect(connect.hasAttribute("disabled")).toBe(false));
     expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
 
-    // The cancel's answer has landed: a next Connect starts afresh.
-    await waitFor(() => expect(server.requests.at(-1)).toBe("POST /api/setups/cid-1/cancel"));
-    fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
+    fireEvent.click(connect);
     await waitFor(() => expect(opened).toEqual(["https://broker/google", "https://broker/google"]));
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
