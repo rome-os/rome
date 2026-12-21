@@ -1,4 +1,10 @@
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+
+const warn = rs.hoisted(() => rs.fn());
+rs.mock("../../../../logger.js", () => ({
+  createLogger: () => ({ warn, info: rs.fn(), error: rs.fn(), debug: rs.fn() }),
+}));
+
 import {
   createClaudeLoginWatcher,
   stripAnsi,
@@ -23,6 +29,35 @@ afterEach(() => {
     watcher.dispose();
   }
   rs.useRealTimers();
+});
+
+describe("claude login watcher, when the code prompt shows with no link read", () => {
+  beforeEach(() => warn.mockClear());
+
+  it("warns once with the link's host and path, never its token", () => {
+    const { events, watcher } = collect();
+    const link = "https://claude.ai/sign-in/start?t=secret-token-123";
+    watcher.push(`\x1b]8;id=a1;${link}\x07${link}\x1b]8;;\x07\r\r\n`);
+    watcher.push("\x1b[2GPaste\x1b[8Gcode\x1b[13Ghere\r\r\n");
+    watcher.push("\x1b[2GPaste\x1b[8Gcode\x1b[13Ghere\r\r\n");
+    expect(events).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][1]).toEqual({ host: "claude.ai", path: "/sign-in/start" });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-token");
+  });
+
+  it("warns with no link when the output shows none", () => {
+    const { watcher } = collect();
+    watcher.push("Paste code here if prompted\r\n");
+    expect(warn.mock.calls[0][1]).toEqual({ host: null, path: null });
+  });
+
+  it("stays quiet when the link was read", () => {
+    const { events, watcher } = collect();
+    watcher.push(URL_OUTPUT);
+    expect(events).toEqual([{ type: "auth_url", url: URL }]);
+    expect(warn).not.toHaveBeenCalled();
+  });
 });
 
 // The real shapes printed by the `claude /login` first-run wizard (an Ink TUI):
