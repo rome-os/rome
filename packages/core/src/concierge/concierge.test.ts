@@ -2520,6 +2520,23 @@ describe("Concierge tools", () => {
       expect(s.send.mock.calls.length - sends).toBe(1);
     });
 
+    it("takes up a task stopped before the follow-up came in", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      await s.service.stopTask(chatId, "guardian");
+      // The same clock reading for the stop and the follow-up.
+      const now = rs.spyOn(Date, "now").mockReturnValue(Date.now());
+      try {
+        s.inTurn("next");
+        guardianSays(s, { id: "g1", turnId: "next" }, "Go on");
+        const sent = await s.tool("chat_send", { chatId, text: "Go on", answers: "g1" });
+        expect(sent.isError).toBeFalsy();
+        expect((await s.taskRepo.get(chatId))?.stoppedAt).toBeNull();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it("keeps two titles that clip alike apart", async () => {
       const s = setup({ said: false });
       s.inTurn("ask");

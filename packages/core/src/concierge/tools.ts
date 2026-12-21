@@ -639,8 +639,7 @@ export async function buildConciergeTools(
 
   // The Concierge chat that owns task chat `chatId`, when another one than
   // this does.
-  const rowOwnedElsewhere = async (chatId: string) => {
-    const { chatId: here } = currentTurn();
+  const rowOwnedElsewhere = async (chatId: string, here = currentTurn().chatId) => {
     const found = await tasks.repo.getWithChat(chatId);
     return found && found.conciergeChat.id !== here ? found.conciergeChat : null;
   };
@@ -918,40 +917,27 @@ export async function buildConciergeTools(
     taskId: string,
     messageKey: string | undefined,
     send: () => Promise<void>,
-    {
-      keepOnFailure = false,
-      turn = currentTurn(),
-      locked = false,
-    }: {
-      keepOnFailure?: boolean;
-      turn?: { chatId: string; turnId: string };
-      locked?: boolean;
-    } = {},
+    turn: { chatId: string; turnId: string },
+    { keepOnFailure = false }: { keepOnFailure?: boolean } = {},
   ) => {
     if (!messageKey) return send();
+    // The caller holds the chat's start lock, so the link moves, the input
+    // goes and any rollback happen before any start reads the link.
     const { chatId, turnId } = turn;
     const target = { chatId, messageKey };
-    // The link moves, the input goes and any rollback is done under the
-    // chat's start lock, so a start never reads a link half-moved. A start
-    // holds the lock already.
-    const release = locked ? null : await service.lockStarts(chatId);
+    const before = await writeStatus("link", () => tasks.repo.linkMessage(taskId, target));
     try {
-      const before = await writeStatus("link", () => tasks.repo.linkMessage(taskId, target));
-      try {
-        await send();
-      } catch (error) {
-        // A failed first start keeps its task, made for the message, failed.
-        if (keepOnFailure) service.noteTurnTask(chatId, turnId, taskId);
-        else if (before) {
-          await writeStatus("unlink", () => tasks.repo.unlinkMessage(taskId, target, before));
-        }
-        throw error;
+      await send();
+    } catch (error) {
+      // A failed first start keeps its task, made for the message, failed.
+      if (keepOnFailure) service.noteTurnTask(chatId, turnId, taskId);
+      else if (before) {
+        await writeStatus("unlink", () => tasks.repo.unlinkMessage(taskId, target, before));
       }
-      // Made for the message by this turn only once it holds the message.
-      service.noteTurnTask(chatId, turnId, taskId);
-    } finally {
-      release?.();
+      throw error;
     }
+    // Made for the message by this turn only once it holds the message.
+    service.noteTurnTask(chatId, turnId, taskId);
   };
 
   // Stops a task: Rome keeps it stopped, and its task chat's running work stops.
@@ -1162,11 +1148,14 @@ export async function buildConciergeTools(
 
   // Points task chat `taskChatId` to `messageId`, its start message. Answers
   // the row, or null.
-  const pointTaskTo = async (taskChatId: string, messageId: string) => {
-    const { chatId } = currentTurn();
+  const pointTaskTo = async (
+    taskChatId: string,
+    messageId: string,
+    chatId = currentTurn().chatId,
+  ) => {
     const task = await tasks.repo.findBySession(taskChatId);
     // A task another Concierge chat owns stays where it is.
-    if (!task || (await rowOwnedElsewhere(task.id))) return null;
+    if (!task || (await rowOwnedElsewhere(task.id, chatId))) return null;
     await tasks.repo.setSourceMessage(task.id, chatId, messageId);
     return task;
   };
@@ -1965,7 +1954,8 @@ export async function buildConciergeTools(
                   async () => {
                     await sendInput(sender, chatId, brief, skill?.name, undefined, asking);
                   },
-                  { keepOnFailure: true, turn: { chatId: conciergeChatId, turnId }, locked: true },
+                  { chatId: conciergeChatId, turnId },
+                  { keepOnFailure: true },
                 );
               }
             } catch (error) {
@@ -2066,10 +2056,11 @@ export async function buildConciergeTools(
           // The turn this call came in, though a newer one may begin meanwhile.
           const entryTurn = currentTurn();
           const asking = askingDeviceOf(context.getThreadContext());
-          const enteredAt = Date.now();
           const chatId = requireString(args, "chatId");
           const chat = await taskChatHere(chatId);
           const task = await tasks.repo.findBySession(chatId);
+          // Read before any lock wait, to tell a stop from before this call.
+          const stoppedBefore = task?.stoppedAt?.getTime() ?? null;
           const text = requireString(args, "text");
           const depth = optionalEnum(args, "depth", TASK_DEPTHS);
           // The guardian message whose words go on. It shows working while
@@ -2087,8 +2078,9 @@ export async function buildConciergeTools(
           const unlock = relayed ? await service.lockStarts(entryTurn.chatId) : undefined;
           try {
             // A Stop or Done while it waited for the lock wins: nothing goes.
+            // One from before the call is taken up again below.
             const stoppedAt = task ? (await tasks.repo.get(task.id))?.stoppedAt : null;
-            if (stoppedAt && stoppedAt.getTime() >= enteredAt) {
+            if (stoppedAt && stoppedAt.getTime() !== stoppedBefore) {
               throw new Error(
                 "Not sent: the task was stopped while this follow-up waited. Tell the guardian, or start the work again if they ask.",
               );
@@ -2165,7 +2157,7 @@ export async function buildConciergeTools(
             let waits: FollowUpWait | null = null;
             try {
               if (task) {
-                await sendLinked(task.id, relayed, deliver, { turn: entryTurn, locked: true });
+                await sendLinked(task.id, relayed, deliver, entryTurn);
                 waits = waitsOf(chatId, landing);
                 // A scheduled task's later runs answer its own start message,
                 // so a follow-up moves none. One the task cannot read yet is
@@ -2179,15 +2171,15 @@ export async function buildConciergeTools(
                   // any follow-up to a scheduled task, which keeps its start
                   // message: the turn that takes it is the one that answers it.
                   if (landing && (landing.landed === "queued" || scheduled)) {
-                    if (!(await rowOwnedElsewhere(task.id))) {
+                    if (!(await rowOwnedElsewhere(task.id, entryTurn.chatId))) {
                       service.followUpWhenTaken(landing.inputId, {
                         taskId: task.id,
-                        chatId: currentTurn().chatId,
+                        chatId: entryTurn.chatId,
                         messageKey: relayed,
                         moveStart: !scheduled,
                       });
                     }
-                  } else if (!scheduled) await pointTaskTo(chatId, relayed);
+                  } else if (!scheduled) await pointTaskTo(chatId, relayed, entryTurn.chatId);
                 }
               } else {
                 await deliver();
@@ -2201,7 +2193,7 @@ export async function buildConciergeTools(
             const { moved } = depthMove;
             if (depth && moved) {
               log.info("concierge.task_depth", {
-                chatId: currentTurn().chatId,
+                chatId: entryTurn.chatId,
                 taskChatId: chatId,
                 via: "chat_send",
                 depth,
@@ -2215,7 +2207,7 @@ export async function buildConciergeTools(
             if (task && decided) {
               const now = (await tasks.repo.get(task.id)) ?? task;
               await tasks.repo.write(task.id, { note: withDecided(now.note, decided) });
-              log.info("concierge.decided", { chatId: currentTurn().chatId, taskChatId: chatId });
+              log.info("concierge.decided", { chatId: entryTurn.chatId, taskChatId: chatId });
             }
             // The line that tells the guardian which task took their message names it by this link.
             const link = taskLink(chat.name, chatId);
