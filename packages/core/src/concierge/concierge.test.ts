@@ -7530,6 +7530,39 @@ describe("Concierge provider recovery", () => {
       ),
     ).toMatchObject({ selectionId: "openai/gpt-6.2-sol" });
   });
+  it("moves from the model the gateway ran, not the stored one, on Rome credits", async () => {
+    const { s } = await prepared({ startEvents: false });
+    s.service.deps.defaults = { current: () => "rome_credits" };
+    await s.deps.webchatRepo.updateSessionLargeModelSelection(
+      CONCIERGE_CHAT,
+      "openai/gpt-6.3-astra",
+      "auto",
+    );
+    // The gateway serves no Astra, so the turn ran 6.2 Sol.
+    s.service.deps.codexLogin = () => ({
+      kind: "rome_credits",
+      credentialId: "c",
+      modelsServed: ["gpt-6.2-sol", "gpt-6-luna"],
+    });
+    (s.deps.agentSessionManager.find as ReturnType<typeof rs.fn>).mockReturnValue({
+      selectModel: rs.fn(),
+      selectModelForOneTurn: rs.fn(),
+      providerId: "openai",
+      runningModel: "gpt-6.2-sol",
+    });
+    expect(
+      await s.service.switchForModelLimit(
+        CONCIERGE_CHAT,
+        failure("Selected model is at capacity.", "openai"),
+      ),
+    ).toMatchObject({ selectionId: "openai/gpt-6-luna" });
+    expect(s.deps.webchatRepo.addBackendMessage).toHaveBeenLastCalledWith(
+      CONCIERGE_CHAT,
+      expect.any(String),
+      [expect.objectContaining({ fromModel: "gpt-6.2-sol", model: "gpt-6-luna" })],
+    );
+  });
+
   it("moves from the model a first turn ran when the chat recorded none", async () => {
     const { s } = await prepared({ startEvents: false });
     s.service.deps.defaults = { current: () => "openai" };
