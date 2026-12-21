@@ -23,7 +23,8 @@ class MessageSearch(
         val query: String = "",
         val hits: List<SearchHit> = emptyList(),
         val searching: Boolean = false,
-        val searched: Boolean = false,
+        /** The trimmed query that produced the displayed result, even while the field changes. */
+        val resultQuery: String? = null,
         val failed: Boolean = false,
     )
 
@@ -35,8 +36,9 @@ class MessageSearch(
         if (query == _state.value.query) return
         stop()
         val words = query.trim()
-        val hits = if (words.isEmpty()) emptyList() else _state.value.hits
-        _state.value = State(query = query, hits = hits, searched = hits.isNotEmpty())
+        _state.update {
+            if (words.isEmpty() || it.hits.isEmpty()) State(query = query) else it.copy(query = query)
+        }
         if (words.length >= MIN_LETTERS) {
             job = scope.launch {
                 delay(pause)
@@ -68,7 +70,7 @@ class MessageSearch(
         }
         // A blocking HTTP call can still throw after the user clears or replaces the query.
         currentCoroutineContext().ensureActive()
-        _state.update { it.copy(hits = hits.orEmpty(), searched = true, searching = false, failed = hits == null) }
+        _state.update { it.copy(hits = hits.orEmpty(), resultQuery = words, searching = false, failed = hits == null) }
     }
 
     companion object {

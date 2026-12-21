@@ -49,7 +49,7 @@ class MessageSearchTest {
         runCurrent()
         val state = search.state.value
         assertEquals(listOf("a"), state.hits.map { it.session.id })
-        assertTrue(state.searched)
+        assertEquals("prom", state.resultQuery)
         assertFalse(state.searching)
     }
 
@@ -89,13 +89,14 @@ class MessageSearchTest {
         server.answer("one", listOf(hit("a")))
         runCurrent()
         search.type("one two")
-        val waiting = MessageSearch.State(query = "one two", hits = listOf(hit("a")), searched = true)
+        val waiting = MessageSearch.State(query = "one two", hits = listOf(hit("a")), resultQuery = "one")
         assertEquals(waiting, search.state.value)
         advanceTimeBy(MessageSearch.PAUSE_MS + 1)
         assertEquals(listOf("one", "one two"), server.asked)
         assertEquals(waiting, search.state.value)
         server.answer("one two", listOf(hit("b")))
         runCurrent()
+        assertEquals("one two", search.state.value.resultQuery)
         assertEquals(listOf(hit("b")), search.state.value.hits)
     }
 
@@ -126,7 +127,7 @@ class MessageSearchTest {
         advanceTimeBy(MessageSearch.PAUSE_MS + 1)
         runCurrent()
         assertEquals(listOf("ab"), server.asked)
-        assertEquals(MessageSearch.State(query = "a", hits = listOf(hit("a")), searched = true), search.state.value)
+        assertEquals(MessageSearch.State(query = "a", hits = listOf(hit("a")), resultQuery = "ab"), search.state.value)
         search.type(" ")
         assertEquals(MessageSearch.State(query = " "), search.state.value)
     }
@@ -167,7 +168,7 @@ class MessageSearchTest {
         search.submit().join()
         assertTrue(search.state.value.failed)
         search.submit().join()
-        assertEquals(MessageSearch.State(query = "words", searched = true), search.state.value)
+        assertEquals(MessageSearch.State(query = "words", resultQuery = "words"), search.state.value)
         search.submit().join()
         assertEquals(listOf(hit("fresh")), search.state.value.hits)
     }

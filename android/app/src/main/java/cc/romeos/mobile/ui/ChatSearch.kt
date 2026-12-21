@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -130,9 +131,10 @@ fun SearchPage(
                 modifier = Modifier.focusRequester(focus),
             )
             val sub = MaterialTheme.colorScheme.onSurfaceVariant
+            val resultQuery = state.resultQuery
             when {
                 state.searching -> Centered { LoadingIndicator(Modifier.size(36.dp)) }
-                !state.searched -> Centered {
+                resultQuery == null -> Centered {
                     Text(stringResource(R.string.search_hint), fontSize = 15.sp, color = sub, textAlign = TextAlign.Center)
                 }
                 else -> Refreshable(onRefresh = search::submit) {
@@ -143,7 +145,7 @@ fun SearchPage(
                             Text(stringResource(R.string.search_none_hint), fontSize = 15.sp, color = sub, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                         }
                         else -> {
-                            val list = rememberLazyListState()
+                            val list = key(resultQuery) { rememberLazyListState() }
                             LaunchedEffect(list) {
                                 snapshotFlow { list.isScrollInProgress }.collect { if (it) focusManager.clearFocus() }
                             }
@@ -153,7 +155,7 @@ fun SearchPage(
                                 modifier = Modifier.fillMaxSize().navigationBarsPadding(),
                             ) {
                                 itemsIndexed(state.hits, key = { _, hit -> hit.session.id }) { index, hit ->
-                                    HitRow(hit, state.query, mainId, first = index == 0, last = index == state.hits.lastIndex, onClick = { onOpen(hit.session) })
+                                    HitRow(hit, resultQuery, mainId, first = index == 0, last = index == state.hits.lastIndex, onClick = { onOpen(hit.session) })
                                 }
                             }
                         }
