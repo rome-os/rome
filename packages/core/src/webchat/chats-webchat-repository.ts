@@ -298,12 +298,23 @@ export class ChatsWebChatRepository extends WebChatRepository {
    */
   protected override writeTraceBatch(input: TraceBatch, now = new Date()): number {
     const said = input.transcriptMessages ?? [];
-    const inChat = said.flatMap((message) => {
-      const standing = this.standingOf(message.sessionId);
-      return standing ? [{ message, standing }] : [];
+    const standings = said.map((message) => this.standingOf(message.sessionId));
+    // A chat on a connection holds only what was said on its platform, and
+    // what Rome said there. A turn's prompt there was recorded as it arrived,
+    // or was Rome's own input, such as a task's report: that one stays in the
+    // trace and is said by nobody (docs/domains/chats.md#message).
+    const unsaid = said.filter((message, i) => {
+      const platform = standings[i]?.place.chat.platform;
+      return message.role === "user" && platform !== undefined && platform !== WEBCHAT_PLATFORM;
     });
-    if (inChat.length === 0) return super.writeTraceBatch(input, now);
-    const own = said.filter((message) => !inChat.some((line) => line.message === message));
+    const inChat = said.flatMap((message, i) => {
+      const standing = standings[i];
+      return standing && !unsaid.includes(message) ? [{ message, standing }] : [];
+    });
+    if (inChat.length === 0 && unsaid.length === 0) return super.writeTraceBatch(input, now);
+    const own = said.filter(
+      (message) => !unsaid.includes(message) && !inChat.some((line) => line.message === message),
+    );
     // Prompt, trace, answer, at the times the base class gives them.
     const sayAll = (role: "user" | "assistant", at: Date) => {
       for (const { message, standing } of inChat) {
