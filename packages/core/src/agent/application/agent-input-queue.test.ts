@@ -318,7 +318,7 @@ describe("who an input turn acts for", () => {
   const visitor = { kind: "visitor", accountId: "acct-v" };
 
   function actorSetup() {
-    const startedWith: Array<{ actor?: object; askedByGuardian?: true }> = [];
+    const startedWith: Array<{ actor?: object; askedByGuardian?: true; tier?: string }> = [];
     const mixed: Array<[string, TurnActor | undefined]> = [];
     const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
     const queue = new AgentInputQueue(
@@ -353,7 +353,7 @@ describe("who an input turn acts for", () => {
     expect(s.mixed).toEqual([[a.turnId, undefined]]);
   });
 
-  it("keeps a community account as whom a mixed turn acts for when its input is steered in", async () => {
+  it("keeps a community account's input out of a team turn, for a turn of its own with limited tools", async () => {
     const s = actorSetup();
     const a = s.submit("a", guardian);
     await s.queue.beforeSend(a.turnId);
@@ -366,12 +366,31 @@ describe("who an input turn acts for", () => {
       account: { platform: "slack", id: "U-tao" },
       installationId: "i",
     };
-    s.submit("c", tao);
+    // Even sent "now", it neither joins nor stops the team's turn.
+    const c = s.submit("c", tao, "now");
+    expect(c.landed).toBe("queued");
     await tick();
-    expect(s.mixed).toEqual([
-      [a.turnId, undefined],
-      [a.turnId, tao],
-    ]);
+    expect(s.steer.mock.calls.map(([input]) => input.inputId)).toEqual(["b"]);
+    expect(s.mixed).toEqual([[a.turnId, undefined]]);
+    expect(s.startedWith[0]?.tier).toBe("team");
+    s.queue.finish(a.turnId, true);
+    await tick();
+    expect(s.startedWith).toHaveLength(2);
+    expect(s.startedWith[1]).toMatchObject({ actor: tao, tier: "community" });
+  });
+
+  it("keeps a team input out of a turn an outside event started", async () => {
+    const s = actorSetup();
+    const alert = s.queue.submit({ inputId: "alert", prompt: "alert" }, { tierSource: "event" });
+    await s.queue.beforeSend(alert.turnId);
+    s.queue.ready(alert.turnId);
+    expect(s.startedWith[0]?.tier).toBe("event");
+    s.submit("b", guardian);
+    await tick();
+    expect(s.steer).not.toHaveBeenCalled();
+    s.queue.finish(alert.turnId, true);
+    await tick();
+    expect(s.startedWith[1]).toMatchObject({ actor: guardian, tier: "team" });
   });
 
   it("starts a turn that bundles two people's inputs as acting for no one", async () => {
@@ -395,15 +414,21 @@ describe("who an input turn acts for", () => {
       installationId,
     });
     const tao = community("U-tao", "inst-1");
+    const ana = community("U-ana", "inst-1");
     const a = s.submit("a", tao);
-    // The stopped turn's input "a" is carried into the next one, ahead of the rest.
+    // The guardian's message waits; Ana's stops Tao's turn and starts the
+    // next one, which takes Tao's carried input with it.
     s.submit("b", guardian, "now");
-    s.submit("c", community("U-ana", "inst-1"), "now");
+    s.submit("c", ana, "now");
     s.queue.finish(a.turnId);
     await tick();
     expect(s.startedWith).toHaveLength(2);
     expect(s.startedWith[0]?.actor).toBe(tao);
-    expect(s.startedWith[1]?.actor).toBe(tao);
+    expect(s.startedWith[1]).toMatchObject({ actor: ana, tier: "community" });
+    // The guardian's message gets a turn of its own after it, with the team's tools.
+    s.queue.finish("turn-2", true);
+    await tick();
+    expect(s.startedWith[2]).toMatchObject({ actor: guardian, tier: "team" });
   });
 
   it("starts a bundled turn as the guardian's ask when any of its inputs is theirs", async () => {

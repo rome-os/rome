@@ -872,6 +872,51 @@ describe("AnthropicProvider", () => {
     await session.close();
   });
 
+  it("asks the builtin gate before each tool call, and denies a refused one", async () => {
+    const refusal = rs.fn(async (tool: string) => (tool === "Bash" ? "No shell here." : null));
+    const session = await new AnthropicProvider().openSession({
+      ...buildParams(),
+      builtinGate: { limited: () => true, refusal },
+    });
+    const [matcher] = queryMock.mock.calls[0]![0].options.hooks.PreToolUse;
+    const hook = matcher.hooks[0];
+    const signal = new AbortController().signal;
+    const preToolUse = (tool_name: string) => ({
+      hook_event_name: "PreToolUse",
+      tool_name,
+      tool_input: { command: "rome-node device" },
+      tool_use_id: "t1",
+      session_id: "s",
+      transcript_path: "",
+      cwd: "/",
+    });
+
+    expect(await hook(preToolUse("Bash"), "t1", { signal })).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: "No shell here.",
+      },
+    });
+    expect(await hook(preToolUse("WebSearch"), "t2", { signal })).toEqual({});
+    expect(refusal).toHaveBeenCalledWith("Bash", { command: "rome-node device" });
+    // Rome's own tools check the turn themselves, so the gate is not asked;
+    // another MCP server's tool is.
+    refusal.mockClear();
+    expect(await hook(preToolUse("mcp__actions__execute_action"), "t3", { signal })).toEqual({});
+    expect(refusal).not.toHaveBeenCalled();
+    await hook(preToolUse("mcp__chromium__navigate"), "t4", { signal });
+    expect(refusal).toHaveBeenCalledWith("mcp__chromium__navigate", expect.anything());
+
+    await session.close();
+  });
+
+  it("adds no hook without a builtin gate", async () => {
+    const session = await new AnthropicProvider().openSession(buildParams());
+    expect(queryMock.mock.calls[0]![0].options.hooks).toBeUndefined();
+    await session.close();
+  });
+
   it("attributes commits and PRs to Rome OS through SDK flag settings", async () => {
     const session = await new AnthropicProvider().openSession(buildParams());
 

@@ -66,8 +66,13 @@ function harness(
 ) {
   const messages = new Map<string, { chatId: string; parts: unknown[] }>();
   const settings = options.settings ?? new Map<string, unknown>();
-  const runs: Array<{ threadId: string; prompt: string; actor?: unknown; askedByGuardian?: true }> =
-    [];
+  const runs: Array<{
+    threadId: string;
+    prompt: string;
+    actor?: unknown;
+    tierSource?: unknown;
+    askedByGuardian?: true;
+  }> = [];
   const pushes: string[] = [];
   const pushedTo: string[] = [];
   const swaps: string[] = [];
@@ -175,6 +180,7 @@ function harness(
           threadId: params.threadId,
           prompt: params.prompt,
           ...(runOptions?.actor ? { actor: runOptions.actor } : {}),
+          ...(runOptions?.tierSource ? { tierSource: runOptions.tierSource } : {}),
           ...(runOptions?.askedByGuardian ? { askedByGuardian: true } : {}),
         });
         await options.onRun?.(params, failures);
@@ -330,6 +336,8 @@ describe("automatic recovery, the same in every chat", () => {
     await flush();
     expect(h.runs).toHaveLength(1);
     expect(h.runs[0]?.prompt).toContain("<provider_retry>");
+    // The retry runs at the tier the failed turn ran at (docs/design/access.md).
+    expect(h.runs[0]?.tierSource).toEqual({ continues: "t-chat" });
     // Only a quiet card while the retry waits: the turn reads as explained, not failed.
     expect(h.cardIn("chat")).toMatchObject({ retrying: true });
     expect(h.shownCards("chat")).toEqual([]);
@@ -845,7 +853,11 @@ describe("a card's button", () => {
     await flush();
     expect(h.runs.map((run) => run.threadId)).toEqual(["chat"]);
     // The guardian's click asks for the turn: it may check a limit Rome cannot confirm.
-    expect(h.runs[0]).toMatchObject({ askedByGuardian: true });
+    // It carries on the failed turn, at that turn's tier.
+    expect(h.runs[0]).toMatchObject({
+      askedByGuardian: true,
+      tierSource: { continues: "t-chat" },
+    });
     expect(h.kept).toEqual([]);
     expect(h.cardIn("chat")?.resolved).toMatchObject({ by: "recovered", continued: true });
   });
@@ -971,6 +983,10 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     expect(shown[0]).toMatchObject({ reason: "quota", alternatives: [] });
     const [fresh] = await h.failures.cards();
     expect(fresh?.messageId).not.toBe(card!.messageId);
+    // The fresh card still carries on the failed turn, at its tier.
+    await h.failures.continueCard(fresh!.messageId);
+    await flush();
+    expect(h.runs[0]?.tierSource).toEqual({ continues: "t-chat" });
   });
 
   it("a switch whose named model no longer runs there writes a fresh card naming the new one", async () => {

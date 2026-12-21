@@ -7,6 +7,7 @@
 // Each use adds one to a counter metric, so a symbol is deleted once no app
 // uses it: docs/observability/schema.md#deprecated-app-sdk-symbols.
 
+import { appTurnRunner } from "./app-turn-tier.js";
 import type { Counter } from "@opentelemetry/api";
 import type {
   Access,
@@ -246,8 +247,11 @@ export function deprecatedPortsFor(
 ): NonNullable<RomeAppRuntimeServices["forApp"]> {
   return (appId) => ({
     repositories: deprecatedRepositoriesFor(services.repositories, appId, report),
+    // Each turn the app starts takes its tier from who is behind it
+    // (docs/design/access.md).
     agentRunner:
-      services.agentRunner && deprecatedAgentRunnerFor(services.agentRunner, appId, report),
+      services.agentRunner &&
+      deprecatedAgentRunnerFor(appTurnRunner(services.agentRunner), appId, report),
   });
 }
 

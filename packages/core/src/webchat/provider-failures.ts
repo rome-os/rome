@@ -95,6 +95,8 @@ export interface OpenProviderCard {
   /** Parts written beside the card in its message, kept when it is rewritten. */
   beside: unknown[];
   since: string;
+  /** The failed turn, whose tier its recovery runs at (docs/design/access.md). */
+  turnId?: string;
 }
 
 /** One incident that stopped unattended chats, as stored. */
@@ -482,6 +484,8 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     /** The card a click runs it for: once that card settled or moved on, nothing runs. */
     forCard?: string,
     clicked?: CardClick,
+    /** The failed turn it carries on, at that turn's tier. Absent, unknown: limited. */
+    failedTurn?: string,
   ): Promise<void> => {
     const asked = now().getTime();
     const sessionId = await deps.runtimeOf(chatId, agentName).catch(() => null);
@@ -502,6 +506,8 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       {
         inputLabel: "Provider recovery",
         ...(actor ? { actor } : {}),
+        // At the tier of the turn it carries on (docs/design/access.md).
+        tierSource: { continues: failedTurn ?? null },
         ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),
         shouldRun: () => {
           // A restart cuts it: the card stays as it is, for a click or a message.
@@ -527,10 +533,11 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     agentName: string,
     provider: string,
     decided?: (runs: boolean) => Promise<unknown>,
+    failedTurn?: string,
   ): boolean => {
     if (recovering.has(chatId)) return false;
     recovering.add(chatId);
-    runClaimed(chatId, agentName, provider, decided);
+    runClaimed(chatId, agentName, provider, decided, undefined, undefined, failedTurn);
     return true;
   };
 
@@ -542,8 +549,9 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     decided?: (runs: boolean) => Promise<unknown>,
     forCard?: string,
     clicked?: CardClick,
+    failedTurn?: string,
   ) => {
-    const running = run(chatId, agentName, provider, decided, forCard, clicked)
+    const running = run(chatId, agentName, provider, decided, forCard, clicked, failedTurn)
       .catch((error: unknown) =>
         log.warn("provider recovery turn failed", { chatId, error: String(error) }),
       )
@@ -555,8 +563,15 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
   };
 
   /** Resumes once the chat's running recovery, whose failure led here, has ended. */
-  const resumeAfter = (chatId: string, agentName: string, provider: string) => {
-    void (runs.get(chatId) ?? Promise.resolve()).then(() => resume(chatId, agentName, provider));
+  const resumeAfter = (
+    chatId: string,
+    agentName: string,
+    provider: string,
+    failedTurn?: string,
+  ) => {
+    void (runs.get(chatId) ?? Promise.resolve()).then(() =>
+      resume(chatId, agentName, provider, undefined, failedTurn),
+    );
   };
 
   /**
@@ -656,7 +671,13 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         inPlace &&
         (await deps.newestMessageId?.(turn.chatId).catch(() => null)) === open.messageId
       ) {
-        const rewritten: OpenProviderCard = { ...open, agentName: turn.agentName, runsOn, part };
+        const rewritten: OpenProviderCard = {
+          ...open,
+          agentName: turn.agentName,
+          runsOn,
+          part,
+          ...(turn.turnId ? { turnId: turn.turnId } : {}),
+        };
         const wrote = await deps.webchatRepo
           .updateMessageContent(open.messageId, content(rewritten))
           .catch(() => false);
@@ -692,6 +713,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         part,
         beside: written?.beside ?? [],
         since: open?.since ?? now().toISOString(),
+        ...(turn.turnId ? { turnId: turn.turnId } : {}),
       };
       await writeCards([...cards.filter((other) => other.chatId !== turn.chatId), card]);
       return card;
@@ -963,7 +985,16 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       ...(card.part.detail ? { detail: card.part.detail } : {}),
     });
     if (!part) return;
-    await writeCard({ chatId: card.chatId, agentName: card.agentName }, part, card.runsOn);
+    // The fresh card still carries on the failed turn, at its tier.
+    await writeCard(
+      {
+        chatId: card.chatId,
+        agentName: card.agentName,
+        ...(card.turnId ? { turnId: card.turnId } : {}),
+      },
+      part,
+      card.runsOn,
+    );
   };
 
   const runFromCard = async (
@@ -998,6 +1029,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         ),
       messageId,
       clicked,
+      card.turnId,
     );
     return undefined;
   };
@@ -1131,7 +1163,15 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
           if (stopped || retries.get(turn.chatId) !== token) return undefined;
           token.started = true;
           retries.delete(turn.chatId);
-          return run(turn.chatId, turn.agentName, "the provider");
+          return run(
+            turn.chatId,
+            turn.agentName,
+            "the provider",
+            undefined,
+            undefined,
+            undefined,
+            turn.turnId,
+          );
         })
         .catch((error: unknown) =>
           log.warn("provider retry failed", { chatId: turn.chatId, error: String(error) }),
@@ -1161,6 +1201,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
           turn.chatId,
           turn.agentName,
           providerName(named(classified.provider, turn.chatId)),
+          turn.turnId,
         );
         return null;
       }

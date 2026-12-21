@@ -24,6 +24,9 @@ export interface BackendTurnOptions {
   pushLevel?: NotifyLevel;
   /** Who the turn acts for: the person whose routine or action woke it. Absent, no one. */
   actor?: SessionActor;
+  /** Where the turn's tier comes from, as the agent context's `TierSource`
+   *  names it (docs/design/access.md). Absent, from `actor`. */
+  tierSource?: "actor" | "rome" | "event" | { readonly continues: string | null };
   /** The reasoning effort of this turn alone (RunParams.reasoningEffort). Absent, the session's. */
   reasoningEffort?: ReasoningEffort;
   /** The guardian asked for this turn just now, as with a card's Retry (RunParams.askedByGuardian). */

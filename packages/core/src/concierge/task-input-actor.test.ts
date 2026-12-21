@@ -148,6 +148,7 @@ for (const pauseAt of ["lookup", "asking-device"] as const) {
           sharedContext: () => undefined,
           pushLevel: () => undefined,
           actor: () => actor,
+          tier: () => "team",
           reportedTask: () => undefined,
           inTurn: (fn) => fn(),
         },

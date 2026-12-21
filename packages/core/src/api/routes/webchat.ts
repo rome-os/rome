@@ -124,7 +124,13 @@ import {
   type ModelSelection,
   type ModelSelectionId,
 } from "../../agent/index.js";
-import { toModelResolutionErrorPayload } from "../../agent/index.js";
+import {
+  tierOf,
+  type TierSource,
+  toModelResolutionErrorPayload,
+  type TurnActor,
+  type TurnTier,
+} from "../../agent/index.js";
 import type { ModelReasoningEffort } from "../../core/agent-runner.js";
 import type { ForkSourceCheckpoint, ThreadContext } from "../../core/types.js";
 import { buildWorkspaceContextSection, type WorkspaceContextSnapshot } from "../../agent/index.js";
@@ -2967,6 +2973,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
   };
 
+  /** Keeps the tier of a turn that never started, for its card's retry. A
+   *  failed write leaves the retry limited, never the card unshown. */
+  const keepTier = (turnId: string, sessionId: string, tier: () => TurnTier) => {
+    try {
+      deps.turnTiers?.record({ turnId, sessionId, tier: tier() });
+    } catch (error) {
+      log.warn("a refused turn's tier could not be kept", { sessionId, error: String(error) });
+    }
+  };
+
   /**
    * Persist + emit terminal events for a stream task. Centralizes the
    * try/catch/finally shape used by both /chat/send and enqueueSessionTask
@@ -4675,6 +4691,26 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return answer({ error: "This chat is archived and read-only" }, 409);
     }
 
+    // What a routine, an app or another agent sends is information from
+    // outside, with limited tools, unless it is the owner's own setup
+    // (docs/design/access.md). A task's input carries its sender instead, and
+    // what the Concierge itself hands a task, such as a scheduled task's
+    // brief, is Rome's own work.
+    const automatedInput = automated ? automatedInputSource(automated) : null;
+    // An action's loopback send names its person by kind alone. One made
+    // for someone the chat may not belong to is not its owner's request.
+    const anothers = madeForSomeoneElse(
+      sourceId ? body.automatedActorKind : undefined,
+      ownerOf(session),
+    );
+    const owners =
+      !!automatedInput &&
+      !anothers &&
+      fromOwner(automatedInput, automatedSource(saidBy?.id)?.onBehalf === true);
+    const fromConcierge = !sourceId && said.saidBy?.id === CONCIERGE_AGENT_ID;
+    const sendTierSource: TierSource =
+      automatedInput && !said.taskInput ? (owners || fromConcierge ? "rome" : "event") : "actor";
+
     // A Concierge chat holds only people's messages and the Concierge's. A
     // routine, an app or another agent sending into it wakes the Concierge
     // with a quiet system turn instead: the text stays in the turn's trace and
@@ -4687,25 +4723,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         return answer({ error: "A Concierge chat takes only text from an automation" }, 400);
       }
       const source = automatedInputSource(automated);
-      // An action's loopback send names its person by kind alone. One made
-      // for someone the chat may not belong to is not its owner's request.
-      const actorKind = sourceId ? body.automatedActorKind : undefined;
-      const anothers = madeForSomeoneElse(actorKind, ownerOf(session));
       void concierge
-        .runSystemTurn(
-          sessionId,
-          automatedInputPrompt(
-            source,
-            text,
-            !anothers && fromOwner(source, automatedSource(saidBy?.id)?.onBehalf === true),
-          ),
-          {
-            quiet: true,
-            inputLabel: automatedInputLabel(source),
-            inputSource: source,
-            pushLevel: "active",
-          },
-        )
+        .runSystemTurn(sessionId, automatedInputPrompt(source, text, owners), {
+          quiet: true,
+          inputLabel: automatedInputLabel(source),
+          inputSource: source,
+          pushLevel: "active",
+          // The owner's own setup runs as their standing request.
+          tierSource: sendTierSource,
+        })
         .catch((error: unknown) =>
           log.warn("automated input into a Concierge chat did not run", {
             sessionId,
@@ -5215,6 +5241,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       const modelError = toModelResolutionErrorPayload(err);
       if (modelError) {
         const turnId = randomUUID();
+        // No turn starts, so the send's tier is kept here, for the card's
+        // retry to run at (docs/design/access.md).
+        keepTier(turnId, sessionId, () =>
+          tierOf(said.taskActor ?? turnActor(actor, saidBy), sendTierSource),
+        );
         const startedAtMs = Date.now();
         await persistUserMessage(turnId);
 
@@ -5750,6 +5781,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // Who the turn acts for, captured now: its tool calls run as this
       // person however late the model's callback arrives.
       ...(actingActor ? { actor: actingActor } : {}),
+      tierSource: sendTierSource,
       links: turnLinks,
       priority: priority.data,
       threadContext,
@@ -6089,6 +6121,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         // resolver refused shows its card, as a refused send does.
         const modelError = toModelResolutionErrorPayload(err);
         if (modelError && deps.providerFailures) {
+          // No turn started, so its tier is kept here, under the id the card
+          // names, for the card's retry to run at (docs/design/access.md).
+          keepTier(stream.turnId, sessionId, () =>
+            tierOf(options?.actor as TurnActor | undefined, options?.tierSource, (id) =>
+              deps.turnTiers ? deps.turnTiers.tierOf(id) : null,
+            ),
+          );
           const agentName = (await deps.webchatRepo.getSession(sessionId))?.agentName ?? "main";
           await deps.providerFailures
             .failed(

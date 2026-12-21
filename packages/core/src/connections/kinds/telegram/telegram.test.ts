@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { InputFile } from "grammy";
 import { TelegramAdapter, telegramMentions } from "./telegram.js";
@@ -479,9 +480,14 @@ describe("TelegramAdapter", () => {
       expect(attachments[0].localPath).toBeTruthy();
       // Persisted inside the env-scoped profile sandbox, not the real HOME
       expect(attachments[0].localPath).toContain(sandboxHome);
-      // Saved under the same channel/conversation/message path as before.
+      // Saved under the channel, the chat's own folder and the message.
       expect(attachments[0].localPath).toContain(
-        join("channel-attachments", "telegram", "999", "42"),
+        join(
+          "channel-attachments",
+          "telegram",
+          basename(chatAttachmentDirectory("telegram", "999")),
+          "42",
+        ),
       );
       expect(attachments[0].mimeType).toBe("image/jpeg");
       await expect(readFile(attachments[0].localPath!)).resolves.toEqual(body);

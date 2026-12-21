@@ -194,6 +194,8 @@ export type AskForApproval =
     }
   | "never";
 export type SandboxMode = "read-only" | "workspace-write" | "danger-full-access";
+/** The sandbox one turn's commands run in, and the turns after it, until a turn names another. */
+type SandboxPolicy = { type: "dangerFullAccess" } | { type: "readOnly"; networkAccess?: boolean };
 export type ReasoningEffort = string;
 export type ThreadHistoryMode = "legacy" | "paginated";
 
@@ -285,6 +287,7 @@ export interface TurnStartParams {
   model?: string | null;
   effort?: ReasoningEffort | null;
   approvalPolicy?: AskForApproval | null;
+  sandboxPolicy?: SandboxPolicy | null;
   outputSchema?: unknown | null;
 }
 
@@ -338,10 +341,12 @@ export const Notify = {
 } as const;
 
 /** Server→client request methods Rome must answer. With approvalPolicy:"never"
- *  the approval ones should never fire, but we answer defensively. */
+ *  the approval ones never fire. A turn with limited tools runs `untrusted`, so
+ *  every command asks, and Rome declines it. */
 export const ServerRequestMethod = {
   commandApproval: "item/commandExecution/requestApproval",
   fileChangeApproval: "item/fileChange/requestApproval",
+  permissionsApproval: "item/permissions/requestApproval",
   requestUserInput: "item/tool/requestUserInput",
   dynamicToolCall: "item/tool/call",
 } as const;

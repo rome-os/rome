@@ -159,6 +159,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
       | "pushLevel"
       | "reportedTask"
       | "actor"
+      | "tierSource"
       | "reasoningEffort"
       | "askedByGuardian"
       | "continues"
@@ -318,6 +319,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
             ...(options?.sharedContext ? { sharedContext: options.sharedContext } : {}),
             ...(options?.pushLevel ? { pushLevel: options.pushLevel } : {}),
             ...(options?.actor ? { actor: options.actor } : {}),
+            ...(options?.tierSource ? { tierSource: options.tierSource } : {}),
             ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
             ...(options?.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
             ...(options?.askedByGuardian ? { askedByGuardian: true as const } : {}),
@@ -357,6 +359,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
       ...(inputLabel ? { inputLabel } : {}),
       ...(inputSource ? { inputSource } : {}),
       ...(options?.actor ? { actor: options.actor } : {}),
+      ...(options?.tierSource ? { tierSource: options.tierSource } : {}),
       ...(options?.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
       ...(options?.askedByGuardian ? { askedByGuardian: true as const } : {}),
     };
