@@ -184,12 +184,6 @@ struct ConnectRunner {
             }
             let started = try await backend.connectCall(method: method, apiPath: apiPath, body: body)
             if started.body["alreadyConnected"]?.bool == true { return (true, false) }
-            // An instance from before Rome Cloud's Composio gateway still asks
-            // for a Composio sign-in, which only its dashboard offers.
-            if !started.ok, started.body["error"]?.string == "no_api_key" {
-                if let origin { openDashboard(origin.appending(path: String(Self.settingsConnectionsPath.dropFirst()))) }
-                return (false, false)
-            }
             guard started.ok, let link = Self.linkOf(started.body, origin: origin) else {
                 throw Failure.reason(Self.errorOf(started.body, fallback: String(localized: "Connection did not start")))
             }
