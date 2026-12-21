@@ -57,7 +57,7 @@ describe("baselineMarkdown", () => {
       { ...run(9), row: "checks", id: "self-check", notes: ["review: ambiguous time"] },
     ]);
     expect(md).toContain("| opus-low | 1 | 0/1 |");
-    expect(md).toContain("Needs time review");
+    expect(md).toContain("Needs semantic review");
     expect(md).not.toContain("Failed checks:");
   });
   it("counts rule notes apart from the checks, and times no setup turn", () => {

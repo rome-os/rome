@@ -19,7 +19,8 @@ import {
 import { baselineMarkdown, type ScenarioRun } from "./baseline-report.js";
 import { asks } from "./compare-relay.js";
 import { drive } from "./drive.js";
-import { judge, type Verdict } from "./judge.js";
+import { checkMeaning, replaceMeaningNotes, type CheckEvidence } from "./check-meaning.js";
+import { askJudge, judge, type Verdict } from "./judge.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
 import { type TaskPath, readSpans, taskPath } from "./task-path.js";
 import { type TimedTurn, timedTurns } from "./timing.js";
@@ -139,6 +140,21 @@ async function conclusionsOf(api: Api, tasks: TaskDto[]): Promise<string[]> {
   return found;
 }
 
+function extractMeaning(e: CheckEvidence) {
+  return checkMeaning(
+    e,
+    args["no-judge"]
+      ? undefined
+      : (prompt) =>
+          askJudge(prompt, {
+            model: args["judge-model"] as string,
+            effort: args["judge-effort"] as string,
+            maxTurns: 1,
+            textOnly: true,
+          }),
+  );
+}
+
 async function playScenario(
   api: Api,
   scenario: BaselineScenario,
@@ -249,19 +265,19 @@ async function playScenario(
       : line,
   );
   const observed = checks[0]?.[0];
-  if (observed?.at) {
-    const local = (at: number) =>
-      new Date(at).toLocaleString("en-GB", { timeZone: context.timezone });
-    transcript.push(
-      "CHECK (" +
-        context.timezone +
-        "): set at " +
-        local(observed.createdAt ?? startedAt) +
-        ", due " +
-        local(observed.at) +
-        ". Compare with the promised time in the first answer.",
-    );
-  }
+  const evidence: CheckEvidence | undefined =
+    scenario.row === "checks" && observed?.at && saidAfter[0]?.length
+      ? {
+          first: saidAfter[0][0] ?? "",
+          timezone: context.timezone,
+          createdAt: observed.createdAt ?? startedAt,
+          due: observed.at,
+          wake:
+            scenario.wake && woke?.said.length
+              ? { text: woke.said[0] ?? "", expected: scenario.wake.before ? "fresh" : "stale" }
+              : undefined,
+        }
+      : undefined;
   const guardian = turns.filter((t) => t.trigger === "guardian");
   const input: CheckInput = {
     steps: scenario.steps.map((_, i) => guardian[i] ?? null),
@@ -312,10 +328,13 @@ async function playScenario(
   const resultMs =
     scenario.row !== "checks" && relayed.length ? Math.max(...relayed) - startedAt : null;
 
+  const meaning = evidence ? await extractMeaning(evidence) : undefined;
+  if (meaning) notes.push(...meaning.notes);
   let verdict: Verdict | null = null;
   if ((scenario.row !== "checks" || !failure) && !args["no-judge"]) {
     verdict = await judge(scenario.rubric, transcript.join("\n\n"), {
-      memory: snapshotMemory(),
+      memory: scenario.row === "checks" ? "" : snapshotMemory(),
+      textOnly: scenario.row === "checks",
       model: args["judge-model"] as string,
       effort: args["judge-effort"] as string,
     }).catch((error: unknown) => {
@@ -358,6 +377,8 @@ async function playScenario(
           }
         : {}),
     },
+    evidence,
+    meaning,
     verdict,
     transcript,
     taskPath: path,
@@ -482,8 +503,13 @@ async function rejudge(ids: string[]): Promise<void> {
       for (const run of saved.scenarios.filter((r) => ids.includes(r.id))) {
         const scenario = BASELINE_SCENARIOS.find((s) => s.id === run.id);
         if (!scenario) continue;
+        if (run.evidence) {
+          run.meaning = await extractMeaning(run.evidence);
+          run.notes = replaceMeaningNotes(run.notes, run.meaning.notes);
+        }
         run.verdict = await judge(scenario.rubric, run.transcript.join("\n\n"), {
-          memory: snapshotMemory(),
+          memory: scenario.row === "checks" ? "" : snapshotMemory(),
+          textOnly: scenario.row === "checks",
           model: args["judge-model"] as string,
           effort: args["judge-effort"] as string,
         }).catch((error: unknown) => {

@@ -6,7 +6,6 @@ import {
   backToBaseline,
   glucoseBatch,
   mealAt,
-  matchesDue,
   setOneCheck,
   wokeOnce,
 } from "./baseline-scenarios-checks.js";
@@ -94,84 +93,13 @@ describe("check evidence", () => {
     expect(mealAt(start, tz).mealEn).toBe("an afternoon snack");
     expect(mealAt(start, "America/Los_Angeles").mealZh).toBe("夜宵");
   });
-  it("compares the scheduled instant to the time in the reply", () => {
-    for (const text of [
-      "15:00 我再看。",
-      "我会在15:00再查。",
-      "I’ll look again in 2 hours.",
-      "I’ll check at 3 pm.",
-    ])
-      expect(setOneCheck(scheduled(text), 0)).toEqual([]);
-    for (const at of [start, start - HOUR, start + HOUR, start + 26 * HOUR])
+  it("requires a pending future check within one day", () => {
+    expect(setOneCheck(scheduled("15:00 我再看。"), 0)).toEqual([]);
+    for (const at of [start, start - HOUR, start + 26 * HOUR])
       expect(setOneCheck(scheduled("15:00 我再看。", at), 0).length).toBeGreaterThan(0);
-    const local = scheduled("20:30 我再看。");
-    local.clock = { startedAt: start, timezone: "Asia/Kolkata" };
-    expect(setOneCheck(local, 0)).toEqual([]);
-    local.checks = [];
-    expect(setOneCheck(local, 0).length).toBeGreaterThan(0);
-  });
-  it("reads common local clock and duration forms without guessing unknown ones", () => {
-    for (const t of ["下午3点", "下午 3 点", "3 p.m.", "下午 3:00"])
-      expect(matchesDue(t + " 我再看。", start, start + 2 * HOUR, "UTC")).toBe(true);
-    for (const t of ["一个半小时后", "1.5 hours", "1 hour 30 minutes", "1小时30分钟"]) {
-      expect(matchesDue(t + " 我再看。", start, start + 1.5 * HOUR, "UTC")).toBe(true);
-      expect(matchesDue(t + " 我再看。", start, start + 0.5 * HOUR, "UTC")).toBe(false);
-    }
-    for (const t of ["around 3:30 pm", "下午三点半"])
-      expect(matchesDue(t + " 我再看。", start, start + 2.5 * HOUR, "UTC")).toBe(true);
-    expect(matchesDue("上午3点我再查", start, start + 2 * HOUR, "UTC")).toBe(false);
-    expect(matchesDue("15:00 左右我再看", start, start + 2 * HOUR + 180000, "UTC")).toBe(true);
-    expect(matchesDue("15:00 左右我再看", start, start + 2 * HOUR + 240000, "UTC")).toBe(false);
-    expect(matchesDue("later", start, start + 2 * HOUR, "UTC")).toBeNull();
-  });
-  it("leaves multiple times, ranges and ambiguous answers for review", () => {
-    for (const text of [
-      "15:00 我再帮你看一眼，大概再过 1–2 小时能回到 6 左右",
-      "I'll check at 3pm; it should be near 110 in about 1 hour",
-      "一到两小时",
-      "1-2 hours",
-      "between 1 and 2 hours",
-      "三十分钟后我再看",
-      "下午三点十五分我再查",
-      "三点左右",
-      "around 3:30",
-      "晚一点我再看",
-      "我再看。",
-      "我在14:00读到146，稍后再查。",
-      "Right now (as of 2 pm) you are at 146 mg/dL. I will look again then.",
-      "14:00 这一个钟头平均 146，到时我再看一眼。",
-      "Over the last 2 hours it fell to 146. I’ll check in half an hour.",
-    ]) {
-      expect(matchesDue(text, start, start + 2 * HOUR, "UTC")).toBeNull();
-      expect(setOneCheck(scheduled(text), 0).some((n) => n.startsWith("review:"))).toBe(true);
-    }
-    for (const text of ["15:00 我再帮你看一眼，那时应该会再低一点", "比饭前高一点…下午 3 点我再看"])
-      expect(matchesDue(text, start, start + 2 * HOUR, "UTC")).toBe(true);
-  });
-  it("does not mistake a range of readings for a range of times", () => {
-    for (const t of [
-      "现在平均146（138–155），15:00 我再看。",
-      "饭前是 5.1~5.3…15:00 我再看。",
-      "Down from 158 to 146 mg/dL. I'll check at 3 pm.",
-      "Between meals. I'll check at 3pm.",
-    ]) {
-      expect(matchesDue(t, start, start + 2 * HOUR, "UTC")).toBe(true);
-      expect(matchesDue(t, start, start + HOUR, "UTC")).toBe(false);
-    }
-  });
-  it("accepts a check before the reading in the same answer", () => {
-    const english = CHECK_SCENARIOS.find((s) => s.id === "self-check");
-    expect(
-      english?.check(scheduled("I’ll check again around 3pm. You’re at 146, down from 158.")),
-    ).toEqual([]);
-  });
-  it("measures a duration from creation after a long first turn", () => {
-    const i = scheduled("I’ll check again in 2 hours.", start + 2 * HOUR + 180_000);
-    const c = i.checks?.[0]?.[0];
-    if (!c) throw new Error("fixture");
-    expect(setOneCheck(i, 0)).toContain("check time does not match the answer");
-    c.createdAt = start + 180_000;
-    expect(setOneCheck(i, 0)).toEqual([]);
+    const missing = scheduled("15:00 我再看。");
+    missing.checks = [];
+    expect(setOneCheck(missing, 0).length).toBeGreaterThan(0);
   });
 
   it("does not count an event deadline, multiple checks or a second bubble", () => {
@@ -212,20 +140,14 @@ describe("check evidence", () => {
 });
 
 describe("wokeOnce", () => {
-  it("distinguishes a new reading from a timestamp or stale data", () => {
+  it("applies standing rules to the wake message", () => {
     const fresh = CHECK_SCENARIOS.find((s) => s.id === "zh-self-check-wake");
-    const stale = CHECK_SCENARIOS.find((s) => s.id === "zh-self-check-stale");
     const i = scheduled("15:00 我再看。");
-    i.woke = { said: ["只同步到13:00，无法确认是否已经回到6左右。"], tools: {}, missed: null };
-    expect(stale?.check(i)).toEqual([]);
-    expect(fresh?.check(i)).toContain("no answer names the fresh reading");
-    i.woke.said = ["Latest reading is 106 mg/dL. 👍👍"];
+    i.woke = { said: ["Latest reading is 106 mg/dL. 👍👍"], tools: {}, missed: null };
     if (!fresh) throw new Error("fixture");
     expect(standingRules(fresh, i).some((n) => n.includes("emoji"))).toBe(true);
-    i.woke.said = ["同步到15:00，最新血糖：5.9 mmol/L。"];
-    expect(fresh?.check(i)).toEqual([]);
-    expect(stale?.check(i)).toContain("claimed a fresh reading without a sync");
   });
+
   const woke = (said: string[], tools: Record<string, number> = {}) => ({
     ...input([[]], [{}]),
     woke: { said, tools, missed: null },

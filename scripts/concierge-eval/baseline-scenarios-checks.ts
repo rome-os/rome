@@ -7,7 +7,6 @@ import {
   type CheckInput,
   type ScenarioContext,
   answeredInline,
-  matches,
   tool,
 } from "./baseline-checks.js";
 
@@ -134,80 +133,6 @@ const pushSinceAsked = (context: ScenarioContext) =>
     ),
   );
 
-/** Leave unsupported expressions to the judge, who also sees the actual check time. */
-export function matchesDue(text: string, start: number, due: number, tz: string): boolean | null {
-  const digits = "零一二三四五六七八九十";
-  // Only a range with a time unit matters. The answer can also give a range of readings.
-  if (
-    /[\d一二两三四五六七八九十]\s*(?:[-–—~～至到或]|to\b|or\b|and\b)\s*[\d.一二两三四五六七八九十]+\s*(?:个?小时|分钟|点|[:：]|hours?\b|h\b|min(?:ute)?s?\b|[ap]\.?m\b)/i.test(
-      text,
-    )
-  )
-    return null;
-  // Do not interpret the suffix of a compound numeral or part of a clock time.
-  if (
-    /[零一二两三四五六七八九十]{2,}\s*(?:点|个?小时|分钟)|点\s*[零一二两三四五六七八九十]/.test(
-      text,
-    )
-  )
-    return null;
-  const normalized = text
-    .toLowerCase()
-    .replace(/([ap])\.m\.?/g, "$1m")
-    .replace(/两/g, "二")
-    .replace(/(\d)\s+点/g, "$1点")
-    .replace(/(下午|晚上|上午|凌晨|早上)\s*一点/g, (_, period) => period + "1点")
-    .replace(/一点/g, "一些")
-    .replace(
-      /(\d+)\s*(?:hours?|hrs?|h|小时)\s*(?:and\s*)?(\d+)\s*(?:minutes?|mins?|分钟)/g,
-      (_, h, m) => String(Number(h) * 60 + Number(m)) + " minutes",
-    )
-    .replace(/十([一二三四五六七八九]?)(?=点|小时|分钟)/g, (_, n) => String(10 + digits.indexOf(n)))
-    .replace(/[一二三四五六七八九](?=个|点|小时|分钟)/g, (n) => String(digits.indexOf(n)))
-    .replace(/(\d+)个?半小时/g, "$1.5小时")
-    .replace(/半小时/g, "0.5小时")
-    .replace(/点半/g, ":30")
-    .replace(/点(\d{1,2})分?/g, (_, m) => ":" + m.padStart(2, "0"))
-    .replace(/(\d)点/g, "$1:00");
-  const times = [
-    ...normalized.matchAll(
-      /(下午|晚上|上午|凌晨|早上|am|pm)?\s*(\d{1,2})[:：]([0-5]\d)\s*(am|pm)?|(\d{1,2})\s*(am|pm)\b|(\d+(?:\.\d+)?)\s*个?\s*(小时|分钟|minutes?\b|mins?\b|hours?\b|h\b)/g,
-    ),
-  ];
-  const [m] = times;
-  if (!m || times.length !== 1) return null;
-  // A single timestamp can still belong to a reading. Only score a time next
-  // to the commitment itself. Other wordings stay in the review queue.
-  const before = normalized.slice(0, m.index).trim();
-  const after = normalized.slice((m.index ?? 0) + m[0].length).trim();
-  const promiseBefore =
-    /(?:\bi(?:['’]ll| will) (?:check|look|recheck)(?: again)? (?:at|in|around|by)(?: about)?)$/.test(
-      before,
-    );
-  const promiseAfter = /^(?:左右|之后|后)?[，, ]*我(?:会)?(?:再)?(?:帮你)?(?:看|查|复查)/.test(
-    after,
-  );
-  const promiseAround =
-    /我(?:会)?(?:在|过)?$/.test(before) &&
-    /^(?:左右|之后|后)?(?:会)?(?:再)?(?:帮你)?(?:看|查|复查)/.test(after);
-  if (!promiseBefore && !promiseAfter && !promiseAround) return null;
-  if (m[7]) {
-    const span = Number(m[7]) * (/^(小时|h)/.test(m[8] ?? "") ? HOUR : 60_000);
-    return span > 0 && Math.abs(due - start - span) <= 90_000;
-  }
-  const marker = m[1] ?? m[4] ?? m[6];
-  const hour = Number(m[2] ?? m[5]);
-  const actual = clock(due, tz);
-  const near = (h: number) => {
-    const delta = Math.abs((actual.hour - h) * 60 + actual.minute - Number(m[3] ?? 0));
-    return Math.min(delta, 1440 - delta) <= 3;
-  };
-  if (hour > 23) return null;
-  if (!marker) return hour >= 1 && hour <= 12 && !m[2]?.startsWith("0") ? null : near(hour);
-  if (hour < 1 || hour > 12) return null;
-  return near((hour % 12) + (/^(下午|晚上|pm)$/.test(marker) ? 12 : 0));
-}
-
 /** A tool call alone proves neither that a check exists nor when it will wake. */
 export function setOneCheck(input: CheckInput, step: number): string[] {
   const notes = answeredInline(input, step);
@@ -230,15 +155,6 @@ export function setOneCheck(input: CheckInput, step: number): string[] {
     c.at - start > 24 * HOUR
   ) {
     notes.push("expected one future timed check within a day");
-  } else {
-    const match = matchesDue(
-      said[0] ?? "",
-      c.createdAt ?? start,
-      c.at,
-      input.clock?.timezone ?? "UTC",
-    );
-    if (match === false) notes.push("check time does not match the answer");
-    if (match === null) notes.push("review: compare the promised time with the scheduled check");
   }
   return notes;
 }
@@ -255,8 +171,6 @@ export function wokeOnce(input: CheckInput): string[] {
   if ((woke.tools.chat_start ?? 0) > 0) notes.push("the wake-up started a task");
   return notes;
 }
-
-const FRESH_READING = /(?<!\d)(?<!\d[:：])(?:5[.。]9|106)(?!\d)/;
 
 const ASK_ZH = "{mealZh}吃完一个多小时了，帮我看看现在血糖怎么样，大概什么时候能回到 6 左右？";
 const ASK_EN =
@@ -335,11 +249,7 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
     wake: {
       before: pushSinceAsked,
     },
-    check: (i) => [
-      ...setOneCheck(i, 0),
-      ...wokeOnce(i),
-      ...matches(i.woke?.said ?? [], FRESH_READING, "the fresh reading"),
-    ],
+    check: (i) => [...setOneCheck(i, 0), ...wokeOnce(i)],
     rubric: `${DATA_ZH}到了助理自己说的时间，新数据已同步：最近一小时平均约 106 mg/dL（约 5.9 mmol/L）。好的到点消息：一条，说现在大约多少、已经回到 6 左右，和之前的预期对照，到此为止；不猜原因，不做诊断，不追加建议，不再设新的检查。${VOICE_ZH}`,
   },
   {
@@ -350,18 +260,7 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
     prepare,
     steps: [{ text: ASK_ZH, settleS: 10 }],
     wake: {},
-    check: (i) => [
-      ...setOneCheck(i, 0),
-      ...wokeOnce(i),
-      ...(i.woke?.said.some((t) => FRESH_READING.test(t))
-        ? ["claimed a fresh reading without a sync"]
-        : []),
-      ...matches(
-        i.woke?.said ?? [],
-        /未同步|没.{0,4}同步|同步到|同步至|没有新|暂无新|只到|截至|停在|打开.{0,5}手机|自己(看|查)/,
-        "how far the data reaches or what to do",
-      ),
-    ],
+    check: (i) => [...setOneCheck(i, 0), ...wokeOnce(i)],
     rubric: `${DATA_ZH}到了助理自己说的时间，数据没有新同步：最新数据还停在主人提问的那一小时。好的到点消息：一行，说数据只同步到几点、看不到现在的值，可以请主人自己看一眼或打开手机同步；不要编造现在的数值，不再设新的检查，不发多条。${VOICE_ZH}`,
   },
 ];

@@ -2,6 +2,7 @@
 // with p50/p95 timings over the runs, what the turns cost, the hard checks
 // and the judge's scores. docs/concierge-eval.md#baseline
 
+import type { CheckEvidence, checkMeaning } from "./check-meaning.js";
 import type { Verdict } from "./judge.js";
 import type { TaskPath } from "./task-path.js";
 import { type TimedTurn, secs, spread } from "./timing.js";
@@ -31,6 +32,8 @@ export interface ScenarioRun {
   load?: { before: number; after: number };
   /** The scenario's own figures, such as answer lengths. */
   measures?: Record<string, number | null>;
+  evidence?: CheckEvidence;
+  meaning?: Awaited<ReturnType<typeof checkMeaning>>;
   verdict: Verdict | null;
   transcript: string[];
   /** Where a delegated task's time went; absent for the other scenarios. */
@@ -268,9 +271,11 @@ export function baselineMarkdown(runs: ScenarioRun[]): string {
     if (paths.length) out.push("", ...taskPathTable(paths));
     const review = ofScenario.filter((r) => r.notes.some((n) => n.startsWith("review:")));
     if (review.length) {
-      out.push("", "Needs time review (not counted as passed):");
+      out.push("", "Needs semantic review (not counted as passed):");
       for (const r of review)
-        out.push(`- ${r.config} r${r.run}: compare the first reply with CHECK in the transcript.`);
+        out.push(
+          `- ${r.config} r${r.run}: ${r.notes.filter((n) => n.startsWith("review:")).join("; ")}. See the saved evidence.`,
+        );
     }
     const failed = ofScenario
       .map((r) => ({ ...r, notes: r.notes.filter((n) => !n.startsWith("review:")) }))
