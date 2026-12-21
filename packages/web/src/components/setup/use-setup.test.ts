@@ -107,6 +107,18 @@ describe("useSetup stale-state handling", () => {
     expect(result.current.state?.status).toBe("cancelled");
   });
 
+  it("keeps a form open through a read the server could not answer", async () => {
+    rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const form = { status: "awaiting-input", form: { fields: [] }, step: 1 } as SetupState;
+    const { result } = renderHook(() => useSetup({ startAt: START }));
+    await startAs(result, "cid-1", form, () => new Response("{}", { status: 502 }));
+
+    await act(() => rs.advanceTimersByTimeAsync(2000));
+
+    expect(result.current.cid).toBe("cid-1");
+    expect(result.current.state?.status).toBe("awaiting-input");
+  });
+
   it("sends answers with the form they answer", async () => {
     const form = { status: "awaiting-input", form: { fields: [] }, step: 3 };
     const { result } = renderHook(() => useSetup({ startAt: START }));
