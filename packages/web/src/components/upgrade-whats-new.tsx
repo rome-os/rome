@@ -31,25 +31,18 @@ export function UpgradeWhatsNew({
   // must never describe this one.
   const notes = query.data && query.data.to === to ? query.data : null;
 
-  let heading: string;
-  if (notes && notes.releases.length > 0) {
+  let heading = t("system.notesHeading");
+  if (notes && (notes.releases.length > 1 || notes.status === "partial")) {
     const start = notes.status === "complete" ? notes.from : notes.coveredFrom;
     const count = notes.releases.length;
-    heading =
-      count === 1 && notes.status === "complete"
-        ? t("system.notesSingle", { version: to })
-        : start
-          ? t("system.notesRange", { from: start, to, count })
-          : t("system.notesUpTo", { to, count });
-  } else {
-    heading = from
-      ? t("system.notesRangePending", { from, to })
-      : t("system.notesSingle", { version: to });
+    heading = start
+      ? t("system.notesRange", { from: start, count })
+      : t("system.notesCount", { count });
   }
 
   return (
     <section aria-labelledby={headingId} className={cn("flex flex-col gap-3", className)}>
-      <div>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h3 id={headingId} className="text-section text-foreground">
           {heading}
         </h3>
