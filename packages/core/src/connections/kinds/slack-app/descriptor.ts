@@ -484,16 +484,22 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             start(_deliver, fault): void {
               faultSink = fault;
               adapter.start();
-              // A frame read before the kept key is known would be checked
-              // with an older one; Rome Cloud's answer is not waited for.
+              // A frame is checked with the kept key once it is loaded. Until
+              // Rome Cloud has answered, a frame signed with another key may
+              // be signed with the one it is about to give, so it stays in the
+              // mailbox to come again.
+              let keyKnown = false;
               const cached = useCached();
               unregister = kit.registerMailboxReader(async (request) => {
                 await cached;
-                return adapter.read(request);
+                const read = await adapter.read(request);
+                return read === "not_mine" && !keyKnown ? "not_yet" : read;
               });
               // Last, so the first frame the mailbox delivers finds the ingress.
               releaseMailbox = deps.claimMailbox?.() ?? null;
-              void cached.then(refresh);
+              void cached.then(refresh).finally(() => {
+                keyKnown = true;
+              });
             },
             stop() {
               unregister?.();

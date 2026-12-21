@@ -328,17 +328,26 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             // delivered by Connections (connections/mailbox.ts).
             start(_deliver, onFault): void {
               fault = onFault;
-              // A frame read before the kept key is known would be checked
-              // with an older one; the Worker's answer is not waited for.
+              // A frame is checked with the kept key once it is loaded. Until
+              // the Worker has answered, a frame signed with another key may
+              // be signed with the one it is about to give, so it stays in the
+              // mailbox to come again.
+              let keyKnown = false;
               const cached = useCached();
               unregister = kit.registerMailboxReader(async (request) => {
                 await cached;
-                return adapter.read(
+                const read = await adapter.read(
                   request.body ?? new Uint8Array(0),
                   headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
                 );
+                return read === "not_mine" && !keyKnown ? "not_yet" : read;
               });
-              void cached.then(refresh).then(readBindings);
+              void cached
+                .then(refresh)
+                .finally(() => {
+                  keyKnown = true;
+                })
+                .then(readBindings);
               rereading = setInterval(() => void readBindings(), SERVERS_REREAD_MS);
               rereading.unref?.();
             },

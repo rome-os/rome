@@ -792,6 +792,7 @@ export function drainable<F, A extends FrameReader<F>>(
         const read = await adapter.read(frame);
         if (read === "not_mine") return { status: 401 };
         if (read === "rejected") return { status: 400 };
+        if (read === "not_yet") return { status: 503 };
         for (const run of read.events ?? []) await run();
         await Promise.all(read.messages.map(async (message) => deliver(message)));
         return { status: 200 };

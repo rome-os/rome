@@ -261,6 +261,58 @@ describe("Rome's Discord bot connection", () => {
     await talker.stop();
   });
 
+  it("keeps a request signed with another key in the mailbox until the Worker has answered", async () => {
+    let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;
+    let answer: (connected: { botId: string; botUsername: string; depositKey: string }) => void =
+      () => {};
+    const kit = {
+      connectionId: "conn-1",
+      privateState: {
+        load: async () => {
+          throw new Error("store unavailable");
+        },
+        save: async () => {},
+      },
+      registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
+        reader = read;
+        return () => {};
+      },
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({
+        connect: () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    talker.start(
+      () => Promise.resolve(),
+      () => {},
+    );
+    const body = new TextEncoder().encode("{}");
+    const signed = (key: string) => ({
+      body,
+      headers: {
+        "x-rome-discord-signature": createHmac("sha256", key).update(body).digest("hex"),
+      },
+    });
+    expect(await reader?.(signed("key-2"))).toBe("not_yet");
+
+    answer({ botId: "1", botUsername: "Rome", depositKey: "key-2" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(await reader?.(signed("key-2"))).toBe("rejected");
+    expect(await reader?.(signed("key-3"))).toBe("not_mine");
+    await talker.stop();
+  });
+
   it("needs adding to a server while it is bound nowhere, and works once it is in one", async () => {
     const kit = {
       connectionId: "conn-1",

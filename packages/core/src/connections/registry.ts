@@ -29,7 +29,6 @@ import {
   reachesAnotherAccount,
   renewedGrant,
   sameAccount,
-  toPersisted,
 } from "./connection.js";
 import type { ConnectionEventHandler } from "./events.js";
 import type { ConnectionRecord, ConnectionsRepository } from "./repository.js";
@@ -63,7 +62,6 @@ import type {
   OperationResult,
   ProfileRecord,
   RuntimeKit,
-  SecretRecord,
   StreamFault,
   Talker,
   Watch,

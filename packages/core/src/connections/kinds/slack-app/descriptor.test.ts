@@ -491,6 +491,50 @@ describe("the Slack app talker", () => {
     await talker?.stop();
   });
 
+  it("keeps a deposit signed with another key in the mailbox until Rome Cloud has answered", async () => {
+    let answer: (connected: { depositKey: string; workspaces: SlackAppWorkspace[] }) => void =
+      () => {};
+    const c = cloud({
+      connect: rs.fn(
+        () =>
+          new Promise<{ depositKey: string; workspaces: SlackAppWorkspace[] }>((resolve) => {
+            answer = resolve;
+          }),
+      ),
+    });
+    const k = kit({
+      privateState: {
+        load: async () => {
+          throw new Error("store unavailable");
+        },
+        save: async () => {},
+      },
+    });
+    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
+      { material: MATERIAL, expiresAt: "never" },
+      k.kit,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    const body = new TextEncoder().encode(
+      JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev5", event: {} }),
+    );
+    const signed = (key: string) => ({
+      headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, key) },
+      body,
+    });
+    expect(await k.reader()?.(signed("key-2"))).toBe("not_yet");
+
+    answer({ depositKey: "key-2", workspaces: [WORKSPACE] });
+    await settle();
+
+    expect(await k.reader()?.(signed("key-2"))).toMatchObject({ messages: [] });
+    expect(await k.reader()?.(signed("key-3"))).toBe("not_mine");
+    await talker?.stop();
+  });
+
   it("says a grant that held a Slack token on this Rome needs approving again (R15)", async () => {
     const c = cloud();
     const k = kit();

@@ -7,7 +7,7 @@
 // (encryption was deliberately dropped). The envelope shape is kept so
 // encryption can return later. The runtime never reads inside `material`.
 
-import { and, asc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { DrizzleDb, DrizzleTx, SqliteExec } from "../db/index.js";
 import { connectionGrants, connections } from "../db/schema/system.js";
 import type { ConnectionId, ProfileRecord, SecretRecord } from "./types.js";
@@ -20,7 +20,10 @@ import {
 } from "./grant.js";
 import type { ConnectionRecord, ConnectionsRepository, StoredConnection } from "./repository.js";
 
-type GrantRow = typeof connectionGrants.$inferSelect;
+// Every column of a grant but the capability's own state, which only
+// `privateStateOf` reads: a grant read never loads or parses it.
+const { privateState: _privateState, ...grantRead } = getTableColumns(connectionGrants);
+type GrantRow = Omit<typeof connectionGrants.$inferSelect, "privateState">;
 
 /** Revive a JSON-decoded PersistedCredential. The `credential` column is stored
  *  as plain JSON, so `expiresAt` comes back as an ISO string (or "never") rather
@@ -219,7 +222,7 @@ export class DrizzleConnectionsRepository implements ConnectionsRepository {
 
   async heldWithoutAccount(exceptId?: ConnectionId): Promise<GrantRecord[]> {
     const rows = await this.db
-      .select()
+      .select(grantRead)
       .from(connectionGrants)
       .where(
         and(
@@ -234,7 +237,7 @@ export class DrizzleConnectionsRepository implements ConnectionsRepository {
 
   private read(exec: DrizzleDb | DrizzleTx, id: ConnectionId): StoredConnection | null {
     const row = exec
-      .select({ connection: connections, grant: connectionGrants })
+      .select({ connection: connections, grant: grantRead })
       .from(connections)
       .leftJoin(connectionGrants, eq(connectionGrants.custody, connections.id))
       .where(eq(connections.id, id))
@@ -249,7 +252,7 @@ export class DrizzleConnectionsRepository implements ConnectionsRepository {
   private readAll(exec: DrizzleDb | DrizzleTx): StoredConnection[] {
     // `created_at` holds whole seconds, so rowid (write order) breaks a tie.
     return exec
-      .select({ connection: connections, grant: connectionGrants })
+      .select({ connection: connections, grant: grantRead })
       .from(connections)
       .leftJoin(connectionGrants, eq(connectionGrants.custody, connections.id))
       .orderBy(asc(connections.createdAt), asc(sql`${connections}.rowid`))
