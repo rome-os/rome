@@ -625,6 +625,16 @@ describe("a Claude model the provider refused to the login", () => {
     expect(resolveModel({ ...large, pin }, onClaude(noFable, { tierModels }))).toEqual(opus);
   });
 
+  it("skips a refused Opus version even when the tier omits the context suffix", () => {
+    const model = "claude-opus-5-6";
+    const claude = { ...available, account: { ...available.account, modelsDenied: [model] } };
+    const tierModels = { anthropic: { large: model } };
+    expect(resolveModel(large, onClaude(claude, { tierModels }))).toEqual({
+      ...opus,
+      model: "claude-opus-5-5[1m]",
+    });
+  });
+
   it("tries both Opus versions before switching a strong turn to Sonnet", () => {
     const denied = (...modelsDenied: string[]): ModelAccountReport => ({
       ...available,

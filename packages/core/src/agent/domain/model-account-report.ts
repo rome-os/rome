@@ -84,5 +84,10 @@ export function providerAuthorized(report: ModelAccountReport | undefined): bool
 
 /** Whether the account's plan allows the model: one its plan does not withhold. */
 export function accountAllowsModel(account: ModelAccountStatus, model: string): boolean {
-  return !account.modelsDenied?.some((denied) => matchesModelAlias(model, denied));
+  // A refusal of the base Claude model also rules out its longer context window.
+  const base = model.replace(/^(claude-.+)\[1m\]$/i, "$1");
+  return !account.modelsDenied?.some(
+    (denied) =>
+      matchesModelAlias(model, denied) || (base !== model && matchesModelAlias(base, denied)),
+  );
 }

@@ -121,3 +121,11 @@ it("retries a refused Opus on another Opus before Sonnet, but not for a capacity
   expect(target(opus, previous)).toBe("anthropic/claude-sonnet-5-5");
   expect(target(opus, previous, "claude-sonnet-5-5")).toBeUndefined();
 });
+
+it("skips a refused Opus version on retry when the tier omits the context suffix", () => {
+  const model = "claude-opus-5-6";
+  const anthropic = available({ loggedIn: true, modelsDenied: [model] });
+  expect(sameProviderTarget({ anthropic }, "anthropic", model)?.selectionId).toBe(
+    "anthropic/claude-opus-5-5[1m]",
+  );
+});
