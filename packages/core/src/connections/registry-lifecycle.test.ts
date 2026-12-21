@@ -781,6 +781,7 @@ describe("custody follows grant state", () => {
       });
       registryB.register(desc2);
       await registryB.load();
+      await registryB.getRepository().settled();
       expect(custody2.syncs).toHaveLength(1);
       await registryB.renewExpiring(60_000);
 
@@ -812,6 +813,7 @@ describe("custody follows grant state", () => {
       });
       registryB.register(desc2);
       await registryB.load();
+      await registryB.getRepository().settled();
 
       expect(custody2.syncs).toEqual([
         {
