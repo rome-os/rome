@@ -44,6 +44,7 @@ const originalLocation = window.location.href;
 
 afterEach(() => {
   cleanup();
+  rs.useRealTimers();
   window.dispatchEvent(new Event("rome:settings-open"));
   window.history.replaceState(null, "", originalLocation);
   delete document.documentElement.dataset.romeSettingsPrerender;
@@ -330,10 +331,11 @@ describe("AI Tools refresh", () => {
   });
 
   it.each([
-    "set default",
-    "log out",
-    "remove key",
-  ] as const)("uses the current default-provider choice before %s in prepared General", async (action) => {
+    ["set default", "success"],
+    ["log out", "success"],
+    ["remove key", "server error"],
+    ["log out", "timeout"],
+  ] as const)("uses the current default-provider choice before %s in prepared General (%s)", async (action, outcome) => {
     preparePhoneSettings();
     const removing = action === "remove key";
     const configured = removing
@@ -394,31 +396,46 @@ describe("AI Tools refresh", () => {
       }
       if (url === "/api/ai-tools/anthropic-compatible-providers") return ok({ configured });
       if (url === "/api/ai-tools/default") {
-        if (opened) return ++visibleReads === 1 ? visibleDecision.promise : fresh();
-        return ok({ defaultProvider: state });
+        if (!opened) return ok({ defaultProvider: state });
+        if (++visibleReads !== 1) return fresh();
+        if (outcome === "timeout") {
+          const signal = init?.signal;
+          signal?.addEventListener("abort", () => visibleDecision.reject(signal.reason), {
+            once: true,
+          });
+        }
+        return visibleDecision.promise;
       }
       return ok({});
     });
     render(<AiToolsPanel />);
     await screen.findByText("Default");
     const [openDialog] = await screen.findAllByRole("button", { name: control.button });
+    if (outcome === "timeout") rs.useFakeTimers({ shouldAdvanceTime: true });
     opened = true;
-    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    await act(async () => window.dispatchEvent(new Event("rome:settings-open")));
     await waitFor(() => expect(visibleReads).toBe(1));
 
-    await userEvent.click(openDialog);
+    fireEvent.click(openDialog);
     const dialog = within(screen.getByRole("dialog", { name: control.title }));
     const confirm = dialog.getByRole("button", { name: control.confirm });
     expect(confirm.hasAttribute("disabled")).toBe(true);
-    await act(async () =>
-      visibleDecision.resolve(removing ? new Response(null, { status: 503 }) : fresh()),
-    );
-    if (removing) {
+    if (outcome === "timeout") {
+      await act(async () => rs.advanceTimersByTimeAsync(15_100));
+      rs.useRealTimers();
+    } else {
+      await act(async () =>
+        visibleDecision.resolve(
+          outcome === "server error" ? new Response(null, { status: 503 }) : fresh(),
+        ),
+      );
+    }
+    if (outcome !== "success") {
       expect(confirm.hasAttribute("disabled")).toBe(true);
       await userEvent.click(await dialog.findByRole("button", { name: "Retry" }));
     }
     await userEvent.click(await dialog.findByRole("checkbox", { name: "Move existing chats too" }));
-    expect(visibleReads).toBe(removing ? 2 : 1);
+    expect(visibleReads).toBe(outcome === "success" ? 1 : 2);
     await userEvent.click(confirm);
     await waitFor(() =>
       expect(changes).toEqual([

@@ -8,16 +8,26 @@ import i18n, {
   type SupportedLanguage,
 } from "@/i18n";
 import { saveSettings } from "@/lib/chat-api";
-import { useSettings } from "@/hooks/use-settings";
+import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
 import { syncDesktopLocale } from "@/lib/electron-shell";
 
 const GUARDIAN_LANGUAGE_SETTING_KEY = "guardianLanguage";
 const GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY = "guardianLanguageSource";
 
-export function useGuardianLanguageSync() {
+export function useGuardianLanguageSync({
+  saveBeforeLoad = false,
+}: {
+  saveBeforeLoad?: boolean;
+} = {}) {
   // The account language also controls server-generated channel notices.
   const { data: settings, isSuccess: settingsLoaded, refetch: refetchSettings } = useSettings();
-  const hasSettings = settings !== undefined;
+  const invalidateSettings = useInvalidateSettings();
+  const refetchStandaloneSettings = useCallback(
+    () => invalidateSettings({ cancelInFlight: true }),
+    [invalidateSettings],
+  );
+  const refreshSavedSettings = saveBeforeLoad ? refetchStandaloneSettings : refetchSettings;
+  const canSaveSelection = saveBeforeLoad || settings !== undefined;
   const languageWrite = useRef<Promise<void> | null>(null);
   const storedLanguage = settings?.[GUARDIAN_LANGUAGE_SETTING_KEY];
   const accountLanguage = typeof storedLanguage === "string" ? storedLanguage.trim() : "";
@@ -39,14 +49,14 @@ export function useGuardianLanguageSync() {
           clearExplicitAppLanguage();
         }
         try {
-          if (saved) await refetchSettings();
+          if (saved) await refreshSavedSettings();
         } finally {
           if (languageWrite.current === write) languageWrite.current = null;
         }
       });
       languageWrite.current = write;
     },
-    [refetchSettings],
+    [refreshSavedSettings],
   );
 
   useEffect(() => {
@@ -87,8 +97,8 @@ export function useGuardianLanguageSync() {
   }, [settingsLoaded, accountLanguage, accountSource, persistLanguage]);
 
   useEffect(() => {
-    if (hasSettings) {
+    if (canSaveSelection) {
       return onAppLanguageSelected((language) => persistLanguage(language, "explicit"));
     }
-  }, [hasSettings, persistLanguage]);
+  }, [canSaveSelection, persistLanguage]);
 }

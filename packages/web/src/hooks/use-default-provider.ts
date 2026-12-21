@@ -35,6 +35,7 @@ export interface ProviderOutage {
 }
 
 const DEFAULT_PROVIDER_QUERY_KEY = ["ai-tools", "default"] as const;
+const DEFAULT_PROVIDER_READ_TIMEOUT_MS = 15_000;
 const PROVIDER_OUTAGES_QUERY_KEY = ["ai-tools", "provider-outages"] as const;
 
 /** The default provider and signed-in providers; null where the instance has none. */
@@ -43,13 +44,25 @@ export function useDefaultProvider({ refreshOnMount = false }: { refreshOnMount?
     queryKey: DEFAULT_PROVIDER_QUERY_KEY,
     staleTime: 30_000,
     refetchOnMount: refreshOnMount ? "always" : true,
-    queryFn: async ({ signal }) =>
-      (
-        await fetchJson<{ defaultProvider: DefaultProviderState | null }>("/api/ai-tools/default", {
-          signal,
-          fallback: "Failed to load the default provider",
-        })
-      ).defaultProvider,
+    queryFn: async ({ signal }) => {
+      const fallback = "Failed to load the default provider";
+      const request = new AbortController();
+      const cancel = () => request.abort(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+      const deadline = window.setTimeout(
+        () => request.abort(new Error(fallback)),
+        DEFAULT_PROVIDER_READ_TIMEOUT_MS,
+      );
+      try {
+        const { defaultProvider } = await fetchJson<{
+          defaultProvider: DefaultProviderState | null;
+        }>("/api/ai-tools/default", { signal: request.signal, fallback });
+        return defaultProvider;
+      } finally {
+        window.clearTimeout(deadline);
+        signal.removeEventListener("abort", cancel);
+      }
+    },
   });
 }
 

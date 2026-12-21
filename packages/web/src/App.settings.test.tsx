@@ -208,6 +208,41 @@ it.each([
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
 });
 
+it("saves a language choice before the first settings read finishes", async () => {
+  const original = { guardianLanguage: "en", guardianLanguageSource: "explicit" };
+  const selected = { ...original, guardianLanguage: "zh-CN" };
+  const stale = Promise.withResolvers<Response>();
+  let saved = false;
+  let staleSignal: AbortSignal | null | undefined;
+  const { client, fetch } = openPhoneSettings("/settings/general?romePrerender=1", {
+    reply(url, init) {
+      if (url !== "/api/settings") return;
+      if (init?.method === "PUT") saved = true;
+      if (!saved) {
+        staleSignal = init?.signal;
+        return stale.promise;
+      }
+    },
+  });
+  const select = await screen.findByRole("button", { name: "Select Chinese" });
+  await act(async () => window.dispatchEvent(new Event("rome:settings-open")));
+  await waitFor(() => expect(staleSignal?.aborted).toBe(false));
+  expect(client.getQueryData(["settings"])).toBeUndefined();
+
+  fireEvent.click(select);
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify(selected) }),
+    ),
+  );
+  await waitFor(() => expect(client.getQueryData(["settings"])).toEqual(selected));
+  expect(staleSignal?.aborted).toBe(true);
+  await act(async () => stale.resolve(Response.json(original)));
+  expect(client.getQueryData(["settings"])).toEqual(selected);
+  expect(i18n.resolvedLanguage).toBe("zh-CN");
+});
+
 it("rereads a renamed agent on reveal even with an unfinished warm read", async () => {
   const warmSettings = {
     agentName: "Before",

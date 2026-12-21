@@ -64,7 +64,7 @@ const DevIndexPage = import.meta.env.DEV
   : () => null;
 
 function SettingsLanguageSync() {
-  useGuardianLanguageSync();
+  useGuardianLanguageSync({ saveBeforeLoad: true });
   return null;
 }
 
