@@ -172,8 +172,9 @@ class InstanceApi(
         }
     }
 
+    /** Every chat of the drawer, archived and on connections included. */
     suspend fun conciergeChats(): List<ConciergeChat> =
-        RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats", query = mapOf("status" to "all"))).chats
+        RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats", query = mapOf("status" to "all", "includeChannelChats" to "1"))).chats
 
     /** Starts a topic chat in `workingFolders`, as an app chat with `appId` when one is given. */
     suspend fun startTopicChat(workingFolders: List<WorkingFolder> = emptyList(), appId: String? = null): ConciergeChat {

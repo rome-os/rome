@@ -240,6 +240,8 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         val session = current.sessionDetails()
                                         val isArchived = chat?.archived ?: (session?.archivedAt != null)
                                         val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
+                                        val connection = chat?.connection
+                                        if (connection != null) RereadChannelChat(current)
                                         ChatScreen(
                                             store = current,
                                             workspace = workspace,
@@ -274,10 +276,15 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                 )
                                             },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
-                                            footer = if (isArchived) {
-                                                { ArchivedBar(current.sessionId, actions) }
-                                            } else {
-                                                null
+                                            // A chat on a connection reads only too: its people speak on their platform.
+                                            footer = when {
+                                                isArchived -> {
+                                                    { ArchivedBar(current.sessionId, actions) }
+                                                }
+                                                connection != null -> {
+                                                    { ChannelChatNote(workspace, connection) }
+                                                }
+                                                else -> null
                                             },
                                         )
                                     }
@@ -417,7 +424,8 @@ fun ChatScreen(
             Box(Modifier.fillMaxSize().backdropSource(backdrop, page)) {
                 when {
                     // Before its first message a Concierge chat shows its blank page, resting on the composer.
-                    BlankChat.shows(state, store.concierge) -> BlankChatGreeting(
+                    // A chat that reads only has no composer to rest on: none.
+                    footer == null && BlankChat.shows(state, store.concierge) -> BlankChatGreeting(
                         headline = stringResource(if (main) R.string.blank_main_headline else R.string.blank_topic_headline),
                         account = account,
                         modifier = Modifier

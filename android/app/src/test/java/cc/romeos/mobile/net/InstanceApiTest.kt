@@ -11,6 +11,8 @@ import mockwebserver3.MockWebServer
 import okhttp3.Request
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -214,5 +216,22 @@ class InstanceApiTest {
         val chats = api().conciergeChats()
         assertEquals("all", server.takeRequest().url.queryParameter("status"))
         assertEquals(listOf("main" to false, "a" to true), chats.map { it.id to it.archived })
+    }
+
+    @Test fun theChatListAsksForChatsOnConnections() = runTest {
+        server.enqueue(
+            ok(
+                """{"chats":[{"id":"main","main":true},{"id":"d","name":"plans","channels":true,"older":false,
+                "connection":{"platform":"discord","iconUrl":"/service-icons/discord.svg","markUrl":"/service-icons/mark-discord.png","place":"plans","reachable":false,"unknown":1}}]}""",
+            ),
+        )
+        val chats = api().conciergeChats()
+        assertEquals("1", server.takeRequest().url.queryParameter("includeChannelChats"))
+        val channel = chats.last()
+        assertTrue(channel.channels)
+        assertEquals("Discord", channel.connection?.platformName)
+        assertEquals("/service-icons/mark-discord.png", channel.connection?.markUrl)
+        assertFalse(channel.connection!!.reachable)
+        assertNull(chats.first().connection)
     }
 }

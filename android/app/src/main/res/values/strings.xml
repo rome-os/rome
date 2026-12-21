@@ -310,6 +310,10 @@
     <string name="status_tidyingUp">Tidying up context…</string>
     <string name="just_now">now</string>
     <string name="new_topic_chat">New topic chat</string>
+    <string name="channels">Channels</string>
+    <string name="channel_chat_note">People talk with Rome here on %1$s. Reply there.</string>
+    <string name="channel_chat_their_platform">their platform</string>
+    <string name="channel_chat_unreachable">This chat\'s account is no longer connected. You can still read it.</string>
     <string name="older">Older</string>
     <string name="archived">Archived</string>
     <string name="expanded">Expanded</string>
