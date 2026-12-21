@@ -77,7 +77,9 @@ function TextPreview({ payload, fallback }: { payload: SharedFilePayload; fallba
     <div className="overflow-x-auto rounded-12 border border-border bg-surface p-4 text-foreground shadow-1 sm:p-6">
       {formatted ? (
         <CardBoundary fallback={source}>
-          <Markdown inert>{result.text}</Markdown>
+          <Markdown inert complete>
+            {result.text}
+          </Markdown>
         </CardBoundary>
       ) : (
         source

@@ -293,8 +293,21 @@ describe("SharePage", () => {
     expect(fetchCopy).toHaveBeenCalledTimes(1);
     expect(fetchCopy).toHaveBeenCalledWith(
       "/api/share/tok/file",
-      expect.objectContaining({ cache: "no-store" }),
+      expect.objectContaining({ cache: "no-store", headers: { Range: "bytes=0-1048576" } }),
     );
+  });
+
+  it("resolves references across blocks and preserves a literal wildcard at the end", async () => {
+    const content = "![Logo][pic]\n\n[pic]: https://example.org/logo.png\n\nUse a wildcard: *.txt";
+    rs.mocked(fetchSharedChat).mockResolvedValue(file("notes.md", "text", "text/markdown"));
+    rs.stubGlobal("fetch", rs.fn().mockResolvedValue(new Response(content)));
+    renderAt("tok");
+    const main = await screen.findByRole("main");
+    await screen.findByText(/Use a wildcard/);
+    expect(main.textContent).toContain("Use a wildcard: *.txt");
+    expect(main.textContent).toContain("Logo");
+    expect(main.textContent).not.toContain("[pic]");
+    expect(main.querySelector("img")).toBeNull();
   });
 
   it.each([

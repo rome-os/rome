@@ -184,6 +184,8 @@ export interface MarkdownProps {
    * `linkComponent`, `imageComponent` and `controls`.
    */
   inert?: boolean;
+  /** Parse the whole document at once without completing unfinished Markdown. */
+  complete?: boolean;
   /**
    * Marks each block, such as a paragraph, a list item, a heading or a table
    * row, with the lines of `children` it was written on, as
@@ -646,6 +648,7 @@ function MarkdownImpl({
   lineNumbers,
   urlTransform,
   inert = false,
+  complete = false,
   sourceLines = false,
 }: MarkdownProps) {
   const markLines = sourceLines && !inert;
@@ -713,7 +716,7 @@ function MarkdownImpl({
         lineNumbers={lineNumbers}
         mermaid={mermaidOptions}
         plugins={plugins}
-        mode={markLines ? "static" : undefined}
+        mode={complete || markLines ? "static" : undefined}
         rehypePlugins={
           inert ? INERT_REHYPE_PLUGINS : markLines ? SOURCE_LINE_REHYPE_PLUGINS : REHYPE_PLUGINS
         }
