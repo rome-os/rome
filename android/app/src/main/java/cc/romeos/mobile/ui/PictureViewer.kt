@@ -98,7 +98,6 @@ import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
 import cc.romeos.mobile.net.Http
 import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.mikepenz.markdown.coil3.Coil3ImageTransformerImpl
 import com.mikepenz.markdown.model.ImageData
@@ -432,9 +431,10 @@ private fun ViewerPage(
                         model = remember(src) {
                             ImageRequest.Builder(context).data(src).size(maxPixels).apply {
                                 // A file that can change at its address: never what an earlier opening kept.
+                                // Keys, not a disabled disk cache, so Coil still streams a large original to disk.
                                 picture.session?.let { session ->
                                     memoryCacheKey("$src#$session")
-                                    diskCachePolicy(CachePolicy.DISABLED)
+                                    diskCacheKey("$src#$session")
                                 }
                             }.build()
                         },
