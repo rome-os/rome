@@ -146,7 +146,10 @@ export interface ActionConfig {
   favorRequirement?: FavorRequirementConfig;
   /** Top-level argument names whose values are secrets, such as a signing
    * key. The action gets them; the execution history and the replay journal
-   * keep only `{ secret: true }` in their place. */
+   * keep only `{ secret: true }` in their place. An app declares them in its
+   * `action.yaml`: Rome records a call before it loads the action's module, so
+   * a value set only in code is not read. An approval keeps every argument,
+   * so an action with secrets cannot require approval. */
   secretArgs?: readonly string[];
 }
 
