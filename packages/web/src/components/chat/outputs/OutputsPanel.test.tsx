@@ -756,7 +756,7 @@ describe("OutputsPanel", () => {
     ];
     renderPanel();
     await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
-    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy path", "Share", "Download"]);
+    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy path", "Download", "Share"]);
     await user.click(screen.getByRole("menuitem", { name: "Share" }));
     const ask = await screen.findByRole("dialog", { name: "Share trip-plan.md?" });
     expect(shareRequests).toEqual([]);
@@ -780,9 +780,9 @@ describe("OutputsPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
     expect(menuItems(await screen.findByRole("menu"))).toEqual([
       "Copy path",
+      "Download",
       "Copy share link",
       "Stop sharing",
-      "Download",
     ]);
     await user.click(screen.getByRole("menuitem", { name: "Copy share link" }));
     await waitFor(async () =>
@@ -806,19 +806,19 @@ describe("OutputsPanel", () => {
     // The open file's header menu offers the same as its row's.
     expect(menuItems(await openHeaderMenu(user))).toEqual([
       "Copy path",
-      "Copy share link",
-      "Update share link",
-      "Stop sharing",
       "Download",
+      "Copy share link",
+      "Share latest version",
+      "Stop sharing",
     ]);
-    await user.click(screen.getByRole("menuitem", { name: "Update share link" }));
+    await user.click(screen.getByRole("menuitem", { name: "Share latest version" }));
     const update = await screen.findByRole("dialog", {
-      name: "Update the shared copy of trip-plan.md?",
+      name: "Share the latest version of trip-plan.md?",
     });
-    expect(update.textContent).toContain("The copy shared earlier is out of date");
-    expect(update.textContent).toContain("The link stays the same");
+    expect(update.textContent).toContain("still see the version shared earlier");
+    expect(update.textContent).toContain("at the same link");
     expect(shareRequests).toEqual([]);
-    await user.click(within(update).getByRole("button", { name: "Update and copy link" }));
+    await user.click(within(update).getByRole("button", { name: "Share latest version" }));
     await waitFor(() =>
       expect(shareRequests).toEqual([
         { url: "/api/chat/sessions/chat-1/outputs/plan/share", body: { update: true } },
@@ -878,8 +878,8 @@ describe("OutputsPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Actions for List.txt" }));
     expect(menuItems(await screen.findByRole("menu"))).toEqual([
       "Copy path",
-      "Stop sharing",
       "Download",
+      "Stop sharing",
     ]);
   });
 
@@ -1317,7 +1317,7 @@ describe("editing an output in the projects folder", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     await screen.findByText("hello");
-    expect(menuItems(await openHeaderMenu(user))).toContain("Update share link");
+    expect(menuItems(await openHeaderMenu(user))).toContain("Share latest version");
   });
 
   it("hands its host the guard, which is the editor's while one is open and none after", async () => {

@@ -54,7 +54,7 @@ export type OutputAction = {
 /**
  * The share link entries of an output's menu: Share while the file has no
  * link; once it has one, Copy share link, Update share link while the file
- * differs from the link's copy, and Stop sharing. A file that moved or went
+ * differs from the link's copy (labelled Share latest version), and Stop sharing. A file that moved or went
  * keeps Copy share link and Stop sharing. On a loopback host, whose links
  * open on this machine only, only Stop sharing.
  */
@@ -105,7 +105,7 @@ function shareActions(
 
 /**
  * What the owner can do with an output from its row's menu and its header's:
- * copy its path, share it, download it, and open a page in a tab of its own.
+ * copy its path, download it, share it, and open a page in a tab of its own.
  * An output that moved or went offers only its share link, when it has one.
  * `pageHref` is where a page opens, or null; `share` acts on the file's share
  * link, where the menu offers it.
@@ -133,7 +133,7 @@ export function useOutputActions(
         }),
     });
   }
-  actions.push(...sharing);
+  // Download comes second, after Copy path: it is what is most often done.
   if (output.contentUrl) {
     actions.push({
       key: "download",
@@ -143,6 +143,7 @@ export function useOutputActions(
       download: output.name,
     });
   }
+  actions.push(...sharing);
   if (pageHref) {
     actions.push({
       key: "open-page",
