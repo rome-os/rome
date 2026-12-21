@@ -26,12 +26,33 @@ afterEach(() => {
   for (const close of closes.splice(0)) close();
   rs.useRealTimers();
 });
-async function setup(existing = false, chats: { id: string; owner: string }[] = []) {
+async function setup(
+  existing = false,
+  chats: { id: string; owner: string }[] = [],
+  pausedDigest?: string,
+) {
   rs.useFakeTimers();
   rs.setSystemTime(new Date("2026-12-15T17:00:00Z"));
   const test = createTestDb();
   closes.push(test.close);
   const routines = new RoutinesRepository(test.db);
+  if (pausedDigest) {
+    await routines.create({
+      name: "Digest",
+      key: `concierge-digest:${pausedDigest}`,
+      actionName: "core:concierge_digest",
+      args: {},
+      enabled: false,
+      createdBy: { kind: "anonymous" },
+      trigger: {
+        type: "schedule",
+        rrule: "FREQ=DAILY",
+        localTime: pausedDigest,
+        tzid: "America/Los_Angeles",
+        tzMode: "floating",
+      },
+    });
+  }
   const mail = new ConciergeFollowItemsRepository(test.db);
   const repository = new ConciergeBriefsRepository(test.db);
   const settings = new Map<string, unknown>();
@@ -208,6 +229,35 @@ describe("proactive brief installation and exits", () => {
       times: ["07:15", "19:30"],
     });
     expect(s.sayAsRome).toHaveBeenCalledTimes(1);
+  });
+  it("keeps a guardian digest without a creator and remembers its migration across plan loss", async () => {
+    const s = await setup(true, [], "08:00");
+    const daily = () => s.routines.findByKey(briefRoutineKey("guardian"));
+    expect(await daily()).toMatchObject({ enabled: false, trigger: { localTime: "08:00" } });
+    expect(s.settings.get("conciergeBriefMigrationIntro:guardian")).toBe(true);
+    s.sayAsRome.mockClear();
+    s.settings.delete("conciergeBriefs");
+    await s.restart();
+    expect(s.sayAsRome).not.toHaveBeenCalled();
+    expect(await daily()).toMatchObject({ enabled: false, trigger: { localTime: "08:00" } });
+  });
+  it("asks for a morning time when only a paused evening routine survives", async () => {
+    const s = await setup(true, [], "18:00");
+    s.settings.delete("conciergeBriefs");
+    s.settings.delete("conciergeBriefMigrationIntro:guardian");
+    s.sayAsRome.mockClear();
+    await s.restart();
+    await s.restart();
+    expect(s.sayAsRome).toHaveBeenCalledTimes(1);
+    expect(s.sayAsRome).toHaveBeenCalledWith(
+      "main",
+      expect.objectContaining({ content: expect.stringContaining("上午") }),
+      expect.any(String),
+    );
+    expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toMatchObject({
+      enabled: false,
+      trigger: { localTime: "18:00" },
+    });
   });
   it("keeps a requested pause across time changes and restarts without asking", async () => {
     const s = await setup();

@@ -13,7 +13,12 @@ import { actingActor } from "../apps/actions/context.js";
 import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { ConciergeBriefRuntime } from "./brief-runtime.js";
 import { HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
-import { ConciergeBriefSchedules, BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
+import {
+  ConciergeBriefSchedules,
+  BRIEF_ACTION,
+  briefRoutineKey,
+  briefRoutineTimes,
+} from "./brief-schedules.js";
 import { collectBriefSources, type BriefSourceDeps } from "./brief-sources.js";
 import { localBriefContext } from "./brief-time.js";
 import type { BriefCandidate, BriefContext, BriefSlot } from "./brief.js";
@@ -39,6 +44,7 @@ export interface BriefInstallDeps {
 async function askAboutPausedBriefs(
   service: ConciergeService,
   settings: BriefInstallDeps["settings"],
+  hasMorning: boolean,
 ) {
   const key = "conciergeBriefPauseAsked:guardian";
   if (await settings.get(key)) return;
@@ -47,9 +53,14 @@ async function askAboutPausedBriefs(
   // A restart can fall between the message and the flag, even across a language change.
   if (!(await service.deps.webchatRepo.getReplyTarget(chatId, id))) {
     const language = await service.language();
-    const content = language?.startsWith("zh")
-      ? "每日简报目前已暂停。要按原来的时间开启吗？回复「开启每日简报」即可。不回复就保持暂停。"
-      : "Daily briefs are paused. Want to turn them on at the same times? Reply “Turn on daily briefs” or leave them paused by doing nothing.";
+    const chinese = language?.startsWith("zh");
+    const content = hasMorning
+      ? chinese
+        ? "每日简报目前已暂停。要按原来的时间开启吗？回复「开启每日简报」即可。不回复就保持暂停。"
+        : "Daily briefs are paused. Want to turn them on at the same times? Reply “Turn on daily briefs” or leave them paused by doing nothing."
+      : chinese
+        ? "每日简报目前已暂停。开启简报需要一个上午的时间。想开启的话，你希望上午几点收到？不回复就保持暂停。"
+        : "Daily briefs are paused. To turn them on, what morning time would you like? If you don’t reply, they’ll stay paused.";
     await service.sayAsRome(chatId, { type: "text", content }, id);
   }
   await settings.set(key, true);
@@ -73,7 +84,8 @@ export async function prepareConciergeBriefs(
   const newInstance = !(await deps.settings.get("system.lastBootedVersion")) && chats.length === 0;
   // Everyone else, admins included, gets a routine when they turn briefs on.
   // Owners of legacy digests are found by prepare itself.
-  const migration = await schedules.prepare([{ owner: "guardian", existing: false }]);
+  const migratedDigest = Boolean(await deps.settings.get("conciergeBriefMigrationIntro:guardian"));
+  const migration = await schedules.prepare([{ owner: "guardian", existing: migratedDigest }]);
   if (!migration.mailLifecycleSeeded) {
     if (!newInstance) {
       const existingOwners = new Set<string>(["guardian"]);
@@ -319,10 +331,21 @@ export async function prepareConciergeBriefs(
         );
       }
       const guardian = state.owners.guardian;
-      if (guardian?.phase === "active" && !guardian.old.length && !guardian.pausedByOwner) {
+      if (
+        !migratedDigest &&
+        guardian?.phase === "active" &&
+        !guardian.old.length &&
+        !guardian.pausedByOwner
+      ) {
         const row = await deps.routines.findByKey(briefRoutineKey("guardian"));
-        if (row?.actionName === BRIEF_ACTION && !row.enabled) {
-          await askAboutPausedBriefs(service, deps.settings).catch((error) =>
+        const times =
+          row?.actionName === BRIEF_ACTION && !row.enabled ? briefRoutineTimes(row) : null;
+        if (times?.length) {
+          await askAboutPausedBriefs(
+            service,
+            deps.settings,
+            times.some((time) => time < "12:00"),
+          ).catch((error) =>
             log.warn("could not ask about paused briefs", { error: String(error) }),
           );
         }

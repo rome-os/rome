@@ -18,7 +18,7 @@ export const briefRoutineKey = (owner: string, _oldSlot?: "morning" | "evening")
 const DEFAULT_TIMES = ["09:00", "18:00"];
 
 type RoutineRow = NonNullable<Awaited<ReturnType<RoutinesRepository["findById"]>>>;
-function routineTimes(row: RoutineRow): string[] | null {
+export function briefRoutineTimes(row: Pick<RoutineRow, "trigger">): string[] | null {
   const trigger = row.trigger as ScheduleTrigger;
   try {
     return trigger.type === "schedule" && !trigger.date && trigger.rrule
@@ -81,8 +81,12 @@ export class ConciergeBriefSchedules {
     return value?.version === 2 ? value : null;
   }
   private async ownerOf(row: RoutineRow): Promise<string | null> {
-    if (row.createdBy) return sessionOwnerKey(row.createdBy as SessionActor);
-    if (row.chatId) return this.deps.ownerOfChat(row.chatId);
+    const creator = sessionOwnerKey(row.createdBy as SessionActor);
+    if (creator) return creator;
+    if (row.chatId) {
+      const owner = await this.deps.ownerOfChat(row.chatId);
+      if (owner) return owner;
+    }
     return /^concierge-digest:\d{2}:\d{2}$/.test(row.key ?? "") ? "guardian" : null;
   }
   private async plan(
@@ -191,7 +195,7 @@ export class ConciergeBriefSchedules {
         if (!plan.old.length && live?.actionName === BRIEF_ACTION) {
           plan.phase = "active";
           plan.enabled = live.enabled ?? true;
-          plan.times = routineTimes(live) ?? plan.times;
+          plan.times = briefRoutineTimes(live) ?? plan.times;
         }
         state.owners[owner] = plan;
       }
@@ -220,7 +224,7 @@ export class ConciergeBriefSchedules {
         continue;
       const row = rows.find((item) => item.key === briefRoutineKey(owner));
       if (!row || row.actionName !== BRIEF_ACTION || row.enabled) continue;
-      if (routineTimes(row)?.join() !== DEFAULT_TIMES.join()) continue;
+      if (briefRoutineTimes(row)?.join() !== DEFAULT_TIMES.join()) continue;
       // Deleting a routine deletes its run history, which turning on would not bring back.
       if ((await this.deps.routineRuns.findByRoutineId(row.id, { limit: 1 })).length) continue;
       await this.deps.engine.deactivate(row.id);
