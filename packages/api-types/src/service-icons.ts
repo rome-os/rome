@@ -9,14 +9,15 @@ export interface ServiceIconUrls {
 }
 
 /** Services drawn with another service's mark: a Slack bot is still Slack,
- *  and a Telegram personal account is still Telegram. */
+ *  a Telegram personal account is still Telegram, and a Notion account
+ *  connected through Composio is still Notion. */
 const SAME_MARK_AS: Readonly<Record<string, string>> = {
   "brand:telegram_user": "brand:telegram",
   "brand:slack_bot": "brand:slack",
   "brand:slack_app": "brand:slack",
   "brand:discord_app": "brand:discord",
   "brand:github_app": "brand:github",
-  "brand:notion": "glyph:notion",
+  "glyph:notion": "brand:notion",
 };
 
 /**
