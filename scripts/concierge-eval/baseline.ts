@@ -17,8 +17,20 @@ import {
   type CheckInput,
 } from "./baseline-scenarios.js";
 import { baselineMarkdown, type ScenarioRun } from "./baseline-report.js";
-import { assertCheckBatch, clearChecks, unexpectedCard, waitForWake } from "./check-lifecycle.js";
-import { type RequestCost, costGap, readCostRows, requestCost } from "./cost.js";
+import {
+  UnexpectedTask,
+  assertCheckBatch,
+  clearChecks,
+  unexpectedCard,
+  waitForWake,
+} from "./check-lifecycle.js";
+import {
+  type RequestCost,
+  costGap,
+  queriedBeforeWakeReply,
+  readCostRows,
+  requestCost,
+} from "./cost.js";
 import { drive } from "./drive.js";
 import { checkMeaning, replaceMeaningNotes, type CheckEvidence } from "./check-meaning.js";
 import { askJudge, judge, type Verdict } from "./judge.js";
@@ -175,13 +187,9 @@ async function playScenario(
   };
   let failure: string | null = null;
   let vars: Record<string, string> | undefined;
-  try {
-    if (scenario.prepare) {
-      context.timezone = await api.timezone();
-      vars = await scenario.prepare(context);
-    }
-  } catch (error) {
-    failure = "prepare: " + String(error);
+  if (scenario.prepare) {
+    context.timezone = await api.timezone();
+    vars = await scenario.prepare(context);
   }
   const steps = vars
     ? scenario.steps.map((step) => ({
@@ -195,40 +203,38 @@ async function playScenario(
   // From here the owner sends: the chat's setup is no time they wait.
   const startedAtIso = new Date(Date.now() - 1000).toISOString();
   const startedAt = Date.now();
-  const driven = failure
-    ? { outcomes: [], tasks: [], timedOut: false }
-    : await drive(
-        api,
-        chat.id,
-        {
-          id: scenario.id,
-          about: scenario.about,
-          steps,
-          cards: "first",
-          approvals: scenario.row === "checks" ? "reject" : "approve",
-          expect: { endReason: "done" },
-        },
-        {
-          settleMs: 20_000,
-          timeoutMs: Number(args.timeout) * 60_000,
-          pollMs: 1000,
-          log,
-          effort: args.effort,
-          afterStep:
-            scenario.row === "checks"
-              ? async () => {
-                  const snapshot = await api.observeChecks(chat.id, checks[0]?.[0]?.id);
-                  checks.push(snapshot.checks);
-                  originalDeleted = snapshot.originalDeleted;
-                  observedAt.push(Date.now());
-                }
-              : undefined,
-        },
-      ).catch((error: unknown) => {
-        failure = error instanceof Error ? error.message : String(error);
-        log(`failed: ${failure}`);
-        return { outcomes: [], tasks: [], timedOut: true };
-      });
+  const driven = await drive(
+    api,
+    chat.id,
+    {
+      id: scenario.id,
+      about: scenario.about,
+      steps,
+      cards: "first",
+      approvals: scenario.row === "checks" ? "reject" : "approve",
+      expect: { endReason: "done" },
+    },
+    {
+      settleMs: 20_000,
+      timeoutMs: Number(args.timeout) * 60_000,
+      pollMs: 1000,
+      log,
+      effort: args.effort,
+      afterStep:
+        scenario.row === "checks"
+          ? async () => {
+              const snapshot = await api.observeChecks(chat.id, checks[0]?.[0]?.id);
+              checks.push(snapshot.checks);
+              originalDeleted = snapshot.originalDeleted;
+              observedAt.push(Date.now());
+            }
+          : undefined,
+    },
+  ).catch((error: unknown) => {
+    failure = error instanceof Error ? error.message : String(error);
+    log(`failed: ${failure}`);
+    return { outcomes: [], tasks: [], timedOut: true };
+  });
   let beforeWake: ChatMessage[] | undefined;
   let afterWake: ChatMessage[] | undefined;
   let woke: (Woke & { at: number }) | null = null;
@@ -298,8 +304,10 @@ async function playScenario(
     clock: { startedAt, timezone: context.timezone },
     woke,
   };
+  let wakeReply: TimedTurn | undefined;
   if (woke && !woke.missed) {
     const wokeTurns = turns.filter((t) => t.trigger === "system" && Date.parse(t.at) >= woke.at);
+    wakeReply = wokeTurns.find((t) => t.firstSayMs !== null);
     if (!wokeTurns.length || wokeTurns.some((t) => t.failed))
       woke.missed = "missing or failed wake turn";
     for (const t of wokeTurns) {
@@ -368,11 +376,19 @@ async function playScenario(
   }
   const tasks = taskIds;
   // A play that never finished would read as a cheaper one.
+  let queryVerified = false;
   const cost: RequestCost | null =
     !tasks || driven.timedOut || failure
       ? null
       : await readCostRows(args.obs as string, [chat.id, ...tasks], startedAtIso)
           .then((rows) => {
+            if (wakeReply)
+              queryVerified = queriedBeforeWakeReply(
+                rows,
+                chat.id,
+                wakeReply.turnId,
+                firstSayAt(wakeReply) ?? 0,
+              );
             const gap = costGap(
               rows,
               chat.id,
@@ -390,6 +406,7 @@ async function playScenario(
             log(`cost failed: ${error instanceof Error ? error.message : String(error)}`);
             return null;
           });
+  if (woke && !woke.missed && !queryVerified) notes.push("review: unverified wake query");
   const usd = (n: number | undefined) => (n === undefined ? "?" : `$${n.toFixed(3)}`);
   log(
     `checks ${notes.length ? notes.join("; ") : "ok"}; score ${verdict?.score ?? "-"}; cost ${usd(cost?.concierge.usd?.total)} Concierge + ${usd(cost?.task.usd?.total)} tasks`,
@@ -527,7 +544,7 @@ async function rejudge(ids: string[]): Promise<void> {
       const saved = JSON.parse(readFileSync(path, "utf8")) as { scenarios: ScenarioRun[] };
       for (const run of saved.scenarios.filter((r) => ids.includes(r.id))) {
         const scenario = BASELINE_SCENARIOS.find((s) => s.id === run.id);
-        if (!scenario) continue;
+        if (!scenario || (run.row === "checks" && !run.transcript.length)) continue;
         if (run.evidence) {
           run.meaning = await extractMeaning(run.evidence);
           run.notes = replaceMeaningNotes(run.notes, run.meaning.notes);
@@ -597,9 +614,31 @@ async function main(): Promise<void> {
       // when they run one at a time.
       if (!args["keep-memory"] && Number(args.concurrency) === 1) stack.restoreMemory(args.name);
       const before = loadavg()[0] as number;
+      const playStart = Date.now();
       const played = await playScenario(api, s, run).catch((error: unknown) => {
         if (s.row === "checks") {
-          const partial = join(dir, "partial-" + Date.now() + ".json");
+          const delegated = error instanceof UnexpectedTask;
+          if (delegated)
+            completed.push({
+              id: s.id,
+              row: s.row,
+              lang: s.lang,
+              config,
+              model: args.model as string,
+              effort: args.effort as string,
+              run,
+              chatId: error.chatId,
+              seconds: Math.round((Date.now() - playStart) / 1000),
+              resultMs: null,
+              turns: [],
+              transcript: [],
+              verdict: null,
+              notes: ["batch halted: " + error.message],
+            });
+          const partial = join(
+            dir,
+            delegated ? "run-" + run + ".json" : "partial-" + Date.now() + ".json",
+          );
           const failed = { id: s.id, reason: String(error) };
           writeFileSync(
             partial,
@@ -618,6 +657,7 @@ async function main(): Promise<void> {
               2,
             ),
           );
+          if (delegated) writeReport();
           console.warn(
             "Saved interrupted check batch to " +
               partial +

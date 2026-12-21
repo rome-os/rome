@@ -116,6 +116,9 @@ export async function checkMeaning(e: CheckEvidence, ask?: Ask) {
 
 export function replaceMeaningNotes(notes: string[], newNotes: string[]) {
   return notes
-    .filter((n) => !n.startsWith("review:") && !n.startsWith("meaning:"))
+    .filter(
+      (n) =>
+        n !== "review: check promise" && n !== "review: wake report" && !n.startsWith("meaning:"),
+    )
     .concat(newNotes);
 }

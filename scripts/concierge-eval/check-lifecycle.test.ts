@@ -1,5 +1,11 @@
 import { describe, it, expect } from "@rstest/core";
-import { assertCheckBatch, clearChecks, unexpectedCard, waitForWake } from "./check-lifecycle.js";
+import {
+  UnexpectedTask,
+  assertCheckBatch,
+  clearChecks,
+  unexpectedCard,
+  waitForWake,
+} from "./check-lifecycle.js";
 import type { PendingCheck } from "./api.js";
 
 describe("check lifecycle", () => {
@@ -137,7 +143,7 @@ describe("check lifecycle", () => {
         },
         "fixture",
       ),
-    ).rejects.toThrow("Task report may still arrive");
+    ).rejects.toThrow(UnexpectedTask);
     expect(stopped).toEqual([
       "fixture/task",
       "fixture/own-wake",

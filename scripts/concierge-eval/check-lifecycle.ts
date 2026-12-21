@@ -50,6 +50,16 @@ export async function waitForWake(
   );
 }
 
+/** The driver must halt, but delegating was an observed model failure. */
+export class UnexpectedTask extends Error {
+  constructor(
+    readonly chatId: string,
+    reason: string,
+  ) {
+    super("Unexpected task in " + chatId + ": " + reason);
+  }
+}
+
 /** Only the scenario's new topic chat. Cancelling a schedule's next run would leave the rest. */
 export async function clearChecks(
   api: Pick<Api, "tasks" | "checks" | "stopTask" | "cancelCheck" | "turns">,
@@ -60,17 +70,22 @@ export async function clearChecks(
   const toStop = tasks.filter(
     (task) => task.status !== "ended" || left.some((c) => c.taskId === task.id),
   );
-  for (const task of toStop) await api.stopTask(chatId, task.id);
-  const remaining = toStop.length ? await api.checks(chatId) : left;
-  for (const check of remaining) if (!check.recurring) await api.cancelCheck(chatId, check.id);
-  if ((await api.checks(chatId)).length) throw new Error("checks still pending in " + chatId);
-  if (
-    (await api.tasks(chatId)).some((task) => task.status !== "ended") ||
-    (await api.turns(chatId)).length
-  )
-    throw new Error("work still active in " + chatId);
+  const delegated = toStop.length > 0 || left.some((c) => c.taskId !== null);
+  try {
+    for (const task of toStop) await api.stopTask(chatId, task.id);
+    const remaining = toStop.length ? await api.checks(chatId) : left;
+    for (const check of remaining) if (!check.recurring) await api.cancelCheck(chatId, check.id);
+    if ((await api.checks(chatId)).length) throw new Error("checks still pending in " + chatId);
+    if (
+      (await api.tasks(chatId)).some((task) => task.status !== "ended") ||
+      (await api.turns(chatId)).length
+    )
+      throw new Error("work still active in " + chatId);
+  } catch (error) {
+    if (delegated) throw new UnexpectedTask(chatId, String(error));
+    throw error;
+  }
   // A stop can queue a report after the chat already looks idle.
-  if (toStop.length || left.some((c) => c.taskId !== null))
-    throw new Error("Task report may still arrive in " + chatId);
+  if (delegated) throw new UnexpectedTask(chatId, "Task report may still arrive");
   return { left, tasks };
 }

@@ -132,9 +132,14 @@ describe("check meaning", () => {
   it("preserves action failures on rejudging", () => {
     expect(
       replaceMeaningNotes(
-        ["review: check promise", "the wake-up started a task", "meaning: wrong wake report"],
+        [
+          "review: check promise",
+          "review: unverified wake query",
+          "the wake-up started a task",
+          "meaning: wrong wake report",
+        ],
         [],
       ),
-    ).toEqual(["the wake-up started a task"]);
+    ).toEqual(["review: unverified wake query", "the wake-up started a task"]);
   });
 });
