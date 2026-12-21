@@ -14,6 +14,22 @@ import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
 import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
 import type { ConnectionSlot } from "@/lib/connection-cards";
+import * as setupApi from "@/lib/setup-api" with { rstest: "importActual" };
+
+// The setup a tile finds running when it mounts, read as the server polls
+// it: none, unless a test names one.
+const running = rs.hoisted(() => ({ cid: null as string | null }));
+rs.mock("@/lib/setup-api", () => ({
+  ...setupApi,
+  readRunningSetup: async () => {
+    const cid = running.cid;
+    const state = cid ? await setupApi.getSetupState(cid) : null;
+    return cid && state ? { cid, state } : null;
+  },
+}));
+afterEach(() => {
+  running.cid = null;
+});
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -317,7 +333,8 @@ describe("ChannelConnectCard — shared frame", () => {
     await waitFor(() => expect(onRefresh).toHaveBeenCalled());
   });
 
-  it("re-attaches to a discovered live setup by polling its state", async () => {
+  it("shows the setup the server has running when it mounts", async () => {
+    running.cid = "live-cid";
     const fetchMock = stubFetch((url) =>
       url === "/api/setups/live-cid"
         ? new Response(
@@ -332,40 +349,17 @@ describe("ChannelConnectCard — shared frame", () => {
       <ChannelConnectCard
         name="Discord bot"
         config={CHANNEL_CONFIGS.discord}
-        slot={{ ...unconnected("bot"), activeSetupCid: "live-cid" }}
+        slot={unconnected("bot")}
         role="primary"
         onRefresh={() => {}}
       />,
     );
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/setups/live-cid"));
-  });
-
-  it("shows a live setup a later refresh discovers, without a click", async () => {
-    stubFetch((url) =>
-      url === "/api/setups/live-cid"
-        ? new Response(JSON.stringify({ state: AWAITING_INPUT.state }))
-        : null,
-    );
-    const card = (activeSetupCid: string | null) => (
-      <MemoryRouter>
-        <ChannelConnectCard
-          name="Discord bot"
-          config={CHANNEL_CONFIGS.discord}
-          slot={{ ...unconnected("bot"), activeSetupCid }}
-          role="primary"
-          onRefresh={() => {}}
-        />
-      </MemoryRouter>
-    );
-    const { rerender } = render(card(null));
-    expect(screen.queryByRole("dialog")).toBeNull();
-
-    rerender(card("live-cid"));
-
-    expect(await screen.findByLabelText("Discord bot token")).toBeTruthy();
+    expect(await screen.findByText("Link your account")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith("/api/setups/live-cid");
   });
 
   it("keeps a live setup the guardian cancelled from taking over the next Connect", async () => {
+    running.cid = "live-cid";
     const fetchMock = stubFetch((url) =>
       url === "/api/setups/live-cid"
         ? new Response(JSON.stringify({ state: AWAITING_INPUT.state }))
@@ -377,7 +371,7 @@ describe("ChannelConnectCard — shared frame", () => {
       <ChannelConnectCard
         name="Discord bot"
         config={CHANNEL_CONFIGS.discord}
-        slot={{ ...unconnected("bot"), activeSetupCid: "live-cid" }}
+        slot={unconnected("bot")}
         role="primary"
         onRefresh={() => {}}
       />,
@@ -385,7 +379,6 @@ describe("ChannelConnectCard — shared frame", () => {
     await screen.findByLabelText("Discord bot token");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
 
-    // The list has not refreshed, so the card still names the cancelled setup.
     fireEvent.click(await screen.findByRole("button", { name: "Connect Discord bot" }));
     fireEvent.change(await screen.findByLabelText("Discord bot token"), {
       target: { value: "bot-token-123" },
@@ -395,53 +388,6 @@ describe("ChannelConnectCard — shared frame", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/setups/cid-1/input",
-        expect.objectContaining({ method: "POST" }),
-      ),
-    );
-  });
-
-  it("keeps a setup cancelled before the list named it from taking over the next Connect", async () => {
-    const starts = ["cid-a", "cid-b"];
-    const fetchMock = stubFetch((url) => {
-      if (url.endsWith("/start")) {
-        return new Response(JSON.stringify({ ...AWAITING_INPUT, cid: starts.shift() }));
-      }
-      if (url === "/api/setups/cid-a/cancel" || url === "/api/setups/cid-a") {
-        return new Response(JSON.stringify({ state: { status: "cancelled" } }));
-      }
-      if (url === "/api/setups/cid-b") {
-        return new Response(JSON.stringify({ state: AWAITING_INPUT.state }));
-      }
-      return null;
-    });
-    const card = (activeSetupCid: string | null) => (
-      <MemoryRouter>
-        <ChannelConnectCard
-          name="Discord bot"
-          config={CHANNEL_CONFIGS.discord}
-          slot={{ ...unconnected("bot"), activeSetupCid }}
-          role="primary"
-          onRefresh={() => {}}
-        />
-      </MemoryRouter>
-    );
-    const { rerender } = render(card(null));
-    fireEvent.click(screen.getByRole("button", { name: "Connect Discord bot" }));
-    await screen.findByLabelText("Discord bot token");
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Connect Discord bot" }));
-    await screen.findByLabelText("Discord bot token");
-
-    // A list read from before the cancel names the first setup only now.
-    rerender(card("cid-a"));
-    fireEvent.change(screen.getByLabelText("Discord bot token"), {
-      target: { value: "bot-token-123" },
-    });
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connect" }));
-
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/setups/cid-b/input",
         expect.objectContaining({ method: "POST" }),
       ),
     );
@@ -458,42 +404,21 @@ describe("ChannelConnectCard — shared frame", () => {
         : null,
     );
     const open = rs.spyOn(window, "open");
-    const card = (activeSetupCid: string | null) => (
-      <MemoryRouter>
-        <ChannelConnectCard
-          name="Discord bot"
-          config={CHANNEL_CONFIGS.discord}
-          slot={{ ...unconnected("bot"), activeSetupCid }}
-          role="primary"
-          onRefresh={() => {}}
-        />
-      </MemoryRouter>
-    );
-    const { rerender } = render(card(null));
-    // Found by a later refresh, as when the guardian comes back to the page.
-    rerender(card("live-cid"));
-
-    const link = await screen.findByRole("link", { name: "Continue in Discord bot" });
-    expect(link.getAttribute("href")).toBe("https://slack.test/ok");
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it("waits on a resumed setup's first read instead of offering another start", async () => {
-    stubFetch((url) =>
-      url === "/api/setups/slow-cid" ? (new Promise(() => {}) as unknown as Response) : null,
-    );
+    // Started before a reload, as when the guardian comes back to the page.
+    running.cid = "live-cid";
     renderCard(
       <ChannelConnectCard
         name="Discord bot"
         config={CHANNEL_CONFIGS.discord}
-        slot={{ ...unconnected("bot"), activeSetupCid: "slow-cid" }}
+        slot={unconnected("bot")}
         role="primary"
         onRefresh={() => {}}
       />,
     );
 
-    const connect = await screen.findByRole("button", { name: "Connect Discord bot" });
-    expect(connect.hasAttribute("disabled")).toBe(true);
+    const link = await screen.findByRole("link", { name: "Continue in Discord bot" });
+    expect(link.getAttribute("href")).toBe("https://slack.test/ok");
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("Disconnect asks first, then DELETEs the slot's grant and refreshes", async () => {
@@ -667,11 +592,12 @@ describe("ChannelConnectCard — custom components", () => {
           )
         : null,
     );
+    running.cid = "feishu-cid";
     renderCard(
       <ChannelConnectCard
         name="Discord bot"
         config={CHANNEL_CONFIGS.feishu}
-        slot={{ ...unconnected("app"), activeSetupCid: "feishu-cid" }}
+        slot={unconnected("app")}
         role="primary"
         onRefresh={() => {}}
       />,
@@ -716,11 +642,12 @@ describe("ChannelConnectCard — custom components", () => {
           )
         : null,
     );
+    running.cid = "feishu-cid";
     renderCard(
       <ChannelConnectCard
         name="Discord bot"
         config={CHANNEL_CONFIGS.feishu}
-        slot={{ ...unconnected("app"), activeSetupCid: "feishu-cid" }}
+        slot={unconnected("app")}
         role="primary"
         onRefresh={() => {}}
       />,
@@ -754,11 +681,12 @@ describe("ChannelConnectCard — custom components", () => {
       }
       return null;
     });
+    running.cid = "feishu-cid";
     renderCard(
       <ChannelConnectCard
         name="Discord bot"
         config={CHANNEL_CONFIGS.feishu}
-        slot={{ ...unconnected("app"), activeSetupCid: "feishu-cid" }}
+        slot={unconnected("app")}
         role="primary"
         onRefresh={() => {}}
       />,

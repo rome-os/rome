@@ -103,21 +103,8 @@ export interface SetupStart {
 
 export type SetupStartResult = { ok: true; start: SetupStart } | { ok: false; error: string };
 
-/** Start or re-attach a setup for one grant. `idOrKind` is the connection
- *  id, to fix it, or the connection kind, to connect a new one. */
-export async function startSetup(
-  idOrKind: string,
-  grant: string,
-  opts: { force?: boolean } = {},
-): Promise<SetupStartResult> {
-  return postSetupStart(
-    `/api/connections/${encodeURIComponent(idOrKind)}/grants/${encodeURIComponent(grant)}/setup`,
-    { force: opts.force ?? false },
-  );
-}
-
 /** Start connecting at a kind's `connect.start`, or an account's
- *  `reconnect.start`, as core names it. It answers as `startSetup` does. */
+ *  `reconnect.start`, as core names it. */
 export async function startSetupAt(
   start: string,
   opts: { force?: boolean; chatId?: string } = {},
@@ -152,6 +139,20 @@ async function postSetupStart(
     return { ok: false, error: payload?.error || "Failed to start the setup." };
   }
   return { ok: true, start: (await res.json()) as SetupStart };
+}
+
+/** The connect attempt the guardian has running at a start path, as the
+ *  server holds it now; null when none runs or the server could not say. */
+export async function readRunningSetup(
+  start: string,
+): Promise<{ cid: string; state: SetupState } | null> {
+  const res = await fetch(start, { cache: "no-store" }).catch(() => null);
+  if (!res?.ok) return null;
+  const payload = (await res.json().catch(() => null)) as {
+    cid: string | null;
+    state?: SetupState;
+  } | null;
+  return payload?.cid && payload.state ? { cid: payload.cid, state: payload.state } : null;
 }
 
 /** Poll a setup's current state; null when the setup is unknown (404). */

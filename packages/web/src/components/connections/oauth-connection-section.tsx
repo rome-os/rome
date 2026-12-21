@@ -146,7 +146,6 @@ export function OAuthConnectionSection({
         again={again}
         label={words}
         prominent={prominent}
-        resume={slot.activeSetupCid ?? undefined}
         onConnected={() => {
           if (isElectronShell()) setJustConnected(true);
           onRefresh();

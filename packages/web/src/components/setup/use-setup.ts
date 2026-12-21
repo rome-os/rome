@@ -10,27 +10,19 @@ import {
   cancelSetup,
   getSetupState,
   isTerminalSetup,
-  startSetup,
   startSetupAt,
   submitSetupInput,
   type SetupState,
 } from "@/lib/setup-api";
 
 export interface UseSetupOptions {
-  /** Connection id, or the bare service name for a never-connected service. */
-  idOrKind: string;
-  grant: string;
   /** Where core says to start this setup (a kind's `connect.start`, an
-   *  account's `reconnect.start`). Given, it is used in place of
-   *  `idOrKind` and `grant`. */
-  startAt?: string;
+   *  account's `reconnect.start`). */
+  startAt: string;
   /** The chat that asked for the account, told once it connects. */
   chatId?: string;
   /** Cancel the setup when the card unmounts. */
   cancelOnLeave?: boolean;
-  /** A live setup id discovered on the connection response — the hook
-   *  re-attaches to it (polls its state) instead of starting fresh. */
-  activeCid?: string | null;
   /** Fired once when the setup reaches `done`, with the connection it
    *  connected when core reports it — the card refreshes connections so the
    *  slot flips to connected. */
@@ -48,6 +40,9 @@ export interface SetupRunner {
   start: (force?: boolean) => void;
   submit: (answers: Record<string, string>) => void;
   cancel: () => void;
+  /** Show a setup already running on the server, read there, in place of
+   *  starting one. */
+  adopt: (cid: string, state: SetupState) => void;
   /** Drop all local setup state (cid, state, busy, error). The card calls this
    *  after a disconnect so a stale terminal `done`/`cancelled` view doesn't block
    *  a fresh Connect in the same detail view. */
@@ -55,61 +50,55 @@ export interface SetupRunner {
 }
 
 export function useSetup(options: UseSetupOptions): SetupRunner {
-  const { idOrKind, grant, startAt, chatId, activeCid, onDone } = options;
+  const { startAt, chatId, onDone } = options;
   const cancelOnLeave = options.cancelOnLeave ?? false;
-  const [cid, setCid] = useState<string | null>(activeCid ?? null);
+  const [cid, setCid] = useState<string | null>(null);
   const [state, setState] = useState<SetupState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const doneFiredRef = useRef(false);
+  // The latest onDone, so a caller's new function each render keeps the
+  // runner's callbacks the same.
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
   // Set once the card unmounts, so a start that answers afterwards is not
   // left running.
   const unmountedRef = useRef(false);
-  // The cid reset() dropped: the adopt effect must not immediately re-adopt it
-  // from a stale `activeCid` discovery (the refresh that clears the discovery
-  // races the reset). A fresh start() supersedes the dismissal.
-  const dismissedCidRef = useRef<string | null>(null);
   // Bumped by reset() and start(), so an answer to a request sent before
   // either is dropped instead of landing on the next attempt.
   const generationRef = useRef(0);
   // The generation the current cid belongs to.
   const cidGenerationRef = useRef(0);
 
-  const settle = useCallback(
-    (next: SetupState) => {
-      setState(next);
-      if (next.status === "done" && !doneFiredRef.current) {
-        doneFiredRef.current = true;
-        onDone?.(next.grant?.connectionId ?? null);
-      }
-    },
-    [onDone],
-  );
+  const settle = useCallback((next: SetupState) => {
+    setState(next);
+    if (next.status === "done" && !doneFiredRef.current) {
+      doneFiredRef.current = true;
+      onDoneRef.current?.(next.grant?.connectionId ?? null);
+    }
+  }, []);
 
   const reset = useCallback(() => {
     generationRef.current += 1;
-    setCid((current) => {
-      dismissedCidRef.current = current;
-      return null;
-    });
+    setCid(null);
     setState(null);
     setBusy(false);
     setError(null);
     doneFiredRef.current = false;
   }, []);
 
-  // Adopt a discovered live setup (re-attach on reopen). Reset the local state
-  // when switching to a different setup so the poll effect actually re-attaches
-  // (a retained terminal state would otherwise suppress polling). A cid the
-  // card explicitly reset() is not re-adopted.
-  useEffect(() => {
-    if (activeCid && activeCid !== cid && activeCid !== dismissedCidRef.current) {
+  const adopt = useCallback(
+    (running: string, next: SetupState) => {
+      generationRef.current += 1;
       cidGenerationRef.current = generationRef.current;
-      setCid(activeCid);
-      setState(null);
       doneFiredRef.current = false;
-    }
-  }, [activeCid, cid]);
+      setBusy(false);
+      setError(null);
+      setCid(running);
+      settle(next);
+    },
+    [settle],
+  );
 
   const start = useCallback(
     (force = false) => {
@@ -118,9 +107,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       generationRef.current += 1;
       const generation = generationRef.current;
       void (async () => {
-        const result = startAt
-          ? await startSetupAt(startAt, { force, chatId })
-          : await startSetup(idOrKind, grant, { force });
+        const result = await startSetupAt(startAt, { force, chatId });
         if (unmountedRef.current) {
           // The card that asked went away first, so nothing could finish this
           // new account's setup.
@@ -136,13 +123,12 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
           return;
         }
         doneFiredRef.current = false;
-        dismissedCidRef.current = null;
         cidGenerationRef.current = generation;
         setCid(result.start.cid ?? null);
         settle(result.start.state);
       })();
     },
-    [idOrKind, grant, startAt, chatId, cancelOnLeave, settle],
+    [startAt, chatId, cancelOnLeave, settle],
   );
 
   const submit = useCallback(
@@ -241,5 +227,5 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
     };
   }, []);
 
-  return { cid, state, busy, error, start, submit, cancel, reset };
+  return { cid, state, busy, error, start, submit, cancel, adopt, reset };
 }

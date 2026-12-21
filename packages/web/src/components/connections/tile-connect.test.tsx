@@ -8,6 +8,22 @@ import { toast } from "sonner";
 import i18n from "@/i18n";
 import { TileConnect } from "@/components/connections/tile-connect";
 import type { SetupState } from "@/lib/setup-api";
+import * as setupApi from "@/lib/setup-api" with { rstest: "importActual" };
+
+// The setup a tile finds running when it mounts, read as the server polls
+// it: none, unless a test names one.
+const running = rs.hoisted(() => ({ cid: null as string | null }));
+rs.mock("@/lib/setup-api", () => ({
+  ...setupApi,
+  readRunningSetup: async () => {
+    const cid = running.cid;
+    const state = cid ? await setupApi.getSetupState(cid) : null;
+    return cid && state ? { cid, state } : null;
+  },
+}));
+afterEach(() => {
+  running.cid = null;
+});
 
 rs.mock("sonner", () => ({
   toast: Object.assign(rs.fn(), { success: rs.fn(), error: rs.fn() }),
@@ -142,6 +158,42 @@ describe("TileConnect", () => {
     await waitFor(() => expect(server.requests.at(-1)).toBe("POST /api/setups/cid-1/cancel"));
     fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
     await waitFor(() => expect(opened).toEqual(["https://broker/google", "https://broker/google"]));
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("shows the sign-in the server has running when it mounts, as a link", async () => {
+    running.cid = "cid-1";
+    fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    renderTile("google");
+
+    const link = await screen.findByRole("link", { name: "Continue in Gmail" });
+    expect(link.getAttribute("href")).toBe("https://broker/google");
+    expect(opened).toEqual([]);
+  });
+
+  it("keeps the setup a click started when the read of a running one answers later", async () => {
+    running.cid = "cid-old";
+    let answerRead: () => void = () => {};
+    const signIn = (url: string) => ({ status: "awaiting-redirect", url });
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url === "/api/setups/cid-old")
+        return new Promise<Response>((resolve) => {
+          answerRead = () => resolve(json({ state: signIn("https://broker/old") }));
+        });
+      if (url.endsWith("/start"))
+        return json({ cid: "cid-1", state: signIn("https://broker/new"), reattached: false });
+      return json({ state: signIn("https://broker/new") });
+    });
+    renderTile("google");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
+    await waitFor(() => expect(opened).toEqual(["https://broker/new"]));
+    answerRead();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(screen.queryByRole("link", { name: "Continue in Gmail" })).toBeNull();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 

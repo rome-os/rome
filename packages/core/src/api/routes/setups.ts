@@ -64,6 +64,28 @@ async function originOf(chatId: unknown): Promise<{ owner: string | null; fromCh
 export function setupsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
+  // The connect attempt the person asking has running at a start path: its
+  // id and how it stands, or no id. A page shows it from here, not from a
+  // listing it read earlier.
+  const runningAt = async (c: Context, idOrKind: string, grant: string | undefined) => {
+    const manager = requireSetupManager(deps);
+    const cid = grant
+      ? manager.activeStartedBy(idOrKind, grant, await requestRomeCloudAccount())
+      : null;
+    const state = cid ? manager.state(cid) : null;
+    c.header("Cache-Control", "no-store");
+    return c.json(cid && state ? { cid, state: wireState(state) } : { cid: null });
+  };
+  app.get("/connections/:id/grants/:name/setup", (c) =>
+    runningAt(c, c.req.param("id"), c.req.param("name")),
+  );
+  app.get("/connections/:idOrKind/start", (c) => {
+    const idOrKind = c.req.param("idOrKind");
+    const registry = requireConnectionRegistry(deps);
+    const kind = registry.all().find((conn) => conn.id === idOrKind)?.connectionKind ?? idOrKind;
+    return runningAt(c, idOrKind, registry.getDescriptor(kind)?.grant);
+  });
+
   // Start or re-attach a setup for one grant.
   app.post("/connections/:id/grants/:name/setup", async (c) => {
     const blocked = crossOriginBlocked(c);

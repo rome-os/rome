@@ -166,7 +166,6 @@ export function ChannelConnectCard({
       again={again}
       label={again ? undefined : config.connectLabelKey && t(config.connectLabelKey)}
       prominent={prominent}
-      resume={slot.activeSetupCid ?? undefined}
       cancelOnLeave={cancelOnLeave}
       onConnected={
         onConnected &&

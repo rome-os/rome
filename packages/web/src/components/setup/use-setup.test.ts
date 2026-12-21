@@ -8,6 +8,10 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useSetup } from "@/components/setup/use-setup";
+import type { SetupState } from "@/lib/setup-api";
+
+const START = "/api/connections/feishu/start";
+const PRESENTING: SetupState = { status: "presenting", view: { title: "x" } };
 
 afterEach(() => {
   rs.useRealTimers();
@@ -16,16 +20,10 @@ afterEach(() => {
 
 describe("useSetup stale-state handling", () => {
   it("reset() drops cid and state so a fresh Connect is possible", async () => {
-    rs.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ state: { status: "presenting", view: { title: "x" } } }), {
-        status: 200,
-      }),
-    );
-    const { result } = renderHook(() =>
-      useSetup({ idOrKind: "discord", grant: "bot", activeCid: "cid-1" }),
-    );
-    // Adopted the discovered setup and polled its state.
-    await waitFor(() => expect(result.current.state?.status).toBe("presenting"));
+    rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+    const { result } = renderHook(() => useSetup({ startAt: START }));
+    act(() => result.current.adopt("cid-1", PRESENTING));
+    expect(result.current.state?.status).toBe("presenting");
     expect(result.current.cid).toBe("cid-1");
 
     act(() => result.current.reset());
@@ -34,12 +32,13 @@ describe("useSetup stale-state handling", () => {
   });
 
   it("clears itself when the polled setup has vanished (404)", async () => {
+    rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 404 }));
-    const { result } = renderHook(() =>
-      useSetup({ idOrKind: "discord", grant: "bot", activeCid: "gone" }),
-    );
-    // The immediate poll 404s → the hook resets so the card is not stuck.
-    await waitFor(() => expect(result.current.cid).toBeNull());
+    const { result } = renderHook(() => useSetup({ startAt: START }));
+    act(() => result.current.adopt("gone", PRESENTING));
+    // The next poll 404s → the hook resets so the card is not stuck.
+    await act(() => rs.advanceTimersByTimeAsync(2000));
+    expect(result.current.cid).toBeNull();
     expect(result.current.state).toBeNull();
   });
 
@@ -53,46 +52,34 @@ describe("useSetup stale-state handling", () => {
     let polls = 0;
     rs.spyOn(globalThis, "fetch").mockImplementation(async () => {
       polls += 1;
-      const state =
-        polls > 1
-          ? { status: "done" }
-          : { status: "awaiting-redirect", url: "https://broker/authorize?state=xyz" };
-      return new Response(JSON.stringify({ state }), { status: 200 });
+      return new Response(JSON.stringify({ state: { status: "done" } }), { status: 200 });
     });
     const onDone = rs.fn();
-    const { result } = renderHook(() =>
-      useSetup({
-        idOrKind: "github",
-        grant: "user",
-        activeCid: "cid-parked",
-        onDone,
+    const { result } = renderHook(() => useSetup({ startAt: START, onDone }));
+    act(() =>
+      result.current.adopt("cid-parked", {
+        status: "awaiting-redirect",
+        url: "https://broker/authorize?state=xyz",
       }),
     );
-
-    // Faked setInterval also stalls waitFor's polling, so drive the clock directly.
-    await act(() => rs.advanceTimersByTimeAsync(0));
     expect(result.current.state?.status).toBe("awaiting-redirect");
     // Reaching `done` with no further input IS the proof: before this polled
     // `awaiting-redirect`, the hook settled on the parked state and stopped
     // asking, so the second answer could never arrive.
     await act(() => rs.advanceTimersByTimeAsync(2000));
     expect(result.current.state?.status).toBe("done");
-    expect(polls).toBeGreaterThan(1);
+    expect(polls).toBeGreaterThan(0);
     expect(onDone).toHaveBeenCalled();
   });
 
   it("sends answers with the form they answer", async () => {
     const form = { status: "awaiting-input", form: { fields: [] }, step: 3 };
     const fetchMock = rs.spyOn(globalThis, "fetch");
-    fetchMock.mockImplementation(async (input) =>
-      String(input).endsWith("/input")
-        ? new Response(JSON.stringify({ accepted: true, state: { status: "cancelled" } }))
-        : new Response(JSON.stringify({ state: form }), { status: 200 }),
+    fetchMock.mockImplementation(
+      async () => new Response(JSON.stringify({ accepted: true, state: { status: "cancelled" } })),
     );
-    const { result } = renderHook(() =>
-      useSetup({ idOrKind: "telegram", grant: "bot", activeCid: "cid-1" }),
-    );
-    await waitFor(() => expect(result.current.state?.status).toBe("awaiting-input"));
+    const { result } = renderHook(() => useSetup({ startAt: START }));
+    act(() => result.current.adopt("cid-1", form as SetupState));
 
     act(() => result.current.submit({ token: "t" }));
 
@@ -111,9 +98,7 @@ describe("useSetup stale-state handling", () => {
     });
     const fetchMock = rs.spyOn(globalThis, "fetch");
     fetchMock.mockImplementation(async () => new Response(started, { status: 200 }));
-    const { result, unmount } = renderHook(() =>
-      useSetup({ idOrKind: "feishu", grant: "bot", cancelOnLeave: true }),
-    );
+    const { result, unmount } = renderHook(() => useSetup({ startAt: START, cancelOnLeave: true }));
     act(() => result.current.start());
     await waitFor(() => expect(result.current.cid).toBe("cid-new"));
 
@@ -126,15 +111,9 @@ describe("useSetup stale-state handling", () => {
   });
 
   it("leaves an existing connection's setup running when the card goes away", async () => {
-    const fetchMock = rs.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ state: { status: "presenting", view: { title: "x" } } }), {
-        status: 200,
-      }),
-    );
-    const { result, unmount } = renderHook(() =>
-      useSetup({ idOrKind: "discord", grant: "bot", activeCid: "cid-1" }),
-    );
-    await waitFor(() => expect(result.current.state?.status).toBe("presenting"));
+    const fetchMock = rs.spyOn(globalThis, "fetch");
+    const { result, unmount } = renderHook(() => useSetup({ startAt: START }));
+    act(() => result.current.adopt("cid-1", PRESENTING));
 
     unmount();
 
@@ -150,9 +129,7 @@ describe("useSetup stale-state handling", () => {
         answerStart = resolve;
       });
     });
-    const { result, unmount } = renderHook(() =>
-      useSetup({ idOrKind: "feishu", grant: "bot", cancelOnLeave: true }),
-    );
+    const { result, unmount } = renderHook(() => useSetup({ startAt: START, cancelOnLeave: true }));
     act(() => result.current.start());
 
     unmount();
@@ -175,9 +152,7 @@ describe("useSetup stale-state handling", () => {
     });
     const fetchMock = rs.spyOn(globalThis, "fetch");
     fetchMock.mockImplementation(async () => new Response(started, { status: 200 }));
-    const { result, unmount } = renderHook(() =>
-      useSetup({ idOrKind: "feishu", grant: "bot", cancelOnLeave: true }),
-    );
+    const { result, unmount } = renderHook(() => useSetup({ startAt: START, cancelOnLeave: true }));
     act(() => result.current.start());
     await waitFor(() => expect(result.current.cid).toBe("cid-other"));
 

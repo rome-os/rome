@@ -8,7 +8,8 @@ import {
   readSetupState,
   getSetupState,
   isTerminalSetup,
-  startSetup,
+  readRunningSetup,
+  startSetupAt,
   submitSetupInput,
   type SetupState,
 } from "@/lib/setup-api";
@@ -23,15 +24,15 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Response) {
     );
 }
 
-describe("startSetup", () => {
-  it("POSTs to the per-grant setup route and returns the start payload", async () => {
+describe("startSetupAt", () => {
+  it("POSTs to the start path and returns the start payload", async () => {
     const body = {
       cid: "c1",
       state: { status: "awaiting-input", form: { fields: [] }, step: 1 },
       reattached: false,
     };
     const fetchMock = stubFetch(() => new Response(JSON.stringify(body), { status: 200 }));
-    const result = await startSetup("discord", "bot", { force: true });
+    const result = await startSetupAt("/api/connections/discord/grants/bot/setup", { force: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/connections/discord/grants/bot/setup",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ force: true }) }),
@@ -44,9 +45,8 @@ describe("startSetup", () => {
     const fetchMock = stubFetch(
       () => new Response(JSON.stringify({ cid: "c1", state: {}, reattached: false })),
     );
-    await startSetup("microsoft", "user");
+    await startSetupAt("/api/connections/microsoft/grants/user/setup");
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
-      force: false,
       returnOrigin: "http://127.0.0.1:4141",
     });
     rs.unstubAllGlobals();
@@ -59,8 +59,24 @@ describe("startSetup", () => {
           status: 404,
         }),
     );
-    const result = await startSetup("discord", "nope");
+    const result = await startSetupAt("/api/connections/discord/grants/nope/setup");
     expect(result).toEqual({ ok: false, error: "No setup for this grant." });
+  });
+});
+
+describe("readRunningSetup", () => {
+  it("reads the setup running at a start path", async () => {
+    const state: SetupState = { status: "presenting", view: { title: "Working" } };
+    const fetchMock = stubFetch(() => new Response(JSON.stringify({ cid: "c1", state })));
+    expect(await readRunningSetup("/api/connections/discord/start")).toEqual({ cid: "c1", state });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/connections/discord/start");
+  });
+
+  it("answers null when none runs or the server could not say", async () => {
+    stubFetch(() => new Response(JSON.stringify({ cid: null })));
+    expect(await readRunningSetup("/api/connections/discord/start")).toBeNull();
+    stubFetch(() => new Response("{}", { status: 500 }));
+    expect(await readRunningSetup("/api/connections/discord/start")).toBeNull();
   });
 });
 
