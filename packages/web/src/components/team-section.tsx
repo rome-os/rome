@@ -29,6 +29,7 @@ import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { cn } from "@/lib/utils";
 import { FetchJsonError, fetchJson } from "@/lib/fetch-json";
+import { useSettingsPrerender } from "@/lib/settings-prerender";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 
 // The team: the people who use this Rome as the guardian does, and the invite
@@ -382,9 +383,10 @@ export function TeamSection() {
 
 /** A person's Rome Cloud picture, or the first letter of their name without one. */
 function PersonAvatar({ name, src }: { name: string; src?: string | null }) {
+  const prerendering = useSettingsPrerender();
   return (
     <Avatar>
-      {src ? <AvatarImage src={src} alt="" /> : null}
+      {src && !prerendering ? <AvatarImage src={src} alt="" /> : null}
       <AvatarFallback className="bg-primary/15 text-primary-text">
         {name[0]?.toUpperCase()}
       </AvatarFallback>

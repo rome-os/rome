@@ -389,8 +389,12 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-        if web === webView, waitingForPresentation, response.isForMainFrame,
-           let status = (response.response as? HTTPURLResponse)?.statusCode, status >= 400 {
+        guard web === webView, response.isForMainFrame,
+              let status = (response.response as? HTTPURLResponse)?.statusCode else { return .allow }
+        let directSettings = if phase == .direct, let url = response.response.url, let session {
+            Self.contains(url, origin: session.origin)
+        } else { false }
+        if Self.failsSettingsLoad(status: status, preparing: waitingForPresentation, directSettings: directSettings) {
             invalidate(webView)
             return .cancel
         }
@@ -421,6 +425,10 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     static func allowsPreload(_ request: URLRequest, origin: URL) -> Bool {
         request.httpMethod == "GET" && request.url == preloadURL(origin: origin)
+    }
+
+    static func failsSettingsLoad(status: Int, preparing: Bool, directSettings: Bool) -> Bool {
+        (preparing && status >= 400) || (directSettings && (500..<600).contains(status))
     }
 
     private static func path(in url: URL) -> String {
@@ -500,10 +508,20 @@ final class SettingsWebPages {
         presentations.removeValue(forKey: id)?.close(id)
     }
 
-    func reset() {
+    private func resetCapability() {
         capabilityRead?.cancel()
         capabilityRead = nil
         supported = false
+    }
+
+    func refreshSupport(at origin: URL) async {
+        preload.cancelPreload()
+        resetCapability()
+        _ = await checkSupport(at: origin)
+    }
+
+    func reset() {
+        resetCapability()
         preload.reset()
         for page in presentations.values where page !== preload { page.reset() }
     }

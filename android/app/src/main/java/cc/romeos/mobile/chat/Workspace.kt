@@ -562,6 +562,7 @@ class Workspace(
         if (!pendingUpgrade) live.resume(afterUpgrade = true)
         refreshChats()
         scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
+        if (account.value?.guardian == true) scope.launch { webSettingsSupport.refreshAfterUpgrade() }
     }
 
     /** The app came to the front or left it. The chat on top opens and closes with it by itself ([seen]). */

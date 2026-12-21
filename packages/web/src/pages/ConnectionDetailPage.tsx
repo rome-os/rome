@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -7,13 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SettingsContentReady, SettingsRedirect } from "@/components/settings-content-ready";
 import { useSettingsBack } from "@/hooks/use-settings-back";
+import { useLastConnectionsView } from "@/hooks/use-settings-connections";
 import { KindDetailPane } from "@/components/connections/kind-detail";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
-import {
-  type ConnectionsView,
-  connectionsRefreshInterval,
-  fetchSettingsConnectionsView,
-} from "@/lib/connections-api";
+import { connectionsRefreshInterval, fetchSettingsConnectionsView } from "@/lib/connections-api";
 import { useActiveLocale } from "@/hooks/use-active-locale";
 import { Measure, Page, Section } from "@rome-os/ui/page";
 
@@ -53,11 +50,7 @@ export default function ConnectionDetailPage() {
 
   const language = useActiveLocale();
   const connectionsQuery = useConnections(language);
-  // A changed locale uses a fresh query. Keep the pane and its setup mounted
-  // until that query supplies a replacement view, even if its first read fails.
-  const lastView = useRef<ConnectionsView | undefined>(undefined);
-  if (connectionsQuery.data) lastView.current = connectionsQuery.data;
-  const data = connectionsQuery.data ?? lastView.current;
+  const data = useLastConnectionsView(connectionsQuery.data);
 
   const backToList = () => navigate(BACK_TO_LIST);
   // Registered here as well as by the pane, which is absent while loading or

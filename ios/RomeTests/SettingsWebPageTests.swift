@@ -35,6 +35,28 @@ import Testing
         #expect(pages.page(for: UUID()) !== first)
     }
 
+    @Test func anInstanceUpgradeRechecksTheMarkerInTheSameWorkspace() async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SettingsMarkerResponse.self]
+        SettingsMarkerResponse.resetUpgradeReads()
+        let pages = SettingsWebPages(capabilitySession: URLSession(configuration: configuration))
+        let preload = pages.preload
+        let origin = URL(string: "https://upgraded.rome.test")!
+        let original = await pages.checkSupport(at: origin)
+        let cached = await pages.checkSupport(at: origin)
+        #expect(!original && !cached)
+        await pages.refreshSupport(at: origin)
+        #expect(pages.supported)
+        #expect(pages.preload === preload)
+    }
+
+    @Test func aServerErrorOnTheDirectFallbackOffersRetry() {
+        #expect(SettingsWebPage.failsSettingsLoad(status: 503, preparing: true, directSettings: false))
+        #expect(SettingsWebPage.failsSettingsLoad(status: 503, preparing: false, directSettings: true))
+        #expect(!SettingsWebPage.failsSettingsLoad(status: 401, preparing: false, directSettings: true))
+        #expect(!SettingsWebPage.failsSettingsLoad(status: 503, preparing: false, directSettings: false))
+    }
+
     @Test func aPreparedNavigationMayCompleteAtItsCanonicalRoute() {
         let target = "/settings/connections/github?installed=1"
         let canonical = "/settings/connections/github_app?installed=1"
@@ -54,12 +76,27 @@ import Testing
 }
 
 private final class SettingsMarkerResponse: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var upgradeReads = 0
+
+    static func resetUpgradeReads() {
+        lock.withLock { upgradeReads = 0 }
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         let url = request.url!
-        let supported = url.host() == "current.rome.test" && url.path == "/native-settings-prerender.txt"
+        let supported: Bool
+        if url.host() == "upgraded.rome.test", url.path == "/native-settings-prerender.txt" {
+            supported = Self.lock.withLock {
+                Self.upgradeReads += 1
+                return Self.upgradeReads > 1
+            }
+        } else {
+            supported = url.host() == "current.rome.test" && url.path == "/native-settings-prerender.txt"
+        }
         let response = HTTPURLResponse(url: url, statusCode: supported ? 200 : 404, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data((supported ? "rome-settings-prerender-v1\n" : "").utf8))

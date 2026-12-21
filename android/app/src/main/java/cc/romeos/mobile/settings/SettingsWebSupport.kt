@@ -21,6 +21,8 @@ internal class SettingsWebSupport(origin: String, private val scope: CoroutineSc
     val supported = _supported.asStateFlow()
     private var capabilityRead: Deferred<Boolean>? = null
     private var attempted = false
+    var revision = 0
+        private set
 
     suspend fun check(): Boolean {
         val read = capabilityRead ?: scope.async(start = CoroutineStart.LAZY) {
@@ -49,6 +51,14 @@ internal class SettingsWebSupport(origin: String, private val scope: CoroutineSc
         if (attempted || !supported.value) return false
         attempted = true
         return true
+    }
+
+    suspend fun refreshAfterUpgrade() {
+        capabilityRead?.cancel()
+        capabilityRead = null
+        revision++
+        _supported.value = false
+        check()
     }
 
     private companion object {

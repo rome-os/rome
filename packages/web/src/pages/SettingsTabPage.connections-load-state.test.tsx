@@ -1,6 +1,6 @@
 // @rstest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -13,9 +13,10 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   rs.restoreAllMocks();
+  await i18n.changeLanguage("en");
 });
 
 function ok(json: unknown): Response {
@@ -133,5 +134,68 @@ describe("Settings connections request states", () => {
     expect(screen.getByRole("button", { name: "Connect Email" })).toBeTruthy();
     expect(screen.queryByLabelText("Loading connections")).toBeNull();
     await waitFor(() => expect(connectionLoads).toBe(2));
+  });
+
+  it("keeps an account setup open when the mobile tab's locale refresh times out", async () => {
+    const timeout = new AbortController();
+    const translated = Promise.withResolvers<AbortSignal | null | undefined>();
+    const cancel = rs.fn();
+    rs.spyOn(console, "error").mockImplementation(() => {});
+    rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeAndroid/1");
+    rs.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+    const feishu: ApiConnection = {
+      ...EMAIL,
+      id: "conn-feishu",
+      state: "working",
+      status: { state: "working" },
+      connectionKind: "feishu",
+      connectsThrough: "setup",
+      channel: "feishu",
+      label: "Feishu",
+      kindLabel: "Feishu",
+      severalAccounts: true,
+      grants: { app: "authorized" },
+      capabilities: {
+        chat: { state: "unlocked" },
+        act: { state: "unsupported" },
+        watch: { state: "unsupported" },
+      },
+    };
+    const form = {
+      status: "awaiting-input",
+      form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
+    };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/connections") {
+        if (new Headers(init?.headers).get("Accept-Language") === "zh-CN") {
+          translated.resolve(init?.signal);
+          return new Promise((_, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+              once: true,
+            });
+          });
+        }
+        return ok({ kinds: kindsOf([feishu]), connections: [feishu] });
+      }
+      if (url.endsWith("/start")) return ok({ cid: "cid-add", state: form, reattached: false });
+      if (url.endsWith("/cancel")) cancel();
+      return ok(url.startsWith("/api/setups/") ? { state: form } : {});
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderConnectionsSettings(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Feishu" }));
+    const add = await screen.findByRole("button", { name: "Add another account" });
+    await act(() => i18n.changeLanguage("zh-CN"));
+    expect(await translated.promise).toBe(timeout.signal);
+    fireEvent.click(add);
+    const field = await screen.findByLabelText("Bot token");
+    act(() => timeout.abort(new DOMException("The request timed out", "TimeoutError")));
+    await waitFor(() =>
+      expect(client.getQueryState(["settings-connections", "zh-CN"])?.status).toBe("error"),
+    );
+    expect(screen.getByLabelText("Bot token")).toBe(field);
+    expect(screen.queryByText("The request timed out")).toBeNull();
+    expect(cancel).not.toHaveBeenCalled();
   });
 });

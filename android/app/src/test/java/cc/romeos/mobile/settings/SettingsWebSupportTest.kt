@@ -51,4 +51,26 @@ class SettingsWebSupportTest {
         assertFalse(support.claimPreparation())
         assertEquals(2, server.requestCount)
     }
+
+    @Test fun anInstanceUpgradeRechecksTheMarkerAndKeepsTheOnePreparation() = runBlocking {
+        server.enqueue(MockResponse.Builder().code(404).build())
+        val support = SettingsWebSupport(server.url("/").toString(), this)
+        assertFalse(support.check())
+        assertFalse(support.check())
+        assertEquals(1, server.requestCount)
+
+        fun marker() = MockResponse.Builder().code(200).body("rome-settings-prerender-v1").build()
+        server.enqueue(marker())
+        support.refreshAfterUpgrade()
+        assertTrue(support.supported.value)
+        assertTrue(support.claimPreparation())
+        val preparedRevision = support.revision
+
+        server.enqueue(marker())
+        support.refreshAfterUpgrade()
+        assertTrue(support.supported.value)
+        assertEquals(preparedRevision + 1, support.revision)
+        assertFalse(support.claimPreparation())
+        assertEquals(3, server.requestCount)
+    }
 }

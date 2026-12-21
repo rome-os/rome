@@ -93,6 +93,7 @@ internal class SettingsWeb(
     private var opening: Opening? = null
     private var preparedToken: String? = null
     private var preparedAccountRevision = 0
+    private var preparedDashboardRevision = 0
     private var document: String? = null
     private var currentUrl: HttpUrl? = null
     private var startedAt = 0L
@@ -135,6 +136,7 @@ internal class SettingsWeb(
         val web = makeView(Phase.Warming) ?: return
         preparedToken = token
         preparedAccountRevision = aiAccountRevision()
+        preparedDashboardRevision = support.revision
         startedAt = SystemClock.elapsedRealtime()
         Log.i(TAG, "preparing General")
         load(web, preloadUrl, token)
@@ -314,7 +316,8 @@ internal class SettingsWeb(
     }
 
     private fun preparationIsCurrent() =
-        preparedToken == session.token && preparedAccountRevision == aiAccountRevision()
+        preparedToken == session.token && preparedAccountRevision == aiAccountRevision() &&
+            preparedDashboardRevision == support.revision
 
     private fun route(url: HttpUrl, web: WebView) {
         if (!preparationIsCurrent()) { invalidate(web); return }
@@ -555,7 +558,9 @@ internal class SettingsWeb(
         }
 
         override fun onReceivedHttpError(web: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-            if (request.isForMainFrame && readOnlyView === web) invalidate(web)
+            if (!request.isForMainFrame || web !== view) return
+            val directSettings = phase == Phase.Direct && settingsUrl(request.url.toString(), origin) != null
+            if (failsSettingsLoad(response.statusCode, readOnlyView === web, directSettings)) invalidate(web)
         }
 
         override fun onRenderProcessGone(web: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -570,6 +575,9 @@ internal class SettingsWeb(
         private const val READY_TIMEOUT_MS = 12_000L
         private fun forbidden() =
             WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(byteArrayOf()))
+
+        internal fun failsSettingsLoad(status: Int, preparing: Boolean, directSettings: Boolean): Boolean =
+            (preparing && status >= 400) || (directSettings && status in 500..599)
 
         /** The Dashboard's two font endpoints. Other third-party requests wait for the visible page. */
         internal fun isDashboardFont(url: HttpUrl): Boolean =

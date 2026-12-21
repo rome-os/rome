@@ -2292,6 +2292,9 @@ final class AppModel {
         connections.reportIfUnsent()
         try? await workspace.release.refresh()
         await update.check()
+        if self.workspace === workspace, workspace.isGuardian, let origin = workspace.backend.origin {
+            await workspace.settingsWeb.refreshSupport(at: origin)
+        }
     }
 
     /// The instance restarted on its new release: open it fresh, so the chat,

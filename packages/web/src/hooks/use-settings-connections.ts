@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -9,6 +9,14 @@ import {
 import { useActiveLocale } from "@/hooks/use-active-locale";
 
 export const SETTINGS_CONNECTIONS_QUERY_KEY = ["settings-connections"] as const;
+
+/** A locale change uses a fresh query. Keep an open setup on the last view
+ * until a read in the new language supplies its replacement. */
+export function useLastConnectionsView(data: ConnectionsView | undefined) {
+  const last = useRef<ConnectionsView | undefined>(undefined);
+  if (data) last.current = data;
+  return data ?? last.current;
+}
 
 /**
  * The Connections tab's data: `/api/connections` (its kinds and their
@@ -38,10 +46,10 @@ export function useSettingsConnections(enabled: boolean) {
     },
     enabled,
     staleTime: 0,
-    placeholderData: (previous) => previous,
     refetchInterval: (query) => refreshInterval(query.state.data?.kinds),
     retry: false,
   });
+  const view = useLastConnectionsView(query.data);
 
   const [reloading, setReloading] = useState(false);
   const { refetch } = query;
@@ -59,10 +67,10 @@ export function useSettingsConnections(enabled: boolean) {
   );
 
   return {
-    kinds: query.data?.kinds ?? [],
-    connections: query.data?.connections ?? [],
-    loading: query.isPending || reloading,
-    error: query.error ? query.error.message || t("connections.loadFailedFallback") : null,
+    kinds: view?.kinds ?? [],
+    connections: view?.connections ?? [],
+    loading: (!view && query.isPending) || reloading,
+    error: !view && query.error ? query.error.message || t("connections.loadFailedFallback") : null,
     refresh,
   };
 }

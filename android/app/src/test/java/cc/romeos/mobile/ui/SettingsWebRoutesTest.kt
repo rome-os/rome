@@ -46,5 +46,12 @@ class SettingsWebRoutesTest {
         assertFalse(SettingsWeb.isDashboardFont("http://fonts.googleapis.com/css2".toHttpUrl()))
     }
 
+    @Test fun aServerErrorOnTheDirectFallbackOffersRetry() {
+        assertTrue(SettingsWeb.failsSettingsLoad(503, preparing = true, directSettings = false))
+        assertTrue(SettingsWeb.failsSettingsLoad(503, preparing = false, directSettings = true))
+        assertFalse(SettingsWeb.failsSettingsLoad(401, preparing = false, directSettings = true))
+        assertFalse(SettingsWeb.failsSettingsLoad(503, preparing = false, directSettings = false))
+    }
+
     private fun route(url: String) = SettingsWeb.settingsUrl(url, origin)?.toString()
 }
