@@ -3,6 +3,7 @@
 // the same page share one request, and a read waits for its turn up to a
 // limit, past which it is refused with when to try again.
 
+import { sleep } from "../../actor/fibers.js";
 import { SlackApiError } from "../slack/slack.js";
 
 export interface SlackReadGateOptions {
@@ -12,21 +13,6 @@ export interface SlackReadGateOptions {
   maxWaitMs: number;
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.reject(signal.reason);
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason);
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 /** Slack refused a request as too soon, and said how long to wait. */

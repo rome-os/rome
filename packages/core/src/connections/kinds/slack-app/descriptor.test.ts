@@ -1,4 +1,4 @@
-import { describe, expect, it, rs } from "@rstest/core";
+import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { SlackApiError } from "../slack/slack.js";
 import { depositSignature, SLACK_SIGNATURE_HEADER } from "./deposit.js";
@@ -185,6 +185,29 @@ describe("connecting Rome's Slack app (R1)", () => {
         approval: { pollMs: 1, limitMs: 5 },
       })(interaction().interact, ctx),
     ).rejects.toThrow(/was not added/);
+  });
+
+  it("takes an approval that a poll asked before the deadline answers after it", async () => {
+    rs.useFakeTimers();
+    onTestFinished(() => {
+      rs.useRealTimers();
+    });
+    let answer: (workspaces: SlackAppWorkspace[]) => void = () => {};
+    const late = cloud({}, [[]]);
+    late.workspaces = rs
+      .fn<SlackAppCloud["workspaces"]>()
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const connecting = makeSlackAppSetup({
+      cloud: late,
+      depositUrl: async () => DEPOSIT_URL,
+      approval: { pollMs: 5, limitMs: 20 },
+    })(interaction().interact, ctx);
+    await rs.advanceTimersByTimeAsync(10);
+    expect(late.workspaces).toHaveBeenCalledTimes(2);
+    await rs.advanceTimersByTimeAsync(30);
+    answer([WORKSPACE]);
+    expect((await connecting).profile).toMatchObject({ teamId: WORKSPACE.teamId });
   });
 
   it("waits for a mailbox before asking Slack", async () => {
