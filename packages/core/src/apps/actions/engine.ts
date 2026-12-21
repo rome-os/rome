@@ -190,8 +190,6 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // calls a device lives in main.
   "core:device_describe",
   "core:device_run",
-  "core:app_connection_read",
-  "core:app_connection_write",
   // What the Concierge follows (concierge/following.ts). The event action
   // queues an event; its delivery timer starts the Concierge's turn outside
   // the action's context. `follow` subscribes at the source through connector
