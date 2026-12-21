@@ -632,6 +632,37 @@ describe("NodeDeviceActivity", () => {
     );
     expect(await within(sheet).findByText("exit 0")).toBeTruthy();
   });
+
+  it("waits for the selected command before mounting the host's paint marker", async () => {
+    serve([]);
+    const reply = FakeSocket.reply;
+    let respondToCommand: (() => void) | undefined;
+    FakeSocket.reply = (socket, request) => {
+      if (request.method === "log.query" && request.params.before === 43) {
+        respondToCommand = () =>
+          socket.emit({
+            jsonrpc: "2.0",
+            id: request.id,
+            result: { rows: [row(42)], hasMore: false },
+          });
+      } else {
+        reply(socket, request);
+      }
+    };
+    render(
+      <NodeDeviceActivity
+        url="ws://rome.test/ws/node"
+        device={devices[0]!}
+        selected={42}
+        readyMarker={<span hidden data-testid="activity-ready" />}
+      />,
+    );
+    await waitFor(() => expect(respondToCommand).toBeDefined());
+    expect(screen.queryByTestId("activity-ready")).toBeNull();
+    act(() => respondToCommand?.());
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(screen.getByTestId("activity-ready")).toBeTruthy();
+  });
 });
 
 describe("device menu", () => {

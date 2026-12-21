@@ -78,7 +78,7 @@ export default function ConnectionDetailPage() {
     return <DetailSkeleton />;
   }
 
-  if (connectionsQuery.isError) {
+  if (connectionsQuery.isLoadingError) {
     return (
       <Page>
         <SettingsContentReady />

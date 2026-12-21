@@ -34,7 +34,6 @@ export default function DeviceActivityPage() {
   const command = Number(params.get("command"));
   return (
     <Page>
-      {!query.isPending && <SettingsContentReady />}
       <NodeDeviceActivity
         url={nodeConsoleUrl()}
         device={device}
@@ -46,6 +45,7 @@ export default function DeviceActivityPage() {
             : undefined
         }
         selected={Number.isSafeInteger(command) && command > 0 ? command : null}
+        readyMarker={query.isPending ? undefined : <SettingsContentReady />}
         onSelect={(id) =>
           setParams(id === null ? {} : { command: String(id) }, { replace: params.has("command") })
         }

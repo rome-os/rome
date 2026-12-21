@@ -473,7 +473,7 @@ describe("ConnectionDetailPage — several accounts", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    return { locations };
+    return { locations, queryClient };
   }
 
   it("opens the second account, by its old channel route, at its id", async () => {
@@ -532,6 +532,52 @@ describe("ConnectionDetailPage — several accounts", () => {
       },
     ]);
     expect(await screen.findByText("Feishu · Sales Bot")).toBeTruthy();
+  });
+
+  it("keeps an account setup open when a mobile background poll times out", async () => {
+    const timeout = new AbortController();
+    const pollStarted = Promise.withResolvers<AbortSignal | null | undefined>();
+    const cancel = rs.fn();
+    let stall = false;
+    rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeAndroid/1");
+    rs.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+    const accounts = [feishu()];
+    const form = {
+      status: "awaiting-input",
+      form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
+    };
+    rs.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/api/connections") {
+        if (stall) {
+          pollStarted.resolve(init?.signal);
+          return new Promise((_, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+              once: true,
+            });
+          });
+        }
+        return Promise.resolve(Response.json({ kinds: kindsOf(accounts), connections: accounts }));
+      }
+      if (url.endsWith("/start")) {
+        return Promise.resolve(Response.json({ cid: "cid-add", state: form, reattached: false }));
+      }
+      if (url.endsWith("/cancel")) cancel();
+      return Promise.resolve(Response.json({ state: form }));
+    });
+    const { queryClient } = renderWithLocation("/settings/connections/feishu");
+    fireEvent.click(await screen.findByRole("button", { name: "Add another account" }));
+    const field = await screen.findByLabelText("Bot token");
+    stall = true;
+    const poll = queryClient.refetchQueries({ queryKey: ["connection-detail", "connections"] });
+    expect(await pollStarted.promise).toBe(timeout.signal);
+    await act(async () => {
+      timeout.abort(new DOMException("The request timed out", "TimeoutError"));
+      await poll;
+    });
+    expect(screen.getByLabelText("Bot token")).toBe(field);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(cancel).not.toHaveBeenCalled();
   });
 
   it("stays on the account when the refetched list lacks the new one", async () => {

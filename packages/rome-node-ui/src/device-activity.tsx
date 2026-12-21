@@ -24,6 +24,8 @@ export interface NodeDeviceActivityProps {
   /** The action shown in detail. The host keeps it in the URL. */
   selected?: number | null;
   onSelect?: (id: number | null) => void;
+  /** A host's paint marker, mounted when the requested list or command has arrived. */
+  readyMarker?: ReactNode;
   /** Rename, disconnect, and remove in the header menu. */
   manage?: NodeDeviceManage;
   /** Set when `device` is the computer the host page runs on. Its menu connects it. */
@@ -138,6 +140,7 @@ export function NodeDeviceActivity({
   locale,
   selected: selectedProp,
   onSelect,
+  readyMarker,
   manage,
   thisDevice,
 }: NodeDeviceActivityProps) {
@@ -188,7 +191,8 @@ export function NodeDeviceActivity({
     device.id,
   );
   const selectedRow = list.rows.find((row) => row.id === selectedId) ?? fetched;
-  return (
+  const ready = selectedId === null ? !list.loading : selectedRow?.id === selectedId;
+  const activity = (
     <NodeActivityView
       device={device}
       nav={nav}
@@ -226,5 +230,11 @@ export function NodeDeviceActivity({
         <CommandDetail row={row} device={device} now={now} context={context} />
       )}
     />
+  );
+  return (
+    <>
+      {activity}
+      {ready && readyMarker}
+    </>
   );
 }
