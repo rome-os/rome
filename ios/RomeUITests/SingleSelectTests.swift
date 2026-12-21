@@ -34,17 +34,19 @@ final class SingleSelectTests: XCTestCase {
         if !voiceRow.isHittable { app.swipeUp() }
         voiceRow.tap()
 
-        let rows = voices.map { voice in
-            app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "conversation-voice-option", voice)).firstMatch
-        }
-        for (voice, row) in zip(voices, rows) {
-            XCTAssertTrue(row.waitForExistence(timeout: 10), "the Voice page has no \(voice)")
-        }
-        let picked = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: rows[1])
-        wait(for: [picked], timeout: 10)
+        let options = app.buttons.matching(identifier: "conversation-voice-option")
+        let grace = options.matching(NSPredicate(format: "label BEGINSWITH %@", "Grace")).firstMatch
+        XCTAssertTrue(grace.waitForExistence(timeout: 10))
+        XCTAssertTrue(grace.wait(for: \.isSelected, toEqual: true, timeout: 10))
         // The push has finished.
         Thread.sleep(forTimeInterval: 1)
 
+        // Read every frame and selection from the same accessibility tree.
+        let snapshot = try app.snapshot()
+        let buttons = voiceRows(in: snapshot)
+        let rows = try voices.map { voice in
+            try XCTUnwrap(buttons.first { $0.label.hasPrefix(voice) }, "the Voice page has no \(voice)")
+        }
         let screenshot = app.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = "conversation voice list"
@@ -68,9 +70,17 @@ final class SingleSelectTests: XCTestCase {
         XCTAssertEqual(rows.filter(\.isSelected).count, 1, "more than one voice is picked")
 
         // A row picks its voice.
-        rows[4].tap()
-        let moved = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: rows[4])
-        wait(for: [moved], timeout: 10)
+        let daniel = options.matching(NSPredicate(format: "label BEGINSWITH %@", "Daniel")).firstMatch
+        XCTAssertTrue(daniel.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertTrue(daniel.isHittable)
+        daniel.tap()
+        XCTAssertTrue(daniel.wait(for: \.isSelected, toEqual: true, timeout: 10))
+    }
+
+    @MainActor
+    private func voiceRows(in node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+        if node.elementType == .button && node.identifier == "conversation-voice-option" { return [node] }
+        return node.children.flatMap { voiceRows(in: $0) }
     }
 }
 

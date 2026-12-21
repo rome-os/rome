@@ -64,7 +64,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -73,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
@@ -80,6 +81,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import androidx.navigationevent.NavigationEvent
 import cc.romeos.mobile.AppModel
 import cc.romeos.mobile.BuildConfig
 import cc.romeos.mobile.R
@@ -98,15 +100,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /**
  * The app's Settings, as iOS's `SettingsScreen`: the account, which switches the Rome; General
  * (Appearance, Language); Data & privacy; About; then Sign out and Delete account. It rises over
- * the chat in a window of its own, and the pages it opens come in on its own back stack, which
- * the workspace keeps ([Workspace.settings]), so turning the phone or a new appearance keeps
- * them. › opens a page here; ↗ leaves the app.
+ * the chat in a sheet of its own ([FullScreenSheet]), and the pages it opens come in on its own
+ * back stack, which the workspace keeps ([Workspace.settings]), so turning the phone or a new
+ * appearance keeps them. › opens a page here; ↗ leaves the app.
  */
 @Composable
 fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
     // A connect's sign-in opens in a Custom Tab over the app, which the app takes back once the account is in.
     val activity = LocalActivity.current
-    DisposableEffect(workspace, activity) {
+    if (pages.isNotEmpty()) DisposableEffect(workspace, activity) {
         workspace.connections.browser = activity?.let { host ->
             object : ConnectBrowser {
                 override fun open(url: String) = openInTab(host, url)
@@ -118,24 +120,15 @@ fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) 
         }
         onDispose { workspace.connections.browser = null }
     }
-    FullScreenDialog(onDismiss = workspace::closeSettings) {
+    // A drag down closes Settings from its first page only: a page it opened (Send feedback, a
+    // sign-in) can hold what the guardian typed, and Back leaves it a page at a time.
+    FullScreenSheet(
+        shown = pages.takeIf { it.isNotEmpty() },
+        onDismiss = workspace::closeSettings,
+        canDrag = pages.size <= 1,
+    ) { shownPages ->
         CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
-            SettingsPages(workspace, app, pages)
-        }
-    }
-}
-
-@Composable
-private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
-    val density = LocalDensity.current
-    val motion = remember(density) { ScreenMotion.task(density) }
-    NavDisplay(
-        backStack = pages,
-        onBack = workspace::settingsBack,
-        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-        // Every page comes in the same way; one entry for them all, whatever the page's class.
-        entryProvider = { page ->
-            NavEntry(page, metadata = motion) {
+            SettingsPages(shownPages, onBack = workspace::settingsBack) { page ->
                 when (page) {
                     SettingsPage.Main -> SettingsMain(workspace, app)
                     SettingsPage.Instances -> InstancesPage(workspace, app)
@@ -150,7 +143,29 @@ private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<Setti
                     SettingsPage.SharedLinks -> SharedLinksPage(workspace)
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsPages(pages: List<SettingsPage>, onBack: () -> Unit, content: @Composable (SettingsPage) -> Unit) {
+    val end = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    NavDisplay(
+        backStack = pages,
+        transitionSpec = { ScreenMotion.settings(forward = true, direction = end) },
+        popTransitionSpec = { ScreenMotion.settings(forward = false, direction = end) },
+        predictivePopTransitionSpec = { edge ->
+            val direction = when (edge) {
+                NavigationEvent.EDGE_LEFT -> 1
+                NavigationEvent.EDGE_RIGHT -> -1
+                else -> end
+            }
+            ScreenMotion.settings(forward = false, direction = direction, gesture = true)
         },
+        modifier = Modifier.background(settingsColors().page),
+        onBack = onBack,
+        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+        entryProvider = { page -> NavEntry(page, content = content) },
     )
 }
 
@@ -164,6 +179,7 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
     SettingsPageScaffold(title = stringResource(R.string.settings), onClose = workspace::closeSettings) {
         AccountCard(
             name = account?.name ?: name,
+            avatarUrl = account?.avatarUrl,
             line = listOfNotNull(release?.let { if (it.startsWith("v")) it else "v$it" }, workspace.api.originUrl.host).joinToString(" · "),
             onClick = { workspace.openSettingsPage(SettingsPage.Instances) },
         )
@@ -278,7 +294,7 @@ internal fun SettingsPageScaffold(
 
 /** Who is signed in to which Rome, with its release and address: it opens Switch instance. */
 @Composable
-private fun AccountCard(name: String, line: String, onClick: () -> Unit) {
+private fun AccountCard(name: String, avatarUrl: String?, line: String, onClick: () -> Unit) {
     val label = stringResource(R.string.switch_instance)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -291,12 +307,7 @@ private fun AccountCard(name: String, line: String, onClick: () -> Unit) {
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-        ) {
-            Text(name.trim().take(1).uppercase(), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
-        }
+        AccountAvatar(name, avatarUrl, 44.dp, 17.sp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(name, style = RowTitle, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -544,7 +555,7 @@ internal fun InstanceRow(instance: CloudInstance, current: Boolean, onClick: () 
 @Composable
 private fun SkeletonRow() {
     val pulse by rememberInfiniteTransition(label = "skeleton").animateFloat(1f, 0.5f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse")
-    val fill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val fill = settingsColors().fill
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxWidth().height(60.dp).alpha(pulse).padding(horizontal = 16.dp, vertical = 14.dp),

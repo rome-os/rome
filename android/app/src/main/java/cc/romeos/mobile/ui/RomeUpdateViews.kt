@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -147,7 +147,7 @@ fun DrawerUpdateRow(updater: InstanceUpdater, state: RowState, agentName: String
                 .fillMaxWidth()
                 .heightIn(min = 42.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(tint.copy(alpha = if (isSystemInDarkTheme()) 0.14f else 0.12f))
+                .background(LocalStatusColors.current.successSoft)
                 .then(if (onClick != null) Modifier.clickable(role = Role.Button, enabled = !status.retrying, onClick = onClick) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) { content() }
@@ -305,7 +305,7 @@ private fun TopBar(model: AppModel, status: UpdateStatus, instanceName: String?)
         Box {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = surfaceColors().fill,
                 modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { menu = true }.semantics(mergeDescendants = true) { contentDescription = label },
             ) {
                 Row(
@@ -341,7 +341,11 @@ private fun TopBar(model: AppModel, status: UpdateStatus, instanceName: String?)
         }
     }
     if (switching) {
-        ModalBottomSheet(onDismissRequest = { switching = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { switching = false },
+            containerColor = MaterialTheme.colorScheme.background,
+            scrimColor = surfaceColors().sheetScrim,
+        ) {
             InstancesSheet(model) { instance ->
                 switching = false
                 model.open(instance)
@@ -369,8 +373,10 @@ private fun TopBar(model: AppModel, status: UpdateStatus, instanceName: String?)
 @Composable
 private fun InstancesSheet(model: AppModel, onOpen: (CloudInstance) -> Unit) {
     var instances by remember { mutableStateOf<List<CloudInstance>?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(attempt) {
+        failed = false
         try {
             instances = model.instances()
         } catch (e: CancellationException) {
@@ -388,7 +394,7 @@ private fun InstancesSheet(model: AppModel, onOpen: (CloudInstance) -> Unit) {
                     if (instance.isRunning && instance.id != model.currentInstanceId) onOpen(instance)
                 }
             }
-            failed -> Text(stringResource(R.string.instances_load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+            failed -> RetryNotice(R.string.instances_load_failed) { attempt++ }
             else -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp) }
         }
     }

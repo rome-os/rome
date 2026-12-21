@@ -50,15 +50,17 @@ describe("the Concierge agent", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
+  it("calls every public action, and the follow actions only an exact reference grants", () => {
+    expect(concierge.actions).toEqual([
+      "*",
+      "core:concierge_follow",
+      "core:concierge_unfollow",
+      "core:concierge_following_list",
+      "core:concierge_following_configure",
+    ]);
+  });
+
   it("reads a device itself through the device actions, with no task chat", () => {
-    expect(concierge.actions).toEqual(
-      expect.arrayContaining([
-        "system:read_devices",
-        "system:run_on_device",
-        "core:device_describe",
-        "core:device_run",
-      ]),
-    );
     expect(prompt).toContain(
       "Call the actions listed for you with `execute_action`: they are not tasks.",
     );
@@ -66,7 +68,6 @@ describe("the Concierge agent", () => {
   });
 
   it("renames through the core action instead of editing the setting-owned identity line", () => {
-    expect(concierge.actions).toContain("core:set_agent_name");
     expect(prompt).toContain("call `core:set_agent_name`; never edit the `Agent Name` line");
     const main = (
       parseYaml(readFileSync(resolve(here, "../../agents/main.yaml"), "utf8")) as {
@@ -97,6 +98,7 @@ describe("the Concierge agent", () => {
       "your reading, when you interpreted their words or answered a task for them",
       "- one line when you record something in a chat's instructions;",
       "- one line with the task's link when you pass their message on to a task that already exists with `chat_send`;",
+      "- when you will come back to them: in passing, once `defer` is set;",
       "- a wait they cannot see the length of: once, in one line with the task's link, what it waits for and about how long.",
       "the line that passes a message on to a task is the reply to that message",
       "Everything else stays silent: progress, plans, milestones, confirmations, what you are about to do",
@@ -195,6 +197,24 @@ describe("the Concierge agent", () => {
     expect(rule).toContain("`recurring:` line");
     expect(rule).toContain("set it with `chat_update`");
     expect(rule).toContain("nor change one so it does, nor ask a task chat to");
+  });
+
+  it("comes back itself to whatever is left for later, by a time or an event, never leaving it to them", () => {
+    const rule = line("- Whatever is left to do or look at later");
+    for (const text of [
+      "is yours to come back to: never leave it to them to remind you",
+      "`defer` with a self-contained `note`",
+      "at the time it is due, or with an `event` when something announces it, with `waitingFor` and a `deadline`",
+      "Add the task's `chatId` when it is about a task",
+    ])
+      expect(rule).toContain(text);
+    // The one rule for a later look: no second copy for tasks, events or personal data.
+    expect(prompt.match(/self-contained `note`/g)).toHaveLength(1);
+    expect(prompt).not.toContain("to look again later, set a `defer` check");
+    expect(prompt).not.toContain("never through `defer`");
+    expect(line("- Stopping or archiving a task cancels its checks")).toContain(
+      "Ignore a wake-up for an ended task",
+    );
   });
 
   it("keeps every reminder its own: words by `defer`, once or again and again, work by a scheduled task", () => {
@@ -334,6 +354,7 @@ describe("the Concierge agent", () => {
       "Write a natural, direct brief in the guardian's language",
       "Keep their intent, scope and every constraint as strong as they said it, with numbers, names and text to use as is exact",
       "Add only what the task cannot find itself",
+      "What it reads itself, memory and this chat's instructions, stays out however much the work depends on it",
       "the paths of files they attached",
       "label your assumptions as yours",
       "Leave how to do the work and how to answer to the task unless they asked for a method",
@@ -550,8 +571,6 @@ describe("the Concierge agent", () => {
   });
 
   it("can find and delete the routine that watches a task row", () => {
-    expect(concierge.actions).toContain("system:search_routine");
-    expect(concierge.actions).toContain("system:delete_routine");
     expect(actionName("search-routine")).toBe("search_routine");
     expect(actionName("delete-routine")).toBe("delete_routine");
   });
@@ -578,8 +597,6 @@ describe("the Concierge agent", () => {
   });
 
   it("uses the follow settings card after the Concierge connect card succeeds", () => {
-    expect(concierge.actions).not.toContain("connector:connector_connect");
-    expect(concierge.actions).not.toContain("connector:connector_login");
     const following = section("# Connectors and following");
     for (const text of [
       "show `connect_card` with the `service`",
@@ -604,7 +621,6 @@ describe("the Concierge agent", () => {
   });
 
   it("reads history and checks unfinished work on quota recovery", () => {
-    expect(concierge.actions).toContain("system:fetch_channel_history");
     const rule = line("- `<quota_recovery>`");
     for (const text of [
       "even without `<continuation>`",
@@ -653,7 +669,7 @@ describe("the Concierge agent", () => {
   it("links every defer for a task by its chatId and resolves stop and archive by name", () => {
     const tasks = section("# Tasks");
     for (const text of [
-      "`defer` with its `chatId`",
+      "Add the task's `chatId` when it is about a task",
       "`deadline`",
       "<task_review>",
       "`system:search_routine`",

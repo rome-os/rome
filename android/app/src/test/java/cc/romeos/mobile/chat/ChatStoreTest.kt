@@ -4,21 +4,38 @@ import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
+import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.RomeJson
+import cc.romeos.mobile.net.upload
+import cc.romeos.mobile.ui.Picked
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import mockwebserver3.Dispatcher
@@ -32,16 +49,22 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
 class ChatStoreTest {
     private val server = MockWebServer()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Deliver socket events in order, as the main dispatcher does on the phone.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private val requests = CopyOnWriteArrayList<RecordedRequest>()
     /** While set, a read of the newest page waits for it. */
     @Volatile private var holdPage: CountDownLatch? = null
+    @Volatile private var holdAsset: CountDownLatch? = null
+    @Volatile private var holdNextSend: CountDownLatch? = null
+    private val olderStarted = CountDownLatch(1)
+    @Volatile private var holdOlder: CountDownLatch? = null
     /** What a POST to a path answers; GETs answer an empty page. */
     private val answers = mutableMapOf<String, ArrayDeque<MockResponse>>()
 
@@ -50,8 +73,19 @@ class ChatStoreTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requests += request
                 val path = request.url.encodedPath
+                if (path.startsWith("/api/assets/")) holdAsset?.await(10, TimeUnit.SECONDS)
                 if (path.endsWith("/messages")) holdPage?.await(10, TimeUnit.SECONDS)
-                answers[path]?.removeFirstOrNull()?.let { return it }
+                answers[path]?.removeFirstOrNull()?.let {
+                    if (request.method == "POST") holdNextSend?.let { gate ->
+                        holdNextSend = null
+                        gate.await(10, TimeUnit.SECONDS)
+                    }
+                    if (request.url.queryParameter("before") != null) {
+                        olderStarted.countDown()
+                        holdOlder?.await(10, TimeUnit.SECONDS)
+                    }
+                    return it
+                }
                 if (path == "/ws/events") return MockResponse.Builder().webSocketUpgrade(socketListener).build()
                 return when {
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
@@ -94,8 +128,12 @@ class ChatStoreTest {
         const val MESSAGES = "/api/chat/sessions/c1/messages"
     }
 
+    private fun session() = InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null })
+
+    private fun api() = InstanceApi(session())
+
     private fun store(drafts: DraftStore? = null, cache: TranscriptCache? = null): ChatStore {
-        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        val api = api()
         return ChatStore("c1", api, LiveEvents(api, scope), scope, drafts = drafts, cache = cache)
     }
 
@@ -103,9 +141,9 @@ class ChatStoreTest {
 
     private fun kept(vararg ids: String) = ids.map { ChatMessage(it, "c1", "t1", "assistant", "[{\"type\":\"text\",\"content\":\"$it\"}]", "2026-12-17T10:00:00Z") }
 
-    private fun page(vararg ids: String): MockResponse {
+    private fun page(vararg ids: String, cursor: String? = "older"): MockResponse {
         val text = """[{\"type\":\"text\",\"content\":\"hi\"}]"""
-        return json("""{"messages":[${ids.joinToString(",") { """{"id":"$it","sessionId":"c1","turnId":"t1","role":"assistant","content":"$text","createdAt":"2026-12-17T10:00:00Z"}""" }}],"nextCursor":"older"}""")
+        return json("""{"messages":[${ids.joinToString(",") { """{"id":"$it","sessionId":"c1","turnId":"t1","role":"assistant","content":"$text","createdAt":"2026-12-17T10:00:00Z"}""" }}],"nextCursor":${JsonPrimitive(cursor)}}""")
     }
 
     private fun ids(store: ChatStore) = store.state.value.rows.filterIsInstance<Row.AgentText>().map { it.messageId }
@@ -133,9 +171,150 @@ class ChatStoreTest {
         store.stop()
     }
 
-    private fun insert(id: String) = socket!!.send(
-        """{"type":"event","topic":"chat.session:c1","event":"message_insert","data":{"id":"$id","sessionId":"c1","turnId":"t2","role":"assistant","content":"[{\"type\":\"text\",\"content\":\"$id\"}]","createdAt":"2026-12-17T10:01:00Z"}}""",
-    )
+    private fun insert(id: String, text: String = id, rewritten: Boolean? = null) {
+        val flag = rewritten?.let { ""","rewritten":$it""" }.orEmpty()
+        val data = """{"id":"$id","sessionId":"c1","turnId":"t2","role":"assistant","content":"[{\"type\":\"text\",\"content\":\"$text\"}]","createdAt":"2026-12-17T10:01:00Z"$flag}"""
+        socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"message_insert","data":$data}""")
+    }
+
+    @Serializable
+    private data class Fixture(val initial: List<String>, val steps: List<Step>) {
+        @Serializable
+        data class Step(val id: String, val rewritten: Boolean? = null, val ids: List<String>, val arrivals: Int)
+    }
+
+    @Test fun sharedLiveMessages() = runBlocking {
+        val fixture = RomeJson.decodeFromString<Fixture>(File("../../tests/fixtures/chat-messages.json").readText())
+        answer(MESSAGES, page(*fixture.initial.toTypedArray()))
+        val cache = cache()
+        val api = api()
+        val live = LiveEvents(api, scope)
+        val store = ChatStore("c1", api, live, scope, cache = cache)
+        val delivered = AtomicInteger()
+        scope.launch {
+            store.start()
+            // A second subscriber sees each insert after the store, even a rewrite it ignored.
+            live.subscribe(LiveTopic.chat("c1")) { if (it is LiveEvent.MessageInsert) delivered.incrementAndGet() }
+        }.join()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } && requests.any { it.url.encodedPath == readPath } }
+        for ((i, step) in fixture.steps.withIndex()) {
+            insert(step.id, "edit $i", step.rewritten)
+            waitFor { delivered.get() == i + 1 }
+            assertEquals(step.ids, ids(store))
+            assertEquals(step.arrivals, store.state.value.arrivals)
+            if (step.id in step.ids) {
+                val row = store.state.value.rows.filterIsInstance<Row.AgentText>().single { it.messageId == step.id }
+                assertEquals("edit $i", row.text)
+            }
+            if (step.arrivals == 0) assertEquals(1, requests.count { it.url.encodedPath == readPath })
+        }
+        cache.flush()
+        TranscriptCache.settle()
+        assertEquals(fixture.steps.last().ids, cache().messages("c1")!!.map { it.id })
+        store.stop()
+    }
+
+    @Test fun approvingElsewhereUpdatesTheSameCardWithoutANewArrival() = runBlocking {
+        fun message(status: String, rewritten: Boolean): String {
+            val content = JsonPrimitive("""[{"type":"approval_card","approvalId":"ap","actionName":"mail:send","status":"$status"}]""")
+            return """{"id":"card","sessionId":"c1","role":"assistant","content":$content,"createdAt":"2026-12-17T10:00:00Z","rewritten":$rewritten}"""
+        }
+        answer(MESSAGES, json("""{"messages":[${message("pending", false)}]}"""))
+        val store = store()
+        fun card() = store.state.value.rows.filterIsInstance<Row.Approval>().single()
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        val key = card().key
+        assertNull(card().part.status)
+        for ((wire, expected) in listOf("executing" to ApprovalStatus.Running, "executed" to ApprovalStatus.Executed)) {
+            socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"message_insert","data":${message(wire, true)}}""")
+            waitFor { card().part.status == expected }
+            assertEquals(key, card().key)
+            assertEquals(0, store.state.value.arrivals)
+        }
+        store.stop()
+    }
+
+    @Test fun anEditKeepsTheReplyChainInTheCachedChat() = runBlocking {
+        answer(MESSAGES, json("""{"messages":[
+            {"id":"reply","sessionId":"c1","role":"assistant","content":"[]","createdAt":"2026-12-17T10:00:00Z","chatThreadId":"root"}
+        ]}"""))
+        val cache = cache()
+        val store = store(cache = cache)
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        insert("reply", "updated", rewritten = true)
+        waitFor { store.state.value.rows.any { it is Row.AgentText && it.text == "updated" } }
+        cache.flush()
+        TranscriptCache.settle()
+        val reply = cache().messages("c1")!!.single()
+        assertTrue(reply.content.contains("updated"))
+        assertEquals("root", reply.chatThreadId)
+        store.stop()
+    }
+
+    @Test fun aRewriteCanReachOnlyTheReplyChain() = runBlocking {
+        answer(MESSAGES, page("anchor"))
+        answer("$MESSAGES/anchor/thread", json("""{"messages":[
+            {"id":"older","sessionId":"c1","role":"assistant","content":"[]","createdAt":"2026-12-17T10:00:00Z","chatThreadId":"anchor"}
+        ],"hasOlder":false,"hasNewer":false}"""))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        store.openThread("anchor", "anchor:0", "anchor")
+        insert("older", "edited", rewritten = true)
+        waitFor { store.state.value.thread?.rows?.any { it is Row.AgentText && it.text == "edited" } == true }
+        assertEquals(listOf("anchor"), ids(store))
+        assertEquals(0, store.state.value.arrivals)
+        store.stop()
+    }
+
+    @Test fun refreshInvalidatesAnOlderPage() = stalePage(jump = false)
+
+    @Test fun jumpingToAQuoteInvalidatesAnOlderPage() = stalePage(jump = true)
+
+    @Test fun aNetworkErrorDoesNotRestartPaging() = runBlocking {
+        answer(MESSAGES, page("a"), json("{}", 503))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.hasOlder }
+        store.loadOlder()
+        waitFor { !store.state.value.loadingOlder }
+        assertTrue(store.state.value.hasOlder)
+        assertEquals(0, store.state.value.olderPageResets)
+        store.stop()
+    }
+
+    private fun stalePage(jump: Boolean) = runBlocking {
+        val release = CountDownLatch(1)
+        holdOlder = release
+        val latest = if (jump) listOf("b", "a") else listOf("b", "c")
+        answer(MESSAGES, page("a"), page("stale"), page(*latest.toTypedArray(), cursor = "fresh"), page("earlier", cursor = null))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.hasOlder }
+        store.loadOlder()
+        try {
+            assertTrue(olderStarted.await(5, TimeUnit.SECONDS))
+            if (jump) assertTrue(store.reveal("b")) else store.refresh()
+            waitFor { ids(store) == latest }
+            // The user reaches the top of the new history before the old page returns.
+            store.loadOlder()
+            assertTrue(store.state.value.loadingOlder)
+            scope.launch {
+                store.state.first { it.olderPageResets > 0 && it.hasOlder }
+                store.loadOlder()
+            }
+        } finally {
+            release.countDown()
+        }
+        waitFor { !store.state.value.hasOlder }
+        assertEquals(1, store.state.value.olderPageResets)
+        assertEquals(listOf("older", "fresh"), requests.filter { it.url.encodedPath == MESSAGES }.mapNotNull { it.url.queryParameter("before") })
+        assertEquals(listOf("earlier") + latest, ids(store))
+        assertFalse(store.state.value.hasOlder)
+        store.stop()
+    }
 
     @Test fun aLiveReplyWhileTheFirstReadIsOutStaysWhenAnOlderPageLands() = runBlocking {
         cache().apply { save("c1", kept("k1", "deleted")) }.close()
@@ -283,23 +462,34 @@ class ChatStoreTest {
 
     private fun reads() = requests.count { it.url.encodedPath == MESSAGES }
 
-    @Test fun onlyTheSecondFailedReadInARowShowsItsBarAndTheReadIsTriedAgainUntilItWorks() = runBlocking {
+    // The mock server answers on its own thread. Keep calls and timers on one scheduler
+    // so runCurrent finishes each response before the test advances the retry clock.
+    private fun TestScope.retryStore(): ChatStore {
+        val api = InstanceApi(session(), callDispatcher = StandardTestDispatcher(testScheduler))
+        val live = LiveEvents(api, this).apply { pause() }
+        return ChatStore("c1", api, live, this)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun onlyTheSecondFailedReadInARowShowsItsBarAndTheReadIsTriedAgainUntilItWorks() = runTest {
         answer(MESSAGES, json("{}", 503), json("{}", 503))
-        val store = store()
-        // Wide enough that a busy machine still checks before the first try.
-        store.autoRetryFirst = 600
+        val store = retryStore()
         store.start()
-        waitFor { reads() == 1 }
-        delay(100)
-        // One failure is a blip: still the spinner, no bar.
+        runCurrent()
         assertNull(store.state.value.loadError)
         assertFalse(store.state.value.loaded)
-        waitFor { store.state.value.loadError == LoadError.Failed }
+        advanceTimeBy(1_000)
+        // advanceTimeBy leaves work at the deadline queued until runCurrent.
+        assertEquals(1, reads())
+        runCurrent()
+        assertEquals(2, reads())
         assertEquals(LoadBar.Failed(busy = false), LoadBar.of(store.state.value))
-        // The next try, 1.2 s later, works: the bar goes and the chat shows.
-        waitFor { store.state.value.loaded }
-        assertNull(store.state.value.loadError)
+        advanceTimeBy(2_000)
+        assertEquals(2, reads())
+        runCurrent()
         assertEquals(3, reads())
+        assertTrue(store.state.value.loaded)
+        assertNull(store.state.value.loadError)
         store.stop()
     }
 
@@ -318,27 +508,33 @@ class ChatStoreTest {
         store.stop()
     }
 
-    @Test fun aLostSessionShowsAtOnceAndIsNotTriedAgain() = runBlocking {
-        answer(MESSAGES, *Array(5) { json("{}", 401) })
-        val store = store()
-        store.autoRetryFirst = 50
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aLostSessionShowsAtOnceAndIsNotTriedAgain() = runTest {
+        answer(MESSAGES, json("{}", 401))
+        val store = retryStore()
         store.start()
-        waitFor { store.state.value.loadError == LoadError.Failed }
-        delay(300)
+        runCurrent()
+        assertEquals(LoadError.Failed, store.state.value.loadError)
+        advanceUntilIdle()
         assertEquals(1, reads())
         store.stop()
     }
 
-    @Test fun aLostSessionDuringABackoffCancelsTheWaitingTry() = runBlocking {
-        answer(MESSAGES, json("{}", 503), *Array(5) { json("{}", 401) })
-        val store = store()
-        store.autoRetryFirst = 1_000
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aLostSessionDuringABackoffCancelsTheWaitingTry() = runTest {
+        answer(MESSAGES, json("{}", 503), json("{}", 401))
+        val store = retryStore()
         store.start()
-        waitFor { reads() == 1 }
-        // A read under way (a reconnect, Retry) meets the lost session before the timer fires.
+        runCurrent()
+        advanceTimeBy(store.autoRetryFirst / 2)
+        assertEquals(1, reads())
+        assertNull(store.state.value.loadError)
+
         store.refresh()
-        waitFor { store.state.value.loadError == LoadError.Failed }
-        delay(1_500)
+        runCurrent()
+        assertEquals(2, reads())
+        assertEquals(LoadError.Failed, store.state.value.loadError)
+        advanceUntilIdle()
         assertEquals(2, reads())
         store.stop()
     }
@@ -364,38 +560,41 @@ class ChatStoreTest {
         store.stop()
     }
 
-    @Test fun aChatOutOfViewFromTheStartTriesNothingAgainUntilItIsSeen() = runBlocking {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aChatOutOfViewFromTheStartTriesNothingAgainUntilItIsSeen() = runTest {
         answer(MESSAGES, json("{}", 503), json("{}", 503))
-        val store = store()
+        val store = retryStore()
         val seen = MutableStateFlow(false)
-        store.autoRetryFirst = 50
         store.start(visibility = seen)
-        // It reads once, seen or not.
-        waitFor { reads() == 1 }
-        delay(400)
+        advanceUntilIdle()
         assertEquals(1, reads())
         seen.value = true
-        // Back in front: it reads at once, tries again after the second failure, and marks the chat read.
-        waitFor { store.state.value.loaded }
-        waitFor { requests.any { it.url.encodedPath == readPath } }
+        runCurrent()
+        assertEquals(2, reads())
+        advanceUntilIdle()
+        assertEquals(3, reads())
+        assertTrue(store.state.value.loaded)
+        assertTrue(requests.any { it.url.encodedPath == readPath })
         store.stop()
     }
 
-    @Test fun offScreenNothingIsTriedAgainAndComingBackReadsAtOnce() = runBlocking {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun offScreenNothingIsTriedAgainAndComingBackReadsAtOnce() = runTest {
         answer(MESSAGES, json("{}", 503), json("{}", 503))
-        val store = store()
+        val store = retryStore()
         val seen = MutableStateFlow(true)
-        store.autoRetryFirst = 600
         store.start(visibility = seen)
-        waitFor { reads() == 1 }
+        advanceTimeBy(store.autoRetryFirst)
+        runCurrent()
+        assertEquals(LoadError.Failed, store.state.value.loadError)
         seen.value = false
-        delay(800)
-        assertEquals(1, reads())
+        advanceUntilIdle()
+        assertEquals(2, reads())
         seen.value = true
-        waitFor { reads() == 2 }
-        // The second failure in a row shows the bar; the next try, while open, works.
-        waitFor { store.state.value.loadError == LoadError.Failed }
-        waitFor { store.state.value.loaded && store.state.value.loadError == null }
+        runCurrent()
+        assertEquals(3, reads())
+        assertTrue(store.state.value.loaded)
+        assertNull(store.state.value.loadError)
         store.stop()
     }
 
@@ -433,12 +632,15 @@ class ChatStoreTest {
         seen.value = false
         delay(100)
         assertEquals(2, reads())
+        val rows = store.state.value.rows
         val started = System.currentTimeMillis()
         store.retryLoad()
+        assertSame(rows, store.state.value.rows)
         assertEquals(LoadBar.Failed(busy = true), LoadBar.of(store.state.value))
         waitFor { !store.state.value.retrying }
         assertTrue(System.currentTimeMillis() - started >= 300)
         assertEquals(1, store.state.value.retryFailures)
+        assertSame(rows, store.state.value.rows)
         assertEquals(LoadBar.Failed(busy = false), LoadBar.of(store.state.value))
         // The next Retry works: the bar goes once its spinner has shown.
         store.retryLoad()
@@ -456,6 +658,51 @@ class ChatStoreTest {
 
     private fun inputIdOf(send: RecordedRequest): String =
         Regex("inputId\"[\\s\\S]*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})").find(send.body!!.utf8())!!.groupValues[1]
+
+    private val routineCard: RoutineDraftPart = RoutineDraftPart.of(
+        cc.romeos.mobile.net.RomeJson.parseToJsonElement(
+            """{"type":"routine_draft_card","toolUseId":"tu1","routineKey":"chat-routine:1","draft":{"name":"Daily","watchLabel":"Every day","thenSummary":"Say hi","trigger":{"type":"schedule"},"actionName":"concierge:run_prompt","args":{}}}""",
+        ) as JsonObject,
+    )!!
+
+    @Test fun turnItOnMakesTheRoutineInThisChatAndShowsItOn() = runBlocking {
+        answer("/api/routines", json("[]"), json("""{"id":"r1","name":"Daily","key":"chat-routine:1","enabled":true}""", code = 201))
+        val store = store()
+        store.loadRoutines()
+        assertEquals(RoutineStatus.NotOn, store.routineCards.value.status(routineCard))
+        store.turnOn(routineCard)
+        val made = requests.single { it.method == "POST" && it.url.encodedPath == "/api/routines" }
+        val body = cc.romeos.mobile.net.RomeJson.parseToJsonElement(made.body!!.utf8()) as JsonObject
+        assertEquals(JsonPrimitive("c1"), body["chatId"])
+        assertEquals(JsonPrimitive("chat-routine:1"), body["key"])
+        assertEquals(RoutineStatus.On("r1"), store.routineCards.value.status(routineCard))
+        assertTrue(store.routineCards.value.turningOn.isEmpty())
+        // Read a moment ago: a second card shares that read.
+        store.loadRoutines()
+        assertEquals(1, requests.count { it.method == "GET" && it.url.encodedPath == "/api/routines" })
+    }
+
+    @Test fun aRoutineMadeElsewhereIsReadBackAndAFailureSaysWhy() = runBlocking {
+        answer(
+            "/api/routines",
+            json("[]"),
+            json("""{"error":"A routine with this key already exists","id":"r9"}""", code = 409),
+            json("""[{"id":"r9","key":"chat-routine:1","enabled":false}]"""),
+        )
+        val store = store()
+        store.loadRoutines()
+        store.turnOn(routineCard)
+        // Made by another press and paused there: shown as it is, not as on.
+        assertEquals(RoutineStatus.Paused("r9"), store.routineCards.value.status(routineCard))
+        assertNull(store.routineCards.value.failures["tu1"])
+
+        answer("/api/routines", json("[]"), json("""{"error":"Unknown action"}""", code = 400))
+        val other = store()
+        other.loadRoutines()
+        other.turnOn(routineCard)
+        assertEquals(TurnOnFailure.Said("Unknown action"), other.routineCards.value.failures["tu1"])
+        assertEquals(RoutineStatus.NotOn, other.routineCards.value.status(routineCard))
+    }
 
     @Test fun aReportOpensOnTheReplyAndGoesAsFeedback() = runBlocking {
         val store = store()
@@ -504,23 +751,402 @@ class ChatStoreTest {
     }
 
     @Test fun aFailedStopSaysSoAndLetsStopGoAgain() {
-        answer("/api/chat/sessions/c1/turns", json("""[{"turnId":"t1","status":"running"}]"""))
+        val running = """[{"turnId":"t1","status":"running"}]"""
+        answer(MESSAGES, page("first"))
+        answer("/api/chat/sessions/c1/turns", json(running), json(running))
         answer("/api/chat/turns/t1/interrupt", json("{}", 500))
         val store = store()
-        store.stopTurn()
-        assertTrue(store.state.value.stopping)
+        store.refresh()
+        waitFor { store.state.value.running }
+        val rows = store.state.value.rows
+        val gate = CountDownLatch(1)
+        holdNextSend = gate
+        try {
+            store.stopTurn()
+            assertTrue(store.state.value.stopping)
+            assertSame(rows, store.state.value.rows)
+        } finally {
+            gate.countDown()
+        }
         waitFor { store.state.value.notice == ChatNotice.StopFailed }
         assertFalse(store.state.value.stopping)
+        assertSame(rows, store.state.value.rows)
+    }
+
+    @Test fun recreationDuringTheFirstPickKeepsTheReplyUntilSend() = runBlocking {
+        val drafts = drafts()
+        val store = store(drafts)
+        val composer = store.composer
+        composer.open()
+        waitFor { composer.ready }
+        composer.replyTo = Quote("original-id", "agent", null, "Where?")
+        val gate = CompletableDeferred<Unit>()
+        val job = composer.pick(listOf("photo.jpg"), photos = true) {
+            gate.await()
+            Picked.Ok(PickedFile(dir.upload(it, "image/jpeg", byteArrayOf(1)), ""))
+        }!!
+        repeat(3) { store.composer.open() }
+        assertTrue(store.composer.files.preparing)
+        assertFalse(store.composer.send())
+        gate.complete(Unit)
+        job.join()
+        assertTrue(store.composer.send())
+        waitFor { sends().isNotEmpty() }
+        val body = sends().single().body!!.utf8()
+        assertTrue(body.contains("name=\"replyToMessageId\""))
+        assertTrue(body.contains("original-id"))
+        assertEquals(1, body.lines().count { it.contains("filename=\"photo.jpg\"") })
+        assertTrue(store.composer.draft.isEmpty)
+        assertNull(store.composer.replyTo)
+        store.stop()
+    }
+
+    @Test fun recreationKeepsTextAndFinishedPicksWhileClosingCancelsOnlyTheRemainingRead() = runBlocking {
+        val drafts = drafts()
+        val store = store(drafts)
+        val composer = store.composer
+        composer.open()
+        waitFor { composer.ready }
+        composer.text = "look"
+        composer.replyTo = Quote("original-id", "agent", null, "Where?")
+        val readingSecond = CompletableDeferred<Unit>()
+        val job = composer.pick(listOf("first.txt", "second.txt"), photos = false) {
+            if (it == "second.txt") {
+                readingSecond.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+            Picked.Ok(PickedFile(dir.upload(it, "text/plain", byteArrayOf(1)), ""))
+        }!!
+        withTimeout(5_000) { readingSecond.await() }
+        repeat(3) { store.composer.open() }
+        val current = store.composer.draft
+        assertEquals("look", current.text)
+        assertEquals("original-id", current.replyTo?.messageId)
+        assertEquals(listOf("first.txt"), current.files.map { it.file.name })
+        store.stop()
+        job.join()
+        assertTrue(job.isCancelled)
+        val reopened = drafts.open("c1")!!
+        assertEquals(current.text, reopened.text)
+        assertEquals(current.replyTo, reopened.replyTo)
+        assertEquals(listOf("first.txt"), reopened.files.map { it.file.name })
+    }
+
+    @Test fun aFailedSendLeavesAnExistingTurnRunning() {
+        answer("/api/chat/sessions/c1/turns", json("""[{"turnId":"t1","status":"running"}]"""), json("{}", 503))
+        val store = store()
+        store.refresh()
+        waitFor { store.state.value.running }
+        store.send("one more")
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        assertTrue(store.state.value.running)
+    }
+
+    @Test fun aLateFailureOnlyChangesItsOwnBubble() {
+        val gate = CountDownLatch(1)
+        holdNextSend = gate
+        answer("/api/chat/sessions/c1/turns", json("{}", 503))
+        val store = store()
+        fun states() = store.state.value.rows.filterIsInstance<Row.UserText>().map { it.state }
+        try {
+            store.send("first")
+            waitFor { holdNextSend == null }
+            store.send("second")
+            waitFor { states() == listOf(SendState.Sending, SendState.Sent) }
+        } finally {
+            gate.countDown()
+        }
+        waitFor { states() == listOf(SendState.Failed, SendState.Sent) }
+    }
+
+    @Test fun anAcceptedSendLooksSentEvenIfReadingItBackFails() {
+        answer(MESSAGES, json("{}", 503))
+        val store = store()
+        store.send("hello")
+        waitFor { requests.any { it.url.encodedPath == MESSAGES } }
+        val bubble = store.state.value.rows.filterIsInstance<Row.UserText>().single()
+        assertEquals(SendState.Sent, bubble.state)
+        assertFalse(store.state.value.running)
+    }
+
+    @Test fun closingAfterAFailedSaveKeepsTheOnlyCameraCopyUntilStorageRecovers() = runBlocking {
+        val drafts = drafts()
+        val chat = store(drafts)
+        val editor = chat.composer
+        editor.open()
+        waitFor { editor.ready }
+        val live = File(dir, "Drafts/rome/c1/live")
+        live.parentFile!!.mkdirs()
+        live.writeText("blocked")
+        val file = drafts.workingFile()!!.apply { writeText("only copy") }
+        val photo = PickedFile(OutgoingFile("shot.jpg", "image/jpeg", file), "file://$file")
+        editor.files.picked = listOf(photo)
+        editor.text = "photo"
+        chat.stop()
+        drafts.flush()
+        assertTrue(file.isFile)
+        drafts.close()
+        assertTrue(live.delete())
+        val next = drafts()
+        val restored = next.live("c1")!!
+        assertEquals("photo", restored.text)
+        assertEquals("only copy", restored.files.single().file.content.readText())
+        next.flush()
+        assertTrue(File(live, "draft.json").isFile)
+        assertFalse(file.exists())
+    }
+
+    @Test fun aRestoredDraftIsReadOnceEvenAcrossMultipleRecreations() = runBlocking {
+        val drafts = drafts()
+        val file = PickedFile(dir.upload("photo.jpg", "image/jpeg", byteArrayOf(1)), "")
+        val quote = Quote("original-id", "agent", null, "Where?")
+        drafts.save("c1", Draft("look", listOf(file), quote))
+        drafts.flush()
+        val chat = store(drafts)
+        chat.composer.open()
+        waitFor { chat.composer.ready }
+        val restored = chat.composer.draft
+        assertEquals(quote, restored.replyTo)
+        assertEquals("look", restored.text)
+        assertEquals(1, restored.files.size)
+        chat.composer.text = "edited"
+        repeat(3) { chat.composer.open() }
+        drafts.flush()
+        assertEquals(restored.copy(text = "edited"), chat.composer.draft)
+        assertEquals(1, File(dir, "shown").walk().count { it.isFile })
+        chat.stop()
+    }
+
+    @Test fun aMissingAttachmentCanBeSetAsideWithoutLosingTheDraftOrBlockingSend() = runBlocking {
+        val drafts = drafts()
+        val file = PickedFile(dir.upload("photo.jpg", "image/jpeg", byteArrayOf(1)), "")
+        drafts.save("c1", Draft("keep me", listOf(file)))
+        drafts.flush()
+        val folder = File(dir, "Drafts/rome/c1")
+        assertTrue(File(folder, "live/" + file.id).delete())
+        val first = store(drafts)
+        first.composer.open()
+        waitFor { first.composer.failed }
+        assertFalse(first.composer.canEdit)
+        first.composer.text = "dictated words"
+        assertTrue(first.composer.text.isEmpty())
+        assertNull(first.composer.pick(listOf("a.jpg"), photos = true) { error("must not read") })
+        assertFalse(first.composer.send())
+        first.stop()
+        drafts.flush()
+        assertTrue(File(folder, "live/draft.json").readText().contains("keep me"))
+
+        val chat = store(drafts)
+        val composer = chat.composer
+        composer.open()
+        waitFor { composer.failed }
+        composer.retry()
+        waitFor { composer.failed }
+        assertFalse(composer.canEdit)
+        composer.retry(setAside = true)
+        waitFor { composer.ready }
+        assertTrue(composer.canEdit)
+        composer.text = "new message"
+        assertTrue(composer.send())
+        waitFor { sends().isNotEmpty() }
+        assertTrue(sends().single().body!!.utf8().contains("new message"))
+        drafts.flush()
+        assertTrue(folder.walk().any { it.name == "draft.json" && it.readText().contains("keep me") })
+        assertNull(drafts.live("c1"))
+        chat.stop()
+    }
+
+    @Test fun delayedDictationCannotReplaceAnInterruptedSendRecoveredAfterTheFirstPage() = runBlocking {
+        val drafts = drafts()
+        drafts.sending("c1", "one", "recover me", emptyList(), null, fromComposer = true)
+        drafts.release("one")
+        drafts.save("c1", Draft("editing", emptyList()))
+        drafts.flush()
+        val page = CountDownLatch(1)
+        holdPage = page
+        val chat = store(drafts)
+        chat.start()
+        val composer = chat.composer
+        composer.open()
+        try {
+            waitFor { composer.ready && composer.text == "editing" }
+            val write = composer.dictationWriter()
+            assertTrue(write("first"))
+            assertTrue(write("first words"))
+            page.countDown()
+            waitFor { composer.text.contains("recover me") }
+            assertFalse(write("late transcript"))
+            assertEquals("editing first words\n\nrecover me", composer.text)
+        } finally {
+            page.countDown()
+            chat.stop()
+        }
+        assertEquals("editing first words\n\nrecover me", drafts.open("c1")!!.text)
+    }
+
+    @Test fun settingAsideOneBrokenSendKeepsTheLiveDraftAndTheOtherSend() = runBlocking {
+        val drafts = drafts()
+        drafts.sending("c1", "one", "one", emptyList(), null, fromComposer = true)
+        drafts.sending("c1", "two", "two", emptyList(), null, fromComposer = true)
+        drafts.release("one")
+        drafts.release("two")
+        drafts.save("c1", Draft("editing", emptyList()))
+        drafts.flush()
+        File(dir, "Drafts/rome/c1/sending-one/draft.json").writeText("broken")
+        val chat = store(drafts)
+        chat.start()
+        val composer = chat.composer
+        composer.open()
+        waitFor { composer.failed }
+        assertTrue(composer.canEdit)
+        assertEquals("editing", composer.text)
+        composer.retry(setAside = true)
+        waitFor { composer.ready }
+        assertEquals("editing\n\ntwo", composer.text)
+        chat.stop()
+        assertEquals("editing\n\ntwo", drafts.open("c1")!!.text)
+    }
+
+    @Test fun retryingTheLiveDraftReenablesEditsAndPicks() = runBlocking {
+        val drafts = drafts()
+        val file = PickedFile(dir.upload("a.jpg", "image/jpeg", byteArrayOf(7)), "")
+        drafts.save("c1", Draft("saved", listOf(file)))
+        drafts.flush()
+        val missing = File(dir, "Drafts/rome/c1/live/" + file.id)
+        assertTrue(missing.delete())
+        val chat = store(drafts)
+        val editor = chat.composer
+        editor.open()
+        waitFor { editor.failed }
+        assertFalse(editor.canEdit)
+        missing.writeBytes(byteArrayOf(7))
+        editor.retry()
+        waitFor { editor.ready }
+        assertEquals("saved", editor.text)
+        assertTrue(editor.canEdit)
+        editor.text = "changed"
+        editor.pick(listOf("b.jpg"), photos = true) {
+            Picked.Ok(PickedFile(dir.upload(it, "image/jpeg", byteArrayOf(8)), ""))
+        }!!.join()
+        chat.stop()
+        val reopened = drafts.live("c1")!!
+        assertEquals("changed", reopened.text)
+        assertEquals(listOf("a.jpg", "b.jpg"), reopened.files.map { it.file.name })
+    }
+
+    @Test fun receiptReplacesLocalPhotosAndFilesBeforeTheMessageListCatchesUp() {
+        checkUploadedFiles(withReceipt = true)
+    }
+
+    @Test fun withoutReceiptContentOnlyLocalPhotosStayAvailableUntilRefresh() {
+        checkUploadedFiles(withReceipt = false)
+    }
+
+    private fun checkUploadedFiles(withReceipt: Boolean) = runBlocking {
+        val drafts = drafts()
+        val chat = store(drafts)
+        val photo = drafts.workingFile()!!.apply { writeText("photo") }
+        val pdf = drafts.workingFile()!!.apply { writeText("pdf") }
+        val imageLink = "/api/assets/0123456789abcdef0123456789abcdef.png"
+        val pdfLink = "/api/assets/0123456789abcdef0123456789abcdef.pdf"
+        val stored = listOf(Upload("photo.png", imageLink), Upload("report.pdf", pdfLink))
+        val content = """[{"type":"text","content":"here\n\n- File 1: [photo.png](<$imageLink>)\n- File 2: [report.pdf](<$pdfLink>)"}]"""
+        if (withReceipt) {
+            answer("/api/chat/sessions/c1/turns", json(JsonObject(mapOf("content" to JsonPrimitive(content))).toString()))
+        }
+        val page = CountDownLatch(1)
+        holdPage = page
+        try {
+            chat.send("here", listOf(
+                PickedFile(OutgoingFile("photo.png", "application/octet-stream", photo), "file://$photo"),
+                PickedFile(OutgoingFile("report.pdf", "application/pdf", pdf), "file://$pdf"),
+            ))
+            waitFor { requests.any { it.url.encodedPath == MESSAGES } }
+            drafts.flush()
+            val row = chat.state.value.rows.filterIsInstance<Row.UserText>().single()
+            assertEquals(SendState.Sent, row.state)
+            if (withReceipt) assertEquals(stored, row.uploads)
+            else assertNull(ChatLinks.attachment(row.uploads.last()))
+            assertEquals(!withReceipt, photo.isFile)
+            assertFalse(pdf.exists())
+            val id = inputIdOf(sends().single())
+            val encoded = JsonPrimitive(content)
+            answer(MESSAGES, json("""{"messages":[{"id":"$id","sessionId":"c1","role":"user","createdAt":"2026-12-15T10:00:00Z","content":$encoded}]}"""))
+        } finally {
+            page.countDown()
+        }
+        waitFor { chat.state.value.rows.any { it is Row.UserText && it.messageId != null } }
+        drafts.flush()
+        assertEquals(stored, chat.state.value.rows.filterIsInstance<Row.UserText>().single().uploads)
+        assertFalse(photo.exists())
+        chat.stop()
+    }
+
+    @Test fun anOpenGalleryCanShareAfterTheStoredRowReplacesThePhoto() = runBlocking {
+        val drafts = drafts()
+        val chat = store(drafts)
+        val file = drafts.workingFile()!!.apply { writeText("original bytes") }
+        val pick = PickedFile(OutgoingFile("shot.jpg", "image/jpeg", file), "file://$file")
+        val gate = CountDownLatch(1)
+        holdNextSend = gate
+        answer("/api/chat/sessions/c1/turns", json("{}"))
+        chat.send("photo", listOf(pick))
+        waitFor { holdNextSend == null }
+        val row = chat.state.value.rows.filterIsInstance<Row.UserText>().single()
+        val picture = row.uploads.single().picture(pick.localUri)
+        val viewer = DraftStore.holdPictures(listOf(picture))
+        try {
+            val id = inputIdOf(sends().single())
+            answer(MESSAGES, json("""{"messages":[{"id":"$id","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-15T10:00:00Z","content":"[{\"type\":\"text\",\"content\":\"photo\"}]"}]}"""))
+            gate.countDown()
+            waitFor { chat.state.value.rows.any { it is Row.UserText && it.messageId == id } }
+            drafts.flush()
+            assertEquals("original bytes", picture.picked!!.content.readText())
+        } finally {
+            gate.countDown()
+            viewer.close()
+        }
+        drafts.flush()
+        assertFalse(file.exists())
+        chat.stop()
+    }
+
+    @Test fun pendingAndFailedPhotosCarryThePickedOriginalForSharing() {
+        val gate = CountDownLatch(1)
+        holdNextSend = gate
+        answer("/api/chat/sessions/c1/turns", json("{}", 503))
+        val chat = store()
+        val file = dir.upload("photo.jpg", "image/jpeg", byteArrayOf(3, 2, 1))
+        val address = "file://" + file.content.absolutePath
+        fun checkPhoto(state: SendState) {
+            waitFor { chat.state.value.rows.any { it is Row.UserText && it.state == state } }
+            val row = chat.state.value.rows.filterIsInstance<Row.UserText>().single()
+            val picture = row.uploads.single().picture(address)
+            assertTrue(picture.picked === file)
+            assertTrue(picture.picked!!.content.readBytes().contentEquals(byteArrayOf(3, 2, 1)))
+            // The same address in a message cannot provide a local original.
+            assertNull(Upload("photo.jpg", address).picture(address).picked)
+            assertNull(Pictures.ofMarkdown("![photo]($address)", "Image").single().picked)
+        }
+        try {
+            chat.send("look", listOf(PickedFile(file, address)))
+            checkPhoto(SendState.Sending)
+        } finally {
+            gate.countDown()
+        }
+        checkPhoto(SendState.Failed)
+        chat.stop()
     }
 
     @Test fun aFailedSendGoesAgainWhole() {
         answer("/api/chat/sessions/c1/turns", json("{}", 500))
         val store = store()
-        val photo = PickedFile(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
+        val photo = PickedFile(dir.upload("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
         store.send("look", listOf(photo), Quote("m0", "agent", null, "Where?"))
         waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         val failed = store.state.value.rows.first { it is Row.UserText } as Row.UserText
         assertEquals("m0", failed.quote?.messageId)
+        assertFalse(store.state.value.running)
 
         store.retry(failed.key)
         waitFor { sends().size == 2 }
@@ -529,6 +1155,7 @@ class ChatStoreTest {
         assertTrue(again.contains("name=\"replyToMessageId\""))
         assertTrue(again.contains("m0"))
         assertTrue(again.contains("look"))
+        assertTrue(again.contains(String(byteArrayOf(1, 2, 3))))
         // Under the same id, so the server takes it once.
         assertEquals(inputIdOf(sends()[0]), inputIdOf(sends()[1]))
         // The failed bubble gives way to the one going out.
@@ -560,7 +1187,7 @@ class ChatStoreTest {
     @Test fun aSendOfFilesAloneGoesAgainToo() {
         answer("/api/chat/sessions/c1/turns", json("{}", 500))
         val store = store()
-        store.send("", listOf(PickedFile(OutgoingFile("notes.pdf", "application/pdf", byteArrayOf(9)), "content://docs/1")))
+        store.send("", listOf(PickedFile(dir.upload("notes.pdf", "application/pdf", byteArrayOf(9)), "content://docs/1")))
         waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         val failed = store.state.value.rows.first { it is Row.UserText } as Row.UserText
         assertEquals(listOf("notes.pdf"), failed.uploads.map { it.name })
@@ -569,20 +1196,24 @@ class ChatStoreTest {
         assertTrue(sends()[1].body!!.utf8().contains("filename=\"notes.pdf\""))
     }
 
-    @Test fun aStoredFailedMessageGoesAgainWithItsFilesAndGivesWay() {
+    @Test fun aStoredFailedMessageGoesAgainWithItsFilesAndGivesWay() = runBlocking {
         val asset = "/api/assets/0123456789abcdef0123456789abcdef.png"
         val stored = """{"messages":[{"id":"u1","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-15T10:00:00Z","inputState":"failed",
             "content":"[{\"type\":\"reply_to\",\"messageId\":\"m0\",\"author\":\"agent\",\"text\":\"Where?\"},{\"type\":\"text\",\"content\":\"here\\n\\n- File 1: [map.png](<$asset>)\"}]"}]}"""
         answer("/api/chat/sessions/c1/messages", json(stored), json(stored), json(stored))
         answer(asset, MockResponse.Builder().code(200).body("PNG").build())
-        val store = store()
+        val store = store(drafts())
         store.refresh()
         waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         val failed = store.state.value.rows.first { it is Row.UserText } as Row.UserText
         assertEquals("u1", failed.messageId)
 
-        store.retry(failed.key)
-        waitFor { sends().size == 1 }
+        // Both taps arrive before the download can finish on the UI dispatcher.
+        scope.launch {
+            store.retry(failed.key)
+            store.retry(failed.key)
+        }.join()
+        waitFor { sends().isNotEmpty() }
         val again = sends()[0].body!!.utf8()
         assertTrue(again.contains("filename=\"map.png\""))
         assertTrue(again.contains("PNG"))
@@ -590,6 +1221,61 @@ class ChatStoreTest {
         // The stored message gives way to its copy, so it never shows twice.
         waitFor { store.state.value.rows.none { it is Row.UserText && it.messageId == "u1" } }
         assertFalse(requests.any { it.url.encodedPath.startsWith("/api/apps/") })
+        assertEquals(1, requests.count { it.url.encodedPath == asset })
+        assertEquals(1, sends().size)
+    }
+
+    @Test fun switchingRomesDuringTheFirstDownloadStillResendsBothFiles() = runBlocking {
+        val first = "/api/assets/0123456789abcdef0123456789abcdef.png"
+        val second = "/api/assets/0123456789abcdef0123456789abcdef.pdf"
+        val stored = """{"messages":[{"id":"u1","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-15T10:00:00Z","inputState":"failed",
+            "content":"[{\"type\":\"text\",\"content\":\"here\\n\\n- File 1: [map.png](<$first>)\\n- File 2: [notes.pdf](<$second>)\"}]"}]}"""
+        answer(MESSAGES, json(stored))
+        answer(first, MockResponse.Builder().code(200).body("map bytes").build())
+        answer(second, MockResponse.Builder().code(200).body("notes bytes").build())
+        val drafts = drafts()
+        val chat = store(drafts)
+        chat.refresh()
+        waitFor { chat.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        val gate = CountDownLatch(1)
+        holdAsset = gate
+        try {
+            chat.retry(chat.state.value.rows.filterIsInstance<Row.UserText>().single().key)
+            waitFor { requests.any { it.url.encodedPath == first } }
+            chat.stop()
+            drafts.close()
+            drafts().flush()
+            assertEquals(2, File(dir, "shown").walk().count { it.isFile })
+        } finally {
+            gate.countDown()
+        }
+        waitFor { sends().isNotEmpty() }
+        val body = sends().single().body!!.utf8()
+        assertTrue(body.contains("map bytes"))
+        assertTrue(body.contains("notes bytes"))
+        waitFor { File(dir, "shown").walk().none { it.isFile } }
+    }
+
+    @Test fun aFailedDownloadLeavesTheOriginalReadyForAnotherTry() {
+        val asset = "/api/assets/0123456789abcdef0123456789abcdef.png"
+        val second = "/api/assets/0123456789abcdef0123456789abcdef.pdf"
+        val stored = """{"messages":[{"id":"u1","sessionId":"c1","role":"user","createdAt":"2026-12-15T10:00:00Z","inputState":"failed",
+            "content":"[{\"type\":\"text\",\"content\":\"here\\n\\n- File 1: [map.png](<$asset>)\\n- File 2: [notes.pdf](<$second>)\"}]"}]}"""
+        answer(MESSAGES, json(stored), json(stored))
+        answer(asset, MockResponse.Builder().body("PNG").build(), MockResponse.Builder().body("PNG").build())
+        answer(second, json("{}", 503), MockResponse.Builder().body("PDF").build())
+        val store = store(drafts())
+        store.refresh()
+        waitFor { store.state.value.loaded }
+        val original = store.state.value.rows.filterIsInstance<Row.UserText>().single()
+        store.retry(original.key)
+        waitFor { store.state.value.notice == ChatNotice.ResendFailed }
+        waitFor { File(dir, "shown").walk().none { it.isFile } }
+        assertTrue(sends().isEmpty())
+        assertTrue(original in store.state.value.rows)
+        store.retry(original.key)
+        waitFor { sends().isNotEmpty() }
+        assertEquals(2, requests.count { it.url.encodedPath == asset })
     }
 
     @Test fun aReplyAReadBringsCountsAsArrivedButTheFirstReadAndTheGuardiansOwnDoNot() {
@@ -682,11 +1368,67 @@ class ChatStoreTest {
         store.stop()
     }
 
+    @Test fun aPinnedChatEndsWithItsHintAndBackToDefaultClearsIt() {
+        val pinned = """{"id":"c1","followsDefault":false,"pinnedModel":{"by":"kept","providerId":"openai"}}"""
+        answer("/api/chat/sessions/c1", json(pinned))
+        answer("/api/chat/sessions/c1/model/follow-default", json("{}", 500), json("""{"id":"c1","followsDefault":true,"pinnedModel":null}"""))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.loaded && store.state.value.rows.lastOrNull() is Row.PinnedHint }
+        // An empty chat still shows its blank page, with the hint under it.
+        assertTrue(BlankChat.shows(store.state.value, concierge = true))
+
+        // A failed Back to default says so, and the hint stays.
+        val rows = store.state.value.rows
+        store.followDefault()
+        waitFor { store.state.value.notice == ChatNotice.FollowDefaultFailed }
+        assertSame(rows, store.state.value.rows)
+        assertTrue(store.state.value.rows.last() is Row.PinnedHint)
+        store.followDefault()
+        waitFor { store.state.value.rows.none { it is Row.PinnedHint } }
+        assertFalse(store.state.value.followingDefault)
+        store.stop()
+    }
+
+    @Test fun aChatReadThatFailsAtTheOpenIsTriedAgainForTheHint() {
+        answer("/api/chat/sessions/c1", json("{}", 500), json("""{"id":"c1","followsDefault":false,"pinnedModel":{"by":"owner","providerId":"anthropic","model":"claude-haiku-5-5"}}"""))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.rows.lastOrNull() is Row.PinnedHint }
+        assertEquals(2, requests.count { it.method == "GET" && it.url.encodedPath == "/api/chat/sessions/c1" })
+        store.stop()
+    }
+
+    @Test fun aFailureCardsButtonGoesToTheServerByItsMessage() {
+        answer(MESSAGES, page("m1"))
+        answer("/api/ai-tools/provider-failures/m1/continue", json("{}", 409))
+        answer("/api/ai-tools/provider-failures/m1/switch", json("""{"ok":true}"""))
+        val store = store()
+        store.failurePendingLimit = 200
+        store.start()
+        waitFor { store.state.value.loaded && requests.any { it.url.encodedPath == readPath } }
+        val rows = store.state.value.rows
+        // Retry fails: the card says so and its buttons come back.
+        store.pressFailure(FailureAction.Retry, "m1")
+        waitFor { store.state.value.failureErrors["m1"] == FailureAction.Retry }
+        assertFalse("m1" in store.state.value.failurePending)
+        assertSame(rows, store.state.value.rows)
+        // A switch goes through: the card waits for the server to settle it, then its buttons come back.
+        store.pressFailure(FailureAction.SwitchTo("openai"), "m1")
+        assertTrue("m1" in store.state.value.failurePending)
+        assertNull(store.state.value.failureErrors["m1"])
+        waitFor { requests.any { it.url.encodedPath == "/api/ai-tools/provider-failures/m1/switch" } }
+        val sent = requests.last { it.url.encodedPath == "/api/ai-tools/provider-failures/m1/switch" }
+        assertEquals("""{"kind":"provider","provider":"openai","makeDefault":false}""", sent.body?.utf8())
+        waitFor { "m1" !in store.state.value.failurePending }
+        store.stop()
+    }
+
     @Test fun aFailedSendComesBackAsTheDraftOnceItsBubbleLeaves() = runBlocking {
         answer("/api/chat/sessions/c1/turns", json("{}", 500))
         val drafts = drafts()
         val store = store(drafts)
-        val photo = PickedFile(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
+        val photo = PickedFile(dir.upload("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
         store.send("look", listOf(photo), Quote("m0", "agent", null, "Where?"))
         waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         // Its bubble shows, with Retry: the composer does not take it back too.
@@ -752,7 +1494,7 @@ class ChatStoreTest {
 
     /** A new chat's blank page, whose `make` answers the store of chat c1 once it is made (`failures` times it fails first). */
     private fun blank(drafts: DraftStore?, made: MutableList<ChatStore>, failures: Int = 0): ChatStore {
-        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        val api = api()
         var left = failures
         return ChatStore(Workspace.NEW_CHAT, api, LiveEvents(api, scope), scope, drafts = drafts, make = {
             if (left-- > 0) error("no chat")
@@ -790,16 +1532,14 @@ class ChatStoreTest {
         val made = CopyOnWriteArrayList<ChatStore>()
         val page = blank(drafts, made, failures = 1)
         page.start()
-        val photo = PickedFile(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
+        val photo = PickedFile(dir.upload("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
         page.send("first", listOf(photo))
         waitFor { page.state.value.startFailure != null }
         // No failed bubble stays: the page is blank again, with the message and its photo back in the composer.
         assertTrue(page.state.value.rows.isEmpty())
-        assertEquals("first", page.state.value.takenBack?.text)
-        assertEquals(listOf("photo-1.jpg"), page.state.value.takenBack?.files?.map { it.file.name })
+        assertEquals("first", page.composer.text)
+        assertEquals(listOf("photo-1.jpg"), page.composer.files.picked.map { it.file.name })
         assertTrue(sends().isEmpty())
-        page.tookBack()
-        assertNull(page.state.value.takenBack)
         // Kept as the page's draft, not as a send that would come back a second time.
         drafts.flush()
         val kept = drafts.open(Workspace.NEW_CHAT)!!
@@ -816,7 +1556,7 @@ class ChatStoreTest {
     }
 
     @Test fun aRefusedStartSaysTheServersReason() = runBlocking {
-        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        val api = api()
         val page = ChatStore(Workspace.NEW_CHAT, api, LiveEvents(api, scope), scope, make = {
             throw cc.romeos.mobile.net.ApiException(400, """{"error":"MacBook Pro is offline"}""")
         })
@@ -893,16 +1633,29 @@ class ChatStoreTest {
         waitFor { store.state.value.thread?.read == null }
     }
 
-    @Test fun aTurnsStartShowsAMessageAnotherDeviceSent() {
+    @Test fun aTurnStartsWithTheSameRowsThenShowsTheOtherDevicesMessage() {
+        answer(MESSAGES, page("first"))
         val store = store()
         store.start()
-        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        waitFor {
+            ids(store) == listOf("first") && subscribed.any { it.contains("chat.session:c1") } &&
+                requests.any { it.url.encodedPath == readPath }
+        }
+        val rows = store.state.value.rows
         // Sent from another device: the server never announces it, only that a turn runs.
         val page = """{"messages":[{"id":"elsewhere","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-16T10:00:00Z",
             "content":"[{\"type\":\"text\",\"content\":\"from the laptop\"}]","inputState":"submitted"}]}"""
         answer("/api/chat/sessions/c1/messages", json(page))
         answer("/api/chat/sessions/c1/turns", json("""[{"turnId":"t1","status":"running"}]"""))
-        socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"session_running","data":{"sessionId":"c1","running":true}}""")
+        val gate = CountDownLatch(1)
+        holdPage = gate
+        try {
+            socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"session_running","data":{"sessionId":"c1","running":true}}""")
+            waitFor { store.state.value.running && reads() == 2 }
+            assertSame(rows, store.state.value.rows)
+        } finally {
+            gate.countDown()
+        }
         waitFor { store.state.value.rows.any { it is Row.UserText && it.messageId == "elsewhere" } }
         assertTrue(store.state.value.running)
         store.stop()

@@ -7,8 +7,8 @@ import kotlinx.serialization.json.contentOrNull
 
 /**
  * The dictation socket's protocol (`/ws/voice-input`, ios/Rome/Features/VoiceInput/VoiceInputWire.swift).
- * The phone sends `{"type":"start","sampleRate":16000}`, then 16-bit little-endian mono PCM
- * in binary frames at real-time pace, then `{"type":"stop"}`. The instance sends text as it
+ * The phone sends the sample rate and the duration of any audio captured while connecting,
+ * then 16-bit little-endian mono PCM in binary frames, then `{"type":"stop"}`. The instance sends text as it
  * hears it, `alive` every second, and `ended` or `error` last.
  */
 object VoiceWire {
@@ -17,12 +17,18 @@ object VoiceWire {
     const val CHUNK_BYTES = SAMPLE_RATE * 2 / 10
     /** Without a word from the instance this long, the link is gone. */
     const val SILENCE_MS = 3_000L
-    /** The first message may take this much longer: the instance opens its provider first. */
-    const val FIRST_GRACE_MS = 5_000L
+    /** How long the microphone may wait for the socket to open. */
+    const val STARTUP_MS = 8_000L
+    const val MAX_BUFFERED_BYTES = SAMPLE_RATE * 2 * STARTUP_MS / 1000
     /** After a stop, the rest of the text has this long to arrive. */
     const val FINISH_MS = 20_000L
 
-    const val START = """{"type":"start","sampleRate":16000}"""
+    /** The instance allows this much audio ahead of real time when the socket opens. */
+    fun start(bufferedBytes: Int): String {
+        val bufferedMs = bufferedBytes * 1000L / (SAMPLE_RATE * 2)
+        return """{"type":"start","sampleRate":$SAMPLE_RATE,"bufferedMs":$bufferedMs}"""
+    }
+
     const val STOP = """{"type":"stop"}"""
 
     sealed interface Frame {

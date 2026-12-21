@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "@rstest/core";
 import { parse as parseYaml } from "yaml";
 import {
-  ADAPTERS,
+  EVENT_ADAPTERS,
   adapterForEvent,
   adapterOf,
   followedAdapterOf,
@@ -13,9 +13,9 @@ import {
 } from "./registry.js";
 import { eventNameOf } from "./shared/event.js";
 
-const WATCHABLES = ADAPTERS.map((adapter) => adapter.catalog);
+const WATCHABLES = followedAdapters().map((adapter) => adapter.catalog);
 /** Adapters whose events are each declared by exact name. */
-const exact = ADAPTERS.filter((a) => !a.events.some((pattern) => pattern.endsWith("*")));
+const exact = EVENT_ADAPTERS.filter((a) => !a.events.some((pattern) => pattern.endsWith("*")));
 
 interface EventSource {
   events: string;
@@ -75,11 +75,11 @@ describe("the watch catalog", () => {
     ]);
   });
 
-  it("declares exactly the Composio events each source's kinds listen on, each by name", async () => {
+  it("declares exactly the events each adapter can subscribe to by name", async () => {
     const sources = await declaredSources();
-    for (const { catalog: watchable } of exact) {
+    for (const watchable of exact) {
       const declared = sources.filter((s) => s.events.includes(`:${watchable.source}.`));
-      const listened = watchable.kinds.flatMap((kind) => kind.triggers).map(eventNameOf);
+      const listened = watchable.events;
       expect({ source: watchable.source, events: declared.map((s) => s.events).sort() }).toEqual({
         source: watchable.source,
         events: [...new Set(listened)].sort(),
@@ -111,15 +111,15 @@ describe("the watch catalog", () => {
   });
 
   it("names each source once", () => {
-    const sources = ADAPTERS.map((a) => a.source);
+    const sources = EVENT_ADAPTERS.map((a) => a.source);
     expect(new Set(sources).size).toBe(sources.length);
   });
 });
 
 describe("retired sources", () => {
-  it("lets only Gmail be followed, and lists the rest as retired with their labels", () => {
+  it("lets only Gmail and Outlook be followed, and lists the rest as retired with their labels", () => {
     const followed = followedAdapters().map((a) => a.source);
-    expect(followed).toContain("google");
+    expect(followed).toEqual(["google", "microsoft"]);
     expect(followed.filter((source) => isRetired(source))).toEqual([]);
     expect(retiredSources()).toEqual([
       { source: "github", label: "GitHub" },
@@ -129,6 +129,10 @@ describe("retired sources", () => {
       { source: "stripe", label: "Stripe" },
     ]);
     expect(followedAdapterOf("github")).toBeUndefined();
+    expect(adapterOf("github")).not.toHaveProperty("normalize");
+    expect(adapterOf("github")).not.toHaveProperty("ensure");
+    expect(adapterOf("stripe")).not.toHaveProperty("normalize");
+    expect(followedAdapterOf("stripe")).toBeUndefined();
     expect(followedAdapterOf("google")?.source).toBe("google");
     expect(isRetired("nowhere")).toBe(false);
   });
@@ -136,7 +140,12 @@ describe("retired sources", () => {
   it("keeps a retired source's events reaching a defer", () => {
     // defer subscribes through the adapter that delivers the event, retired or not.
     expect(adapterForEvent("provider:event:github.workflow_run")?.source).toBe("github");
-    for (const { source } of retiredSources()) expect(adapterOf(source)).toBeDefined();
+    for (const { source } of retiredSources()) {
+      const adapter = adapterOf(source);
+      expect(adapter?.ensureEvent).toBeTypeOf("function");
+      expect(adapter).not.toHaveProperty("normalize");
+      expect(adapter).not.toHaveProperty("ensure");
+    }
   });
 });
 
@@ -165,7 +174,9 @@ describe("dispatch through the registry", () => {
         .filter((line) => !/^\s*(\/\/|\*|\/\*\*)/.test(line))
         .filter((line) => !/^import /.test(line))
         .join("\n");
-      const named = ADAPTERS.map((a) => a.source).filter((source) => code.includes(`"${source}"`));
+      const named = EVENT_ADAPTERS.map((a) => a.source).filter((source) =>
+        code.includes(`"${source}"`),
+      );
       expect({ file, named }).toEqual({ file, named: [] });
     }
   });

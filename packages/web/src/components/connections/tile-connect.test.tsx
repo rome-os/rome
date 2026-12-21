@@ -35,7 +35,8 @@ function fakeSetups(first: SetupState, next: SetupState = { status: "done", gran
       return json({ accepted: true, state: current });
     }
     if (url.endsWith("/cancel")) {
-      current = { status: "cancelled" };
+      // A setup that already ended stays as it ended.
+      if (current.status !== "done") current = { status: "cancelled" };
       return json({ state: current });
     }
     return json({ state: current });
@@ -276,6 +277,25 @@ describe("TileConnect", () => {
     );
   });
 
+  it("shows a form's instructions when the answer depends on them", async () => {
+    fakeSetups({
+      status: "awaiting-input",
+      form: {
+        instructions: "Telegram sent a login code by SMS. Enter it below.",
+        instructionsNeeded: true,
+        fields: [{ name: "code", label: "Login code", secret: false }],
+      },
+    });
+    renderTile("telegram_user");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Connect / }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("Telegram sent a login code by SMS. Enter it below."),
+    ).toBeTruthy();
+  });
+
   it("shows a QR code with its one line, and cancels from the dialog", async () => {
     const server = fakeSetups({
       status: "presenting",
@@ -297,6 +317,103 @@ describe("TileConnect", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
+  });
+
+  it("says connected when the QR was scanned just before Cancel", async () => {
+    const server = fakeSetups({
+      status: "presenting",
+      view: { title: "Scan with WhatsApp", qr: "data:image/png;base64,AAAA" },
+    });
+    const { onRefresh } = renderTile("whatsapp");
+    fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect WhatsApp" });
+
+    // Scanned since the last poll: the cancel finds the setup connected.
+    server.connect();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+    expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
+  });
+
+  it("says a fix reached another account when that connect lands just before Cancel", async () => {
+    // Only the cancel answers done, so no poll can be what hears it.
+    const presenting: SetupState = {
+      status: "presenting",
+      view: { title: "Scan with WhatsApp", qr: "data:image/png;base64,AAAA" },
+    };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url.endsWith("/start"))
+        return json({ cid: "cid-2", state: presenting, reattached: false });
+      if (url.endsWith("/cancel")) {
+        return json({ state: { status: "done", grant: { connectionId: "new", ended: "old" } } });
+      }
+      return json({ state: presenting });
+    });
+    rs.mocked(toast).mockClear();
+    renderTile("whatsapp", true);
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect WhatsApp" }));
+    const dialog = await screen.findByRole("dialog");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.any(String), { id: "setup-ended:old" }),
+    );
+  });
+
+  it("says so when it could not cancel a setup that is still live", async () => {
+    const presenting: SetupState = {
+      status: "presenting",
+      view: { title: "Scan with WhatsApp", qr: "data:image/png;base64,AAAA" },
+    };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url.endsWith("/start")) {
+        return json({ cid: "cid-3", state: presenting, reattached: false });
+      }
+      if (url.endsWith("/cancel")) return new Response("{}", { status: 502 });
+      return json({ state: presenting });
+    });
+    const { onFlash } = renderTile("whatsapp");
+    fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
+    const dialog = await screen.findByRole("dialog");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(onFlash).toHaveBeenCalledWith("Couldn't cancel. It may still connect."),
+    );
+  });
+
+  it("says so when neither the cancel nor the read-back gets an answer", async () => {
+    const presenting: SetupState = {
+      status: "presenting",
+      view: { title: "Scan with WhatsApp", qr: "data:image/png;base64,AAAA" },
+    };
+    let down = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url.endsWith("/start")) {
+        return json({ cid: "cid-4", state: presenting, reattached: false });
+      }
+      if (down) return new Response("{}", { status: 502 });
+      return json({ state: presenting });
+    });
+    const { onFlash } = renderTile("whatsapp");
+    fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
+    const dialog = await screen.findByRole("dialog");
+
+    down = true;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(onFlash).toHaveBeenCalledWith("Couldn't cancel. It may still connect."),
+    );
   });
 
   it("asks Feishu's setup how to connect, with the answers it picked, and shows the QR code", async () => {

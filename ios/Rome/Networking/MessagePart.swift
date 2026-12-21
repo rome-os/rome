@@ -81,7 +81,7 @@ enum MessagePart: Hashable, Sendable {
                 if let appName, !appName.isEmpty { return String(localized: "A card from \(appName)") }
                 return String(localized: "An app card")
             case .turnSummary: return String(localized: "A turn summary")
-            case .unknown: return String(localized: "A card")
+            case .unknown: return String(localized: "View on the web")
             }
         }
     }
@@ -181,8 +181,7 @@ enum MessagePart: Hashable, Sendable {
         /// When it was decided, once the message says it was.
         var resolvedAt: String? = nil
 
-        /// A request for vault secrets: it is approved with the guardian's
-        /// PIN, which only the dashboard takes, so the app cannot approve it.
+        var vault: VaultGrant? = nil
         var needsPIN: Bool { actionName == Self.vaultApply }
         static let vaultApply = "system:vault_apply"
 
@@ -421,6 +420,7 @@ enum MessagePart: Hashable, Sendable {
     /// an approval row's payload (`actionName`, `preview`, `status`).
     static func approval(_ value: JSONValue, id: String) -> ApprovalPart {
         let preview = value["preview"]
+        let needsPIN = value["actionName"]?.string == ApprovalPart.vaultApply
         var fields: [ApprovalPart.Field] = []
         var title: String?
         var summary: String?
@@ -428,6 +428,7 @@ enum MessagePart: Hashable, Sendable {
         case "generic", "secret_access":
             title = preview?["title"]?.string
             summary = preview?["summary"]?.string
+            if needsPIN { summary = preview?["reason"]?.string ?? summary }
             fields = (preview?["fields"]?.array ?? []).compactMap { field in
                 guard let label = field["label"]?.string, let value = field["value"]?.string else { return nil }
                 return ApprovalPart.Field(label: label, value: value)
@@ -464,7 +465,8 @@ enum MessagePart: Hashable, Sendable {
             fields: fields,
             storedStatus: value["status"]?.string,
             resolvedBy: value["resolvedBy"]?.string,
-            resolvedAt: value["resolvedAt"]?.string
+            resolvedAt: value["resolvedAt"]?.string,
+            vault: needsPIN ? VaultGrant(id: id, preview: preview) : nil
         )
     }
 

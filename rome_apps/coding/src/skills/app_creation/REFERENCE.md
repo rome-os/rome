@@ -229,7 +229,7 @@ app whose id is `research-app`:
 name: dream
 description: Short description
 tier: medium                   # Capability tier: large | medium | small
-reasoningEffort: high          # Optional: low | high | xhigh; defaults to high
+reasoningEffort: high          # Optional: low | medium | high | xhigh; defaults to high
 systemPromptPrefix: |
   Multi-line system prompt.
 tools:                         # Built-in tool allowlist
@@ -251,8 +251,8 @@ maxTurns: 30                   # Optional: maximum conversation turns; recommend
 concrete model based on the current provider.
 
 `reasoningEffort` is independent of `tier` and controls how much reasoning the
-selected model should use. It accepts `low`, `high`, or `xhigh` and defaults to
-`high` when omitted.
+selected model should use. It accepts `low`, `medium`, `high`, or `xhigh` and
+defaults to `high` when omitted.
 
 `tools` lists the builtin tools the model provider runs for the agent, such as
 `Read` or `Bash`. An empty list gives it none, so it acts only through its

@@ -20,7 +20,11 @@ final class ThreadFocusUITests: XCTestCase {
         let quotes = app.buttons.matching(identifier: "reply-quote")
         var quote: XCUIElement?
         for _ in 0..<8 {
-            quote = quotes.allElementsBoundByIndex.first { $0.isHittable && $0.frame.minY > 150 && $0.frame.maxY < 650 }
+            // XCTest can fail to compute a hit point for a retained offscreen row.
+            quote = quotes.allElementsBoundByIndex.first { button in
+                let frame = button.frame
+                return !frame.isEmpty && frame.minY > 150 && frame.maxY < 650 && button.isHittable
+            }
             if quote != nil { break }
             app.swipeDown()
         }

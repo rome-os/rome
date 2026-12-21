@@ -1,6 +1,6 @@
 import { type AccountLink, MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 import type { ThreadContext } from "@rome-os/app-runtime";
-import type { ConnectionRegistry } from "../connections/registry.js";
+import type { ConnectionRegistry } from "../connections/index.js";
 import { WEBCHAT_CHANNEL } from "../webchat/dashboard-account.js";
 import { CONCIERGE_AGENT_ID, isConciergeAgent } from "../webchat/privacy.js";
 

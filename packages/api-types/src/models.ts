@@ -1,4 +1,13 @@
 // Fixed execution identities shared by clients and core. Display names never route requests.
+
+// The efforts a turn can ask for, as the app SDK defines them, so the dashboard
+// offers and accepts the same list core runs.
+export {
+  DEFAULT_REASONING_EFFORT,
+  REASONING_EFFORT_VALUES,
+  type ReasoningEffort,
+} from "@rome-os/app-runtime";
+
 export const MODEL_CATALOG = [
   {
     id: "anthropic/claude-opus-4-8[1m]",
@@ -49,8 +58,15 @@ export const MODEL_CATALOG = [
     name: "GPT-6.3 Astra",
   },
   { id: "openai/gpt-6-astra", providerId: "openai", modelId: "gpt-6-astra", name: "GPT-6 Astra" },
+  { id: "openai/gpt-6.2-sol", providerId: "openai", modelId: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
   { id: "openai/gpt-6.1-sol", providerId: "openai", modelId: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
   { id: "openai/gpt-6-sol", providerId: "openai", modelId: "gpt-6-sol", name: "GPT-6 Sol" },
+  {
+    id: "openai/gpt-6.1-terra",
+    providerId: "openai",
+    modelId: "gpt-6.1-terra",
+    name: "GPT-6.1 Terra",
+  },
   { id: "openai/gpt-6-luna", providerId: "openai", modelId: "gpt-6-luna", name: "GPT-6 Luna" },
   { id: "openai/gpt-5.6-sol", providerId: "openai", modelId: "gpt-5.6-sol", name: "GPT-5.6 Sol" },
   {
@@ -86,12 +102,21 @@ export const LEGACY_MODEL_SELECTIONS = {
 } as const satisfies Record<string, ModelSelectionId>;
 
 /**
- * Codex's strong models, best first: GPT-6.3 Astra, else GPT-6.1 Sol, else
- * GPT-5.6 Terra, which every plan serves. Rome runs the first one the account
- * may use. docs/domains/agents.md#model-strength
+ * Codex's strong models, best first: GPT-6.3 Astra, else GPT-6.2 Sol, else
+ * GPT-6.1 Sol, else GPT-5.6 Terra, which every plan serves. GPT-6.1 Sol stays
+ * for a Rome credits gateway that does not serve GPT-6.2 Sol. Rome runs the
+ * first one the account may use. docs/domains/agents.md#model-strength
  */
 export const CODEX_STRONG_SELECTIONS = [
   "openai/gpt-6.3-astra",
+  "openai/gpt-6.2-sol",
+  "openai/gpt-6.1-sol",
+  "openai/gpt-5.6-terra",
+] as const satisfies readonly ModelSelectionId[];
+
+/** Codex's medium tier models, best first: the strong ones after Astra. */
+export const CODEX_MEDIUM_SELECTIONS = [
+  "openai/gpt-6.2-sol",
   "openai/gpt-6.1-sol",
   "openai/gpt-5.6-terra",
 ] as const satisfies readonly ModelSelectionId[];

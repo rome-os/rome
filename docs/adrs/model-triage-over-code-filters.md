@@ -1,4 +1,4 @@
-# A small model triages followed events, and the Concierge decides what to say
+# A medium-tier model triages followed events, and the Concierge decides what to say
 
 - **Status**: Accepted
 - **Date**: 2026-11-04
@@ -14,7 +14,7 @@ The Concierge runs one long conversation on a large model. A turn per event woul
 
 ## Decision
 
-The connection drops only spam, trash, kinds the follow has off and repeats. A small model with no tools reads each batch of events with the follow's preference in the guardian's words and what was told recently, and marks each event important, digest or ignore. Important items reach the Concierge in a quiet turn, and it decides whether to tell the guardian now. Every important and digest item also goes into the next digest.
+The connection drops only spam, trash, kinds the follow has off and repeats. A medium-tier model with no tools reads each batch of events with the follow's preference in the guardian's words and what was told recently, and marks each event important, digest or ignore. Important items reach the Concierge in a quiet turn, and it decides whether to tell the guardian now. Every important and digest item also goes into the next digest.
 
 ## Alternatives
 
@@ -22,13 +22,14 @@ The connection drops only spam, trash, kinds the follow has off and repeats. A s
 - **Give every event to the Concierge.** Rejected because each event would cost a large-model turn and a place in the conversation, and the guardian's chat would fill with noise the Concierge then has to stay silent about.
 - **Let triage decide delivery and post the message itself.** Rejected because the chat would then have two speakers, and the Concierge would not know what had been told. The Concierge already knows the conversation, so it decides what is worth saying now.
 - **Let triage decide alone, with no digest for what the Concierge left untold.** Rejected because an important item the Concierge chose not to tell would then never reach the guardian. The digest lists every kept item, so a silent turn loses nothing.
+- **Triage on the small tier.** Rejected because a small model weighs whether anyone asks the guardian to act over what happened to something of theirs. In a replay of three days of mail it judged a failed delivery of the guardian's laptop as digest in every run, missed failed deliveries in test mail it had not seen, and gave the same answer in all three runs for about half of the events. With the same prompt, a medium-tier model judged those deliveries important and gave the same answer for about nine events in ten. A prompt that lists such failures as examples fixed the cases it named, read as a checklist, and left the small model as unsteady.
 - **Rate-limit and dedupe in the routine engine for every consumer.** Rejected for now because no other consumer needs it. Batching and the hourly cap stay inside following until a second consumer does.
 
 ## Consequences
 
 The guardian states what they want in chat, and triage reads it as written. A dropped event is logged with the reason triage gave, so "why did it not tell me?" has an answer.
 
-Every batch costs one small-model run, at most one per batch window. Every important batch costs one Concierge turn, capped per hour. When triage fails, its events go to the digest rather than being dropped.
+Every batch costs one medium-tier model run, at most one per batch window. A run costs about twenty times a small-model run, by Rome's own estimate under a dollar a day for one busy inbox. Every important batch costs one Concierge turn, capped per hour. When triage fails, its events go to the digest rather than being dropped.
 
 Future diffs must respect:
 

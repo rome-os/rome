@@ -1,9 +1,14 @@
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import type { AccountLink } from "@rome/api-types/account-agents";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
+import {
+  AccountActions,
+  disconnectCost,
+  useDisconnect,
+} from "@/components/connections/account-actions";
 import { AddAccount } from "@/components/connections/account-controls";
 import { AccountGuide } from "@/components/connections/account-guide";
 import {
@@ -28,12 +33,7 @@ import {
   composioCard,
 } from "@/lib/connection-cards";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
-import {
-  disconnectAccount,
-  type Account,
-  type ApiConnection,
-  type Kind,
-} from "@/lib/connections-api";
+import { type Account, type ApiConnection, type Kind } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 
 /** A kind's mark, as core names its icon. */
@@ -84,12 +84,7 @@ export function AccountFix({
         </Button>
       );
     }
-    return (
-      <SettingsList
-        settings={account.status.settings}
-        className="flex flex-col gap-1 text-aux text-muted-foreground"
-      />
-    );
+    return <SettingsList settings={account.status.settings} />;
   }
   if (account.status.state !== "broken" || !account.reconnect) return null;
   if ("unavailable" in account.reconnect) {
@@ -114,12 +109,15 @@ export function AccountFix({
  */
 function KindAccounts({
   kind,
+  connections,
   onOpen,
   onRefresh,
   onFlash,
   onOpenAccount,
 }: {
   kind: Kind;
+  /** Where each account's agent link is read from. */
+  connections: readonly ApiConnection[];
   onOpen: (accountId: string) => void;
   onRefresh: () => void;
   onFlash: (message: string) => void;
@@ -134,6 +132,7 @@ function KindAccounts({
               key={account.id}
               kind={kind}
               account={account}
+              link={connections.find((c) => c.id === account.id)?.link ?? null}
               onOpen={kind.origin === "rome" ? () => onOpen(account.id) : undefined}
               onRefresh={onRefresh}
               onFlash={onFlash}
@@ -160,32 +159,28 @@ function KindAccounts({
 function AccountRow({
   kind,
   account,
+  link,
   onOpen,
   onRefresh,
   onFlash,
 }: {
   kind: Kind;
   account: Account;
+  link: AccountLink | null;
   onOpen?: () => void;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
   const title = account.name ?? account.handle ?? kind.name;
-  const disconnect = async () => {
-    setBusy(true);
-    const result = await disconnectAccount(account.id);
-    setBusy(false);
-    setConfirming(false);
-    if (!result.ok) {
-      onFlash(result.error);
-      return;
-    }
-    toast(result.warning ?? t("connections.accounts.disconnected", { name: title }));
-    onRefresh();
-  };
+  // Two accounts can share a name, so the confirm names the handle too.
+  const name = account.name && account.handle ? `${title} (${account.handle})` : title;
+  const { disconnect, disconnecting } = useDisconnect({
+    connectionId: account.id,
+    name,
+    onDisconnected: onRefresh,
+    onFailed: onFlash,
+  });
   return (
     <ListRow className="flex-wrap">
       <ListRowContent>
@@ -195,47 +190,34 @@ function AccountRow({
         ) : null}
         <StatusIndicator status={connectionStatus(account.status)} className="text-aux" />
       </ListRowContent>
-      <div className="flex flex-wrap items-center gap-2">
-        <AccountFix
-          kind={kind}
-          account={account}
-          onSetUp={onOpen}
-          onRefresh={onRefresh}
-          onFlash={onFlash}
-        />
-        {onOpen ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={onOpen}
-            aria-label={t("connections.accounts.open", { name: title })}
-          >
-            {t("connections.accounts.openShort")}
-          </Button>
-        ) : null}
-        {confirming ? (
+      <AccountActions
+        name={name}
+        disconnect={disconnect}
+        disconnecting={disconnecting}
+        cost={disconnectCost(kind.kind, link)}
+        reconnect={
           <>
-            <Button type="button" size="sm" variant="outline" onClick={() => setConfirming(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="destructive"
-              disabled={busy}
-              onClick={() => void disconnect()}
-              aria-label={t("connections.accounts.disconnectConfirm", { name: title })}
-            >
-              {t("common.disconnect")}
-            </Button>
+            <AccountFix
+              kind={kind}
+              account={account}
+              onSetUp={onOpen}
+              onRefresh={onRefresh}
+              onFlash={onFlash}
+            />
+            {onOpen ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onOpen}
+                aria-label={t("connections.accounts.open", { name: title })}
+              >
+                {t("connections.accounts.openShort")}
+              </Button>
+            ) : null}
           </>
-        ) : (
-          <Button type="button" size="sm" variant="outline" onClick={() => setConfirming(true)}>
-            {t("common.disconnect")}
-          </Button>
-        )}
-      </div>
+        }
+      />
     </ListRow>
   );
 }
@@ -309,6 +291,7 @@ export function KindDetailPane({
       ) : (
         <KindAccounts
           kind={account ? { ...kind, accounts: [account], connect: null } : kind}
+          connections={connections}
           onOpen={onOpen}
           onRefresh={onRefresh}
           onFlash={onFlash}

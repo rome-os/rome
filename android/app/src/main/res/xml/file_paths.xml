@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the outputs the Agent page downloaded to open, and the pictures the viewer shares. -->
+<!-- Only the outputs the Agent page downloaded to open, the pictures the viewer shares, and the
+     camera's photo for the message field (written by the camera app, read back at once). -->
 <paths>
     <cache-path name="outputs" path="outputs/" />
     <cache-path name="pictures" path="pictures/" />
+    <cache-path name="camera" path="camera/" />
 </paths>

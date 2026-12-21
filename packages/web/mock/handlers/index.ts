@@ -1,8 +1,7 @@
 import { aboutLanguageFromHeader, composioAbout } from "@rome/api-types/connection-about";
 import { readModelSelectionInput } from "@rome/api-types/models";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
-import { serviceIconUrls } from "@rome/api-types/service-icons";
-import { appConnectionAccessHandlers } from "./app-connection-access";
+import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
 import type { Question } from "@rome/api-types/question-card";
@@ -86,7 +85,6 @@ import {
   chatRuleDefaultsOf,
   connectionKindHandlers,
   connections,
-  lockCapabilities,
 } from "./connections-store";
 
 /** The questions of the mock `ask_question` card: one per layout the card takes. */
@@ -1573,25 +1571,55 @@ const mockConnectionChat: ChatSession = {
   connection: {
     platform: "discord",
     iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+    markUrl: serviceMarkUrl("brand:discord_app") ?? undefined,
     place: "plans",
     reachable: true,
   },
   canChangeSettings: true,
 };
 
+const HOUR = 60 * 60 * 1000;
+
 /**
- * Every chat on a connection mock mode lists: the Discord channel above, a
- * Slack channel and a Discord DM, so the Channels group holds a few.
+ * Every chat on a connection mock mode lists: the Discord channel above, two
+ * Slack channels, a Discord DM and another Discord channel. The two Slack
+ * channels had a message in the last day, so they are in Channels; the rest
+ * are quiet for weeks, so they are in Older with the topic chats.
  */
 const mockConnectionChats: ChatSession[] = [
   mockConnectionChat,
   {
     ...session("channel:slack_app:C42", "eng-oncall", "default", CONCIERGE_AGENT_ID),
-    activityAt: "2026-08-03T16:20:00.000Z",
+    activityAt: new Date(Date.now() - 2 * HOUR).toISOString(),
     connection: {
       platform: "slack",
       iconUrl: serviceIconUrls("brand:slack_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:slack_app") ?? undefined,
       place: "eng-oncall",
+      reachable: true,
+    },
+    canChangeSettings: true,
+  },
+  {
+    ...session("channel:slack_app:C57", "launch-review", "default", CONCIERGE_AGENT_ID),
+    activityAt: new Date(Date.now() - 20 * HOUR).toISOString(),
+    connection: {
+      platform: "slack",
+      iconUrl: serviceIconUrls("brand:slack_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:slack_app") ?? undefined,
+      place: "launch-review",
+      reachable: true,
+    },
+    canChangeSettings: true,
+  },
+  {
+    ...session("channel:discord_app:412", "random", "default", CONCIERGE_AGENT_ID),
+    activityAt: "2026-06-30T12:00:00.000Z",
+    connection: {
+      platform: "discord",
+      iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:discord_app") ?? undefined,
+      place: "random",
       reachable: true,
     },
     canChangeSettings: true,
@@ -1602,6 +1630,7 @@ const mockConnectionChats: ChatSession[] = [
     connection: {
       platform: "discord",
       iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+      markUrl: serviceMarkUrl("brand:discord_app") ?? undefined,
       direct: true,
       reachable: true,
     },
@@ -2027,7 +2056,6 @@ const MOCK_SERVER_ICON = `data:image/svg+xml;utf8,${encodeURIComponent(
 )}`;
 
 export const handlers = [
-  ...appConnectionAccessHandlers,
   // The fixture pictures, at any thumbnail width. Any other asset falls through
   // to the proxy, or to strict E2E mode's catch-all.
   http.get("/api/assets/:name", ({ params }) => {
@@ -2651,48 +2679,6 @@ export const handlers = [
   http.delete("/api/access/trusted-installations/:installationId", ({ params }) => {
     mockTrusted.delete(String(params.installationId));
     return HttpResponse.json({ installationId: params.installationId, trusted: false });
-  }),
-  // An authorized grant is what puts Disconnect on a card, so seeding the three
-  // above without this would make every one of those buttons fail locally.
-  // Teardown is real here, the way the route runs it: the grant relocks and
-  // its identity clears. A channel account that holds no grant then is
-  // removed, as core removes it, and a service left with none is offered as a
-  // placeholder again. Reconnecting needs a setup ceremony mock mode does not
-  // have (see "What mock mode cannot do"), so a disconnect here is one-way
-  // until reload — which is the honest depiction of a fixture with no ceremony
-  // behind it, not a gap this handler can paper over.
-  http.delete("/api/connections/:id/grants/:name", ({ params }) => {
-    const connection = connections.connections.find(
-      (candidate) => candidate.id === String(params.id),
-    );
-    if (!connection) return HttpResponse.json({ error: "Unknown connection." }, { status: 404 });
-    const grant = String(params.name);
-    if (!(grant in connection.grants)) {
-      return HttpResponse.json({ error: "Unknown grant." }, { status: 404 });
-    }
-    connection.grants[grant] = "unauthorized";
-    connection.state = null;
-    connection.status = null;
-    connection.display[grant] = null;
-    lockCapabilities(connection, grant);
-    // Core ends the connection of a service that names its accounts, which
-    // the services that take an agent are.
-    const unconnectedAccount = Boolean(connection.link);
-    if (!unconnectedAccount) return HttpResponse.json({ ok: true, connection });
-    const others = connections.connections.filter(
-      (candidate) =>
-        candidate !== connection && candidate.connectionKind === connection.connectionKind,
-    );
-    if (others.length > 0) {
-      connections.connections.splice(connections.connections.indexOf(connection), 1);
-    } else {
-      connection.id = null;
-      connection.account = null;
-      connection.label = connection.connectionKind;
-      connection.channel = null;
-      connection.agent = null;
-    }
-    return HttpResponse.json({ ok: true, connection: null });
   }),
   http.get("/api/integrations/composio/status", ({ request }) =>
     HttpResponse.json({

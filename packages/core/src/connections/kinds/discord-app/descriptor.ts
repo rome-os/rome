@@ -1,6 +1,7 @@
 // Rome's own Discord bot connection. Channel contract:
 // docs/architecture/channels.md.
 
+import type { Community } from "@rome/api-types/connection-kinds";
 import { z } from "zod";
 import type { ConnectionApiRequest } from "../../../apps/platform-requests.js";
 import { createLogger } from "../../../logger.js";
@@ -34,6 +35,8 @@ export const SERVERS_REREAD_MS = 10 * 60_000;
 /** The soonest a status read asks again, so a server added or removed shows
  *  within about the dashboard's refresh. */
 export const SERVERS_RECHECK_MS = 30_000;
+/** How long a status read waits for Discord to name the servers. */
+export const SERVER_NAMES_TIMEOUT_MS = 5_000;
 
 /** The setting a bot bound nowhere needs: in no server and taking no one's
  *  direct messages, it hears nothing until it is in a server. */
@@ -212,6 +215,10 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           // or a person's direct messages. Null until it has said, so an
           // unread answer needs nothing.
           let bound: boolean | null = null;
+          // The servers it is bound to, as Discord names them now, else as
+          // the Worker stored them, else by id.
+          let servers: Community[] = [];
+          let reads = 0;
           let lastRead = Number.NEGATIVE_INFINITY;
           let reading = false;
           let rereading: ReturnType<typeof setInterval> | null = null;
@@ -263,16 +270,40 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             if (reading) return;
             reading = true;
             lastRead = Date.now();
+            const mine = ++reads;
+            let read: Awaited<ReturnType<DiscordAppCloud["bindings"]>>["servers"];
             try {
-              const { servers, users } = await deps.cloud.bindings();
-              bound = servers.length > 0 || users.length > 0;
+              const bindings = await deps.cloud.bindings();
+              bound = bindings.servers.length > 0 || bindings.users.length > 0;
+              read = bindings.servers;
+              // A name Discord gave before stands until it gives another.
+              const known = new Map(servers.map((server) => [server.id, server.name]));
+              servers = read.map((server) => ({
+                id: server.serverId,
+                name: known.get(server.serverId) || server.serverName || server.serverId,
+              }));
             } catch (error) {
               log.warn("discord bindings read failed; keeping the last answer", {
                 error: describe(error),
               });
+              return;
             } finally {
               reading = false;
             }
+            if (read.length === 0) return;
+            // Names as Discord shows them now, after the status is settled, so
+            // a slow answer never holds it back. Without them the servers keep
+            // the names the Worker stored.
+            const live = await deps.cloud
+              .servers(AbortSignal.timeout(SERVER_NAMES_TIMEOUT_MS))
+              .catch(() => []);
+            // A newer read's answer stands.
+            if (mine !== reads) return;
+            const names = new Map(live.map((server) => [server.id, server.name]));
+            servers = read.map((server) => ({
+              id: server.serverId,
+              name: names.get(server.serverId) || server.serverName || server.serverId,
+            }));
           };
 
           return {
@@ -308,6 +339,9 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             // as right after connecting or after the last server went, so
             // clients read again soon rather than wait a whole refresh.
             checking: () => reading,
+            // Rome's bot is the same bot on every Rome, so the servers it is
+            // in tell this connection apart, not the bot's name.
+            communities: () => servers,
             // Shown while a message is being written, by the dashboard's rule
             // for its typing dots (core/connection-typing.ts).
             typing: { show: (chatId) => adapter.showTyping(chatId) },

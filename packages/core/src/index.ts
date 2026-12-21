@@ -178,6 +178,7 @@ import { ownPlatforms } from "./webchat/send.js";
 import { claimChannels, recordChannelAccounts } from "./wiring/boot.js";
 import { backfillLegacyChats, backfillLegacyChatsIn } from "./db/chats-backfill.js";
 import { backfillQuestionCards } from "./webchat/question-card-backfill.js";
+import { turnVoiceTermsOnOnce } from "./voice-input/voice-terms.js";
 import { backfillDirectMessageOwners } from "./sessions/direct-message-owners.js";
 import { accountEntry } from "./access/application/account-entry.js";
 import { domainOf, domainOfGrant } from "./connections/platform.js";
@@ -276,7 +277,7 @@ import { SkillLoader } from "./app-host/skill-loader.js";
 import { createPromptSources } from "./app-host/prompt-sources.js";
 import { startCodexLoginChoice } from "./rome-cloud/codex-login.js";
 import { createConversationTitleGenerator } from "./core/conversation-title.js";
-import { createSessions } from "./agent/index.js";
+import { createSessions, drizzleTurnTiers } from "./agent/index.js";
 import {
   type ChannelSurfaces,
   sessionOpeningFor,
@@ -308,11 +309,10 @@ import {
   startOutlookWatchRenewal,
 } from "./connections/outlook/watch.js";
 import {
-  GITHUB_APP_WATCHES_KEY,
-  type GithubAppWatch,
   registerGithubAppActions,
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
+import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
@@ -357,7 +357,13 @@ import {
 } from "./concierge/following.js";
 import { ConnectionSuggestions } from "./concierge/suggestions.js";
 import { ConnectOrigins } from "./connections/connect-origins.js";
-import type { GrantAccount } from "./connections/grant.js";
+import {
+  type GrantAccount,
+  ConnectionRegistry,
+  DrizzleConnectionsRepository,
+  startExpiringCredentialRenewal,
+  SetupManager,
+} from "./connections/index.js";
 import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { communities } from "./api/routes/trusted-installations.js";
@@ -494,9 +500,6 @@ import {
   isCoreMainAgentId,
   parseLegacyArtifactBindings,
 } from "./apps/artifact-id.js";
-import { ConnectionRegistry, DrizzleConnectionsRepository } from "./connections/index.js";
-import { startExpiringCredentialRenewal } from "./connections/expiring-renewal.js";
-import { SetupManager } from "./connections/setup/manager.js";
 import { AGENTS_KIND, ownAccountAgentOf } from "./connections/kinds/agents/descriptor.js";
 import { autoConnectEmail } from "./connections/kinds/email/descriptor.js";
 import { registerBuiltinConnections } from "./wiring/connection-kinds.js";
@@ -519,12 +522,9 @@ import {
 } from "./chat-settings/index.js";
 import { recordGrantAccounts } from "./connections/grant-accounts.js";
 import {
-  APP_CONNECTION_READ_APPROVAL_ACTION,
-  APP_CONNECTION_WRITE_ACTION,
   APP_CONNECTION_RETENTION_MS,
   AppConnectionBroker,
-  createAppConnectionAccessLifecycle,
-  reconcileAppConnectionAccess,
+  retireConnectionApprovals,
 } from "./connections/app-connections.js";
 import { removeUnconnectedAccounts } from "./connections/unconnected-accounts.js";
 import { createAppDbMigrationSubscriber } from "./apps/db-migration-subscriber.js";
@@ -577,6 +577,7 @@ import {
 import { messagesSaid } from "./sessions/messages-said.js";
 import { ChatsWebChatRepository } from "./webchat/chats-webchat-repository.js";
 import type { MessagePageCursor } from "./webchat/repository.js";
+import { chatAttachmentDirectory } from "./connections/inbound/attachment-files.js";
 
 async function main() {
   const config = loadConfig();
@@ -1112,18 +1113,14 @@ async function main() {
       onError: (err) => appsLog.warn("runtime-status write failed", { error: err.message }),
     }),
   );
-  appCatalog.subscribe(createAppConnectionAccessLifecycle(appConnectionAccessRepo));
   // Social card image per installed web app. Registered before boot() so the
   // replay covers apps installed while the daemon was down.
   const ogHost = () => getConfiguredInstanceOrigin()?.replace(/^https?:\/\//, "") ?? null;
   const ogImageStore = createOgImageStore(undefined, ogHost);
   const ogImageSubscriber = createAppOgImageSubscriber({ store: ogImageStore, host: ogHost });
   appCatalog.subscribe(ogImageSubscriber);
-  let appBootConverged = false;
-  let appConnectionAccessReady = false;
   try {
     const bootResult = await appManager.boot();
-    appBootConverged = true;
     appsLog.info("AppManager.boot completed", {
       appCount: bootResult.appCount,
       sweptStaging: bootResult.sweptStaging,
@@ -1133,14 +1130,6 @@ async function main() {
     appsLog.error("AppManager.boot failed", {
       error: err instanceof Error ? err.message : String(err),
     });
-  }
-  if (appBootConverged) {
-    await reconcileAppConnectionAccess(appCatalog, appConnectionAccessRepo);
-    appConnectionAccessReady = true;
-  } else {
-    appsLog.warn(
-      "App connection access remains unavailable after failed App boot; restart after fixing App boot",
-    );
   }
 
   // Install / refresh ALL first-party apps from the packed artifacts in
@@ -1252,30 +1241,22 @@ async function main() {
     appConnectionAccessRepo,
     actionEngine,
     {
-      isReady: () => appConnectionAccessReady,
-      lookupApp: (appId) => {
+      isAppActive: (appId) => {
         const view = appCatalog.get(appId);
-        return isResolvedApp(view)
-          ? { id: view.appId, displayName: view.displayName, enabled: view.enabled }
-          : null;
+        return isResolvedApp(view) && view.enabled;
       },
-      findApproval: (approvalId) => approvalsRepo.findById(approvalId),
     },
   );
   appConnections.registerActions(actionRegistry);
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
-  const activeAppConnectionApprovalInvocationIds = (
-    await Promise.all([
-      approvalsRepo.findActiveActionArgs(APP_CONNECTION_WRITE_ACTION),
-      approvalsRepo.findActiveActionArgs(APP_CONNECTION_READ_APPROVAL_ACTION),
-    ])
-  )
-    .flat()
-    .flatMap((args) => (typeof args.invocationId === "string" ? [args.invocationId] : []));
   const recoveredAppConnectionInvocations =
-    await appConnectionAccessRepo.recoverInterruptedInvocations(
-      activeAppConnectionApprovalInvocationIds,
-    );
+    await appConnectionAccessRepo.recoverInterruptedInvocations();
+  const retiredAppConnectionApprovals = await retireConnectionApprovals(approvalsRepo);
+  if (retiredAppConnectionApprovals > 0) {
+    appConnectionCleanupLog.warn("old App connection write approvals turned down", {
+      approvals: retiredAppConnectionApprovals,
+    });
+  }
   if (recoveredAppConnectionInvocations > 0) {
     appConnectionCleanupLog.warn("interrupted App connection invocations recovered", {
       invocations: recoveredAppConnectionInvocations,
@@ -1744,6 +1725,7 @@ async function main() {
     channelSurface,
     connectionKindOfChannel,
   });
+  const turnTiers = drizzleTurnTiers(db);
   const agentSessionManager = createSessions(
     {
       agentLoader,
@@ -1753,6 +1735,13 @@ async function main() {
         runsOnRomeCredits(defaultProviders.current(), defaultProviders.signedIn()),
       // A conversation the guardian left on a provider when the default changed stays there.
       heldProvider: (key) => chatProviders.heldProvider(key),
+      // The tier each turn ran at, which its retries and reminders read.
+      turnTiers,
+      // A turn with limited tools still reads the files sent in its own chat.
+      chatAttachmentDir: (thread) =>
+        thread?.channel && thread.threadId
+          ? chatAttachmentDirectory(thread.channel, thread.threadId)
+          : undefined,
       systemPrompts,
       modelResolver,
       networkMcpServers: () => capabilityDiscovery.getCdpMcpServers(),
@@ -2176,10 +2165,7 @@ async function main() {
   });
   const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
     gatewayUrl: config.githubGatewayUrl,
-    watches: {
-      get: async () => (await settingsRepo.get<GithubAppWatch[]>(GITHUB_APP_WATCHES_KEY)) ?? [],
-      set: (watches) => settingsRepo.set(GITHUB_APP_WATCHES_KEY, watches),
-    },
+    watches: new GithubAppWatches(db),
   });
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.
@@ -2362,7 +2348,6 @@ async function main() {
     agentRunner,
     backendTurnRunner,
     resolveContinuationWorkingDir,
-    appConnections,
     // An approved action, and the turn it resumes, act for whoever's turn asked.
     executionRequester(actionExecutionsRepo),
   );
@@ -3136,6 +3121,9 @@ async function main() {
   // Question cards stored before cards were described as data get their
   // description (src/webchat/question-card-backfill.ts).
   backfillQuestionCards(db);
+  // A voice terms list left off from when it was off by default turns on once,
+  // before Dream or Memory can write it (src/voice-input/voice-terms.ts).
+  await turnVoiceTermsOnOnce(settingsRepo);
   // The members learn the guardian's seat, and on the first run the invited
   // emails, before the dashboard snapshot below is loaded from them. A failure
   // is logged and Rome starts, so the guardian can still sign in. Until a run
@@ -3387,7 +3375,6 @@ async function main() {
       agentNameEvents,
       personalData: personalDataRepo,
       deviceConnections: deviceConnectionsRepo,
-      appConnectionAccessRepo,
       concierge,
       connectOrigins,
       ...(connectionSuggestions ? { connectionSuggestions } : {}),
@@ -3457,6 +3444,7 @@ async function main() {
       claudeAccount,
       defaultProviders,
       providerFailures,
+      turnTiers,
       chatProviders,
       romeCreditsUsable: () => codexLoginChoice.creditsUsable(),
       romeCreditsProxy: romeCreditsProxyRoutes(config.internalApi.host),

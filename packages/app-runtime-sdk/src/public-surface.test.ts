@@ -23,8 +23,8 @@ describe("public surface", () => {
 
   it("exports the structured App connection error", () => {
     const detail = {
-      code: "access_denied" as const,
-      message: "not granted",
+      code: "provider_error" as const,
+      message: "scope missing",
       reason: "provider_scope_required",
       retryable: false,
     };

@@ -45,11 +45,12 @@ Events carries word that something happened from the part of Rome that saw it to
 
 1. **`publish` keeps an event on its topic and answers whether it was new or a repeat. Trying again with the same event id within eight days of its first publish is always safe; a repeat does not extend the eight days.**
    - Data is kept as JSON writes it: a date becomes its string and an undefined field is left out.
-   - Data that is not a JSON object, an event id or publisher that is empty or over 200 characters, or a topic with control characters, is refused with an error, and nothing is kept.
+   - Events refuses the publish and keeps nothing if data is not a JSON object, the topic contains control characters, the event id is outside 1–4,096 characters, or the publisher is outside 1–200 characters.
    - Data over 256 KB reaches listeners but is owed to no subscription, as the mail store skipped large mail before; a warning names the topic, the sequence number and each subscription skipped.
    - A publish is all or nothing. If a write fails partway, `publish` throws and keeps nothing: no event, nothing owed, no listener called. Inside a caller's transaction only the publish's own part is undone, so a caller that catches the error and commits keeps nothing of it, and trying again is not taken for a repeat.
    - Inside the caller's transaction, the event is kept exactly when the transaction commits, and nothing reaches a handler or a listener before then. A refusal aborts the transaction unless the caller catches it.
    - Apps can supply an event id through the SDK's `EventPublisher`. Without one each publish creates a new event.
+   - The Connector passes the outbox id unchanged on every attempt. GitHub supplies a delivery id. Composio supplies an event id or, in its absence, a webhook id. Mail combines the provider, mailbox and message id. For Gmail the mailbox is the email address, so it stays in the event id after the data is cleared.
    - A repeat keeps nothing new and reaches nobody: no subscription and no listener.
    - The same event id published more than eight days after the first is a new event. Listeners get it and every subscription owes it, also one that still owes the first: each keeps its own data.
 
@@ -64,7 +65,7 @@ Events carries word that something happened from the part of Rome that saw it to
    - A rejected event is logged and owed no more.
    - By default a subscription runs up to ten calls at once. A handler attached with `{ serial: true }` runs one call at a time. Either way, Events reads only as many due rows as it can start.
    - A second handler while one is attached is refused.
-   - A handler still running after 15 minutes is logged once. An event owed for over a day is logged once per run, when it is next tried. Partly checked: no test covers either log.
+   - A handler still running after 15 minutes is logged once. An event owed for over a day is logged once per run, when it is next tried. Partly checked. No test covers the 15-minute warning.
    - Each time an event is given again, after a restart too, it carries the same event id, so a handler can tell a redelivery by it. An event published without one is given an id by Events when it is kept. The event id names the happening, not the publish: a handler that has done the work for an id may skip it again, even when the id comes back after eight days as a new event.
    - Requires: the handler is safe to run twice for one event, since Rome may stop after the handler finished and before its answer was kept.
 
@@ -99,7 +100,7 @@ It uses no other part of Rome.
 - **Rejected is its own answer**, so that Events, not every handler, logs what can never be taken.
 - **Repeats are caught for eight days, when published.** GitHub, Gmail and Outlook may deliver one happening again for up to seven days. SQS FIFO catches repeats for five minutes, and Pub/Sub and Kafka not at publish.
 - **The publisher is a name per event, with no owner of a topic.** An owner taken from a topic prefix would rename the topics that apps and saved routines use today. An owner set by the first publish could be taken by whoever publishes first, for good.
-- **The fixed numbers stay in the code** (8 days, 30 seconds doubling to an hour and varied by a fifth either way, 10 at once, 200 characters, 256 KB, 30 seconds for `stop`) until a caller needs another value.
+- **The fixed numbers stay in the code** (8 days, 30 seconds doubling to an hour and varied by a fifth either way, 10 at once, 4,096 characters per event id, 200 per publisher, 256 KB, 30 seconds for `stop`) until a caller needs another value.
 - **Only what has a caller.** Typed topics with data schemas, a declare step, and reading or deleting subscriptions come back with their first caller. Typed topics come back when core publishes mail itself.
 
 ### Decided against

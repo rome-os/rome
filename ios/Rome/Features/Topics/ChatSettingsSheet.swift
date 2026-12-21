@@ -63,7 +63,7 @@ struct ChatSettingsSheet: View {
                     Section("Name") {
                         if main {
                             // The main Chat keeps its name: shown, never changed.
-                            Text("Main chat").foregroundStyle(Palette.sub)
+                            Text("Chat").foregroundStyle(Palette.sub)
                         } else if keepsName || !canEdit {
                             Text(verbatim: name).foregroundStyle(Palette.sub)
                         } else {

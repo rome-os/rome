@@ -42,7 +42,7 @@ A 6-digit PIN guards every write of a secret value and every grant. The guardian
 
 There is no way to change the PIN. If the guardian forgets it, Forgot PIN in Settings resets the vault. A reset deletes every secret and every grant, and sets a new PIN in the same step. It needs no old PIN and works while the vault is locked.
 
-The browser sends the PIN to Rome, and Rome passes it to the signer in memory. Rome does not write it to the database, a log, the chat or the approval. Only a dashboard session can send it. The generic approve routes that other clients use, such as the iOS app, answer 422 for `vault_apply` and leave the approval pending.
+The dashboard, iOS app or Android app sends the PIN to Rome, and Rome passes it to the signer in memory. Rome does not write it to the database, a log, the chat or the approval. The iOS and Android apps use the guardian's session. The grant route accepts the PIN from the signed-in guardian or a signed-in [team member](design/access.md) with dashboard access. If an older card omits the names or duration, the phone opens the chat on the dashboard. The generic approve routes answer 422 for `vault_apply` and leave the approval pending.
 
 `vault_apply` does not create the grant. The grant exists when the guardian approves with the PIN, and the action reports it. An approval that is not made with the PIN leaves no grant, and `vault_apply` tells the agent so. The agent never asks for the PIN in the chat.
 
@@ -79,4 +79,4 @@ The dashboard routes under `/api/vault`:
 | `DELETE /api/vault/:name` | Remove a secret | No |
 | `POST /api/vault/pin` | Set the first PIN | Browser session only |
 | `POST /api/vault/reset` | Delete every secret and set a new PIN | No, the guardian's browser session only |
-| `POST /api/vault/grants` | Grant a secret and approve its `vault_apply` request | Yes, browser session only |
+| `POST /api/vault/grants` | Grant a secret and approve its `vault_apply` request | Yes, signed-in guardian or team member with dashboard access |

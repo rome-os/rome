@@ -306,6 +306,8 @@ export interface OAuthProviderSetupDeps {
 const SHOPIFY_STORE_FORM = {
   instructions:
     "Enter the store your own Shopify app connects to, like acme.myshopify.com, or paste the store's admin address.",
+  // Says what to type, so a dialog that leaves out guidance still shows it.
+  instructionsNeeded: true,
   fields: [{ name: "shop", label: "Store address", secret: false }],
   note: "Only for a Shopify app you saved in Rome Cloud. To connect Rome OS, use Connect in Shopify instead.",
 } as const;

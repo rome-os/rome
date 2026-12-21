@@ -36,8 +36,8 @@ export interface ConnectionSlot {
   /** Ledger connection id backing this slot; null until the service's connect
    *  ceremony mints the row (offerable placeholder). */
   connectionId: string | null;
-  /** The registry grant name this slot revokes (`DELETE
-   *  /api/connections/:id/grants/:grant`); null for zero-grant services. */
+  /** The registry grant name a setup on this slot grants; null for
+   *  zero-grant services. */
   grant: string | null;
   /** The backing connection's state: null while it gives Rome no access. */
   state: ConnectionState | null;

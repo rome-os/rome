@@ -68,6 +68,8 @@ describe("ChatSessionSettings", () => {
     expect(await settings.savedReasoningEffort("own")).toBeNull();
     await webchatRepo.updateSessionReasoningEffort("chat-1", "low");
     expect(await settings.savedReasoningEffort("own")).toBe("low");
+    await webchatRepo.updateSessionReasoningEffort("chat-1", "medium");
+    expect(await settings.savedReasoningEffort("own")).toBe("medium");
     store("subagent", storeSubagentParent(webchatSessionKey("chat-1")));
     expect(await settings.savedReasoningEffort("subagent")).toBeNull();
   });

@@ -1,6 +1,5 @@
 package cc.romeos.mobile.ui
 
-import android.content.Context
 import android.text.format.DateUtils
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -55,7 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,7 +95,6 @@ import cc.romeos.mobile.net.TaskGroup
 import cc.romeos.mobile.net.TaskRow
 import cc.romeos.mobile.net.millisOf
 import coil3.compose.AsyncImage
-import java.io.File
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -106,6 +104,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.launch
 
 /**
@@ -117,6 +116,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}) {
+    val chat by workspace.current.collectAsStateWithLifecycle()
     val name by workspace.agentName.collectAsStateWithLifecycle()
     val tasks by workspace.tasks.collectAsStateWithLifecycle()
     val outputs by workspace.outputs.collectAsStateWithLifecycle()
@@ -134,12 +134,12 @@ fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}
                 state = fold.state,
                 name = shownName,
                 onClose = workspace::closeAgentPage,
-                mascot = { modifier ->
+                mascot = {
                     MascotAvatar(
                         AgentHeaderSize.Disc,
                         busy = false,
                         pokes = pokes,
-                        modifier = modifier.pointerInput(Unit) {
+                        modifier = Modifier.agentAvatar(chat).pointerInput(Unit) {
                             detectTapGestures {
                                 pokes += 1
                                 if (streak.tap(System.nanoTime() / 1e9)) onGame(currentName)
@@ -190,15 +190,32 @@ fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}
 // Tasks
 
 @Composable
+private fun AgentList(loaded: Boolean, failed: Boolean, error: Int, read: () -> Deferred<Boolean>, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val notices = LocalNotices.current
+    val message = stringResource(error)
+    Refreshable(onRefresh = {
+        scope.launch {
+            if (!read().await() && loaded) scope.launch { notices.showSnackbar(message) }
+        }
+    }) {
+        when {
+            loaded -> content()
+            failed -> Centered { RetryNotice(error) { read() } }
+            else -> Centered { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
+        }
+    }
+}
+
+@Composable
 private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
     val state by store.state.collectAsStateWithLifecycle()
     var endedOpen by rememberSaveable { mutableStateOf(true) }
     var confirm by remember { mutableStateOf<Pair<TaskRow, TaskAction>?>(null) }
-    when {
-        !state.loaded && !state.failed -> Centered { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
-        state.failed -> Centered { Text(stringResource(R.string.tasks_failed), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        state.groups.isEmpty() -> Empty(R.string.no_tasks, R.string.no_tasks_hint)
-        else -> Refreshable(onRefresh = store::read) {
+    AgentList(state.loaded, state.failed, R.string.tasks_failed, store::read) {
+        if (state.groups.isEmpty()) {
+            Empty(R.string.no_tasks, R.string.no_tasks_hint)
+        } else {
             LazyColumn(Modifier.fillMaxSize().nestedScroll(LocalHeaderFold.current)) {
                 for (group in state.groups) {
                     val ended = group.key == "ended"
@@ -537,38 +554,33 @@ private enum class OutputsFilter { All, Files, Media }
 @Composable
 private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
     val state by store.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    val links = LocalUriHandler.current as? ChatLinkOpener
+    val opening = links?.openingOutput
     val scope = rememberCoroutineScope()
+    val notices = LocalNotices.current
+    val unavailable = stringResource(R.string.cannot_open)
+    val missing = stringResource(R.string.moved_or_deleted)
     var filter by rememberSaveable { mutableStateOf(OutputsFilter.All) }
-    var opening by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<Int?>(null) }
     val open: (ChatOutput) -> Unit = { output ->
-        val link = output.contentUrl?.takeIf { it.startsWith("/api/") && !output.missing }
-        if (link == null) {
-            notice = if (output.missing) R.string.moved_or_deleted else R.string.cannot_open
+        val file = Outputs.linkedFile(output)
+        if (file == null || links == null) {
+            scope.launch { notices.showSnackbar(if (output.missing) missing else unavailable) }
         } else {
-            opening = output.id
-            notice = null
-            scope.launch {
-                notice = openOutput(context, workspace, output, link)
-                opening = null
-            }
+            links.open(file, output.id, scope)
         }
     }
-    when {
-        !state.loaded && !state.failed -> Centered { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
-        state.failed -> Centered { Text(stringResource(R.string.outputs_failed), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        state.outputs.isEmpty() && state.indexing -> Centered { Text(stringResource(R.string.outputs_indexing), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        state.outputs.isEmpty() -> Empty(R.string.no_outputs, R.string.no_outputs_hint)
-        else -> {
-            val filtering = state.outputs.size > Outputs.FILTER_FROM
-            val shown = state.outputs.filter { output ->
-                val media = OutputType.of(output).media
-                !filtering || filter == OutputsFilter.All || (filter == OutputsFilter.Media) == media
-            }
-            val today = LocalDate.now()
-            val (recent, earlier) = shown.partition { runCatching { Instant.parse(it.at).atZone(ZoneId.systemDefault()).toLocalDate() == today }.getOrDefault(false) }
-            Refreshable(onRefresh = store::read) {
+    AgentList(state.loaded, state.failed, R.string.outputs_failed, store::read) {
+        when {
+            state.outputs.isEmpty() && state.indexing -> Centered { Text(stringResource(R.string.outputs_indexing), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            state.outputs.isEmpty() -> Empty(R.string.no_outputs, R.string.no_outputs_hint)
+            else -> {
+                val filtering = state.outputs.size > Outputs.FILTER_FROM
+                val shown = state.outputs.filter { output ->
+                    val media = OutputType.of(output).media
+                    !filtering || filter == OutputsFilter.All || (filter == OutputsFilter.Media) == media
+                }
+                val today = LocalDate.now()
+                val (recent, earlier) = shown.partition { runCatching { Instant.parse(it.at).atZone(ZoneId.systemDefault()).toLocalDate() == today }.getOrDefault(false) }
                 LazyColumn(Modifier.fillMaxSize().nestedScroll(LocalHeaderFold.current)) {
                     if (filtering) {
                         item(key = "filters") {
@@ -592,14 +604,6 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
                     outputSection("earlier", R.string.earlier, earlier, opening, open, workspace::openTask)
                 }
             }
-        }
-    }
-    val notices = LocalNotices.current
-    val noticeText = notice?.let { stringResource(it) }
-    LaunchedEffect(noticeText) {
-        noticeText?.let {
-            notices.showSnackbar(it)
-            notice = null
         }
     }
 }
@@ -690,7 +694,7 @@ private fun OutputThumb(output: ChatOutput, type: OutputType) {
         )
         return
     }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(40.dp)) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(40.dp)) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 when (type) {
@@ -721,18 +725,6 @@ private fun typeText(type: OutputType) = when (type) {
     OutputType.Code -> R.string.type_code
     OutputType.File -> R.string.type_file
 }
-
-/** Downloads an output into the app's cache and opens it, as a link in a chat opens. Returns a notice when it cannot. */
-private suspend fun openOutput(context: Context, workspace: Workspace, output: ChatOutput, link: String): Int? =
-    downloadAndOpen(
-        context,
-        workspace.api,
-        link,
-        File(context.cacheDir, "outputs/${output.id.replace(Regex("[^A-Za-z0-9_-]"), "_")}"),
-        output.name,
-        output.mimeType,
-        Outputs.shares(output),
-    )
 
 @Composable
 private fun Centered(content: @Composable () -> Unit) {
@@ -774,7 +766,7 @@ private object AgentHeaderSize {
     val Bar = 64.dp
     /** The mascot's disc, open. */
     val Disc = 88.dp
-    /** The mascot's disc in the folded row, the chat header's avatar's size. */
+    /** The mascot's disc in the folded row. */
     val SmallDisc = 32.dp
     /** The close button's top and the disc's, open. */
     val Top = 8.dp
@@ -789,27 +781,18 @@ private object AgentHeaderSize {
 /**
  * The close button, the mascot and the name. Open, the disc stands centred with its top level with
  * the close button's and the name under it; as [state] folds, the disc shrinks and the name eases
- * into one centred row with it, the top bar's height. Both are drawn at their open size and scaled,
- * so the fold only moves and scales them, frame by frame, without composing again.
+ * into one centred row with it, the top bar's height.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AgentHeader(state: TopAppBarState, name: String, onClose: () -> Unit, mascot: @Composable (Modifier) -> Unit) {
+private fun AgentHeader(state: TopAppBarState, name: String, onClose: () -> Unit, mascot: @Composable () -> Unit) {
     val nameStyle = MaterialTheme.typography.headlineSmall
     // Folded, the name is a top bar's title.
     val nameScale = MaterialTheme.typography.titleLarge.fontSize.value / nameStyle.fontSize.value
-    val discScale = AgentHeaderSize.SmallDisc / AgentHeaderSize.Disc
     Layout(
         content = {
             IconButton(onClick = onClose) { Icon(RomeIcons.Close, contentDescription = stringResource(R.string.close)) }
-            mascot(
-                Modifier.graphicsLayer {
-                    val scale = lerp(1f, discScale, state.collapsedFraction)
-                    scaleX = scale
-                    scaleY = scale
-                    transformOrigin = TransformOrigin(0f, 0f)
-                },
-            )
+            mascot()
             Text(
                 name,
                 style = nameStyle,
@@ -832,14 +815,17 @@ private fun AgentHeader(state: TopAppBarState, name: String, onClose: () -> Unit
         val bar = AgentHeaderSize.Bar.roundToPx()
         val top = AgentHeaderSize.Top.roundToPx()
         val close = measurables[0].measure(Constraints())
-        val disc = measurables[1].measure(Constraints())
+        val fullDisc = AgentHeaderSize.Disc.roundToPx()
         val text = measurables[2].measure(Constraints(maxWidth = (width - 2 * AgentHeaderSize.Side.roundToPx()).coerceAtLeast(0)))
-        val nameTop = top + disc.height + AgentHeaderSize.NameGap.roundToPx()
+        val nameTop = top + fullDisc + AgentHeaderSize.NameGap.roundToPx()
         val open = nameTop + text.height + AgentHeaderSize.Bottom.roundToPx()
         // How far the header folds: from its open height to the bar's.
         val limit = (bar - open).toFloat()
         if (state.heightOffsetLimit != limit) state.heightOffsetLimit = limit
         val fraction = state.collapsedFraction
+        // The shared element needs the visible size when closing from a folded header.
+        val diameter = lerp(fullDisc, AgentHeaderSize.SmallDisc.roundToPx(), fraction)
+        val disc = measurables[1].measure(Constraints.fixed(diameter, diameter))
         val height = (open + state.heightOffset).roundToInt().coerceIn(bar, open)
         layout(width, height) {
             close.place(4.dp.roundToPx(), (bar - close.height) / 2)
@@ -848,7 +834,7 @@ private fun AgentHeader(state: TopAppBarState, name: String, onClose: () -> Unit
             val textHeight = text.height * nameScale
             val rowStart = (width - (small + AgentHeaderSize.RowGap.toPx() + textWidth)) / 2
             disc.place(
-                lerp((width - disc.width) / 2f, rowStart, fraction).roundToInt(),
+                lerp((width - fullDisc) / 2f, rowStart, fraction).roundToInt(),
                 lerp(top.toFloat(), (bar - small) / 2, fraction).roundToInt(),
             )
             text.place(

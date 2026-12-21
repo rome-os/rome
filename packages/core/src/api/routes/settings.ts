@@ -58,9 +58,8 @@ const CONCIERGE_PRIVATE_KEYS = [CONCIERGE_FOLLOWING_SETTING_KEY];
 // speaking module reads or writes them.
 const VOICE_PRIVATE_KEYS = [SPEECH_SESSIONS_SETTING_KEY];
 
-// The repositories Rome receives through its GitHub App, each with the webhook
-// secret its deliveries are signed with. Only core:github_app_watch reads or
-// writes them.
+// The old watch list can still contain signing secrets if migration could
+// only recover some entries. Keep this key private after moving to watch_state.
 const GITHUB_APP_PRIVATE_KEYS = [GITHUB_APP_WATCHES_KEY];
 
 // The Gmail mailbox Rome receives announcements for, with the secret the

@@ -1,16 +1,3 @@
 {
-  "entries": [
-    {
-      "tier": "background",
-      "reason": "A connection's page shows what it lets the agent do from the about GET /api/connections gives each kind and account, which instances write only from #3617. Against an older instance the page shows no such section, as before",
-      "pr": 3617,
-      "server": "#3617"
-    },
-    {
-      "tier": "background",
-      "reason": "Connections sends a kind only the web or a computer finishes there, and manages its accounts there too, from the finishesOn mark GET /api/connections gives the kind, its connect and reconnect, which instances write only from #3619. Against an older instance the app connects and disconnects every kind itself, as before",
-      "pr": 3619,
-      "server": "#3619"
-    }
-  ]
+  "entries": []
 }

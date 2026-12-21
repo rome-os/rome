@@ -525,8 +525,8 @@ describe("teardown serialization (#4)", () => {
     const second = await start(app, conn.id);
     expect(second.json.state.status).toBe("awaiting-input");
 
-    // Tear down the grant while the setup is live.
-    const del = await app.request(`/connections/${conn.id}/grants/bot`, {
+    // Disconnect while the setup is live.
+    const del = await app.request(`/connections/${conn.id}`, {
       method: "DELETE",
       headers: SAME_ORIGIN,
     });

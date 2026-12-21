@@ -59,9 +59,9 @@ struct AIDataSharing: Equatable {
 
     var voiceLine: String {
         guard let speech else {
-            return String(localized: "Sent through Rome Cloud to its speech provider to turn it into text and speak replies. The text then goes to \(modelText).")
+            return String(localized: "Sent through Rome Cloud to its speech provider, with a list of names and terms from your memory, to turn it into text and speak replies. The text then goes to \(modelText).")
         }
-        return String(localized: "Sent through Rome Cloud to \(speech) to turn it into text and speak replies. The text then goes to \(modelText).")
+        return String(localized: "Sent through Rome Cloud to \(speech), with a list of names and terms from your memory, to turn it into text and speak replies. The text then goes to \(modelText).")
     }
 
     var personalDataLine: String {

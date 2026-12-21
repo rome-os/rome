@@ -200,7 +200,8 @@
       "finishSetupOf": "完成设置 {{name}}",
       "openShort": "打开",
       "disconnectConfirm": "断开 {{name}}",
-      "disconnected": "已断开 {{name}}。"
+      "disconnected": "已断开 {{name}}。",
+      "disconnectedUnnamed": "已断开这个账号。"
     },
     "tile": {
       "fix": "处理",
@@ -226,13 +227,15 @@
         "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。"
       },
       "githubApp": {
+        "settings": {
+          "install": "在仓库上安装 Rome 的 GitHub App",
+          "personal": "批准 {{login}} 的新权限",
+          "organization": "{{login}} 的组织所有者批准新权限后才能用"
+        },
         "install": "去 GitHub 安装 / 选仓库",
         "newPermissions": {
-          "personal": "Rome 的 GitHub App 在 {{login}} 上申请了新权限，去 GitHub 批准后才能用。",
-          "organization": "Rome 的 GitHub App 在 {{login}} 上申请了新权限，需要 {{login}} 的组织所有者在 GitHub 批准。",
-          "review": "去 GitHub 批准权限"
+          "review": "去 GitHub 批准 {{login}} 的权限"
         },
-        "noRepositories": "已连接，但还没选仓库：去 GitHub 安装 Rome 的 GitHub App，选好允许 Rome 使用的仓库。",
         "repositories": {
           "all": "{{login}}：全部",
           "picked": "{{login}}：{{names}}",
@@ -349,6 +352,7 @@
     "connectedTo": "已连接 {{name}}。",
     "reconnectService": "重新连接 {{name}}",
     "openPlatform": "前往 {{name}} 继续",
+    "cancelFailed": "没能取消，它可能仍会连上。",
     "sections": {
       "attention": "需要处理",
       "connected": "已连接 · {{count}}",
@@ -627,6 +631,7 @@
         "title": "聊天规则"
       },
       "otherChats": "群聊默认：",
+      "allChats": "所有聊天默认：",
       "addChat": "添加聊天",
       "noMatches": "没有匹配的聊天",
       "findChats": "Rome 在某个聊天中收到消息后，该聊天会出现在这里。",
@@ -643,9 +648,9 @@
         "thread": "在话题中回复",
         "inline": "直接回复",
         "agent": "由 {{agent}} 回答",
-        "resetNever": "从不重置",
-        "resetDaily": "每天 {{time}} UTC 重置",
-        "resetIdle": "闲置 {{duration}}后重置",
+        "resetNever": "从不开始新会话",
+        "resetDaily": "每天 {{time}} UTC 开始新会话",
+        "resetIdle": "闲置 {{duration}}后开始新会话",
         "minutes_one": "{{count}} 分钟",
         "minutes_other": "{{count}} 分钟",
         "hours_one": "{{count}} 小时",
@@ -662,7 +667,7 @@
     "reconnect": "重新连接",
     "disconnectConfirmTitle": "断开 {{name}}？",
     "disconnectConfirmTitleUnnamed": "断开此账号？",
-    "disconnectConfirmBody": "Rome 将失去对该账号的访问，并停止在它的聊天中回复。再次连接时，它会从零开始，不带之前的聊天。",
+    "disconnectConfirmBody": "Rome 将失去对该账号的访问，并停止在它的聊天中回复。再次连接同一个账号时，之前的聊天记录都还在。",
     "status": {
       "connected": "已连接",
       "disconnected": "未连接",
@@ -684,11 +689,7 @@
       "botTokenPlaceholder": "来自 @BotFather 的机器人 Token"
     },
     "slackApp": {
-      "remove": "移除",
-      "removing": "正在移除…",
-      "removeNamed": "移除 {{name}}",
-      "removeConfirmTitle": "从 {{name}} 移除 Rome？",
-      "removeConfirmBody": "这会断开 Slack。Rome 不再在这个工作区里回复，私信也一样。再次添加 Rome 时，它会从零开始，不带之前的聊天。"
+      "disconnectConfirmBody": "Rome 不再在这个工作区里回复，私信也一样。把 Rome 再次添加到同一个工作区时，之前的聊天记录都还在。"
     },
     "discordApp": {
       "link": "链接 Discord",
@@ -706,9 +707,8 @@
       "removeNamed": "移除 {{name}}",
       "removeTitle": "从 {{name}} 移除 Rome？",
       "removeBody": "Rome 将不再在这个服务器里回复，那里的人也无法再 @它。要恢复，需要重新把它添加到服务器。",
-      "disconnect": "断开 Discord",
       "disconnectConfirmTitle": "要断开 Discord 吗？",
-      "disconnectConfirmBody": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接时，它会从零开始，不带之前的聊天。"
+      "disconnectConfirmBody": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接同一个机器人时，之前的聊天记录都还在。"
     },
     "community": {
       "trust": {
@@ -1020,6 +1020,10 @@
     },
     "tierModelMappings": {
       "title": "模型 ID 映射",
+      "danger": "危险",
+      "warning": "会改变所有聊天使用的模型。ID 填错会让聊天无法回复。",
+      "edit": "编辑",
+      "close": "关闭",
       "description": "设置每个提供商中各层级使用的模型 ID。将 ID 留空可保留默认值。",
       "openai": {
         "large": "Codex large 模型 ID",
@@ -1032,10 +1036,6 @@
         "small": "Claude small 模型 ID"
       },
       "save": "保存映射"
-    },
-    "modelSelector": {
-      "title": "模型选择器",
-      "toggleLabel": "在聊天中启用模型选择器"
     },
     "aiToolUsage": {
       "title": "AI 工具用量",
@@ -1325,225 +1325,5 @@
       "linkDevice": "关联设备",
       "comingSoon": "即将推出"
     }
-  },
-  "connectionAppAccess": {
-    "title": "应用访问权限",
-    "access": "已授权应用",
-    "audit": "调用记录",
-    "app": "应用",
-    "appOption": "{{name}} · {{id}}",
-    "identity": "连接身份",
-    "hasGrants": "已有权限",
-    "disabled": "已停用",
-    "needsAttention": "需检查",
-    "done": "完成",
-    "addApp": "添加应用",
-    "authorizeManually": "手动授权应用",
-    "manualPanelTitle": "为应用授予访问权限",
-    "configureManually": "自定义权限",
-    "presetLabel": "权限范围",
-    "presetRead": "仅只读",
-    "presetReadAndWrite": "只读 + 写入",
-    "presetReadHint": "允许读取文档、云盘、知识库、表格、日历和聊天记录。",
-    "presetReadAndWriteHint": "包含全部只读权限及写入权限；每次写入操作仍会先请你确认。",
-    "grantAndOpen": "一键授权",
-    "cancel": "取消",
-    "close": "收起",
-    "readCount": "{{count}} 项只读",
-    "writeCount": "{{count}} 项写入",
-    "noActiveGrants": "暂无生效权限",
-    "emptyAuthorizedTitle": "暂无已授权应用",
-    "emptyAuthorizedDescription": "当你在对话中让助手使用飞书等应用时，助手会直接发送授权卡片供你一键确认。",
-    "useTemplate": "使用配置模板",
-    "revokeAll": "撤销全部",
-    "refresh": "刷新",
-    "grant": "授予权限",
-    "save": "保存设置",
-    "retry": "重试",
-    "loadingApps": "正在加载已安装应用…",
-    "emptyApps": "当前尚未安装任何应用。",
-    "emptyOperations": "此连接身份暂无可授予应用的操作。",
-    "loadFailed": "无法加载应用访问权限。",
-    "saveFailed": "无法更新应用访问权限。",
-    "policyConflict": "此权限策略已在别处更新，已为你刷新最新内容，请确认后再保存。",
-    "configureOperation": "配置「{{name}}」的高级选项",
-    "viewPermissionDocs": "查看「{{name}}」的开发者文档",
-    "additionalPermissionsTitle": "其他关联权限",
-    "additionalPermissions": "另外 {{count}} 项关联权限：{{scopes}}",
-    "restrictedDocsShort": "限定 {{count}} 篇文档",
-    "noAllowedDocumentsShort": "当前无允许文档",
-    "documentIds": "允许访问的文档",
-    "noAllowedDocuments": "当前规则不允许访问任何文档。请输入文档 ID 或链接以修改权限。",
-    "documentHelp": "输入 Docx 文档 ID 或飞书/Lark 文档链接，用逗号或换行分隔；留空表示允许机器人可访问的全部文档。",
-    "invalidDocuments": "最多可输入 100 个有效的 Docx 文档 ID 或飞书/Lark 文档链接。",
-    "accessMode": {
-      "disabled": "禁用",
-      "allow": "允许",
-      "ask": "每次询问"
-    },
-    "templates": {
-      "readOnly": {
-        "title": "全部只读",
-        "description": "允许全部只读操作"
-      },
-      "readAndWrite": {
-        "title": "只读 + 写入时每次询问",
-        "description": "允许全部只读，写入操作每次询问确认"
-      },
-      "docsAndWiki": {
-        "title": "仅文档与知识库只读",
-        "description": "仅允许读取云文档、云盘与知识库"
-      }
-    },
-    "providerScopesTitle": "服务商权限状态",
-    "providerScopesSubtitle": "核对已授权功能所需的服务商后台权限是否已开通",
-    "providerScopesAllGranted": "所需的 {{total}} 项服务商权限已全部开通",
-    "providerScopesMissingSummary": "缺少 {{missing}} 项服务商权限（共 {{total}} 项）",
-    "providerConsole": "开发者后台",
-    "providerPermissions": "权限后台",
-    "providerDocs": "权限文档",
-    "checkScopes": "检查权限",
-    "checkingScopes": "检查中…",
-    "checkedAt": "检查于 {{date}}",
-    "scopeGranted": "已开通",
-    "scopeMissing": "未开通",
-    "scopeOr": "或",
-    "viewScopeDetails": "查看详情",
-    "noRequiredScopes": "当前生效授权无需额外检查服务商权限范围。",
-    "auditApp": "应用",
-    "allApps": "全部应用",
-    "loadingAudit": "正在加载调用记录…",
-    "auditFailed": "无法加载调用记录。",
-    "emptyAudit": "暂无调用记录。",
-    "loadMore": "加载更多",
-    "auditError": "错误码 · {{code}}",
-    "execution": "执行 ID · {{id}}",
-    "request": "请求哈希 · {{hash}}",
-    "revision": "授权版本 · {{revision}}",
-    "groups": {
-      "document": "文档",
-      "drive": "云盘",
-      "wiki": "知识库",
-      "base": "多维表格",
-      "sheets": "电子表格",
-      "calendar": "日历",
-      "im": "聊天",
-      "scopes": "权限范围",
-      "other": "其他操作"
-    },
-    "operations": {
-      "feishu_scopes_list": {
-        "title": "查询机器人权限",
-        "description": "检查当前飞书机器人已开通的服务商权限列表"
-      },
-      "feishu_document_read": {
-        "title": "读取文档",
-        "description": "读取云文档的标题与正文内容"
-      },
-      "feishu_document_create": {
-        "title": "创建文档",
-        "description": "新建空白或带初始内容的云文档"
-      },
-      "feishu_document_update": {
-        "title": "修改文档",
-        "description": "向云文档追加或覆盖写入内容"
-      },
-      "feishu_drive_inspect": {
-        "title": "查看云盘元数据",
-        "description": "解析飞书链接并读取文件或文档的基础信息"
-      },
-      "feishu_wiki_spaces": {
-        "title": "列出知识空间",
-        "description": "查看机器人可访问的飞书知识库空间列表"
-      },
-      "feishu_wiki_node_get": {
-        "title": "读取知识库节点",
-        "description": "解析知识库页面节点及其关联的文档或表格"
-      },
-      "feishu_wiki_nodes_list": {
-        "title": "列出知识库目录",
-        "description": "浏览知识空间或父节点下的子页面列表"
-      },
-      "feishu_base_get": {
-        "title": "读取多维表格信息",
-        "description": "获取多维表格应用名称与基础元数据"
-      },
-      "feishu_base_tables_list": {
-        "title": "列出数据表",
-        "description": "查看多维表格中的所有数据表"
-      },
-      "feishu_base_fields_list": {
-        "title": "列出表格字段",
-        "description": "读取指定数据表的列定义与字段类型"
-      },
-      "feishu_base_records_list": {
-        "title": "读取表格记录",
-        "description": "分页查询数据表中的行记录"
-      },
-      "feishu_sheets_info": {
-        "title": "读取电子表格信息",
-        "description": "获取电子表格元数据与工作表列表"
-      },
-      "feishu_sheets_cells_read": {
-        "title": "读取单元格数据",
-        "description": "按范围读取电子表格中的单元格内容"
-      },
-      "feishu_calendar_events_list": {
-        "title": "列出日程",
-        "description": "按时间范围读取机器人可访问的日历日程"
-      },
-      "feishu_calendar_event_get": {
-        "title": "读取日程详情",
-        "description": "查看单条日程的完整时间、地点与说明"
-      },
-      "feishu_calendar_events_search": {
-        "title": "搜索日程",
-        "description": "按关键词检索日历中的日程安排"
-      },
-      "feishu_calendar_event_create": {
-        "title": "创建日程",
-        "description": "在日历中新建日程并可邀请参会人"
-      },
-      "feishu_im_messages_list": {
-        "title": "读取聊天记录",
-        "description": "获取指定会话中的历史消息记录"
-      }
-    },
-    "sideEffect": {
-      "read-only": "只读",
-      "write": "写入",
-      "unknown": "类型未知"
-    },
-    "renew": "重新授权",
-    "grantStatus": {
-      "current": "已授权",
-      "authorization_required": "连接需重新授权",
-      "replaced": "连接授权已更换",
-      "unavailable": "授权不可用"
-    },
-    "identityState": {
-      "needs_authorization": "请先完成连接授权，再管理应用访问权限。",
-      "unhealthy": "请先修复连接异常，再管理应用访问权限。",
-      "unsupported": "此连接身份暂不支持应用访问操作。"
-    },
-    "scopeStatus": {
-      "checked": "已完成服务商权限检查。",
-      "unsupported": "此服务商不支持在线检查权限范围。",
-      "unavailable": "连接当前不可用，无法检查权限范围。",
-      "error": "无法检查服务商权限范围。"
-    },
-    "outcome": {
-      "outcome_unknown": "结果未知（请勿重试）",
-      "succeeded": "成功",
-      "pending": "等待批准",
-      "failed": "失败"
-    },
-    "approval": {
-      "not_required": "无需批准",
-      "pending": "待批准",
-      "approved": "已批准",
-      "rejected": "已拒绝"
-    },
-    "revokeAllBody": "{{app}} 将无法再使用这个账号。要恢复，需要逐项重新授权。"
   }
 }

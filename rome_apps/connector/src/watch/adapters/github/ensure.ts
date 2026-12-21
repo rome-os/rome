@@ -1,6 +1,6 @@
 // Bringing GitHub's events to Rome: one webhook per repository or
 // organization, merged with the events it already sends, under a lock so two
-// follows never race on one hook. A follow watches a repository; a `defer`
+// waits never race on one hook. A `defer`
 // may wait on a repository or an organization. When GitHub is connected by
 // repository, a repository's events come through Rome's GitHub App instead
 // (app-watch.ts), and no webhook is touched.
@@ -20,17 +20,15 @@ import {
   type GithubHookTarget,
 } from "../../../actions/github-hook-client.js";
 import { withGithubHookLock } from "../../../actions/github-hook-lock.js";
-import type { EnsureOutcome, Watchable } from "../../types.js";
+import type { EnsureOutcome } from "../../types.js";
 import { ensureGithubAppWatch } from "./app-watch.js";
 
-const watchLog = createAppLogger("connector_watch_ensure");
 const eventLog = createAppLogger("connector_event_ensure");
 
 const GITHUB = "github";
 export const GITHUB_EVENT_PREFIX = `${PROVIDER_EVENT_PREFIX}${GITHUB}.`;
 const REPO_FIELD = "repository.full_name";
 const ORG_FIELD = "organization.login";
-const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /** The repo or org a GitHub wait targets, read from its filter. A repo is the
  * narrower target, so it wins when both are given. */
@@ -125,76 +123,6 @@ async function readGithubCanonicalName(
     return (await octokit.rest.repos.get({ owner, repo })).data.full_name;
   }
   return (await octokit.rest.orgs.get({ org: target.org })).data.login;
-}
-
-/** Check, or create, the repository webhook a follow of these kinds needs. */
-export async function ensureGithubFollow(
-  app: AppActionRuntimeDeps,
-  watchable: Watchable,
-  { target, kinds, dryRun }: { target: string | undefined; kinds: string[]; dryRun: boolean },
-): Promise<EnsureOutcome> {
-  const repo = target ?? "";
-  if (!REPO_PATTERN.test(repo)) {
-    return {
-      ok: false,
-      error: `A GitHub follow needs a repository as owner/name, not "${repo}".`,
-    };
-  }
-  // Connected by repository: Rome's GitHub App brings every event of the
-  // repository, with no webhook to manage.
-  const viaApp = await ensureGithubAppWatch(app, repo, dryRun);
-  if (viaApp) {
-    if (!viaApp.ok) watchLog.warn("watch ensure refused", { repo, error: viaApp.error });
-    return viaApp;
-  }
-  const events = [
-    ...new Set(
-      watchable.kinds
-        .filter((kind) => kinds.includes(kind.kind))
-        .flatMap((kind) => kind.triggers)
-        .filter((trigger) => trigger.provider === GITHUB)
-        .map((trigger) => trigger.type),
-    ),
-  ];
-  const resolved = await resolveGithubHookSetup(app);
-  if (!resolved.ok) return { ok: false, error: resolved.error };
-  const { octokit, relayDepositUrl, legacyInstanceUrl } = resolved.setup;
-  const client = createGithubHookClient(octokit, { repo });
-  const [owner, name] = repo.split("/") as [string, string];
-  const states: string[] = [];
-  try {
-    await withGithubHookLock(app.appContext.db, { repo }, async () => {
-      for (const event of events) {
-        states.push(
-          await ensureGithubEvent({
-            client,
-            targetName: repo,
-            targetField: "repository.full_name",
-            canonicalName: async () =>
-              (await octokit.rest.repos.get({ owner, repo: name })).data.full_name,
-            relayDepositUrl,
-            legacyInstanceUrl,
-            event,
-            dryRun,
-            secret: () => ensureGithubWebhookSecret(app),
-          }),
-        );
-      }
-    });
-  } catch (err) {
-    const error =
-      err instanceof GithubTargetCaseError ? err.message : describeGithubError(repo, err);
-    watchLog.warn("watch ensure refused", { repo, error });
-    return { ok: false, error };
-  }
-  const subscription = dryRun
-    ? states.every((state) => state === "active")
-      ? "active"
-      : "inactive"
-    : states.includes("created")
-      ? "created"
-      : "existing";
-  return { ok: true, subscription };
 }
 
 /** Check, or create, the webhook a `defer` on one GitHub event needs, on its repository or organization. */

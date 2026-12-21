@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -70,19 +71,19 @@ fun agentDisplayName(name: String?): String = name ?: stringResource(R.string.ro
 fun MascotAvatar(size: Dp, busy: Boolean, modifier: Modifier = Modifier, pokes: Int = 0) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        modifier = modifier.size(size).border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+        color = surfaceColors().elevated,
+        modifier = modifier.size(size).border(0.5.dp, surfaceColors().hair, CircleShape),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Mascot(Modifier.height(size * 28f / 50f), alive = busy, blinks = true, pokes = pokes)
+            Mascot(Modifier.fillMaxHeight(28f / 50f), alive = busy, blinks = true, pokes = pokes)
         }
     }
 }
 
 /** The line under the name while the Concierge does something in the chat. */
 @Composable
-fun activityText(line: ActivityLine): String = when (line) {
-    is ActivityLine.Tasks -> if (line.more > 0) "${line.title} +${line.more}" else line.title
+private fun activityTitle(line: ActivityLine): String = when (line) {
+    is ActivityLine.Tasks -> line.title
     is ActivityLine.Known -> stringResource(
         when (line.key) {
             "needsYou" -> R.string.status_needs_you
@@ -152,14 +153,16 @@ fun FloatingChatHeader(
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterStart) {
-                val label = stringResource(R.string.open_menu)
-                val unread = stringResource(R.string.unread_elsewhere)
-                GlassCircleButton(onClick = onMenu, label = if (menuDot) "$label, $unread" else label) {
-                    if (opening) {
-                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        BadgedBox(badge = { if (menuDot) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
-                            Icon(RomeIcons.Menu, contentDescription = null)
+                if (LocalFold.current == null) {
+                    val label = stringResource(R.string.open_menu)
+                    val unread = stringResource(R.string.unread_elsewhere)
+                    GlassCircleButton(onClick = onMenu, label = if (menuDot) "$label, $unread" else label) {
+                        if (opening) {
+                            androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            BadgedBox(badge = { if (menuDot) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
+                                Icon(RomeIcons.Menu, contentDescription = null)
+                            }
                         }
                     }
                 }
@@ -186,17 +189,14 @@ fun GlassCircleButton(onClick: () -> Unit, label: String, content: @Composable (
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = glass(),
+        color = surfaceColors().glass,
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.5.dp, surfaceColors().hair),
         modifier = Modifier.size(44.dp).semantics { contentDescription = label },
     ) {
         Box(contentAlignment = Alignment.Center) { content() }
     }
 }
-
-@Composable
-internal fun glass() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.88f)
 
 /**
  * The Concierge's identity in the middle of the header: a round avatar with the mascot, a
@@ -205,7 +205,8 @@ internal fun glass() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alp
  */
 @Composable
 fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = null, onOpen: () -> Unit) {
-    val status = line?.let { activityText(it) }
+    val title = line?.let { activityTitle(it) }
+    val count = if (line is ActivityLine.Tasks && line.more > 0) " +${line.more}" else ""
     // Each tap pokes the mascot as the Agent page opens, as on iOS.
     var pokes by remember { mutableIntStateOf(0) }
     // One element for TalkBack, as on iOS: "name, status", a button that opens the Agent page.
@@ -217,18 +218,21 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
                 onOpen()
             }
             .clearAndSetSemantics {
-                contentDescription = listOfNotNull(name, status).joinToString(", ")
+                contentDescription = if (title == null) name else "$name, $title$count"
                 role = Role.Button
                 heading()
                 onClick { onOpen(); true }
             },
     ) {
-        MascotAvatar(
-            50.dp,
-            busy = line?.busy == true,
-            modifier = Modifier.agentZoomSource(zoomSource).shadow(3.dp, CircleShape),
-            pokes = pokes,
-        )
+        Box {
+            Spacer(Modifier.matchParentSize().agentZoomSource(zoomSource))
+            MascotAvatar(
+                AgentZoom.avatarSize,
+                busy = line?.busy == true,
+                modifier = Modifier.agentAvatar(zoomSource).shadow(3.dp, CircleShape),
+                pokes = pokes,
+            )
+        }
         Capsule(Modifier.offset(y = (-6).dp)) {
             Text(
                 name,
@@ -238,7 +242,7 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
                 modifier = Modifier.widthIn(max = 120.dp).padding(horizontal = 8.dp, vertical = 2.dp),
             )
         }
-        if (line != null) {
+        if (line != null && title != null) {
             val busy = line.busy
             val pulse = if (busy) {
                 rememberInfiniteTransition(label = "status").animateFloat(0.55f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse").value
@@ -246,14 +250,19 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
                 1f
             }
             Capsule(Modifier.offset(y = (-2).dp)) {
-                Text(
-                    status.orEmpty(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = pulse),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 260.dp).padding(horizontal = 10.dp, vertical = 4.dp),
-                )
+                val style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = pulse))
+                Row(Modifier.widthIn(max = 260.dp).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Text(
+                        title,
+                        modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
+                        style = style,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (count.isNotEmpty()) {
+                        Text(count, modifier = Modifier.alignByBaseline(), style = style, maxLines = 1)
+                    }
+                }
             }
         }
     }
@@ -264,9 +273,9 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
 private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = surfaceColors().elevated,
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.5.dp, surfaceColors().hair),
         modifier = modifier,
     ) { content() }
 }
@@ -282,9 +291,9 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
     val waiting = stringResource(R.string.task_needs_you)
     Surface(
         shape = RoundedCornerShape(50),
-        color = glass(),
+        color = surfaceColors().glass,
         shadowElevation = 2.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.5.dp, surfaceColors().hair),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(

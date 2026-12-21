@@ -168,7 +168,8 @@ struct TaskAskView: View {
                     error: store.approvalErrors[approval.id],
                     resolvedAt: nil,
                     canResolve: !isVisitor,
-                    chatId: store.sessionId
+                    chatId: store.sessionId,
+                    onGrant: { try await store.grantVault($0, pin: $1, watch: false) }
                 ) { approve in
                     store.resolve(approval.id, approve: approve, watch: false)
                 }

@@ -2,29 +2,35 @@ package cc.romeos.mobile.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -53,7 +59,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.window.core.layout.WindowSizeClass
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -69,7 +79,6 @@ import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.ThreadView
 import cc.romeos.mobile.chat.Row as TranscriptRow
-import cc.romeos.mobile.chat.MessageSearch
 import cc.romeos.mobile.chat.Screen
 import cc.romeos.mobile.chat.TopicList
 import cc.romeos.mobile.chat.LoadBar
@@ -82,7 +91,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
@@ -92,6 +105,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 /** The open Rome: a drawer of its chats beside the chat on screen, and a task chat over it once opened. */
 @Composable
 fun ChatShell(workspace: Workspace, app: AppModel) {
+    // A drawer action may finish with the drawer still covering the chat or after it closes.
+    val drawerNotices = remember(workspace) { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
+    val actions = remember(workspace, resources) {
+        TopicActions(workspace, scope) { message ->
+            scope.launch { drawerNotices.showSnackbar(resources.getString(message)) }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        ChatPanes(workspace, app, actions)
+        TopicActionDialogs(actions)
+        val page = LocalFold.current?.page ?: PaddingValues()
+        SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).inPane(page).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
+    }
+}
+
+@Composable
+private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions) {
     // What this phone kept, shown while the Rome opens: readable, its requests waiting for the open.
     val opening = app.preview.collectAsStateWithLifecycle().value === workspace
     val chats by workspace.chats.collectAsStateWithLifecycle()
@@ -107,44 +139,39 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     val archived by workspace.archived.collectAsStateWithLifecycle()
     val notices = remember { SnackbarHostState() }
     val links = rememberChatLinks(workspace.api, notices, workspace::openTask)
-    val wide = LocalWide.current
-    // A new drawer, closed, each time the window crosses the width: the drawer measures its
-    // closed place from its sheet, which a wide window leaves empty.
-    val drawer = remember(wide) { DrawerState(DrawerValue.Closed) }
+    val fold = LocalFold.current
+    val wide = fold != null || LocalWide.current
+    val drawer = remember(wide) { AnchoredDraggableState(DrawerValue.Closed) }
     val scope = rememberCoroutineScope()
     // A chat's Settings, over everything while open; the workspace keeps them and their edits.
     val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
     // The app's Settings, over everything while open; the workspace keeps their pages.
     val appSettings by workspace.settings.collectAsStateWithLifecycle()
-    // A wide window (an unfolded foldable, a tablet) pins the chat list beside the page, as the
-    // iPad does; the header's menu button slides it away and back. The Agent page takes the
-    // whole window, as iOS covers it, so the list steps aside while it is open.
+    // A fold fixes the two panes. Keep the user's choice for when the window is flat again.
     var listShown by rememberSaveable { mutableStateOf(true) }
-    val pinnedShown = wide && listShown && agentPage == null
+    val pinnedShown = fold != null || (wide && listShown && agentPage == null)
     // The list is on screen: pinned, or the drawer open. Showing reads it again.
-    val listOpen = if (wide) pinnedShown else drawer.isOpen
-    LaunchedEffect(listOpen) { if (listOpen) workspace.refreshChats() }
+    val listOpen = if (wide) pinnedShown else drawer.settledValue == DrawerValue.Open
+    LaunchedEffect(workspace, listOpen) { if (listOpen) workspace.watchChatList() }
     // The stacking game over the whole app: the "updated" line waits for it to close.
     val game by app.stackGame.collectAsStateWithLifecycle()
     // The keyboard would stay up over the drawer, as iOS has it too.
     val focusManager = LocalFocusManager.current
     LaunchedEffect(drawer.targetValue) { if (drawer.targetValue == DrawerValue.Open) focusManager.clearFocus() }
-    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
-    val closeDrawer: () -> Unit = { if (!wide) scope.launch { drawer.close() } }
+    val closeDrawer: () -> Unit = { if (!wide) scope.launch { drawer.closeMenu() } }
     val onMenu: () -> Unit = {
         if (wide) {
             focusManager.clearFocus()
             listShown = !listShown
         } else {
-            scope.launch { drawer.open() }
+            scope.launch { drawer.openMenu() }
         }
     }
-    val chatList: @Composable (Boolean) -> Unit = { pinned ->
+    val chatList: @Composable () -> Unit = {
         ChatDrawer(
             workspace = workspace,
-            open = listOpen,
-            currentId = store?.sessionId,
-            pinned = pinned,
+            actions = actions,
+            currentId = store?.sessionId.takeIf { search == null },
             onOpen = { id ->
                 workspace.open(id)
                 closeDrawer()
@@ -157,7 +184,6 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                 workspace.openSearch()
                 closeDrawer()
             },
-            searching = search != null && task == null,
             // Settings rise over the open drawer, which is still there when they close, as on iOS.
             onAppSettings = workspace::openSettings,
             onSettings = { chat ->
@@ -172,49 +198,63 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
 
     // One tree for both widths: the drawer, the pinned list's column and the page keep their
     // places, so a window resized across the two keeps the open page and its state.
-    ModalNavigationDrawer(
-        drawerState = drawer,
+    RevealDrawer(
+        state = drawer,
         gesturesEnabled = !wide && task == null && agentPage == null,
-        drawerContent = { if (!wide) chatList(false) },
-    ) {
-        Row(Modifier.fillMaxSize()) {
-            Box(
-                Modifier.fillMaxHeight().width(if (wide) Layout.ListWidth * reveal else 0.dp).clipToBounds(),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                if (wide && reveal > 0f) {
-                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.End, unbounded = true).requiredWidth(Layout.ListWidth)) { chatList(true) }
+        drawerContent = { if (!wide) chatList() },
+    ) { drawerVisible ->
+        val listWidth = if (wide) Layout.ListWidth * reveal.coerceIn(0f, 1f) else 0.dp
+        val pageInsets = fold?.page ?: PaddingValues(start = listWidth)
+        Box(Modifier.fillMaxSize()) {
+            if (fold != null || listWidth > 0.dp) {
+                val listArea = if (fold != null) {
+                    Modifier.fillMaxSize().inPane(fold.list)
+                } else {
+                    Modifier.fillMaxHeight().width(listWidth).clipToBounds()
+                        .wrapContentWidth(Alignment.End, unbounded = true).requiredWidth(Layout.ListWidth)
                 }
+                Box(listArea) { chatList() }
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+            Box(
+                Modifier.fillMaxSize().inPane(pageInsets)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            ) {
                 // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
                 // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
                 CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
                     // The screens over each other, as the workspace stands: the chat, the Agent page,
                     // a task chat. Each keeps its saved state and its ViewModel while covered.
-                    val screens = Screen.stack(store, agentPage = agentPage != null, task = task, search = search != null)
-                    val density = LocalDensity.current
-                    val taskMotion = remember(density) { ScreenMotion.task(density) }
+                    val screens = Screen.stack(store, agentPage = agentPage != null, task = task, search = search)
                     // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
                     if (screens.isNotEmpty()) SharedTransitionLayout {
                         CompositionLocalProvider(LocalAgentZoom provides this) {
                             NavDisplay(
                                 backStack = screens,
+                                // A page pushed in, and the one it covers sliding out, stay in the chat's pane: never over the pinned list.
+                                modifier = Modifier.clipToBounds(),
                                 sharedTransitionScope = this,
                                 onBack = workspace::back,
                                 entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
                                 entryProvider = entryProvider {
                                     entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
                                         val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
+                                        val session = current.sessionDetails()
+                                        val isArchived = chat?.archived ?: (session?.archivedAt != null)
                                         val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
                                         ChatScreen(
                                             store = current,
                                             workspace = workspace,
+                                            drawerVisible = drawerVisible,
                                             header = { modifier, onCloseThread ->
                                                 FloatingChatHeader(
                                                     name = agentDisplayName(agentName),
                                                     line = ActivityLine.of(activity[current.sessionId]),
-                                                    topic = if (current.blank) stringResource(R.string.new_chat) else chat?.takeIf { !it.main }?.let { chatTitle(it) },
+                                                    topic = when {
+                                                        current.blank -> stringResource(R.string.new_chat)
+                                                        chat == null -> session?.name?.takeIf { it.isNotBlank() }
+                                                        chat.main -> null
+                                                        else -> chatTitle(chat)
+                                                    },
                                                     needsYou = needsYou,
                                                     onMenu = onMenu,
                                                     onAgent = workspace::openAgentPage,
@@ -222,7 +262,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                                     onCloseThread = onCloseThread,
                                                     modifier = modifier,
                                                     menuDot = !listOpen && TopicList.hasUnread(chats, besides = current.sessionId),
-                                                    onSettings = if (current.blank || chat?.archived == true) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
+                                                    onSettings = if (current.blank || isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
                                                     opening = opening,
                                                 )
                                             },
@@ -231,12 +271,12 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                                 RomeUpdatedNotice(
                                                     updater = app.romeUpdate,
                                                     agentName = agentName,
-                                                    visible = task == null && agentPage == null && search == null && chatSettings == null && appSettings.isEmpty() && !drawer.isOpen && game == null,
+                                                    visible = task == null && agentPage == null && search == null && chatSettings == null && appSettings.isEmpty() && !drawerVisible && game == null,
                                                 )
                                             },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
-                                            footer = if (chat?.archived == true) {
-                                                { ArchivedBar(onUnarchive = { scope.launch { workspace.restoreTopic(chat.id, movingFollowsBack = false) } }) }
+                                            footer = if (isArchived) {
+                                                { ArchivedBar(current.sessionId, actions) }
                                             } else {
                                                 null
                                             },
@@ -248,25 +288,25 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                         val onGame: (String) -> Unit = { name -> app.openGame(StackGameLaunch(backTo = name)) }
                                         store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab, onGame) } } ?: AgentPage(workspace, tab, onGame)
                                     }
-                                    entry<Screen.Search>(metadata = ScreenMotion.search) {
-                                        // The page keeps its search while it slides away after closing.
-                                        val kept = remember { arrayOfNulls<MessageSearch>(1) }
-                                        (search ?: kept[0])?.let { open ->
-                                            kept[0] = open
-                                            SearchPage(
-                                                search = open,
-                                                mainId = chats.firstOrNull { it.main }?.id,
-                                                onMenu = onMenu,
-                                                menuDot = !listOpen && TopicList.hasUnread(chats, besides = null),
-                                                onOpen = workspace::openSearchHit,
-                                            )
-                                        }
+                                    entry<Screen.Search>(metadata = ScreenMotion.page) { (open) ->
+                                        SearchPage(
+                                            search = open,
+                                            drawerVisible = drawerVisible,
+                                            mainId = chats.firstOrNull { it.main }?.id,
+                                            onMenu = onMenu,
+                                            menuDot = !listOpen && TopicList.hasUnread(chats, besides = null),
+                                            onOpen = workspace::openSearchHit,
+                                        )
                                     }
-                                    entry<Screen.Task>(metadata = taskMotion) { (openTask) ->
+                                    entry<Screen.Task>(metadata = ScreenMotion.page) { (openTask) ->
+                                        val session = openTask.sessionDetails() ?: sessions[openTask.sessionId]
                                         ChatScreen(
                                             store = openTask,
+                                            footer = if (session?.archivedAt != null) {
+                                                { Text(stringResource(R.string.chat_archived), Modifier.navigationBarsPadding().padding(16.dp)) }
+                                            } else null,
                                             workspace = workspace,
-                                            title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: session?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             navigation = {
                                                 IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
                                             },
@@ -276,13 +316,18 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                             )
                         }
                     }
-                    chatSettings?.let { session -> ChatSettingsPage(workspace, session, onClose = workspace::closeChatSettings) }
-                    if (appSettings.isNotEmpty()) AppSettings(workspace, app, appSettings)
+                    // Sheets over the chat, which stays under them as it was; each lowers before it leaves.
+                    ChatSettingsSheet(workspace, chatSettings)
+                    AppSettings(workspace, app, appSettings)
                 }
             }
         }
     }
 }
+
+@Composable
+private fun ChatStore.sessionDetails() = remember(this) { state.map { it.chat }.distinctUntilChanged() }
+    .collectAsStateWithLifecycle(initialValue = state.value.chat).value
 
 @Composable
 private fun chatTitle(chat: ConciergeChat): String = when {
@@ -291,11 +336,18 @@ private fun chatTitle(chat: ConciergeChat): String = when {
     else -> chat.name
 }
 
+// A chat can finish loading and register its handler after the drawer has started opening.
+@Composable
+internal fun ThreadBackHandler(drawerVisible: Boolean, threadOpen: Boolean, onClose: () -> Unit) {
+    BackHandler(enabled = threadOpen && !drawerVisible, onBack = onClose)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     store: ChatStore,
     workspace: Workspace,
+    drawerVisible: Boolean = false,
     title: @Composable () -> Unit = {},
     navigation: @Composable () -> Unit = {},
     /**
@@ -308,12 +360,12 @@ fun ChatScreen(
     /** A line just above the composer, part of its bar: the "updated" notice. */
     notice: (@Composable () -> Unit)? = null,
 ) {
+    val page = MaterialTheme.colorScheme.background
     val state by store.state.collectAsStateWithLifecycle()
     // Where the transcript stands, kept by this screen's place on the back stack while it is covered.
     val place = rememberTranscriptPlace()
     val list = place.list
     val scope = rememberCoroutineScope()
-    var replyTo by remember(store) { mutableStateOf<Quote?>(null) }
     val scroll = rememberTranscriptScroll(place)
     // A reply or card that arrives while the guardian reads above the newest rows puts a dot on the button.
     LaunchedEffect(store, scroll) { store.state.map { it.arrivals }.distinctUntilChanged().collect(scroll::arrivals) }
@@ -335,13 +387,16 @@ fun ChatScreen(
     // header's close, the composer's placeholder and the chat's own controls follow it.
     var layer by remember(store) { mutableStateOf<ThreadView?>(null) }
     if (thread != null) layer = thread
-    BackHandler(enabled = thread != null) { store.closeThread() }
+    ThreadBackHandler(drawerVisible, thread != null, store::closeThread)
     var unreadNotFound by remember(store) { mutableStateOf(false) }
     val account by workspace.account.collectAsStateWithLifecycle()
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val main = chats.any { it.main && it.id == store.sessionId }
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
+    // On a landscape cover screen the keyboard can push the editor under the header.
+    val compact = LocalWindowInfo.current.containerDpSize.height < WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp
+    val compactEditing = compact && WindowInsets.isImeVisible
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
         // The composer floats over the transcript's foot, as on iOS: the transcript runs on under
         // it, seen blurred through its glass, and its last row rests above it.
@@ -356,7 +411,7 @@ fun ChatScreen(
             // The conversation keeps one centered column of the readable width at most; the lists
             // still run the page's full width, so a drag anywhere on it scrolls them.
             val side = Layout.side(maxWidth)
-            Box(Modifier.fillMaxSize().backdropSource(backdrop, MaterialTheme.colorScheme.background)) {
+            Box(Modifier.fillMaxSize().backdropSource(backdrop, page)) {
                 when {
                     // Before its first message a Concierge chat shows its blank page, resting on the composer.
                     BlankChat.shows(state, store.concierge) -> BlankChatGreeting(
@@ -370,6 +425,8 @@ fun ChatScreen(
                     ) {
                         // A new topic chat starts in the working folders, and with the app, picked here.
                         if (store.blank) NewTopicRow(workspace, state.startFailure)
+                        // A pinned chat always says so, an empty one too: its last row, as the transcript would have it.
+                        state.rows.firstNotNullOfOrNull { it as? TranscriptRow.PinnedHint }?.let { PinnedHintLine(it.hint, store, workspace) }
                     }
                     // The gliding rows draw over both lists, clipped to the transcript as the lists are.
                     state.loaded -> SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
@@ -385,7 +442,7 @@ fun ChatScreen(
                             list = list,
                             store = store,
                             workspace = workspace,
-                            onReply = { replyTo = it },
+                            onReply = { store.composer.replyTo = it },
                             onQuote = onQuote,
                             scroll = scroll,
                             top = chatTop,
@@ -393,6 +450,7 @@ fun ChatScreen(
                             side = side,
                             handoff = handoff,
                             covered = layer != null,
+                            showsHint = footer == null,
                         )
                         layer?.let { view ->
                             ThreadLayer(
@@ -407,7 +465,7 @@ fun ChatScreen(
                                 onLoad = store::loadThread,
                                 onRetry = store::retryThread,
                                 onClose = store::closeThread,
-                            ) { row -> TranscriptRowView(row, store, workspace, onReply = { replyTo = it }, onQuote = null, inLayer = true) }
+                            ) { row -> TranscriptRowView(row, store, workspace, onReply = { store.composer.replyTo = it }, onQuote = null, inLayer = true) }
                         }
                     }
                     // Never read, and the bar above says why: nothing under it, as on iOS.
@@ -456,22 +514,24 @@ fun ChatScreen(
                 // Notices sit over the composer, over the back-to-bottom button while one shows.
                 SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight).widthIn(max = Layout.ReadableWidth))
             }
-            Box(Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).onSizeChanged { composerHeight = with(density) { it.height.toDp() } }) {
+            // Measure the room below the header in this pane after the keyboard opens.
+            // Keep the field and Send at the bottom and let long previews scroll above them.
+            val room = Layout.composerLimit((maxHeight - chatTop).coerceAtLeast(0.dp), newTopic = store.blank)
+            Box(
+                Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).heightIn(max = room)
+                    .onSizeChanged { composerHeight = with(density) { it.height.toDp() } },
+            ) {
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState(), reverseScrolling = true)) {
                         notice?.invoke()
                         if (footer != null) footer() else Composer(
                             store = store,
                             workspace = workspace,
                             running = state.running,
                             stopping = state.stopping,
-                            loaded = state.readOnce,
-                            replyTo = replyTo,
                             inThread = layer != null,
-                            onCancelReply = { replyTo = null },
-                            onRestoreReply = { replyTo = it },
+                            compactEditing = compactEditing,
                             onSent = {
-                                replyTo = null
                                 // The guardian's own message brings the list to it. Under a reply chain the
                                 // chat stays where it is; the chain shows the send at its end.
                                 if (layer == null) {
@@ -490,18 +550,25 @@ fun ChatScreen(
     reporting?.let { target ->
         key(target) { ReportSheet(target, send = { note -> store.sendReport(target, note) }, onDismiss = store::endReport) }
     }
+    val content = if (compactEditing) Modifier.fillMaxSize().statusBarsPadding() else Modifier.fillMaxSize()
     if (header == null) {
-        Scaffold(topBar = { TopAppBar(title = title, navigationIcon = navigation) }) { padding ->
-            body(Modifier.fillMaxSize().padding(padding), 0.dp)
+        Scaffold(
+            topBar = { if (!compactEditing) TopAppBar(title = title, navigationIcon = navigation) },
+            // The chat body and composer already account for the keyboard and navigation bar.
+            contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal),
+        ) { padding ->
+            body(content.padding(padding), 0.dp)
         }
         return
     }
     // The transcript runs the full height, under the header, which it starts below.
     var headerHeight by remember { mutableStateOf(0.dp) }
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+    Surface(color = page, contentColor = MaterialTheme.colorScheme.onBackground, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
-            body(Modifier.fillMaxSize(), headerHeight)
-            header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null)
+            body(content, if (compactEditing) 0.dp else headerHeight)
+            if (!compactEditing) {
+                header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null)
+            }
         }
     }
 }
@@ -546,15 +613,20 @@ private fun Transcript(
     bottom: Dp = 0.dp,
     /** Its padding on each side, which keeps its rows in the readable column. */
     side: Dp = Layout.PagePadding,
+    /** Whether the pinned-model hint shows: not over an archived chat's bar. */
+    showsHint: Boolean = true,
 ) {
     // Newest at the bottom: the list runs upward from the composer.
     val rows = remember(state.rows) { state.rows.asReversed() }
     val nearTop by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 3 } }
-    LaunchedEffect(nearTop, state.hasOlder, rows.size) { if (nearTop && state.hasOlder) store.loadOlder() }
+    LaunchedEffect(nearTop, state.hasOlder, rows.size, state.olderPageResets) { if (nearTop && state.hasOlder) store.loadOlder() }
     // New rows at the bottom come into view while the list follows the newest row. The list
     // keeps its place on the row it showed, so a guardian reading above stays where they are.
-    val bottomKey = rows.firstOrNull()?.key
-    LaunchedEffect(bottomKey) { if (scroll.following && !covered) list.animateScrollToItem(0) }
+    // The pinned-model hint stays the last row: the newest row above it is what came, and the hint
+    // coming or going is followed too.
+    val bottomKey = rows.firstOrNull { it !is TranscriptRow.PinnedHint }?.key
+    val hinted = rows.firstOrNull() is TranscriptRow.PinnedHint
+    LaunchedEffect(bottomKey, hinted) { if (scroll.following && !covered) list.animateScrollToItem(0) }
     // The rows the chat opens on lay out whole in its first frame, as on iOS. Parsed a few
     // frames later, as rows that come in afterwards are, the replies would first draw empty
     // and short, with more rows squeezed in between, and then grow and push them away.
@@ -577,7 +649,7 @@ private fun Transcript(
             val parseNow = remember { !opening.passed }
             Box(Modifier.padding(top = rowGap(row)).graphicsLayer { alpha = handoff?.alpha(row.key, inLayer = false) ?: 1f }.handoff(handoff, row.key, inLayer = false)) {
                 CompositionLocalProvider(LocalTranscriptList provides list) {
-                    TranscriptRowView(row, store, workspace, onReply, onQuote, parseNow = parseNow)
+                    TranscriptRowView(row, store, workspace, onReply, onQuote, parseNow = parseNow, showsHint = showsHint)
                 }
             }
         }
@@ -606,33 +678,45 @@ private fun TranscriptRowView(
     onQuote: ((String, String?, String) -> Unit)?,
     inLayer: Boolean = false,
     parseNow: Boolean = inLayer,
+    /** Whether the pinned-model hint shows: not in an archived chat, which reads only. */
+    showsHint: Boolean = true,
 ) {
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    fun openOnWeb() {
+        val main = workspace.chats.value.any { it.main && it.id == store.sessionId }
+        openInTab(context, approvalPage(workspace.api.originUrl, store.sessionId, main))
+    }
     val card = if (inLayer) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
     when (row) {
         is TranscriptRow.Time -> TimeLine(row.at)
         is TranscriptRow.UserText -> UserBubble(
             row = row,
-            canReply = store.concierge,
+            canReply = store.concierge && store.composer.canEdit,
             onReply = onReply,
             onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
             onSendAgain = { store.retry(row.key) },
         )
         is TranscriptRow.AgentText -> AgentBubble(
             row,
-            canReply = store.concierge,
+            canReply = store.concierge && store.composer.canEdit,
             onReply = onReply,
             onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
             onReport = { store.beginReport(row.messageId, row.text) },
             parseNow = parseNow,
         )
         is TranscriptRow.Error -> TurnErrorCard(row.error, onSeeUsage = workspace::openSettings)
-        is TranscriptRow.Notice -> NoticeLine(row.switch)
+        is TranscriptRow.Notice -> NoticeLine(row.text)
+        is TranscriptRow.ProviderFailure -> Box(card) { ProviderFailureCard(row.part, row.messageId, store, workspace) }
+        is TranscriptRow.ProviderOutage -> ProviderOutageNotice(row.part)
+        // An archived chat reads only: no Back to default.
+        is TranscriptRow.PinnedHint -> if (showsHint) PinnedHintLine(row.hint, store, workspace)
         is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web))
-        is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, onOpen = { workspace.openTask(row.chatId) }) }
-        is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, onOpen = { workspace.openTask(row.chatId) }) }
-        is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store) }
+        is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
+        is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
+        is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store, ::openOnWeb) }
         is TranscriptRow.Widget -> Box(card) { WidgetRow(row, store) }
+        is TranscriptRow.RoutineDraft -> Box(card) { RoutineDraftCard(row.part, store, workspace.api) }
         is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)
         TranscriptRow.UnreadDivider -> UnreadDividerLine()
     }
@@ -640,7 +724,9 @@ private fun TranscriptRowView(
 
 /** Space above a row: bubbles of one run sit close, everything else apart. */
 internal fun rowGap(row: TranscriptRow) = when (row) {
-    TranscriptRow.UnreadDivider, is TranscriptRow.Notice -> 14.dp
+    TranscriptRow.UnreadDivider, is TranscriptRow.Notice, is TranscriptRow.ProviderOutage -> 14.dp
+    // Its own 48 dp target makes the room above it.
+    is TranscriptRow.PinnedHint -> 0.dp
     is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
     else -> 12.dp
 }

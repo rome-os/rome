@@ -186,7 +186,7 @@ struct TaskAskCard: Hashable, Sendable {
         let part = MessagePart.approval(.object(json), id: approval.id)
         // Without a preview of its own the card is titled by what it asks.
         if part.title == nil, !approval.title.isEmpty {
-            return .init(approvalId: part.approvalId, actionName: part.actionName, title: approval.title, summary: part.summary, fields: part.fields, storedStatus: nil)
+            return .init(approvalId: part.approvalId, actionName: part.actionName, title: approval.title, summary: part.summary, fields: part.fields, storedStatus: nil, vault: part.vault)
         }
         return part
     }
@@ -216,7 +216,8 @@ struct TaskAskCard: Hashable, Sendable {
     /// has taken and not yet announced.
     static func settling(content: String, kind: String, id: String, outcome: JSONValue) -> String? {
         patching(content: content, kind: kind, id: id) { card in
-            guard case .object(var map) = card else { return }
+            // A live event can deliver the execution result before the decision request returns.
+            guard case .object(var map) = card, map["outcome"] == nil || map["outcome"] == .null else { return }
             map["outcome"] = outcome
             card = .object(map)
         }
@@ -236,6 +237,7 @@ struct TaskAskCard: Hashable, Sendable {
                   var card = part["card"], card["kind"]?.string == kind, card["id"]?.string == id
             else { continue }
             change(&card)
+            guard card != part["card"] else { continue }
             part["card"] = card
             parts[index] = .object(part)
             changed = true

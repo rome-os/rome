@@ -157,6 +157,13 @@ export interface ModelSessionConfig {
    * no such apps and reads none of it.
    */
   chatgptApps?: false;
+  /**
+   * False keeps Codex's own image reader off. It reads any image on disk and
+   * cannot be held to a turn's tier, so a session that may run a turn with
+   * limited tools (docs/design/access.md) goes without it. Claude reads none
+   * of it: its hook checks each read.
+   */
+  imageReader?: false;
   reasoningEffort?: ModelReasoningEffort;
   /** Provider-native JSON Schema for every final answer. */
   outputSchema?: Record<string, unknown>;
@@ -175,8 +182,22 @@ export interface ModelSessionConfig {
   maxTurns?: number;
 }
 
+/**
+ * Port. Whether the running turn's builtin tools may run, by its tier
+ * (docs/design/access.md). Read when each turn starts and before each
+ * builtin call, so one session's turns of different tiers each get their own.
+ */
+export interface BuiltinToolGate {
+  /** Whether the running turn's builtin tools are limited. */
+  limited(): boolean;
+  /** Why the running turn may not make this builtin call, or null when it may. */
+  refusal(tool: string, input: unknown): Promise<string | null>;
+}
+
 export interface ModelSessionParams {
   config: ModelSessionConfig;
+  /** Absent, every builtin call runs. */
+  builtinGate?: BuiltinToolGate;
   /**
    * The tools Rome serves the model for this session. The provider mounts
    * each group and calls back with what the model sent; what a tool does and

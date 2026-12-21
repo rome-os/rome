@@ -25,6 +25,7 @@ import { Link } from "react-router-dom";
 import { describeFile, type FileKind, fileKindOfMimeType } from "@rome/api-types/file-kinds";
 import type { ImageThumbnailWidth } from "@rome/api-types/image-thumbnails";
 import { FilePreview } from "@/components/file-preview";
+import { ImageSteps } from "@/components/image-steps";
 import { quotedFileOf } from "@/components/file-ask-rome";
 import { Button } from "@/components/ui/button";
 import {
@@ -131,6 +132,17 @@ export const FILTER_FROM = 10;
 export function filterOf(output: Pick<ChatOutput, "path" | "mimeType" | "fileKind">): Filter {
   const kind = fileKindOf(output);
   return kind === "image" || kind === "video" || kind === "audio" ? "media" : "files";
+}
+
+/**
+ * Whether an open output steps to the pictures before and after it: a picture
+ * still there, as the iOS app's viewer pages it, so not an SVG.
+ */
+export function isSteppedPicture(
+  output: Pick<ChatOutput, "name" | "path" | "mimeType" | "fileKind" | "missing" | "contentUrl">,
+): boolean {
+  if (output.missing || !output.contentUrl || fileKindOf(output) !== "image") return false;
+  return output.mimeType !== "image/svg+xml" && !/\.svg$/i.test(output.name);
 }
 
 /**
@@ -350,13 +362,34 @@ export function OutputsPanel({
     row?.scrollIntoView?.({ block: "nearest" });
   });
 
+  const now = new Date();
+  const filtered = list.length > FILTER_FROM;
+  // With no filters showing, the whole list shows.
+  const active = filtered ? filter : "all";
+  const shown = list.filter((output) => active === "all" || filterOf(output) === active);
+  const today = shown.filter((output) => sameDay(new Date(output.at), now));
+  const earlier = shown.filter((output) => !sameDay(new Date(output.at), now));
+  // The pictures the list shows, in its order and under its filter, which an
+  // open one steps among.
+  const pictures = [...today, ...earlier].filter(isSteppedPicture);
+
   // Keyed apart from the list's, so a file opens at its top and the list keeps
   // the scroll it had.
   const preview = (output: ChatOutput) => (
-    <div key="file" className="h-full overflow-y-auto pb-safe" data-testid="chat-outputs">
+    <div
+      key="file"
+      className="h-full overflow-y-auto pb-safe"
+      data-testid="chat-outputs"
+      data-output-file
+    >
       <OutputPreview
         key={output.id}
         output={output}
+        steps={{
+          index: pictures.findIndex((picture) => picture.id === output.id),
+          count: pictures.length,
+          onStep: (index) => setChosen(pictures[index]?.id ?? output.id),
+        }}
         leaveGuard={guard}
         editingPath={editing?.path ?? null}
         onEdit={(path) => setEditing({ path, output })}
@@ -406,13 +439,6 @@ export function OutputsPanel({
     );
   }
 
-  const now = new Date();
-  const filtered = list.length > FILTER_FROM;
-  // With no filters showing, the whole list shows.
-  const active = filtered ? filter : "all";
-  const shown = list.filter((output) => active === "all" || filterOf(output) === active);
-  const today = shown.filter((output) => sameDay(new Date(output.at), now));
-  const earlier = shown.filter((output) => !sameDay(new Date(output.at), now));
   const group = (key: "today" | "earlier", items: ChatOutput[]) =>
     items.length === 0 ? null : (
       <section key={key} className="flex flex-col gap-2">
@@ -602,6 +628,7 @@ export async function readPrefix(
 
 function OutputPreview({
   output,
+  steps,
   leaveGuard,
   editingPath,
   onEdit,
@@ -610,6 +637,8 @@ function OutputPreview({
   onNavigate,
 }: {
   output: ChatOutput;
+  /** The pictures it steps among, by the arrow keys and two buttons. */
+  steps: { index: number; count: number; onStep: (index: number) => void };
   leaveGuard: LeaveGuard;
   /** The project path being edited in place of the preview, or null. */
   editingPath: string | null;
@@ -716,6 +745,34 @@ function OutputPreview({
     );
   }
   const body = text.data?.text ?? "";
+  const filePreview = (
+    <FilePreview
+      file={{
+        kind,
+        path: output.path,
+        mimeType: output.mimeType ?? "",
+        url,
+        size: null,
+      }}
+      title={output.name}
+      text={body}
+      textView="preview"
+      runPages={false}
+      // A file in the projects or memory folder, or a copy shown of one: text
+      // selected in it offers Ask Rome.
+      quoted={[output.link, ...(output.links ?? [])].map(quotedFileOf).find(Boolean) ?? null}
+      source={
+        <pre
+          // Shown as it is, so a quote from it keeps its spacing and names its lines.
+          data-file-text
+          className="mx-4 mb-4 overflow-x-auto rounded-8 bg-surface-muted p-3 font-mono text-aux whitespace-pre text-foreground"
+        >
+          {body}
+        </pre>
+      }
+      fallback={<p className="px-4 text-ui text-muted-foreground">{t("outputs.noPreview")}</p>}
+    />
+  );
   return (
     <div className={cn(frame, "h-full")}>
       {header}
@@ -725,32 +782,18 @@ function OutputPreview({
         </p>
       )}
       <div className="min-h-0 flex-1" data-testid="output-preview" data-kind={kind}>
-        <FilePreview
-          file={{
-            kind,
-            path: output.path,
-            mimeType: output.mimeType ?? "",
-            url,
-            size: null,
-          }}
-          title={output.name}
-          text={body}
-          textView="preview"
-          runPages={false}
-          // A file in the projects or memory folder, or a copy shown of one: text
-          // selected in it offers Ask Rome.
-          quoted={[output.link, ...(output.links ?? [])].map(quotedFileOf).find(Boolean) ?? null}
-          source={
-            <pre
-              // Shown as it is, so a quote from it keeps its spacing and names its lines.
-              data-file-text
-              className="mx-4 mb-4 overflow-x-auto rounded-8 bg-surface-muted p-3 font-mono text-aux whitespace-pre text-foreground"
-            >
-              {body}
-            </pre>
-          }
-          fallback={<p className="px-4 text-ui text-muted-foreground">{t("outputs.noPreview")}</p>}
-        />
+        {steps.index < 0 ? (
+          filePreview
+        ) : (
+          <ImageSteps
+            index={steps.index}
+            count={steps.count}
+            onStep={steps.onStep}
+            scope="[data-output-file]"
+          >
+            {filePreview}
+          </ImageSteps>
+        )}
       </div>
     </div>
   );

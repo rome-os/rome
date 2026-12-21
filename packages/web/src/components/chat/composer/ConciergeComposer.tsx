@@ -39,13 +39,17 @@ import {
 } from "@/lib/chat-constants";
 import { modelOptionLabel } from "@/lib/model-options";
 import { isReasoningEffort } from "@/lib/chat-helpers";
-import { extractFilesFromClipboard } from "@/lib/clipboard-files";
-import { isImeCompositionEvent, shouldSubmitOnEnter } from "@rome-os/ui/keyboard-submit";
 import { randomUUID } from "@/lib/random-uuid";
 import type { ChatErrorNotice, PendingUpload } from "@/lib/chat-types";
 import { NEW_TOPIC_DRAFT } from "@/lib/chat-draft-storage";
 import { cn } from "@/lib/utils";
-import { ErrorEventView } from "../entries/ErrorEventView";
+import {
+  clampTextareaHeight,
+  ComposerStreamError,
+  handleFieldKeyDown,
+  pasteFiles,
+  TEXTAREA_MAX_HEIGHT,
+} from "./composer-field";
 import { ReplyBar } from "../reply/ReplyBar";
 import { commentFormField, useReplyDraft } from "../reply/reply-draft";
 import { PendingUploadsList } from "./PendingUploadsList";
@@ -69,14 +73,6 @@ import {
   VoiceConversationText,
 } from "./VoiceConversationControl";
 import type { DraftComment, ReplyTarget } from "../reply/reply-draft";
-
-const TEXTAREA_MAX_HEIGHT = 240;
-
-function clampTextareaHeight(el: HTMLTextAreaElement) {
-  el.style.height = "auto";
-  el.style.height = Math.min(el.scrollHeight, TEXTAREA_MAX_HEIGHT) + "px";
-  el.style.overflowY = el.scrollHeight > TEXTAREA_MAX_HEIGHT ? "auto" : "hidden";
-}
 
 export interface ConciergeComposerProps {
   /** The box look; the floating mount adds its blur and translucency. */
@@ -445,16 +441,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
 
     return (
       <>
-        {streamError && (
-          <ErrorEventView
-            presentation="status"
-            className="mb-2"
-            error={typeof streamError === "string" ? streamError : streamError.message}
-            code={typeof streamError === "string" ? undefined : streamError.code}
-            provider={typeof streamError === "string" ? undefined : streamError.provider}
-            reason={typeof streamError === "string" ? undefined : streamError.reason}
-          />
-        )}
+        <ComposerStreamError error={streamError} />
         {conversation.active ? (
           <>
             <VoiceConversationCapsule
@@ -567,7 +554,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                               </DropdownMenuRadioItem>
                             ))}
                           </DropdownMenuRadioGroup>
-                          {showAllModels ? null : (
+                          {/* Only while the short list leaves some out. */}
+                          {modelRows(modelSelection.value).length ===
+                          modelOptions(modelSelection.value).length ? null : (
                             <DropdownMenuItem
                               className="text-muted-foreground"
                               // Expands the list in place instead of closing the menu.
@@ -630,27 +619,17 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                       skillPicker.update(el.value, el.selectionEnd);
                     }}
                     onInput={(event) => clampTextareaHeight(event.currentTarget)}
-                    onKeyDown={(event) => {
-                      if (isImeCompositionEvent(event)) return;
-                      if (skillPicker.handleKeyDown(event)) return;
-                      if (event.key === "Escape" && replyDraft?.target) {
-                        event.preventDefault();
-                        replyDraft.dropReply();
-                        return;
-                      }
-                      if (shouldSubmitOnEnter(event, { enterSends: !coarsePointer })) {
-                        event.preventDefault();
-                        // While listening, Enter ends voice input and sends what it heard.
-                        if (voice.active) voice.stopAndSend();
-                        else void runSend();
-                      }
-                    }}
+                    onKeyDown={(event) =>
+                      handleFieldKeyDown(event, {
+                        menus: [skillPicker],
+                        replyDraft,
+                        enterSends: !coarsePointer,
+                        voice,
+                        send: () => void runSend(),
+                      })
+                    }
                     onPaste={(event) => {
-                      if (textOnly) return;
-                      const files = extractFilesFromClipboard(event.clipboardData);
-                      if (files.length === 0) return;
-                      event.preventDefault();
-                      addPendingFiles(files);
+                      if (!textOnly) pasteFiles(event, addPendingFiles);
                     }}
                     placeholder={
                       placeholder ??

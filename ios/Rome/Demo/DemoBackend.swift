@@ -281,7 +281,7 @@ final class DemoBackend: RomeBackend {
     /// pinned ones first, the latest pinned on top, then the rest, latest
     /// activity first, each marked older after seven days with no new
     /// message, unless it is pinned or unread, and a chat on a connection that
-    /// is not pinned marked channels too (docs/domains/chats.md#topic-chat).
+    /// is neither pinned nor older marked channels (docs/domains/chats.md#topic-chat).
     nonisolated static func listedAsInstance(_ topics: [ConciergeChat], now: Date = .now) -> [ConciergeChat] {
         let pin = { (chat: ConciergeChat) in chat.pinnedAt.flatMap(RomeDate.parse) ?? .distantPast }
         let time = { (chat: ConciergeChat) in chat.activityAt.flatMap(RomeDate.parse) ?? .distantFuture }
@@ -294,8 +294,9 @@ final class DemoBackend: RomeBackend {
         return order.map { index in
             var chat = topics[index]
             let at = chat.activityAt.flatMap(RomeDate.parse)
-            let channels = chat.connection != nil && chat.pinnedAt == nil
             let older = at.map { $0 <= cutoff } == true && chat.pinnedAt == nil && (chat.unread ?? 0) == 0
+            // An older chat on a connection is in Older, not Channels.
+            let channels = chat.connection != nil && chat.pinnedAt == nil && !older
             chat.channels = channels ? true : nil
             chat.older = older ? true : nil
             return chat
@@ -902,6 +903,11 @@ final class DemoBackend: RomeBackend {
         }
     }
 
+    func grantVault(_ request: VaultGrant, pin: String) async throws {
+        guard VaultGrant.accepts(pin) else { throw VaultFailure.invalid }
+        try await resolveApproval(id: request.approvalId, approve: true)
+    }
+
     func resolveApproval(id: String, approve: Bool) async throws {
         try await pause(0.9)
         approvals[id] = ApprovalRecord(id: id, status: approve ? "approved" : "rejected", executionState: approve ? "running" : nil, resolvedAt: RomeDate.string(.now))
@@ -1084,7 +1090,7 @@ final class DemoBackend: RomeBackend {
                     return .object(fields)
                 }
                 messages[sessionId]?[index].content = json(settled)
-                if let message = messages[sessionId]?[index] { bus.emit(LiveTopic.chat(sessionId), .messageInsert(message)) }
+                if let message = messages[sessionId]?[index] { bus.emit(LiveTopic.chat(sessionId), .messageInsert(message, rewritten: true)) }
             }
         }
     }
@@ -1167,7 +1173,7 @@ final class DemoBackend: RomeBackend {
     // MARK: Connect cards
 
     /// Services connected so far, with their accounts.
-    private var connected: [String: String] = ["github": "lin-dev", "google": "lin@example.com", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi"]
+    private var connected: [String: String] = ["github": "lin-dev", "google": "lin@example.com", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi", "discord_app": "Rome"]
     /// Connected services whose access stopped working. Each one also has an
     /// account in `connected`, since only an account can be broken.
     private var brokenServices: Set<String> = ["google"]
@@ -1327,6 +1333,15 @@ final class DemoBackend: RomeBackend {
             let id = composio ? kind : "c-\(entry.service)"
             var account: [String: JSONValue] = ["id": .string(id), "name": .null, "handle": .string(handle), "status": status(entry.service)]
             if brokenServices.contains(entry.service) { account["reconnect"] = .object(["start": .string("/api/connections/\(id)/start")]) }
+            // Rome's Discord bot is named by the servers it is in.
+            if entry.service == "discord_app" {
+                account["name"] = .string(handle)
+                account["handle"] = .null
+                account["communities"] = .array([
+                    .object(["id": .string("5"), "name": .string(demoText("周末徒步", "Weekend hikes"))]),
+                    .object(["id": .string("6"), "name": .string(demoText("产品小组", "Product team"))]),
+                ])
+            }
             accounts.append(.object(account))
         }
         for handle in moreAccounts[entry.service] ?? [] where connected[entry.service] != nil {
@@ -1867,7 +1882,7 @@ final class DemoBackend: RomeBackend {
             ConciergeChat(id: "topic-provider", name: demoText("模型出问题", "Model trouble"), main: false, unread: 0),
             ConciergeChat(id: "topic-picks", name: demoText("屏幕上的东西", "Things on my screen"), main: false, unread: 0),
             // A Discord channel the Concierge answers, read here only.
-            ConciergeChat(id: Self.discordChatID, name: "plans", main: false, unread: 0, connection: ChatConnection(platform: "discord", iconUrl: "/service-icons/brand-discord.png", place: "plans", reachable: true)),
+            ConciergeChat(id: Self.discordChatID, name: "plans", main: false, unread: 0, connection: ChatConnection(platform: "discord", iconUrl: "/service-icons/brand-discord.png", markUrl: "/service-icons/mark-discord.png", place: "plans", reachable: true)),
         ]
         // Latest first in the drawer: the trip, then the errors, and so on.
         // The cafés come eighth, past the first five, for the drawer over it.
@@ -2150,10 +2165,10 @@ final class DemoBackend: RomeBackend {
             ], at: at(11, 2), session: routine),
             // The AI tools card was answered on the web: its row says Done.
             parts([.object(["type": .string("interaction_result"), "toolUseId": .string("ai-1"), "output": .object(["connected": .bool(true)])])], at: at(11, 3), session: routine, role: "user"),
-            // A request for vault secrets: approved with the PIN, on the web only.
+            // A request for vault access with a six-digit demo PIN.
             parts([.object([
                 "type": .string("approval_card"), "approvalId": .string("ap-vault"), "actionName": .string(MessagePart.ApprovalPart.vaultApply), "status": .string("pending"),
-                "preview": .object(["kind": .string("secret_access"), "title": .string(demoText("使用保险库里的密钥", "Use a key from the vault")), "summary": .string(demoText("读取出版社后台的账号，查本周的新书目录", "Signs in to the publisher's portal to check this week's new titles")), "fields": .array([
+                "preview": .object(["kind": .string("secret_access"), "names": .array([.string("PUBLISHER_LOGIN")]), "ttlMinutes": .number(15), "title": .string(demoText("使用保险库里的密钥", "Use a key from the vault")), "summary": .string(demoText("读取出版社后台的账号，查本周的新书目录", "Signs in to the publisher's portal to check this week's new titles")), "fields": .array([
                     .object(["label": .string(demoText("密钥", "Key")), "value": .string("PUBLISHER_LOGIN")]),
                     .object(["label": .string(demoText("时长", "For")), "value": .string(demoText("15 分钟", "15 minutes"))]),
                 ])]),

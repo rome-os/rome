@@ -13,6 +13,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Decide once, before GitHub expands the matrices or pulls the browser image.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.areas.outputs.core }}
+      web: ${{ steps.areas.outputs.web }}
+      rest: ${{ steps.areas.outputs.rest }}
+      lint: ${{ steps.areas.outputs.lint }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The scope check needs both parents of the PR merge.
+          fetch-depth: 2
+      # Always validate the mapping, including on changes it would skip.
+      - run: node --test scripts/ci-changed-areas.test.mjs
+      - id: areas
+        env:
+          CI_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-changed-areas.mjs >> "$GITHUB_OUTPUT"
+      # The rest suite normally runs this check. It needs only Node and Git.
+      - if: steps.areas.outputs.iosMinimum != 'false'
+        run: scripts/test-env.sh node --test ios/Tools/bump-minimum.test.mjs
+
   # ──────────────────────────────────────────
   # Job 1: Lint + Type Check (fast, catches errors early)
   #
@@ -22,6 +46,8 @@ jobs:
   # in pr-title.yml.
   # ──────────────────────────────────────────
   lint:
+    needs: scope
+    if: needs.scope.outputs.lint != 'false'
     runs-on: ubuntu-latest
     # Covers the shell and prose tool downloads and every lint pass on top of
     # the node chain that once fit in 5.
@@ -115,6 +141,8 @@ jobs:
   # Job 1b: DB schema drift — committed migrations must match the schema files
   # ──────────────────────────────────────────
   db-schema:
+    needs: scope
+    if: needs.scope.outputs.core != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -130,173 +158,105 @@ jobs:
   # ──────────────────────────────────────────
   # Job 2: Unit tests, sharded
   #
-  # A hosted runner gives vitest one worker, so the shards buy their speedup by
-  # running on three runners rather than from any extra parallelism within one.
-  # Each shard also skips its own suite when the diff touches nothing it reads.
-  #
-  # Detection runs inside each shard rather than in one job the shards depend
-  # on. GitHub reports a job skipped by `if:` as a success, so a shared detector
-  # that failed would skip all three shards and report three green checks over a
-  # suite that never ran. Deciding in-job means every shard reports a verdict it
-  # computed itself, and each is required on `main` in its own right.
-  #
-  # The mapping and its fail-open rules live in scripts/ci-changed-areas.mjs.
-  #
-  # Job 2a: packages/core. The suite collects tests out of rome_apps, scripts,
-  # lint, and infra as well as core itself, and is the longest shard at ~5m05s. Every
-  # cap below clears its shard's runtime with room: a cut mid-suite reports as a
-  # job failure with no failing test, which reads as a broken test rather than
-  # an exhausted budget.
+  # Skip only on an explicit false. A missing output runs the suite.
+  # The summary jobs keep a single check name for each selected matrix.
   # ──────────────────────────────────────────
   unit-tests-core:
+    needs: scope
+    if: needs.scope.outputs.core != 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-        with:
-          # The mapping diffs against the merge base, which a shallow clone of
-          # the PR head does not contain.
-          fetch-depth: 0
-      # Runs on the runner's preinstalled node: the script imports only node
-      # builtins, so a shard the diff does not reach finishes without ever
-      # setting up a toolchain.
-      - id: areas
-        env:
-          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
-        run: node scripts/ci-changed-areas.mjs >> "$GITHUB_OUTPUT"
-      # Checks the mapping this job just read against the dependency closure and
-      # the token gates' own scan roots. It carries no condition on purpose: a
-      # change that invalidates the mapping can be one the mapping routes away
-      # from this shard, so gating the check on the mapping lets the very change
-      # that breaks it skip the check that would catch it. Node builtins only,
-      # so it runs before any toolchain exists.
-      - run: node --test scripts/ci-changed-areas.test.mjs
-      # An areas step that emits nothing leaves every guard below false, which
-      # reads as a shard the diff did not reach rather than a detector that
-      # never ran. Skipping is the one outcome this design never infers.
-      - if: steps.areas.outputs.core == ''
-        run: |
-          echo "ci-changed-areas produced no verdict" >&2
-          exit 1
-      - if: steps.areas.outputs.core == 'true'
-        uses: pnpm/action-setup@v5
-      - if: steps.areas.outputs.core == 'true'
-        uses: actions/setup-node@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: pnpm
-      - if: steps.areas.outputs.core == 'true'
-        run: pnpm install --frozen-lockfile
-      - if: steps.areas.outputs.core == 'true'
-        name: Install ripgrep
+      - run: pnpm install --frozen-lockfile
+      - name: Install ripgrep
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ripgrep
           rg --version
-      - if: steps.areas.outputs.core == 'true'
-        run: pnpm test:unit:core
-      - if: steps.areas.outputs.core == 'true'
+      - run: pnpm test:unit:core --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # Rest normally runs the Docker tests, which bundle Core entry points.
+      - if: matrix.shard == 2 && needs.scope.outputs.rest == 'false'
+        run: pnpm test:docker-runtime
+      - if: matrix.shard == 1
         name: Verify local Core worker isolation
         # Run the local config so both files share a worker.
         run: >
           env -u CI pnpm test:unit:core --pool.maxWorkers=1
           --silent passed-only src/test/worker-isolation
 
-  # ──────────────────────────────────────────
-  # Job 2b: the dashboard and the kit (~2m40s, of which ~40s is jsdom setup).
-  # ──────────────────────────────────────────
+  core-result:
+    name: unit-tests-core
+    needs: [scope, unit-tests-core]
+    if: ${{ !cancelled() && needs.scope.outputs.core != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.unit-tests-core.result }}" = success
+
   unit-tests-web:
+    needs: scope
+    if: needs.scope.outputs.web != 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-        with:
-          # The mapping diffs against the merge base, which a shallow clone of
-          # the PR head does not contain.
-          fetch-depth: 0
-      # Runs on the runner's preinstalled node: the script imports only node
-      # builtins, so a shard the diff does not reach finishes without ever
-      # setting up a toolchain.
-      - id: areas
-        env:
-          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
-        run: node scripts/ci-changed-areas.mjs >> "$GITHUB_OUTPUT"
-      # Checks the mapping this job just read against the dependency closure and
-      # the token gates' own scan roots. It carries no condition on purpose: a
-      # change that invalidates the mapping can be one the mapping routes away
-      # from this shard, so gating the check on the mapping lets the very change
-      # that breaks it skip the check that would catch it. Node builtins only,
-      # so it runs before any toolchain exists.
-      - run: node --test scripts/ci-changed-areas.test.mjs
-      # An areas step that emits nothing leaves every guard below false, which
-      # reads as a shard the diff did not reach rather than a detector that
-      # never ran. Skipping is the one outcome this design never infers.
-      - if: steps.areas.outputs.web == ''
-        run: |
-          echo "ci-changed-areas produced no verdict" >&2
-          exit 1
-      - if: steps.areas.outputs.web == 'true'
-        uses: pnpm/action-setup@v5
-      - if: steps.areas.outputs.web == 'true'
-        uses: actions/setup-node@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: pnpm
-      - if: steps.areas.outputs.web == 'true'
-        run: pnpm install --frozen-lockfile
-      - if: steps.areas.outputs.web == 'true'
-        run: pnpm test:unit:web
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:web --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # The second half has fewer files that start jsdom.
+      - if: matrix.shard == 2
+        run: pnpm test:unit:web:shared
+
+  web-result:
+    name: unit-tests-web
+    needs: [scope, unit-tests-web]
+    if: ${{ !cancelled() && needs.scope.outputs.web != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.unit-tests-web.result }}" = success
 
   # ──────────────────────────────────────────
   # Job 2c: everything else (~1m) — libs, the Discord CLI, the Electron shell,
   # and the standalone node --test gates over tokens and layout.
   # ──────────────────────────────────────────
   unit-tests-rest:
+    needs: scope
+    if: needs.scope.outputs.rest != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-        with:
-          # The mapping diffs against the merge base, which a shallow clone of
-          # the PR head does not contain.
-          fetch-depth: 0
-      # Runs on the runner's preinstalled node: the script imports only node
-      # builtins, so a shard the diff does not reach finishes without ever
-      # setting up a toolchain.
-      - id: areas
-        env:
-          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
-        run: node scripts/ci-changed-areas.mjs >> "$GITHUB_OUTPUT"
-      # Checks the mapping this job just read against the dependency closure and
-      # the token gates' own scan roots. It carries no condition on purpose: a
-      # change that invalidates the mapping can be one the mapping routes away
-      # from this shard, so gating the check on the mapping lets the very change
-      # that breaks it skip the check that would catch it. Node builtins only,
-      # so it runs before any toolchain exists.
-      - run: node --test scripts/ci-changed-areas.test.mjs
-      # An areas step that emits nothing leaves every guard below false, which
-      # reads as a shard the diff did not reach rather than a detector that
-      # never ran. Skipping is the one outcome this design never infers.
-      - if: steps.areas.outputs.rest == ''
-        run: |
-          echo "ci-changed-areas produced no verdict" >&2
-          exit 1
-      - if: steps.areas.outputs.rest == 'true'
-        uses: pnpm/action-setup@v5
-      - if: steps.areas.outputs.rest == 'true'
-        uses: actions/setup-node@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: pnpm
-      - if: steps.areas.outputs.rest == 'true'
-        run: pnpm install --frozen-lockfile
-      - if: steps.areas.outputs.rest == 'true'
-        run: pnpm test:unit:rest
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:unit:rest
 
   # ──────────────────────────────────────────
   # Job 3: Integration Tests (parallel with lint)
   # ──────────────────────────────────────────
   integration-tests:
+    needs: scope
+    if: needs.scope.outputs.core != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -319,7 +279,14 @@ jobs:
   # centering, proportional insets, sibling uniformity) — never pixel values,
   # so a restyle doesn't need a re-baseline the way a screenshot suite would.
   # ──────────────────────────────────────────
-  layout-invariants:
+  layout-shard:
+    needs: scope
+    if: needs.scope.outputs.web != 'false'
+    strategy:
+      # Each runner can report a failure even if another shard fails first.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
     # Playwright's own image, which preships Chromium and the apt-level shared
     # libraries it links against. Downloading the browser and apt-installing its
@@ -353,9 +320,6 @@ jobs:
       # revisit the number, or checkout and install fail on the workspace mount
       # with permission errors that name none of this.
       options: --user 1001
-    # Three Playwright suites run back to back. On a typical runner the job
-    # takes about 8.5 minutes, and some GitHub-hosted runners run the same
-    # tests about 1.6 times slower, which pushes the job to 10 minutes or more.
     timeout-minutes: 15
     # A container job runs `run:` steps under `sh -e`, not the `bash -e` the
     # host runner gives every other job in this file. The image ships bash, so
@@ -384,7 +348,7 @@ jobs:
       # Scoped to rome-web and its workspace dependencies rather than the whole
       # monorepo, because the Playwright image ships no C toolchain: core's
       # native deps hit `not found: make` and fail the install. This job never
-      # loads them — it runs one Playwright suite over the web package. The dev
+      # loads them — it runs Playwright over the web package. The dev
       # stack already installs filtered, and `verifyDepsBeforeRun` is off
       # (pnpm-workspace.yaml), so the partial tree does not trigger a re-install
       # when the suite starts its web server.
@@ -446,21 +410,32 @@ jobs:
             echo "Print it with: docker buildx imagetools inspect mcr.microsoft.com/playwright:v$version-noble" >&2
             exit 1
           fi
-      - run: pnpm --filter rome-web test:layout
-      - run: pnpm --filter rome-web test:storybook
-      - run: pnpm --filter rome-web test:desktop-vnc
+      - run: pnpm --filter rome-web test:layout --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - if: matrix.shard == 1
+        run: pnpm --filter rome-web test:desktop-vnc
+      - if: matrix.shard == 2
+        run: pnpm --filter rome-web test:storybook
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: layout-invariants-report
+          name: layout-invariants-report-${{ matrix.shard }}
           path: packages/web/test-results/
           retention-days: 7
 
+  # Keep one check named layout-invariants. A failed shard must fail the check
+  # even though GitHub normally skips jobs whose dependencies fail.
+  layout-invariants:
+    needs: [scope, layout-shard]
+    if: ${{ !cancelled() && needs.scope.outputs.web != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.layout-shard.result }}" = success
+
   # ──────────────────────────────────────────
-  # Job 4: E2E Tests (depends on unit + integration passing)
+  # Both suites run in Core. E2E follows the integration job's scope and result.
   # ──────────────────────────────────────────
   e2e-tests:
-    needs: [unit-tests-core, unit-tests-web, unit-tests-rest, integration-tests]
+    needs: integration-tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

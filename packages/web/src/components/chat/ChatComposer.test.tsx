@@ -19,7 +19,7 @@ import {
   type ChatComposerSendControls,
 } from "./ChatComposer";
 import { ReplyDraftHarness } from "./reply/reply-draft-harness";
-import type { ReplyTarget } from "./reply/reply-draft";
+import { type ReplyDraft, type ReplyTarget, useReplyDraft } from "./reply/reply-draft";
 
 // The composer reads this once each time it renders.
 const composerRenders = rs.hoisted(() => ({ count: 0 }));
@@ -1247,7 +1247,7 @@ describe("composer model picker in an open chat", () => {
         showModelSelector: true,
         chatModelSelection: { value: "openai/gpt-6-luna", onChange },
       },
-      { settings: { enableModelSelector: true, webchatLargeModel: "claude-opus-5-5" } },
+      { settings: { webchatLargeModel: "claude-opus-5-5" } },
     );
 
     const trigger = await screen.findByRole("button", { name: "Model" });
@@ -1273,7 +1273,7 @@ describe("composer model picker in an open chat", () => {
     const onSend = rs.fn().mockResolvedValue(undefined);
     renderComposer(
       { onSend, showModelSelector: true },
-      { settings: { enableModelSelector: true, webchatLargeModel: "claude-opus-5-5" } },
+      { settings: { webchatLargeModel: "claude-opus-5-5" } },
     );
     const trigger = await screen.findByRole("button", { name: "Model" });
     await waitFor(() => expect(trigger.textContent).toContain("Opus 5.5"));
@@ -1285,8 +1285,51 @@ describe("composer model picker in an open chat", () => {
   });
 });
 
+describe("composer reasoning effort", () => {
+  it("offers Balanced, saves it as the default, and sends the message at medium", async () => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    const { fetchSpy } = renderComposer(
+      { onSend },
+      { settings: { webchatReasoningEffort: "high" } },
+    );
+
+    const trigger = await screen.findByRole("button", { name: "Reasoning effort" });
+    await waitFor(() => expect(trigger.textContent).toBe("Think"));
+    await user.click(trigger);
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Fast",
+      "Balanced",
+      "Think",
+      "Ultrathink",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Balanced" }));
+
+    expect(trigger.textContent).toBe("Balanced");
+    const saved = fetchSpy.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(JSON.parse(String(saved?.[1]?.body))).toEqual({ webchatReasoningEffort: "medium" });
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend.mock.calls[0][0].reasoningEffort).toBe("medium");
+  });
+
+  it("opens at a saved medium", async () => {
+    stubCoarsePointer(false);
+    renderComposer({}, { settings: { webchatReasoningEffort: "medium" } });
+    const trigger = await screen.findByRole("button", { name: "Reasoning effort" });
+    await waitFor(() => expect(trigger.textContent).toBe("Balanced"));
+  });
+});
+
 describe("composer reply", () => {
   const reply: ReplyTarget = { messageId: "a1", author: "agent", preview: "Fly to Lisbon." };
+  let replyDraft: ReplyDraft | null = null;
+  function GrabReplyDraft() {
+    replyDraft = useReplyDraft();
+    return null;
+  }
 
   function renderWithReply(onSend: ChatComposerProps["onSend"]) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -1299,6 +1342,7 @@ describe("composer reply", () => {
         <QueryClientProvider client={queryClient}>
           <ReplyDraftHarness initial={reply}>
             <ChatComposer onSend={onSend} />
+            <GrabReplyDraft />
           </ReplyDraftHarness>
         </QueryClientProvider>
       </MemoryRouter>,
@@ -1331,6 +1375,26 @@ describe("composer reply", () => {
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("Fly to Lisbon.")).toBeTruthy();
+  });
+
+  it("leaves a reply dropped while the send was failing dropped", async () => {
+    stubCoarsePointer(false);
+    let fail: (error: Error) => void = () => {};
+    const onSend = rs.fn(() => new Promise<void>((_, reject) => (fail = reject)));
+    renderWithReply(onSend);
+    await screen.findByText("Fly to Lisbon.");
+
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "and then?" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByText("Fly to Lisbon.")).toBeNull());
+    act(() => replyDraft?.set({ messageId: "a2", author: "agent", preview: "Take the train." }));
+    act(() => replyDraft?.dropReply());
+
+    await act(async () => fail(new Error("offline")));
+
+    expect(screen.queryByText("Fly to Lisbon.")).toBeNull();
+    expect(screen.queryByText("Take the train.")).toBeNull();
   });
 
   it("drops the reply on Escape from the textarea", async () => {

@@ -30,14 +30,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
 import kotlin.math.roundToInt
 
 /** One choice of a menu. A destructive one is drawn in the error color; a [checked] one, the current of a few, has a check after it. */
@@ -45,7 +51,9 @@ class MenuAction(
     val label: String,
     val icon: ImageVector? = null,
     val destructive: Boolean = false,
-    val checked: Boolean = false,
+    val checked: Boolean? = null,
+    /** Off when it cannot be done now, such as a photo when four are picked: shown dimmed. */
+    val enabled: Boolean = true,
     val onClick: () -> Unit,
 )
 
@@ -57,13 +65,20 @@ class MenuAction(
  * what opens it. A choice closes the menu, then runs.
  */
 @Composable
-fun RomeMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>, label: String? = null, apart: List<MenuAction> = emptyList()) {
+fun RomeMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    actions: List<MenuAction>,
+    label: String? = null,
+    apart: List<MenuAction> = emptyList(),
+    properties: PopupProperties = MenuDefaults.DefaultMenuProperties,
+) {
     val density = LocalDensity.current
     val position = remember(density) {
         AnchoredMenuPosition(gap = with(density) { MenuAnchorGap.roundToPx() }, margin = with(density) { MenuWindowMargin.roundToPx() })
     }
     val groups = listOf(actions, apart).filter { it.isNotEmpty() }
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position) {
+    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position, properties = properties) {
         groups.forEachIndexed { index, group ->
             if (index > 0) Spacer(Modifier.height(MenuAnchorGap))
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(index, groups.size)) {
@@ -89,17 +104,29 @@ fun RomeMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>
 /** One choice: a destructive one in the error color, a checked one with a check after it. */
 @Composable
 private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
-    val tint = if (action.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    val activate = {
+        onDismiss()
+        action.onClick()
+    }
     DropdownMenuItem(
-        onClick = {
-            onDismiss()
-            action.onClick()
-        },
+        onClick = activate,
         text = { Text(action.label) },
         shape = shape,
-        modifier = if (action.checked) Modifier.semantics { selected = true } else Modifier,
-        leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null, tint = tint) } },
-        trailingContent = if (action.checked) {
+        enabled = action.enabled,
+        // Material's grouped menu exposes even a plain action as an unchecked choice.
+        modifier = Modifier.clearAndSetSemantics {
+            role = Role.Button
+            contentDescription = action.label
+            action.checked?.let { selected = it }
+            if (!action.enabled) disabled()
+            onClick {
+                if (action.enabled) activate()
+                action.enabled
+            }
+        },
+        // No tint of its own: the item's colors dim it with the label when the item is off.
+        leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null) } },
+        trailingContent = if (action.checked == true) {
             { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
         } else {
             null
@@ -107,7 +134,7 @@ private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
         colors = if (action.destructive) {
             MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error)
         } else {
-            MenuDefaults.itemColors()
+            MenuDefaults.itemColors(leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant)
         },
     )
 }

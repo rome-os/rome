@@ -238,6 +238,7 @@ describe("the switch on a Slack connection's page", () => {
       <QueryClientProvider client={client}>
         <ChannelConnectCard
           config={CHANNEL_CONFIGS.slack_app!}
+          name="Slack"
           slot={slot}
           role="primary"
           onRefresh={() => {}}
@@ -257,19 +258,20 @@ describe("the switch on a Slack connection's page", () => {
     expect([...trusted]).toEqual(["inst-T2"]);
   });
 
-  it("removes the workspace as a Discord server is removed, disconnecting Slack once confirmed", async () => {
+  it("disconnects from the workspace's card, the workspace being the whole connection, once confirmed", async () => {
     const { calls } = server({ "/api/connections/slack-app/team": workspaces });
     slackPage("T2/UB");
 
     const card = (await screen.findByText("T2")).closest("[data-slot=card]") as HTMLElement;
-    expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: "Remove T2" }));
+    // Remove is for one server of a connection (Discord); this ends it all.
+    expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Disconnect T2" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Remove Rome from T2?")).toBeTruthy();
-    expect(within(dialog).getByText(/This disconnects Slack/)).toBeTruthy();
-    expect(calls).not.toContain("DELETE /api/connections/slack-app-1/grants/bot");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(calls).toContain("DELETE /api/connections/slack-app-1/grants/bot"));
+    expect(within(dialog).getByText("Disconnect T2?")).toBeTruthy();
+    expect(within(dialog).getByText(/its chats keep their history/)).toBeTruthy();
+    expect(calls).not.toContain("DELETE /api/connections/slack-app-1");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(calls).toContain("DELETE /api/connections/slack-app-1"));
   });
 
   it("offers no switch while no workspace Rome Cloud lists is the connection's", async () => {

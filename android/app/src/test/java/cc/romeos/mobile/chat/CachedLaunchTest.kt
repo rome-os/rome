@@ -7,6 +7,7 @@ import cc.romeos.mobile.net.InstanceSession
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -100,6 +101,31 @@ class CachedLaunchTest {
     private fun Workspace.rows() = current.value!!.state.value.rows.filterIsInstance<Row.AgentText>().map { it.messageId }
 
     private fun sends() = requests.filter { it.method == "POST" && it.url.encodedPath.endsWith("/turns") }
+
+    @Test fun aLate503CannotReplaceSignOutWithALoadFailure() = runBlocking {
+        val release = java.util.concurrent.CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += request
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                return json("{}", 503)
+            }
+        }
+        val session = held()
+        val space = workspace(session)
+        session.open("fresh")
+        var failure: Throwable? = null
+        val opening = scope.launch { failure = runCatching { space.load() }.exceptionOrNull() }
+        try {
+            waitFor { requests.any { it.url.encodedPath == "/api/concierge/chats" } }
+            opening.cancel()
+            space.close()
+        } finally {
+            release.countDown()
+        }
+        opening.join()
+        assertTrue("Got $failure after cancellation", failure is CancellationException)
+    }
 
     @Test fun thePreviewShowsWhatWasKeptAndAsksTheRomeNothing() = runBlocking {
         keptFromLastTime()

@@ -17,7 +17,6 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ProjectSelector } from "@/components/project-selector";
 import { cn } from "@/lib/utils";
-import { extractFilesFromClipboard } from "@/lib/clipboard-files";
 import { ChatApiError, saveSetting } from "@/lib/chat-api";
 import { useProjectCreator } from "@/hooks/use-project-creator";
 import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
@@ -31,14 +30,19 @@ import {
   LARGE_MODEL_OPTIONS,
 } from "@/lib/chat-constants";
 import { getProjectDisplayName, isReasoningEffort } from "@/lib/chat-helpers";
-import { isImeCompositionEvent, shouldSubmitOnEnter } from "@rome-os/ui/keyboard-submit";
 import type {
   AgentMention,
   PendingUpload,
   ReasoningEffort,
   ChatErrorNotice,
 } from "@/lib/chat-types";
-import { ErrorEventView } from "./entries/ErrorEventView";
+import {
+  clampTextareaHeight,
+  ComposerStreamError,
+  handleFieldKeyDown,
+  pasteFiles,
+  TEXTAREA_MAX_HEIGHT,
+} from "./composer/composer-field";
 import { AgentMentionChip } from "./composer/AgentMentionChip";
 import { useChatDraft, useSaveDraftField } from "./composer/use-chat-draft";
 import { AgentMentionMenu } from "./composer/AgentMentionMenu";
@@ -239,13 +243,6 @@ export interface ChatComposerProps {
 // measures never reads below one line either. An engine too old for the `lh`
 // unit drops the declaration and still lands on the same height.
 const TEXTAREA_MIN_HEIGHT = "1lh";
-const TEXTAREA_MAX_HEIGHT = 240;
-
-function clampTextareaHeight(el: HTMLTextAreaElement, maxHeight: number) {
-  el.style.height = "auto";
-  el.style.height = Math.min(el.scrollHeight, maxHeight) + "px";
-  el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
-}
 
 const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(function ChatComposer(
   {
@@ -347,10 +344,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const { data: settings } = useSettings();
   const signedInProviders = useSignedInProviders();
   const invalidateSettings = useInvalidateSettings();
-  const modelSelectorEnabled = settings?.enableModelSelector === true;
-  const toolbarRail = useHorizontalScrollRail(
-    `${showProjectSelector}:${showModelSelector && modelSelectorEnabled}`,
-  );
+  const toolbarRail = useHorizontalScrollRail(`${showProjectSelector}:${showModelSelector}`);
   // Persisted preferences are seeded from settings on first load, then owned
   // locally so the picker reflects the user's in-session choice immediately
   // (the save round-trip + invalidation lands afterwards).
@@ -539,9 +533,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
 
   // Only a draft's first send carries the pick; an open chat has stored it.
   const draftModelSelection =
-    showModelSelector && modelSelectorEnabled && !chatModelSelection
-      ? largeModelSelection
-      : undefined;
+    showModelSelector && !chatModelSelection ? largeModelSelection : undefined;
 
   const updateLargeModelSelection = useCallback(
     async (next: string) => {
@@ -675,11 +667,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
 
   const handlePaste = useCallback(
     (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-      const files = textOnly ? [] : extractFilesFromClipboard(event.clipboardData);
-      if (files.length > 0) {
-        event.preventDefault();
-        addPendingFiles(files);
-      }
+      if (!textOnly) pasteFiles(event, addPendingFiles);
     },
     [addPendingFiles, textOnly],
   );
@@ -738,11 +726,14 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       clearNewChatDraft();
       skipNextDraftSaveRef.current = clearsOptimistically && (inputText !== "" || skill !== null);
     }
+    // The draft's change count once this send cleared it: a failed send
+    // puts its reply back only if the guardian changed nothing since.
+    let clearedAt: number | undefined;
     if (clearsOptimistically) {
       setInputText("");
       setPendingUploads([]);
       setDraftSkill(null);
-      replyDraft?.clear();
+      clearedAt = replyDraft?.clear();
     }
     setHint((current) => pickComposerHint(hints, current));
     try {
@@ -808,7 +799,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
         setPendingUploads(uploads);
         setDraftSkill(skill);
         if (snapshot.replyTo || comments.length > 0) {
-          replyDraft?.restore(snapshot.replyTo, undefined, comments);
+          replyDraft?.restore(snapshot.replyTo, clearedAt, comments);
         }
       }
       // Nothing to restore otherwise — a cancelled or failed upload never
@@ -886,30 +877,15 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     [inputText, mentionPicker.token, closeMentionPicker],
   );
 
-  // On desktop, Enter submits (Shift+Enter for a newline); Stop button is
-  // intentionally not bound to Enter so it doesn't race a finishing stream.
-  // See the long comment in the original ChatPage for context.
-  // On touch-first devices, Enter inserts a newline instead and sending goes
-  // through the send button — soft keyboards have no Shift+Enter, and an
-  // accidental tap on Enter shouldn't fire a half-written message.
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Keys pressed while an input method composes belong to its candidate
-    // list: that Enter confirms a candidate, and the arrows move through it.
-    if (isImeCompositionEvent(e)) return;
-    if (skillPicker.handleKeyDown(e)) return;
-    if (mentionPicker.handleKeyDown(e)) return;
-    if (e.key === "Escape" && replyDraft?.target) {
-      e.preventDefault();
-      replyDraft.dropReply();
-      return;
-    }
-    if (shouldSubmitOnEnter(e, { enterSends: !coarsePointer })) {
-      e.preventDefault();
-      // While listening, Enter ends voice input and sends what it heard.
-      if (voice.active) voice.stopAndSend();
-      else void runSend();
-    }
-  };
+  // Stop is not bound to Enter, so it cannot race a finishing stream.
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) =>
+    handleFieldKeyDown(e, {
+      menus: [skillPicker, mentionPicker],
+      replyDraft,
+      enterSends: !coarsePointer,
+      voice,
+      send: () => void runSend(),
+    });
 
   const draftProject = projectCatalog?.projects.find((p) => p.name === draftProjectName);
   const draftProjectLabel = draftProject
@@ -932,16 +908,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
 
   return (
     <>
-      {streamError && (
-        <ErrorEventView
-          presentation="status"
-          className="mb-2"
-          error={typeof streamError === "string" ? streamError : streamError.message}
-          code={typeof streamError === "string" ? undefined : streamError.code}
-          provider={typeof streamError === "string" ? undefined : streamError.provider}
-          reason={typeof streamError === "string" ? undefined : streamError.reason}
-        />
-      )}
+      <ComposerStreamError error={streamError} />
       {/* Pre-send chip tray: tucked *behind* the box, peeking out the TOP (z-0
           under the box's z-10). Bottom corners are square and the overlap (-mb-8)
           clears the box's rounded-16 corner zone, so no tray corner shows in the
@@ -1143,7 +1110,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 <Paperclip aria-hidden />
               </Button>
             )}
-            {showModelSelector && modelSelectorEnabled && (
+            {showModelSelector && (
               <ModelSelectorMenu
                 open={modelMenuOpen}
                 onOpenChange={setModelMenuOpen}

@@ -179,6 +179,8 @@ export async function runTriage(
       agentName: TRIAGE_AGENT,
       prompt,
       initiatedBy: "system",
+      // It reads what others wrote (docs/design/access.md).
+      tierSource: "event",
       ...(record ? { romeSessionId: TRIAGE_SESSION_ID } : { persistTrace: false }),
     })) {
       // A run in a named session keeps its trace and answer; its input is ours to keep.

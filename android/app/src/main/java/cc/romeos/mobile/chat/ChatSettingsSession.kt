@@ -97,6 +97,9 @@ class ChatSettingsSession(
         ChatSettingsChanges.update(it, keepsName = request.keepsName, name = s.name.trim(), folders = s.folders, notes = s.notes, removed = s.removed)
     }
 
+    /** Whether closing now drops edits: any change Save would send, valid to send or not. */
+    fun edited(s: State = _state.value): Boolean = update(s)?.isEmpty == false
+
     fun canSave(s: State = _state.value): Boolean {
         val update = update(s) ?: return false
         return !s.saving && (request.keepsName || s.name.trim().isNotEmpty()) && !update.isEmpty &&

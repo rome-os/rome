@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +63,7 @@ import cc.romeos.mobile.net.ChatLocations
 import cc.romeos.mobile.net.DeviceFolderListing
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.WorkingFolder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** A level of the working folder picker past its first one. */
@@ -85,13 +87,21 @@ fun WorkingFolderPicker(api: InstanceApi, onDismiss: () -> Unit, onPick: (Workin
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var locations by remember { mutableStateOf<ChatLocations?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
     var levels by remember { mutableStateOf(listOf<FolderLevel>()) }
     // Each level's search, and each computer folder as last read, so going back shows it at once.
     val searches = remember { mutableStateMapOf<FolderLevel?, String>() }
     val listings = remember { mutableStateMapOf<FolderLevel.Device, DeviceFolderListing>() }
-    LaunchedEffect(Unit) {
-        runCatching { api.chatLocations() }.onSuccess { locations = it }.onFailure { failed = true }
+    LaunchedEffect(attempt) {
+        failed = false
+        try {
+            locations = api.chatLocations()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
     }
     val close: () -> Unit = { scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() } }
     val pick: (WorkingFolder) -> Unit = {
@@ -100,7 +110,12 @@ fun WorkingFolderPicker(api: InstanceApi, onDismiss: () -> Unit, onPick: (Workin
     }
     val push: (FolderLevel) -> Unit = { levels = levels + it }
     val pop: () -> Unit = { levels = levels.dropLast(1) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheet,
+        containerColor = surfaceColors().sheet,
+        scrimColor = surfaceColors().sheetScrim,
+    ) {
         BackHandler(enabled = levels.isNotEmpty(), onBack = pop)
         val level = levels.lastOrNull()
         val search = searches[level].orEmpty()
@@ -133,7 +148,7 @@ fun WorkingFolderPicker(api: InstanceApi, onDismiss: () -> Unit, onPick: (Workin
                             items(devices, key = { it.id }) { device -> PickerRow(RomeIcons.Computer, device.name, chevron = true) { push(FolderLevel.Device(device, null)) } }
                             if (!romeShown && devices.isEmpty()) item { PickerNote(stringResource(R.string.nothing_matches, search.trim())) }
                         } else if (failed) {
-                            item { PickerNote(stringResource(R.string.places_failed)) }
+                            item { RetryNotice(R.string.places_failed) { attempt++ } }
                         } else {
                             item { PickerSpinner() }
                         }
@@ -344,7 +359,7 @@ internal fun SearchField(value: String, onChange: (String) -> Unit, placeholder:
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp))
+            .background(surfaceColors().fill, RoundedCornerShape(12.dp))
             .heightIn(min = 40.dp)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

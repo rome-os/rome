@@ -3,6 +3,7 @@
 // workers over IpcRpc. Workers call `agent.session.runTurn` and consume the
 // returned `agent.turn:<turnId>` stream.
 
+import { appTurnTierSource } from "../app-host/app-turn-tier.js";
 import type { ChildProcess } from "node:child_process";
 import type { IpcRpc } from "../apps/actions/ipc.js";
 import type {
@@ -304,12 +305,14 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // The person the calling action acts for, as the IPC boundary captured
         // it: the turn's tool calls act for them too.
         const actor = ctx.callerActionContext?.actor;
+        const tierSource = appTurnTierSource(actor, req.key.agentName);
         const opening = setup?.opening;
         const handle = await session.submit(req.input, {
           ...(opening ? { opening } : {}),
           priority: "after",
           initiatedBy: "system",
           ...(actor ? { actor } : {}),
+          tierSource,
           threadContext: req.init?.threadContext,
           sharedContext: req.init?.sharedContext,
           romeSessionId,

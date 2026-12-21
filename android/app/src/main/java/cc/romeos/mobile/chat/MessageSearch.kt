@@ -1,10 +1,11 @@
 package cc.romeos.mobile.chat
 
-import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.SearchHit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,12 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/**
- * The Search page's field and results, as iOS runs them (`MessageSearch`): typing searches once
- * the words rest for [pause] and hold at least two letters; the keyboard's search key searches at
- * once. Only the newest search fills the results: an older one that answers late, or one still on
- * its way when the field is cleared, changes nothing. A search that fails finds nothing.
- */
+/** Each Search screen owns one query, including while a task covers it. */
 class MessageSearch(
     private val scope: CoroutineScope,
     private val pause: Long = PAUSE_MS,
@@ -26,89 +22,57 @@ class MessageSearch(
     data class State(
         val query: String = "",
         val hits: List<SearchHit> = emptyList(),
-        /** A search runs and no earlier results show meanwhile. */
         val searching: Boolean = false,
-        /** A search answered: no hits then reads "No matching messages". */
         val searched: Boolean = false,
+        val failed: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
-
     private var job: Job? = null
 
-    /** The field changed. */
     fun type(query: String) {
         if (query == _state.value.query) return
-        _state.update { it.copy(query = query) }
-        job?.cancel()
+        stop()
+        _state.value = State(query = query)
         val words = query.trim()
-        if (words.length < MIN_LETTERS) {
-            drop(clearing = words.isEmpty())
-            return
-        }
-        job = scope.launch {
-            delay(pause)
-            run(words)
+        if (words.length >= MIN_LETTERS) {
+            job = scope.launch {
+                delay(pause)
+                run(words)
+            }
         }
     }
 
-    /** The keyboard's search key: searches now, whatever the words' length. */
-    fun submit() {
+    /** Explicit submission also accepts a single character. Pull-to-refresh waits for this job. */
+    fun submit(): Job {
         val words = _state.value.query.trim()
-        if (words.isEmpty()) return
-        job?.cancel()
-        job = scope.launch { run(words) }
+        stop()
+        return scope.launch { if (words.isNotEmpty()) run(words) }.also { job = it }
     }
 
-    /** The page closed: what is still on its way is dropped. */
     fun stop() {
         job?.cancel()
         job = null
     }
 
     private suspend fun run(words: String) {
-        _state.update { it.copy(searching = it.hits.isEmpty()) }
+        _state.update { it.copy(searching = it.hits.isEmpty(), failed = false) }
         val hits = try {
             search(words)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            emptyList()
+            null
         }
-        _state.update { it.copy(hits = hits, searched = true, searching = false) }
-    }
-
-    /** The field is empty or too short to search: whatever is on its way is dropped; an empty field also clears the results. */
-    private fun drop(clearing: Boolean) {
-        _state.update { if (clearing) it.copy(hits = emptyList(), searched = false, searching = false) else it.copy(searching = false) }
+        // A blocking HTTP call can still throw after the user clears or replaces the query.
+        currentCoroutineContext().ensureActive()
+        _state.update { it.copy(hits = hits.orEmpty(), searched = true, searching = false, failed = hits == null) }
     }
 
     companion object {
-        /** How long the words rest before they are searched, as on iOS. */
         const val PAUSE_MS = 350L
-
-        /** Fewer letters than this search only from the keyboard's search key. */
         const val MIN_LETTERS = 2
-    }
-}
-
-/** Where a search hit opens. */
-sealed interface SearchTarget {
-    data object Main : SearchTarget
-
-    /** A topic chat (an app's chat too); an archived one opens read only. */
-    data class Topic(val id: String, val archived: Boolean) : SearchTarget
-
-    /** A task chat, or any other chat, over the Search page. */
-    data class Task(val id: String) : SearchTarget
-
-    companion object {
-        fun of(session: ChatSession, mainId: String?): SearchTarget = when (session.chatKind(mainId)) {
-            "main" -> Main
-            "topic" -> Topic(session.id, archived = session.archivedAt != null)
-            else -> Task(session.id)
-        }
     }
 }
 
@@ -116,7 +80,8 @@ sealed interface SearchTarget {
 object SearchSnippet {
     private val image = Regex("""!\[([^\]]*)]\([^)]*\)""")
     private val link = Regex("""\[([^\]]+)]\([^)]*\)""")
-    private val marks = Regex("""\*\*|__|`|#""")
+    private val heading = Regex("""(?m)^#{1,6}[ \t]+""")
+    private val marks = Regex("""\*\*|`""")
     private val space = Regex("""\s+""")
 
     /** The server's line without Markdown's marks, on one line. */
@@ -124,6 +89,7 @@ object SearchSnippet {
         snippet
             .replace(image, "$1")
             .replace(link, "$1")
+            .replace(heading, "")
             .replace(marks, "")
             .replace(space, " ")
             .trim()

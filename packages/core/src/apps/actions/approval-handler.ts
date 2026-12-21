@@ -37,10 +37,6 @@ export function executionRequester(executions: {
     ((await executions.findById(rootExecutionId))?.actor as SessionActor | null) ?? undefined;
 }
 
-export interface ActionApprovalResolutionObserver {
-  approvalRejected(actionName: string, args: Record<string, unknown>): Promise<void> | void;
-}
-
 /** What the agent reads when an approved action finally runs. */
 export function formatResultForAgent(result: ActionResult): string {
   if (result.status === "error") {
@@ -94,7 +90,6 @@ export class ApprovalHandler {
      * default project and the per-cwd transcript resume fails with "No
      * conversation found". Undefined ⇒ keep the default-dir fallback. */
     private resolveWorkingDir?: (channel: string, threadId: string) => Promise<string | undefined>,
-    private resolutionObserver?: ActionApprovalResolutionObserver,
     /**
      * The person the turn that asked for the approval acted for, read from the
      * approval's root execution. The approved action and the resumed turn act
@@ -294,8 +289,9 @@ export class ApprovalHandler {
         for await (const message of this.agentRunner.run({
           agentName,
           prompt: resultText,
-          // The resumed turn acts for the person whose turn asked.
+          // The resumed turn acts for the person whose turn asked, at that turn's tier.
           ...(requester ? { actor: requester } : {}),
+          tierSource: { continues: payload.turnId ?? null },
           sessionId: payload.sessionId,
           channelThreadKey: payload.channelThreadKey,
           // Resume in the session's own project dir so the SDK transcript resume
@@ -367,18 +363,6 @@ export class ApprovalHandler {
 
     const payload = approval.payload as ApprovalPayload | null;
 
-    if (payload?.actionName && payload.args) {
-      try {
-        await this.resolutionObserver?.approvalRejected(payload.actionName, payload.args);
-      } catch (err) {
-        log.error("approval rejection observer failed", {
-          approvalId,
-          actionName: payload.actionName,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-
     if (payload?.sessionId) {
       try {
         const agentName = payload.agentName ?? "main";
@@ -393,6 +377,7 @@ export class ApprovalHandler {
             ? `The action "${payload.actionName}" you requested was turned down: ${reason}.`
             : `The action "${payload.actionName}" you requested has been rejected by the guardian.`,
           ...(requester ? { actor: requester } : {}),
+          tierSource: { continues: payload.turnId ?? null },
           sessionId: payload.sessionId,
           channelThreadKey: payload.channelThreadKey,
           // Resume in the session's own project dir (per-cwd SDK transcript);

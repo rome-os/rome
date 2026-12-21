@@ -102,6 +102,18 @@ export const sessionTurnCheckpoints = sqliteTable(
 );
 
 /**
+ * The tier each turn ran at, written once when it starts. A retry, a
+ * reminder or a recovery reads the record of the turn it carries on
+ * (docs/design/access.md).
+ */
+export const turnTiers = sqliteTable("turn_tiers", {
+  turnId: text("turn_id").primaryKey(),
+  sessionId: text("session_id").notNull(),
+  tier: text("tier").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+});
+
+/**
  * The persons an earlier build kept, each with how close they were to the
  * guardian. Nothing writes it. The startup step in
  * `access/application/backfill-members.ts` reads which row is the guardian, to
@@ -475,6 +487,17 @@ export const approvals = sqliteTable(
       sql`json_extract(${table.payload}, '$.channelContext.threadId')`,
     ),
   ],
+);
+
+// Private to Connections. Watch records can contain webhook signing secrets.
+export const watchState = sqliteTable(
+  "watch_state",
+  {
+    kind: text("kind").notNull(),
+    key: text("key").notNull(),
+    value: text("value", { mode: "json" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.kind, t.key] })],
 );
 
 export const settings = sqliteTable("settings", {
@@ -1455,31 +1478,6 @@ export const executionJournal = sqliteTable(
   ],
 );
 
-export const appConnectionAccess = sqliteTable(
-  "app_connection_access",
-  {
-    appId: text("app_id").notNull(),
-    connectionId: text("connection_id").notNull(),
-    identity: text("identity").notNull(),
-    operation: text("operation").notNull(),
-    sideEffects: text("side_effects", { enum: ["read-only", "write"] }).notNull(),
-    approval: text("approval", { enum: ["required", "not_required"] }).notNull(),
-    constraints: text("constraints", { mode: "json" }).notNull(),
-    expiresAt: integer("expires_at", { mode: "timestamp" }),
-    grantEpoch: text("grant_epoch").notNull(),
-    revision: integer("revision").notNull(),
-    revokedAt: integer("revoked_at", { mode: "timestamp" }),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
-  },
-  (table) => [
-    primaryKey({
-      columns: [table.appId, table.connectionId, table.identity, table.operation],
-    }),
-    index("idx_app_connection_access_app").on(table.appId, table.connectionId),
-  ],
-);
-
 export const appConnectionInvocations = sqliteTable(
   "app_connection_invocations",
   {
@@ -1492,17 +1490,8 @@ export const appConnectionInvocations = sqliteTable(
     inputHash: text("input_hash").notNull(),
     input: text("input", { mode: "json" }),
     sideEffects: text("side_effects", { enum: ["read-only", "write"] }).notNull(),
-    accessRevision: integer("access_revision").notNull(),
     status: text("status", {
-      enum: [
-        "ready",
-        "pending_approval",
-        "running",
-        "succeeded",
-        "failed",
-        "rejected",
-        "outcome_unknown",
-      ],
+      enum: ["ready", "running", "succeeded", "failed", "outcome_unknown"],
     }).notNull(),
     errorCode: text("error_code"),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
@@ -1514,26 +1503,6 @@ export const appConnectionInvocations = sqliteTable(
       .where(sql`${table.requestIdHash} IS NOT NULL`),
     index("idx_app_connection_invocation_retention").on(table.updatedAt),
   ],
-);
-
-export const appConnectionAudit = sqliteTable(
-  "app_connection_audit",
-  {
-    seq: integer("seq").primaryKey({ autoIncrement: true }),
-    appId: text("app_id").notNull(),
-    connectionId: text("connection_id").notNull(),
-    identity: text("identity").notNull(),
-    operation: text("operation").notNull(),
-    accessRevision: integer("access_revision"),
-    approval: text("approval", {
-      enum: ["not_required", "pending", "approved", "rejected"],
-    }).notNull(),
-    executionId: text("execution_id").notNull(),
-    requestIdHash: text("request_id_hash"),
-    status: text("status").notNull(),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
-  },
-  (table) => [index("idx_app_connection_audit_app").on(table.appId, table.seq)],
 );
 
 // One row per minted Connection. A connection kind may hold several. Its one

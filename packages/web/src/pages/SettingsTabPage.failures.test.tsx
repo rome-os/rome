@@ -110,7 +110,7 @@ describe("SettingsPage failures", () => {
       return defaultResponse(url);
     }) as typeof fetch);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    queryClient.setQueryData(["settings"], { enableModelSelector: true });
+    queryClient.setQueryData(["settings"], { showAiToolUsage: false });
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -122,8 +122,8 @@ describe("SettingsPage failures", () => {
       </QueryClientProvider>,
     );
 
-    const toggle = await screen.findByRole("switch", { name: "Enable model selector in chat" });
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    const toggle = await screen.findByRole("switch", { name: "Show Claude and ChatGPT usage" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(settingsLoads).toBe(0);
   });
 
@@ -162,14 +162,14 @@ describe("SettingsPage failures", () => {
           }
           return response(true, 200, { success: true });
         }
-        return response(true, 200, { enableModelSelector: false });
+        return response(true, 200, { showAiToolUsage: true });
       }
       return defaultResponse(url);
     }) as typeof fetch);
 
     renderSettings();
     await userEvent.click(
-      await screen.findByRole("switch", { name: "Enable model selector in chat" }),
+      await screen.findByRole("switch", { name: "Show Claude and ChatGPT usage" }),
     );
 
     await waitFor(() =>

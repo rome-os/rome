@@ -5,6 +5,7 @@ import cc.romeos.mobile.agent.OutputsStore
 import cc.romeos.mobile.agent.TaskLinkStore
 import cc.romeos.mobile.agent.TaskListStore
 import cc.romeos.mobile.net.AccountIdentity
+import cc.romeos.mobile.net.AiAccount
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.ConciergeChatWork
@@ -13,16 +14,20 @@ import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
-import cc.romeos.mobile.net.SearchHit
 import cc.romeos.mobile.net.WorkingFolder
 import cc.romeos.mobile.settings.AiModelStore
 import cc.romeos.mobile.settings.ChatGptLogin
 import cc.romeos.mobile.settings.ClaudeLogin
 import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +54,7 @@ class Workspace(
 ) {
     val live = LiveEvents(api, scope)
 
+    private var pendingUpgrade = false
     /** The front state the workspace last acted on (the socket, the drafts); [watchFront] follows the app's. */
     private var inFront = front.value.also { if (!it) live.pause() }
     private val watchFront = scope.launch {
@@ -70,10 +76,13 @@ class Workspace(
 
     /**
      * Goes up with each change to the chat list made here (a topic made, archived, restored, deleted,
-     * pinned): a read of the list that left before it is old, and is read again instead.
+     * pinned or read): a read of the list that left before it is old, and is read again instead.
      */
     private var listChanged = 0
+    private var listRead: Deferred<Result<Unit>>? = null
 
+    private var voiceRead: Job? = null
+    private var retryVoiceRead = false
     private val _voiceInput = MutableStateFlow(false)
     /** Whether this Rome takes dictation: the composer shows its microphone. */
     val voiceInput: StateFlow<Boolean> = _voiceInput.asStateFlow()
@@ -183,12 +192,8 @@ class Workspace(
 
     /** Reads the chats; opens the main Chat when no chat is on screen. Throws when the instance cannot answer. */
     suspend fun load() {
-        val changed = listChanged
-        val chats = api.conciergeChats()
-        // Closed while it read (another Rome opened, a sign-out): nothing starts.
+        readChats().await().getOrThrow()
         if (closed) return
-        // A topic made or dropped while it read: the list it brought is old, and is read again.
-        if (changed == listChanged) setChats(chats) else refreshChats()
         loaded = true
         keepLaunch()
         if (_current.value == null) _chats.value.firstOrNull { it.main }?.let { open(it.id) }
@@ -199,7 +204,7 @@ class Workspace(
                 // its button's dot, or named a topic chat.
                 is LiveEvent.Running -> {
                     readSessions()
-                    if (!event.running && event.sessionId != _current.value?.sessionId && _chats.value.any { it.id == event.sessionId }) refreshChats()
+                    if (!event.running && (_search.value != null || event.sessionId != _current.value?.sessionId) && _chats.value.any { it.id == event.sessionId }) refreshChats()
                 }
                 is LiveEvent.AgentName -> {
                     _agentName.value = event.name
@@ -208,6 +213,7 @@ class Workspace(
                 LiveEvent.Reconnected -> {
                     readSessions()
                     readAgentName()
+                    readVoiceInput()
                 }
                 else -> Unit
             }
@@ -218,30 +224,57 @@ class Workspace(
         readSessions()
         readAgentName()
         readVoiceInput()
-        refreshArchived()
         scope.launch { runCatching { api.account() }.onSuccess { _account.value = it } }
     }
 
-    /** Reads the chat list again; returns the read. */
-    fun refreshChats(): Job = scope.launch {
-        val changed = listChanged
-        runCatching { api.conciergeChats() }.onSuccess {
-            // A change made here while it read: the list it brought is old, and is read again.
-            if (changed != listChanged) {
-                refreshChats()
-                return@onSuccess
-            }
-            setChats(it)
-            keepLaunch()
+    /** The drawer or pinned list owns this loop only while it is visible. */
+    internal suspend fun watchChatList() {
+        while (!closed) {
+            if (front.value) refreshChats().join()
+            delay(60_000)
         }
     }
 
-    private fun readVoiceInput() {
-        scope.launch {
-            runCatching { api.voiceInput().available }.onSuccess {
-                _voiceInput.value = it
-                keepLaunch()
+    fun refreshChats(): Job = readChats()
+
+    // Startup, pull and silent refresh share one request. Only startup surfaces a failure.
+    private fun readChats(): Deferred<Result<Unit>> {
+        listRead?.takeIf { it.isActive }?.let { return it }
+        return scope.async {
+            runCatching {
+                while (!closed) {
+                    val changed = listChanged
+                    val chats = api.conciergeChats()
+                    currentCoroutineContext().ensureActive()
+                    if (closed) break
+                    // A local edit made while the request ran invalidates its snapshot.
+                    if (changed != listChanged) continue
+                    val (archived, active) = chats.partition { it.archived }
+                    _archived.value = archived
+                    setChats(active)
+                    if (loaded) keepLaunch()
+                    break
+                }
             }
+        }.also { listRead = it }
+    }
+
+    private fun readVoiceInput() {
+        // Coalesce reconnects during a read. Even a successful answer may predate the reconnect.
+        if (voiceRead?.isActive == true) {
+            retryVoiceRead = true
+            return
+        }
+        voiceRead = scope.launch {
+            do {
+                retryVoiceRead = false
+                val available = runCatching { api.voiceInput().available }.getOrNull()
+                currentCoroutineContext().ensureActive()
+                if (available != null) {
+                    _voiceInput.value = available
+                    keepLaunch()
+                }
+            } while (retryVoiceRead)
         }
     }
 
@@ -251,14 +284,21 @@ class Workspace(
         transcripts?.keepLaunch(TranscriptCache.Launch(_chats.value.map { it.copy(activity = null) }, _voiceInput.value, _agentName.value))
     }
 
+    private fun onRead(chatId: String) {
+        if (_chats.value.none { it.id == chatId && (it.unread ?: 0) > 0 }) return
+        // A request started before the read mark can still carry the old count.
+        listChanged += 1
+        refreshChats()
+    }
+
     fun open(chatId: String) {
         if (_current.value?.sessionId == chatId) {
-            closeTask()
             closeAgentPage()
             closeSearch()
+            closeTask()
             return
         }
-        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts))
+        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead))
     }
 
     /**
@@ -269,9 +309,9 @@ class Workspace(
         val current = _current.value
         val failed = current?.blank == true && current.state.value.startFailure != null
         if (current?.blank == true && !failed) {
-            closeTask()
             closeAgentPage()
             closeSearch()
+            closeTask()
             return
         }
         // Each blank page starts empty. A first message whose chat a kill cut off being made
@@ -297,9 +337,9 @@ class Workspace(
         setChats(TopicList.added(_chats.value, chat))
         // The next launch, offline too, lists it.
         keepLaunch()
-        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts)
-        // A closed workspace (another Rome opened, signed out) starts nothing: the store only sends.
-        if (_current.value === blank && !closed) show(store, empty = true)
+        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
+        // If the blank page is gone, no bubble can offer Retry. A failed send must return to the draft.
+        if (_current.value === blank && !closed) show(store, empty = true) else store.stop()
         return store
     }
 
@@ -332,9 +372,9 @@ class Workspace(
     private fun visibility(store: ChatStore): Flow<Boolean> = seen.map { it === store }
 
     private fun show(store: ChatStore, empty: Boolean = false) {
-        closeTask()
         closeAgentPage()
         closeSearch()
+        closeTask()
         _current.value?.stop()
         _current.value = store.also { it.start(empty, visibility(it)) }
         // A blank page has no tasks yet.
@@ -347,8 +387,8 @@ class Workspace(
     /** Opens the Search page over the chat on screen. */
     fun openSearch() {
         if (_current.value == null) return
-        closeTask()
         closeAgentPage()
+        closeTask()
         if (_search.value == null) _search.value = MessageSearch(scope) { api.search(it) }
     }
 
@@ -357,32 +397,11 @@ class Workspace(
         _search.value = null
     }
 
-    /**
-     * Opens a search hit as iOS does: the main Chat, a topic chat, or a task chat over the Search
-     * page. The hit's own archive state wins over the drawer's lists, which may be older: an
-     * archived topic chat opens read only, and leaves the drawer's list if it was still there.
-     */
-    fun openSearchHit(hit: SearchHit) {
-        val mainId = _chats.value.firstOrNull { it.main }?.id
-        when (val target = SearchTarget.of(hit.session, mainId)) {
-            SearchTarget.Main -> open(mainId ?: hit.session.id)
-            is SearchTarget.Topic -> {
-                val id = target.id
-                if (target.archived) {
-                    if (_archived.value.none { it.id == id }) {
-                        val listed = _chats.value.firstOrNull { it.id == id }
-                        _archived.value = listOf((listed ?: ConciergeChat(id, hit.session.name)).copy(archived = true, pinnedAt = null)) + _archived.value
-                        refreshArchived()
-                    }
-                    if (_chats.value.any { it.id == id }) _chats.value = _chats.value.filterNot { it.id == id }
-                } else {
-                    if (_archived.value.any { it.id == id }) _archived.value = _archived.value.filterNot { it.id == id }
-                    // A topic chat started or unarchived elsewhere is not listed yet.
-                    if (_chats.value.none { it.id == id }) refreshChats()
-                }
-                open(id)
-            }
-            is SearchTarget.Task -> openTask(target.id)
+    /** Search can be older than the drawer. Only the chat's identity determines where it opens. */
+    fun openSearchHit(session: ChatSession) {
+        when (session.chatKind(_chats.value.firstOrNull { it.main }?.id)) {
+            "main", "topic" -> open(session.id)
+            else -> openTask(session.id)
         }
     }
 
@@ -391,6 +410,8 @@ class Workspace(
         val current = _current.value ?: return
         closeSearch()
         val chatId = current.sessionId
+        // Starting Outputs below already reads it on the first opening.
+        if (tab == AgentTab.Tasks || _agentPage.value != null) refreshAgentTab(tab)
         if (_outputs.value?.chatId != chatId) {
             _outputs.value?.stop()
             // A blank page has no outputs yet.
@@ -399,6 +420,19 @@ class Workspace(
         _outputs.value?.start()
         _agentTab.value = tab
         _agentPage.value = tab
+    }
+
+    /** A tab shown before its subscription returns must catch up over HTTP. */
+    private fun refreshAgentTab(tab: AgentTab?) {
+        when (tab) {
+            AgentTab.Tasks -> _tasks.value?.let {
+                if (it.state.value.failed || live.awaitingConfirmation(LiveTopic.tasks(it.chatId))) it.read()
+            }
+            AgentTab.Outputs -> _outputs.value?.let {
+                if (it.state.value.failed || live.awaitingConfirmation(LiveTopic.chat(it.chatId))) it.read()
+            }
+            null -> Unit
+        }
     }
 
     fun closeAgentPage() {
@@ -455,6 +489,20 @@ class Workspace(
         setSettings(listOf(SettingsPage.Main))
         if (_release.value == null) scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
         aiModel.refreshSoon()
+    }
+
+    /**
+     * A failure card's Log in: Settings opens on the account's login page, over AI Tools, where
+     * Android logs in (iOS opens a login sheet). Rome credits, which have no login, open AI Tools.
+     */
+    fun openAiLogin(provider: String) {
+        openSettings()
+        openSettingsPage(SettingsPage.AiTools)
+        when (AiAccount.of(provider)) {
+            AiAccount.ChatGpt -> openSettingsPage(SettingsPage.ChatGptLogin)
+            AiAccount.Claude -> openSettingsPage(SettingsPage.ClaudeLogin)
+            null -> Unit
+        }
     }
 
     fun openSettingsPage(page: SettingsPage) {
@@ -516,8 +564,9 @@ class Workspace(
     }
 
     fun closeTask() {
-        _task.value?.stop()
+        _task.value?.stop() ?: return
         _task.value = null
+        refreshAgentTab(_agentPage.value)
     }
 
     /** Back from the screen on top of the stack ([Screen.stack]): a task chat, else the Search page, else the Agent page. */
@@ -534,9 +583,9 @@ class Workspace(
      * from the new process, and the live socket starts over. Settings' version is read again.
      */
     fun restarted() {
-        if (front.value) live.resume()
+        pendingUpgrade = !front.value
+        if (!pendingUpgrade) live.resume(afterUpgrade = true)
         refreshChats()
-        refreshArchived()
         scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
     }
 
@@ -545,7 +594,16 @@ class Workspace(
         if (on) {
             // Back from a connect's page in the browser.
             connections.returned()
-            live.resume()
+            live.resume(afterUpgrade = pendingUpgrade)
+            if (!pendingUpgrade) {
+                if (loaded) readVoiceInput()
+                // Task chips and cards read their status separately from the messages.
+                _taskLinks.value?.changed(null)
+                val hasTaskCards = _current.value?.state?.value?.rows?.any { it is Row.TaskCard } == true
+                if (_task.value != null || hasTaskCards) readSessions()
+                if (_task.value == null) refreshAgentTab(_agentPage.value)
+            }
+            pendingUpgrade = false
             refreshChats()
         } else {
             live.pause()
@@ -555,29 +613,28 @@ class Workspace(
         }
     }
 
-    /** Reads the archived topic chats again; returns the read. */
-    fun refreshArchived(): Job = scope.launch { runCatching { api.archivedChats() }.onSuccess { _archived.value = it } }
-
-    /** The chat on screen was read: its count leaves the list now, not at the next read. */
-    fun noteRead(chatId: String) {
-        if (_chats.value.any { it.id == chatId && (it.unread ?: 0) > 0 }) {
-            _chats.value = _chats.value.map { if (it.id == chatId) it.copy(unread = 0) else it }
-        }
-    }
-
     /**
      * Pins or unpins a topic chat atop the drawer's list. The row moves now; the list is read
      * again once it has settled, for the server's order.
      */
-    fun pinTopic(chatId: String, pinned: Boolean) {
+    suspend fun pinTopic(chatId: String, pinned: Boolean): Boolean {
+        if (!changeTopic { api.pinChat(chatId, pinned) }) return false
+        listChanged += 1
+        _chats.value = TopicList.repinned(_chats.value, chatId, pinned, java.time.Instant.now().toString())
         scope.launch {
-            runCatching { api.pinChat(chatId, pinned) }.onSuccess {
-                listChanged += 1
-                _chats.value = TopicList.repinned(_chats.value, chatId, pinned, java.time.Instant.now().toString())
-                delay(1_000)
-                refreshChats()
-            }
+            delay(1_000)
+            refreshChats()
         }
+        return true
+    }
+
+    private suspend fun changeTopic(request: suspend () -> Unit): Boolean = try {
+        request()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     /** What archiving or deleting a topic chat would move or stop; null when it cannot be read within 3 s, and then it moves. */
@@ -594,16 +651,16 @@ class Workspace(
     /** Archives a topic chat; it leaves the list for Archived. Returns whether the server took it. */
     suspend fun archiveTopic(chatId: String, stoppingWork: Boolean): Boolean {
         val chat = _chats.value.firstOrNull { it.id == chatId }
-        if (runCatching { api.archiveChat(chatId, stoppingWork) }.isFailure) return false
+        if (!changeTopic { api.archiveChat(chatId, stoppingWork) }) return false
         dropTopic(chatId)
         _archived.value = listOf((chat ?: ConciergeChat(chatId)).copy(archived = true, pinnedAt = null, unread = 0)) + _archived.value.filter { it.id != chatId }
-        refreshArchived()
+        refreshChats()
         return true
     }
 
     /** Restores an archived topic chat to the list, pinned again if it was. Returns whether the server took it. */
     suspend fun restoreTopic(chatId: String, movingFollowsBack: Boolean): Boolean {
-        if (runCatching { api.unarchiveChat(chatId, movingFollowsBack) }.isFailure) return false
+        if (!changeTopic { api.unarchiveChat(chatId, movingFollowsBack) }) return false
         listChanged += 1
         _archived.value = _archived.value.filter { it.id != chatId }
         refreshChats()
@@ -612,7 +669,7 @@ class Workspace(
 
     /** Deletes a topic chat for good. Returns whether the server took it. */
     suspend fun deleteTopic(chatId: String, stoppingWork: Boolean): Boolean {
-        if (runCatching { api.deleteChat(chatId, stoppingWork) }.isFailure) return false
+        if (!changeTopic { api.deleteChat(chatId, stoppingWork) }) return false
         dropTopic(chatId)
         // Gone for good: its messages kept on the phone go too. An archived chat keeps them.
         transcripts?.remove(chatId)
@@ -634,6 +691,8 @@ class Workspace(
     fun close() {
         closed = true
         watchFront.cancel()
+        listRead?.cancel()
+        voiceRead?.cancel()
         _chatGptLogin.value?.cancel()
         _claudeLogin.value?.stop()
         connections.stop()

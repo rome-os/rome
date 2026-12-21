@@ -152,6 +152,7 @@ describe("channels.send into a Concierge chat", () => {
           inputLabel: "Agent · Milo",
           inputSource: { type: "agent", name: "Milo" },
           pushLevel: "active",
+          tierSource: "event",
         },
       );
     } finally {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import type { ChannelMessage } from "@rome-os/app-runtime";
@@ -232,12 +233,29 @@ export type IncomingAttachmentOwner = Pick<
 
 export function getIncomingAttachmentDirectory(message: IncomingAttachmentOwner): string {
   return join(
-    getProfileMemoryDir(),
-    "channel-attachments",
-    safePathSegment(message.channel),
-    safePathSegment(message.chatId),
+    chatAttachmentDirectory(message.channel, message.chatId),
     safePathSegment(message.messageId),
   );
+}
+
+/** The folder every file sent in one chat is saved under, a folder per message. */
+export function chatAttachmentDirectory(channel: string, chatId: string): string {
+  return join(
+    getProfileMemoryDir(),
+    "channel-attachments",
+    safePathSegment(channel),
+    uniquePathSegment(chatId),
+  );
+}
+
+/**
+ * `value` as one path segment no other value shares, since a turn with
+ * limited tools reads only its own chat's folder (docs/design/access.md): the
+ * sanitized value with a hash of itself appended. No folder saved before it,
+ * which two chats could share, is ever a chat's folder now.
+ */
+function uniquePathSegment(value: string): string {
+  return `${safePathSegment(value)}~${createHash("sha256").update(value).digest("hex").slice(0, 12)}`;
 }
 
 export async function saveIncomingAttachmentPayloads(

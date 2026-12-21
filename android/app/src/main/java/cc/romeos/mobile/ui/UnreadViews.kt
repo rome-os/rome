@@ -52,7 +52,7 @@ fun UnreadDividerLine() {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { heading() },
     ) {
-        HorizontalDivider(Modifier.weight(1f), thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        HorizontalDivider(Modifier.weight(1f), thickness = 1.dp, color = surfaceColors().hair)
         Text(
             stringResource(R.string.new_messages),
             style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
@@ -60,7 +60,7 @@ fun UnreadDividerLine() {
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 12.dp),
         )
-        HorizontalDivider(Modifier.weight(1f), thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        HorizontalDivider(Modifier.weight(1f), thickness = 1.dp, color = surfaceColors().hair)
     }
 }
 
@@ -154,10 +154,10 @@ fun UnreadPillButton(store: ChatStore, unread: UnreadSummary?, notFound: Boolean
             onClick = { if (!notFound) onTap() },
             enabled = !notFound,
             shape = CircleShape,
-            color = glass(),
+            color = surfaceColors().glass,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shadowElevation = 4.dp,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(0.5.dp, surfaceColors().hair),
             modifier = Modifier.testTag("unread-pill"),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(36.dp).padding(horizontal = 14.dp)) {

@@ -3,8 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { takeLoginReturn } from "@/lib/login-return";
-import { isTerminalSetup, submitSetupReturn } from "@/lib/setup-api";
-import { followSetupForEnded } from "@/components/setup/use-setup";
+import { submitSetupReturn } from "@/lib/setup-api";
 import { installPageAfterConnect } from "@/lib/github-app-install-after-connect";
 
 interface OAuthRedeemPayload {
@@ -18,11 +17,8 @@ interface OAuthRedeemPayload {
  *  service it belongs to (nothing matched, or an ambiguous delivery). */
 const SETTINGS_CONNECTIONS_PATH = "/settings/connections";
 
-/** Where a settings-dashboard OAuth setup lands once its return leg is
- *  delivered: the connection's own detail page, the only surface that renders
- *  `OAuthConnectionSection` and so the only one that re-attaches to the (possibly
- *  still-redeeming) setup and settles it to connected. Falls back to the list
- *  when the connection kind is unknown. */
+/** A connection kind's page in Settings, or the list when the kind is
+ *  unknown. */
 function connectionPath(connectionKind: string | undefined): string {
   return connectionKind
     ? `${SETTINGS_CONNECTIONS_PATH}/${encodeURIComponent(connectionKind)}`
@@ -31,27 +27,22 @@ function connectionPath(connectionKind: string | undefined): string {
 
 /** The outcome of handling one OAuth return leg. `redirect` is where to send the
  *  guardian; `error` is a terminal failure to show instead; `delivered` means the
- *  leg reached its setup from a browser with no dashboard session of its own —
- *  the desktop shell's hand-off to the system browser — so there is nowhere to
- *  send it and the page has to be the ending.
+ *  leg reached its setup, and the page is the ending: the Rome tab that started
+ *  the connect shows how it ends.
  *
  *  Deliberately NOT `connected`. A resumed setup is typically still `presenting`
  *  while it redeems, and the redeem or the grant commit can still fail —
- *  delivery is the most this browser can honestly report. It cannot wait for
- *  `done` either: `/api/setups/:cid` stays private, so an anonymous browser has
- *  no way to poll for the real outcome. */
+ *  delivery is the most this page can honestly report. */
 type ReturnOutcome =
   /** `ended` when the setup's fix reached another account, so it ended the
    *  connection it fixed and started one to that account. */
-  | { redirect: string; ended?: boolean; follow?: string }
+  | { redirect: string; ended?: boolean }
   /** A connect of Rome's GitHub App that reaches no installation: GitHub's
    *  page that installs it. `redirect` is the connection's page, where Back
    *  from GitHub returns. */
   | { install: string; redirect: string }
   | { error: string }
-  /** `returnTo` is the connection's page on the origin the connect started
-   *  from, when that is not this one. */
-  | { delivered: true; returnTo?: string }
+  | { delivered: true }
   | { cancelled: true }
   /** A setup this browser owns came back failed, and the browser has no
    *  dashboard session — the desktop shell's system browser. The generic error
@@ -143,40 +134,20 @@ function handleOAuthReturnOnce(
         if (!(await hasDashboardSession())) return { connectionFailed: reason };
         return { error: reason };
       }
-      // Only a MATCHED setup asks. The sign-in leg below must not probe
-      // identity: it runs before its own session exists, so the answer would be
-      // both wrong and useless there.
-      if (!(await hasDashboardSession())) {
-        const origin = returned.returnOrigin;
-        return origin && origin !== window.location.origin
-          ? { delivered: true, returnTo: `${origin}${connectionPath(returned.connectionKind)}` }
-          : { delivered: true };
-      }
-      // The setup consumed the leg and is finishing the redeem; the connection's
-      // detail page re-attaches and settles it.
-      const ended = returned.state?.status === "done" && Boolean(returned.state.grant?.ended);
-      // A setup still redeeming can end the connection after this page has
-      // gone, and the detail page may never see it, so it is followed here.
-      const follow =
-        returned.cid && returned.state && !isTerminalSetup(returned.state)
-          ? returned.cid
-          : undefined;
-      const redirect = connectionPath(returned.connectionKind);
       // Rome's GitHub App reaches only the repositories it is installed on. A
-      // connect that reaches none goes on to install it from this page, so the
-      // connection's card does not show and then leave.
-      if (returned.connectionKind === "github_app" && !ended) {
-        const next = await installPageAfterConnect(returned.cid, returned.state);
+      // connect that reaches none goes on to install it from this tab.
+      if (returned.connectionKind === "github_app" && (await hasDashboardSession())) {
+        const ended = returned.state?.status === "done" && Boolean(returned.state.grant?.ended);
+        const next = ended ? null : await installPageAfterConnect(returned.cid, returned.state);
+        const redirect = connectionPath(returned.connectionKind);
         if (next && "install" in next) return { install: next.install, redirect };
         // The card lists only setups still running, so a redeem that failed
         // while this page waited is shown here, like one that failed at once.
         if (next && "failed" in next) return { error: next.failed || fallbackError };
       }
-      return {
-        redirect,
-        ...(ended ? { ended } : {}),
-        ...(follow ? { follow } : {}),
-      };
+      // Every connect opens this page in a tab of its own, and the Rome tab
+      // that started it shows the outcome, so this tab only says so.
+      return { delivered: true };
     }
 
     // A broker error (denied consent) means no connection could have succeeded —
@@ -240,9 +211,7 @@ export default function CallbackPage() {
   // A failed connection reported to a browser with no dashboard session: the
   // reason to show, with no login link under it.
   const [connectionFailed, setConnectionFailed] = useState<string | null>(null);
-  // The leg reached its setup from a browser with no dashboard session — the
-  // system browser the desktop shell handed off to. There is nowhere to
-  // navigate it, so the page has to be the ending.
+  // The leg reached its setup: the Rome tab that started it shows the rest.
   const [delivered, setDelivered] = useState(false);
 
   useEffect(() => {
@@ -280,16 +249,6 @@ export default function CallbackPage() {
           return;
         }
         if ("delivered" in outcome) {
-          // The connect started on another origin (127.0.0.1, a LAN address):
-          // load the connection's page there, which re-attaches to the setup
-          // and shows it connected, as a dashboard session here would.
-          // Navigating rather than closing: this may be the guardian's own Rome
-          // tab, sent away by the connection page's Connect.
-          if (outcome.returnTo) {
-            window.location.replace(outcome.returnTo);
-            return;
-          }
-          // Nowhere to go: the Mac app's system-browser tab.
           setDelivered(true);
           return;
         }
@@ -317,12 +276,9 @@ export default function CallbackPage() {
           window.location.assign(outcome.install);
           return;
         }
-        // The detail page cannot re-attach to a finished setup, so the
-        // callback tells the guardian a fix ended the connection it fixed.
-        const endedNotice = t("connections.accounts.endedAnother", { ns: "settings" });
-        if (outcome.ended) toast(endedNotice);
+        // A sign-in whose redeem fixed an account ended the connection it fixed.
+        if (outcome.ended) toast(t("connections.accounts.endedAnother", { ns: "settings" }));
         navigate(outcome.redirect, { replace: true });
-        if (outcome.follow) void followSetupForEnded(outcome.follow, endedNotice);
       } catch (returnError) {
         if (cancelled) return;
         setError(returnError instanceof Error ? returnError.message : fallbackError);

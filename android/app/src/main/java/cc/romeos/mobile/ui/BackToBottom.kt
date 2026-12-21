@@ -171,9 +171,9 @@ fun BackToBottomButton(scroll: TranscriptScroll, list: LazyListState, modifier: 
                     scope.launch { list.animateScrollToItem(0) }
                 },
                 shape = CircleShape,
-                color = glass(),
+                color = surfaceColors().glass,
                 shadowElevation = 4.dp,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = BorderStroke(0.5.dp, surfaceColors().hair),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(40.dp)

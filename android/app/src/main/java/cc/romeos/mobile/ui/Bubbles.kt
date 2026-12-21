@@ -22,7 +22,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,13 +33,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.ChatLinks
 import cc.romeos.mobile.chat.ElementPick
+import cc.romeos.mobile.chat.LinkTargets
 import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
 import cc.romeos.mobile.chat.Position
@@ -142,7 +146,7 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                                     )
                                 }
                             }
-                            for (file in files) FileChip(file.name, onPrimary = true)
+                            for (file in files) FileChip(file, selecting) { menu = true }
                         }
                     }
                     row.mark?.let { MarkBadge(it, Modifier.align(Alignment.TopStart)) }
@@ -194,7 +198,7 @@ internal fun hasUserBubble(text: String, quoted: Boolean, files: Boolean): Boole
 private fun MarkBadge(mark: String, modifier: Modifier) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
+        color = surfaceColors().markFill,
         shadowElevation = 2.dp,
         modifier = modifier.offset(x = (-12).dp, y = (-10).dp).size(28.dp),
     ) {
@@ -223,7 +227,8 @@ fun AgentBubble(
     val top = if (row.position == Position.Middle || row.position == Position.Last) BubbleTight else BubbleRadius
     val bottom = if (row.position == Position.First || row.position == Position.Middle) BubbleTight else BubbleRadius
     val shape = RoundedCornerShape(topStart = top, topEnd = BubbleRadius, bottomEnd = BubbleRadius, bottomStart = bottom)
-    val content = ImageAuth.absolute(row.text)
+    val absolute = ImageAuth.absolute(row.text)
+    val content = remember(absolute) { LinkTargets.prepare(absolute) }
     val openViewer = LocalPictureViewer.current
     val selection = LocalTextSelection.current
     val selecting = selection.isSelecting(row.key, row.text)
@@ -335,27 +340,29 @@ private fun uploadWidth(single: Boolean) = if (single) Pictures.CHAT_WIDTH else 
 
 /** A message's photos, for the viewer: each shows its tile while the original loads. */
 private fun uploadGallery(images: List<Upload>): List<Picture> =
-    images.map { Picture(it.link, imageAddress(it.link, uploadWidth(images.size == 1)), it.name) }
+    images.map { it.picture(imageAddress(it.link, uploadWidth(images.size == 1))) }
 
 /** Where a picture's bytes come from: the instance's `/api/assets/…`, the projects asset route for an older `/projects/…` link, or the phone. */
 fun imageAddress(link: String, width: Int): String = Pictures.address(link, ImageAuth.session?.origin, width)
 
 @Composable
-private fun FileChip(name: String, onPrimary: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-        Icon(
-            RomeIcons.AttachFile,
-            contentDescription = null,
-            tint = if (onPrimary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp),
-        )
+private fun FileChip(upload: Upload, selecting: Boolean, onLongClick: () -> Unit) {
+    val opener = LocalUriHandler.current as? ChatLinkOpener
+    val file = remember(upload) { ChatLinks.attachment(upload) }
+    val action = if (file != null && opener != null && !selecting) {
+        Modifier.combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = { opener.open(file) })
+    } else Modifier
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = action.padding(vertical = 4.dp)) {
+        val color = MaterialTheme.colorScheme.onPrimary
+        Icon(RomeIcons.AttachFile, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
         Spacer(Modifier.size(6.dp))
         Text(
-            name,
+            upload.name,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (onPrimary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            color = color,
+            textDecoration = if (file != null) TextDecoration.Underline else null,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.MiddleEllipsis,
         )
     }
 }

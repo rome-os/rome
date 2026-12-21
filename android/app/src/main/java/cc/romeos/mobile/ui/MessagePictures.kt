@@ -95,7 +95,7 @@ fun ReplyPicture(link: String, alt: String?, modifier: Modifier = Modifier) {
         return
     }
     Box(
-        modifier.replySize(pixels, fallback = 180f).clip(PictureCorner).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        modifier.replySize(pixels, fallback = 180f).clip(PictureCorner).background(surfaceColors().fill),
         contentAlignment = Alignment.Center,
     ) {
         if (pixels == null) Spinner()
@@ -139,7 +139,7 @@ private fun PictureFailed(alt: String?, modifier: Modifier, retry: () -> Unit) {
     Column(
         modifier
             .clip(PictureCorner)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .background(surfaceColors().fill)
             .clickable(onClick = retry)
             .semantics(mergeDescendants = true) { contentDescription = label },
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
@@ -218,7 +218,7 @@ private fun PictureTile(item: PictureItem, aspect: Float, modifier: Modifier) {
         }
         return
     }
-    Box(frame.clip(PictureCorner).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+    Box(frame.clip(PictureCorner).background(surfaceColors().fill), contentAlignment = Alignment.Center) {
         if (state == LOADING) Spinner()
         key(attempt) {
             AsyncImage(
@@ -298,7 +298,7 @@ fun SentPhoto(address: String, name: String, single: Boolean, onOpen: () -> Unit
             model = address,
             contentDescription = name,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.size(132.dp).clip(PictureCorner).background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable(onClick = onOpen),
+            modifier = Modifier.size(132.dp).clip(PictureCorner).background(surfaceColors().fill).clickable(onClick = onOpen),
         )
         return
     }
@@ -316,7 +316,7 @@ fun SentPhoto(address: String, name: String, single: Boolean, onOpen: () -> Unit
             .widthIn(max = width.dp)
             .aspectRatio(width / height)
             .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .background(surfaceColors().fill)
             .clickable(onClick = onOpen),
     )
 }

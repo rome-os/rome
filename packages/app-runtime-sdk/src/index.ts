@@ -259,8 +259,9 @@ export type PreviewPayload =
       summary: string;
     }
   | {
-      /** Request to grant an installed App access to operations on a Rome-managed
-       * connection. `title` and `summary` provide the plain-text fallback. */
+      /** @deprecated Rome no longer asks for App access to a connection. Kept so
+       * that cards stored before that still parse. `title` and `summary` provide
+       * the plain-text fallback. */
       kind: "connection_access";
       appId: string;
       appName: string;
@@ -749,7 +750,7 @@ export interface TurnMiddlewareSession {
 }
 
 /** Provider-agnostic reasoning effort used by agent and turn configuration. */
-export const REASONING_EFFORT_VALUES = ["low", "high", "xhigh"] as const;
+export const REASONING_EFFORT_VALUES = ["low", "medium", "high", "xhigh"] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORT_VALUES)[number];
 export const DEFAULT_REASONING_EFFORT = "high" satisfies ReasoningEffort;
 
@@ -2725,21 +2726,12 @@ export interface AppConnectionDescription {
   };
 }
 
-export interface AppConnectionResourceConstraint {
-  /** RFC 6901 JSON Pointer into the operation input. */
-  inputPointer: string;
-  allowedValues: Array<string | number | boolean>;
-}
-
 export interface AppConnectionOperation {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
   sideEffects: "read-only" | "write";
-  access: "granted" | "not_granted";
-  approval: "required" | "not_required";
-  constraints: AppConnectionResourceConstraint[];
 }
 
 export interface AppConnectionOperationsPage {
@@ -2749,7 +2741,6 @@ export interface AppConnectionOperationsPage {
 
 export interface AppConnectionErrorBody {
   code:
-    | "access_denied"
     | "connection_not_found"
     | "identity_not_found"
     | "operation_not_found"
@@ -2757,13 +2748,10 @@ export interface AppConnectionErrorBody {
     | "authorization_required"
     | "connection_unhealthy"
     | "invalid_input"
-    | "resource_denied"
-    | "resource_unresolved"
     | "request_id_required"
     | "request_id_conflict"
     | "request_in_progress"
     | "rate_limited"
-    | "approval_rejected"
     | "outcome_unknown"
     | "provider_error";
   message: string;
@@ -2781,7 +2769,6 @@ export class AppConnectionError extends Error {
 
 export type AppConnectionInvokeResult<T = unknown> =
   | { status: "ok"; executionId: string; data?: T }
-  | { status: "pending_approval"; executionId: string; approval: PendingApproval }
   | {
       status: "duplicate";
       executionId: string;

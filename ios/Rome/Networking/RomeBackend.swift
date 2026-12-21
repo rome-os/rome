@@ -156,6 +156,7 @@ protocol RomeBackend: AnyObject, Sendable {
     /// Every pending approval; the guardian's only (a visitor gets an error).
     func pendingApprovals() async throws -> [PendingApproval]
     func resolveApproval(id: String, approve: Bool) async throws
+    func grantVault(_ request: VaultGrant, pin: String) async throws
     func toolCalls(traceMessageId: String) async throws -> [ToolCall]
     func aiTools() async throws -> AIToolsStatus
     /// `POST /ai-tools/refresh?provider=`: one account read again now, not
@@ -607,6 +608,11 @@ final class LiveBackend: RomeBackend {
         try await client.get("/approvals/\(escape(id))")
     }
 
+    func grantVault(_ request: VaultGrant, pin: String) async throws {
+        let reply = try await client.raw("POST", "/vault/grants", json: request.body(pin: pin))
+        guard reply.status == 200 else { throw VaultFailure(status: reply.status, data: reply.data) }
+    }
+
     func resolveApproval(id: String, approve: Bool) async throws {
         try await client.post("/approvals/\(escape(id))/\(approve ? "approve" : "reject")")
     }
@@ -942,6 +948,8 @@ enum ToolCallExtractor {
 }
 
 extension RomeBackend {
+    func grantVault(_ request: VaultGrant, pin: String) async throws { throw VaultFailure.unavailable }
+
     /// Demo data and test doubles serve a picture as `apiFile` does, with no ETag.
     func picture(path: String, query: String?, etag: String?) async throws -> PictureResponse {
         PictureResponse(data: try await apiFile(path: path, query: query), etag: nil)

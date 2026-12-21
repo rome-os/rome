@@ -1,6 +1,8 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
+import cc.romeos.mobile.net.VaultGrant
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -37,8 +39,9 @@ data class ApprovalPart(
     val title: String,
     val summary: String?,
     val fields: List<Pair<String, String>>,
-    /** Set by Rome when a task's wait ran out (`rome:task-ended`) or its task stopped (`rome:task-stopped`). */
-    val resolvedBy: String?,
+    val status: ApprovalStatus? = null,
+    val needsPin: Boolean = false,
+    val vault: VaultGrant? = null,
 )
 
 /**
@@ -53,6 +56,7 @@ data class WidgetPart(
     val ui: JsonObject,
     val bind: Map<String, String>,
     val waits: Boolean,
+    val componentId: String?,
     /** The question card's questions, joined: its title once answered. */
     val question: String?,
 )
@@ -68,10 +72,16 @@ sealed interface Part {
     data class TaskChat(val chatId: String, val title: String, val show: String?, val card: JsonObject?) : Part
     data class Approval(val part: ApprovalPart) : Part
     data class Widget(val part: WidgetPart) : Part
+    /** A routine the Chat proposed (`routine_draft_card`). */
+    data class RoutineDraft(val part: RoutineDraftPart) : Part
     /** The guardian's answer to a card; `messageId` is the message that holds the card. */
     data class Answer(val toolUseId: String, val messageId: String?, val output: JsonElement) : Part
     data class ReplyTo(val quote: Quote) : Part
-    /** A part only the web draws (a connect card, a routine draft, an app's own component). */
+    /** The provider a turn needed could not run (`provider_failure`): a card with the ways forward. */
+    data class ProviderFailure(val part: ProviderFailurePart) : Part
+    /** Unattended chats one provider failure stopped (`provider_outage`), in the main Chat. */
+    data class ProviderOutage(val part: ProviderOutagePart) : Part
+    /** A part only the web draws (a connect card, an app's own component). */
     data object WebOnly : Part
     /** A part that draws nothing in the transcript. */
     data object Hidden : Part
@@ -94,8 +104,11 @@ sealed interface Part {
             "pending_interaction" -> widget(value, value.obj("render")?.obj("ui"), value.obj("render")?.obj("bind"), waits = true)
                 ?.let(::Widget) ?: WebOnly
             "widget" -> widget(value, value.obj("ui"), value.obj("bind"), waits = false)?.let(::Widget) ?: WebOnly
+            "routine_draft_card" -> RoutineDraftPart.of(value)?.let(::RoutineDraft) ?: WebOnly
             "interaction_result" -> value.str("toolUseId")?.let { Answer(it, value.str("messageId"), value["output"] ?: JsonObject(emptyMap())) }
             "reply_to" -> value.str("messageId")?.let { ReplyTo(Quote(it, value.str("author"), value.str("name"), value.str("text").orEmpty())) }
+            "provider_failure" -> ProviderFailurePart.of(value)?.let(::ProviderFailure) ?: WebOnly
+            "provider_outage" -> ProviderOutagePart.of(value)?.let(::ProviderOutage) ?: WebOnly
             "comment", "turn_recap" -> Hidden
             else -> WebOnly
         }
@@ -107,8 +120,9 @@ sealed interface Part {
             if (components.none { (it as? JsonObject)?.str("id") == "root" }) return null
             val render = value.obj("render")
             // The location card shares the phone's position, which this version does not send.
-            if (render?.str("componentId") == LOCATION_CARD) return null
-            val question = if (render?.str("componentId") == "question-card") {
+            val componentId = render?.str("componentId")
+            if (componentId == LOCATION_CARD) return null
+            val question = if (componentId == "question-card") {
                 render.obj("props")?.arr("questions")?.mapNotNull { (it as? JsonObject)?.str("question") }?.joinToString(" · ")
             } else {
                 null
@@ -120,6 +134,7 @@ sealed interface Part {
                 ui = ui,
                 bind = bind?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
                 waits = waits,
+                componentId = componentId,
                 question = question,
             )
         }
@@ -151,12 +166,15 @@ sealed interface Part {
                         ?.let { fields += "operations" to it.joinToString(", ") }
                 }
             }
+            val needsPin = value.str("actionName") == "system:vault_apply"
             return ApprovalPart(
                 approvalId = id,
                 title = title?.takeIf { it.isNotBlank() } ?: actionTitle(value.str("actionName")),
-                summary = summary,
+                summary = if (needsPin) preview?.str("reason") ?: summary else summary,
                 fields = fields,
-                resolvedBy = value.str("resolvedBy"),
+                status = ApprovalStatus.shown(value.str("status"), value.str("resolvedBy")),
+                needsPin = needsPin,
+                vault = if (needsPin) VaultGrant.from(id, preview) else null,
             )
         }
 
@@ -166,14 +184,18 @@ sealed interface Part {
     }
 }
 
-/** A file the server listed after the guardian's text, `- File 1: [name](</api/assets/…>)`. */
-data class Upload(val name: String, val link: String) {
+/** A message attachment. Only a local preview carries the picked original. */
+data class Upload(val name: String, val link: String, val picked: OutgoingFile? = null) {
+    fun picture(thumb: String) = Picture(link, thumb, name, picked = picked)
+
     val isImage: Boolean get() = name.substringAfterLast('.', "").lowercase() in IMAGE_EXTENSIONS
 
     companion object {
         val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "heic", "gif", "webp")
         private val LINE = Regex("""^- File \d+: \[(.*)]\(<(.+)>\)$""")
         private val ASSET = Regex("""^/api/assets/[0-9a-f]{32}\.[a-z0-9]{1,8}$""")
+
+        fun fromParts(parts: List<Part>) = split(parts.filterIsInstance<Part.Text>().joinToString("\n\n") { it.text })
 
         /**
          * The text the guardian wrote, and the files listed after it. Only the server's own

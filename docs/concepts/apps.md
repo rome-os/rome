@@ -107,97 +107,37 @@ The caller is the request identity an app observes: the [guardian](../design/acc
 
 ## Connection access
 
-An app uses an existing [Connection](../design/connections.md) through
+An app uses any existing [Connection](../design/connections.md) through
 `ctx.connections`. Core brokers the call. The app never receives the provider
 credential, client, or unrestricted transport. Provider grants say what the guardian
-has let Rome access. App access says which installed app may use one granted
-identity for one operation.
+has let Rome access. Every installed app may use every Connection; there is no
+per-app grant, approval, or audit.
 
 **Contracts:**
 
-- Access defaults to denied. A Core-owned policy names the app, Connection, identity,
-  operation, side-effect classification, approval mode, and any stored input constraints.
-  Policies granted from Settings or chat stay active until revoked or replaced by a new
-  grant epoch (Core still honors an existing stored expiry if present). A descriptor change
-  from read to write requires a new policy. Disabling
-  or removing the app revokes its policies. The policy is bound to the provider
-  grant's current epoch. Reconnecting the Connection creates a new epoch and requires
-  new App access. Fixing or otherwise giving its grant again does the same. Automatic
-  renewal keeps the current epoch. Guardian policy listings label a replaced grant
-  instead of presenting its policy as current.
 - A provider operation is invisible until its Connection descriptor explicitly opts it
-  into app access. A policy cannot expose an arbitrary HTTP request, provider client,
-  credential read, or global Connection mutation.
-- `list`, `describe`, and `operations` reveal only Connections and identities covered by
-  the app's active policies. Their pages and payloads are bounded. `operations`
-  distinguishes provider support from permission to invoke. Each `list` summary names
-  the identity the App passes to the other calls.
-- The host worker runtime stamps the executing Action from Core-owned execution context,
-  and Core maps that registered Action to its owning App. App request fields cannot
-  select an App id. In a cross-app Action call, the callee runs with the callee App's
-  access. Caller fields do not transfer the caller's access or let it claim the callee's
-  id. A system Action has no App connection access unless Core built a context for a
-  concrete App entry point. This binding assumes the trusted-plugin model described
-  below, not a hostile worker process.
-- Core validates the operation schema and every policy constraint before execution. A
-  resource constraint that cannot be resolved from the input denies the call instead of
-  broadening it.
-- Invocation uses the Action engine for approval and execution. A write requires a
-  stable request id. Request ids on reads are ignored. Write operations declare the
-  bounded, non-secret fields Core may show in an approval preview. Core persists that
-  safe preview with the approval and delivers it to the originating conversation when
-  one exists. Reusing a request id within the seven-day retention
+  into app use (`appAccess`). An app cannot reach an arbitrary HTTP request, provider
+  client, credential read, or global Connection mutation.
+- `list` returns every Connection that offers app operations. `describe` and
+  `operations` take the identity a `list` summary names. Their pages and payloads are
+  bounded.
+- Core validates the input against the operation schema before execution.
+- A write requires a stable request id. Reusing it within the seven-day retention
   window never repeats the effect, and an interrupted write whose provider outcome is
-  unknown is not retried automatically. Records become eligible for pruning after that
-  window and are removed by Core's periodic cleanup even when the App is idle. Disabling
-  or removing an App also rejects its pending invocations and clears their stored input.
-  Startup preserves a pending invocation only when its durable approval exists. A duplicate
-  of a failed invocation includes the original structured error code.
-- Read operations default to `approvalMode: "not_required"` (**Allow**) and execute
-  synchronously. If the guardian sets a read operation to `approvalMode: "required"`
-  (**Ask every time**), `ctx.connections.invoke` returns `pending_approval` and queues a
-  `core:app_connection_read_with_approval` approval request. Once approved, Core replays
-  that action and returns the provider output to the replayed action result and
-  originating agent turn rather than to the earlier `invoke` call. Because read
-  invocations do not deduplicate by `requestId`, apps should treat `pending_approval` on a
-  read as terminal for the current call instead of retrying automatically.
-- Write operations default to `approvalMode: "required"` (**Ask every time**) and return
-  `pending_approval`. Their later provider output is not delivered to the App, so
-  providers should expose a follow-up read when the App needs to resolve the created
-  resource. A guardian can switch an individual write operation to **Allow**
-  (`approvalMode: "not_required"`) in Settings to skip per-call approval.
-- Core rechecks the policy revision and the provider grant immediately before calling
-  the live capability. Revocation, expiry, degradation, or replacement cannot leave a
-  captured authority usable. Startup reconciles persisted policies against the current
-  App catalog before the broker accepts work.
-- The audit trail records attribution, authorization and approval outcomes, an execution
-  id, and a hash of the request id. It does not record credentials, operation input, or
-  provider output. This first version retains audit rows for the same bounded seven-day
-  window as invocation records.
+  unknown is not retried automatically. A duplicate of a failed write includes the
+  original structured error code. Request ids on reads are ignored.
+- Invocation runs through the Action engine for tracing, as `core:app_connection_read`
+  or `core:app_connection_write`, attributed to the calling App.
+- Calls are rate-limited per App.
 - This boundary governs supported runtime paths in the trusted-plugin model. It is not
   a sandbox against arbitrary code already executing in the Core process.
 
 **Not to be confused with:**
 
 - **Provider grant** — the guardian's authorization for Rome to reach an external
-  identity. App access neither duplicates nor owns that credential.
+  identity. Apps neither duplicate nor own that credential.
 - **Connection setup** — the guardian flow that creates or repairs a provider grant.
   Apps cannot start setup through `ctx.connections`.
-
-### App access in connection details
-
-Settings → Connections shows **App Access** in the details of each connection
-that offers operations to apps. It lists the operations by identity and shows
-which installed apps have grants. The guardian can set each operation to
-**Deny**, **Allow**, or **Ask every time**, apply a preset template (read-only,
-read-only with ask on writes, or docs & wiki read-only), or revoke all grants
-for one app on the connection.
-
-Where the provider offers a scope check, the dashboard compares its result
-with the scopes required by the selected app's grants. The check reads the
-provider's scope status. An administrator manages scopes in the provider
-console and gives the bot access to individual resources as needed. The app
-access modal also lists recent audit entries newest first.
 
 ### Feishu bot operations
 
@@ -214,16 +154,14 @@ Feishu operations run as the connected bot with identity `app`.
 | Chats | List messages in a chat |
 | Scopes | List the bot's tenant scope grants |
 
-Creating or updating a document and creating a calendar event ask for guardian
-approval by default (`approvalMode: "required"`), and the guardian can switch
-individual operations to **Allow** in Settings. For `feishu.document.read`, the bot needs a scope that covers
+For `feishu.document.read`, the bot needs a scope that covers
 `docx:document:readonly` and permission to open the document. The SDK input
 `{ documentId }` takes a Docx ID of at most 128 ASCII letters and digits.
 The output contains the ID, `content`, `format: "plain_text"`, and
 `complete: true`. The operation rejects content above 128 KiB.
 
 Feishu API requests time out after 15 seconds and accept responses up to 256 KiB.
-An app with a grant calls the operation through the SDK.
+An app calls the operation through the SDK.
 
 ```typescript
 const result = await ctx.connections.invoke({
@@ -234,13 +172,11 @@ const result = await ctx.connections.invoke({
 });
 ```
 
-The gateway compares the canonical ID against the app's resource constraint.
-Read results are discarded when app access expires or is revoked during provider
-I/O, or when the provider grant changes. Provider failures expose only fixed
+Provider failures expose only fixed
 reasons such as `provider_scope_required`, `provider_resource_denied` and
 `provider_not_found` in the optional SDK error `reason`, with code `provider_error`.
 Apps branch on `reason`, not the human-readable `message`. Provider messages,
-headers and credentials are not forwarded. The audit keeps no document content.
+headers and credentials are not forwarded.
 
 The local Lark app uses this operation for managed `docs.fetch` calls. An error
 from the managed connection ends the call.

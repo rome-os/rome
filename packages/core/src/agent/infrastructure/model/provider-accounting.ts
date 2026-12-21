@@ -199,6 +199,12 @@ const PRICING_RULES: PricingRule[] = [
   },
   {
     provider: "openai",
+    matchesModel: (model) => matchesModelAlias(model, "gpt-6.2-sol"),
+    resolveRates: (rawUsage) =>
+      openAiLongContextRates(2, 10, rawUsage, DISCOUNTED_OPENAI_CACHE_READ_MULTIPLIER),
+  },
+  {
+    provider: "openai",
     matchesModel: (model) => matchesModelAlias(model, "gpt-6.1-sol"),
     resolveRates: (rawUsage) =>
       openAiLongContextRates(2, 10, rawUsage, DISCOUNTED_OPENAI_CACHE_READ_MULTIPLIER),
@@ -218,6 +224,12 @@ const PRICING_RULES: PricingRule[] = [
     provider: "openai",
     matchesModel: (model) => matchesModelAlias(model, "gpt-5.6-terra"),
     resolveRates: (rawUsage) => openAiLongContextRates(2.5, 15, rawUsage),
+  },
+  {
+    provider: "openai",
+    matchesModel: (model) => matchesModelAlias(model, "gpt-6.1-terra"),
+    resolveRates: (rawUsage) =>
+      openAiLongContextRates(1, 5, rawUsage, DISCOUNTED_OPENAI_CACHE_READ_MULTIPLIER),
   },
   {
     provider: "openai",

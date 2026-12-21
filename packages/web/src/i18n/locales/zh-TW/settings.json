@@ -199,8 +199,9 @@
       "finishSetup": "完成設定",
       "finishSetupOf": "完成設定 {{name}}",
       "openShort": "開啟",
-      "disconnectConfirm": "斷開 {{name}}",
-      "disconnected": "已斷開 {{name}}。"
+      "disconnectConfirm": "中斷連線：{{name}}",
+      "disconnected": "已斷開 {{name}}。",
+      "disconnectedUnnamed": "已斷開這個帳號。"
     },
     "tile": {
       "fix": "處理",
@@ -226,13 +227,15 @@
         "github": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
       },
       "githubApp": {
+        "settings": {
+          "install": "在儲存庫上安裝 Rome 的 GitHub App",
+          "personal": "核准 {{login}} 的新權限",
+          "organization": "{{login}} 的組織所有者核准新權限後才能用"
+        },
         "install": "去 GitHub 安裝 / 選儲存庫",
         "newPermissions": {
-          "personal": "Rome 的 GitHub App 在 {{login}} 上申請了新權限，去 GitHub 核准後才能用。",
-          "organization": "Rome 的 GitHub App 在 {{login}} 上申請了新權限，需要 {{login}} 的組織所有者在 GitHub 核准。",
-          "review": "去 GitHub 核准權限"
+          "review": "去 GitHub 核准 {{login}} 的權限"
         },
-        "noRepositories": "已連線，但還沒選儲存庫：去 GitHub 安裝 Rome 的 GitHub App，選好允許 Rome 使用的儲存庫。",
         "repositories": {
           "all": "{{login}}：全部",
           "picked": "{{login}}：{{names}}",
@@ -349,6 +352,7 @@
     "connectedTo": "已連線 {{name}}。",
     "reconnectService": "重新連線 {{name}}",
     "openPlatform": "前往 {{name}} 繼續",
+    "cancelFailed": "沒能取消，它可能仍會連上。",
     "sections": {
       "attention": "需要處理",
       "connected": "已連線 · {{count}}",
@@ -627,6 +631,7 @@
         "title": "聊天規則"
       },
       "otherChats": "群組聊天預設：",
+      "allChats": "所有聊天預設：",
       "addChat": "新增聊天",
       "noMatches": "沒有符合條件的聊天",
       "findChats": "Rome 在某個聊天中收到訊息後，該聊天會出現在這裡。",
@@ -643,9 +648,9 @@
         "thread": "在討論串中回覆",
         "inline": "直接回覆",
         "agent": "由 {{agent}} 回答",
-        "resetNever": "從不重設",
-        "resetDaily": "每天 {{time}} UTC 重設",
-        "resetIdle": "閒置 {{duration}} 後重設",
+        "resetNever": "從不開始新工作階段",
+        "resetDaily": "每天 {{time}} UTC 開始新工作階段",
+        "resetIdle": "閒置 {{duration}} 後開始新工作階段",
         "minutes_one": "{{count}} 分鐘",
         "minutes_other": "{{count}} 分鐘",
         "hours_one": "{{count}} 小時",
@@ -662,7 +667,7 @@
     "reconnect": "重新連線",
     "disconnectConfirmTitle": "中斷連線： {{name}}？",
     "disconnectConfirmTitleUnnamed": "中斷此帳號的連線？",
-    "disconnectConfirmBody": "Rome 將失去對該帳號的存取，並停止在它的聊天中回覆。再次連線時，它會從零開始，不帶之前的聊天。",
+    "disconnectConfirmBody": "Rome 將失去對該帳號的存取，並停止在它的聊天中回覆。再次連線同一個帳號時，之前的聊天記錄都還在。",
     "status": {
       "connected": "已連線",
       "disconnected": "未連線",
@@ -684,11 +689,7 @@
       "botTokenPlaceholder": "來自 @BotFather 的機器人 Token"
     },
     "slackApp": {
-      "remove": "移除",
-      "removing": "正在移除…",
-      "removeNamed": "移除 {{name}}",
-      "removeConfirmTitle": "從 {{name}} 移除 Rome？",
-      "removeConfirmBody": "這會中斷 Slack 連線。Rome 不再在這個工作區裡回覆，私訊也一樣。再次新增 Rome 時，它會從零開始，不帶之前的聊天。"
+      "disconnectConfirmBody": "Rome 不再在這個工作區裡回覆，私訊也一樣。把 Rome 再次新增到同一個工作區時，之前的聊天紀錄都還在。"
     },
     "discordApp": {
       "link": "連結 Discord",
@@ -706,9 +707,8 @@
       "removeNamed": "移除 {{name}}",
       "removeTitle": "從 {{name}} 移除 Rome？",
       "removeBody": "Rome 將不再在這個伺服器裡回覆，那裡的人也無法再 @它。要恢復，需要重新把它新增到伺服器。",
-      "disconnect": "中斷 Discord 連線",
       "disconnectConfirmTitle": "要中斷 Discord 連線嗎？",
-      "disconnectConfirmBody": "這個 Rome 會退出它的全部 Discord 伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線時，它會從零開始，不帶之前的聊天。"
+      "disconnectConfirmBody": "這個 Rome 會退出它的全部 Discord 伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線同一個機器人時，之前的聊天紀錄都還在。"
     },
     "community": {
       "trust": {
@@ -1020,6 +1020,10 @@
     },
     "tierModelMappings": {
       "title": "模型 ID 對應",
+      "danger": "危險",
+      "warning": "會改變所有聊天使用的模型。ID 填錯會讓聊天無法回覆。",
+      "edit": "編輯",
+      "close": "關閉",
       "description": "設定每個供應商中各層級使用的模型 ID。將 ID 留空可保留預設值。",
       "openai": {
         "large": "Codex large 模型 ID",
@@ -1032,10 +1036,6 @@
         "small": "Claude small 模型 ID"
       },
       "save": "儲存對應"
-    },
-    "modelSelector": {
-      "title": "模型選擇器",
-      "toggleLabel": "在聊天中啟用模型選擇器"
     },
     "aiToolUsage": {
       "title": "AI 工具用量",
@@ -1325,225 +1325,5 @@
       "linkDevice": "關聯裝置",
       "comingSoon": "即將推出"
     }
-  },
-  "connectionAppAccess": {
-    "title": "應用程式存取權限",
-    "access": "已授權應用程式",
-    "audit": "呼叫記錄",
-    "app": "應用程式",
-    "appOption": "{{name}} · {{id}}",
-    "identity": "連線身分",
-    "hasGrants": "已有權限",
-    "disabled": "已停用",
-    "needsAttention": "需檢查",
-    "done": "完成",
-    "addApp": "新增應用程式",
-    "authorizeManually": "手動授權應用程式",
-    "manualPanelTitle": "為應用程式授予存取權限",
-    "configureManually": "自訂權限",
-    "presetLabel": "權限範圍",
-    "presetRead": "唯讀",
-    "presetReadAndWrite": "讀取與寫入",
-    "presetReadHint": "允許讀取文件、雲端硬碟中繼資料、知識庫、多維表格、試算表、行事曆和聊天記錄。",
-    "presetReadAndWriteHint": "包含全部唯讀權限及寫入權限；每次寫入操作仍會先請你確認。",
-    "grantAndOpen": "一鍵授權",
-    "cancel": "取消",
-    "close": "完成",
-    "readCount": "{{count}} 項唯讀",
-    "writeCount": "{{count}} 項寫入",
-    "noActiveGrants": "暫無生效權限",
-    "emptyAuthorizedTitle": "暫無已授權應用程式",
-    "emptyAuthorizedDescription": "當你在對話中讓助手使用飛書等應用程式時，助手會直接傳送授權卡片供你一鍵確認。",
-    "useTemplate": "使用設定範本",
-    "revokeAll": "撤銷全部",
-    "refresh": "重新整理",
-    "grant": "授予權限",
-    "save": "儲存設定",
-    "retry": "重試",
-    "loadingApps": "正在載入已安裝應用程式…",
-    "emptyApps": "目前尚未安裝任何應用程式。",
-    "emptyOperations": "此連線身分暫無可授予應用程式的操作。",
-    "loadFailed": "無法載入應用程式存取權限。",
-    "saveFailed": "無法更新應用程式存取權限。",
-    "policyConflict": "此權限策略已在別處更新，已為你重新整理最新內容，請確認後再儲存。",
-    "configureOperation": "設定「{{name}}」的進階選項",
-    "viewPermissionDocs": "檢視「{{name}}」的開發者文件",
-    "additionalPermissionsTitle": "其他關聯權限",
-    "additionalPermissions": "另外 {{count}} 項關聯權限：{{scopes}}",
-    "restrictedDocsShort": "限定 {{count}} 篇文件",
-    "noAllowedDocumentsShort": "目前無允許文件",
-    "documentIds": "允許存取的文件",
-    "noAllowedDocuments": "目前規則不允許存取任何文件。請輸入文件 ID 或連結以修改權限。",
-    "documentHelp": "輸入 Docx 文件 ID 或飛書/Lark 文件連結，用逗號或換行分隔；留空表示允許機器人可存取的全部文件。",
-    "invalidDocuments": "最多可輸入 100 個有效的 Docx 文件 ID 或飛書/Lark 文件連結。",
-    "accessMode": {
-      "disabled": "停用",
-      "allow": "允許",
-      "ask": "每次詢問"
-    },
-    "templates": {
-      "readOnly": {
-        "title": "全部唯讀",
-        "description": "允許全部唯讀操作"
-      },
-      "readAndWrite": {
-        "title": "讀取與寫入（寫入時每次詢問）",
-        "description": "允許所有讀取操作，每次寫入前都會詢問確認"
-      },
-      "docsAndWiki": {
-        "title": "文件與知識庫（唯讀）",
-        "description": "僅允許讀取雲端文件、雲端硬碟中繼資料與知識庫"
-      }
-    },
-    "providerScopesTitle": "服務供應商權限狀態",
-    "providerScopesSubtitle": "核對已授權功能所需的服務供應商管理後台權限是否已開通",
-    "providerScopesAllGranted": "所需的 {{total}} 項服務供應商權限已全部開通",
-    "providerScopesMissingSummary": "缺少 {{missing}} 項服務供應商權限（共 {{total}} 項）",
-    "providerConsole": "開發者控制台",
-    "providerPermissions": "權限管理後台",
-    "providerDocs": "權限文件",
-    "checkScopes": "檢查權限",
-    "checkingScopes": "檢查中…",
-    "checkedAt": "檢查於 {{date}}",
-    "scopeGranted": "已開通",
-    "scopeMissing": "未開通",
-    "scopeOr": "或",
-    "viewScopeDetails": "檢視詳細資訊",
-    "noRequiredScopes": "目前生效授權無需額外檢查服務供應商權限範圍。",
-    "auditApp": "應用程式",
-    "allApps": "全部應用程式",
-    "loadingAudit": "正在載入呼叫記錄…",
-    "auditFailed": "無法載入呼叫記錄。",
-    "emptyAudit": "暫無呼叫記錄。",
-    "loadMore": "載入更多",
-    "auditError": "錯誤碼 · {{code}}",
-    "execution": "執行 ID · {{id}}",
-    "request": "請求雜湊 · {{hash}}",
-    "revision": "授權版本 · {{revision}}",
-    "groups": {
-      "document": "文件",
-      "drive": "雲端硬碟",
-      "wiki": "知識庫",
-      "base": "多維表格",
-      "sheets": "試算表",
-      "calendar": "行事曆",
-      "im": "聊天",
-      "scopes": "權限範圍",
-      "other": "其他操作"
-    },
-    "operations": {
-      "feishu_scopes_list": {
-        "title": "查詢機器人權限",
-        "description": "檢查目前飛書機器人已開通的服務供應商權限清單"
-      },
-      "feishu_document_read": {
-        "title": "讀取文件",
-        "description": "讀取雲端文件的標題與正文內容"
-      },
-      "feishu_document_create": {
-        "title": "建立文件",
-        "description": "新增空白或帶初始內容的雲端文件"
-      },
-      "feishu_document_update": {
-        "title": "修改文件",
-        "description": "向雲端文件追加或覆蓋寫入內容"
-      },
-      "feishu_drive_inspect": {
-        "title": "檢視雲端硬碟後設資料",
-        "description": "解析飛書連結並讀取檔案或文件的基礎資訊"
-      },
-      "feishu_wiki_spaces": {
-        "title": "列出知識空間",
-        "description": "檢視機器人可存取的飛書知識庫空間清單"
-      },
-      "feishu_wiki_node_get": {
-        "title": "讀取知識庫節點",
-        "description": "解析知識庫頁面節點及其關聯的文件或表格"
-      },
-      "feishu_wiki_nodes_list": {
-        "title": "列出知識庫目錄",
-        "description": "瀏覽知識空間或父節點下的子頁面清單"
-      },
-      "feishu_base_get": {
-        "title": "讀取多維表格資訊",
-        "description": "取得多維表格應用程式名稱與基礎後設資料"
-      },
-      "feishu_base_tables_list": {
-        "title": "列出資料表",
-        "description": "檢視多維表格中的所有資料表"
-      },
-      "feishu_base_fields_list": {
-        "title": "列出表格欄位",
-        "description": "讀取指定資料表的欄定義與欄位型別"
-      },
-      "feishu_base_records_list": {
-        "title": "讀取表格記錄",
-        "description": "分頁查詢資料表中的列記錄"
-      },
-      "feishu_sheets_info": {
-        "title": "讀取試算表資訊",
-        "description": "取得試算表後設資料與工作表清單"
-      },
-      "feishu_sheets_cells_read": {
-        "title": "讀取儲存格資料",
-        "description": "按範圍讀取試算表中的儲存格內容"
-      },
-      "feishu_calendar_events_list": {
-        "title": "列出行程",
-        "description": "按時間範圍讀取機器人可存取的行事曆行程"
-      },
-      "feishu_calendar_event_get": {
-        "title": "讀取行程詳細資訊",
-        "description": "檢視單筆行程的完整時間、地點與說明"
-      },
-      "feishu_calendar_events_search": {
-        "title": "搜尋行程",
-        "description": "按關鍵字檢索行事曆中的行程安排"
-      },
-      "feishu_calendar_event_create": {
-        "title": "建立行程",
-        "description": "在行事曆中新增行程並可邀請與會者"
-      },
-      "feishu_im_messages_list": {
-        "title": "讀取聊天記錄",
-        "description": "取得指定聊天中的歷史訊息記錄"
-      }
-    },
-    "sideEffect": {
-      "read-only": "唯讀",
-      "write": "寫入",
-      "unknown": "型別未知"
-    },
-    "renew": "重新授權",
-    "grantStatus": {
-      "current": "已授權",
-      "authorization_required": "連線需重新授權",
-      "replaced": "連線授權已更換",
-      "unavailable": "授權不可用"
-    },
-    "identityState": {
-      "needs_authorization": "請先完成連線授權，再管理應用程式存取權限。",
-      "unhealthy": "請先修復連線異常，再管理應用程式存取權限。",
-      "unsupported": "此連線身分暫不支援應用程式存取操作。"
-    },
-    "scopeStatus": {
-      "checked": "已完成服務供應商權限檢查。",
-      "unsupported": "此服務供應商不支援線上檢查權限範圍。",
-      "unavailable": "連線目前不可用，無法檢查權限範圍。",
-      "error": "無法檢查服務供應商權限範圍。"
-    },
-    "outcome": {
-      "outcome_unknown": "結果未知（請勿重試）",
-      "succeeded": "成功",
-      "pending": "等待核准",
-      "failed": "失敗"
-    },
-    "approval": {
-      "not_required": "無需核准",
-      "pending": "待核准",
-      "approved": "已核准",
-      "rejected": "已拒絕"
-    },
-    "revokeAllBody": "{{app}} 將無法再使用這個帳號。要恢復，需要逐項重新授權。"
   }
 }

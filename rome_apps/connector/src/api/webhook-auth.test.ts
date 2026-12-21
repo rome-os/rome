@@ -64,7 +64,7 @@ describe("inbound webhook credential failures", () => {
     };
     await new SettingsStore(db).set("webhookSecret", WEBHOOK_SECRET);
     events = new EventsRepo(db);
-    runAction = rs.fn().mockResolvedValue({});
+    runAction = rs.fn().mockResolvedValue({ status: "ok" });
     ctx = {
       db,
       runAction,
@@ -105,7 +105,7 @@ describe("inbound webhook credential failures", () => {
     expect(await events.listEvents({ limit: 10 })).toHaveLength(1);
     expect(runAction).toHaveBeenCalledExactlyOnceWith("system:publish_event", {
       name: "provider:event:gmail.gmail_new_gmail_message",
-      id: expect.stringMatching(/^[a-f0-9]{64}$/),
+      id: "evt_webhook_auth_test",
       source: "connector",
       payload: { subject: "Fixture message", _deliveryId: "evt_webhook_auth_test" },
     });

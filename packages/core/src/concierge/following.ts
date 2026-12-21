@@ -410,7 +410,7 @@ export interface ConciergeFollowing {
   ): Promise<number>;
   /**
    * The owner's follows whose alerts go to Concierge chat `chatId`, with the
-   * owner's digest times. Each follow's label and state come from the sources
+   * times of the owner's digest while it still runs. Each follow's label and state come from the sources
    * read last, without waiting for them; when that read is stale another
    * starts, and `onChange` tells when it changes a follow's label or state. A follow of a
    * chat that is archived or gone counts as its owner's main chat's.
@@ -429,6 +429,16 @@ export interface ConciergeFollowing {
 }
 
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+/** Whether `rrule` fires once a day at its trigger's time: `FREQ=DAILY`, with at most `INTERVAL=1`. */
+const isPlainDaily = (rrule: string | undefined): boolean => {
+  const fields = (rrule ?? "")
+    .toUpperCase()
+    .replace(/^RRULE:/, "")
+    .split(";")
+    .filter((field) => field !== "INTERVAL=1");
+  return fields.length === 1 && fields[0] === "FREQ=DAILY";
+};
 
 /** Digest times as given, checked: 1 to 6 different `HH:mm`, sorted. Null when they do not fit. */
 function parseDigestTimes(value: unknown): string[] | null {
@@ -984,6 +994,7 @@ export function startConciergeFollowing(
                 name: oneKind(items, kindLabel),
               },
               pushLevel: "active",
+              tierSource: "event",
             }));
       // Items the Concierge never had stay owed, and the delivery tries again.
       if (!ran) throw new Error("the Concierge's important turn did not run to its end");
@@ -1246,6 +1257,7 @@ export function startConciergeFollowing(
               inputSource: { type: "digest", name: null },
               // A digest is expected at its time, so it arrives without an alert.
               pushLevel: "passive",
+              tierSource: "event",
             }),
           ));
       } catch (error) {
@@ -2153,18 +2165,24 @@ export function startConciergeFollowing(
       // providers costs a round trip to each service. When that read is
       // stale it starts another, and tells the list if a follow shows otherwise.
       const stored = await readStored();
-      const { digestTimes } = rulesOf(stored, owner);
-      // When the owner's next digest comes: the soonest of their digest routines.
-      const digestKeys = new Set(
-        digestTimes.map((localTime) =>
-          owner === GUARDIAN_OWNER
-            ? `${DIGEST_KEY_PREFIX}${localTime}`
-            : `${DIGEST_KEY_PREFIX}${mainChatIdOf(owner)}:${localTime}`,
-        ),
-      );
+      // The digest times come from the owner's digest routines that still run,
+      // never from the rules: the daily brief replaced the digest and removed
+      // those routines, except for an owner who kept an older digest schedule.
+      const keyPrefix =
+        owner === GUARDIAN_OWNER
+          ? DIGEST_KEY_PREFIX
+          : `${DIGEST_KEY_PREFIX}${mainChatIdOf(owner)}:`;
+      const ownKey = (key: string) =>
+        key.startsWith(keyPrefix) && /^\d\d:\d\d$/.test(key.slice(keyPrefix.length));
+      const digestTimes = new Set<string>();
       let nextAt: number | null = null;
       for (const routine of await deps.routines.listRoutines()) {
-        if (!routine.enabled || !routine.key || !digestKeys.has(routine.key)) continue;
+        if (!routine.enabled || !routine.key || !ownKey(routine.key)) continue;
+        const { trigger } = routine;
+        // Apps call these times daily, so a schedule that is not daily names
+        // neither a time nor a next digest.
+        if (trigger.type !== "schedule" || trigger.date || !isPlainDaily(trigger.rrule)) continue;
+        digestTimes.add(trigger.localTime);
         const at = routine.nextRunAt?.getTime();
         if (at !== undefined && (nextAt === null || at < nextAt)) nextAt = at;
       }
@@ -2178,7 +2196,7 @@ export function startConciergeFollowing(
           label,
           target: follow.target,
           state,
-          digestTimes,
+          digestTimes: [...digestTimes].sort(),
           nextAt,
           ...(follow.createdAt !== undefined ? { createdAt: follow.createdAt } : {}),
         });

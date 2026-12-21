@@ -31,7 +31,7 @@ export const publishEventInputSchema = z
     id: z
       .string()
       .min(1)
-      .max(200)
+      .max(4096)
       .optional()
       .describe(
         "The publisher's id for this happening. Publishing the same id again within eight days does nothing.",

@@ -673,7 +673,13 @@ private struct ViewerPage: View {
         let maxPixel = max(600, longEdge)
         do {
             if let source = image.instanceSource, let pictures {
-                let head = await ViewerFiles.head(source, pictures: pictures)
+                // Only a route that makes a smaller copy can show one, so
+                // only it is asked the original's size and type first.
+                let head: FileHead? = if ViewerFiles.makesCopies(of: source) {
+                    await ViewerFiles.head(source, pictures: pictures)
+                } else {
+                    nil
+                }
                 let moves = head?.type == "image/gif" || head?.type == "image/webp"
                 let isLarge = !wantsOriginal && !moves
                     && (head?.size ?? 0) > ImageThumbnailWidths.viewerOriginalMaxBytes

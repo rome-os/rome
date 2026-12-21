@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,7 +34,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DrawerDefaults
-import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -72,6 +73,7 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.TopicFold
 import cc.romeos.mobile.chat.TopicList
 import cc.romeos.mobile.chat.Workspace
+import cc.romeos.mobile.net.AccountIdentity
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.ConciergeChatWork
 import kotlinx.coroutines.CoroutineScope
@@ -90,20 +92,15 @@ private val ROW_SHAPE = RoundedCornerShape(14.dp)
  * Delete. The account row is last.
  */
 @Composable
-fun ChatDrawer(
+internal fun ChatDrawer(
     workspace: Workspace,
-    /** Whether the drawer is open: opening it reads the archived chats again. */
-    open: Boolean,
+    actions: TopicActions,
     /** The chat on screen. */
     currentId: String?,
-    /** Pinned beside the page on a wide window, rather than in the drawer's sheet. */
-    pinned: Boolean = false,
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
     /** The Search field at the top: opens the Search page. */
-    onSearch: () -> Unit = {},
-    /** The Search page is on screen: no chat row shows selected. */
-    searching: Boolean = false,
+    onSearch: () -> Unit,
     /** The account row: the app's Settings. */
     onAppSettings: () -> Unit,
     /** A row's Settings, as its header's ⋮ opens them. */
@@ -120,12 +117,6 @@ fun ChatDrawer(
     var olderOpen by remember(fold) { mutableStateOf(fold.olderOpen) }
     var archivedOpen by remember(fold) { mutableStateOf(fold.archivedOpen) }
     val hold = remember(workspace) { OpenHold() }
-    val retire = remember(workspace) { Retire(workspace) }
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(open) { if (open) workspace.refreshArchived() }
-    // The chat on screen is read as it shows: its count leaves the list now.
-    LaunchedEffect(currentId, chats) { currentId?.let(workspace::noteRead) }
 
     val main = chats.firstOrNull { it.main }
     val topics = chats.filter { !it.main }
@@ -138,59 +129,58 @@ fun ChatDrawer(
         if (inOlder && !olderOpen) olderOpen = true.also { fold.olderOpen = true }
         if (inArchived && !archivedOpen) archivedOpen = true.also { fold.archivedOpen = true }
     }
-    val unread = topics.sumOf { (it.unread ?: 0).coerceAtLeast(0) }
-    val selectedId = currentId.takeUnless { searching }
+    val unread = topics.sumOf { if (it.id == currentId) 0 else (it.unread ?: 0).coerceAtLeast(0) }
 
-    DrawerContainer(pinned, colors.board) {
+    DrawerContainer(colors) { short ->
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {
-            SearchRow(onSearch)
-            Spacer(Modifier.height(14.dp))
-            DrawerItem(
-                title = stringResource(R.string.chat),
-                selected = main != null && main.id == selectedId,
-                unread = if (main == null || main.id == selectedId) 0 else main.unread ?: 0,
-                onClick = { main?.let { onOpen(it.id) } },
-            ) { tint -> Icon(RomeIcons.Home, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
-            Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp).fillMaxWidth().height(0.5.dp).background(colors.hair))
-            TopicsHeader(
-                folded = folded,
-                unread = unread,
-                onToggle = {
-                    folded = !folded
-                    fold.folded = folded
-                },
-                onNewChat = onNewChat,
-            )
+            // On short screens scroll Chat and the heading with the topics. Settings stays
+            // reachable even with a long list and an update offered.
+            val header: @Composable () -> Unit = {
+                SearchRow(onSearch)
+                Spacer(Modifier.height(14.dp))
+                DrawerItem(
+                    title = stringResource(R.string.chat),
+                    selected = main != null && main.id == currentId,
+                    unread = if (main == null || main.id == currentId) 0 else main.unread ?: 0,
+                    onClick = { main?.let { onOpen(it.id) } },
+                ) { tint -> Icon(RomeIcons.Home, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
+                Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp).fillMaxWidth().height(0.5.dp).background(colors.hair))
+                TopicsHeader(
+                    folded = folded,
+                    unread = unread,
+                    onToggle = {
+                        folded = !folded
+                        fold.folded = folded
+                    },
+                    onNewChat = onNewChat,
+                )
+            }
+            if (!short) header()
             Refreshable(
-                onRefresh = {
-                    workspace.refreshArchived()
-                    workspace.refreshChats()
-                },
+                onRefresh = workspace::refreshChats,
                 modifier = Modifier.weight(1f),
             ) {
-                // A row that moves to the top (a pin, a new chat) shows there while the list is at its top:
-                // the list keeps its first row in place otherwise, which would leave the new top row above it.
+                // Keep the top visible when rotation adds the heading or a chat moves up.
+                // Further down, let the list keep the first visible topic in place.
                 val list = rememberLazyListState()
-                val top = if (folded) null else current.firstOrNull()?.id
-                val lastTop = remember { arrayOfNulls<String>(1) }
+                val top = short to (if (folded) null else current.firstOrNull()?.id)
+                val lastTop = remember { arrayOfNulls<Pair<Boolean, String?>>(1) }
                 if (top != lastTop[0]) {
                     if (lastTop[0] != null && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
                     lastTop[0] = top
                 }
                 LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (short) item(key = "header") { Column { header() } }
                     val row: LazyListScope.(List<ConciergeChat>, Boolean) -> Unit = { list, isArchived ->
                         items(list, key = { (if (isArchived) "a:" else "t:") + it.id }) { chat ->
                             TopicRow(
                                 chat = chat,
-                                selected = chat.id == selectedId,
+                                selected = chat.id == currentId,
                                 archived = isArchived,
                                 workspace = workspace,
                                 onOpen = { onOpen(chat.id) },
                                 onSettings = { onSettings(chat) },
-                                onPin = { workspace.pinTopic(chat.id, chat.pinnedAt == null) },
-                                onArchive = { retire.archive(scope, chat) },
-                                onUnarchive = { retire.restore(scope, chat) },
-                                onDelete = { retire.delete(scope, chat) },
+                                actions = actions,
                                 modifier = Modifier.animateItem(),
                             )
                         }
@@ -228,21 +218,23 @@ fun ChatDrawer(
                 val agentName by workspace.agentName.collectAsStateWithLifecycle()
                 updateRow?.let { DrawerUpdateRow(updater, it, agentName) }
             }
-            AccountRow(name = workspace.name.collectAsStateWithLifecycle().value, host = workspace.api.originUrl.host, onClick = onAppSettings)
+            AccountRow(
+                account = workspace.account.collectAsStateWithLifecycle().value,
+                name = workspace.name.collectAsStateWithLifecycle().value,
+                host = workspace.api.originUrl.host,
+                onClick = onAppSettings,
+            )
         }
     }
-    RetireDialogs(retire, scope)
 }
 
-/** The drawer's sheet, or pinned beside the page the same board without the sheet's shape, inside the system bars. */
 @Composable
-private fun DrawerContainer(pinned: Boolean, color: Color, content: @Composable () -> Unit) {
-    if (pinned) {
-        Surface(color = color, modifier = Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets)) { content() }
+private fun DrawerContainer(colors: DrawerColors, content: @Composable (short: Boolean) -> Unit) {
+    val border = if (LocalWide.current) Modifier.border(0.5.dp, colors.hair) else Modifier
+    Surface(color = colors.board, modifier = Modifier.fillMaxSize().then(border)) {
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets).readableColumn()) {
+            content(maxHeight < 418.dp)
         }
-    } else {
-        ModalDrawerSheet(drawerContainerColor = color) { content() }
     }
 }
 
@@ -292,7 +284,7 @@ private fun SearchRow(onClick: () -> Unit) {
 
 /** Chat and the drawer's other first-level items: a bigger row whose icon takes Rome's color when selected. */
 @Composable
-private fun DrawerItem(title: String, selected: Boolean, unread: Int, onClick: () -> Unit, icon: @Composable (Color) -> Unit) {
+internal fun DrawerItem(title: String, selected: Boolean, unread: Int, onClick: () -> Unit, icon: @Composable (Color) -> Unit) {
     val unreadText = if (unread > 0) pluralStringResource(R.plurals.unread_count, unread, unread) else null
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -378,10 +370,7 @@ private fun TopicRow(
     workspace: Workspace,
     onOpen: () -> Unit,
     onSettings: () -> Unit,
-    onPin: () -> Unit,
-    onArchive: () -> Unit,
-    onUnarchive: () -> Unit,
-    onDelete: () -> Unit,
+    actions: TopicActions,
     modifier: Modifier = Modifier,
 ) {
     val pinned = !archived && chat.pinnedAt != null
@@ -428,7 +417,7 @@ private fun TopicRow(
             )
             if (unread > 0) UnreadBadge(unread)
         }
-        PressMenu(press, menu, { menu = false }, rowActions(chat, archived, pinned, onSettings, onPin, onArchive, onUnarchive, onDelete))
+        PressMenu(press, menu, { menu = false }, rowActions(chat, archived, pinned, onSettings, actions))
     }
 }
 
@@ -439,21 +428,19 @@ private fun rowActions(
     archived: Boolean,
     pinned: Boolean,
     onSettings: () -> Unit,
-    onPin: () -> Unit,
-    onArchive: () -> Unit,
-    onUnarchive: () -> Unit,
-    onDelete: () -> Unit,
+    actions: TopicActions,
 ): List<MenuAction> {
-    val delete = MenuAction(stringResource(R.string.delete), RomeIcons.Delete, destructive = true, onClick = onDelete)
-    if (archived) return listOf(MenuAction(stringResource(R.string.unarchive), RomeIcons.Unarchive, onClick = onUnarchive), delete)
+    val enabled = actions.enabled
+    val delete = MenuAction(stringResource(R.string.delete), RomeIcons.Delete, destructive = true, enabled = enabled) { actions.delete(chat) }
+    if (archived) return listOf(MenuAction(stringResource(R.string.unarchive), RomeIcons.Unarchive, enabled = enabled) { actions.restore(chat) }, delete)
     val pin = if (pinned) {
-        MenuAction(stringResource(R.string.unpin), RomeIcons.PinOff, onClick = onPin)
+        MenuAction(stringResource(R.string.unpin), RomeIcons.PinOff, enabled = enabled) { actions.pin(chat) }
     } else {
-        MenuAction(stringResource(R.string.pin), RomeIcons.Pin, onClick = onPin)
+        MenuAction(stringResource(R.string.pin), RomeIcons.Pin, enabled = enabled) { actions.pin(chat) }
     }
     val settings = MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = onSettings)
     if (chat.appMain) return listOf(settings, pin)
-    return listOf(settings, pin, MenuAction(stringResource(R.string.archive), RomeIcons.Archive, onClick = onArchive), delete)
+    return listOf(settings, pin, MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = enabled) { actions.archive(chat) }, delete)
 }
 
 /** A topic chat's name in the drawer; one with none yet is "New chat". */
@@ -489,7 +476,7 @@ private fun GroupRow(title: String, count: Int, open: Boolean, modifier: Modifie
 
 /** The open Rome's name and address, with a gear: the row opens Settings, as on iOS. */
 @Composable
-private fun AccountRow(name: String, host: String, onClick: () -> Unit) {
+private fun AccountRow(account: AccountIdentity?, name: String, host: String, onClick: () -> Unit) {
     val colors = drawerColors()
     val label = stringResource(R.string.account_row_label, name)
     Box(Modifier.padding(top = 8.dp)) {
@@ -504,12 +491,7 @@ private fun AccountRow(name: String, host: String, onClick: () -> Unit) {
                 .semantics(mergeDescendants = true) { contentDescription = label }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-            ) {
-                Text(name.trim().take(1).uppercase(), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
-            }
+            AccountAvatar(account?.name ?: name, account?.avatarUrl, 40.dp, 16.sp)
             Column(Modifier.weight(1f)) {
                 Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(host, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -540,7 +522,8 @@ private fun UnreadBadge(count: Int) {
     // least as wide: one digit makes a circle, more a capsule, as on iOS and the web.
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.height(20.dp).widthIn(min = 20.dp).clip(CircleShape).background(drawerColors().unread).padding(horizontal = 6.dp),
+        modifier = Modifier.height(20.dp).widthIn(min = 20.dp).clip(CircleShape).background(drawerColors().unread)
+            .padding(horizontal = 6.dp).clearAndSetSemantics { },
     ) {
         Text(
             "$count",
@@ -563,12 +546,14 @@ private fun Modifier.rowCard(selected: Boolean): Modifier {
 }
 
 /**
- * Archive, Delete or Unarchive from a row, as the chat's header asks them on iOS and the web:
- * it reads the chat's follows and open tasks first; a delete always asks, an archive only
- * when there is something to move or stop, and an unarchive only when follows its archive
- * moved to Chat are still there. One at a time.
+ * A delete always asks. An archive asks when there is work to move or stop,
+ * and an unarchive when follows moved to Chat are still there.
  */
-private class Retire(val workspace: Workspace) {
+internal class TopicActions(
+    val workspace: Workspace,
+    private val scope: CoroutineScope,
+    private val failed: (Int) -> Unit,
+) {
     sealed interface Ask {
         val chat: ConciergeChat
         data class Delete(override val chat: ConciergeChat, val work: ConciergeChatWork?) : Ask
@@ -577,24 +562,47 @@ private class Retire(val workspace: Workspace) {
     }
 
     var asking by mutableStateOf<Ask?>(null)
-    private var busy = false
+    private var busy by mutableStateOf(false)
+    val enabled: Boolean get() = !busy && asking == null
 
-    fun archive(scope: CoroutineScope, chat: ConciergeChat) = run(scope) {
-        val work = workspace.topicWork(chat.id)
-        if (work != null && !work.isEmpty) asking = Ask.Archive(chat, work) else workspace.archiveTopic(chat.id, stoppingWork = false)
+    fun pin(chat: ConciergeChat) = run {
+        val pinning = chat.pinnedAt == null
+        if (!workspace.pinTopic(chat.id, pinning)) failed(if (pinning) R.string.pin_failed else R.string.unpin_failed)
     }
 
-    fun delete(scope: CoroutineScope, chat: ConciergeChat) = run(scope) {
+    fun archive(chat: ConciergeChat) = run {
+        val work = workspace.topicWork(chat.id)
+        if (work != null && !work.isEmpty) asking = Ask.Archive(chat, work)
+        else if (!workspace.archiveTopic(chat.id, stoppingWork = false)) failed(R.string.archive_failed)
+    }
+
+    fun delete(chat: ConciergeChat) = run {
         asking = Ask.Delete(chat, workspace.topicWork(chat.id))
     }
 
-    fun restore(scope: CoroutineScope, chat: ConciergeChat) = run(scope) {
+    fun restore(chat: ConciergeChat) = run {
         val moved = workspace.topicWork(chat.id)?.movedFollows.orEmpty()
-        if (moved.isEmpty()) workspace.restoreTopic(chat.id, movingFollowsBack = false) else asking = Ask.Restore(chat, moved)
+        if (moved.isNotEmpty()) asking = Ask.Restore(chat, moved)
+        else if (!workspace.restoreTopic(chat.id, movingFollowsBack = false)) failed(R.string.unarchive_failed)
     }
 
-    private fun run(scope: CoroutineScope, work: suspend () -> Unit) {
-        if (busy || asking != null) return
+    fun restoreFromBar(chatId: String, onFailure: () -> Unit) = run {
+        if (!workspace.restoreTopic(chatId, movingFollowsBack = false)) onFailure()
+    }
+
+    fun confirm(action: suspend () -> Boolean) {
+        val message = when (asking) {
+            null -> return
+            is Ask.Delete -> R.string.delete_chat_failed
+            is Ask.Archive -> R.string.archive_failed
+            is Ask.Restore -> R.string.unarchive_failed
+        }
+        asking = null
+        run { if (!action()) failed(message) }
+    }
+
+    private fun run(work: suspend () -> Unit) {
+        if (!enabled) return
         busy = true
         scope.launch {
             try {
@@ -610,18 +618,17 @@ private class Retire(val workspace: Workspace) {
 private const val LISTED = 5
 
 @Composable
-private fun RetireDialogs(retire: Retire, scope: CoroutineScope) {
-    val ask = retire.asking ?: return
-    val workspace = retire.workspace
+internal fun TopicActionDialogs(actions: TopicActions) {
+    val ask = actions.asking ?: return
+    val workspace = actions.workspace
     val name = topicTitle(ask.chat)
-    val close = { retire.asking = null }
-    fun act(block: suspend () -> Unit): () -> Unit = {
-        retire.asking = null
-        scope.launch { block() }
+    val close = { actions.asking = null }
+    fun act(block: suspend () -> Boolean): () -> Unit = {
+        actions.confirm(block)
     }
     val error = MaterialTheme.colorScheme.error
     when (ask) {
-        is Retire.Ask.Delete -> {
+        is TopicActions.Ask.Delete -> {
             val work = ask.work
             val message = when {
                 work == null -> stringResource(R.string.delete_chat_moves)
@@ -637,7 +644,7 @@ private fun RetireDialogs(retire: Retire, scope: CoroutineScope) {
                 }
             }
         }
-        is Retire.Ask.Archive -> RetireDialog(
+        is TopicActions.Ask.Archive -> RetireDialog(
             stringResource(R.string.archive_chat_title, name),
             asking(stringResource(R.string.archive_chat_has), workItems(ask.work)),
             close,
@@ -645,7 +652,7 @@ private fun RetireDialogs(retire: Retire, scope: CoroutineScope) {
             TextButton(onClick = act { workspace.archiveTopic(ask.chat.id, stoppingWork = false) }) { Text(stringResource(R.string.move_to_chat)) }
             TextButton(onClick = act { workspace.archiveTopic(ask.chat.id, stoppingWork = true) }) { Text(stringResource(R.string.stop_them), color = error) }
         }
-        is Retire.Ask.Restore -> RetireDialog(
+        is TopicActions.Ask.Restore -> RetireDialog(
             stringResource(R.string.unarchive_chat_title, name),
             asking(stringResource(R.string.unarchive_chat_moved), ask.moved.map { stringResource(R.string.following_item, it.label, it.target) }),
             close,
@@ -688,8 +695,10 @@ private fun RetireDialog(title: String, message: String, onDismiss: () -> Unit, 
 
 /** An archived chat reads only: this bar, in place of the composer, says so and offers Unarchive. */
 @Composable
-fun ArchivedBar(onUnarchive: () -> Unit) {
-    var busy by remember { mutableStateOf(false) }
+internal fun ArchivedBar(chatId: String, actions: TopicActions) {
+    val scope = rememberCoroutineScope()
+    val notices = LocalNotices.current
+    val failure = stringResource(R.string.unarchive_failed)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -700,10 +709,9 @@ fun ArchivedBar(onUnarchive: () -> Unit) {
     ) {
         Text(stringResource(R.string.chat_archived), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         TextButton(
-            enabled = !busy,
+            enabled = actions.enabled,
             onClick = {
-                busy = true
-                onUnarchive()
+                actions.restoreFromBar(chatId) { scope.launch { notices.showSnackbar(failure) } }
             },
         ) { Text(stringResource(R.string.unarchive)) }
     }

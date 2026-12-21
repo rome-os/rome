@@ -136,7 +136,8 @@ private func chooseFromLibrary(_ app: XCUIApplication) {
     XCTAssertNotNil(plus, "no + on screen:\n\(app.debugDescription)")
     (plus ?? buttons.firstMatch).tap()
     let choose = app.buttons["Choose from library"].firstMatch
-    XCTAssertTrue(choose.waitForExistence(timeout: 5), "the + menu did not open:\n\(app.debugDescription)")
+    // The menu can enter the accessibility tree behind the keyboard.
+    XCTAssertTrue(choose.wait(for: \.isHittable, toEqual: true, timeout: 10), "the + menu never became tappable:\n\(app.debugDescription)")
     choose.tap()
 }
 

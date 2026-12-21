@@ -10,6 +10,8 @@ import okhttp3.OkHttpClient
  * once and reused. A variant comes from `client.newBuilder()`, which keeps the pool.
  */
 object Http {
+    fun isServiceUnavailable(status: Int) = status == 429 || status in 500..599
+
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)

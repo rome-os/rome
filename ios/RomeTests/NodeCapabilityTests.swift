@@ -276,7 +276,7 @@ extension NodeHostTests {
         await connections.report().value
         #expect(sent == 4, "once a while has passed, it goes again")
 
-        await connections.reportNone()
+        await connections.reportNone(for: connections.device?())
         await connections.report().value
         #expect(sent == 6, "after the empty report of a sign-out, the next goes")
     }
@@ -293,7 +293,7 @@ extension NodeHostTests {
             return false
         }
         let started = ContinuousClock.now
-        await connections.reportNone(limit: .milliseconds(200))
+        await connections.reportNone(for: connections.device?(), limit: .milliseconds(200))
         #expect(ContinuousClock.now - started < .seconds(5), "the limit releases sign-out")
         #expect(reports.count == 1 && reports[0].connections.isEmpty, "an empty report was sent")
     }

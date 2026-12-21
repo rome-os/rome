@@ -1,16 +1,21 @@
 package cc.romeos.mobile.auth
 
-import android.net.Uri
+import androidx.annotation.MainThread
 import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.net.Http
 import cc.romeos.mobile.net.InstanceApi
+import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.RomeJson
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -30,7 +35,10 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Why a sign-in did not finish. */
-enum class AuthError { Cancelled, CloudUnauthorized, InstanceNotReady, AccessDenied, NotOwner, SessionRejected, Network, InvalidResponse }
+enum class AuthError {
+    Cancelled, SignOutFailed, StorageUnavailable, ResetFailed, CloudUnauthorized, InstanceNotReady,
+    AccessDenied, NotOwner, SessionRejected, Network, ServiceUnavailable, Offline, TimedOut, InvalidResponse,
+}
 
 class AuthException(val error: AuthError) : Exception(error.name)
 
@@ -58,18 +66,36 @@ data class StoredSession(val token: String, val expiresAt: String, val origin: S
  * authorization request, has Cloud authorize it, and trades the code at the
  * instance for a `rome_session`.
  */
+@MainThread
 class CloudAuth(
     val origin: HttpUrl,
     private val store: SecretStore,
     private val http: OkHttpClient = Http.client.newBuilder().followRedirects(false).build(),
     private val device: DeviceInfo = DeviceInfo("Android", "Android", "", ""),
+    private val onExpired: () -> Unit = {},
 ) {
     /** What Rome Cloud is told about this phone. */
     data class DeviceInfo(val name: String, val model: String, val osVersion: String, val appVersion: String)
 
-    val hasCredential: Boolean get() = store.get(KEY_CREDENTIAL) != null
+    private var credential: CloudCredential? = null
+    val hasCredential: Boolean get() = credential != null
+
+    /** An unreadable credential must not look like an empty phone. Retry reads the same entry. */
+    fun restoreCredential() {
+        if (KEY_CREDENTIAL !in store.keys()) return
+        credential = store.get(KEY_CREDENTIAL)?.let {
+            runCatching { RomeJson.decodeFromString(CloudCredential.serializer(), it) }.getOrNull()
+        } ?: throw AuthException(AuthError.StorageUnavailable)
+    }
 
     // Cloud sign-in
+
+    private fun saveSignIn(key: String, value: String) {
+        if (store.set(key, value)) return
+        // Only an empty phone can replace its key without the guardian choosing to reset.
+        if (store.keys().isEmpty() && store.deleteKey() && store.set(key, value)) return
+        throw AuthException(AuthError.StorageUnavailable)
+    }
 
     /** Starts a sign-in at `provider`. The request is kept, so a callback after the app was killed still finishes. */
     fun beginSignIn(provider: LoginProvider): SignInRequest {
@@ -91,22 +117,30 @@ class CloudAuth(
             .addQueryParameter("returnTo", returnTo)
             .build()
         val request = SignInRequest(start.toString(), verifier, state)
-        store.set(KEY_PENDING, RomeJson.encodeToString(SignInRequest.serializer(), request))
+        saveSignIn(KEY_PENDING, RomeJson.encodeToString(SignInRequest.serializer(), request))
         return request
     }
 
-    /** Checks the browser's callback and trades its code for the device credential. */
-    suspend fun completeSignIn(callback: Uri) {
-        val pending = store.get(KEY_PENDING)?.let { RomeJson.decodeFromString(SignInRequest.serializer(), it) }
-            ?: throw AuthException(AuthError.Cancelled)
+    /** An unrelated link leaves both the current screen and the pending sign-in alone. */
+    suspend fun completeSignIn(
+        scheme: String?,
+        path: String?,
+        query: Map<String, String>,
+        onAccepted: () -> Unit,
+    ): Boolean {
+        if (KEY_PENDING !in store.keys()) return false
+        val pending = store.get(KEY_PENDING)?.let {
+            runCatching { RomeJson.decodeFromString(SignInRequest.serializer(), it) }.getOrNull()
+        } ?: throw AuthException(AuthError.StorageUnavailable)
+        val code = try {
+            codeFrom(scheme, path, query, pending.state, origin)
+        } catch (e: AuthException) {
+            if (e.error != AuthError.SessionRejected) return false
+            store.set(KEY_PENDING, null)
+            throw e
+        }
         store.set(KEY_PENDING, null)
-        val code = codeFrom(
-            scheme = callback.scheme,
-            path = callback.path,
-            query = callback.queryParameterNames.associateWith { callback.getQueryParameter(it) ?: "" },
-            state = pending.state,
-            issuer = origin,
-        )
+        onAccepted()
         val form = FormBody.Builder()
             .add("grant_type", "authorization_code")
             .add("code", code)
@@ -119,10 +153,12 @@ class CloudAuth(
             .build()
         val (status, body) = perform(Request.Builder().url(origin.newBuilder().addPathSegments("oauth2/token").build()).post(form).build())
         if (status !in 200..299) throw AuthException(AuthError.SessionRejected)
-        val credential = credentialFrom(body) ?: throw AuthException(AuthError.InvalidResponse)
+        val next = credentialFrom(body) ?: throw AuthException(AuthError.InvalidResponse)
         // The new credential may be another account's: no session of the last one survives it.
         forgetInstanceSessions()
-        store.set(KEY_CREDENTIAL, RomeJson.encodeToString(CloudCredential.serializer(), credential))
+        saveSignIn(KEY_CREDENTIAL, RomeJson.encodeToString(CloudCredential.serializer(), next))
+        credential = next
+        return true
     }
 
     // Instances
@@ -137,23 +173,35 @@ class CloudAuth(
         }
     }
 
-    /**
-     * Whether the signed-in account still exists, after its account page closed: false once Rome
-     * Cloud turns the credential down, true when it answers, null when it cannot be reached.
-     */
-    suspend fun accountExists(): Boolean? =
+    /** Recheck after the account page closes. Only a refusal ends the sign-in. */
+    suspend fun checkAccount() {
         try {
             cloudRequest("v1/instances")
-            true
-        } catch (e: AuthException) {
-            if (e.error == AuthError.CloudUnauthorized) false else null
+        } catch (_: AuthException) {
+            // A temporary failure leaves the current Rome open.
         }
+    }
 
     /** An instance origin the app opens: https, never Rome Cloud's own host. */
     fun opens(instanceOrigin: String): Boolean {
         val url = runCatching { instanceOrigin.toHttpUrl() }.getOrNull() ?: return false
         if (url.host == origin.host) return false
         return url.scheme == "https" || (url.scheme == "http" && origin.scheme == "http")
+    }
+
+    /** A closed workspace must never renew with a later sign-in, even for the same guardian. */
+    fun instanceSession(instance: CloudInstance, token: String, held: Boolean = false): InstanceSession {
+        val id = credential?.deviceSessionId
+        return InstanceSession(instance.origin, token, held = held) {
+            withContext(Dispatchers.Main.immediate) {
+                if (id == null || id != credential?.deviceSessionId) return@withContext null
+                try {
+                    session(instance, forceRefresh = true).token
+                } catch (_: AuthException) {
+                    null
+                }
+            }
+        }
     }
 
     /** A fresh session for `instance`: the kept one while it has time left, else a new one. */
@@ -223,29 +271,38 @@ class CloudAuth(
         for (key in store.keys()) if (key.startsWith(KEY_SESSION_PREFIX)) store.set(key, null)
     }
 
-    /** Ends the device session at Rome Cloud and forgets everything kept. */
-    suspend fun signOut() {
-        credential()?.let { credential ->
-            runCatching {
-                perform(
-                    Request.Builder().url(origin.newBuilder().addPathSegments("v1/mobile/session").build())
-                        .header("Authorization", "Bearer ${credential.accessToken}").delete().build(),
-                )
-            }
+    data class SignOutResult(val cleared: Boolean, val credential: CloudCredential?)
+
+    /** Invalidate outstanding reads before the next account can sign in. */
+    suspend fun endAccount(resetKey: Boolean = false): SignOutResult {
+        val old = credential
+        credential = null
+        // Finish the local write even if the activity closes. Revocation stays cancellable.
+        return withContext(NonCancellable + Dispatchers.IO) {
+            val cleared = store.clear() && (!resetKey || store.deleteKey())
+            SignOutResult(cleared, old)
         }
-        store.clear()
+    }
+
+    /** This can finish after another sign-in. It only uses the credential captured at sign-out. */
+    suspend fun revoke(old: CloudCredential) {
+        try {
+            send(
+                Request.Builder().url(origin.newBuilder().addPathSegments("v1/mobile/session").build())
+                    .header("Authorization", "Bearer ${old.accessToken}").delete().build(),
+            )
+        } catch (_: AuthException) {
+            // Offline sign-out still ends the session on this phone.
+        }
     }
 
     // Plumbing
 
-    private fun credential(): CloudCredential? =
-        store.get(KEY_CREDENTIAL)?.let { runCatching { RomeJson.decodeFromString(CloudCredential.serializer(), it) }.getOrNull() }
-
     /** A call to Rome Cloud with this phone's credential. A 401 drops the credential: the sign-in has ended. */
     private suspend fun cloudRequest(path: String, method: String = "GET", body: JsonObject? = null): String {
-        val credential = credential() ?: throw AuthException(AuthError.CloudUnauthorized)
+        val current = credential ?: throw AuthException(AuthError.CloudUnauthorized)
         val request = Request.Builder().url(origin.newBuilder().addPathSegments(path).build())
-            .header("Authorization", "Bearer ${credential.accessToken}")
+            .header("Authorization", "Bearer ${current.accessToken}")
             .header("Accept", "application/json")
             .method(method, body?.toString()?.toRequestBody(JSON))
             .build()
@@ -253,18 +310,30 @@ class CloudAuth(
         when (status) {
             in 200..299 -> return text
             401 -> {
+                credential = null
                 store.set(KEY_CREDENTIAL, null)
+                onExpired()
                 throw AuthException(AuthError.CloudUnauthorized)
             }
             403 -> throw AuthException(AuthError.AccessDenied)
             409 -> throw AuthException(AuthError.InstanceNotReady)
-            // Busy or briefly down (a deploy, an outage): as offline, tried again later.
-            429, in 500..599 -> throw AuthException(AuthError.Network)
             else -> throw AuthException(AuthError.SessionRejected)
         }
     }
 
-    private suspend fun perform(request: Request): Pair<Int, String> = withContext(Dispatchers.IO) {
+    private suspend fun perform(request: Request): Pair<Int, String> {
+        val id = credential?.deviceSessionId
+        try {
+            val response = send(request)
+            if (Http.isServiceUnavailable(response.first)) throw AuthException(AuthError.ServiceUnavailable)
+            return response
+        } finally {
+            currentCoroutineContext().ensureActive()
+            if (credential?.deviceSessionId != id) throw CancellationException("Account changed")
+        }
+    }
+
+    private suspend fun send(request: Request): Pair<Int, String> = withContext(Dispatchers.IO) {
         try {
             http.newCall(request).execute().use { it.code to it.body.string() }
         } catch (_: IOException) {

@@ -12,6 +12,7 @@ import { NUDGE_PROMPT, quotaRecoveryPrompt, shouldNudge } from "./nudge.js";
 import {
   CONCIERGE_ACCOUNT,
   type ConciergeService,
+  type SystemTurnOptions,
   isConciergeAgent,
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
@@ -47,7 +48,7 @@ interface ConnectionTurn {
 const DETAIL_EXCERPT_CHARS = 300;
 /**
  * The reasoning effort of a turn whose input is only task events, over the
- * Concierge's own low. Rome has no effort between low and high.
+ * Concierge's own low.
  */
 export const TASK_EVENTS_EFFORT = "high";
 const SETTLE_POLL_MS = 200;
@@ -636,6 +637,7 @@ export function startConciergeEvents(
           await service.runSystemTurn(
             chatId,
             quotaRecoveryPrompt(input.provider === "openai" ? "Codex" : "Claude", kind, sameThread),
+            continuing(event.turn.turnId),
           );
           return chain.finished;
         };
@@ -695,7 +697,7 @@ export function startConciergeEvents(
       const running = {} as { finished?: EndedAgentTurn };
       remindersRunning.set(chatId, running);
       try {
-        await service.runSystemTurn(chatId, NUDGE_PROMPT);
+        await service.runSystemTurn(chatId, NUDGE_PROMPT, continuing(event.turn.turnId));
       } finally {
         remindersRunning.delete(chatId);
       }
@@ -1066,7 +1068,7 @@ export function startConciergeEvents(
       const running: { finished?: string } = {};
       connectionReminders.set(place, running);
       try {
-        await service.runSystemTurn(chatId, NUDGE_PROMPT);
+        await service.runSystemTurn(chatId, NUDGE_PROMPT, continuing(event.turn.turnId));
       } finally {
         connectionReminders.delete(place);
       }
@@ -1313,4 +1315,12 @@ function startActivity(service: ConciergeService, coalescer: TaskEventCoalescer)
     service.attachActivity(null);
     tasks.attachFacts(null);
   };
+}
+
+/**
+ * The options of a reminder or a recovery of turn `turnId`: it runs at the
+ * tier that turn ran at (docs/design/access.md).
+ */
+function continuing(turnId: string): SystemTurnOptions {
+  return { tierSource: { continues: turnId } };
 }

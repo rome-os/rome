@@ -1,26 +1,28 @@
-// Decides which unit-test shards a change has to run. CI shape: .github/workflows/ci.yml.
-//
-// A shard skipped by mistake reports green without having run, so every rule
-// here resolves ambiguity toward running. The areas below list the trees each
-// shard *reads*, which is wider than the package it is named for: the core
-// suite collects tests out of `rome_apps`, `scripts`, `lint`, and `infra` and reads the
-// bundled app templates, and the token gates in the rest shard walk the kit,
-// the dashboard, the web SDK, the app scaffolds, and every app's web bundle.
-//
-// No path is exempt. A tree no shard claims runs every shard, so prose under a
-// directory of its own costs runner minutes rather than a rule that has to stay
-// correct as tests start reading files it excused.
+// Core also owns integration, E2E and schema checks. Web owns the browser
+// suites. Their inputs include files outside their workspace packages, so an
+// unknown path or an unavailable diff selects all three areas.
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 /**
  * Trees each shard reads, longest-prefix-agnostic: a changed path under any
- * listed prefix marks that shard. A path under no prefix marks every shard.
+ * listed prefix marks that shard. Native projects have separate workflows.
  */
 export const AREA_PATHS = {
   core: [
     "packages/core/",
+    // The server reads service icons. Its tests compare social metadata
+    // and connection settings against the dashboard.
+    "packages/web/public/service-icons/",
+    "packages/web/index.html",
+    "packages/web/src/lib/page-title.ts",
+    "packages/web/src/i18n/locales/",
+    // The model selection catalog test imports both dashboard helpers.
+    "packages/web/src/lib/model-options.ts",
+    "packages/web/src/lib/model-display.ts",
+    // The system app's vault action tests start the signer.
+    "packages/signer/",
     "packages/channel-test-ui/",
     "packages/rome-node-cli/",
     "packages/rome-node-core/",
@@ -50,6 +52,9 @@ export const AREA_PATHS = {
     // Every package launches its suite through this wrapper, so a change to it
     // changes how the web suites run even though nothing else in scripts/ does.
     "scripts/test-env.sh",
+    // Exercise every job when the mapping itself changes.
+    "scripts/ci-changed-areas.mjs",
+    "scripts/ci-changed-areas.test.mjs",
   ],
   rest: [
     "packages/lib/",
@@ -93,6 +98,8 @@ export function areasForFiles(files) {
   const areas = Object.fromEntries(AREAS.map((area) => [area, false]));
 
   for (const file of files) {
+    if (file.startsWith("android/") || file.startsWith("ios/")) continue;
+
     // A path claimed by no shard is one this mapping has not been taught —
     // a new top-level directory, or a root config every package loads. Run
     // everything until someone classifies it.
@@ -107,31 +114,41 @@ export function areasForFiles(files) {
   return areas;
 }
 
+// Keep repository-wide lint for shell scripts, JSON, CLAUDE.md and other
+// files that can be checked outside the native build.
+function nativeOnly(file) {
+  return (
+    /^(android|ios)\/(AGENTS|README)\.md$/.test(file) ||
+    /^android\/.*\.(kt|kts|java|xml|toml|properties)$/.test(file) ||
+    /^ios\/.*\.(swift|xcstrings|plist|pbxproj|xcscheme|xcconfig|entitlements)$/.test(file)
+  );
+}
+
+export function checksForFiles(files) {
+  const areas = areasForFiles(files);
+  return {
+    ...areas,
+    lint: files.length === 0 || !files.every(nativeOnly),
+    iosMinimum: !areas.rest && files.some((file) => file.startsWith("ios/")),
+  };
+}
+
 function git(args) {
   return execFileSync("git", args, { encoding: "utf8" });
 }
 
-/**
- * Changed paths for the current GitHub event, or null when the diff base is
- * unavailable — a force push, a branch's first push, or a shallow checkout.
- */
+/** An empty list selects all checks, including on main pushes used for releases. */
 export function changedFiles(env = process.env) {
-  let base;
+  if (env.GITHUB_EVENT_NAME !== "pull_request" || !env.CI_PR_HEAD) return [];
 
-  if (env.GITHUB_BASE_REF) {
-    // `checkout` builds the merge commit for a pull_request event, so the
-    // merge base against the target branch is the PR's own starting point.
-    base = git(["merge-base", `origin/${env.GITHUB_BASE_REF}`, "HEAD"]).trim();
-  } else if (env.GITHUB_EVENT_BEFORE && !/^0+$/.test(env.GITHUB_EVENT_BEFORE)) {
-    base = env.GITHUB_EVENT_BEFORE;
-    // A push whose predecessor was garbage-collected or never fetched leaves a
-    // sha that does not resolve; there is nothing to diff against.
-    git(["cat-file", "-e", `${base}^{commit}`]);
-  } else {
-    return null;
-  }
+  // The event base can lag behind the main commit GitHub merged the PR into.
+  const parents = git(["show", "-s", "--format=%P", "HEAD"]).trim().split(" ");
+  if (parents.length !== 2 || parents[1] !== env.CI_PR_HEAD) return [];
 
-  return git(["diff", "--name-only", "-z", base, "HEAD"]).split("\0").filter(Boolean);
+  // A move across projects affects the old owner as well as the new one.
+  return git(["diff", "--no-renames", "--name-only", "-z", parents[0], "HEAD"])
+    .split("\0")
+    .filter(Boolean);
 }
 
 function main() {
@@ -140,15 +157,11 @@ function main() {
     files = changedFiles();
   } catch (error) {
     console.error(`ci-changed-areas: diff failed, running every shard — ${error.message}`);
-    files = null;
+    files = [];
   }
 
-  const areas = files === null ? allAreas() : areasForFiles(files);
-
-  if (files !== null) {
-    console.error(`ci-changed-areas: ${files.length} changed path(s)`);
-  }
-  for (const [area, run] of Object.entries(areas)) {
+  console.error(`ci-changed-areas: ${files.length} changed path(s)`);
+  for (const [area, run] of Object.entries(checksForFiles(files))) {
     console.error(`ci-changed-areas: ${area}=${run}`);
     console.log(`${area}=${run}`);
   }

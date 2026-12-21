@@ -1,5 +1,5 @@
 import type { ModelReasoningEffort } from "./agent-runner.js";
-import { DEFAULT_REASONING_EFFORT } from "@rome-os/app-runtime";
+import { DEFAULT_REASONING_EFFORT, REASONING_EFFORT_VALUES } from "@rome-os/app-runtime";
 import {
   canonicalModelSelection,
   MODEL_SELECTIONS,
@@ -11,7 +11,6 @@ import {
 // selection. The shared directory supplies exact identities; the agent context
 // resolves them. "auto" leaves the choice to the resolver.
 
-export const ENABLE_MODEL_SELECTOR_SETTING_KEY = "enableModelSelector";
 export const WEBCHAT_LARGE_MODEL_SETTING_KEY = "webchatLargeModel";
 export const WEBCHAT_REASONING_EFFORT_SETTING_KEY = "webchatReasoningEffort";
 
@@ -36,7 +35,7 @@ export function resolveWebchatLargeModelSelection(value: unknown): ModelSelectio
 }
 
 export function normalizeWebchatReasoningEffort(value: unknown): ModelReasoningEffort {
-  return value === "low" || value === "high" || value === "xhigh"
-    ? value
-    : DEFAULT_WEBCHAT_REASONING_EFFORT;
+  return (
+    REASONING_EFFORT_VALUES.find((effort) => effort === value) ?? DEFAULT_WEBCHAT_REASONING_EFFORT
+  );
 }

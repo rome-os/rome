@@ -24,6 +24,13 @@ export interface NeededSetting {
   page?: string;
 }
 
+/** A community the account is in, such as a Discord server Rome's bot was
+ *  added to, as its platform names it now. */
+export interface Community {
+  id: string;
+  name: string;
+}
+
 /** A link that opens a chat with the account on its platform, such as LINE's
  *  add-friend link, with its QR code for a phone to scan. */
 export interface ChatLink {
@@ -88,6 +95,11 @@ export interface AccountEntry {
    *  account, as "Reply when people message @rome_bot". A client shows it
    *  on the account's page instead of the kind's `about`. */
   about?: KindAbout;
+  /** The communities the account is in, for a kind whose account is told
+   *  apart by them rather than by its own name, as Rome's Discord bot is by
+   *  its servers. Absent for every other kind, and while Rome has not read
+   *  them yet. A client names the account by them. */
+  communities?: Community[];
 }
 
 export interface KindEntry {

@@ -213,6 +213,40 @@ describe("GET /connections", () => {
     });
   });
 
+  it("lists the communities the talker last read the account in, on the list and its kind's account", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const fixture = makePasteTalkWithProfile();
+    const talker = fixture.descriptor.capabilities.talker;
+    let communities = [{ id: "5", name: "Wall Street" }];
+    registry.register({
+      ...fixture.descriptor,
+      capabilities: {
+        ...fixture.descriptor.capabilities,
+        talker: talker && {
+          ...talker,
+          build: (cred, kit) => ({ ...talker.build(cred, kit), communities: () => communities }),
+        },
+      },
+    });
+    const conn = await registry.connect("fake-telegram", "Telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential(), {
+      name: "Rome Bot",
+      login: "rome_bot",
+    });
+    const app = makeApp(registry);
+    const read = async () => (await app.request("/connections")).json();
+    const accountOf = (body: { kinds: KindEntry[] }) =>
+      body.kinds.find((kind) => kind.kind === conn.connectionKind)!.accounts[0]!;
+
+    const listed = await read();
+    expect(listed.connections[0].communities).toEqual(communities);
+    expect(accountOf(listed)).toMatchObject({ id: conn.id, communities });
+    communities = [];
+    const none = await read();
+    expect(none.connections[0]).not.toHaveProperty("communities");
+    expect(accountOf(none)).not.toHaveProperty("communities");
+  });
+
   it("lists the settings Rome cannot read and the chat link the kind reads from the profile, apart from the status", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const fixture = makePasteTalkWithProfile();
@@ -706,7 +740,7 @@ describe("GET /connections, Rome's GitHub App", () => {
           {
             id: "github-app.permissions.organization",
             params: { login: "acme" },
-            text: "Approve the new permissions for acme",
+            text: "An owner of acme approves its new permissions",
             url: "https://github.com/organizations/acme/settings/installations/1",
           },
           {
@@ -835,176 +869,6 @@ describe("GET /connections/:id", () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const res = await makeApp(registry).request("/connections/nope");
     expect(res.status).toBe(404);
-  });
-});
-
-describe("DELETE /connections/:id/grants/:name", () => {
-  it("revokes the grant, stops its capabilities and ends the connection", async () => {
-    const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const fixture = makeBotAll();
-    registry.register(fixture.descriptor);
-    const conn = await registry.connect("fake-discord", "Discord");
-    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.botCredential());
-
-    const res = await makeApp(registry).request(`/connections/${conn.id}/grants/bot`, {
-      method: "DELETE",
-      headers: SAME_ORIGIN,
-    });
-    expect(res.status).toBe(200);
-    expect((await res.json()).connection).toBeNull();
-    expect(fixture.talkerFactory.instances[0].state.stopCount).toBe(1);
-    expect(registry.find("fake-discord")).toHaveLength(0);
-  });
-
-  it("removes an account once it holds no grant, and releases its channel", async () => {
-    const { db, close } = createTestDb();
-    openDbs.push(close);
-    const records = new ChannelRecordsRepository(db, testAccountLinkOf);
-    const ledger = new DrizzleConnectionsRepository(db);
-    const registry = new ConnectionRegistry({
-      repository: ledger,
-      onEvent: (tx, event) => {
-        if (event.kind === "connected")
-          records.claim(tx, event.connection, event.connection.createdAt);
-        if (event.kind === "disconnected") records.vacate(tx, event.connection.id);
-      },
-    });
-    const fixture = makePasteTalk();
-    registry.register(fixture.descriptor);
-    const conn = await registry.connect("fake-telegram");
-    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential());
-
-    const res = await makeApp(registry, { db }).request(`/connections/${conn.id}/grants/bot`, {
-      method: "DELETE",
-      headers: SAME_ORIGIN,
-    });
-
-    expect(res.status).toBe(200);
-    expect((await res.json()).connection).toBeNull();
-    expect(registry.find("fake-telegram")).toEqual([]);
-    expect(await ledger.all()).toEqual([]);
-    expect(records.idOf(conn.id)).toBeNull();
-  });
-
-  it("answers a second disconnect of the same account as done", async () => {
-    const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const fixture = makePasteTalk();
-    registry.register(fixture.descriptor);
-    const conn = await registry.connect("fake-telegram");
-    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential());
-    const app = makeApp(registry);
-    const disconnect = () =>
-      app.request(`/connections/${conn.id}/grants/bot`, { method: "DELETE", headers: SAME_ORIGIN });
-
-    const [first, second] = await Promise.all([disconnect(), disconnect()]);
-
-    expect([first.status, second.status]).toEqual([200, 200]);
-    expect((await second.json()).connection).toBeNull();
-    expect(registry.find("fake-telegram")).toEqual([]);
-  });
-
-  it("ends the connection a committing fix started when that fix reached another bot", async () => {
-    let releaseClear: () => void = () => {};
-    const clearing = new Promise<void>((resolve) => {
-      releaseClear = resolve;
-    });
-    const pasteBot: SetupFn = async (interact) => {
-      const { token, botId } = await interact.prompt({
-        fields: [
-          { name: "token", label: "Token", secret: true },
-          { name: "botId", label: "Bot id", secret: false },
-        ],
-      });
-      return { credential: { material: { token }, expiresAt: "never" }, profile: { botId } };
-    };
-    const fixture = makePasteTalk();
-    let clears = 0;
-    const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register({
-      ...fixture.descriptor,
-      auth: { ...fixture.descriptor.auth, setup: pasteBot },
-      // The ended connection's custody clears slowly, so the fix is still
-      // committing when the disconnect arrives.
-      custody: {
-        sync: async () => {},
-        clear: () => (clears++ === 0 ? clearing : Promise.resolve()),
-      },
-    });
-    const setupManager = new SetupManager({
-      registry,
-    });
-    const conn = await registry.connect("fake-telegram");
-    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential(), {
-      botId: "100",
-    });
-    const fix = await setupManager.start(
-      { connectionKind: conn.connectionKind, connectionId: conn.id },
-      "bot",
-    );
-    const fixed = setupManager.provideInput(fix.cid, { token: "t-9", botId: "900" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    const disconnect = makeApp(registry, { setupManager }).request(
-      `/connections/${conn.id}/grants/bot`,
-      { method: "DELETE", headers: SAME_ORIGIN },
-    );
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    releaseClear();
-
-    expect((await disconnect).status).toBe(200);
-    expect((await fixed)?.state).toMatchObject({ status: "done", grant: { ended: conn.id } });
-    expect(registry.find("fake-telegram")).toEqual([]);
-  });
-
-  it("ends a sign-in connection too, which has no Talk", async () => {
-    const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const fixture = makeRenewableAct();
-    registry.register(fixture.descriptor);
-    const conn = await registry.connect("fake-github");
-    await registry.giveGrant(conn.connectionKind, conn.id, "user", fixture.userCredential());
-
-    const res = await makeApp(registry).request(`/connections/${conn.id}/grants/user`, {
-      method: "DELETE",
-      headers: SAME_ORIGIN,
-    });
-
-    expect(res.status).toBe(200);
-    expect((await res.json()).connection).toBeNull();
-    expect(registry.find("fake-github")).toHaveLength(0);
-  });
-
-  it("404s an unknown grant name and an unknown connection", async () => {
-    const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeBotAll().descriptor);
-    const conn = await registry.connect("fake-discord", "Discord");
-
-    const app = makeApp(registry);
-    const unknownGrant = await app.request(`/connections/${conn.id}/grants/nope`, {
-      method: "DELETE",
-      headers: SAME_ORIGIN,
-    });
-    expect(unknownGrant.status).toBe(404);
-
-    const unknownConn = await app.request("/connections/nope/grants/user", {
-      method: "DELETE",
-      headers: SAME_ORIGIN,
-    });
-    expect(unknownConn.status).toBe(404);
-  });
-
-  it("rejects cross-site requests without revoking", async () => {
-    const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const fixture = makeBotAll();
-    registry.register(fixture.descriptor);
-    const conn = await registry.connect("fake-discord", "Discord");
-    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.botCredential());
-
-    const res = await makeApp(registry).request(`/connections/${conn.id}/grants/bot`, {
-      method: "DELETE",
-      headers: { "sec-fetch-site": "cross-site" },
-    });
-    expect(res.status).toBe(403);
-    expect(registry.get(conn.id).auth.grants().bot).toBe("authorized");
   });
 });
 
@@ -1209,6 +1073,104 @@ describe("GET /connections by account", () => {
 });
 
 describe("DELETE /connections/:id", () => {
+  it("removes the account and releases its channel", async () => {
+    const { db, close } = createTestDb();
+    openDbs.push(close);
+    const records = new ChannelRecordsRepository(db, testAccountLinkOf);
+    const ledger = new DrizzleConnectionsRepository(db);
+    const registry = new ConnectionRegistry({
+      repository: ledger,
+      onEvent: (tx, event) => {
+        if (event.kind === "connected")
+          records.claim(tx, event.connection, event.connection.createdAt);
+        if (event.kind === "disconnected") records.vacate(tx, event.connection.id);
+      },
+    });
+    const fixture = makePasteTalk();
+    registry.register(fixture.descriptor);
+    const conn = await registry.connect("fake-telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential());
+
+    const res = await makeApp(registry, { db }).request(`/connections/${conn.id}`, {
+      method: "DELETE",
+      headers: SAME_ORIGIN,
+    });
+
+    expect(res.status).toBe(200);
+    expect(registry.find("fake-telegram")).toEqual([]);
+    expect(await ledger.all()).toEqual([]);
+    expect(records.idOf(conn.id)).toBeNull();
+  });
+
+  it("answers a second disconnect of the same account as done", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const fixture = makePasteTalk();
+    registry.register(fixture.descriptor);
+    const conn = await registry.connect("fake-telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential());
+    const app = makeApp(registry);
+    const disconnect = () =>
+      app.request(`/connections/${conn.id}`, { method: "DELETE", headers: SAME_ORIGIN });
+
+    const [first, second] = await Promise.all([disconnect(), disconnect()]);
+
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(registry.find("fake-telegram")).toEqual([]);
+  });
+
+  it("ends the connection a committing fix started when that fix reached another bot", async () => {
+    let releaseClear: () => void = () => {};
+    const clearing = new Promise<void>((resolve) => {
+      releaseClear = resolve;
+    });
+    const pasteBot: SetupFn = async (interact) => {
+      const { token, botId } = await interact.prompt({
+        fields: [
+          { name: "token", label: "Token", secret: true },
+          { name: "botId", label: "Bot id", secret: false },
+        ],
+      });
+      return { credential: { material: { token }, expiresAt: "never" }, profile: { botId } };
+    };
+    const fixture = makePasteTalk();
+    let clears = 0;
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({
+      ...fixture.descriptor,
+      auth: { ...fixture.descriptor.auth, setup: pasteBot },
+      // The ended connection's custody clears slowly, so the fix is still
+      // committing when the disconnect arrives.
+      custody: {
+        sync: async () => {},
+        clear: () => (clears++ === 0 ? clearing : Promise.resolve()),
+      },
+    });
+    const setupManager = new SetupManager({
+      registry,
+    });
+    const conn = await registry.connect("fake-telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential(), {
+      botId: "100",
+    });
+    const fix = await setupManager.start(
+      { connectionKind: conn.connectionKind, connectionId: conn.id },
+      "bot",
+    );
+    const fixed = setupManager.provideInput(fix.cid, { token: "t-9", botId: "900" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const disconnect = makeApp(registry, { setupManager }).request(`/connections/${conn.id}`, {
+      method: "DELETE",
+      headers: SAME_ORIGIN,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    releaseClear();
+
+    expect((await disconnect).status).toBe(200);
+    expect((await fixed)?.state).toMatchObject({ status: "done", grant: { ended: conn.id } });
+    expect(registry.find("fake-telegram")).toEqual([]);
+  });
+
   it("removes the connection from the list and the ledger", async () => {
     const ledger = makeLedger();
     const registry = new ConnectionRegistry({ repository: ledger });
@@ -1311,10 +1273,7 @@ describe("DELETE /connections/:id", () => {
 describe("the guardian's accounts across a disconnect", () => {
   // Whose an account is says who is who, not what Rome can reach
   // (docs/design/identity.md), so connecting again finds the guardian known.
-  it.each([
-    "connection",
-    "grant",
-  ])("keeps the guardian's account when the %s teardown removes Rome's access", async (teardown) => {
+  it("keeps the guardian's account when a disconnect removes Rome's access", async () => {
     const { db, close } = createTestDb();
     openDbs.push(close);
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
@@ -1328,9 +1287,8 @@ describe("the guardian's accounts across a disconnect", () => {
       name: "Guardian",
       accounts: [{ platform: "discord", accountId: "theirs" }],
     });
-    const suffix = teardown === "connection" ? "" : "/grants/bot";
 
-    const response = await makeApp(registry, { db }).request(`/connections/${conn.id}${suffix}`, {
+    const response = await makeApp(registry, { db }).request(`/connections/${conn.id}`, {
       method: "DELETE",
       headers: SAME_ORIGIN,
     });

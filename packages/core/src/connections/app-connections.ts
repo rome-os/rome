@@ -9,36 +9,23 @@ import type {
   AppConnectionOperation,
   AppConnectionOperationsPage,
   AppConnectionPage,
-  AppConnectionResourceConstraint,
   AppConnectionsCapability,
 } from "@rome-os/app-runtime";
 import { AppConnectionError } from "@rome-os/app-runtime";
 import type { ActionEngine, ActionRunContext } from "../apps/actions/engine.js";
 import type { ActionRegistryImpl } from "../apps/actions/registry.js";
+import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
-import type { CatalogEvent } from "../apps/state.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
 import type {
-  AppConnectionAccessRecord,
   AppConnectionAccessRepository,
   AppConnectionInvocationRecord,
 } from "./app-connection-access.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Connection, OperationDescriptor, ProfileDisplay } from "./types.js";
-import {
-  createRequestConnectionAccessAction,
-  REQUEST_CONNECTION_ACCESS_ACTION,
-  type AppCatalogLookup,
-  type RequestConnectionAccessDeps,
-} from "./request-connection-access.js";
-
-export { REQUEST_CONNECTION_ACCESS_ACTION };
-
 const READ_ACTION = "core:app_connection_read";
-export const APP_CONNECTION_READ_APPROVAL_ACTION = "core:app_connection_read_with_approval";
-export const APP_CONNECTION_WRITE_ACTION = "core:app_connection_write";
-const APPROVED_WRITE_ACTION = "core:app_connection_write_without_approval";
+const WRITE_ACTION = "core:app_connection_write";
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 50;
 const MAX_INPUT_BYTES = 64 * 1024;
@@ -46,8 +33,6 @@ const MAX_OUTPUT_BYTES = 1024 * 1024;
 const DEFAULT_INVOKE_LIMIT = 120;
 const DEFAULT_RATE_WINDOW_MS = 60_000;
 export const APP_CONNECTION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-
-type BrokerActionMode = "read" | "read_with_approval" | "write" | "write_without_approval";
 
 export type AppConnectionBrokerResult<T> =
   | { ok: true; value: T }
@@ -99,31 +84,32 @@ function failure(
   return { ok: false, error: { code, message, retryable, ...(reason ? { reason } : {}) } };
 }
 
-function brokerUnavailable(): AppConnectionBrokerResult<never> {
-  return failure(
-    "capability_unavailable",
-    "App connection access is unavailable until App startup reconciliation succeeds.",
-  );
-}
+/** The connection actions that asked for approval before every App could use
+ *  every connection. The read one is no longer registered. */
+const LEGACY_APPROVAL_ACTIONS = new Set([WRITE_ACTION, "core:app_connection_read_with_approval"]);
 
-export function createAppConnectionAccessLifecycle(
-  access: Pick<AppConnectionAccessRepository, "revokeApp">,
-): (event: CatalogEvent) => Promise<void> {
-  return async (event) => {
-    if (event.change === "removed" || (event.current !== null && !event.current.enabled)) {
-      await access.revokeApp(event.appId);
-    }
-  };
-}
-
-export async function reconcileAppConnectionAccess(
-  catalog: { get(appId: string): { enabled: boolean } | null },
-  access: Pick<AppConnectionAccessRepository, "listUnrevokedAppIds" | "revokeApp">,
-): Promise<void> {
-  for (const appId of await access.listUnrevokedAppIds()) {
-    const current = catalog.get(appId);
-    if (!current || !current.enabled) await access.revokeApp(appId);
+/**
+ * Turns down connection approvals still pending from before calls ran without
+ * approval. Approving a write now would replay a call that recovery already
+ * ended, and the card would show it as done; the read action no longer exists.
+ * Answers how many it turned down.
+ */
+export async function retireConnectionApprovals(
+  approvals: Pick<ApprovalsRepository, "findPending" | "resolvePending">,
+): Promise<number> {
+  let retired = 0;
+  for (const approval of await approvals.findPending()) {
+    const actionName = (approval.payload as { actionName?: unknown } | null)?.actionName;
+    if (approval.type !== "action_execution" || !LEGACY_APPROVAL_ACTIONS.has(actionName as string))
+      continue;
+    const resolved = await approvals.resolvePending(approval.id, "reject", "system");
+    if (resolved.outcome === "resolved") retired += 1;
   }
+  return retired;
+}
+
+function appInactive(): AppConnectionBrokerResult<never> {
+  return failure("capability_unavailable", "The App is not installed and enabled.");
 }
 
 function expose<T>(result: AppConnectionBrokerResult<T>): T {
@@ -168,19 +154,16 @@ export class BoundAppConnections implements AppConnectionsCapability {
   }
 }
 
+/** Every installed App may use every connection, through the operations each
+ *  connection kind opens to Apps (`appAccess`). */
 export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnectionsContextFactory {
   private readonly ajv = new Ajv2020({ allErrors: true, strict: false });
   private readonly validators = new WeakMap<Record<string, unknown>, ValidateFunction>();
-  private readonly invokeWindows = new Map<
-    string,
-    { startedAt: number; count: number; denialAudited: boolean }
-  >();
+  private readonly invokeWindows = new Map<string, { startedAt: number; count: number }>();
   private readonly invokeLimit: number;
   private readonly rateWindowMs: number;
   private readonly now: () => number;
-  private readonly isReady: () => boolean;
-  private readonly lookupApp?: AppCatalogLookup;
-  private readonly findApproval?: RequestConnectionAccessDeps["findApproval"];
+  private readonly isAppActive: (appId: string) => boolean;
 
   constructor(
     private readonly registry: ConnectionRegistry,
@@ -190,17 +173,20 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
       invokeLimit?: number;
       rateWindowMs?: number;
       now?: () => number;
-      isReady?: () => boolean;
-      lookupApp?: AppCatalogLookup;
-      findApproval?: RequestConnectionAccessDeps["findApproval"];
+      /** Whether the App is still installed and enabled. A context an App kept
+       *  after it was disabled or removed must not reach a connection. */
+      isAppActive?: (appId: string) => boolean;
     } = {},
   ) {
     this.invokeLimit = options.invokeLimit ?? DEFAULT_INVOKE_LIMIT;
     this.rateWindowMs = options.rateWindowMs ?? DEFAULT_RATE_WINDOW_MS;
     this.now = options.now ?? Date.now;
-    this.isReady = options.isReady ?? (() => true);
-    this.lookupApp = options.lookupApp;
-    this.findApproval = options.findApproval;
+    this.isAppActive = options.isAppActive ?? (() => true);
+  }
+
+  private refusal(appId: string): AppConnectionBrokerResult<never> | undefined {
+    if (!this.isAppActive(appId)) return appInactive();
+    return undefined;
   }
 
   forApp(appId: string): AppConnectionsCapability {
@@ -208,49 +194,36 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
   }
 
   registerActions(registry: ActionRegistryImpl): void {
-    registry.register(this.action(READ_ACTION, "read", false));
-    registry.register(this.action(APP_CONNECTION_READ_APPROVAL_ACTION, "read_with_approval", true));
-    registry.register(this.action(APP_CONNECTION_WRITE_ACTION, "write", true));
-    registry.register(this.action(APPROVED_WRITE_ACTION, "write_without_approval", false));
-    if (this.lookupApp) {
-      registry.register(
-        createRequestConnectionAccessAction({
-          registry: this.registry,
-          access: this.access,
-          lookupApp: this.lookupApp,
-          findApproval: this.findApproval,
-          isReady: this.isReady,
-        }),
-      );
-    }
+    registry.register(this.action(READ_ACTION, "read-only"));
+    registry.register(this.action(WRITE_ACTION, "write"));
   }
 
   async list(
     appId: string,
     input: { cursor?: string; limit?: number } = {},
   ): Promise<AppConnectionBrokerResult<AppConnectionPage>> {
-    if (!this.isReady()) return brokerUnavailable();
+    const refused = this.refusal(appId);
+    if (refused) return refused;
     const page = parsePage(input);
     if (!page.ok) return page;
-    const ids = await this.access.listActiveConnectionIds(
-      appId,
-      page.value.after,
-      page.value.limit + 1,
-    );
-    const byId = new Map(this.registry.all().map((connection) => [connection.id, connection]));
-    const hasMore = ids.length > page.value.limit;
-    const selected = ids.slice(0, page.value.limit);
+    const usable = this.registry
+      .all()
+      .filter((connection) => connection.id > page.value.after)
+      .flatMap((connection) => {
+        const identity = this.registry.getDescriptor(connection.connectionKind)?.grant;
+        return identity && this.supportedOperations(connection, identity).ok
+          ? [summary(connection, identity)]
+          : [];
+      })
+      .sort((a, b) => compareStrings(a.connectionId, b.connectionId));
+    const selected = usable.slice(0, page.value.limit);
     return {
       ok: true,
       value: {
-        connections: selected.flatMap((id) => {
-          const connection = byId.get(id);
-          const identity = connection
-            ? this.registry.getDescriptor(connection.connectionKind)?.grant
-            : undefined;
-          return connection && identity ? [summary(connection, identity)] : [];
-        }),
-        ...(hasMore ? { nextCursor: Buffer.from(selected.at(-1)!).toString("base64url") } : {}),
+        connections: selected,
+        ...(usable.length > selected.length
+          ? { nextCursor: Buffer.from(selected.at(-1)!.connectionId).toString("base64url") }
+          : {}),
       },
     };
   }
@@ -259,29 +232,15 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     appId: string,
     input: { connectionId: string; identity: string },
   ): Promise<AppConnectionBrokerResult<AppConnectionDescription>> {
-    if (!this.isReady()) return brokerUnavailable();
-    const policies = await this.access.listActiveForConnection(appId, input.connectionId);
-    const grant = await this.registry.grantOf(input.connectionId);
-    if (
-      !grant ||
-      !policies.some(
-        (policy) => policy.connectionId === input.connectionId && policyMatchesGrant(policy, grant),
-      )
-    ) {
-      return failure("connection_not_found", "The connection is not visible to this App.");
-    }
+    const refused = this.refusal(appId);
+    if (refused) return refused;
     const connection = this.findConnection(input.connectionId);
-    if (!connection) return failure("connection_not_found", "The connection is unavailable.");
-    if (
-      !policies.some(
-        (policy) =>
-          policy.connectionId === input.connectionId &&
-          policy.identity === input.identity &&
-          policyMatchesGrant(policy, grant),
-      )
-    ) {
-      return failure("identity_not_found", "The identity is not visible to this App.");
+    const grant = connection ? await this.registry.grantOf(connection.id) : null;
+    if (!connection || !grant) {
+      return failure("connection_not_found", "The connection is unavailable.");
     }
+    const supported = this.supportedOperations(connection, input.identity);
+    if (!supported.ok) return supported;
     const identity = this.describeIdentity(connection, input.identity, grant);
     if (!identity.ok) return identity;
     return {
@@ -298,7 +257,8 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     appId: string,
     input: { connectionId: string; identity: string; cursor?: string; limit?: number },
   ): Promise<AppConnectionBrokerResult<AppConnectionOperationsPage>> {
-    if (!this.isReady()) return brokerUnavailable();
+    const refused = this.refusal(appId);
+    if (refused) return refused;
     const page = parsePage(input);
     if (!page.ok) return page;
     const described = await this.describe(appId, input);
@@ -306,24 +266,9 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     const connection = this.findConnection(input.connectionId)!;
     const supported = this.supportedOperations(connection, input.identity);
     if (!supported.ok) return supported;
-    const policies = await this.access.listActiveForConnection(appId, input.connectionId);
-    const grant = await this.registry.grantOf(input.connectionId);
-    const byOperation = new Map(
-      policies
-        .filter(
-          (policy) =>
-            policy.connectionId === input.connectionId &&
-            policy.identity === input.identity &&
-            policyMatchesGrant(policy, grant),
-        )
-        .map((policy) => [policy.operation, policy]),
-    );
     const operations = supported.value
-      .map((operation): AppConnectionOperation => {
-        const candidate = byOperation.get(operation.name);
-        const policy =
-          candidate?.sideEffects === operation.appAccess!.sideEffects ? candidate : undefined;
-        return {
+      .map(
+        (operation): AppConnectionOperation => ({
           name: operation.name,
           description: operation.description,
           inputSchema: structuredClone(operation.inputSchema),
@@ -331,13 +276,8 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
             ? { outputSchema: structuredClone(operation.outputSchema) }
             : {}),
           sideEffects: operation.appAccess!.sideEffects,
-          access: policy ? "granted" : "not_granted",
-          approval:
-            policy?.approval ??
-            (operation.appAccess!.sideEffects === "read-only" ? "not_required" : "required"),
-          constraints: policy?.constraints ?? [],
-        };
-      })
+        }),
+      )
       .sort((a, b) => compareStrings(a.name, b.name));
     return { ok: true, value: paginateOperations(operations, page.value) };
   }
@@ -353,110 +293,60 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     },
     context?: AppConnectionInvocationContext,
   ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult>> {
-    if (!this.isReady()) return brokerUnavailable();
-    const invocationId = randomUUID();
-    let requestIdHash: string | null = null;
-    let policy: AppConnectionAccessRecord | null = null;
-    const denied = async (result: AppConnectionBrokerResult<never>) => {
-      await this.access.appendAudit({
-        appId,
-        connectionId: auditKey(input.connectionId),
-        identity: auditKey(input.identity),
-        operation: auditKey(input.operation),
-        accessRevision: policy?.revision,
-        approval: "not_required",
-        executionId: invocationId,
-        requestIdHash,
-        status: result.ok ? "denied" : result.error.code,
-      });
-      return result;
-    };
-    const rate = this.takeInvokeSlot(appId);
-    if (!rate.allowed) {
-      const result = failure("rate_limited", "The App connection rate limit was reached.", true);
-      return rate.auditDenial ? await denied(result) : result;
+    const refused = this.refusal(appId);
+    if (refused) return refused;
+    if (!this.takeInvokeSlot(appId)) {
+      return failure("rate_limited", "The App connection rate limit was reached.", true);
     }
     if (![input.connectionId, input.identity, input.operation].every(validKey)) {
-      return await denied(failure("invalid_input", "Connection identifiers are invalid."));
+      return failure("invalid_input", "Connection identifiers are invalid.");
     }
     const connection = this.findConnection(input.connectionId);
-    policy = await this.access.get(appId, input.connectionId, input.identity, input.operation);
-    const activePolicy = policy && isActive(policy) ? policy : null;
-    if (!activePolicy)
-      return await denied(failure("access_denied", "The operation is not granted."));
-    if (!connection) {
-      return await denied(failure("connection_not_found", "The connection is unavailable."));
-    }
+    if (!connection) return failure("connection_not_found", "The connection is unavailable.");
     const grant = await this.registry.grantOf(connection.id);
-    if (!policyMatchesGrant(activePolicy, grant)) {
-      return await denied(failure("access_denied", "The operation is not granted."));
+    if (!grant || grant.state === "unauthorized") {
+      return failure("authorization_required", "The connection needs authorization.");
     }
-    if (grant?.state === "unauthorized") {
-      return await denied(failure("authorization_required", "The connection needs authorization."));
-    }
-    if (grant?.state === "degraded") {
-      return await denied(failure("connection_unhealthy", "The connection is not healthy."));
+    if (grant.state === "degraded") {
+      return failure("connection_unhealthy", "The connection is not healthy.");
     }
     const supported = this.supportedOperations(connection, input.identity);
-    if (!supported.ok) return await denied(supported);
+    if (!supported.ok) return supported;
     const operation = supported.value.find((candidate) => candidate.name === input.operation);
     if (!operation) {
-      return await denied(failure("operation_not_found", "The operation is not App-accessible."));
+      return failure("operation_not_found", "The operation is not App-accessible.");
     }
     const sideEffects = operation.appAccess!.sideEffects;
-    if (activePolicy.sideEffects !== sideEffects) {
-      return await denied(failure("access_denied", "The operation access classification changed."));
-    }
     if (sideEffects === "write" && input.requestId === undefined) {
-      return await denied(
-        failure("request_id_required", "Write operations require a stable requestId."),
-      );
+      return failure("request_id_required", "Write operations require a stable requestId.");
     }
-    if (
-      sideEffects === "write" &&
-      input.requestId !== undefined &&
-      !validRequestId(input.requestId)
-    ) {
-      return await denied(failure("invalid_input", "The requestId is invalid."));
+    if (sideEffects === "write" && !validRequestId(input.requestId)) {
+      return failure("invalid_input", "The requestId is invalid.");
     }
-    requestIdHash = sideEffects === "write" && input.requestId ? digest(input.requestId) : null;
     const normalized = normalizeJsonInput(input.input ?? null, MAX_INPUT_BYTES);
-    if (!normalized.ok) return await denied(normalized);
+    if (!normalized.ok) return normalized;
     const validation = this.validateInput(operation, normalized.value.input);
-    if (!validation.ok) return await denied(validation);
-    const constrained = enforceConstraints(normalized.value.input, activePolicy.constraints);
-    if (!constrained.ok) return await denied(constrained);
+    if (!validation.ok) return validation;
 
+    const invocationId = randomUUID();
     const stored = this.access.createOrGetInvocation({
       id: invocationId,
       appId,
       connectionId: input.connectionId,
       identity: input.identity,
       operation: input.operation,
-      requestIdHash,
+      requestIdHash: sideEffects === "write" ? digest(input.requestId!) : null,
       inputHash: digest(normalized.value.canonical),
       input: normalized.value.input,
       sideEffects,
-      accessRevision: activePolicy.revision,
     });
     if (!stored.created)
       return this.duplicate(stored.invocation, normalized.value.canonical, input);
 
-    const actionName = actionFor(sideEffects, activePolicy.approval);
-    if (activePolicy.approval === "required") {
-      const pending = await this.access.transitionInvocation(
-        invocationId,
-        ["ready"],
-        "pending_approval",
-      );
-      if (!pending) {
-        return failure("request_in_progress", "The request is already in progress.", true);
-      }
-    }
     let result;
     try {
       result = await this.actionEngine.run(
-        actionName,
+        sideEffects === "write" ? WRITE_ACTION : READ_ACTION,
         { invocationId },
         {
           executionId: invocationId,
@@ -472,54 +362,15 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
         },
       );
     } catch {
-      return await this.finishEngineFailure(
-        stored.invocation,
-        activePolicy.approval === "required" ? "pending" : "not_required",
-      );
-    }
-    if (result.status === "pending_approval") {
-      await this.audit(stored.invocation, "pending", "pending_approval");
-      return {
-        ok: true,
-        value: {
-          status: "pending_approval",
-          executionId: invocationId,
-          approval: result.approval,
-        },
-      };
+      return await this.finishEngineFailure(stored.invocation);
     }
     if (result.status !== "ok" || !isBrokerResult(result.data)) {
-      return await this.finishEngineFailure(
-        stored.invocation,
-        activePolicy.approval === "required" ? "pending" : "not_required",
-      );
+      return await this.finishEngineFailure(stored.invocation);
     }
     return result.data;
   }
 
-  async approvalRejected(actionName: string, args: Record<string, unknown>): Promise<void> {
-    if (
-      (actionName !== APP_CONNECTION_WRITE_ACTION &&
-        actionName !== APP_CONNECTION_READ_APPROVAL_ACTION) ||
-      typeof args.invocationId !== "string"
-    ) {
-      return;
-    }
-    const invocation = await this.access.getInvocation(args.invocationId);
-    if (!invocation) return;
-    const rejected = await this.access.transitionInvocation(
-      invocation.id,
-      ["pending_approval"],
-      "rejected",
-      "approval_rejected",
-      true,
-    );
-    if (!rejected) return;
-    await this.audit(invocation, "rejected", "approval_rejected");
-  }
-
-  private action(name: string, mode: BrokerActionMode, requiresApproval: boolean): Action {
-    const effect = mode.startsWith("read") ? "read-only" : "write";
+  private action(name: string, sideEffects: "read-only" | "write"): Action {
     return {
       config: {
         name,
@@ -529,127 +380,57 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
         complexity: "simple",
         speed: "moderate",
         reliability: "high",
-        sideEffects: effect,
-        requiresApproval,
+        sideEffects,
+        requiresApproval: false,
       },
       execute: async (args) => {
         if (typeof args.invocationId !== "string") {
           return { status: "error", error: "Missing connection invocation id." };
         }
-        const result = await this.execute(args.invocationId, mode);
-        if (requiresApproval) {
-          if (!result.ok) return { status: "error", error: result.error.message };
-          if (result.value.status === "outcome_unknown") {
-            return {
-              status: "error",
-              error: "The provider outcome is unknown. Do not retry this request.",
-            };
-          }
+        const result = await this.execute(args.invocationId, sideEffects);
+        // An approval card left from before approvals were removed can replay this
+        // action for an invocation that recovery already ended. Throw rather than
+        // return an error: the approval handler marks a returned result executed,
+        // but a thrown one failed.
+        if (result === "not_runnable") {
+          throw new Error("The connection invocation is no longer runnable.");
         }
         return { status: "ok", data: result };
       },
-      preview: async (args) => await this.preview(args),
     };
   }
 
   private async execute(
     invocationId: string,
-    mode: BrokerActionMode,
-  ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult>> {
-    if (!this.isReady()) return brokerUnavailable();
-    const expectedEffect = mode.startsWith("read") ? "read-only" : "write";
-    const expectedApproval = mode === "write" || mode === "read_with_approval";
-    const expectedStatus = expectedApproval ? "pending_approval" : "ready";
-    const executionApproval = expectedApproval ? "approved" : "not_required";
+    expectedEffect: "read-only" | "write",
+  ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult> | "not_runnable"> {
     const invocation = await this.access.getInvocation(invocationId);
-    if (!invocation || invocation.sideEffects !== expectedEffect) {
-      return failure("access_denied", "The connection invocation is invalid.");
+    // Cleanup may already have removed the row of an old approval's invocation.
+    if (!invocation) return "not_runnable";
+    if (invocation.sideEffects !== expectedEffect) {
+      return failure("invalid_input", "The connection invocation is invalid.");
     }
     const callerAppId = actionExecutionContext.getStore()?.callerAppId;
     if (callerAppId && callerAppId !== invocation.appId) {
-      return failure("access_denied", "The connection invocation belongs to another App.");
+      return failure("invalid_input", "The connection invocation belongs to another App.");
     }
-    if (invocation.status !== expectedStatus) {
-      return failure("access_denied", "The connection invocation is not runnable.");
-    }
-    const connection = this.findConnection(invocation.connectionId);
-    if (!connection) {
-      return await this.failUnclaimedInvocation(
-        invocation,
-        expectedStatus,
-        executionApproval,
-        "connection_not_found",
+    if (!this.isAppActive(invocation.appId)) {
+      await this.access.transitionInvocation(
+        invocation.id,
+        ["ready"],
+        "failed",
+        "capability_unavailable",
+        true,
       );
+      return appInactive();
     }
-    const supported = this.supportedOperations(connection, invocation.identity);
-    if (!supported.ok) {
-      return await this.failUnclaimedInvocation(
-        invocation,
-        expectedStatus,
-        executionApproval,
-        supported.error.code,
-      );
-    }
-    const descriptor = supported.value.find((entry) => entry.name === invocation.operation);
-    if (!descriptor || descriptor.appAccess?.sideEffects !== expectedEffect) {
-      return await this.failUnclaimedInvocation(
-        invocation,
-        expectedStatus,
-        executionApproval,
-        "operation_not_found",
-      );
-    }
-    const grantBeforeClaim = await this.registry.grantOf(connection.id);
-    if (!grantBeforeClaim || grantBeforeClaim.state === "unauthorized") {
-      return await this.failUnclaimedInvocation(
-        invocation,
-        expectedStatus,
-        executionApproval,
-        "authorization_required",
-      );
-    }
-    if (grantBeforeClaim.state === "degraded") {
-      return await this.failUnclaimedInvocation(
-        invocation,
-        expectedStatus,
-        executionApproval,
-        "connection_unhealthy",
-      );
-    }
-    const claimed = this.access.claimInvocationWithPolicy(
-      invocation,
-      expectedStatus,
-      expectedApproval ? "required" : "not_required",
-    );
-    if (!claimed) {
-      return await this.failUnclaimedInvocation(
-        invocation,
-        expectedStatus,
-        executionApproval,
-        "access_denied",
-        "Connection access changed before execution.",
-      );
+    if (!(await this.access.transitionInvocation(invocation.id, ["ready"], "running"))) {
+      return "not_runnable";
     }
     const fail = (code: AppConnectionErrorBody["code"], retryable = false) =>
-      this.failInvocation(invocation, code, retryable, executionApproval);
-    const policy = await this.access.get(
-      invocation.appId,
-      invocation.connectionId,
-      invocation.identity,
-      invocation.operation,
-    );
-    if (!policy) return await fail("access_denied");
-    const validation = this.validateInput(descriptor, invocation.input);
-    if (!validation.ok) return await fail(validation.error.code);
-    const constrained = enforceConstraints(invocation.input, policy.constraints);
-    if (!constrained.ok) return await fail(constrained.error.code);
-    const grant = await this.registry.grantOf(connection.id);
-    if (!grant || grant.state === "unauthorized") {
-      return await fail("authorization_required");
-    }
-    if (grant.state === "degraded") {
-      return await fail("connection_unhealthy");
-    }
+      this.failInvocation(invocation, code, retryable);
+    const connection = this.findConnection(invocation.connectionId);
+    if (!connection) return await fail("connection_not_found");
     const actStatus = describeAct(connection);
     if (actStatus.state !== "available") {
       const code =
@@ -666,51 +447,26 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     if (!live?.appAccess || live.appAccess.sideEffects !== expectedEffect) {
       return await fail("operation_not_found");
     }
-    if (
-      !this.access.isInvocationPolicyCurrent(
-        invocation,
-        expectedApproval ? "required" : "not_required",
-      )
-    ) {
-      return await fail("access_denied");
-    }
     try {
       const data = await act.invoke({
         operation: invocation.operation,
         input: invocation.input,
         ...(expectedEffect === "write" ? { requestId: invocation.id } : {}),
       });
-      if (expectedEffect === "read-only") {
-        const currentGrant = await this.registry.grantOf(connection.id);
-        if (
-          !currentGrant ||
-          currentGrant.state !== "authorized" ||
-          currentGrant.grantEpoch !== grant.grantEpoch ||
-          !this.access.isInvocationPolicyCurrent(
-            invocation,
-            expectedApproval ? "required" : "not_required",
-          )
-        ) {
-          return await fail("access_denied");
-        }
+      // The App may have been disabled or removed while the provider answered.
+      // A read result must not reach it then; a write already happened.
+      if (expectedEffect === "read-only" && !this.isAppActive(invocation.appId)) {
+        return await fail("capability_unavailable");
       }
       const output = serializeBounded(data ?? null, MAX_OUTPUT_BYTES);
-      if (!output.ok) {
-        if (expectedEffect === "read-only") return await fail("provider_error");
-        await this.access.updateInvocation(invocation.id, "succeeded", null, true);
-        await this.audit(invocation, executionApproval, "succeeded");
-        return { ok: true, value: { status: "ok", executionId: invocation.id } };
-      }
+      if (!output.ok && expectedEffect === "read-only") return await fail("provider_error");
       await this.access.updateInvocation(invocation.id, "succeeded", null, true);
-      await this.audit(invocation, executionApproval, "succeeded");
       return {
         ok: true,
         value: {
           status: "ok",
           executionId: invocation.id,
-          ...(data === undefined || (expectedApproval && expectedEffect === "write")
-            ? {}
-            : { data: JSON.parse(output.value) }),
+          ...(data === undefined || !output.ok ? {} : { data: JSON.parse(output.value) }),
         },
       };
     } catch (error) {
@@ -721,7 +477,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
           "outcome_unknown",
           true,
         );
-        await this.audit(invocation, executionApproval, "outcome_unknown");
         return { ok: true, value: { status: "outcome_unknown", executionId: invocation.id } };
       }
       if (error instanceof ProviderOperationError) {
@@ -729,7 +484,6 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
           invocation,
           "provider_error",
           error.retryable,
-          executionApproval,
           messageFor("provider_error"),
           error.reason,
         );
@@ -742,81 +496,11 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     invocation: AppConnectionInvocationRecord,
     code: AppConnectionErrorBody["code"],
     retryable = false,
-    approval: "not_required" | "approved" = "not_required",
     message = messageFor(code),
     reason?: string,
   ): Promise<AppConnectionBrokerResult<never>> {
     await this.access.updateInvocation(invocation.id, "failed", code, true);
-    await this.audit(invocation, approval, code);
     return failure(code, message, retryable, reason);
-  }
-
-  private async failUnclaimedInvocation(
-    invocation: AppConnectionInvocationRecord,
-    expectedStatus: "ready" | "pending_approval",
-    approval: "not_required" | "approved",
-    code: AppConnectionErrorBody["code"],
-    message = messageFor(code),
-  ): Promise<AppConnectionBrokerResult<never>> {
-    const failed = await this.access.transitionInvocation(
-      invocation.id,
-      [expectedStatus],
-      "failed",
-      code,
-      true,
-    );
-    if (!failed) return failure("access_denied", "The connection invocation is not runnable.");
-    await this.audit(invocation, approval, code);
-    return failure(code, message);
-  }
-
-  private async preview(args: Record<string, unknown>) {
-    const invocation =
-      typeof args.invocationId === "string"
-        ? await this.access.getInvocation(args.invocationId)
-        : null;
-    if (!invocation) {
-      return {
-        kind: "generic" as const,
-        title: "Allow App connection operation",
-        summary: "An App wants to use a connection.",
-      };
-    }
-    const connection = this.findConnection(invocation.connectionId);
-    const operation = connection ? this.supportedOperations(connection, invocation.identity) : null;
-    const descriptor = operation?.ok
-      ? operation.value.find((entry) => entry.name === invocation.operation)
-      : null;
-    const declared = descriptor?.appAccess?.approvalPreview;
-    const declaredFields = (declared?.fields ?? []).slice(0, 8).flatMap((field) => {
-      const label = clip(field.label, 80);
-      const resolved = resolvePointer(invocation.input, field.inputPointer);
-      if (resolved.found && resolved.value !== undefined) {
-        return [{ label, value: previewValue(resolved.value) }];
-      }
-      if (invocation.input !== null) {
-        const meta = previewFieldMeta(descriptor?.inputSchema, field.inputPointer);
-        if (meta.hasDefault) return [{ label, value: previewValue(meta.defaultValue) }];
-        if (meta.optional) return [];
-      }
-      return [{ label, value: "Unavailable" }];
-    });
-    const fields = [
-      { label: "App", value: invocation.appId },
-      { label: "Connection", value: connection?.label ?? invocation.connectionId },
-      { label: "Identity", value: invocation.identity },
-      { label: "Operation", value: invocation.operation },
-      ...declaredFields,
-    ];
-    return {
-      kind: "generic" as const,
-      title: "Allow App connection operation",
-      summary: clip(
-        declared?.summary ?? `${invocation.appId} wants to run ${invocation.operation}.`,
-        240,
-      ),
-      fields,
-    };
   }
 
   private duplicate(
@@ -835,30 +519,19 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     if (invocation.status === "outcome_unknown") {
       return { ok: true, value: { status: "outcome_unknown", executionId: invocation.id } };
     }
-    if (invocation.status === "pending_approval") {
-      return failure("request_in_progress", "The original request is awaiting approval.");
-    }
-    if (invocation.status === "ready" || invocation.status === "running") {
-      return failure("request_in_progress", "The original request is still in progress.", true);
-    }
-    if (
-      invocation.status === "succeeded" ||
-      invocation.status === "failed" ||
-      invocation.status === "rejected"
-    ) {
+    if (invocation.status === "succeeded" || invocation.status === "failed") {
+      const errorCode = invocation.errorCode ? supportedErrorCode(invocation.errorCode) : undefined;
       return {
         ok: true,
         value: {
           status: "duplicate",
           executionId: invocation.id,
           outcome: invocation.status === "succeeded" ? "succeeded" : "failed",
-          ...(invocation.errorCode
-            ? { errorCode: invocation.errorCode as AppConnectionErrorBody["code"] }
-            : {}),
+          ...(errorCode ? { errorCode } : {}),
         },
       };
     }
-    return failure("outcome_unknown", "The original request has not reached a final outcome.");
+    return failure("request_in_progress", "The original request is still in progress.", true);
   }
 
   private supportedOperations(
@@ -870,14 +543,10 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
 
   private async finishEngineFailure(
     invocation: AppConnectionInvocationRecord,
-    approval: "not_required" | "pending",
   ): Promise<AppConnectionBrokerResult<AppConnectionInvokeResult>> {
     const current = await this.access.getInvocation(invocation.id);
-    if (
-      invocation.sideEffects === "write" &&
-      (current?.status === "running" || current?.status === "outcome_unknown")
-    ) {
-      if (current.status === "running") {
+    if (invocation.sideEffects === "write") {
+      if (current?.status === "running") {
         await this.access.transitionInvocation(
           invocation.id,
           ["running"],
@@ -885,22 +554,23 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
           "outcome_unknown",
           true,
         );
-        await this.audit(invocation, approval, "outcome_unknown");
+        return { ok: true, value: { status: "outcome_unknown", executionId: invocation.id } };
       }
-      return { ok: true, value: { status: "outcome_unknown", executionId: invocation.id } };
-    }
-    if (invocation.sideEffects === "write" && current?.status === "succeeded") {
-      return { ok: true, value: { status: "ok", executionId: invocation.id } };
+      if (current?.status === "outcome_unknown") {
+        return { ok: true, value: { status: "outcome_unknown", executionId: invocation.id } };
+      }
+      if (current?.status === "succeeded") {
+        return { ok: true, value: { status: "ok", executionId: invocation.id } };
+      }
     }
     const code = invocation.sideEffects === "write" ? "capability_unavailable" : "provider_error";
-    const failed = await this.access.transitionInvocation(
+    await this.access.transitionInvocation(
       invocation.id,
-      ["ready", "pending_approval", "running"],
+      ["ready", "running"],
       "failed",
       code,
       true,
     );
-    if (failed) await this.audit(invocation, approval, code);
     return failure(
       code,
       "The connection operation could not complete.",
@@ -957,38 +627,16 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     return this.registry.all().find((connection) => connection.id === id) ?? null;
   }
 
-  private async audit(
-    invocation: AppConnectionInvocationRecord,
-    approval: "not_required" | "pending" | "approved" | "rejected",
-    status: string,
-  ): Promise<void> {
-    await this.access.appendAudit({
-      appId: invocation.appId,
-      connectionId: invocation.connectionId,
-      identity: invocation.identity,
-      operation: invocation.operation,
-      accessRevision: invocation.accessRevision,
-      approval,
-      executionId: invocation.id,
-      requestIdHash: invocation.requestIdHash,
-      status,
-    });
-  }
-
-  private takeInvokeSlot(appId: string): { allowed: boolean; auditDenial: boolean } {
+  private takeInvokeSlot(appId: string): boolean {
     const now = this.now();
     const window = this.invokeWindows.get(appId);
     if (!window || now - window.startedAt >= this.rateWindowMs) {
-      this.invokeWindows.set(appId, { startedAt: now, count: 1, denialAudited: false });
-      return { allowed: true, auditDenial: false };
+      this.invokeWindows.set(appId, { startedAt: now, count: 1 });
+      return true;
     }
-    if (window.count >= this.invokeLimit) {
-      if (window.denialAudited) return { allowed: false, auditDenial: false };
-      window.denialAudited = true;
-      return { allowed: false, auditDenial: true };
-    }
+    if (window.count >= this.invokeLimit) return false;
     window.count += 1;
-    return { allowed: true, auditDenial: false };
+    return true;
   }
 }
 
@@ -1004,16 +652,13 @@ export function appAccessibleOperations(
   if (descriptor.grant !== identity) {
     return failure("identity_not_found", "The identity cannot be isolated for App access.");
   }
-  const operations = descriptor.capabilities.actor.operations ?? [];
-  return {
-    ok: true,
-    value: operations.filter(
-      (operation) =>
-        operation.appAccess &&
-        (operation.appAccess.sideEffects === "read-only" ||
-          operation.appAccess.approvalPreview !== undefined),
-    ),
-  };
+  const operations = (descriptor.capabilities.actor.operations ?? []).filter(
+    (operation) => operation.appAccess !== undefined,
+  );
+  if (operations.length === 0) {
+    return failure("capability_unavailable", "This connection offers Apps no operations.");
+  }
+  return { ok: true, value: operations };
 }
 
 function summary(connection: Connection, identity: string) {
@@ -1029,35 +674,6 @@ function summary(connection: Connection, identity: string) {
           ? ("broken" as const)
           : ("not_connected" as const),
   };
-}
-
-function actionFor(
-  sideEffects: "read-only" | "write",
-  approval: "required" | "not_required",
-): string {
-  if (sideEffects === "read-only") {
-    return approval === "required" ? APP_CONNECTION_READ_APPROVAL_ACTION : READ_ACTION;
-  }
-  return approval === "required" ? APP_CONNECTION_WRITE_ACTION : APPROVED_WRITE_ACTION;
-}
-
-function clip(value: string, limit: number): string {
-  return value.length <= limit ? value : `${value.slice(0, limit - 1)}…`;
-}
-
-function previewValue(value: unknown): string {
-  if (typeof value === "string") return clip(value, 500);
-  if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
-    return clip(value.join(", "), 500);
-  }
-  if (typeof value === "number" || typeof value === "boolean" || value === null) {
-    return String(value);
-  }
-  try {
-    return clip(JSON.stringify(canonicalJson(value)) ?? "Unavailable", 500);
-  } catch {
-    return "Unavailable";
-  }
 }
 
 export function describeAct(connection: Connection): AppConnectionDescription["act"] {
@@ -1079,28 +695,12 @@ function compactProfile(profile: ProfileDisplay) {
   };
 }
 
-function isActive(policy: AppConnectionAccessRecord, now = new Date()): boolean {
-  return !policy.revokedAt && (!policy.expiresAt || policy.expiresAt > now);
-}
-
-function policyMatchesGrant(policy: AppConnectionAccessRecord, grant: GrantValue | null): boolean {
-  return Boolean(
-    grant &&
-      ((grant.grantEpoch && policy.grantEpoch === grant.grantEpoch) ||
-        (grant.state === "unauthorized" && !grant.grantEpoch)),
-  );
-}
-
 function validRequestId(value: string | undefined): value is string {
   return typeof value === "string" && value.length >= 8 && value.length <= 200;
 }
 
 function validKey(value: string): boolean {
   return value.length >= 1 && value.length <= 200;
-}
-
-function auditKey(value: string): string {
-  return validKey(value) ? value : "<invalid>";
 }
 
 function digest(value: string): string {
@@ -1153,76 +753,6 @@ function canonicalJson(value: unknown, seen = new Set<object>()): unknown {
   }
 }
 
-function enforceConstraints(
-  input: unknown,
-  constraints: AppConnectionResourceConstraint[],
-): AppConnectionBrokerResult<true> {
-  for (const constraint of constraints) {
-    const resolved = resolvePointer(input, constraint.inputPointer);
-    if (!resolved.found || !isConstraintValue(resolved.value)) {
-      return failure(
-        "resource_unresolved",
-        `The resource at ${constraint.inputPointer} cannot be determined.`,
-      );
-    }
-    if (!constraint.allowedValues.includes(resolved.value)) {
-      return failure("resource_denied", "The operation targets a resource outside its grant.");
-    }
-  }
-  return { ok: true, value: true };
-}
-
-function resolvePointer(value: unknown, pointer: string): { found: boolean; value?: unknown } {
-  if (pointer === "") return { found: true, value };
-  if (!pointer.startsWith("/")) return { found: false };
-  let current = value;
-  for (const raw of pointer.slice(1).split("/")) {
-    const key = raw.replaceAll("~1", "/").replaceAll("~0", "~");
-    if (typeof current !== "object" || current === null || !(key in current)) {
-      return { found: false };
-    }
-    current = (current as Record<string, unknown>)[key];
-  }
-  return { found: true, value: current };
-}
-
-function previewFieldMeta(
-  schema: Record<string, unknown> | undefined,
-  pointer: string,
-): { hasDefault: boolean; defaultValue?: unknown; optional: boolean } {
-  if (!schema || !pointer.startsWith("/")) return { hasDefault: false, optional: false };
-  const segments = pointer
-    .slice(1)
-    .split("/")
-    .map((raw) => raw.replaceAll("~1", "/").replaceAll("~0", "~"));
-  let current: unknown = schema;
-  let optional = false;
-  for (const key of segments) {
-    if (typeof current !== "object" || current === null) {
-      return { hasDefault: false, optional: false };
-    }
-    const obj = current as Record<string, unknown>;
-    const properties = obj.properties;
-    if (typeof properties !== "object" || properties === null || !(key in properties)) {
-      return { hasDefault: false, optional: false };
-    }
-    const required = Array.isArray(obj.required) ? obj.required : [];
-    if (!required.includes(key)) optional = true;
-    current = (properties as Record<string, unknown>)[key];
-  }
-  if (typeof current === "object" && current !== null && "default" in current) {
-    const defaultValue = (current as Record<string, unknown>).default;
-    if (defaultValue !== undefined) {
-      return { hasDefault: true, defaultValue, optional };
-    }
-  }
-  return { hasDefault: false, optional };
-}
-
-function isConstraintValue(value: unknown): value is string | number | boolean {
-  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
-}
-
 function parsePage(input: {
   cursor?: string;
   limit?: number;
@@ -1270,25 +800,29 @@ function isBrokerResult(
   );
 }
 
+const ERROR_MESSAGES: Record<AppConnectionErrorBody["code"], string> = {
+  connection_not_found: "The connection is unavailable.",
+  identity_not_found: "The identity is unavailable.",
+  operation_not_found: "The operation is unavailable.",
+  capability_unavailable: "The connection cannot run operations.",
+  authorization_required: "The connection needs authorization.",
+  connection_unhealthy: "The connection is unhealthy.",
+  invalid_input: "The operation input is invalid.",
+  request_id_required: "The write operation requires a request id.",
+  request_id_conflict: "The request id belongs to another request.",
+  request_in_progress: "The original request is still in progress.",
+  rate_limited: "The App connection rate limit was reached.",
+  outcome_unknown: "The write outcome is unknown and will not be retried.",
+  provider_error: "The connection provider rejected the operation.",
+};
+
 function messageFor(code: AppConnectionErrorBody["code"]): string {
-  const messages: Record<AppConnectionErrorBody["code"], string> = {
-    access_denied: "The App is not allowed to run this operation.",
-    connection_not_found: "The connection is unavailable.",
-    identity_not_found: "The identity is unavailable.",
-    operation_not_found: "The operation is unavailable.",
-    capability_unavailable: "The connection cannot run operations.",
-    authorization_required: "The connection needs authorization.",
-    connection_unhealthy: "The connection is unhealthy.",
-    invalid_input: "The operation input is invalid.",
-    resource_denied: "The operation targets a resource outside its grant.",
-    resource_unresolved: "The operation resource cannot be determined.",
-    request_id_required: "The write operation requires a request id.",
-    request_id_conflict: "The request id belongs to another request.",
-    request_in_progress: "The original request is still in progress.",
-    rate_limited: "The App connection rate limit was reached.",
-    approval_rejected: "The guardian rejected the operation.",
-    outcome_unknown: "The write outcome is unknown and will not be retried.",
-    provider_error: "The connection provider rejected the operation.",
-  };
-  return messages[code];
+  return ERROR_MESSAGES[code];
+}
+
+/** Maps a stored error code, which may predate the current SDK, to one the SDK knows. */
+function supportedErrorCode(code: string): AppConnectionErrorBody["code"] {
+  return Object.hasOwn(ERROR_MESSAGES, code)
+    ? (code as AppConnectionErrorBody["code"])
+    : "capability_unavailable";
 }

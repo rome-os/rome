@@ -36,7 +36,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -94,6 +93,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
 import cc.romeos.mobile.net.Http
@@ -117,7 +117,9 @@ import okhttp3.Request
 /** Opens pictures full screen: a gallery, and the page to start at. `PictureViewerHost` provides it. */
 val LocalPictureViewer = staticCompositionLocalOf<(List<Picture>, Int) -> Unit> { { _, _ -> } }
 
-private class ViewerOpen(val pictures: List<Picture>, val start: Int)
+private class ViewerOpen(val pictures: List<Picture>, val start: Int) {
+    val hold = DraftStore.holdPictures(pictures)
+}
 
 /** Holds the picture viewer for everything in `content`, which opens it through `LocalPictureViewer`. */
 @Composable
@@ -125,11 +127,22 @@ fun PictureViewerHost(content: @Composable () -> Unit) {
     var open by remember { mutableStateOf<ViewerOpen?>(null) }
     val show = remember {
         { pictures: List<Picture>, start: Int ->
-            if (pictures.isNotEmpty()) open = ViewerOpen(pictures, start.coerceIn(0, pictures.lastIndex))
+            if (pictures.isNotEmpty()) {
+                val previous = open
+                open = ViewerOpen(pictures, start.coerceIn(0, pictures.lastIndex))
+                previous?.hold?.close()
+            }
+            Unit
         }
     }
     CompositionLocalProvider(LocalPictureViewer provides show, content = content)
-    open?.let { PictureViewer(it.pictures, it.start, onClose = { open = null }) }
+    DisposableEffect(Unit) { onDispose { open?.hold?.close() } }
+    open?.let { gallery ->
+        PictureViewer(gallery.pictures, gallery.start, onClose = {
+            gallery.hold.close()
+            open = null
+        })
+    }
 }
 
 /**
@@ -158,13 +171,13 @@ private data class PageState(val drawn: Boolean, val largeSize: Long?)
  * As ios/Rome/Features/Chat/Images.swift `PhotoViewer`.
  */
 @Composable
-private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Unit) {
+internal fun PictureViewer(pictures: List<Picture>, start: Int, download: FilePreview? = null, onClose: () -> Unit) {
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         val onFill = pictures.getOrNull(start)?.onFill == true
-        val backdrop = if (onFill) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Black
+        val backdrop = if (onFill) surfaceColors().fill else Color.Black
         HideStatusBar(lightNavigation = onFill && backdrop.luminance() > 0.5f)
         val context = LocalContext.current
         val density = LocalDensity.current
@@ -187,7 +200,14 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
         // The files earlier shares left; a share in progress elsewhere has had its time.
         LaunchedEffect(Unit) { withContext(Dispatchers.IO) { PictureFiles.folder(context).deleteRecursively() } }
 
+        fun sendFile(item: FilePreview, share: Boolean) {
+            openInApp(context, item.source, item.file, share)?.let(say)
+        }
         val share: (Int) -> Unit = share@{ index ->
+            if (download != null) {
+                sendFile(download, share = true)
+                return@share
+            }
             if (sharing != null) return@share
             sharing = index
             scope.launch {
@@ -237,6 +257,7 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
                     current = index == pager.currentPage,
                     wantsOriginal = index in wantsOriginal,
                     onState = { pages[index] = it },
+                    openOriginal = download?.let { item -> { sendFile(item, share = false) } },
                     onZoomed = { zoomed = it },
                 )
             }
@@ -258,7 +279,7 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
                                 CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                             }
                         }
-                    } else if (page?.drawn == true) {
+                    } else if (page?.drawn == true || download != null) {
                         ViewerButton(RomeIcons.Share, stringResource(R.string.share)) { share(current) }
                     }
                 }
@@ -352,10 +373,10 @@ private fun ViewerPage(
     current: Boolean,
     wantsOriginal: Boolean,
     onState: (PageState) -> Unit,
+    openOriginal: (() -> Unit)?,
     onZoomed: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val address = remember(picture, origin) { Pictures.address(picture.link, origin, null) }
     val instance = origin != null && Pictures.isInstance(address, origin)
     var head by remember(address) { mutableStateOf<PictureFiles.Head?>(null) }
@@ -391,35 +412,11 @@ private fun ViewerPage(
             .fillMaxSize()
             // A diagram keeps 16 dp of its fill around it, as on iOS.
             .then(if (picture.onFill) Modifier.padding(16.dp) else Modifier)
-            .onSizeChanged { zoom.size = it }
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { point -> scope.launch { zoom.toggle(point) } }) }
-            .pointerInput(Unit) {
-                // Two fingers zoom; one moves a zoomed picture. A single finger on an
-                // unzoomed picture is left to the pager and to swipe-down.
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent()
-                        if (event.changes.count { it.pressed } >= 2 || zoom.zoomed) {
-                            val change = event.calculateZoom()
-                            val pan = event.calculatePan()
-                            if (change != 1f || pan != Offset.Zero) {
-                                zoom.transform(event.calculateCentroid(useCurrent = false), pan, change)
-                                event.changes.forEach { if (it.positionChanged()) it.consume() }
-                            }
-                        }
-                    } while (event.changes.any { it.pressed })
-                }
-            },
+            .zoomGestures(zoom),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.fillMaxSize().graphicsLayer {
-                scaleX = zoom.scale
-                scaleY = zoom.scale
-                translationX = zoom.offset.x
-                translationY = zoom.offset.y
-            },
+            Modifier.fillMaxSize().zoomLayer(zoom),
         ) {
             if (shown != src) {
                 AsyncImage(model = shown ?: picture.thumb, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
@@ -442,6 +439,13 @@ private fun ViewerPage(
             }
         }
         when {
+            failed && openOriginal != null -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(stringResource(R.string.preview_unavailable), color = Color.White)
+                Pill(stringResource(R.string.open_in_another_app), openOriginal)
+            }
             failed -> Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp)) {
                 Pill(stringResource(R.string.try_again)) {
                     failed = false
@@ -457,9 +461,42 @@ private fun ViewerPage(
     }
 }
 
+@Composable
+internal fun Modifier.zoomGestures(zoom: Zoom): Modifier {
+    val scope = rememberCoroutineScope()
+    return this
+        .onSizeChanged { zoom.size = it }
+        .pointerInput(Unit) { detectTapGestures(onDoubleTap = { point -> scope.launch { zoom.toggle(point) } }) }
+        .pointerInput(Unit) {
+            // Two fingers zoom; one moves a zoomed picture. A single finger on an
+            // unzoomed picture is left to the pager and to swipe-down.
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                do {
+                    val event = awaitPointerEvent()
+                    if (event.changes.count { it.pressed } >= 2 || zoom.zoomed) {
+                        val change = event.calculateZoom()
+                        val pan = event.calculatePan()
+                        if (change != 1f || pan != Offset.Zero) {
+                            zoom.transform(event.calculateCentroid(useCurrent = false), pan, change)
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+}
+
+internal fun Modifier.zoomLayer(zoom: Zoom): Modifier = graphicsLayer {
+    scaleX = zoom.scale
+    scaleY = zoom.scale
+    translationX = zoom.offset.x
+    translationY = zoom.offset.y
+}
+
 /** A page's zoom: 1× to 4× about where the fingers are, held so the picture never leaves its edges. */
 @Stable
-private class Zoom {
+internal class Zoom {
     var scale by mutableFloatStateOf(1f)
         private set
     var offset by mutableStateOf(Offset.Zero)
@@ -549,11 +586,15 @@ private object PictureFiles {
         val download = File(dir, "download")
         val address = Pictures.address(picture.link, origin, null)
         val declared: String?
-        // A file on the phone only when it is a diagram the app drew; any other link a reply holds is refused.
-        val ownFile = address.startsWith("file:") && android.net.Uri.parse(address).path?.let { DiagramRenderer.owns(context, File(it)) } == true
-        if (address.startsWith("file:") && !ownFile) throw java.io.IOException("not a diagram")
-        if (address.startsWith("content:") || ownFile) {
+        val picked = picture.picked
+        if (picked != null) {
+            declared = picked.mimeType
+            if (!copy(picked.content.inputStream(), download)) return@withContext null
+        } else if (address.startsWith("content:") || address.startsWith("file:")) {
             val uri = android.net.Uri.parse(address)
+            if (address.startsWith("file:") && uri.path?.let { DiagramRenderer.owns(context, File(it)) } != true) {
+                throw java.io.IOException("not a diagram")
+            }
             declared = context.contentResolver.getType(uri)
             val input = context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("unreadable")
             if (!copy(input, download)) return@withContext null

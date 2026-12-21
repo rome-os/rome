@@ -8,7 +8,8 @@ import cc.romeos.mobile.net.TaskGroup
 import cc.romeos.mobile.net.TaskRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,8 +49,6 @@ class TaskListStore(
     val state: StateFlow<TaskListState> = _state.asStateFlow()
 
     private var subscription: Any? = null
-    private var reading: Job? = null
-    private var readAgain = false
     /** The groups as the last read gave them, before older ended pages join. */
     private var firstPage: List<TaskGroup> = emptyList()
     /** Older ended rows read with Show more, and where the next page starts (null: none read yet). */
@@ -79,32 +78,28 @@ class TaskListStore(
         subscription = null
     }
 
-    /** Reads the list; a read asked for during one runs once after it. Returns the read, which ends with that one. */
-    fun read(): Job {
-        reading?.takeIf { it.isActive }?.let {
-            readAgain = true
-            return it
+    private val reads = ListReads(scope, ::load)
+    fun read(): Deferred<Boolean> = reads.read()
+
+    private suspend fun load(): Boolean {
+        _state.update { it.copy(failed = false) }
+        try {
+            val groups = api.taskList(chatId)
+            // A first Ended page that moved starts Show more over from the new one.
+            if (firstEndedKeys(groups) != firstEndedKeys(firstPage)) {
+                endedGeneration++
+                olderEnded = emptyList()
+                olderCursor = null
+                olderRead = false
+            }
+            firstPage = groups
+            publish()
+            return true
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            _state.update { it.copy(failed = true) }
+            return false
         }
-        return scope.launch {
-            do {
-                readAgain = false
-                try {
-                    val groups = api.taskList(chatId)
-                    // A first Ended page that moved starts Show more over from the new one.
-                    if (firstEndedKeys(groups) != firstEndedKeys(firstPage)) {
-                        endedGeneration++
-                        olderEnded = emptyList()
-                        olderCursor = null
-                        olderRead = false
-                    }
-                    firstPage = groups
-                    publish()
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    _state.update { it.copy(failed = !it.loaded) }
-                }
-            } while (readAgain)
-        }.also { reading = it }
     }
 
     /** The next page of ended rows. */
@@ -166,8 +161,7 @@ class TaskListStore(
                     }
                 }
             }.isSuccess
-            read()
-            reading?.join()
+            read().join()
             _state.update { it.copy(pending = it.pending - key, notice = if (ok) it.notice else action) }
             if (!ok) {
                 delay(3_000)
@@ -245,14 +239,40 @@ class OutputsStore(
         subscription = null
     }
 
-    /** Reads the outputs; returns the read. */
-    fun read(): Job = scope.launch {
+    private val reads = ListReads(scope, ::load)
+    fun read(): Deferred<Boolean> = reads.read()
+
+    private suspend fun load(): Boolean {
+        _state.update { it.copy(failed = false) }
         try {
             val reply = api.outputs(chatId)
             _state.value = State(reply.outputs, reply.indexing, loaded = true)
+            return true
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            _state.update { it.copy(failed = !it.loaded) }
+            _state.update { it.copy(failed = true) }
+            return false
         }
+    }
+}
+
+/** A change can arrive during a read. Read once more for all such changes and report the final result to a pull. */
+private class ListReads(private val scope: CoroutineScope, private val load: suspend () -> Boolean) {
+    private var reading: Deferred<Boolean>? = null
+    private var readAgain = false
+
+    fun read(): Deferred<Boolean> {
+        reading?.takeIf { it.isActive }?.let {
+            readAgain = true
+            return it
+        }
+        return scope.async {
+            var success: Boolean
+            do {
+                readAgain = false
+                success = load()
+            } while (readAgain)
+            success
+        }.also { reading = it }
     }
 }

@@ -4,8 +4,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** How the phone opens a file a chat links to, by its name. */
 enum class FileOpening {
-    /** A picture. */
-    Picture,
+    Markdown, Text, Pdf, Audio, Video, Picture,
 
     /** Anything else another app opens. */
     View,
@@ -19,21 +18,47 @@ enum class FileOpening {
  * `link` is its `/api/...` route with its query, percent-encoded; `logicalPath`, a project or
  * memory path (`projects/…`, `memory/…`), which may name a folder: `/<its folder>/resolve` says.
  */
-data class LinkedFile(val link: String, val name: String, val logicalPath: String? = null) {
-    val opening: FileOpening
-        get() = when {
-            sharedOnly(name) -> FileOpening.Share
-            extension(name) in PICTURES -> FileOpening.Picture
-            else -> FileOpening.View
-        }
+data class LinkedFile(
+    val link: String,
+    val name: String,
+    val logicalPath: String? = null,
+    val mimeType: String? = null,
+    val fileKind: String? = null,
+) {
+    val mime: String? = mimeType?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+
+    val opening: FileOpening = classify(name.substringAfterLast('.', "").lowercase())
+
+    val streaming: Boolean get() = opening == FileOpening.Video || opening == FileOpening.Audio
+
+    private fun classify(ext: String): FileOpening = when {
+        ext in SHARE_ONLY || mime in ACTIVE_TYPES -> FileOpening.Share
+        ext == "md" || ext == "markdown" || mime == "text/markdown" -> FileOpening.Markdown
+        fileKind == "image" || mime?.startsWith("image/") == true || ext in PICTURES -> FileOpening.Picture
+        fileKind == "pdf" || mime == "application/pdf" || ext == "pdf" -> FileOpening.Pdf
+        fileKind == "video" || mime?.startsWith("video/") == true || ext in VIDEO -> FileOpening.Video
+        fileKind == "audio" || mime?.startsWith("audio/") == true || ext in AUDIO -> FileOpening.Audio
+        fileKind == "text" || mime?.startsWith("text/") == true || mime in TEXT_TYPES -> FileOpening.Text
+        ext in TEXT || name.lastIndexOf('.') <= 0 -> FileOpening.Text
+        else -> FileOpening.View
+    }
 
     companion object {
+        private val SHARE_ONLY = setOf("html", "htm", "svg", "xhtml")
+        private val ACTIVE_TYPES = setOf("text/html", "application/xhtml+xml", "image/svg+xml")
+        private val TEXT_TYPES = setOf("application/json", "application/xml", "application/yaml", "application/toml", "application/sql")
+
+        // Chat links carry no fileKind. Follow packages/api-types/src/file-kinds.ts for their names.
+        private val TEXT = setOf(
+            "bash", "bat", "c", "cc", "cfg", "cjs", "conf", "cpp", "css", "cs", "cts", "cxx", "csv", "dart",
+            "dockerfile", "env", "erl", "ex", "exs", "fish", "go", "gradle", "graphql", "h", "hpp", "ini", "ipynb",
+            "java", "js", "json", "jsonl", "jsx", "kt", "kts", "less", "log", "lua", "mdx", "mjs", "mts", "php",
+            "pl", "pm", "proto", "ps1", "py", "pyi", "r", "rb", "rs", "sass", "scala", "scss", "sh", "sql",
+            "svelte", "swift", "toml", "ts", "tsx", "tsv", "txt", "vue", "xml", "yaml", "yml", "zsh",
+        )
+        private val VIDEO = setOf("mov", "mp4", "m4v", "ogv", "webm", "mkv", "3gp", "avi")
+        private val AUDIO = setOf("aac", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav", "weba", "amr")
         private val PICTURES = setOf("apng", "avif", "gif", "jpeg", "jpg", "png", "webp", "heic", "heif", "bmp")
-
-        /** A page or a drawing goes only to the share sheet: opened, it would run. */
-        fun sharedOnly(name: String): Boolean = extension(name) in setOf("html", "htm", "svg", "xhtml")
-
-        private fun extension(name: String) = name.substringAfterLast('.', "").lowercase()
     }
 }
 
@@ -67,6 +92,14 @@ object TaskLinks {
     fun chatId(href: String?): String? {
         if (href == null || !href.startsWith(PREFIX)) return null
         return strictDecode(href.substring(PREFIX.length))?.takeIf { it.isNotEmpty() }
+    }
+
+    /** The href of a link to a task chat: its id percent-encoded as UTF-8 after [PREFIX], as iOS's `TaskLink.url` writes it. */
+    fun href(chatId: String): String = PREFIX + buildString {
+        for (byte in chatId.toByteArray(Charsets.UTF_8)) {
+            val c = byte.toInt() and 0xFF
+            if (c.toChar().let { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "-._~" }) append(c.toChar()) else append("%%%02X".format(c))
+        }
     }
 
     /** The task chats a Markdown text links to. */
@@ -108,6 +141,18 @@ object TaskLinks {
 }
 
 object ChatLinks {
+    /** Only server files can be opened from a bubble. A picked file can still have a local URI. */
+    fun attachment(upload: Upload): LinkedFile? {
+        if (!upload.link.startsWith("/api/assets/") && !upload.link.startsWith("/projects/")) return null
+        val file = (classify(upload.link, null) as? ChatLink.File)?.file ?: return null
+        // Keep the original name instead of the asset id, without changing the stored file type.
+        val name = upload.name
+        if (name.isBlank() || name == "." || name == ".." || '/' in name || '\\' in name) return file
+        if (name.encodeToByteArray().size > 255) return file
+        if (!name.substringAfterLast('.', "").equals(file.name.substringAfterLast('.', ""), ignoreCase = true)) return file
+        return file.copy(name = name)
+    }
+
     /**
      * Classifies a link a reply wrote, as the iOS app does (`AppLinks.chatLink`). A relative
      * link, as Markdown gives `/projects/…`, is on the instance, as is a full one to its origin.
@@ -115,7 +160,9 @@ object ChatLinks {
      * on the instance's disk, absolute or `file://`, is the project or memory file it names, else
      * a file the phone cannot open.
      */
-    fun classify(link: String, origin: String?): ChatLink {
+    fun classify(destination: String, origin: String?): ChatLink {
+        // The Markdown renderer keeps the angle brackets in [name](<path>).
+        val link = destination.removeSurrounding("<", ">")
         // The Concierge's link to a task chat is no page: the task chat opens.
         TaskLinks.chatId(link)?.let { return ChatLink.Task(it) }
         val home = origin?.toHttpUrlOrNull()
@@ -200,8 +247,10 @@ object ChatLinks {
                 out.write(hex)
                 i += 3
             } else {
-                out.write(c.toString().toByteArray(Charsets.UTF_8))
-                i += 1
+                // Keep surrogate pairs together when a path mixes Unicode and percent escapes.
+                val end = value.indexOf('%', i + 1).takeIf { it >= 0 } ?: value.length
+                out.write(value.substring(i, end).toByteArray(Charsets.UTF_8))
+                i = end
             }
         }
         return out.toString(Charsets.UTF_8.name())

@@ -13,12 +13,14 @@ class LastInstance(private val store: SecretStore) {
     /** The id of the Rome opened last. */
     var id: String?
         get() = store.get(KEY_ID)
-        set(value) = store.set(KEY_ID, value)
+        set(value) { store.set(KEY_ID, value) }
 
     /** Its record as Rome Cloud listed it when it last opened: name, origin and role. */
     var record: CloudInstance?
         get() = store.get(KEY_RECORD)?.let { runCatching { RomeJson.decodeFromString(CloudInstance.serializer(), it) }.getOrNull() }
-        set(value) = store.set(KEY_RECORD, value?.let { RomeJson.encodeToString(CloudInstance.serializer(), it) })
+        set(value) {
+            store.set(KEY_RECORD, value?.let { RomeJson.encodeToString(CloudInstance.serializer(), it) })
+        }
 
     /** The record a launch shows a preview of: the one opened last, running then, and the account's own. */
     fun cached(): CloudInstance? = record?.takeIf { it.id == id && it.isRunning && !it.isVisitor }

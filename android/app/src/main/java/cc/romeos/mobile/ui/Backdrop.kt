@@ -87,12 +87,12 @@ fun GlassSurface(
     content: @Composable () -> Unit,
 ) {
     val backdrop = LocalBackdrop.current
-    val veil = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.6f)
+    val veil = surfaceColors().glass
     Surface(
         shape = shape,
         color = if (backdrop == null) veil.compositeOver(MaterialTheme.colorScheme.background) else Color.Transparent,
         shadowElevation = shadowElevation,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(0.5.dp, surfaceColors().hair),
         modifier = modifier,
     ) {
         if (backdrop == null) {

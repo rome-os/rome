@@ -31,12 +31,6 @@ enum InstancePages {
         origin.appending(path: String(ConnectRunner.settingsConnectionsPath.dropFirst()))
     }
 
-    /// One kind's or one account's page in Settings → Connections, by the
-    /// kind's id or the account's.
-    static func connection(origin: URL, target: String) -> URL {
-        connections(origin: origin).appending(path: target)
-    }
-
     /// A routine's page, or the Routines list when there is no routine yet.
     static func routines(origin: URL, routineId: String? = nil) -> URL {
         let list = origin.appending(path: "routines")

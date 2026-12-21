@@ -290,6 +290,8 @@ const BEFORE_OFFERED = new Map<string, readonly ChatSettingField[]>([
 const BEFORE_CORE: readonly ChatSettingField[] = ["session.reset"];
 /** Kinds added after kinds declared their rules, which have no before. */
 const DECLARED_FROM_THE_START = new Set(["slack_app", "discord_app"]);
+/** Kinds that stopped offering a rule since, each covered by its own test. */
+const NARROWED_SINCE = new Set(["email"]);
 
 function beforeOffered(kind: string, place: "direct" | "group"): readonly ChatSettingField[] {
   return place === "direct" ? BEFORE_CORE : (BEFORE_OFFERED.get(kind) ?? BEFORE_CORE);
@@ -378,6 +380,28 @@ describe("chat rules", () => {
     }
   });
 
+  // An email thread is a direct message, so the Email page showed a group
+  // chats' default and an "Add chat" that had nothing to set.
+  it("offers no chat rules for email, whose every email still wakes the agent", () => {
+    const rules = everyKind().get("email")?.chatRules;
+    expect(rules?.offers).toEqual([]);
+    const stored = storedOf({ "session.reset": { mode: "none" } });
+    for (const place of ["direct", "group"] as const) {
+      const placed = chatRulesOf(rules!, place);
+      expect(placed.offers).toEqual([]);
+      const effective = effectiveChatRules(placed, stored);
+      // A reset stored before is ignored: the thread starts afresh after a week idle.
+      expect(effective["session.reset"]).toEqual(chatRuleDefaults()["session.reset"]);
+      expect(chatRules({ effective: asChatSettings(effective) } as ChatSettingsSnapshot)).toEqual(
+        expect.objectContaining({
+          replyRule: "all",
+          botMessages: "all",
+          whenOthersMentioned: "respond",
+        }),
+      );
+    }
+  });
+
   it("no kind both offers and fixes a rule, or names one twice", () => {
     for (const descriptor of everyKind().values()) {
       const rules = descriptor.chatRules;
@@ -398,7 +422,7 @@ describe("chat rules", () => {
     for (const descriptor of everyKind().values()) {
       if (!HEARS_MESSAGES(descriptor) || !descriptor.chatRules) continue;
       const kind = descriptor.connectionKind;
-      if (DECLARED_FROM_THE_START.has(kind)) continue;
+      if (DECLARED_FROM_THE_START.has(kind) || NARROWED_SINCE.has(kind)) continue;
       const rules = chatRulesOf(descriptor.chatRules, place);
       expect({ kind, offers: [...rules.offers].sort() }).toEqual({
         kind,

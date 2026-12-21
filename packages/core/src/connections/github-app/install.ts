@@ -405,7 +405,9 @@ export function githubAppSettings(install: GithubAppInstall): NeededSetting[] {
         ? "github-app.permissions.organization"
         : "github-app.permissions.personal",
       params: { login: account.login },
-      text: `Approve the new permissions for ${account.login}`,
+      text: account.organization
+        ? `An owner of ${account.login} approves its new permissions`
+        : `Approve the new permissions for ${account.login}`,
       url: account.settingsUrl,
     }));
 }

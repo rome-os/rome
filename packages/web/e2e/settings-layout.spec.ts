@@ -37,7 +37,7 @@ for (const width of [390, 1440]) {
       if (tab === "advanced") {
         // Developer settings is always open, so its switches show without a click.
         await expect(
-          page.getByRole("switch", { name: "Enable model selector in chat" }),
+          page.getByRole("switch", { name: "Show Claude and ChatGPT usage" }),
         ).toBeVisible();
       }
       await page.evaluate(() => document.fonts.ready);
@@ -88,7 +88,8 @@ for (const width of [320, 390]) {
       await page.goto("/settings/connections/github_app");
       const dialog = page.getByRole("dialog", { name: "Settings" });
       const summary = dialog.locator('[data-slot="card"]').filter({ hasText: "Rome Demo" });
-      await expect(summary.getByRole("button", { name: "Reconnect", exact: true })).toBeVisible();
+      await expect(summary).toBeVisible({ timeout: 30_000 });
+      await expect(summary.getByRole("button", { name: /^Reconnect/ })).toBeVisible();
       await expect(summary.getByRole("button", { name: "Disconnect", exact: true })).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       expect(

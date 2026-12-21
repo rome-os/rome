@@ -27,23 +27,22 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
     /// request named; nil from an instance that predates it, or for a kind
     /// it says nothing of.
     let about: ConnectionAbout?
-    /// Where accounts of the kind are connected and managed, when the
-    /// instance says this app cannot (`finishesOn`): the app then neither
-    /// connects nor disconnects one. Nil for every other kind, and from an
-    /// instance that predates it.
-    let managedElsewhere: Elsewhere?
-
-    /// Where a kind this app cannot connect is managed.
-    enum Elsewhere: String, Sendable {
-        /// The dashboard, which this app opens.
-        case web
-        /// The dashboard on a device apart from this phone.
-        case computer
-    }
+    /// Whether accounts of the kind are connected and managed on the web,
+    /// as the instance says when this app cannot finish connecting one
+    /// (`finishesOn`, `web` or `computer` alike): the app then neither
+    /// connects, reconnects nor disconnects one, and says to do it in a
+    /// browser. False for every other kind, and from an instance that
+    /// predates it.
+    let managedOnTheWeb: Bool
+    /// Whether connecting or reconnecting one also needs a device apart from
+    /// this phone (`finishesOn: "computer"`), as WhatsApp's QR code, which
+    /// WhatsApp on this phone scans. Managing one works in this phone's
+    /// browser.
+    let needsAComputer: Bool
 
     var id: String { kind }
 
-    init(kind: String, name: String, iconURLs: ConnectorIconURLs = ConnectorIconURLs(light: nil), origin: Origin = .rome, status: ConnectionStatus? = nil, connect: ConnectAction? = nil, otherWays: [ConnectionKind] = [], accounts: [ConnectionAccount] = [], about: ConnectionAbout? = nil, managedElsewhere: Elsewhere? = nil) {
+    init(kind: String, name: String, iconURLs: ConnectorIconURLs = ConnectorIconURLs(light: nil), origin: Origin = .rome, status: ConnectionStatus? = nil, connect: ConnectAction? = nil, otherWays: [ConnectionKind] = [], accounts: [ConnectionAccount] = [], about: ConnectionAbout? = nil, managedOnTheWeb: Bool = false, needsAComputer: Bool = false) {
         self.kind = kind
         self.name = name
         self.iconURLs = iconURLs
@@ -53,7 +52,8 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
         self.otherWays = otherWays
         self.accounts = accounts
         self.about = about
-        self.managedElsewhere = managedElsewhere
+        self.managedOnTheWeb = managedOnTheWeb
+        self.needsAComputer = needsAComputer
     }
 
     init?(json value: JSONValue) {
@@ -68,7 +68,10 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
         otherWays = (value["otherWays"]?.array ?? []).compactMap(ConnectionKind.init(json:))
         accounts = (value["accounts"]?.array ?? []).compactMap(ConnectionAccount.init(json:))
         about = value["about"].flatMap(ConnectionAbout.init(json:))
-        managedElsewhere = value["finishesOn"]?.string.flatMap(Elsewhere.init(rawValue:))
+        // A value this app does not know reads as no mark.
+        let finishesOn = value["finishesOn"]?.string
+        managedOnTheWeb = finishesOn == "web" || finishesOn == "computer"
+        needsAComputer = finishesOn == "computer"
     }
 }
 
@@ -108,8 +111,18 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
     /// What the account lets the agent do, for a kind whose lines name the
     /// account ("Reply when people message @rome_bot"); nil for every other.
     let about: ConnectionAbout?
+    /// The communities the account is in, such as the Discord servers Rome's
+    /// bot was added to, in the instance's order; empty for a kind that has
+    /// none, and from an instance that predates them.
+    let communities: [Community]
 
-    init(id: String, name: String? = nil, handle: String? = nil, status: ConnectionStatus = .working, reconnect: ConnectAction? = nil, checking: Bool = false, about: ConnectionAbout? = nil) {
+    /// A Discord server or the like, as its platform names it now.
+    struct Community: Identifiable, Equatable, Sendable {
+        let id: String
+        let name: String
+    }
+
+    init(id: String, name: String? = nil, handle: String? = nil, status: ConnectionStatus = .working, reconnect: ConnectAction? = nil, checking: Bool = false, about: ConnectionAbout? = nil, communities: [Community] = []) {
         self.id = id
         self.name = name
         self.handle = handle
@@ -117,6 +130,7 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
         self.reconnect = reconnect
         self.checking = checking
         self.about = about
+        self.communities = communities
     }
 
     init?(json value: JSONValue) {
@@ -128,10 +142,19 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
         reconnect = value["reconnect"].flatMap(ConnectAction.init(json:))
         checking = value["checking"]?.bool ?? false
         about = value["about"].flatMap(ConnectionAbout.init(json:))
+        communities = (value["communities"]?.array ?? []).compactMap { community in
+            guard let id = community["id"]?.string, let name = community["name"]?.string, !name.isEmpty else { return nil }
+            return Community(id: id, name: name)
+        }
     }
 
-    /// How a person tells it apart: its handle, else its name.
-    var label: String? { handle ?? name }
+    /// How a person tells it apart: the communities it is in, else its
+    /// handle, else its name. Rome's Discord bot is told apart by its
+    /// servers, not by the bot's own name, which is the same on every Rome.
+    var label: String? {
+        if !communities.isEmpty { return communities.map(\.name).joined(separator: ", ") }
+        return handle ?? name
+    }
 }
 
 /// How a connection stands, and so the one step that fixes it: none, a

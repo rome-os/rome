@@ -256,18 +256,6 @@ export async function disconnectAccount(accountId: string): Promise<TeardownResu
   return teardown(`/api/connections/${encodeURIComponent(accountId)}`);
 }
 
-/** Revoke the grant — the registry-native disconnect. The transport relocks
- *  and custody artifacts clear off the transition. The connection ends with
- *  it, whatever its kind, and a later connect makes a new one. */
-export async function revokeConnectionGrant(
-  connectionId: string,
-  grant: string,
-): Promise<TeardownResult> {
-  return teardown(
-    `/api/connections/${encodeURIComponent(connectionId)}/grants/${encodeURIComponent(grant)}`,
-  );
-}
-
 async function teardown(url: string): Promise<TeardownResult> {
   const response = await fetch(url, { method: "DELETE" }).catch(() => null);
   if (!response) return { ok: false, error: "Failed to disconnect." };

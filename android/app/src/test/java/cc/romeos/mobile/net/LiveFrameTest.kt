@@ -17,13 +17,15 @@ class LiveFrameTest {
         assertEquals("m1", (frame.event as LiveEvent.MessageInsert).message.id)
     }
 
-    @Test fun readsRunningAndWriting() {
+    @Test fun readsRunning() {
         assertEquals(
             LiveFrame.Event("t", LiveEvent.Running("c1", false)),
             LiveFrame.parse("""{"type":"event","topic":"t","event":"session_running","data":{"sessionId":"c1","running":false}}"""),
         )
-        assertEquals(
-            LiveFrame.Event("t", LiveEvent.Writing("c1", true)),
+    }
+
+    @Test fun ignoresWritingEvents() {
+        assertNull(
             LiveFrame.parse("""{"type":"event","topic":"t","event":"message_writing","data":{"sessionId":"c1","turnId":"x","mode":"exact","writing":true}}"""),
         )
     }

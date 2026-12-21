@@ -3,7 +3,7 @@
 // pass a fake one and need no service.
 
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
-import { composioWebhookTarget, ensureComposioWebhookRegistered } from "../api/composio-webhook.js";
+import { ensureComposioWebhookRegistered } from "../api/composio-webhook.js";
 import { resolveRelayDepositUrl, resolveRelayEndpointUrl } from "../api/relay-webhook.js";
 import { SettingsStore } from "../api/settings-store.js";
 import { readSessionApiKey } from "../api/composio-login.js";
@@ -35,32 +35,6 @@ function composioEnv(deps: AppActionRuntimeDeps): ComposioEnv {
         status: account.status.toUpperCase(),
       }));
     },
-    accountId: async (service) => (await connectedAccount(deps, service)).id,
-    async read(service, request) {
-      const { client, id } = await connectedAccount(deps, service);
-      const res = await client.proxyTool({
-        connectedAccountId: id,
-        endpoint: request.endpoint,
-        method: request.method ?? "GET",
-        ...(request.body !== undefined ? { body: request.body } : {}),
-        ...(request.headers ? { headers: request.headers } : {}),
-        ...(request.query ? { query: request.query } : {}),
-      });
-      if (res.status < 200 || res.status >= 300 || !res.data || typeof res.data !== "object") {
-        throw new Error(`${service.label} answered ${res.status}`);
-      }
-      return res.data as Record<string, unknown>;
-    },
-    activeTriggers: async () => {
-      const client = await loadConnectorClient(deps.appContext);
-      if (!client) throw new Error("Rome is not signed in to Composio.");
-      return client.listActiveTriggers();
-    },
-    webhookTarget: async () =>
-      composioWebhookTarget({
-        client: await loadConnectorClient(deps.appContext).catch(() => null),
-        settings: deps.appContext.repositories.settings,
-      }),
     // Arming also points Composio's webhook at this Rome's relay mailbox. A
     // check answers `active` only when every trigger is armed; arming answers
     // `created` when it armed any.

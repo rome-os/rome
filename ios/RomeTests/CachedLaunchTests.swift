@@ -54,10 +54,9 @@ extension LastInstanceDefaults {
 
         private func iso(_ seconds: TimeInterval) -> String { ISO8601DateFormatter().string(from: Date().addingTimeInterval(seconds)) }
 
-        private func model(session: InstanceSession? = nil, kept: Bool = true, record: CloudInstance = b, others: [InstanceSession] = []) -> (AppModel, CloudAuth) {
+        private func model(session: InstanceSession? = nil, kept: Bool = true, record: CloudInstance = b, others: [InstanceSession] = [], store: MemoryStore = MemoryStore()) -> (AppModel, CloudAuth) {
             let configuration = URLSessionConfiguration.ephemeral
             configuration.protocolClasses = [LaunchProtocol.self]
-            let store = MemoryStore()
             store.set(CloudCredential(accessToken: "phone-token", deviceSessionId: "d1"), for: "cloud.credential")
             if let session { store.set(session, for: record.isVisitor ? "instance.visitorSession.https://b.example" : "instance.session.https://b.example") }
             for other in others { store.set(other, for: "instance.session.\(other.origin)") }
@@ -158,6 +157,21 @@ extension LastInstanceDefaults {
                 )
                 await app.launch(skipSnapshot: true)
                 #expect(await eventually { app.currentInstanceID == "c" })
+            }
+        }
+
+        @Test func aFailedKeychainDeleteOffersAnotherSignOut() async {
+            await clean {
+                let store = MemoryStore()
+                store.canClear = false
+                let (app, cloud) = model(session: fresh, store: store)
+                await app.signOut()
+                #expect(app.phase == .signOutFailed)
+                #expect(cloud.deviceCredential != nil)
+                store.canClear = true
+                await app.signOut()
+                #expect(app.phase == .signedOut)
+                #expect(cloud.deviceCredential == nil)
             }
         }
 

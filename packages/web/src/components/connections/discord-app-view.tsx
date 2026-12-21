@@ -7,7 +7,7 @@ import { CommunityTrustSwitch } from "@/components/connections/community-trust";
 import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { openReservedPage, reservePageTab } from "@/lib/external-page";
+import { openReservedPage, reservePlatformPage, type PlatformPage } from "@/lib/external-page";
 
 /** A server bound to this Rome, as the Discord bot's Worker lists it. */
 interface DiscordServer {
@@ -51,10 +51,10 @@ export const discordAccountLink = () => discordLink("account-link");
 let sentToDiscordAt = 0;
 const BACK_FROM_DISCORD_MS = 10 * 60_000;
 
-/** Opens Discord's page in `tab`, from `reservePageTab`, and notes when, so
+/** Opens Discord's page in `tab`, from `reservePlatformPage`, and notes when, so
  *  coming back reads the server list again. */
 export async function openDiscordPage(
-  tab: Window | null,
+  tab: PlatformPage | null,
   link: () => Promise<string> = discordInstallLink,
 ): Promise<void> {
   await openReservedPage(tab, async () => {
@@ -120,7 +120,7 @@ export function DiscordAppView({ intro, disconnect, disconnecting }: ConnectedVi
 
   async function addToServer() {
     setActionError(null);
-    const tab = reservePageTab();
+    const tab = reservePlatformPage();
     setAdding(true);
     try {
       await openDiscordPage(tab);
@@ -231,8 +231,13 @@ export function DiscordAppView({ intro, disconnect, disconnecting }: ConnectedVi
         className="-ml-2 self-start text-muted-foreground"
         onClick={() => setConfirmingDisconnect(true)}
         disabled={disconnecting}
+        aria-label={
+          disconnecting
+            ? undefined
+            : t("connections.accounts.disconnectConfirm", { name: "Discord" })
+        }
       >
-        {disconnecting ? t("common.disconnecting") : t("channels.discordApp.disconnect")}
+        {disconnecting ? t("common.disconnecting") : t("common.disconnect")}
       </Button>
       <RomeConfirmDialog
         open={confirmingDisconnect}

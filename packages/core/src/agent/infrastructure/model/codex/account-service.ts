@@ -144,6 +144,7 @@ export const RESTRICTED_PLAN_DENIED_MODELS: readonly string[] = [
   "gpt-6.3-astra",
   "gpt-6-astra",
   CODEX_SOL_MODEL,
+  "gpt-6.1-sol",
   "gpt-6-sol",
   "gpt-5.6-sol",
   CODEX_LUNA_MODEL,

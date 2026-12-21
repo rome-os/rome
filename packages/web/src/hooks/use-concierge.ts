@@ -23,6 +23,11 @@ export const CONCIERGE_CHATS_QUERY_KEY = ["concierge-chats"] as const;
 /** The server stops counting unread messages here; the badge reads 99+ at it. */
 export const CONCIERGE_UNREAD_CAP = 100;
 
+/** An unread count as every badge and pill shows it: 99+ at the server's cap. */
+export function unreadLabel(count: number): string {
+  return count >= CONCIERGE_UNREAD_CAP ? "99+" : String(count);
+}
+
 interface ConciergeSession {
   /** The signed-in person's main Concierge chat. */
   id: string;

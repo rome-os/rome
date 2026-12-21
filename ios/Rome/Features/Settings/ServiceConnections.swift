@@ -4,9 +4,9 @@ import SwiftUI
 /// entry per kind, its accounts inside (`packages/api-types/src/connection-kinds.ts`). This
 /// phone connects, reconnects and disconnects through the setups the
 /// instance answers. A kind the instance says only the web finishes, such
-/// as a bot that asks for its token, opens the dashboard's page instead; a
-/// setup that asks for a form all the same, from an older instance, is
-/// finished on the web too.
+/// as a bot that asks for its token, it leaves to the web, and says to do it
+/// in a browser; a setup that asks for a form all the same, from an older
+/// instance, is finished on the web too.
 @Observable
 @MainActor
 final class ServiceConnectionsStore {
@@ -168,13 +168,6 @@ final class ServiceConnectionsStore {
 
     private var notConnected: [ConnectionKind] {
         (kinds ?? []).filter(\.accounts.isEmpty)
-    }
-
-    /// The dashboard's page for a kind or an account, by its id, where a
-    /// connection only the web finishes is made; nil with no real instance,
-    /// as in the demo.
-    func webPage(_ target: String) -> URL? {
-        backend.origin.map { InstancePages.connection(origin: $0, target: target) }
     }
 
     /// Starts the setup `action` names and follows it until the account
@@ -382,7 +375,7 @@ struct ServiceAccountsSection: View {
                             .padding(.top, 14)
                             .padding(.bottom, 6)
                     }
-                    KindRow(kind: kind, web: store.webPage(kind.kind), last: more.isEmpty && index == rows.count - 1, onOpen: onService)
+                    KindRow(kind: kind, last: more.isEmpty && index == rows.count - 1, onOpen: onService)
                 }
                 if !more.isEmpty {
                     Button { withAnimation(.snappy) { showsMore.toggle() } } label: {
@@ -492,17 +485,12 @@ struct ConnectionListRow<Mark: View>: View {
 /// One kind's row, drawn as a device's: its mark and name, its state's dot
 /// (none when no account is connected) and a chevron. The whole row opens
 /// the kind's page, where Connect and any fix are. A kind with no account
-/// that only the web connects says On the web and opens the dashboard's
-/// page instead; one only a computer connects says On a computer, and its
-/// page says how. A kind this Rome cannot add is faded, with no chevron (its
-/// page says why).
+/// that only the web connects says On the web, and its page says how. A
+/// kind this Rome cannot add is faded, with no chevron (its page says why).
 struct KindRow: View {
     let kind: ConnectionKind
-    /// The kind's page on the dashboard; nil with no real instance.
-    var web: URL? = nil
     var last = false
     let onOpen: (String) -> Void
-    @Environment(\.openInstancePage) private var openInstancePage
 
     /// Whether the row leads anywhere: the kind needs the guardian, has an
     /// account, or can be connected here or on the web.
@@ -513,31 +501,14 @@ struct KindRow: View {
         return false
     }
 
-    /// Where a kind with no account is connected, when not here.
-    private var elsewhere: ConnectionKind.Elsewhere? {
-        guard kind.accounts.isEmpty, case .start = kind.connect else { return nil }
-        return kind.managedElsewhere
-    }
-
-    /// Nothing to show here yet, and only the dashboard connects it.
-    private var onTheWeb: Bool { elsewhere == .web }
-
+    /// Nothing to show here yet, and only the web connects it.
     private var note: String? {
-        switch elsewhere {
-        case .web: return String(localized: "On the web")
-        case .computer: return String(localized: "On a computer")
-        case nil: return nil
-        }
+        guard kind.managedOnTheWeb, kind.accounts.isEmpty, case .start = kind.connect else { return nil }
+        return String(localized: "On the web")
     }
 
     var body: some View {
-        Button {
-            if onTheWeb {
-                if let web { openInstancePage(web) }
-            } else {
-                onOpen(kind.kind)
-            }
-        } label: {
+        Button { onOpen(kind.kind) } label: {
             ConnectionListRow(
                 title: Text(verbatim: kind.name),
                 dot: kind.status?.dot,
@@ -562,17 +533,18 @@ struct ServiceConnectionScreen: View {
     let key: String
     let onOpen: (String) -> Void
     @State private var confirming: ConnectionAccount?
+    /// A disconnect was started from this page, which then leaves by its
+    /// own rule (`leavesPage`).
+    @State private var disconnectedHere = false
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openInstancePage) private var openInstancePage
 
     private var kindId: String { String(key.prefix { $0 != "#" }) }
 
-    /// Whether what this page shows is managed on the dashboard; nil once
-    /// the list no longer holds it: its kind, or on one account's page that
-    /// account.
-    private var shownManagedElsewhere: Bool? {
-        guard let kind = store.kind(kindId), !key.contains("#") || account(of: kind) != nil else { return nil }
-        return kind.managedElsewhere != nil
+    /// Whether the list still holds what this page shows: its kind, or on
+    /// one account's page that account.
+    private var shownIsListed: Bool {
+        guard let kind = store.kind(kindId) else { return false }
+        return !key.contains("#") || account(of: kind) != nil
     }
 
     /// The account this page shows: the one its key names, or a kind's only
@@ -593,7 +565,7 @@ struct ServiceConnectionScreen: View {
                     header(kind, account)
                     afterDisconnectNote
                     if let account {
-                        accountActions(account, managedElsewhere: kind.managedElsewhere)
+                        accountActions(account, onTheWeb: kind.managedOnTheWeb, onAComputer: kind.needsAComputer)
                     } else if kind.accounts.count > 1 || (key.contains("#") && !kind.accounts.isEmpty) {
                         accountList(kind)
                     }
@@ -601,7 +573,7 @@ struct ServiceConnectionScreen: View {
                     if !kind.otherWays.isEmpty {
                         SettingsGroup(header: "Other ways to connect") {
                             ForEach(Array(kind.otherWays.enumerated()), id: \.element.id) { index, way in
-                                KindRow(kind: way, web: store.webPage(way.kind), last: index == kind.otherWays.count - 1, onOpen: onOpen)
+                                KindRow(kind: way, last: index == kind.otherWays.count - 1, onOpen: onOpen)
                             }
                         }
                     }
@@ -637,12 +609,13 @@ struct ServiceConnectionScreen: View {
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .task { await store.keepFresh() }
-        // What this page shows went on the dashboard's page over it, as an
-        // account disconnected or reconnected to another there, or a kind
-        // whose last account went: back a page. A disconnect made here
+        // What this page shows left the list without a disconnect from this
+        // page, as after a disconnect or a reconnect to another account in a
+        // browser, or a read that could not list Composio's services: back a
+        // page, rather than say what is not known. A disconnect made here
         // leaves the page by its own rule (`leavesPage`).
-        .onChange(of: shownManagedElsewhere) { was, now in
-            if was == true, now == nil, store.kinds != nil { dismiss() }
+        .onChange(of: shownIsListed) { was, now in
+            if was, !now, store.kinds != nil, !disconnectedHere { dismiss() }
         }
         // Back from the platform's page, where a setting may have changed.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
@@ -656,8 +629,10 @@ struct ServiceConnectionScreen: View {
             presenting: confirming
         ) { account in
             Button("Disconnect", role: .destructive) {
+                disconnectedHere = true
                 Task {
-                    if await store.disconnect(account, from: key), store.leavesPage(key) { dismiss() }
+                    let ended = await store.disconnect(account, from: key)
+                    if ended, store.leavesPage(key) { dismiss() } else if !ended { disconnectedHere = false }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -713,16 +688,17 @@ struct ServiceConnectionScreen: View {
     }
 
     /// One account: the settings it needs, or its reconnect, then Disconnect;
-    /// for a kind this app cannot connect, where it is managed instead.
+    /// for a kind this app cannot connect, a line saying to manage it on the
+    /// web instead.
     @ViewBuilder
-    private func accountActions(_ account: ConnectionAccount, managedElsewhere: ConnectionKind.Elsewhere?) -> some View {
+    private func accountActions(_ account: ConnectionAccount, onTheWeb: Bool, onAComputer: Bool) -> some View {
         let phaseKey = "\(kindId)#\(account.id)"
         VStack(alignment: .leading, spacing: 12) {
             switch account.status {
             case .needsSetup(let settings) where !settings.isEmpty:
-                NeededSettingsGroup(settings: settings, web: store.webPage(account.id))
-            case .broken where managedElsewhere == nil:
-                action(account.reconnect, title: "Reconnect", webTitle: "Reconnect on the web", managedElsewhere: nil, target: account.id, phaseKey: phaseKey)
+                NeededSettingsGroup(settings: settings)
+            case .broken where !onTheWeb:
+                action(account.reconnect, title: "Reconnect", onTheWeb: false, onAComputer: false, phaseKey: phaseKey)
             case .broken:
                 // Why this Rome cannot reconnect it, wherever it is managed.
                 if case .unavailable(let reason) = account.reconnect {
@@ -742,20 +718,14 @@ struct ServiceConnectionScreen: View {
                 EmptyView()
             }
             // What this app cannot connect, it does not reconnect or
-            // disconnect either: the dashboard's page does, which opens here.
-            // A kind connected on a computer is still managed there on a
-            // phone; only its reconnect needs the computer.
-            if let managedElsewhere {
-                let reconnects = account.status == .broken && managedElsewhere == .web && Self.starts(account.reconnect)
-                if account.status == .broken, managedElsewhere == .computer, Self.starts(account.reconnect) {
-                    Text("Do this on a computer: open Settings → Connections on the web.")
-                        .romeFont(15)
-                        .foregroundStyle(Palette.sub)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
-                }
-                PrimaryButton(title: reconnects ? "Reconnect on the web" : "Manage on the web") {
-                    if let web = store.webPage(account.id) { openInstancePage(web) }
+            // disconnect either: the web does.
+            if onTheWeb {
+                if account.status == .broken, Self.starts(account.reconnect) {
+                    WebNote(text: onAComputer
+                        ? "Reconnect it on the web: open Settings → Connections in a browser on a computer."
+                        : "Reconnect it on the web: open Settings → Connections in a browser.")
+                } else if account.status != .unknown {
+                    WebNote(text: "Manage it on the web: open Settings → Connections in a browser.")
                 }
             } else {
                 disconnectButton(account, phaseKey: phaseKey)
@@ -819,40 +789,36 @@ struct ServiceConnectionScreen: View {
     }
 
     /// Connect, or Add another account, where the kind takes a new one. Not
-    /// on one account's own page.
+    /// on one account's own page. A kind managed on the web says so once:
+    /// here with no account, or under the list of several; one account's
+    /// own line says it on its page.
     @ViewBuilder
     private func connectNew(_ kind: ConnectionKind) -> some View {
-        if !key.contains("#"), kind.connect != nil {
+        if kind.managedOnTheWeb, !key.contains("#"), kind.accounts.count > 1 {
+            WebNote(text: "Manage it on the web: open Settings → Connections in a browser.")
+        } else if !key.contains("#"), kind.connect != nil, !kind.managedOnTheWeb || kind.accounts.isEmpty {
             action(
                 kind.connect,
                 title: kind.accounts.isEmpty ? "Connect" : "Add another account",
-                webTitle: kind.accounts.isEmpty ? "Connect on the web" : "Add another account on the web",
-                managedElsewhere: kind.managedElsewhere,
-                target: kind.kind,
+                onTheWeb: kind.managedOnTheWeb,
+                onAComputer: kind.needsAComputer,
                 phaseKey: kind.kind
             )
         }
     }
 
     /// A setup to start, as a button with what it came to; one only the web
-    /// finishes, as a button to the dashboard's page for `target`, a kind or
-    /// an account; one only a computer finishes, as a line saying so; or why
-    /// this Rome cannot start it.
+    /// finishes, as a line saying to do it in a browser, on a computer where
+    /// the phone cannot finish it; or why this Rome cannot start it.
     @ViewBuilder
-    private func action(_ action: ConnectAction?, title: LocalizedStringKey, webTitle: LocalizedStringKey, managedElsewhere: ConnectionKind.Elsewhere?, target: String, phaseKey: String) -> some View {
+    private func action(_ action: ConnectAction?, title: LocalizedStringKey, onTheWeb: Bool, onAComputer: Bool, phaseKey: String) -> some View {
         let phase = store.phases[phaseKey]
         VStack(alignment: .leading, spacing: 12) {
             switch action {
-            case .start where managedElsewhere == .web:
-                PrimaryButton(title: webTitle) {
-                    if let web = store.webPage(target) { openInstancePage(web) }
-                }
-            case .start where managedElsewhere == .computer:
-                Text("Do this on a computer: open Settings → Connections on the web.")
-                    .romeFont(15)
-                    .foregroundStyle(Palette.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+            case .start where onTheWeb:
+                WebNote(text: onAComputer
+                    ? "Connect it on the web: open Settings → Connections in a browser on a computer."
+                    : "Connect it on the web: open Settings → Connections in a browser.")
             case .start:
                 PrimaryButton(title: title, loading: phase == .connecting) { store.start(action, for: phaseKey) }
             case .unavailable(let reason):
@@ -883,15 +849,11 @@ struct ServiceConnectionScreen: View {
 }
 
 /// What an account that needs setup asks the guardian to change on the
-/// platform, each opening the platform's page for it. Adding Rome's Discord
-/// bot to a server names no page of Discord's: the account's page on the
-/// dashboard makes the link, so that setting opens it. Any other setting
-/// with no page stays text.
+/// platform, each opening the platform's page for it. A setting with no
+/// page, such as adding Rome's Discord bot to a server, whose link the
+/// dashboard makes, stays text.
 private struct NeededSettingsGroup: View {
     let settings: [ConnectionStatus.NeededSetting]
-    /// The account's page on the dashboard; nil with no real instance.
-    var web: URL? = nil
-    @Environment(\.openInstancePage) private var openInstancePage
 
     var body: some View {
         SettingsGroup(header: "Change on the platform") {
@@ -899,18 +861,12 @@ private struct NeededSettingsGroup: View {
                 if let url = setting.url {
                     Link(destination: url) { row(setting, opens: true, last: index == settings.count - 1) }
                         .buttonStyle(RowPressStyle())
-                } else if let web, Self.madeOnTheDashboard.contains(setting.id) {
-                    Button { openInstancePage(web) } label: { row(setting, opens: true, last: index == settings.count - 1) }
-                        .buttonStyle(RowPressStyle())
                 } else {
                     row(setting, opens: false, last: index == settings.count - 1)
                 }
             }
         }
     }
-
-    /// Settings whose change starts on the dashboard's page for the account.
-    static let madeOnTheDashboard: Set<String> = ["discord-app.add-to-server"]
 
     private func row(_ setting: ConnectionStatus.NeededSetting, opens: Bool, last: Bool) -> some View {
         HStack(spacing: 10) {
@@ -944,6 +900,20 @@ private struct NeededSettingsGroup: View {
         case "discord-app.add-to-server": return String(localized: "Add Rome to a server you manage")
         default: return setting.text
         }
+    }
+}
+
+/// Where to do what this app leaves to the web, as one line under the page's
+/// header: no button, since a browser does it.
+private struct WebNote: View {
+    let text: LocalizedStringKey
+
+    var body: some View {
+        Text(text)
+            .romeFont(15)
+            .foregroundStyle(Palette.sub)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
     }
 }
 

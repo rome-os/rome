@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import type { SessionActor } from "../access/session-actor.js";
+import { inviteMember, memberContext } from "../access/application/members.js";
 import type { ChatReads } from "@rome-os/app-runtime/chats";
 import type { ChatRef } from "../chats/storage/place.js";
 import { WebChatRepository } from "../webchat/repository.js";
@@ -227,6 +228,50 @@ describe("appChatReads", () => {
 
     it("is empty for a session Rome does not hold", async () => {
       expect(await reads.transcript("nobody")).toEqual([]);
+    });
+
+    it("tells whether each sender is on the team, as Access answers now", async () => {
+      const ctx = memberContext(testDb.db);
+      const member = await inviteMember(ctx, "bo@example.com");
+      await ctx.identity.addAccount(member.id, { platform: "telegram", accountId: "bo" });
+      telegramBot();
+      const group = fixture.chat("telegram", "-100", "group", "Ops");
+      fixture.speaker({ id: "s-1", chat: group, accountId: "rome-bot", createdAt: at(0) });
+      fixture.say({ id: "m-1", chat: group, from: "bo", at: at(2_000) });
+      fixture.say({ id: "m-2", chat: group, from: "tao", at: at(2_001) });
+      fixture.say({ id: "m-3", chat: group, from: "rome-bot", agent: "main", at: at(2_002) });
+      const dashboard = dashboardChat("chat-1");
+      fixture.say({ id: "u-1", chat: dashboard, from: "guardian", at: at(2_000) });
+      fixture.say({ id: "u-2", chat: dashboard, from: "visitor:acct-ann", at: at(2_001) });
+      fixture.say({
+        id: "u-3",
+        chat: dashboard,
+        from: 'community:{"platform":"discord","id":"tao","installation":"i1"}',
+        at: at(2_002),
+      });
+
+      const lines = await reads.transcript("s-1");
+      expect(lines.map((line) => [line.key, line.fromTeam])).toEqual([
+        ["m-1", true],
+        ["m-2", false],
+        ["m-3", undefined],
+      ]);
+      expect((await reads.transcript("chat-1")).map((line) => line.fromTeam)).toEqual([
+        true,
+        true,
+        false,
+      ]);
+      // A shared app's visitor writes as `visitor:<id>` too, and is on no team.
+      const visitorChat = fixture.chat("webchat", "visit-1", "dm", "visit-1");
+      fixture.speaker({
+        id: "visit-1",
+        chat: visitorChat,
+        accountId: "guardian",
+        agentName: "core:app-visitor",
+        createdAt: at(0),
+      });
+      fixture.say({ id: "v-1", chat: visitorChat, from: "visitor:acct-guest", at: at(2_000) });
+      expect((await reads.transcript("visit-1")).map((line) => line.fromTeam)).toEqual([false]);
     });
   });
 

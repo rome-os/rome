@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 @testable import Rome
 
@@ -401,5 +402,140 @@ final class DeadThenAliveProtocol: URLProtocol, @unchecked Sendable {
         backend.bus.emit(LiveTopic.chatStatus, .reconnected)
         await settle()
         #expect(backend.sessionFetches - before == 1)
+    }
+}
+
+/// A loopback peer records the client's frames. Tests deliver replies in the order under test.
+private final class TopicSocket: @unchecked Sendable {
+    private let listener: NWListener
+    private let lock = NSLock()
+    private var messages: [String] = []
+    private var connections: [NWConnection] = []
+    var sent: [String] { lock.withLock { messages } }
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        parameters.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
+        listener = try NWListener(using: parameters, on: .any)
+        listener.newConnectionHandler = { [weak self] connection in
+            guard let self else { return }
+            lock.withLock { connections.append(connection) }
+            connection.start(queue: .global())
+            receive(connection)
+        }
+        listener.start(queue: .global())
+    }
+
+    private func receive(_ connection: NWConnection) {
+        connection.receiveMessage { [weak self] data, _, _, error in
+            guard let self, error == nil, let data else { return }
+            lock.withLock { messages.append(String(decoding: data, as: UTF8.self)) }
+            receive(connection)
+        }
+    }
+
+    // Poll on the same actor that sends retries. Time spent waiting for
+    // other tests on that actor must not exhaust the poll budget.
+    @MainActor func waitFor(_ count: Int, matching matches: (String) -> Bool = { _ in true }) async throws {
+        for _ in 0..<500 {
+            if sent.filter(matches).count >= count { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(sent.filter(matches).count >= count)
+    }
+
+    @MainActor func open() async throws -> LiveEventsSocket {
+        for _ in 0..<300 {
+            if let port = listener.port?.rawValue, port != 0 {
+                let client = APIClient(origin: URL(string: "http://127.0.0.1:\(port)")!, token: { nil })
+                return LiveEventsSocket(client: client)
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw CancellationError()
+    }
+
+    func stop() {
+        listener.cancel()
+        lock.withLock { for connection in connections { connection.cancel() } }
+    }
+}
+
+@MainActor
+@Suite struct SubscriptionRetryTests {
+    @Test func onlyTheRejectedTopicRetriesAndCatchesUpOnce() async throws {
+        let socket = try TopicSocket()
+        defer { socket.stop() }
+        let events = try await socket.open()
+        defer { events.pause() }
+        let topic = LiveTopic.chat("c")
+        var reads = 0
+        let first = events.subscribe(topic) { _ in }
+        _ = events.subscribe(topic) { if case .reconnected = $0 { reads += 1 } }
+        _ = events.subscribe(LiveTopic.chatStatus) { _ in }
+        try await socket.waitFor(2)
+        let frame = try #require(LiveEventsSocket.frame(#"{"type":"error","topic":"chat.session:c","message":"Subscribe failed"}"#))
+        events.handle(frame)
+        events.unsubscribe(first)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(socket.sent.count == 2)
+        try await socket.waitFor(3)
+        #expect(socket.sent.count == 3)
+        #expect(socket.sent.last == socket.sent.first)
+        events.handle(frame)
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(socket.sent.count == 3)
+        try await socket.waitFor(4)
+        #expect(socket.sent.last == socket.sent.first)
+        #expect(reads == 0)
+        events.handle(.subscribed(topic: topic))
+        events.handle(.subscribed(topic: topic))
+        #expect(reads == 1)
+    }
+
+    @Test func aRetryFromTheOldSocketCannotSubscribeAgainAfterResume() async throws {
+        let socket = try TopicSocket()
+        defer { socket.stop() }
+        let events = try await socket.open()
+        defer { events.pause() }
+        _ = events.subscribe(LiveTopic.chatStatus) { _ in }
+        try await socket.waitFor(1)
+        let first = try #require(socket.sent.first)
+        events.handle(.rejected(topic: LiveTopic.chatStatus, temporary: true))
+        events.pause()
+        events.resume()
+        // pause() can send an unsubscribe before the new connection opens.
+        try await socket.waitFor(2) { $0 == first }
+        // Give the old one-second retry time to send a third subscription.
+        try await Task.sleep(for: .milliseconds(1300))
+        #expect(socket.sent.filter { $0 == first }.count == 2)
+    }
+
+    @Test func permanentErrorsAndAbandonedTopicsDoNotRetry() async throws {
+        let socket = try TopicSocket()
+        defer { socket.stop() }
+        let events = try await socket.open()
+        defer { events.pause() }
+        for reason in ["Not found", "Unknown topic", "Too many subscriptions"] {
+            let topic = LiveTopic.chat(reason)
+            _ = events.subscribe(topic) { _ in }
+            let frame = try #require(LiveEventsSocket.frame(#"{"type":"error","topic":"\#(topic)","message":"\#(reason)"}"#))
+            events.handle(frame)
+        }
+        let token = events.subscribe("chat.session:away") { _ in }
+        events.handle(.rejected(topic: "chat.session:away", temporary: true))
+        events.unsubscribe(token)
+        events.watch("one")
+        events.handle(.rejected(topic: "chat.watch:one", temporary: true))
+        events.watch("two")
+        let confirmed = LiveTopic.chat("confirmed")
+        _ = events.subscribe(confirmed) { _ in }
+        events.handle(.rejected(topic: confirmed, temporary: true))
+        events.handle(.subscribed(topic: confirmed))
+        try await socket.waitFor(9)
+        let before = socket.sent
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(socket.sent == before)
     }
 }

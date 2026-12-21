@@ -12,7 +12,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 // Rome's colors (ios/Rome/Design/Theme.swift `Palette`) laid on Material 3's roles.
-private val Light = lightColorScheme(
+internal val Light = lightColorScheme(
     primary = Color(0xFFD86F4C),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFF6DED3),
@@ -37,7 +37,7 @@ private val Light = lightColorScheme(
     error = Color(0xFFE0232B),
 )
 
-private val Dark = darkColorScheme(
+internal val Dark = darkColorScheme(
     primary = Color(0xFFD86F4C),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFF4A2618),
@@ -61,20 +61,79 @@ private val Dark = darkColorScheme(
     error = Color(0xFFFF6056),
 )
 
+/** iOS Palette colors for surfaces that don't map to one Material role in both themes. */
+@Immutable
+internal class SurfaceColors(
+    val elevated: Color,
+    val glass: Color,
+    val hair: Color,
+    val fill: Color,
+    val markFill: Color,
+    val taskChip: Color,
+    val primarySoft: Color,
+    val dangerSoft: Color,
+    val sheet: Color,
+    val sheetScrim: Color,
+    val chartBar: Color,
+)
+
+internal val LightSurfaces = SurfaceColors(
+    elevated = Color.White,
+    glass = Color.White.copy(alpha = 0.78f),
+    hair = Light.onSurface.copy(alpha = 0.09f),
+    fill = Light.surfaceContainer,
+    markFill = Color.White,
+    taskChip = Light.onSurface.copy(alpha = 0.09f),
+    primarySoft = Light.primary.copy(alpha = 0.14f),
+    dangerSoft = Light.error.copy(alpha = 0.09f),
+    sheet = Light.background,
+    sheetScrim = Color.Black.copy(alpha = 0.20f),
+    chartBar = Color(0xFFE3DBCF),
+)
+
+internal val DarkSurfaces = SurfaceColors(
+    elevated = Dark.surfaceContainer,
+    glass = Color(0xFF1E1A17).copy(alpha = 0.80f),
+    hair = Color.White.copy(alpha = 0.08f),
+    fill = Dark.surfaceContainerHighest,
+    markFill = Color(0xFF4B433C),
+    taskChip = Color.White.copy(alpha = 0.12f),
+    primarySoft = Dark.primary.copy(alpha = 0.20f),
+    dangerSoft = Dark.error.copy(alpha = 0.14f),
+    sheet = Dark.surfaceContainerLow,
+    sheetScrim = Color.Black.copy(alpha = 0.45f),
+    chartBar = Color(0xFF45403B),
+)
+
+@Composable
+internal fun surfaceColors(): SurfaceColors = if (isSystemInDarkTheme()) DarkSurfaces else LightSurfaces
+
 /**
  * Rome's status hues, which Material 3 has no role for (iOS `Palette.running`, `warning`,
  * `warningText`, `success`). `warningText` is the warning hue deep enough to read as text.
  */
 @Immutable
-class StatusColors(val running: Color, val warning: Color, val warningText: Color, val success: Color)
+class StatusColors(
+    val running: Color,
+    val warning: Color,
+    val warningText: Color,
+    val success: Color,
+    dark: Boolean,
+) {
+    val runningSoft = running.copy(alpha = if (dark) 0.16f else 0.10f)
+    val warnSoft = warning.copy(alpha = if (dark) 0.14f else 0.17f)
+    val successSoft = success.copy(alpha = if (dark) 0.14f else 0.12f)
+}
 
 private val LightStatus = StatusColors(
+    dark = false,
     running = Color(0xFF0089ED),
     warning = Color(0xFFE9AB2B),
     warningText = Color(0xFF8A5600),
     success = Color(0xFF5B7A4A),
 )
 private val DarkStatus = StatusColors(
+    dark = true,
     running = Color(0xFF39A3FF),
     warning = Color(0xFFF3B94C),
     warningText = Color(0xFFF7C15F),
@@ -111,20 +170,20 @@ class DrawerColors(
     val unread: Color,
 )
 
-private val LightDrawer = DrawerColors(
+internal val LightDrawer = DrawerColors(
     board = Color(0xFFECE7DF),
     field = Color(0xFFE3DCD1),
-    selected = Color(0xFFFFFFFF),
-    hair = Color(0x171A130F),
+    selected = LightSurfaces.elevated,
+    hair = LightSurfaces.hair,
     shadow = Color(0x0F1A130F),
     unread = Color(0xFFE80010),
 )
 
-private val DarkDrawer = DrawerColors(
+internal val DarkDrawer = DrawerColors(
     board = Color(0xFF050404),
     field = Color(0xFF1E1A17),
-    selected = Color(0xFF191513),
-    hair = Color(0x14FFFFFF),
+    selected = DarkSurfaces.elevated,
+    hair = DarkSurfaces.hair,
     shadow = Color(0x4D000000),
     unread = Color(0xFFE80010),
 )
@@ -136,10 +195,10 @@ fun drawerColors(): DrawerColors = if (isSystemInDarkTheme()) DarkDrawer else Li
  * The app's Settings and the pages it opens, as iOS draws a second-level page: its board
  * (`secondaryPage`) and the cards on it (`secondaryCard`), a step above the board in both themes.
  */
-class SettingsColors(val page: Color, val card: Color)
+class SettingsColors(val page: Color, val card: Color, val fill: Color)
 
-private val LightSettings = SettingsColors(page = Color(0xFFEBE8E2), card = Color(0xFFFFFFFF))
-private val DarkSettings = SettingsColors(page = Color(0xFF1C1916), card = Color(0xFF2A2623))
+private val LightSettings = SettingsColors(page = Color(0xFFEBE8E2), card = Color.White, fill = LightSurfaces.fill)
+private val DarkSettings = SettingsColors(page = Color(0xFF1C1916), card = Color(0xFF2A2623), fill = Color(0xFF3A3430))
 
 @Composable
 fun settingsColors(): SettingsColors = if (isSystemInDarkTheme()) DarkSettings else LightSettings

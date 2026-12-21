@@ -166,7 +166,11 @@ import {
   messageStatusSchema,
 } from "@/components/chat/reaction";
 import { ConciergeUnreadPill } from "@/components/chat/ConciergeUnreadPill";
-import { summarizeUnread, useUnreadAtOpen } from "@/components/chat/concierge-unread";
+import {
+  summarizeUnread,
+  type UnreadAtOpen,
+  useUnreadAtOpen,
+} from "@/components/chat/concierge-unread";
 import { ConciergeEmptyState } from "@/components/chat/ConciergeEmptyState";
 import { onConciergeJump } from "@/components/concierge/concierge-jump";
 import {
@@ -457,12 +461,13 @@ export interface ChatProps {
    */
   recoverMissingSession?: (sessionId: string) => Promise<boolean>;
   /**
-   * Resolves with the chat's read mark, as the server holds it before this chat
-   * marks itself read, or null when it has none. Only a Concierge chat needs
-   * it: the chat waits for the answer before its read mark, and draws a divider
-   * where the unread messages start. Without it the chat does neither.
+   * Resolves with what the chat had unread, as the server counts it before
+   * this chat marks itself read, or null when it has no read mark. Only a
+   * Concierge chat needs it: the chat waits for the answer before its read
+   * mark, and draws a divider where the unread messages start. Without it the
+   * chat does neither.
    */
-  loadReadMark?: (chatId: string) => Promise<string | null>;
+  loadUnreadAtOpen?: (chatId: string) => Promise<UnreadAtOpen | null>;
   onSessionMessage?: (message: SessionMessage) => void;
   /**
    * Called with a session's saved workspace layout (`null` when none) when its
@@ -575,7 +580,7 @@ export function Chat({
   onSessionsChanged,
   onSessionNotFound,
   recoverMissingSession,
-  loadReadMark,
+  loadUnreadAtOpen,
   onSessionMessage,
   onSessionLayout,
   onSessionCreated,
@@ -886,11 +891,10 @@ export function Chat({
 
   // What was unread when this Concierge chat opened. It stays put while the
   // chat is open, so the divider outlives the read mark and ignores arrivals.
-  const {
-    unread: unreadAtOpen,
-    noteOpened,
-    pendingMark,
-  } = useUnreadAtOpen({ chatId: sessionId, loadReadMark });
+  const { unread: unreadAtOpen, pendingMark } = useUnreadAtOpen({
+    chatId: sessionId,
+    loadUnreadAtOpen,
+  });
 
   // The main session loads its newest messages first and pages older ones in as
   // the transcript scrolls toward the top.
@@ -935,16 +939,22 @@ export function Chat({
   );
   const { displayMessages, identityBySession, interactionResults } = view;
   const olderRemains = mainSessionId ? hasOlder(mainSessionId) : false;
+  // Placed once the newest page is in: before it, a first reply not yet
+  // loaded would read as one on an older page.
   const unread = useMemo(
-    () => (unreadAtOpen ? summarizeUnread(displayMessages, unreadAtOpen, olderRemains) : null),
-    [displayMessages, unreadAtOpen, olderRemains],
+    () =>
+      unreadAtOpen && newestPageLoaded
+        ? summarizeUnread(displayMessages, unreadAtOpen, olderRemains)
+        : null,
+    [displayMessages, unreadAtOpen, newestPageLoaded, olderRemains],
   );
   // The main session's id, empty while a draft has none. Keys the running turn
   // and live stream (send, stop, reattach, live trace, onSessionMessage).
   const activeSessionId = mainSessionId ?? "";
   // A fork chat promoted to a chat still runs on its branch (#1384), whose
-  // model the picker does not hold.
-  const chatModelPickable = !!mainSessionId && !isForkChat;
+  // model the picker does not hold. Until the chat's first read settles, it
+  // is not known to be one, so the picker waits.
+  const chatModelPickable = !!mainSessionId && !sessionLoading && !isForkChat;
 
   // Ordered, unique turn ids of the main session — the selectable share unit.
   const mainTurnIds = useMemo(() => {
@@ -1119,6 +1129,9 @@ export function Chat({
     const scroller = scrollerEl;
     if (!scroller) return;
     const find = () => scroller.querySelector<HTMLElement>("[data-concierge-unread-divider]");
+    // The server named the first unread reply, so one read brings the
+    // history down to it.
+    const through = unreadAtOpen?.firstId ?? undefined;
     void revealWhenLoaded(
       find,
       () => {
@@ -1126,8 +1139,9 @@ export function Chat({
         if (divider) scrollToAnchor(scroller, divider);
       },
       t("concierge.newMessagesMissing"),
+      { through },
     );
-  }, [scrollerEl, revealWhenLoaded, scrollToAnchor, t]);
+  }, [scrollerEl, revealWhenLoaded, scrollToAnchor, t, unreadAtOpen]);
   useEffect(() => {
     if (!concierge) return;
     return onConciergeJump(showSourceMessage);
@@ -1652,9 +1666,6 @@ export function Chat({
           for (const messageId of localBeforeFetch) local?.delete(messageId);
           if (local?.size === 0) localOptimisticMessageIdsRef.current.delete(id);
         }
-        if (!loadedSessionsRef.current.has(id) && isReadVisibleSession(id)) {
-          noteOpened(newestMessages);
-        }
         loadedSessionsRef.current.add(id);
         const came = !options.onlyNew || newestMessages.at(-1)?.id !== newestBefore;
         if (isReadVisibleSession(id) && came) {
@@ -1669,7 +1680,6 @@ export function Chat({
       shareMode,
       isReadVisibleSession,
       markSessionRead,
-      noteOpened,
       pageSize,
       setOlderCursor,
       chain.onPage,
@@ -3705,7 +3715,6 @@ export function Chat({
                     scroller={scrollerEl}
                     content={contentEl}
                     count={unread.count}
-                    more={unread.more}
                     anchored={unread.firstId !== null}
                     onJump={showUnreadDivider}
                   />

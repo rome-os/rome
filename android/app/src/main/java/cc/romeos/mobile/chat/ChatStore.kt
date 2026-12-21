@@ -2,8 +2,8 @@ package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.BuildConfig
 import cc.romeos.mobile.net.ApiException
-import cc.romeos.mobile.net.ApprovalRecord
 import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.LiveEvent
@@ -11,6 +11,9 @@ import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
+import cc.romeos.mobile.net.VaultGrant
+import cc.romeos.mobile.net.RoutineRef
+import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -49,10 +52,10 @@ data class ChatState(
     val retryFailures: Int = 0,
     val hasOlder: Boolean = false,
     val loadingOlder: Boolean = false,
+    /** A discarded page frees the list to check again whether it is still near the top. */
+    val olderPageResets: Int = 0,
     /** A turn runs: the composer offers Stop. */
     val running: Boolean = false,
-    /** The running turn is writing its reply. */
-    val writing: Boolean = false,
     /** Stop was pressed and the turn has not ended yet: Stop waits. */
     val stopping: Boolean = false,
     /** A short notice over the chat for a few seconds, about an action that failed. */
@@ -65,12 +68,18 @@ data class ChatState(
     val thread: ThreadView? = null,
     /** A blank page's chat could not be started: the server's reason, or "" when it gave none. */
     val startFailure: String? = null,
-    /** What a failed start gave back to the blank page's composer, until the composer took it (`tookBack`). */
-    val takenBack: Draft? = null,
+    /** The chat as the server shows it, for whether it follows the default. Null until read. */
+    val chat: ChatSession? = null,
+    /** "Back to default" is on its way. */
+    val followingDefault: Boolean = false,
+    /** Failure cards whose button the server is acting on, by message id: they show "Continuing…". */
+    val failurePending: Set<String> = emptySet(),
+    /** The button that failed on each card, by message id, until the next press. */
+    val failureErrors: Map<String, FailureAction> = emptyMap(),
 )
 
 /** What the notice over a chat says. */
-enum class ChatNotice { StopFailed }
+enum class ChatNotice { StopFailed, FollowDefaultFailed, ResendFailed }
 
 /**
  * A file picked for the next message, with its local address for the bubble while it uploads.
@@ -98,6 +107,9 @@ data class CardReply(val ok: Boolean, val answered: Boolean = false, val open: S
         }
     }
 }
+
+/** Cards that show within this long of a read share it; later ones read the routines again (iOS: 5 s). */
+private const val ROUTINES_FRESH_MILLIS = 5_000L
 
 /** The longest wait between two automatic tries of a failed read (iOS `autoRetryMost`). */
 private const val AUTO_RETRY_MOST = 30_000L
@@ -129,6 +141,7 @@ class ChatStore(
     private val drafts: DraftStore? = null,
     private val make: (suspend (ChatStore) -> ChatStore)? = null,
     private val cache: TranscriptCache? = null,
+    private val onRead: (String) -> Unit = {},
 ) {
     /** A new topic chat's blank page: no chat on the server yet. */
     val blank: Boolean get() = make != null
@@ -136,12 +149,15 @@ class ChatStore(
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
 
+    internal val composer = ComposerState(this, drafts, scope)
+
     private var messages: List<ChatMessage> = emptyList()
     private var pending: List<PendingSend> = emptyList()
     /** The files of each pending send, by its id, so a failed send goes again whole. */
     private val pendingFiles = mutableMapOf<String, List<PickedFile>>()
     /** Stored messages the guardian sent again: their copy takes their place, so they draw nothing. */
     private val resent = mutableSetOf<String>()
+    private val resending = mutableSetOf<String>()
     private var cursor: String? = null
     private var subscription: Any? = null
     /** Only one read of the newest page is in flight; a request during it runs once after it. */
@@ -213,21 +229,29 @@ class ChatStore(
         showCached()
         subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
         refresh()
-        watching = scope.launch { visibility.distinctUntilChanged().collect { if (it) cameIntoView() else leftView() } }
+        watching = scope.launch {
+            var first = true
+            visibility.distinctUntilChanged().collect {
+                if (it) cameIntoView(first) else leftView()
+                first = false
+            }
+        }
     }
 
     /**
-     * The chat came into view: a new open (iOS `chatShown`), which the read of the newest page
-     * completes: the one under way, else a new one. A chat whose read failed tries again where it
-     * shows, its bar's spinner running.
+     * Only the first appearance can share the opening read. On return, a page already
+     * fetched can still be waiting for its turns and miss a reply sent while away.
      */
-    private fun cameIntoView() {
+    private fun cameIntoView(first: Boolean) {
         shown = true
+        // Older instances can leave a settled approval pending in the message itself.
+        if (!first) reconnects.value++
         beginOpen()
+        // A Concierge chat's open reads the chat with its read mark; a task chat reads it here.
+        if (!concierge && !blank) readChat()
         when {
             _state.value.loadError == LoadError.Failed && !_state.value.retrying -> retryLoad()
-            // A read under way (the first, or Retry's) answers for the open; failing now, it waits for a retry.
-            refreshing?.isActive == true -> Unit
+            first && refreshing?.isActive == true -> Unit
             else -> refresh()
         }
     }
@@ -272,8 +296,11 @@ class ChatStore(
         leftView()
         closeThread()
         stopped = true
-        // Their bubbles leave the screen: the chat's draft takes them back.
-        for (send in pending) if (send.failed) drafts?.release(send.id)
+        composer.close(abandon = blank && pending.isEmpty() && _state.value.startFailure == null)
+        for (send in pending) {
+            if (send.state == SendState.Failed) drafts?.release(send.id)
+            if (send.state != SendState.Sending) drafts?.discard(pendingFiles[send.id].orEmpty())
+        }
     }
 
     /**
@@ -292,8 +319,12 @@ class ChatStore(
             } catch (_: java.io.IOException) {
                 // Not opened after all: the read below fails as offline.
             }
-            val mark = withTimeoutOrNull(readMarkWait) { runCatching { api.readMark(sessionId) }.getOrNull() }
-            openMark = mark?.let(UnreadAtOpen::second)
+            // The one read of the chat at an open: its read mark, and whether it follows the default.
+            val chat = withTimeoutOrNull(readMarkWait) { runCatching { api.chatSession(sessionId) }.getOrNull() }
+            if (chat != null) publish { it.copy(chat = chat) }
+            // Too slow, or failed: whether the chat follows the default is read once more, so its hint still comes.
+            if (chat == null && _state.value.chat == null) readChat()
+            openMark = chat?.lastSeenActivityAt?.let(UnreadAtOpen::second)
             settleUnread()
         }
     }
@@ -321,14 +352,14 @@ class ChatStore(
      */
     fun retryLoad() {
         if (blank || _state.value.retrying) return
-        publish { it.copy(retrying = true) }
+        _state.update { it.copy(retrying = true) }
         scope.launch {
             val started = System.currentTimeMillis()
             refresh()
             refreshing?.join()
             val left = retryHold - (System.currentTimeMillis() - started)
             if (left > 0) delay(left)
-            publish { it.copy(retrying = false, retryFailures = it.retryFailures + if (it.loadError == LoadError.Failed) 1 else 0) }
+            _state.update { it.copy(retrying = false, retryFailures = it.retryFailures + if (it.loadError == LoadError.Failed) 1 else 0) }
         }
     }
 
@@ -348,7 +379,7 @@ class ChatStore(
         val lost = error is ApiException && (error.status == 401 || error.status == 404)
         if (lost || failedLoads >= 2) {
             val cause = if (error !is ApiException && Connectivity.offline()) LoadError.Offline else LoadError.Failed
-            publish { it.copy(loadError = cause) }
+            _state.update { it.copy(loadError = cause) }
         }
         if (lost) {
             // No retry mends it: one already waiting goes too.
@@ -390,7 +421,7 @@ class ChatStore(
         var stalled = 0
         while (unread != null && unread?.firstId == null && cursor != null && stalled < 2) {
             val before = messages.size
-            loadOlderNow()
+            beginOlder()?.let { loadOlderNow(it) }
             if (messages.size == before) {
                 stalled += 1
                 delay(150)
@@ -449,7 +480,6 @@ class ChatStore(
                             loadError = null,
                             hasOlder = cursor != null,
                             running = running,
-                            writing = running && it.writing,
                             arrivals = it.arrivals + if (arrived) 1 else 0,
                         )
                     }
@@ -475,26 +505,39 @@ class ChatStore(
     }
 
     fun loadOlder() {
-        if (cursor == null || _state.value.loadingOlder) return
-        _state.update { it.copy(loadingOlder = true) }
-        scope.launch { loadOlderNow(started = true) }
+        val before = beginOlder() ?: return
+        scope.launch { loadOlderNow(before) }
     }
 
-    private suspend fun loadOlderNow(started: Boolean = false) {
-        val before = cursor ?: return
-        if (!started) {
-            if (_state.value.loadingOlder) return
-            _state.update { it.copy(loadingOlder = true) }
-        }
+    private fun beginOlder(): String? {
+        val before = cursor ?: return null
+        if (_state.value.loadingOlder) return null
+        _state.update { it.copy(loadingOlder = true) }
+        return before
+    }
+
+    private suspend fun loadOlderNow(before: String) {
+        var applied = false
         try {
             val page = api.messages(sessionId, before = before)
+            // A refresh or a jump to a quote may have moved the start of the history.
+            if (cursor != before) return
             messages = Transcript.prepend(messages, page.messages)
             cursor = page.nextCursor
+            applied = true
+            summarizeUnread()
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+        } finally {
+            val stale = !applied && cursor != before
+            publish {
+                it.copy(
+                    loadingOlder = false,
+                    hasOlder = cursor != null,
+                    olderPageResets = if (stale) it.olderPageResets + 1 else it.olderPageResets,
+                )
+            }
         }
-        summarizeUnread()
-        publish { it.copy(loadingOlder = false, hasOlder = cursor != null) }
     }
 
     /**
@@ -521,7 +564,7 @@ class ChatStore(
         val trimmed = text.trim()
         if (trimmed.isEmpty() && files.isEmpty()) return
         val reply = replyTo ?: thread?.reply?.let(::quoteOf)
-        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri) }, replyTo = reply), files, fromComposer = true)
+        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri, picked = it.file) }, replyTo = reply), files, fromComposer = true)
     }
 
     /** A message as a reply quotes it: its first words, by who said them. */
@@ -643,8 +686,8 @@ class ChatStore(
         val failed = pending.firstOrNull { "pending-${it.id}" == rowKey }
         if (failed != null) {
             // A send going out already goes once.
-            if (!failed.failed) return
-            val again = failed.copy(failed = false)
+            if (failed.state != SendState.Failed) return
+            val again = failed.copy(state = SendState.Sending)
             pending = pending.map { if (it.id == again.id) again else it }
             deliver(again, pendingFiles[again.id].orEmpty())
             return
@@ -652,12 +695,27 @@ class ChatStore(
         val messageId = rowKey.substringBefore(':')
         val message = messages.firstOrNull { it.id == messageId && it.isUser } ?: return
         val parts = Part.parse(message.content)
-        val (text, uploads) = Upload.split(parts.filterIsInstance<Part.Text>().joinToString("\n\n") { it.text })
+        val (text, uploads) = Upload.fromParts(parts)
         val quote = parts.firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
         scope.launch {
-            val files = uploads.map { upload ->
-                val bytes = runCatching { api.download(upload.link) }.getOrNull() ?: return@launch
-                PickedFile(OutgoingFile(upload.name, mimeOf(upload.name), bytes), upload.link)
+            // Keep the original visible while reading its files. A second tap must not create another copy.
+            if (messageId in resent || !resending.add(messageId)) return@launch
+            var targets = emptyList<File>()
+            val files = try {
+                if (uploads.isNotEmpty()) targets = checkNotNull(drafts).reserveFiles(uploads.size)
+                var remaining = OutgoingFile.MESSAGE_LIMIT
+                uploads.mapIndexed { index, upload ->
+                    val file = api.downloadForResend(upload.link, targets[index], remaining, upload.name, mimeOf(upload.name))
+                    remaining -= file.size
+                    PickedFile(file, upload.link)
+                }
+            } catch (e: Exception) {
+                drafts?.discardFiles(targets)
+                if (e is CancellationException) throw e
+                say(ChatNotice.ResendFailed)
+                return@launch
+            } finally {
+                resending.remove(messageId)
             }
             resent += messageId
             // The stored message stays in the chat whatever happens to the copy: no draft.
@@ -666,7 +724,7 @@ class ChatStore(
     }
 
     /** Takes a send the blank page made this chat for, and sends it as its own. */
-    internal fun carry(send: PendingSend, files: List<PickedFile>) = go(send.copy(failed = false), files)
+    internal fun carry(send: PendingSend, files: List<PickedFile>) = go(send, files)
 
     /** Sends a new message. `fromComposer`: it left the composer just now, whose draft goes at once. */
     private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
@@ -687,9 +745,9 @@ class ChatStore(
             makeChat()
             return
         }
-        publish { it.copy(running = true) }
+        publish { it }
         scope.launch {
-            try {
+            val receipt = try {
                 api.send(
                     sessionId,
                     send.text,
@@ -700,13 +758,32 @@ class ChatStore(
                 )
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                pending = pending.map { if (it.id == send.id) it.copy(failed = true) else it }
-                if (stopped) drafts?.release(send.id)
-                publish { it }
+                null
+            }
+            val result = if (receipt == null) SendState.Failed else SendState.Sent
+            if (result == SendState.Sent) drafts?.delivered(sessionId, send.id)
+            else if (stopped) drafts?.release(send.id)
+            if (stopped || pending.none { it.id == send.id }) {
+                drafts?.discard(files)
                 return@launch
             }
-            drafts?.delivered(sessionId, send.id)
-            refresh()
+
+            // A repeated send or an older Rome can omit content. In that case the next read supplies the links.
+            val stored = receipt?.content?.takeIf { files.isNotEmpty() }?.let { content ->
+                Upload.fromParts(Part.parse(content)).second.takeIf { it.size == files.size }
+            }
+            if (result == SendState.Sent) {
+                val (previews, done) = files.partition {
+                    stored == null && it.localUri.startsWith("file:") && Upload(it.file.name, it.localUri).isImage
+                }
+                drafts?.discard(done)
+                pendingFiles[send.id] = previews
+            }
+            pending = pending.map {
+                if (it.id == send.id) it.copy(state = result, uploads = stored ?: it.uploads) else it
+            }
+            publish { it }
+            if (result == SendState.Sent) refresh()
         }
     }
 
@@ -730,17 +807,17 @@ class ChatStore(
                 val taken = DraftStore.combined(sends.map { Draft(it.text, pendingFiles.remove(it.id).orEmpty(), it.replyTo) })
                 if (stopped) {
                     for (send in sends) drafts?.release(send.id)
+                    drafts?.discard(taken.files)
                     return@launch
                 }
-                drafts?.takeBack(sessionId, sends.map { it.id }, taken)
+                composer.takeBack(taken)
+                drafts?.takeBack(sessionId, sends.map { it.id }, composer.draft)
                 val reason = (e as? ApiException)?.let { FolderPicking.errorText(it.body) }.orEmpty()
-                publish { it.copy(startFailure = reason, takenBack = taken) }
+                publish { it.copy(startFailure = reason) }
                 return@launch
             }
             val sends = pending
             for (send in sends) chat.carry(send, pendingFiles[send.id].orEmpty())
-            // The chat keeps each one as its draft now; the blank page's copy goes.
-            for (send in sends) drafts?.handedOver(sessionId, send.id)
         }
     }
 
@@ -755,11 +832,6 @@ class ChatStore(
         else -> "application/octet-stream"
     }
 
-    /** The composer took back what a failed start gave it. */
-    fun tookBack() {
-        publish { it.copy(takenBack = null) }
-    }
-
     /**
      * Stops every running turn of the chat (iOS `stopTurn`). The socket usually says the turn
      * ended; when it does not, the active turns are read again a few times, so Stop never
@@ -767,13 +839,13 @@ class ChatStore(
      */
     fun stopTurn() {
         if (blank || _state.value.stopping) return
-        publish { it.copy(stopping = true) }
+        _state.update { it.copy(stopping = true) }
         scope.launch {
             try {
                 api.activeTurns(sessionId).forEach { api.interrupt(it.turnId) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                publish { it.copy(stopping = false) }
+                _state.update { it.copy(stopping = false) }
                 say(ChatNotice.StopFailed)
                 return@launch
             }
@@ -782,25 +854,83 @@ class ChatStore(
                 if (!_state.value.stopping) return@launch
                 val running = runCatching { api.activeTurns(sessionId).any { it.quiet != true } }.getOrNull() ?: continue
                 if (!running) {
-                    publish { it.copy(running = false, writing = false, stopping = false) }
+                    _state.update { it.copy(running = false, stopping = false) }
                     refresh()
                     return@launch
                 }
             }
             // Still running: let the guardian try again.
-            publish { it.copy(stopping = false) }
+            _state.update { it.copy(stopping = false) }
         }
     }
+
+    /** Reads whether the chat follows the default. A failed read keeps what shows. */
+    fun readChat() {
+        if (blank) return
+        scope.launch {
+            val chat = runCatching { api.chatSession(sessionId) }.getOrNull() ?: return@launch
+            publish { it.copy(chat = chat) }
+        }
+    }
+
+    /** "Back to default": the chat follows the default from its next turn. A failure says so over the chat, and the hint stays. */
+    fun followDefault() {
+        if (blank || _state.value.followingDefault) return
+        _state.update { it.copy(followingDefault = true) }
+        scope.launch {
+            try {
+                val chat = api.followDefault(sessionId)
+                publish { it.copy(chat = chat, followingDefault = false) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _state.update { it.copy(followingDefault = false) }
+                say(ChatNotice.FollowDefaultFailed)
+            }
+        }
+    }
+
+    /**
+     * Runs a failure card's button on the server (iOS `TranscriptStore.send`), then reads the
+     * chat: the card settles once its turn runs again, and waits at most [failurePendingLimit]
+     * for that before its buttons come back. An option that no longer worked wrote a fresh card in
+     * its place, which the read shows, with no error.
+     */
+    fun pressFailure(action: FailureAction, messageId: String) {
+        if (blank || messageId in _state.value.failurePending) return
+        _state.update { it.copy(failurePending = it.failurePending + messageId, failureErrors = it.failureErrors - messageId) }
+        scope.launch {
+            val refreshed = try {
+                val change = action.switchBody
+                if (change != null) api.switchProviderFailure(messageId, change) else api.continueProviderFailure(messageId).let { false }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _state.update { it.copy(failurePending = it.failurePending - messageId, failureErrors = it.failureErrors + (messageId to action)) }
+                return@launch
+            }
+            // A switch pins this chat, or lets it follow a new default: the chat is read again too.
+            refresh()
+            readChat()
+            if (refreshed) {
+                _state.update { it.copy(failurePending = it.failurePending - messageId) }
+                return@launch
+            }
+            delay(failurePendingLimit)
+            _state.update { it.copy(failurePending = it.failurePending - messageId) }
+        }
+    }
+
+    /** How long a pressed card waits for the server to settle it before its buttons come back. */
+    var failurePendingLimit = 60_000L
 
     private var noticeJob: Job? = null
 
     /** Shows `notice` over the chat for a few seconds. */
     private fun say(notice: ChatNotice) {
-        publish { it.copy(notice = notice) }
+        _state.update { it.copy(notice = notice) }
         noticeJob?.cancel()
         noticeJob = scope.launch {
             delay(NOTICE_MILLIS)
-            publish { it.copy(notice = null) }
+            _state.update { it.copy(notice = null) }
         }
     }
 
@@ -823,18 +953,75 @@ class ChatStore(
         }
     }
 
-    /** Approves or rejects, then reads the page again so the card shows the outcome. */
-    suspend fun resolveApproval(id: String, approve: Boolean): Boolean = try {
-        api.resolveApproval(id, approve)
-        refresh()
-        true
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        false
+    private val approvals = mutableMapOf<String, Approval>()
+    private val reconnects = MutableStateFlow(0)
+
+    internal fun approval(id: String): Approval = approvals.getOrPut(id) {
+        Approval(scope, reconnects, { api.approval(id) }, { api.resolveApproval(id, it) }) {
+            if (!stopped) refresh()
+        }
     }
 
-    /** Whether an approval is answered; null when the instance cannot say now. */
-    suspend fun approval(id: String): ApprovalRecord? = runCatching { api.approval(id) }.getOrNull()
+    internal fun grantVault(request: VaultGrant, pin: String) {
+        if (!VaultGrant.accepts(pin)) return
+        approval(request.approvalId).grant { api.grantVault(request, pin) }
+    }
+
+    private val _routineCards = MutableStateFlow(RoutineCards())
+    /** The routines the chat's routine cards read, and their presses. */
+    val routineCards: StateFlow<RoutineCards> = _routineCards.asStateFlow()
+    private var routinesRead: Pair<Long, Job>? = null
+
+    /**
+     * Reads the routines for the routine cards on screen (TranscriptStore.loadRoutines on iOS).
+     * Cards that appear together share one read, and a card seen again a few seconds later reads
+     * them again, so a routine turned on in the dashboard shows as on. A failed read keeps what
+     * was read before; with nothing, the state line stays out.
+     */
+    suspend fun loadRoutines() {
+        val now = System.currentTimeMillis()
+        val held = routinesRead
+        val job = if (held != null && now - held.first < ROUTINES_FRESH_MILLIS) {
+            held.second
+        } else {
+            scope.launch {
+                runCatching { api.routines() }.onSuccess { list -> _routineCards.update { it.copy(routines = list) } }
+            }.also { routinesRead = now to it }
+        }
+        job.join()
+    }
+
+    /**
+     * A routine card's Turn it on: makes the routine as the dashboard's card does, in this chat.
+     * The card shows it on at once.
+     */
+    suspend fun turnOn(part: RoutineDraftPart) {
+        val body = RoutineCard.createBody(part, sessionId) ?: return
+        val id = part.toolUseId
+        if (id in _routineCards.value.turningOn) return
+        _routineCards.update { it.copy(turningOn = it.turningOn + id, failures = it.failures - id) }
+        try {
+            val made = api.createRoutine(body)
+            val ref = RoutineRef(made.id, made.name ?: part.name, made.key ?: part.routineKey, made.enabled ?: true)
+            _routineCards.update { cards -> cards.copy(routines = cards.routines.orEmpty().filter { it.id != made.id } + ref) }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (e is ApiException && e.status == 409 && part.routineKey != null) {
+                // Made already, by another press or device, and left as it is, perhaps paused:
+                // its own state is read rather than taken as on.
+                routinesRead = null
+                loadRoutines()
+                // Not read back: say so rather than offer a press that answers 409 again.
+                if (_routineCards.value.status(part)?.routineId == null) {
+                    _routineCards.update { it.copy(failures = it.failures + (id to TurnOnFailure.AlreadyOn)) }
+                }
+            } else {
+                _routineCards.update { it.copy(failures = it.failures + (id to TurnOnFailure.of(e))) }
+            }
+        } finally {
+            _routineCards.update { it.copy(turningOn = it.turningOn - id) }
+        }
+    }
 
     /** A card's `bind`: a GET in the app's own API, as JSON. */
     suspend fun appRead(appId: String, path: String): JsonElement? =
@@ -855,7 +1042,7 @@ class ChatStore(
                 if (openRead !== waiting) return@launch
             }
             if (!shown) return@launch
-            runCatching { api.markRead(sessionId) }
+            runCatching { api.markRead(sessionId) }.onSuccess { onRead(sessionId) }
         }
     }
 
@@ -863,20 +1050,20 @@ class ChatStore(
         when (event) {
             is LiveEvent.MessageInsert -> if (event.message.sessionId == sessionId) {
                 val held = messages.firstOrNull { it.id == event.message.id }
-                // A live insert leaves the marks out: keep the ones already known.
-                val message = event.message.copy(
-                    reaction = event.message.reaction ?: held?.reaction,
-                    status = event.message.status ?: held?.status,
-                )
+                val message = if (held == null) event.message else event.message.keepingMetadata(held)
+                // The reply chain may hold a message outside the chat's loaded pages.
+                val threadChanged = thread?.receive(message, rewritten = event.rewritten) == true
+                if (event.rewritten && held == null) {
+                    if (threadChanged) publish { it }
+                    return
+                }
                 messages = Transcript.mergeLive(messages, message)
-                thread?.receive(message)
                 val arrived = held == null && !message.isUser && !message.isTrace
                 publish { if (arrived) it.copy(arrivals = it.arrivals + 1) else it }
-                if (!message.isUser) markRead()
+                if (!event.rewritten && !message.isUser) markRead()
             }
-            is LiveEvent.Writing -> if (event.sessionId == sessionId) publish { it.copy(writing = event.writing) }
             is LiveEvent.Running -> if (event.sessionId == sessionId) {
-                publish { it.copy(running = event.running, writing = event.running && it.writing, stopping = event.running && it.stopping) }
+                _state.update { it.copy(running = event.running, stopping = event.running && it.stopping) }
                 // A turn started: its message may come from another device, which the server
                 // never announces. A turn ended: its reply and trace are final now.
                 refresh()
@@ -893,7 +1080,12 @@ class ChatStore(
             }
             // The server fills each task card's question or approval when it hands a page out.
             is LiveEvent.CardSettled -> if (event.sessionId == sessionId) refresh()
-            LiveEvent.Reconnected -> refresh()
+            // A reconnect may follow a change of the default made elsewhere: whether the chat is pinned is read again too.
+            LiveEvent.Reconnected -> {
+                reconnects.value++
+                refresh()
+                readChat()
+            }
             else -> Unit
         }
     }
@@ -923,12 +1115,21 @@ class ChatStore(
         api.sendFeedback(target.body(note), BuildConfig.VERSION_NAME, target.context)
     }
 
+    // Rebuild rows when their inputs change. For flags and notices, update _state directly.
     private fun publish(change: (ChatState) -> ChatState) {
         val stored = messages.map { it.id }.toSet()
+        for (send in pending) {
+            if (send.id in stored && send.state != SendState.Sending) drafts?.discard(pendingFiles[send.id].orEmpty())
+        }
         pending = pending.filter { it.id !in stored }
         pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
         val rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge, unreadFrom = unread?.firstId)
-        _state.update { change(it).copy(rows = rows, unread = unread, thread = threadView(rows)) }
+        _state.update { now ->
+            val next = change(now)
+            // A pinned chat always says so, in its last row, an empty one too.
+            val hint = PinnedHint.of(next.chat)?.let { listOf(Row.PinnedHint(it)) }.orEmpty()
+            next.copy(rows = rows + hint, unread = unread, thread = threadView(rows))
+        }
         // Only a shown chat is kept (never a live message alone over the kept copy), and never by a
         // store that left the screen, whose late read would write over the one that replaced it.
         if (cache != null && !blank && !stopped && _state.value.loaded && messages !== kept) {

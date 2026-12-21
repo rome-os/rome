@@ -16,7 +16,12 @@ import type {
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
-import type { ChatLink, FinishesOn, NeededSetting } from "@rome/api-types/connection-kinds";
+import type {
+  ChatLink,
+  Community,
+  FinishesOn,
+  NeededSetting,
+} from "@rome/api-types/connection-kinds";
 import type { CredentialRejected, Disconnected } from "./errors.js";
 import type { Message } from "./message.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
@@ -181,8 +186,8 @@ export interface OperationDescriptor {
     sideEffects: "read-only" | "write";
     requiredScopes?: string[];
     requiredScopeGroups?: string[][];
-    /** Safe fields Core may show when a guardian approves this operation. A
-     * write operation must declare this contract before an App can use it. */
+    /** Safe fields that describe a call. No longer shown to anyone; kept until
+     * the descriptors that declare it drop it. */
     approvalPreview?: {
       summary: string;
       fields?: readonly {
@@ -450,6 +455,10 @@ export interface Talker extends TalkFeatures {
    *  answered, so `neededSettings` may change within seconds and the account
    *  is marked as being checked. Absent means never. */
   checking?(): boolean;
+  /** The communities the account is in, as the talker last read them on the
+   *  platform, such as the Discord servers Rome's bot is in, for a kind whose
+   *  account is told apart by them. Absent means the kind has none. */
+  communities?(): Community[];
   /** Stop the transport. May return a promise the runtime awaits on graceful
    *  shutdown (`ConnectionRegistry.stopAll`) so in-flight sends / long-poll
    *  drain before the process exits; relock teardown does NOT await it. */

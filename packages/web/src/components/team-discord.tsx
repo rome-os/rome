@@ -9,7 +9,7 @@ import { AccountPanel } from "@/components/team-platforms";
 import { IconButton } from "@/components/ui/icon-button";
 import { useConfirm } from "@/components/rome-confirm-dialog";
 import { fetchJson } from "@/lib/fetch-json";
-import { reservePageTab } from "@/lib/external-page";
+import { reservePlatformPage } from "@/lib/external-page";
 
 // Each person's Discord account, in a panel of its own under their line on
 // Settings → Team. A person connects only their own, on Discord's page through
@@ -78,7 +78,7 @@ export function DiscordPanel({
   const { confirm, dialog } = useConfirm();
 
   async function connect() {
-    const tab = reservePageTab();
+    const tab = reservePlatformPage();
     setBusy(true);
     try {
       await openDiscordPage(tab, discordAccountLink);

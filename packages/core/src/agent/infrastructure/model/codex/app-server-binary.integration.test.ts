@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
-import { codexToolOverrides } from "./app-server-provider.js";
+import { codexToolOverrides, turnToolOverrides } from "./app-server-provider.js";
 import { AppServerClient } from "./app-server-client.js";
 import { Method } from "./app-server-protocol.js";
 import { codexAppServerConfigArgs } from "./rome-credits-provider.js";
@@ -15,8 +15,18 @@ interface MockModel {
   close: () => Promise<void>;
 }
 
+/** What the mock model outputs for one request: by default, a message "ok". */
+type MockReply = (body: unknown, index: number) => Record<string, unknown> | null;
+
+const OK_MESSAGE = {
+  type: "message",
+  role: "assistant",
+  id: "msg-1",
+  content: [{ type: "output_text", text: "ok" }],
+};
+
 /** A Codex home whose default provider is a mock Responses model that answers "ok". */
-async function startMockModel(): Promise<MockModel> {
+async function startMockModel(reply?: MockReply): Promise<MockModel> {
   const home = await mkdtemp(join(tmpdir(), "rome-codex-app-server-"));
   const requests: unknown[] = [];
   const modelServer = createServer((request, response) => {
@@ -29,18 +39,12 @@ async function startMockModel(): Promise<MockModel> {
       raw += chunk;
     });
     request.on("end", () => {
-      requests.push(JSON.parse(raw));
+      const body = JSON.parse(raw);
+      requests.push(body);
+      const item = reply?.(body, requests.length - 1) ?? OK_MESSAGE;
       const events = [
         { type: "response.created", response: { id: "resp-1" } },
-        {
-          type: "response.output_item.done",
-          item: {
-            type: "message",
-            role: "assistant",
-            id: "msg-1",
-            content: [{ type: "output_text", text: "ok" }],
-          },
-        },
+        { type: "response.output_item.done", item },
         {
           type: "response.completed",
           response: {
@@ -55,10 +59,10 @@ async function startMockModel(): Promise<MockModel> {
           },
         },
       ];
-      const body = events
+      const stream = events
         .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
         .join("");
-      response.writeHead(200, { "content-type": "text/event-stream" }).end(body);
+      response.writeHead(200, { "content-type": "text/event-stream" }).end(stream);
     });
   });
   await new Promise<void>((resolve) => modelServer.listen(0, "127.0.0.1", resolve));
@@ -288,6 +292,77 @@ describe("bundled Codex app-server", () => {
     } finally {
       client.close();
       await close();
+    }
+  }, 30_000);
+  it("asks before any command of a turn with limited tools, and runs none Rome declines", async () => {
+    // docs/design/access.md: a limited Codex turn reads no file only because
+    // `untrusted` asks before every command, even one Codex deems safe.
+    const marker = join(tmpdir(), `rome-limited-${process.pid}-${Date.now()}`);
+    // Codex offers its shell to the model inside its `exec` code tool.
+    const { home, close } = await startMockModel((_body, index) =>
+      index > 0
+        ? null
+        : {
+            type: "custom_tool_call",
+            id: "ctc-1",
+            call_id: "call-1",
+            name: "exec",
+            // `pwd` is a command Codex itself deems safe: it asks for it too.
+            input: `for (const cmd of ["pwd", "touch ${marker}"]) { try { await tools.exec_command({ cmd }); } catch {} }`,
+          },
+    );
+    const asked: string[] = [];
+    let resolveCompleted!: () => void;
+    const completed = new Promise<void>((resolve) => {
+      resolveCompleted = resolve;
+    });
+    const client = new AppServerClient({
+      cwd: home,
+      env: { HOME: home, CODEX_HOME: home, PATH: process.env.PATH ?? "" },
+      onNotification: (method) => {
+        if (method === "turn/completed") resolveCompleted();
+      },
+      // As Rome's app-server manager answers every ask.
+      onServerRequest: (method) => {
+        asked.push(method);
+        return method.endsWith("requestApproval") ? { decision: "decline" } : { permissions: {} };
+      },
+    });
+
+    try {
+      client.start();
+      await client.request(Method.initialize, {
+        clientInfo: { name: "rome-test", title: "Rome test", version: "0" },
+        capabilities: { experimentalApi: true },
+      });
+      client.notify(Method.initialized, {});
+      const { sandbox, config } = codexToolOverrides(["Bash", "Read"]);
+      const started = (await client.request(Method.threadStart, {
+        model: "gpt-6.3-astra",
+        cwd: home,
+        approvalPolicy: "never",
+        sandbox,
+        baseInstructions: "Integration-test thread; do not modify files.",
+        config,
+        historyMode: "paginated",
+        dynamicTools: null,
+      })) as { thread: { id: string } };
+      await client.request(Method.turnStart, {
+        threadId: started.thread.id,
+        input: [{ type: "text", text: "Run pwd.", text_elements: [] }],
+        model: "gpt-6.3-astra",
+        effort: "low",
+        ...turnToolOverrides(true, ["Bash", "Read"]),
+      });
+      await completed;
+      expect(
+        asked.filter((method) => method === "item/commandExecution/requestApproval"),
+      ).toHaveLength(2);
+      await expect(access(marker)).rejects.toThrow();
+    } finally {
+      client.close();
+      await close();
+      await rm(marker, { force: true });
     }
   }, 30_000);
 });

@@ -1,0 +1,12 @@
+{
+  "initial": ["a", "b"],
+  "steps": [
+    { "id": "old", "rewritten": true, "ids": ["a", "b"], "arrivals": 0 },
+    { "id": "a", "rewritten": true, "ids": ["a", "b"], "arrivals": 0 },
+    { "id": "c", "ids": ["a", "b", "c"], "arrivals": 1 },
+    { "id": "b", "ids": ["a", "b", "c"], "arrivals": 1 },
+    { "id": "d", "rewritten": false, "ids": ["a", "b", "c", "d"], "arrivals": 2 },
+    { "id": "old", "rewritten": true, "ids": ["a", "b", "c", "d"], "arrivals": 2 },
+    { "id": "c", "rewritten": true, "ids": ["a", "b", "c", "d"], "arrivals": 2 }
+  ]
+}

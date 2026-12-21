@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
@@ -183,8 +181,8 @@ private fun QuietChip(
             Modifier
                 .heightIn(min = 30.dp)
                 .clip(shape)
-                .background(elevated().copy(alpha = 0.7f), shape)
-                .border(BorderStroke(0.5.dp, hair()), shape)
+                .background(surfaceColors().elevated.copy(alpha = 0.7f), shape)
+                .border(BorderStroke(0.5.dp, surfaceColors().hair), shape)
                 .padding(start = 10.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -229,11 +227,3 @@ private fun DashedChip(text: String, onClick: () -> Unit) {
         Text(text, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, color = sub)
     }
 }
-
-/** iOS `Palette.elevated`: white on a light page, a step above the page in the dark. */
-@Composable
-private fun elevated() = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLowest
-
-/** iOS `Palette.hair`: a hairline around a quiet surface. */
-@Composable
-private fun hair() = if (isSystemInDarkTheme()) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.09f)

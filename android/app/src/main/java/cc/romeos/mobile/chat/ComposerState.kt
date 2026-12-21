@@ -1,0 +1,145 @@
+package cc.romeos.mobile.chat
+
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import cc.romeos.mobile.ui.ComposerFiles
+import cc.romeos.mobile.ui.Picked
+import cc.romeos.mobile.voice.VoiceWire
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/** One editor per open chat. Closing it cancels reads, while submitted sends run in the workspace. */
+internal class ComposerState(
+    private val chat: ChatStore,
+    private val drafts: DraftStore?,
+    parent: CoroutineScope,
+) {
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+    val textField = TextFieldState()
+    var text: String
+        get() = textField.text.toString()
+        set(value) {
+            if (canEdit && value != text) textField.setTextAndPlaceCursorAtEnd(value)
+        }
+    var replyTo by mutableStateOf<Quote?>(null)
+    val files = ComposerFiles(discard = { drafts?.discard(it) })
+    val draft get() = Draft(text, files.picked, replyTo)
+
+    private var opened = false
+    private var lastSnapshot = Draft("", emptyList())
+    /** Edits are safe once the live draft is readable, even while interrupted sends wait for the server. */
+    var canEdit by mutableStateOf(drafts == null)
+        private set
+    private var failure by mutableStateOf<DraftStore.ReadFailure?>(null)
+    val failed get() = failure != null
+    var ready by mutableStateOf(drafts == null)
+        private set
+
+    /** Reattaching a screen leaves the field, the current read and the restore in place. */
+    fun open() {
+        if (opened || drafts == null || !scope.isActive) return
+        opened = true
+        restore(drafts)
+    }
+
+    fun retry(setAside: Boolean = false) {
+        val previous = failure ?: return
+        failure = null
+        restore(checkNotNull(drafts), if (setAside) previous else null)
+    }
+
+    private fun restore(store: DraftStore, skip: DraftStore.ReadFailure? = null) {
+        scope.launch {
+            if (skip != null && !store.setAside(skip)) {
+                failure = skip
+                return@launch
+            }
+            try {
+                if (!canEdit) {
+                    val live = store.live(chat.sessionId)
+                    canEdit = true
+                    if (live != null) {
+                        replace(live)
+                        lastSnapshot = live
+                    }
+                    scope.launch { snapshotFlow { draft }.collect(::save) }
+                }
+                // The live draft works offline. Only the server's first page can confirm a send.
+                if (!chat.state.value.readOnce) {
+                    ready = true
+                    chat.state.first { it.readOnce }
+                    ready = false
+                }
+                store.unsent(chat.sessionId, chat.sentIds)?.let { unsent ->
+                    val merged = DraftStore.combined(listOf(draft, unsent.draft))
+                    replace(store.adopt(chat.sessionId, merged, unsent.slots))
+                }
+                ready = true
+            } catch (e: DraftStore.ReadFailure) {
+                failure = e
+            }
+        }
+    }
+
+    private fun save(value: Draft) {
+        if (!canEdit || value == lastSnapshot) return
+        drafts?.save(chat.sessionId, value)
+        lastSnapshot = value
+    }
+
+    /** A recovered send or a take-back can change the draft even while the field is read-only. */
+    fun dictationWriter(): (String) -> Boolean {
+        val base = text
+        var last = base
+        return write@{ words ->
+            if (text != last) return@write false
+            last = VoiceWire.join(base, words)
+            text = last
+            true
+        }
+    }
+
+    fun takeBack(previous: Draft) {
+        val current = draft
+        replace(if (current.isEmpty) previous else DraftStore.combined(listOf(previous, current)))
+    }
+
+    private fun replace(value: Draft) {
+        if (text != value.text) textField.setTextAndPlaceCursorAtEnd(value.text)
+        files.picked = value.files
+        replyTo = value.replyTo
+    }
+
+    fun <T> pick(items: List<T>, photos: Boolean, read: suspend (T) -> Picked): Job? {
+        if (!canEdit || !scope.isActive) return null
+        return files.add(scope, items, photos, read) { files.outcome = it }
+    }
+
+    val canSend get() = ready && !files.preparing && !files.tooLarge && !draft.isEmpty
+
+    fun send(): Boolean {
+        if (!scope.isActive || !canSend) return false
+        chat.send(text, files.picked, replyTo)
+        // DraftStore.sending clears the live slot only after the send is safe on disk.
+        replace(Draft("", emptyList()))
+        lastSnapshot = draft
+        return true
+    }
+
+    fun close(abandon: Boolean) {
+        if (!scope.isActive) return
+        scope.cancel()
+        save(if (abandon) Draft("", emptyList()) else draft)
+        drafts?.writeNow()
+        drafts?.discard(files.picked)
+    }
+}

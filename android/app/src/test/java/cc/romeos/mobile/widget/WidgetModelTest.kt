@@ -32,6 +32,24 @@ class WidgetModelTest {
         assertEquals("Oats", WidgetModel.string(json("""{"path":"name"}"""), data, "/items/0", host))
     }
 
+    @Test fun deviceCardLabelsUseTheReadersLanguageAndKeepUnknownWordsInEnglish() {
+        val data = json("""{"romeStrings":{"notNow":"Not now","connect":"Connect","someday":"Someday"},"title":"Device"}""")
+        val host = mapOf("notNow" to "以后再说", "connect" to "连接")
+        val localized = WidgetModel.withRomeWords(data, host)
+        fun label(path: String) = WidgetModel.string(json("""{"path":"$path"}"""), localized, null) { host[it].orEmpty() }
+
+        assertEquals("以后再说", label("/romeStrings/notNow"))
+        assertEquals("连接", label("/romeStrings/connect"))
+        assertEquals("Someday", label("/romeStrings/someday"))
+        assertEquals("Device", label("/title"))
+        assertEquals(JsonPrimitive("Connect"), WidgetModel.get(data, "/romeStrings/connect"))
+    }
+
+    @Test fun cardsWithoutRomeStringsKeepTheirOwnData() {
+        val data = json("""{"connect":"Connect","items":[{"romeStrings":{"connect":"Connect"}}]}""")
+        assertEquals(data, WidgetModel.withRomeWords(data, mapOf("connect" to "连接")))
+    }
+
     @Test fun aQuestionCardSendsOnlyOnceAnswered() {
         val checks = json("""[{"condition":{"call":"or","args":{"values":[
             {"call":"required","args":{"value":{"path":"/answers/0/values"}}},

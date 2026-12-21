@@ -1,12 +1,15 @@
 package cc.romeos.mobile.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+import android.view.WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,8 +22,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,16 +39,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,7 +63,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,22 +78,27 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.ContextCompat
-import cc.romeos.mobile.R
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatStore
-import cc.romeos.mobile.chat.Draft
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.PickedFile
 import cc.romeos.mobile.chat.Quote
@@ -88,26 +107,35 @@ import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.voice.Dictation
 import cc.romeos.mobile.voice.VoiceStop
-import cc.romeos.mobile.voice.VoiceWire
 import coil3.compose.AsyncImage
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Up to this many photos go with one message. */
-private const val PHOTO_LIMIT = 4
+private const val PHOTO_LIMIT = DraftStore.PHOTO_LIMIT
 /** A photo larger than this does not go. */
 private const val IMAGE_BYTES = 20 * 1024 * 1024
 /** A file larger than this does not go: the instance takes about 90 MB in one message. */
 private const val FILE_BYTES = 80 * 1024 * 1024
+/** The field grows to this many lines, as on iOS; past them, Expand lets it grow to [EXPANDED_LINES]. */
+internal const val FOLDED_LINES = 6
+internal const val EXPANDED_LINES = 12
 
 /**
  * The message field, drawn as on iOS: the reply it answers in a capsule above, then one
  * rounded glass field with the picked files, the text, + and Send. Send's place shows only
  * while it holds Send or Stop (see [SendPlace]), so an empty field gives the row to the text.
  */
+// Pictures pasted into the field come through Compose's content receiver, still experimental.
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Composer(
     store: ChatStore,
@@ -115,41 +143,24 @@ fun Composer(
     running: Boolean,
     /** Stop was pressed and the turn has not ended yet: Stop is faded and off. */
     stopping: Boolean = false,
-    /** The server's page of the chat was read: its unsent messages can come back. */
-    loaded: Boolean,
-    replyTo: Quote?,
     /** A reply chain is in focus: a send with no reply picked goes to it. */
     inThread: Boolean = false,
-    onCancelReply: () -> Unit,
-    /** A restored draft says what it replies to, if anything: the reply bar follows it. */
-    onRestoreReply: (Quote?) -> Unit,
+    compactEditing: Boolean = false,
     onSent: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // The chat's draft holds what is typed and picked, across chats, rotations and restarts.
-    var text by remember(store.sessionId) { mutableStateOf("") }
-    var picked by remember(store.sessionId) { mutableStateOf<List<PickedFile>>(emptyList()) }
-    // The field as typed, with its cursor. Text put in from outside (a restored draft, dictation)
-    // takes the cursor to its end.
-    var field by remember(store.sessionId) { mutableStateOf(TextFieldValue()) }
-    val restore: (Draft) -> Unit = { draft ->
-        text = draft.text
-        picked = draft.files
-        onRestoreReply(draft.replyTo)
-    }
-    ComposerDraft(workspace.drafts, store, loaded, text, picked, replyTo, restore)
-    // A blank page's first message that could not start its chat comes back, before anything typed since.
-    val takenBack = store.state.collectAsStateWithLifecycle().value.takenBack
-    LaunchedEffect(takenBack) {
-        val taken = takenBack ?: return@LaunchedEffect
-        restore(DraftStore.combined(listOf(taken, Draft(text, picked, replyTo))))
-        store.tookBack()
-    }
+    val composer = store.composer
+    LaunchedEffect(composer) { composer.open() }
+    val canEdit = composer.canEdit
+    val field = composer.textField
+    var text by composer::text
+    val files = composer.files
+    val picked = files.picked
+    val replyTo = composer.replyTo
     var notice by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
     var dictation by remember { mutableStateOf<Dictation?>(null) }
-    var dictationBase by remember { mutableStateOf("") }
     // Send's place (SendPlace): whether it took room as listening began, the last send until its
     // turn's Stop shows, and the last tap on it.
     var roomAtListen by remember { mutableStateOf(false) }
@@ -163,24 +174,88 @@ fun Composer(
         }
     }
 
-    val add: (List<Uri>, Boolean) -> Unit = { uris, photos ->
-        scope.launch {
-            val room = if (photos) PHOTO_LIMIT - picked.count { it.file.mimeType.startsWith("image/") } else Int.MAX_VALUE
-            val files = withContext(Dispatchers.IO) { uris.take(room.coerceAtLeast(0)).map { read(context, it, photos) } }
-            files.firstNotNullOfOrNull { (it as? Picked.Refused)?.why }?.let { notice = it }
-            picked = picked + files.mapNotNull { (it as? Picked.Ok)?.file }
+    val notices = LocalNotices.current
+    val resources = LocalResources.current
+    val tell: (Int) -> Unit = { text -> scope.launch { notices.showSnackbar(resources.getString(text)) } }
+    // A read's end: why a file could not go shows in the field, photos past four as a Snackbar.
+    LaunchedEffect(files.outcome) {
+        val outcome = files.outcome ?: return@LaunchedEffect
+        files.outcome = null
+        outcome.refused?.let { notice = it }
+        if (outcome.dropped > 0) tell(R.string.photo_limit)
+    }
+    val app = context.applicationContext
+    val drafts = workspace.drafts
+    suspend fun load(uri: Uri, photo: Boolean): Picked {
+        val target = drafts?.workingFile() ?: return Picked.Refused(R.string.file_unreadable)
+        return try {
+            withContext(Dispatchers.IO) {
+                read(app, uri, photo, target).also { if (it is Picked.Refused) target.delete() }
+            }
+        } catch (e: CancellationException) {
+            // Cancellation can arrive after the last byte, before the file reaches the editor.
+            withContext(NonCancellable + Dispatchers.IO) { target.delete() }
+            throw e
         }
+    }
+    val add: (List<Uri>, Boolean) -> Unit = { uris, photos ->
+        composer.pick(uris, photos) { load(it, photos) }
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PHOTO_LIMIT)) { add(it, true) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it, false) }
+    // Take photo: the system camera writes one photo to a file of the app's (FileProvider
+    // `camera/`), read in once it returns and then deleted. The path is saved: Android may end
+    // the activity while the camera is open.
+    var shot by rememberSaveable { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val file = shot?.let(::File) ?: return@rememberLauncherForActivityResult
+        shot = null
+        val reading = if (!taken) {
+            null
+        } else {
+            composer.pick(
+                listOf(cameraUri(context, file)),
+                photos = true,
+                read = { uri ->
+                    // The original, GPS and all, goes however the read ends.
+                    try {
+                        load(uri, photo = true)
+                    } finally {
+                        withContext(NonCancellable + Dispatchers.IO) { file.delete() }
+                    }
+                },
+            )
+        }
+        if (reading == null) file.delete()
+    }
+    val hasCamera = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
+    // Pictures pasted into the field, or put in by the keyboard (a GIF, a sticker), join the
+    // photos, as on iOS; text that comes with them is pasted as usual, the text of a picture's
+    // own clip item too.
+    val receiver = ReceiveContentListener { content ->
+        if (!canEdit || dictation != null || !content.hasMediaType(MediaType.Image)) return@ReceiveContentListener content
+        val uris = mutableListOf<Uri>()
+        val texts = mutableListOf<CharSequence>()
+        val rest = content.consume { item ->
+            val uri = item.uri ?: return@consume false
+            uris += uri
+            item.text?.takeIf { it.isNotEmpty() }?.let { texts += it }
+            true
+        }
+        if (texts.isNotEmpty()) field.edit { pasteAtSelection(texts.joinToString("\n")) }
+        add(uris, true)
+        rest
+    }
 
-    val startDictation = {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val startDictation = start@{
+        if (!composer.canEdit || dictation != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@start
         notice = null
-        dictationBase = text
+        val write = composer.dictationWriter()
         val session = Dictation(
             api = workspace.api,
             scope = scope,
-            onWords = { words -> text = VoiceWire.join(dictationBase, words) },
+            onWords = { words -> if (!write(words)) dictation?.cancel() },
             onEnd = { stop ->
                 dictation = null
                 notice = stop?.let(::voiceNotice)
@@ -194,14 +269,30 @@ fun Composer(
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startDictation() else notice = R.string.voice_mic_blocked
     }
-    // Leaving the chat ends listening; the words heard stay in the field.
+    // Leaving the chat or the app keeps the words already in the field.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { dictation?.cancel() }
     DisposableEffect(store.sessionId) { onDispose { dictation?.cancel() } }
+
+    val takePhoto = {
+        notice = null
+        // The camera covers the field: listening ends, and the words heard stay.
+        dictation?.stop()
+        val file = newCameraFile(context)
+        shot = file.absolutePath
+        try {
+            camera.launch(cameraUri(context, file))
+        } catch (_: ActivityNotFoundException) {
+            shot = null
+            file.delete()
+            tell(R.string.camera_unavailable)
+        }
+    }
 
     var focused by remember { mutableStateOf(false) }
     // A new chat's blank page is for typing: the field takes the keyboard once the drawer has closed, as on iOS.
     val focus = remember { FocusRequester() }
-    LaunchedEffect(store) {
-        if (!store.blank) return@LaunchedEffect
+    LaunchedEffect(store, canEdit) {
+        if (!store.blank || !canEdit) return@LaunchedEffect
         delay(350)
         runCatching { focus.requestFocus() }
     }
@@ -212,9 +303,13 @@ fun Composer(
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     var fieldWidth by remember { mutableIntStateOf(0) }
-    val voiceInput by workspace.voiceInput.collectAsStateWithLifecycle()
-    val hasDraft = text.isNotBlank() || picked.isNotEmpty()
+    val voiceAvailable by workspace.voiceInput.collectAsStateWithLifecycle()
+    // A picture still being read counts: Send shows, and waits for it.
+    val hasDraft = text.isNotBlank() || picked.isNotEmpty() || files.preparing
     val listening = dictation != null
+    val canSend = composer.canSend && !listening
+    val finishing = dictation?.finishing == true
+    val voiceInput = voiceAvailable || listening
     val holds = SendPlace.holds(hasDraft, running, listening)
     val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
     LaunchedEffect(running) { if (running) sentAt = null }
@@ -232,15 +327,21 @@ fun Composer(
         val width = fieldWidth - with(density) { compactInsets.roundToPx() }
         text.isNotEmpty() && width > 0 && measurer.measure(text, textStyle, constraints = Constraints(maxWidth = width)).lineCount > 1
     }
+    // Past six lines at the full width the field offers Expand, up to twelve, as on iOS. It folds
+    // again once the text is back under six lines, and when it is sent or cleared.
+    var expanded by remember(store.sessionId) { mutableStateOf(false) }
+    val overflows = remember(text, fieldWidth, textStyle) {
+        val width = fieldWidth - with(density) { 36.dp.roundToPx() }
+        text.isNotEmpty() && width > 0 && measurer.measure(text, textStyle, constraints = Constraints(maxWidth = width)).lineCount > FOLDED_LINES
+    }
+    LaunchedEffect(overflows) { if (!overflows) expanded = false }
+    val showsExpansion = (overflows || expanded) && !listening && !compactEditing
     // As on iOS: one line with + and Send beside the text while it rests; once it has focus,
     // more lines, photos or dictation, the text takes the full width and the controls a row below.
-    val rows = focused || multiline || '\n' in text || picked.isNotEmpty() || dictation != null
-    val send = {
-        dictation?.cancel()
-        store.send(text, picked, replyTo)
+    val rows = !compactEditing && (focused || multiline || '\n' in text || picked.isNotEmpty() || files.preparing || dictation != null)
+    val send = send@{
+        if (dictation != null || !composer.send()) return@send
         sentAt = SystemClock.uptimeMillis()
-        text = ""
-        picked = emptyList()
         notice = null
         onSent()
     }
@@ -249,33 +350,41 @@ fun Composer(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp).navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (replyTo != null) QuoteBar(replyTo, onCancelReply)
+        if (replyTo != null) QuoteBar(replyTo) { composer.replyTo = null }
         // Glass over the chat, which scrolls on under it (Backdrop.kt).
         GlassSurface(shape = RoundedCornerShape(25.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.animateContentSize()) {
-                notice?.let {
+                if (composer.failed) {
+                    DraftRecovery(onRetry = { composer.retry() }, onContinue = { composer.retry(setAside = true) })
+                }
+                (if (files.tooLarge) R.string.attachments_too_large else notice)?.let {
                     Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
                 }
-                if (picked.isNotEmpty()) Thumbnails(picked) { file -> picked = picked - file }
+                if (picked.isNotEmpty() || files.preparing) {
+                    Thumbnails(picked, loading = files.preparingPhotos + files.preparingFiles, onRemove = files::remove)
+                }
                 // One field and one set of controls in every shape, so the field keeps its focus.
                 Box(Modifier.onSizeChanged { fieldWidth = it.width }) {
                     val trailing by animateDpAsState(if (rows) 18.dp else compactTrailing, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "trailing")
                     BasicTextField(
-                        value = field.takeIf { it.text == text } ?: TextFieldValue(text, TextRange(text.length)),
-                        onValueChange = {
-                            field = it
-                            text = it.text
-                        },
+                        state = field,
+                        enabled = canEdit,
+                        readOnly = listening,
                         textStyle = textStyle,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        maxLines = 6,
-                        decorationBox = { inner ->
+                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = when {
+                            compactEditing -> 2
+                            expanded -> EXPANDED_LINES
+                            else -> FOLDED_LINES
+                        }),
+                        decorator = TextFieldDecorator { inner ->
                             Box {
                                 if (text.isEmpty()) {
                                     Text(
                                         stringResource(
                                             when {
-                                                dictation != null -> R.string.listening
+                                                finishing -> R.string.transcribing
+                                                listening -> R.string.listening
                                                 inThread -> R.string.message_in_thread
                                                 else -> R.string.message
                                             },
@@ -293,17 +402,21 @@ fun Composer(
                             .heightIn(min = 50.dp)
                             .padding(start = if (rows) 18.dp else 51.dp, end = trailing, top = 14.dp, bottom = 14.dp + if (rows) 44.dp else 0.dp)
                             .focusRequester(focus)
-                            .onFocusChanged { focused = it.isFocused },
+                            .onFocusChanged { focused = it.isFocused }
+                            .contentReceiver(receiver),
                     )
                     Box(Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 7.dp)) {
-                        ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment)) {
+                        ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment), enabled = canEdit) {
                             Icon(RomeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                         }
                         RomeMenu(
-                            expanded = menu,
+                            expanded = canEdit && menu,
+                            // Keep the composer as the keyboard's target while the menu handles Back.
+                            properties = PopupProperties(flags = FLAG_WATCH_OUTSIDE_TOUCH or FLAG_ALT_FOCUSABLE_IM),
                             onDismiss = { menu = false },
                             actions = listOf(
-                                MenuAction(stringResource(R.string.add_photos), RomeIcons.Photo) {
+                                MenuAction(stringResource(R.string.take_photo), RomeIcons.Camera, enabled = hasCamera && files.photoRoom > 0, onClick = takePhoto),
+                                MenuAction(stringResource(R.string.add_photos), RomeIcons.Photo, enabled = files.photoRoom > 0) {
                                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 },
                                 MenuAction(stringResource(R.string.files), RomeIcons.AttachFile) { filePicker.launch(arrayOf("*/*")) },
@@ -311,6 +424,23 @@ fun Composer(
                         )
                     }
                     Row(Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 7.dp)) {
+                        val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
+                        val scale = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+                        val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+                        // Expand / Collapse, before the controls, while the text runs past six lines.
+                        AnimatedVisibility(
+                            visible = showsExpansion,
+                            enter = expandHorizontally(spatial, expandFrom = Alignment.End) + fadeIn(effects),
+                            exit = shrinkHorizontally(spatial, shrinkTowards = Alignment.End) + fadeOut(effects),
+                        ) {
+                            ComposerButton(
+                                onClick = { expanded = !expanded },
+                                label = stringResource(if (expanded) R.string.collapse_input else R.string.expand_input),
+                                modifier = Modifier.padding(end = 8.dp),
+                            ) {
+                                Icon(if (expanded) RomeIcons.Collapse else RomeIcons.Expand, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                            }
+                        }
                         if (voiceInput) {
                             val press = {
                                 val active = dictation
@@ -325,10 +455,17 @@ fun Composer(
                                 // Folded, Send's place can have just left from under the finger:
                                 // the second tap of a double tap on it lands here.
                                 onClick = { if (placeRoom) press() else tapPlace(SendPlace.Control.Listen, press) },
-                                label = stringResource(if (listening) R.string.stop_voice_input else R.string.start_voice_input),
+                                enabled = canEdit && !finishing,
+                                label = stringResource(when {
+                                    finishing -> R.string.transcribing
+                                    listening -> R.string.stop_voice_input
+                                    else -> R.string.start_voice_input
+                                }),
                                 fill = if (listening) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                             ) {
-                                if (listening) {
+                                if (finishing) {
+                                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                                } else if (listening) {
                                     Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
                                 } else {
                                     Icon(RomeIcons.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
@@ -340,9 +477,6 @@ fun Composer(
                         // spring, and while it leaves it draws what it last held.
                         var leaving by remember { mutableStateOf<SendPlace.Control?>(null) }
                         SideEffect { if (placeRoom) leaving = holds }
-                        val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
-                        val scale = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-                        val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
                         AnimatedVisibility(
                             visible = placeRoom,
                             enter = expandHorizontally(spatial, expandFrom = Alignment.Start) + scaleIn(scale, initialScale = 0.6f) + fadeIn(effects),
@@ -355,7 +489,6 @@ fun Composer(
                                         label = stringResource(R.string.stop),
                                         fill = MaterialTheme.colorScheme.onSurface,
                                         enabled = !stopping,
-                                        modifier = Modifier.alpha(if (stopping) 0.5f else 1f),
                                     ) {
                                         Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(3.dp)))
                                     }
@@ -363,7 +496,7 @@ fun Composer(
                                         onClick = { tapPlace(SendPlace.Control.Send, send) },
                                         label = stringResource(R.string.send),
                                         fill = MaterialTheme.colorScheme.primary,
-                                        enabled = hasDraft,
+                                        enabled = canSend,
                                     ) {
                                         Icon(RomeIcons.ArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
                                     }
@@ -398,7 +531,7 @@ internal object SendPlace {
     const val DOUBLE_TAP_MS = 600L
 
     /**
-     * Send once there is something to send, while listening too; otherwise Stop while a turn
+     * Send shows with a draft and waits for dictation to finish. Otherwise Stop while a turn
      * runs. While listening, the field's stop is voice input's, so an empty field holds nothing.
      */
     fun holds(hasDraft: Boolean, running: Boolean, listening: Boolean): Control? = when {
@@ -442,6 +575,7 @@ private fun ComposerButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(36.dp)
+            .alpha(if (enabled) 1f else 0.5f)
             .clip(CircleShape)
             .background(fill)
             .clickable(enabled = enabled, onClick = onClick)
@@ -472,7 +606,7 @@ private fun QuoteBar(quote: Quote, onCancel: () -> Unit) {
             )
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClickLabel = cancel, onClick = onCancel).semantics { contentDescription = cancel },
+                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onCancel).semantics { contentDescription = cancel },
             ) {
                 Icon(RomeIcons.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
             }
@@ -480,94 +614,74 @@ private fun QuoteBar(quote: Quote, onCancel: () -> Unit) {
     }
 }
 
-/** The picked files at the top of the field: a 64 dp tile each, with an × in its corner. */
 @Composable
-private fun Thumbnails(files: List<PickedFile>, onRemove: (PickedFile) -> Unit) {
-    val remove = stringResource(R.string.remove)
+internal fun Thumbnails(files: List<PickedFile>, loading: Int, onRemove: (PickedFile) -> Unit) {
     Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 18.dp),
+        Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for (file in files) {
-            Box {
-                val tile = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))
-                if (Upload(file.file.name, file.localUri).isImage) {
-                    AsyncImage(model = file.localUri, contentDescription = file.file.name, contentScale = ContentScale.Crop, modifier = tile.background(MaterialTheme.colorScheme.surfaceContainer))
+            val name = file.file.name
+            val photo = Upload(name, file.localUri).isImage
+            val remove = stringResource(R.string.remove_item, name)
+            val tile = Modifier.size(if (photo) 64.dp else 180.dp, 64.dp)
+                .clip(RoundedCornerShape(12.dp)).background(surfaceColors().fill)
+            Box(tile) {
+                if (photo) {
+                    AsyncImage(model = file.localUri, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
                 } else {
-                    Column(
-                        tile.background(MaterialTheme.colorScheme.surfaceContainer).padding(6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(RomeIcons.File, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                        Text(file.file.name, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.align(Alignment.CenterStart).padding(start = 10.dp, end = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(RomeIcons.File, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     }
                 }
                 Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 14.dp, y = (-14).dp)
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .clickable { onRemove(file) }
-                        .semantics { contentDescription = remove },
+                    contentAlignment = if (photo) Alignment.TopEnd else Alignment.Center,
+                    modifier = Modifier.align(if (photo) Alignment.TopEnd else Alignment.CenterEnd)
+                        .size(48.dp)
+                        .clickable(role = Role.Button) { onRemove(file) }
+                        .semantics { contentDescription = remove }
+                        .padding(4.dp),
                 ) {
-                    Box(Modifier.size(20.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(RomeIcons.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                    Box(Modifier.size(20.dp).background(MaterialTheme.colorScheme.inverseSurface, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(RomeIcons.Close, contentDescription = null, tint = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.size(14.dp))
                     }
                 }
+            }
+        }
+        repeat(loading) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(surfaceColors().fill),
+            ) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             }
         }
     }
 }
 
-/**
- * Keeps the composer as the chat's draft. The live draft comes back the moment the chat opens:
- * it never holds a sent message, so it needs nothing from the server. Unsent messages come
- * back once the chat's messages are read, which shows the ones that got through, and join
- * what the composer holds then (iOS reads its transcript from disk at once, so it can wait for
- * both together; Android reads it from the network). Saving waits for the live draft, so an
- * empty composer never writes over it.
- */
 @Composable
-private fun ComposerDraft(
-    drafts: DraftStore?,
-    store: ChatStore,
-    loaded: Boolean,
-    text: String,
-    picked: List<PickedFile>,
-    replyTo: Quote?,
-    onRestore: (Draft) -> Unit,
-) {
-    if (drafts == null) return
-    val chat = store.sessionId
-    var restored by remember(chat) { mutableStateOf(false) }
-    var unsentTaken by remember(chat) { mutableStateOf(false) }
-    val composer by rememberUpdatedState(Draft(text, picked, replyTo))
-    LaunchedEffect(chat) {
-        val draft = drafts.live(chat)
-        // Typed into while it loaded: both are kept, the draft first.
-        if (draft != null) onRestore(if (composer.isEmpty) draft else DraftStore.combined(listOf(draft, composer)))
-        restored = true
+private fun DraftRecovery(onRetry: () -> Unit, onContinue: () -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    Text(stringResource(R.string.draft_restore_failed), modifier = Modifier.padding(start = 18.dp, top = 10.dp))
+    Row(Modifier.padding(horizontal = 8.dp)) {
+        TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+        TextButton(onClick = { confirm = true }) { Text(stringResource(R.string.draft_set_aside)) }
     }
-    LaunchedEffect(chat, restored, loaded) {
-        if (!restored || !loaded || unsentTaken) return@LaunchedEffect
-        val unsent = drafts.unsent(chat, store.sentIds)
-        if (unsent != null) onRestore(drafts.adopt(chat, DraftStore.combined(listOf(composer, unsent.draft)), unsent.slots))
-        unsentTaken = true
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(stringResource(R.string.draft_set_aside_title)) },
+            text = { Text(stringResource(R.string.draft_set_aside_body)) },
+            confirmButton = {
+                TextButton(onClick = onContinue) { Text(stringResource(R.string.draft_set_aside)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.action_cancel)) }
+            },
+        )
     }
-    LaunchedEffect(chat, restored, text, picked, replyTo) {
-        if (restored) drafts.save(chat, Draft(text, picked, replyTo))
-    }
-    // Leaving the chat writes its draft at once.
-    DisposableEffect(chat) { onDispose { drafts.writeNow() } }
-}
-
-/** A picked file, or why it cannot go. */
-private sealed interface Picked {
-    class Ok(val file: PickedFile) : Picked
-    class Refused(val why: Int) : Picked
 }
 
 /**
@@ -575,12 +689,12 @@ private sealed interface Picked {
  * it is read, as is one the phone cannot read. A JPEG photo loses its location before it
  * goes, as on iOS.
  */
-private fun read(context: Context, uri: Uri, photo: Boolean): Picked = try {
+private suspend fun read(context: Context, uri: Uri, photo: Boolean, target: File): Picked = try {
     val resolver = context.contentResolver
     val type = resolver.getType(uri) ?: "application/octet-stream"
     val image = photo || type.startsWith("image/")
     val limit = if (image) IMAGE_BYTES else FILE_BYTES
-    var name = "file"
+    var name = if (image) "image" else "file"
     var size = -1L
     resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
         if (cursor.moveToFirst()) {
@@ -588,51 +702,52 @@ private fun read(context: Context, uri: Uri, photo: Boolean): Picked = try {
             if (!cursor.isNull(1)) size = cursor.getLong(1)
         }
     }
-    if (size > limit) {
+    if (photo && !type.startsWith("image/")) {
+        // A pasted clip can hold other files beside its pictures.
+        Picked.Refused(R.string.file_unreadable)
+    } else if (size > limit) {
         Picked.Refused(R.string.too_large)
     } else {
-        // Read no more than the limit, whatever size the provider reported.
-        val bytes = resolver.openInputStream(uri)?.use { readAtMost(it, limit) }
+        val copied = resolver.openInputStream(uri)?.use { copyAttachment(it, target, limit.toLong()) }
         when {
-            bytes == null -> Picked.Refused(R.string.file_unreadable)
-            bytes.size > limit -> Picked.Refused(R.string.too_large)
+            copied == null || copied == 0L -> Picked.Refused(R.string.file_unreadable)
+            copied > limit -> Picked.Refused(R.string.too_large)
             else -> {
-                var out = bytes
-                if (image && type == "image/jpeg") out = withoutLocation(context, out)
+                if (image && type == "image/jpeg") removeLocation(target)
                 if (image && '.' !in name) name += "." + type.substringAfter('/')
-                Picked.Ok(PickedFile(OutgoingFile(name, type, out), uri.toString()))
+                Picked.Ok(PickedFile(OutgoingFile(name, type, target), "file://" + target.absolutePath))
             }
         }
     }
+} catch (e: CancellationException) {
+    throw e
 } catch (_: Exception) {
+    target.delete()
     Picked.Refused(R.string.file_unreadable)
 }
 
-/** Up to `limit` bytes and one more, so a stream past the limit shows as too large without being read whole. */
-private fun readAtMost(input: java.io.InputStream, limit: Int): ByteArray {
-    val out = java.io.ByteArrayOutputStream()
-    val buffer = ByteArray(64 * 1024)
-    while (out.size() <= limit) {
-        val n = input.read(buffer)
-        if (n < 0) break
-        out.write(buffer, 0, n)
-    }
-    return out.toByteArray()
+/** A new file for the camera's photo, in place of any an earlier shot left behind. */
+private fun newCameraFile(context: Context): File {
+    val folder = File(context.cacheDir, "camera")
+    folder.listFiles()?.forEach { it.delete() }
+    folder.mkdirs()
+    return File(folder, "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg")
 }
 
-private fun withoutLocation(context: Context, bytes: ByteArray): ByteArray {
-    val file = File.createTempFile("photo", ".jpg", context.cacheDir)
-    return try {
-        file.writeBytes(bytes)
-        val exif = ExifInterface(file.absolutePath)
-        for (tag in GPS_TAGS) exif.setAttribute(tag, null)
-        exif.saveAttributes()
-        file.readBytes()
-    } catch (_: Exception) {
-        bytes
-    } finally {
-        file.delete()
-    }
+/** The camera's file as the app shares it: the camera app writes it, the composer reads it with its name and type. */
+private fun cameraUri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+
+/** Puts [text] in place of the selection, the cursor after it, as a paste does. */
+private fun TextFieldBuffer.pasteAtSelection(text: String) {
+    val start = selection.min
+    replace(start, selection.max, text)
+    selection = TextRange(start + text.length)
+}
+
+private fun removeLocation(file: File) {
+    val exif = ExifInterface(file.absolutePath)
+    for (tag in GPS_TAGS) exif.setAttribute(tag, null)
+    exif.saveAttributes()
 }
 
 private val GPS_TAGS = listOf(

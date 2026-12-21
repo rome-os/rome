@@ -27,7 +27,7 @@ import type {
   TalkPrivateMessaging,
   Talker,
 } from "../../connections/types.js";
-import type { ConnectionRegistry } from "../../connections/registry.js";
+import type { ConnectionRegistry } from "../../connections/index.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { createLogger } from "../../logger.js";
 import {

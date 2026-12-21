@@ -375,6 +375,6 @@ describe("agent model pins through Sessions", () => {
     );
     await collect((await startAfter(child, { prompt: "child" })).events());
     expect(child.sessionId).not.toBe(parent.sessionId);
-    expect(openai.calls.map((call) => call.model)).toEqual([MODEL, "gpt-6.1-sol"]);
+    expect(openai.calls.map((call) => call.model)).toEqual([MODEL, "gpt-6.2-sol"]);
   });
 });

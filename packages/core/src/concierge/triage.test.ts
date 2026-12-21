@@ -82,8 +82,8 @@ const runner = (answer: unknown | Error): AgentRunnerInterface & { prompts: stri
 };
 
 describe("the triage agent", () => {
-  it("is small, holds no tools or actions, and answers important, digest or ignore", () => {
-    expect(agent.tier).toBe("small");
+  it("runs on the medium tier, holds no tools or actions, and answers important, digest or ignore", () => {
+    expect(agent.tier).toBe("medium");
     expect(agent.tools).toEqual([]);
     expect(agent.actions).toEqual([]);
     expect(agent.outputSchema.properties.items.items.properties.decision.enum).toEqual([

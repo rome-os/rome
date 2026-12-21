@@ -211,7 +211,7 @@ private fun AccountRow(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(settingsColors().fill),
         ) {
             Icon(mark, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
         }
@@ -225,7 +225,7 @@ private fun AccountRow(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(surfaceColors().primarySoft).padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
             }
@@ -265,7 +265,7 @@ private fun Pill(text: String, primary: Boolean, busy: Boolean = false, onClick:
     val colors = if (primary) {
         ButtonDefaults.buttonColors()
     } else {
-        ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), contentColor = MaterialTheme.colorScheme.onSurface)
+        ButtonDefaults.buttonColors(containerColor = settingsColors().fill, contentColor = MaterialTheme.colorScheme.onSurface)
     }
     Button(
         onClick = onClick,
@@ -421,7 +421,7 @@ internal fun ClaudeLoginPage(workspace: Workspace) {
                 Spacer(Modifier.height(20.dp))
                 Step(2, stringResource(R.string.claude_step_paste))
                 Spacer(Modifier.height(12.dp))
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(settingsColors().card)) {
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(surfaceColors().elevated)) {
                     TextField(
                         value = code,
                         onValueChange = { code = it },
@@ -468,7 +468,7 @@ private fun Step(number: Int, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+            modifier = Modifier.size(22.dp).clip(CircleShape).background(surfaceColors().fill),
         ) {
             Text("$number", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -487,7 +487,7 @@ private fun CodeBox(code: String?) {
             .fillMaxWidth()
             .heightIn(min = 88.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(settingsColors().card)
+            .background(surfaceColors().elevated)
             .semantics { contentDescription = code?.let { "$label $it" } ?: getting },
     ) {
         if (code != null) {
@@ -521,7 +521,7 @@ private fun Problem(text: String) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.1f))
+            .background(surfaceColors().dangerSoft)
             .padding(horizontal = 12.dp, vertical = 9.dp),
     ) {
         Icon(RomeIcons.Error, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))

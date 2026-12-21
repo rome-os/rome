@@ -116,6 +116,10 @@ struct LoginView: View {
     @ViewBuilder
     private var center: some View {
         switch model.phase {
+        case .signOutFailed:
+            Text("Could not finish signing out on this phone")
+                .romeFont(20, .semibold)
+                .multilineTextAlignment(.center)
         case .stopped where model.update.waitingInstanceID != nil:
             // Down for the upgrade this phone started in the background.
             VStack(spacing: 6) {
@@ -182,6 +186,8 @@ struct LoginView: View {
     private var bottom: some View {
         VStack(spacing: 14) {
             switch model.phase {
+            case .signOutFailed:
+                SecondaryButton(title: "Try again") { Task { await model.signOut() } }
             case .signedOut, .signingIn:
                 if let error = model.signInError {
                     HStack(spacing: 6) {

@@ -43,14 +43,6 @@
     "zhCN": "你当前登录 Rome Cloud 的账号是 {{email}}。此账号无权访问此 Rome。请换一个账号登录，或向其 guardian 要一个邀请链接。",
     "zhTW": "你目前登入 Rome Cloud 的帳號是 {{email}}。此帳號無權存取此 Rome。請換一個帳號登入，或向其 guardian 索取邀請連結。"
   },
-  "chat:approvals.connectionAccess.readCount": {
-    "zhCN": "{{count}} 项只读",
-    "zhTW": "{{count}} 項讀取權限"
-  },
-  "chat:approvals.connectionAccess.writeCount": {
-    "zhCN": "{{count}} 项写入",
-    "zhTW": "{{count}} 項寫入權限"
-  },
   "chat:approvals.preview.sensitiveOn": {
     "zhCN": "通过",
     "zhTW": "透過"
@@ -487,9 +479,17 @@
     "zhCN": "时长单位",
     "zhTW": "時間單位"
   },
+  "settings:channels.conversationSettings.summary.resetDaily": {
+    "zhCN": "每天 {{time}} UTC 开始新会话",
+    "zhTW": "每天 {{time}} UTC 開始新工作階段"
+  },
   "settings:channels.conversationSettings.summary.resetIdle": {
-    "zhCN": "闲置 {{duration}}后重置",
-    "zhTW": "閒置 {{duration}} 後重設"
+    "zhCN": "闲置 {{duration}}后开始新会话",
+    "zhTW": "閒置 {{duration}} 後開始新工作階段"
+  },
+  "settings:channels.conversationSettings.summary.resetNever": {
+    "zhCN": "从不开始新会话",
+    "zhTW": "從不開始新工作階段"
   },
   "settings:channels.conversationSettings.summary.thread": {
     "zhCN": "在话题中回复",
@@ -512,24 +512,20 @@
     "zhTW": "所有可見頻道都已綁定 — 請在上方編輯現有項目以修改。"
   },
   "settings:channels.discordApp.disconnectConfirmBody": {
-    "zhCN": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接时，它会从零开始，不带之前的聊天。",
-    "zhTW": "這個 Rome 會退出它的全部 Discord 伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線時，它會從零開始，不帶之前的聊天。"
+    "zhCN": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接同一个机器人时，之前的聊天记录都还在。",
+    "zhTW": "這個 Rome 會退出它的全部 Discord 伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線同一個機器人時，之前的聊天紀錄都還在。"
   },
   "settings:channels.discordApp.disconnectConfirmTitle": {
     "zhCN": "要断开 Discord 吗？",
     "zhTW": "要中斷 Discord 連線嗎？"
   },
-  "settings:channels.discordApp.disconnect": {
-    "zhCN": "断开 Discord",
-    "zhTW": "中斷 Discord 連線"
-  },
   "settings:channels.restartNeededFallback": {
     "zhCN": "后端不可达 — 需要重启以应用更改",
     "zhTW": "無法連線至後端 — 需要重新啟動以套用變更"
   },
-  "settings:channels.slackApp.removeConfirmBody": {
-    "zhCN": "这会断开 Slack。Rome 不再在这个工作区里回复，私信也一样。再次添加 Rome 时，它会从零开始，不带之前的聊天。",
-    "zhTW": "這會中斷 Slack 連線。Rome 不再在這個工作區裡回覆，私訊也一樣。再次新增 Rome 時，它會從零開始，不帶之前的聊天。"
+  "settings:channels.slackApp.disconnectConfirmBody": {
+    "zhCN": "Rome 不再在这个工作区里回复，私信也一样。把 Rome 再次添加到同一个工作区时，之前的聊天记录都还在。",
+    "zhTW": "Rome 不再在這個工作區裡回覆，私訊也一樣。把 Rome 再次新增到同一個工作區時，之前的聊天紀錄都還在。"
   },
   "settings:channels.telegram.codeShownEarlier": {
     "zhCN": "首次连接时已显示验证码。请断开后重新连接以生成新验证码。",
@@ -595,49 +591,9 @@
     "zhCN": "你的代码",
     "zhTW": "你的驗證碼"
   },
-  "settings:connectionAppAccess.close": {
-    "zhCN": "收起",
-    "zhTW": "完成"
-  },
-  "settings:connectionAppAccess.operations.feishu_base_fields_list.description": {
-    "zhCN": "读取指定数据表的列定义与字段类型",
-    "zhTW": "讀取指定資料表的欄定義與欄位型別"
-  },
-  "settings:connectionAppAccess.operations.feishu_base_records_list.description": {
-    "zhCN": "分页查询数据表中的行记录",
-    "zhTW": "分頁查詢資料表中的列記錄"
-  },
-  "settings:connectionAppAccess.operations.feishu_calendar_event_get.description": {
-    "zhCN": "查看单条日程的完整时间、地点与说明",
-    "zhTW": "檢視單筆行程的完整時間、地點與說明"
-  },
-  "settings:connectionAppAccess.operations.feishu_im_messages_list.description": {
-    "zhCN": "获取指定会话中的历史消息记录",
-    "zhTW": "取得指定聊天中的歷史訊息記錄"
-  },
-  "settings:connectionAppAccess.presetReadAndWrite": {
-    "zhCN": "只读 + 写入",
-    "zhTW": "讀取與寫入"
-  },
-  "settings:connectionAppAccess.presetReadHint": {
-    "zhCN": "允许读取文档、云盘、知识库、表格、日历和聊天记录。",
-    "zhTW": "允許讀取文件、雲端硬碟中繼資料、知識庫、多維表格、試算表、行事曆和聊天記錄。"
-  },
-  "settings:connectionAppAccess.templates.docsAndWiki.description": {
-    "zhCN": "仅允许读取云文档、云盘与知识库",
-    "zhTW": "僅允許讀取雲端文件、雲端硬碟中繼資料與知識庫"
-  },
-  "settings:connectionAppAccess.templates.docsAndWiki.title": {
-    "zhCN": "仅文档与知识库只读",
-    "zhTW": "文件與知識庫（唯讀）"
-  },
-  "settings:connectionAppAccess.templates.readAndWrite.description": {
-    "zhCN": "允许全部只读，写入操作每次询问确认",
-    "zhTW": "允許所有讀取操作，每次寫入前都會詢問確認"
-  },
-  "settings:connectionAppAccess.templates.readAndWrite.title": {
-    "zhCN": "只读 + 写入时每次询问",
-    "zhTW": "讀取與寫入（寫入時每次詢問）"
+  "settings:connections.accounts.disconnectConfirm": {
+    "zhCN": "断开 {{name}}",
+    "zhTW": "中斷連線：{{name}}"
   },
   "settings:connections.advanced.github_app": {
     "zhCN": "高级",
@@ -659,9 +615,9 @@
     "zhCN": "去 GitHub 安装 / 选仓库",
     "zhTW": "去 GitHub 安裝 / 選儲存庫"
   },
-  "settings:connections.oauth.githubApp.noRepositories": {
-    "zhCN": "已连接，但还没选仓库：去 GitHub 安装 Rome 的 GitHub App，选好允许 Rome 使用的仓库。",
-    "zhTW": "已連線，但還沒選儲存庫：去 GitHub 安裝 Rome 的 GitHub App，選好允許 Rome 使用的儲存庫。"
+  "settings:connections.oauth.githubApp.settings.install": {
+    "zhCN": "在仓库上安装 Rome 的 GitHub App",
+    "zhTW": "在儲存庫上安裝 Rome 的 GitHub App"
   },
   "settings:connections.oauth.githubApp.repositories.unlisted": {
     "zhCN": "{{login}}：部分仓库",

@@ -26,7 +26,7 @@ import {
   runningTurnOf,
 } from "./webchat.js";
 import { asGuardian, GUARDIAN } from "../../test/signed-in.js";
-import { Session, withoutRepeatedHeaders } from "../../agent/index.js";
+import { memoryTurnTiers, Session, withoutRepeatedHeaders } from "../../agent/index.js";
 import { STICKY_HEADERS } from "../../core/sticky-headers.js";
 import { webchatSessionKey } from "../../core/agent-session-key.js";
 import { AgentInputQueue, type AgentInputReceipt, type SubmitOptions } from "../../agent/index.js";
@@ -307,6 +307,24 @@ describe("Webchat API", () => {
     }
     expect(marked.mock.calls.flat()).toEqual(["concierge", "shared"]);
     expect(changed).toEqual(["concierge", "shared"]);
+
+    // Only its owner is told what it has unread: the read leaves it for them.
+    rs.spyOn(deps.webchatRepo, "unreadAtOpen").mockResolvedValue({ count: 3, firstId: "x" });
+    const unreadAtOpen = async (actor: typeof guardian | typeof visitor) =>
+      (
+        (await (
+          await runWithSessionActor(actor, () => app.request("/chat/sessions/concierge"))
+        ).json()) as { unreadAtOpen: unknown }
+      ).unreadAtOpen;
+    expect(await unreadAtOpen(visitor)).toEqual({ count: 0, firstId: null });
+    expect(await unreadAtOpen(guardian)).toEqual({ count: 3, firstId: "x" });
+    // A common chat's read mark is shared, as its read is.
+    const sharedUnread = (
+      (await (
+        await runWithSessionActor(visitor, () => app.request("/chat/sessions/shared"))
+      ).json()) as { unreadAtOpen: unknown }
+    ).unreadAtOpen;
+    expect(sharedUnread).toEqual({ count: 3, firstId: "x" });
 
     const listed = async (actor: typeof guardian | typeof visitor) =>
       (
@@ -2728,6 +2746,29 @@ describe("Webchat API", () => {
       });
     });
 
+    it("counts nothing unread on opening an archived chat, and counts again once unarchived", async () => {
+      const app = createWebchatRuntime(deps).routes;
+      const session = await createSession(app, "Archived unread");
+      rs.spyOn(deps.webchatRepo, "unreadAtOpen").mockResolvedValue({ count: 2, firstId: "r1" });
+      const archive = (archived: boolean) =>
+        app.request(`/chat/sessions/${session.id}/archive`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ archived }),
+        });
+      const unreadAtOpen = async () =>
+        (
+          (await (await app.request(`/chat/sessions/${session.id}`)).json()) as {
+            unreadAtOpen: unknown;
+          }
+        ).unreadAtOpen;
+
+      await archive(true);
+      expect(await unreadAtOpen()).toEqual({ count: 0, firstId: null });
+      await archive(false);
+      expect(await unreadAtOpen()).toEqual({ count: 2, firstId: "r1" });
+    });
+
     it("rejects a non-boolean archived body with 400", async () => {
       const app = createWebchatRuntime(deps).routes;
       const session = await createSession(app, "Bad body");
@@ -3056,7 +3097,10 @@ describe("Webchat API", () => {
     expect(session?.personaId).toBeNull();
   });
 
-  it("passes requested reasoning effort to the agent session", async () => {
+  it.each([
+    "medium",
+    "xhigh",
+  ])("passes requested %s effort to the agent session", async (effort) => {
     let acquiredInit: SessionOpening | undefined;
     let sentTurn: AgentTurnInput | undefined;
     let sentOptions: SendTurnOptions | undefined;
@@ -3094,12 +3138,12 @@ describe("Webchat API", () => {
     const sendRes = await app.request(`/chat/sessions/${session.id}/turns`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "hello", reasoningEffort: "xhigh" }),
+      body: JSON.stringify({ text: "hello", reasoningEffort: effort }),
     });
 
     expect(sendRes.status).toBe(200);
-    expect(acquiredInit?.reasoningEffort).toBe("xhigh");
-    expect(sentTurn?.reasoningEffort).toBe("xhigh");
+    expect(acquiredInit?.reasoningEffort).toBe(effort);
+    expect(sentTurn?.reasoningEffort).toBe(effort);
     expect(sentOptions).toMatchObject({ romeSessionId: session.id });
     expect(acquiredInit?.kind).toBe("conversation");
   });
@@ -3390,6 +3434,13 @@ describe("Webchat API", () => {
       });
     });
 
+    it("starts a task chat with no model unpinned, whatever the dashboard's default", async () => {
+      await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6-luna");
+      const { runtime } = createWebchatRuntime(deps);
+      const id = await runtime.startChat({}, "guardian");
+      expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBeNull();
+    });
+
     it("starts a task chat in a device folder, and says why a folder cannot be used", async () => {
       mockDevices(async (_deviceId, path) =>
         path === "/gone" ? { ok: false, code: "offline" } : { ok: true, folder },
@@ -3473,6 +3524,64 @@ describe("Webchat API", () => {
       }),
       error: "Selected model provider is unavailable: Claude",
     });
+  });
+
+  it("keeps the tier of a send refused before its turn started, for its card's retry", async () => {
+    deps.agentSessionManager = {
+      open: rs.fn(async () => {
+        throw new ModelResolutionError("Selected model provider is unavailable: Claude", {
+          code: "model_provider_unavailable",
+          provider: "anthropic",
+          reason: "not_logged_in",
+        });
+      }),
+      find: () => undefined,
+      shutdown: async () => undefined,
+    } as unknown as typeof deps.agentSessionManager;
+    const turnTiers = memoryTurnTiers();
+    deps.turnTiers = turnTiers;
+    const { runtime, routes } = createWebchatRuntime(deps);
+    const id = await runtime.startChat({}, "guardian");
+
+    await routes.request(`/chat/sessions/${id}/turns`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Find flights" }),
+    });
+    const turnId = (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.turnId;
+    // Kept under the id the card names, so its retry is not left without a
+    // record and limited.
+    expect(turnId).toBeDefined();
+    expect(turnTiers.tierOf(turnId!)).not.toBeNull();
+  });
+
+  it("runs what the Concierge hands a task, such as a scheduled task's brief, as Rome's own work", async () => {
+    deps.agentSessionManager = {
+      open: rs.fn(async () => {
+        throw new ModelResolutionError("Selected model provider is unavailable: Claude", {
+          code: "model_provider_unavailable",
+          provider: "anthropic",
+          reason: "not_logged_in",
+        });
+      }),
+      find: () => undefined,
+      shutdown: async () => undefined,
+    } as unknown as typeof deps.agentSessionManager;
+    const turnTiers = memoryTurnTiers();
+    deps.turnTiers = turnTiers;
+    rs.spyOn(deps.agentLoader, "find").mockImplementation((name) =>
+      name === "core:concierge" ? buildAgent(name) : undefined,
+    );
+    const { runtime } = createWebchatRuntime(deps);
+    const id = await runtime.startChat({}, "guardian");
+
+    await runtime.post(
+      id,
+      { text: "Run the weekly brief" },
+      { platform: "webchat", id: "core:concierge" },
+    );
+    const turnId = (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.turnId;
+    expect(turnTiers.tierOf(turnId!)).toBe("rome");
   });
 
   // A Concierge topic chat of the guardian's, where a voice conversation talks.
@@ -5571,7 +5680,6 @@ describe("Webchat API", () => {
     });
 
     it("stores one qualified key, freezes legacy picks, and retains unknown saved values", async () => {
-      await deps.settingsRepo.set("enableModelSelector", true);
       const app = createWebchatRuntime(deps).routes;
       const id = await newSession(app);
       const pick = (value: string) =>
@@ -5597,8 +5705,36 @@ describe("Webchat API", () => {
       });
     });
 
+    it("applies the saved default when a chat is created, and keeps Auto picked before its first turn", async () => {
+      await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6-luna");
+      mockScriptedManager();
+      const app = createWebchatRuntime(deps).routes;
+      const sessionId = await newSession(app);
+      expect((await deps.webchatRepo.getSession(sessionId))?.largeModelSelection).toBe(
+        "openai/gpt-6-luna",
+      );
+      const cleared = await app.request(`/chat/sessions/${sessionId}/model`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ largeModelSelection: "auto" }),
+      });
+      expect(cleared.status).toBe(200);
+      await drainTurn(
+        app,
+        await app.request(`/chat/sessions/${sessionId}/turns`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: "first" }),
+        }),
+      );
+      expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ selectionId: null }),
+      );
+      expect((await deps.webchatRepo.getSession(sessionId))?.largeModelSelection).toBeNull();
+    });
+
     it("keeps the same qualified key through JSON creation and multipart validation", async () => {
-      await deps.settingsRepo.set("enableModelSelector", true);
       const app = createWebchatRuntime(deps).routes;
       const created = await app.request("/chat/sessions", {
         method: "POST",
@@ -5626,7 +5762,6 @@ describe("Webchat API", () => {
     });
 
     it("stores an open chat's model pick and hands it to the next turn's acquire", async () => {
-      await deps.settingsRepo.set("enableModelSelector", true);
       mockScriptedManager();
       const app = createWebchatRuntime(deps).routes;
       const sessionId = await newSession(app);
@@ -5670,8 +5805,6 @@ describe("Webchat API", () => {
 
       expect((await pick("gpt-99")).status).toBe(400);
       expect((await pick(null)).status).toBe(400);
-      await deps.settingsRepo.set("enableModelSelector", false);
-      expect((await pick("openai/gpt-6-luna")).status).toBe(409);
       await deps.webchatRepo.createSession("concierge", "Concierge");
       const conciergePick = await app.request("/chat/sessions/concierge/model", {
         method: "PATCH",
@@ -5686,7 +5819,6 @@ describe("Webchat API", () => {
         largeModelSelection: null,
       });
       // A fork chat promoted to a chat keeps the model it branched with.
-      await deps.settingsRepo.set("enableModelSelector", true);
       await deps.webchatRepo.ensureRomeSession({
         id: "promoted-fork-chat",
         parentSessionId: sessionId,
@@ -8384,7 +8516,6 @@ describe("Webchat API", () => {
     });
 
     it("runs a branch's own stored selection on its next send, not the first message's", async () => {
-      await deps.settingsRepo.set("enableModelSelector", true);
       await deps.webchatRepo.updateSessionLargeModelSelection(
         PROMOTED_ID,
         "openai/gpt-6-luna",
@@ -8424,10 +8555,7 @@ describe("Webchat API", () => {
     it("resumes a branch under its persisted key even when a selection is sent", async () => {
       // `persistForkThread` stored the row without a model-selection suffix. If
       // a follow-up ever recomputed a suffixed key, `open` would open a
-      // fresh model thread and lose the branch history with no error. The
-      // selector setting must be ON or the selection is discarded before the
-      // pin and this proves nothing.
-      await deps.settingsRepo.set("enableModelSelector", true);
+      // fresh model thread and lose the branch history with no error.
       rs.spyOn(deps.sessionRepository, "current").mockResolvedValue(withThread(PROMOTED_ID));
       let acquiredKey: unknown;
       deps.agentSessionManager = fakeSessionManager(async (key) => {
@@ -10473,6 +10601,7 @@ describe("Webchat API", () => {
           inputLabel: "Routine · Daily summary",
           inputSource: { type: "routine", name: "Daily summary" },
           pushLevel: "active",
+          tierSource: "rome",
         },
       );
     });

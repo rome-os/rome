@@ -9,7 +9,7 @@ import type {
   AccountProfile,
   AccountProfilesRepository,
 } from "../../db/repositories/account-profiles.js";
-import type { GrantAccount } from "../../connections/grant.js";
+import type { GrantAccount } from "../../connections/index.js";
 import type { StoredConnection } from "../../connections/repository.js";
 import type { ConnectionDescriptor, ProfileRecord } from "../../connections/types.js";
 import { createLogger } from "../../logger.js";

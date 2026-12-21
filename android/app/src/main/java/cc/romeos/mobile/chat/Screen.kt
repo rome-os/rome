@@ -12,15 +12,15 @@ sealed interface Screen {
     data object Agent : Screen
 
     /** The drawer's Search page; the chat it covers is the one back returns to. */
-    data object Search : Screen
+    data class Search(val search: MessageSearch) : Screen
 
     data class Task(val store: ChatStore) : Screen
 
     companion object {
         /** The back stack the workspace's state stands for; empty before a chat opens. */
-        fun stack(current: ChatStore?, agentPage: Boolean, task: ChatStore?, search: Boolean = false): List<Screen> {
+        fun stack(current: ChatStore?, agentPage: Boolean, task: ChatStore?, search: MessageSearch? = null): List<Screen> {
             if (current == null) return emptyList()
-            return listOfNotNull(Chat(current), Agent.takeIf { agentPage }, Search.takeIf { search }, task?.let(::Task))
+            return listOfNotNull(Chat(current), Agent.takeIf { agentPage }, search?.let(::Search), task?.let(::Task))
         }
     }
 }

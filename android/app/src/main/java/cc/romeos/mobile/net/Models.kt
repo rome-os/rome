@@ -1,5 +1,6 @@
 package cc.romeos.mobile.net
 
+import java.io.File
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -136,13 +137,21 @@ data class ThreadPage(val messages: List<ChatMessage> = emptyList(), val hasOlde
 
 /** `POST /chat/sessions/:id/turns`. */
 @Serializable
-data class CreatedTurn(val turnId: String? = null, val inputId: String? = null, val disposition: String? = null)
+data class CreatedTurn(
+    val turnId: String? = null,
+    val inputId: String? = null,
+    val disposition: String? = null,
+    val content: String? = null,
+)
 
 /** One in-flight turn of `GET /chat/sessions/:id/turns`. */
 @Serializable
 data class ActiveTurn(val turnId: String, val status: String? = null, val quiet: Boolean? = null)
 
-/** One row of `GET /chat/sessions`: what a task card reads of its task chat, and a search hit of its chat. */
+/**
+ * One row of `GET /chat/sessions`, or one chat (`GET /chat/sessions/:id`): what a task card reads
+ * of its task chat, and what a chat reads of itself.
+ */
 @Serializable
 data class ChatSession(
     val id: String,
@@ -150,41 +159,56 @@ data class ChatSession(
     val running: Boolean? = null,
     /** The chat waits on the guardian (a question or an approval) and no turn runs. */
     val awaitingGuardian: Boolean? = null,
-    /**
-     * What kind the chat is, as core decides it (docs/domains/chats.md#chat-kind): `main`, `topic`,
-     * `task`, `fork`, `common` or `visitor`. Absent from an older server; read [chatKind].
-     */
     val kind: String? = null,
     val agentName: String? = null,
     val triggerKind: String? = null,
     val archivedAt: String? = null,
+    /** The chat's read mark: an ISO time, or null when it was never read. */
+    val lastSeenActivityAt: String? = null,
+    /** Whether it follows the default provider; absent from an older server. */
+    val followsDefault: Boolean? = null,
+    /** The model it is pinned to while it does not follow the default. */
+    val pinnedModel: PinnedModel? = null,
 ) {
-    /**
-     * The chat's kind: what the server says, else, from an older server that says none, what its
-     * dashboard works out from the chat's agent and trigger, as iOS reads it. `mainId` is the main
-     * Chat's id as the chat list has it.
-     */
+    /** Older servers omit the kind. Use the same fallback as the iOS drawer. */
     fun chatKind(mainId: String?): String = kind ?: when {
         triggerKind == "concierge" -> "task"
         id == mainId || id == "concierge" -> "main"
         agentName == "core:concierge" -> "topic"
         else -> "other"
     }
+
+    /**
+     * What a chat that does not follow the default is pinned to, and who pinned it
+     * (docs/domains/agents.md#pinned-chat): `owner` (a pick in the model menu) or `kept`.
+     */
+    @Serializable
+    data class PinnedModel(val by: String = "kept", val providerId: String = "unknown", val selection: String? = null, val model: String? = null)
 }
 
-/** `GET /approvals/:id`: whether an approval is answered. A stored `approval_card` part always says `pending`. */
+/** One routine of `GET /routines`, with only what a routine card reads. A routine is on unless `enabled` is `false`. */
+@Serializable
+data class RoutineRef(
+    val id: String,
+    val name: String? = null,
+    val key: String? = null,
+    val enabled: Boolean? = null,
+)
+
+/** `GET /approvals/:id`: the decision and the state of its execution. */
 @Serializable
 data class ApprovalRecord(
     val id: String,
     val status: String,
     val executionState: String? = null,
     val executionError: String? = null,
+    val resolvedBy: String? = null,
 )
 
 /** `GET /voice-input`. */
 @Serializable
 data class VoiceInputInfo(
-    val available: Boolean = false,
+    val available: Boolean,
     /** Where speech becomes text; null while Rome cannot name it, or from an older instance. */
     val place: Place? = null,
 ) {
@@ -194,7 +218,14 @@ data class VoiceInputInfo(
 }
 
 /** A file the guardian sends with a message. */
-class OutgoingFile(val name: String, val mimeType: String, val bytes: ByteArray)
+class OutgoingFile(val name: String, val mimeType: String, val content: File) {
+    val size = content.length()
+
+    companion object {
+        /** MAX_MESSAGE_UPLOAD_BYTES in packages/api-types/src/uploads.ts. */
+        const val MESSAGE_LIMIT = 90L * 1024 * 1024
+    }
+}
 
 // The Agent page: a chat's task list (`GET /chats/:chatId/tasks`) and outputs
 // (`GET /chat/sessions/:id/outputs`). Each row is read on its own, so one the app
@@ -456,7 +487,7 @@ data class AppList(val apps: List<InstalledApp> = emptyList())
  * it: the guardian's display name (null when none is set, which shows as "Guardian"), or a
  * visitor's email.
  */
-data class AccountIdentity(val guardian: Boolean, val name: String?)
+data class AccountIdentity(val guardian: Boolean, val name: String?, val avatarUrl: String? = null)
 
 /** A decision the Concierge recorded in a chat: an authorization or a lasting correction, with the guardian's words it rests on. */
 @Serializable

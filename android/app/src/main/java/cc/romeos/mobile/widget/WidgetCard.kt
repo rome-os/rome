@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.CardReply
+import cc.romeos.mobile.ui.LocalStatusColors
+import cc.romeos.mobile.ui.surfaceColors
 import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
 import kotlinx.coroutines.launch
@@ -80,6 +82,7 @@ fun WidgetCard(
     onEvent: suspend (name: String, context: JsonObject?) -> CardReply,
     read: suspend (path: String) -> JsonElement?,
     modifier: Modifier = Modifier,
+    answer: JsonElement? = null,
 ) {
     val model = remember(ui) { WidgetModel(ui) }
     // Saved, not only remembered: the list drops a row that scrolls far off screen, and the
@@ -101,7 +104,8 @@ fun WidgetCard(
     val context = Draw(
         model = model,
         data = data,
-        enabled = !busy && !locked,
+        host = hostStrings(),
+        enabled = answer == null && !busy && !locked,
         write = { pointer, value -> data = WidgetModel.set(data, pointer, value) },
         fire = { name, eventContext ->
             busy = true
@@ -123,7 +127,17 @@ fun WidgetCard(
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         context.Component("root", null)
-        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        if (answer != null) {
+            val result = answer as? JsonObject
+            val label = when {
+                result?.get("dismissed") == JsonPrimitive(true) -> R.string.dismissed
+                result?.s("status") == "connected" -> R.string.connection_connected
+                else -> R.string.answered
+            }
+            Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        }
     }
 }
 
@@ -131,10 +145,13 @@ fun WidgetCard(
 private class Draw(
     val model: WidgetModel,
     val data: JsonElement,
+    val host: Map<String, String>,
     val enabled: Boolean,
     val write: (String, JsonElement) -> Unit,
     val fire: (String, JsonObject?) -> Unit,
 ) {
+    private val textData = WidgetModel.withRomeWords(data, host)
+
     @Composable
     fun Component(id: String, scope: String?) {
         val c = model.components[id] ?: return
@@ -173,11 +190,8 @@ private class Draw(
         else -> emptyList()
     }
 
-    @Composable
-    fun str(value: JsonElement?, scope: String?): String? {
-        val host = hostStrings()
-        return WidgetModel.string(value, data, scope) { host[it].orEmpty() }
-    }
+    fun str(value: JsonElement?, scope: String?): String? =
+        WidgetModel.string(value, textData, scope) { host[it].orEmpty() }
 
     @Composable
     fun TextComponent(c: JsonObject, scope: String?) {
@@ -203,14 +217,18 @@ private class Draw(
                 Text(
                     text,
                     style = style,
-                    color = if (href != null) MaterialTheme.colorScheme.primary else color,
+                    color = if (href != null) MaterialTheme.colorScheme.tertiary else color,
                     fontWeight = if (c.s("variant")?.startsWith("h") == true) FontWeight.SemiBold else null,
                 )
             }
         }
         when (val tone = c.s("tone")) {
             null -> line()
-            else -> Surface(color = toneColor(tone).copy(alpha = 0.14f), shape = RoundedCornerShape(12.dp)) {
+            else -> Surface(
+                color = toneFill(tone),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shape = RoundedCornerShape(12.dp),
+            ) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Glyph(if (tone == "warning") "alert" else if (tone == "success") "check" else "info")
                     Text(text, style = style)
@@ -248,7 +266,7 @@ private class Draw(
                         Text(
                             " · " + stringResource(verdict),
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (verdict == R.string.stat_normal) toneColor("success") else toneColor("warning"),
+                            color = if (verdict == R.string.stat_normal) LocalStatusColors.current.success else LocalStatusColors.current.warningText,
                         )
                     }
                 }
@@ -268,8 +286,8 @@ private class Draw(
                 points.forEachIndexed { i, p ->
                     val color = when (p.s("highlight")) {
                         "accent" -> MaterialTheme.colorScheme.primary
-                        "warning" -> toneColor("warning")
-                        else -> MaterialTheme.colorScheme.outlineVariant
+                        "warning" -> LocalStatusColors.current.warning
+                        else -> surfaceColors().chartBar
                     }
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
                         Text(WidgetModel.display(JsonPrimitive(values[i])).orEmpty(), style = MaterialTheme.typography.labelSmall, maxLines = 1)
@@ -366,7 +384,7 @@ private class Draw(
         }
         Column {
             kids.forEachIndexed { i, (child, childScope) ->
-                if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = surfaceColors().hair)
                 Component(child, childScope)
             }
         }
@@ -452,10 +470,10 @@ private fun horizontal(align: String?): Alignment.Horizontal = when (align) {
 }
 
 @Composable
-private fun toneColor(tone: String): Color = when (tone) {
-    "warning" -> Color(0xFFE9AB2B)
-    "success" -> Color(0xFF2E9E5B)
-    else -> MaterialTheme.colorScheme.primary
+private fun toneFill(tone: String): Color = when (tone) {
+    "warning" -> LocalStatusColors.current.warnSoft
+    "success" -> LocalStatusColors.current.successSoft
+    else -> LocalStatusColors.current.runningSoft
 }
 
 /** The glyph for an icon a card names. */
@@ -483,7 +501,7 @@ private fun openLink(): (String) -> Unit {
     return { href -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, href.toUri())) } }
 }
 
-/** Rome's own strings a card names with `{ string }`, in the guardian's language. */
+/** Rome's own strings for both `{ string }` and `/romeStrings` paths. */
 @Composable
 private fun hostStrings(): Map<String, String> = mapOf(
     "send" to stringResource(R.string.send),

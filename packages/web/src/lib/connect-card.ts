@@ -3,6 +3,8 @@ import type {
   ConciergeConnectorDto,
   ConciergeConnectorsResponse,
 } from "@rome/api-types/concierge";
+import { connectorOf } from "@/hooks/use-concierge-connectors";
+import type { PlatformPage } from "@/lib/external-page";
 
 // The client side of a Concierge connect card: start a service's connection from
 // the `connect` entry the Concierge's connector list gave it, then watch that
@@ -63,20 +65,6 @@ const linkOf = (body: Record<string, unknown>) =>
 const errorOf = (body: Record<string, unknown>, fallback: string) =>
   typeof body.message === "string" && body.message ? body.message : fallback;
 
-/** A tab opened on the click itself, so a link that arrives later is not taken for a pop-up. */
-export interface PendingTab {
-  go(url: string): void;
-  close(): void;
-}
-
-export function openPendingTab(): PendingTab | null {
-  const tab = window.open("", "_blank");
-  if (!tab) return null;
-  // The tab reaches Rome Cloud or the service, which must not reach back.
-  tab.opener = null;
-  return { go: (url) => void (tab.location.href = url), close: () => tab.close() };
-}
-
 /**
  * Signs the guardian in to the service's broker when the entry says it needs
  * that first. The sign-in answers a link and a key; the key's completion call
@@ -85,7 +73,7 @@ export function openPendingTab(): PendingTab | null {
  */
 async function signIn(
   login: { method: string; path: string },
-  tab: PendingTab | null,
+  tab: PlatformPage | null,
   signal: AbortSignal,
 ): Promise<void> {
   const start = apiPath(login.path);
@@ -109,44 +97,20 @@ async function signIn(
   throw new Error("Sign-in timed out");
 }
 
-/**
- * `romeTells`: the start named the card's chat, so Rome tells the Concierge
- * there itself once the service connects, and the card does not.
- */
-export type StartResult = { kind: "waiting"; romeTells?: boolean } | { kind: "connected" };
-
-/** Rome's own start link, naming the chat the card is in. */
-function withChat(url: string, chatId: string | undefined): string {
-  if (!chatId) return url;
-  const link = new URL(url);
-  link.searchParams.set("chatId", chatId);
-  return link.toString();
-}
+export type StartResult = { kind: "waiting" } | { kind: "connected" };
 
 /**
- * Starts connecting a service from its entry. `tab` was opened on the click.
- * Resolves once the guardian has been sent where they connect it (`waiting`),
- * or when the service turns out to be connected already. `chatId` is the
- * chat the card is in, which Rome's own start link carries. Throws a short reason.
+ * Starts connecting a Composio service from its entry. `tab` was opened on the
+ * click. Resolves once the guardian has been sent where they connect it
+ * (`waiting`), or when the service turns out to be connected already. Throws a
+ * short reason.
  */
 export async function startConnect(
   connect: ConciergeConnectEntry,
-  tab: PendingTab | null,
+  tab: PlatformPage | null,
   signal: AbortSignal,
-  chatId?: string,
 ): Promise<StartResult> {
   switch (connect.kind) {
-    case "rome_oauth": {
-      const url = webUrl(connect.url);
-      if (!connect.available || !url) throw new Error(connect.unavailableReason ?? "Unavailable");
-      // Only the instance's own start takes the chat; a link elsewhere, such
-      // as Shopify's install page, is left as it is.
-      const own = new URL(url).origin === window.location.origin;
-      tab?.go(own ? withChat(url, chatId) : url);
-      return own && chatId !== undefined
-        ? { kind: "waiting", romeTells: true }
-        : { kind: "waiting" };
-    }
     case "composio": {
       if (connect.needsLogin) await signIn(connect.login, tab, signal);
       const path = apiPath(connect.path);
@@ -163,38 +127,48 @@ export async function startConnect(
       tab?.go(url);
       return { kind: "waiting" };
     }
-    case "dashboard":
-      tab?.go(SETTINGS_CONNECTIONS_PATH);
-      return { kind: "waiting" };
+    default:
+      // A Rome connection runs its setup in the card itself.
+      tab?.close();
+      throw new Error("This connection cannot start here");
   }
 }
 
 /** The connector list's entry for `service` as it is now, or null when the list cannot be read or has none. */
-export async function readConnector(service: string): Promise<ConciergeConnectorDto | null> {
+export async function readConnector(
+  service: string,
+  origin?: ConciergeConnectorDto["origin"],
+): Promise<ConciergeConnectorDto | null> {
   try {
     const res = await fetch("/api/concierge/connectors", {
       credentials: "include",
       cache: "no-store",
     });
     if (!res.ok) return null;
-    const { connectors } = (await res.json()) as ConciergeConnectorsResponse;
-    return connectors.find((entry) => entry.service === service) ?? null;
+    return connectorOf((await res.json()) as ConciergeConnectorsResponse, service, origin) ?? null;
   } catch {
     return null;
   }
 }
 
 /** Whether `service` works now, by the Concierge's connector list. A failed read counts as not yet. */
-export async function isServiceWorking(service: string): Promise<boolean> {
-  return (await readConnector(service))?.state === "working";
+export async function isServiceWorking(
+  service: string,
+  origin?: ConciergeConnectorDto["origin"],
+): Promise<boolean> {
+  return (await readConnector(service, origin))?.state === "working";
 }
 
 /** Waits for `service` to work, for a bounded time. */
-export async function waitForService(service: string, signal: AbortSignal): Promise<boolean> {
+export async function waitForService(
+  service: string,
+  signal: AbortSignal,
+  origin?: ConciergeConnectorDto["origin"],
+): Promise<boolean> {
   for (let attempt = 0; attempt < CONNECT_POLL_ATTEMPTS && !signal.aborted; attempt++) {
     await sleep(CONNECT_POLL_INTERVAL_MS);
     if (signal.aborted) return false;
-    if (await isServiceWorking(service)) return true;
+    if (await isServiceWorking(service, origin)) return true;
   }
   return false;
 }

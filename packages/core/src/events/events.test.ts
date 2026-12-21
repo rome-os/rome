@@ -59,6 +59,25 @@ describe("Events", () => {
     expect(keptRows()).toMatchObject([{ topic: MAIL, eventId: "1", publisher: "gmail" }]);
   });
 
+  it("keeps long ids intact and distinguishes a changed suffix after restart", () => {
+    const prefix = "x".repeat(4095);
+    const id = prefix + "a";
+    expect(events.publish(MAIL, mail(id))).toBe("kept");
+    events.stop();
+    events = new Events(testDb.db);
+    expect(events.publish(MAIL, mail(id))).toBe("repeat");
+    expect(events.publish(MAIL, mail(prefix + "b"))).toBe("kept");
+    expect(codeOf(() => events.publish(MAIL, mail(id + "c")))).toBe("invalid_event");
+    expect(
+      codeOf(() => events.publish(MAIL, { ...mail("other"), publisher: "p".repeat(201) })),
+    ).toBe("invalid_event");
+    expect(
+      keptRows()
+        .map((row) => row.eventId)
+        .sort(),
+    ).toEqual([id, prefix + "b"]);
+  });
+
   it("keeps one id on two topics as two events", () => {
     expect(events.publish(MAIL, mail("1"))).toBe("kept");
     expect(events.publish("outlook:message:received", mail("1"))).toBe("kept");

@@ -564,10 +564,38 @@ describe("ChatRulesSection", () => {
 
     expect(
       await screen.findByText(
-        "Only when addressed · Replies in a thread · Resets after 7 days idle",
+        "Only when addressed · Replies in a thread · Starts a new session after 7 days idle",
       ),
     ).toBeTruthy();
     expect(screen.getByText("Group chats by default:")).toBeTruthy();
+  });
+
+  it("states the defaults for every chat where only the session reset is offered", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/connections") {
+        return ok({
+          connections: [
+            {
+              id: "discord-1",
+              connectionKind: "telegram",
+              capabilities: { chat: { state: "unlocked" } },
+              chatRules: ["session.reset"],
+              chatRuleDefaults: defaults,
+            },
+          ],
+        });
+      }
+      if (url === "/api/agents") return ok({ agents: [] });
+      if (url.startsWith("/api/chat-settings?")) return ok({ items: [] });
+      throw new Error(`Unexpected request: GET ${url}`);
+    }) as typeof fetch);
+
+    renderPage();
+
+    expect(await screen.findByText("Starts a new session after 7 days idle")).toBeTruthy();
+    expect(screen.getByText("All chats by default:")).toBeTruthy();
+    expect(screen.queryByText("Group chats by default:")).toBeNull();
   });
 
   it("resets a chat to the defaults, which takes it off the list", async () => {

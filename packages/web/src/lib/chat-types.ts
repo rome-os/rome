@@ -83,6 +83,8 @@ export interface ChatSession {
   activityAt: string;
   lastSeenActivityAt: string | null;
   unread: boolean;
+  /** Present on `GET /chat/sessions/:id`: what was unread before this read, the count and the first reply's id. */
+  unreadAtOpen?: { count: number; firstId: string | null };
   /** Present on `GET /chat/sessions` rows: a turn is running right now. */
   running?: boolean;
   /** Present on `GET /chat/sessions` rows: the latest turn ended in an error. */
@@ -254,4 +256,4 @@ export interface PendingUpload {
   file: File;
 }
 
-export type ReasoningEffort = "low" | "high" | "xhigh";
+export type { ReasoningEffort } from "@rome/api-types/models";

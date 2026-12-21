@@ -7,6 +7,7 @@ import type {
   Connect,
   GithubAppInstall,
   GithubAppInstallAccount,
+  NeededSetting,
   Status,
 } from "@/lib/connections-api";
 
@@ -62,18 +63,34 @@ export function ConnectionHeaderStatus({
   );
 }
 
+/** The dashboard's words for settings it knows, by id; core's English
+ *  `text` for the rest. */
+const SETTING_WORDS: Readonly<Record<string, string>> = {
+  "github-app.install": "connections.oauth.githubApp.settings.install",
+  "github-app.permissions.personal": "connections.oauth.githubApp.settings.personal",
+  "github-app.permissions.organization": "connections.oauth.githubApp.settings.organization",
+};
+
+function worded<S extends Pick<NeededSetting, "id" | "params" | "text">>(
+  setting: S,
+  t: TFunction<"settings">,
+): S {
+  const key = SETTING_WORDS[setting.id];
+  return key
+    ? { ...setting, text: t(key, { ...setting.params, defaultValue: setting.text }) }
+    : setting;
+}
+
 /** What an account needs set up, each linked to where it is done, while
  *  Rome checks it again. */
 export function SettingsList({
   settings,
-  className,
 }: {
   settings: Extract<Status, { state: "needs-setup" }>["settings"];
-  className?: string;
 }) {
   const { t } = useTranslation("settings");
   return (
-    <ul className={className ?? "space-y-1 text-ui text-muted-foreground"}>
+    <ul className="space-y-1 text-ui text-muted-foreground">
       {settings.map((setting) => (
         <li key={setting.id} className="flex items-start gap-2 wrap-anywhere">
           {/* Core reads every setting again on its own, so the list clears
@@ -84,7 +101,7 @@ export function SettingsList({
             className="mt-1 shrink-0"
           />
           <span>
-            <SettingText setting={setting} />
+            <SettingText setting={worded(setting, t)} />
           </span>
         </li>
       ))}

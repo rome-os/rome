@@ -425,7 +425,7 @@ describe("connector API GitHub webhook outbox", () => {
     await rs.waitFor(() => expect(runAction).toHaveBeenCalledOnce());
     expect(runAction).toHaveBeenCalledWith("system:publish_event", {
       name: "provider:event:github.issue_comment",
-      id: expect.stringMatching(/^[a-f0-9]{64}$/),
+      id: "delivery-1",
       source: "connector",
       payload: { action: "created", issue: { number: 7 } },
     });

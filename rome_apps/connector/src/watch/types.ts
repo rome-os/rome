@@ -5,7 +5,6 @@
 
 import type { RelayService } from "../api/relay-webhook.js";
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
-import type { ActiveTrigger } from "../api/composio-client.js";
 
 /**
  * One raw event a kind listens on, by the provider and event type this app
@@ -104,15 +103,6 @@ export interface ComposioToolkit {
   label: string;
 }
 
-/** A request to a connected service's own API, made through Composio with its account. */
-export interface ComposioRequest {
-  endpoint: string;
-  method?: "GET" | "POST";
-  body?: unknown;
-  headers?: Record<string, string>;
-  query?: Record<string, string>;
-}
-
 /** What a subscription check or subscribe answers, or why it could not. */
 export type EnsureOutcome = { ok: true; subscription: string } | { ok: false; error: string };
 
@@ -122,14 +112,6 @@ export interface ComposioEnv {
   signedIn(): Promise<boolean>;
   /** Composio's connected accounts, as this app's `GET /connectors` lists them. */
   accounts(): Promise<{ toolkit: string; status: string }[]>;
-  /** The connected account's id, or a readable reason there is none. */
-  accountId(service: ComposioToolkit): Promise<string>;
-  /** One read from the service's API through its connected account. */
-  read(service: ComposioToolkit, request: ComposioRequest): Promise<Json>;
-  /** Where the Composio project's one webhook delivers: here, elsewhere, nowhere, or unknown. */
-  webhookTarget(): Promise<"ours" | "elsewhere" | "none" | "unknown">;
-  /** The project's active triggers, read at most once per few minutes. It throws when Composio cannot be read. */
-  activeTriggers(): Promise<ActiveTrigger[]>;
   /** Checks, or arms, the triggers for the connected account. */
   ensureTriggers(
     service: ComposioToolkit,
@@ -147,23 +129,21 @@ export interface WatchEnv {
   composio: ComposioEnv;
 }
 
+/** A wait needs only an event name and a way to subscribe. */
+export type WaitAdapter = Pick<WatchAdapter, "source" | "events" | "ensureEvent"> & {
+  catalog: Pick<Watchable, "label">;
+};
+
 /** One source's watching: its catalog, its account, its subscriptions and its normalizer. */
 export interface WatchAdapter {
   source: string;
   catalog: Watchable;
   /** The bus events this adapter delivers: exact names, or a prefix ending in `*`. */
   events: readonly string[];
-  /** Its events come through the Composio project's webhook, which one Rome at a time receives. */
-  viaComposioWebhook?: true;
   /** Whether the source is connected to Rome at all. */
   connected(env: WatchEnv): Promise<boolean>;
   /** Whose account the events concern, or why that cannot be read. */
   account(env: WatchEnv): Promise<string>;
-  /**
-   * The kinds whose subscription at the source is missing now, read without
-   * arming anything. It throws when the source cannot say.
-   */
-  unarmedKinds?(env: WatchEnv): Promise<string[]>;
   /** Checks, or creates, the subscription a follow of these kinds needs. */
   ensure(
     env: WatchEnv,

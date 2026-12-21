@@ -17,7 +17,7 @@ describe("voice terms routes", () => {
       });
     try {
       expect(await (await app.request("/voice-input/terms")).json()).toEqual({
-        send: false,
+        send: true,
         exists: false,
       });
       const on = await put({ send: true });
@@ -40,7 +40,7 @@ describe("voice terms routes", () => {
     }
   });
 
-  it("creates the file with the list off for Edit", async () => {
+  it("creates the file with the list on for Edit", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-route-"));
     const file = path.join(dir, "voice-terms.md");
     const app = voiceInputRoutes({}, file);
@@ -50,8 +50,8 @@ describe("voice terms routes", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ create: true }),
       });
-      expect(await created.json()).toEqual({ send: false, exists: true });
-      expect(await readFile(file, "utf8")).toMatch(/^---\nsend: off\n---\n# Voice terms\n/);
+      expect(await created.json()).toEqual({ send: true, exists: true });
+      expect(await readFile(file, "utf8")).toMatch(/^---\nsend: on\n---\n# Voice terms\n/);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

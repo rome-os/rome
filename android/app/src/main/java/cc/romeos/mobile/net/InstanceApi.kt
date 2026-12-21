@@ -4,9 +4,11 @@ import cc.romeos.mobile.romeupdate.UpgradeBackend
 import cc.romeos.mobile.romeupdate.UpgradeCheck
 import cc.romeos.mobile.romeupdate.UpgradeStarted
 import cc.romeos.mobile.settings.LanguageSync
+import java.io.File
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,15 +28,18 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.MultipartBody
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 
 /** The instance answered with a status the call does not take. */
 class ApiException(val status: Int, val body: String) : IOException("HTTP $status: ${body.take(200)}")
@@ -113,6 +118,7 @@ class InstanceSession(
 class InstanceApi(
     val session: InstanceSession,
     client: OkHttpClient = Http.client,
+    private val callDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** The language the app shows, as the instance names it ("en" or "zh-CN"). */
     private val language: () -> String = { LanguageSync.code(Locale.getDefault().language) },
 ) : UpgradeBackend {
@@ -120,6 +126,9 @@ class InstanceApi(
 
     /** Every request to the Rome, the live socket's too, waits for a held session to open. */
     val http: OkHttpClient = client.newBuilder().addInterceptor(session.gate).build()
+
+    // A redirect could forward the PIN or session cookie to another origin.
+    private val noRedirectHttp by lazy { http.newBuilder().followRedirects(false).build() }
 
     fun signed(builder: Request.Builder, token: String = session.token): Request.Builder =
         builder
@@ -143,12 +152,13 @@ class InstanceApi(
     suspend fun call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?> = emptyMap()): String {
         // A preview's session: the call waits here, holding no thread, and takes the open's token after.
         session.ready()
-        return withContext(Dispatchers.IO) {
+        return withContext(callDispatcher) {
+            val client = if (path == VAULT_GRANTS) noRedirectHttp else http
             var token = session.token
             repeat(2) { attempt ->
                 val requestBody = requestBody ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
                 val request = signed(Request.Builder().url(url(path, query)).method(method, requestBody), token).build()
-                http.newCall(request).execute().use { response ->
+                client.newCall(request).execute().use { response ->
                     val text = response.body.string()
                     if (response.code == 401 && attempt == 0) {
                         token = session.renewed(token) ?: throw ApiException(401, "session expired")
@@ -163,7 +173,7 @@ class InstanceApi(
     }
 
     suspend fun conciergeChats(): List<ConciergeChat> =
-        RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats")).chats
+        RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats", query = mapOf("status" to "all"))).chats
 
     /** Starts a topic chat in `workingFolders`, as an app chat with `appId` when one is given. */
     suspend fun startTopicChat(workingFolders: List<WorkingFolder> = emptyList(), appId: String? = null): ConciergeChat {
@@ -173,10 +183,6 @@ class InstanceApi(
         }
         return RomeJson.decodeFromString(call("/concierge/chats", "POST", JsonObject(body)))
     }
-
-    /** The archived topic chats, the latest archived first. An instance before `status` lists its active chats, none archived. */
-    suspend fun archivedChats(): List<ConciergeChat> =
-        RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats", query = mapOf("status" to "archived"))).chats.filter { it.archived }
 
     suspend fun pinChat(chatId: String, pinned: Boolean) {
         call("/chat/sessions/${seg(chatId)}/pin", "PATCH", JsonObject(mapOf("pinned" to JsonPrimitive(pinned))))
@@ -250,9 +256,10 @@ class InstanceApi(
         if (files.isEmpty()) {
             return RomeJson.decodeFromString(call(path, "POST", JsonObject(fields.mapValues { JsonPrimitive(it.value) })))
         }
+        require(files.sumOf { it.size } <= OutgoingFile.MESSAGE_LIMIT)
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
         for ((name, value) in fields.toSortedMap()) form.addFormDataPart(name, value)
-        for (file in files) form.addFormDataPart("files", file.name, file.bytes.toRequestBody(file.mimeType.toMediaType()))
+        for (file in files) form.addFormDataPart("files", file.name, file.content.asRequestBody(file.mimeType.toMediaType()))
         return RomeJson.decodeFromString(call(path, "POST", form.build()))
     }
 
@@ -277,24 +284,45 @@ class InstanceApi(
     suspend fun appCall(appId: String, path: String, method: String = "GET", body: JsonElement? = null): String =
         call("/apps/${seg(appId)}/$path", method, body)
 
-    /** The bytes of a file the instance stores, by its `/api/...` link, to send it again. */
-    suspend fun download(link: String): ByteArray {
-        session.ready()
-        return withContext(Dispatchers.IO) {
-            require(link.startsWith("/api/")) { "not an instance file" }
-            val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).build()
-            http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->
-                if (!response.isSuccessful) throw ApiException(response.code, "")
-                response.body.bytes()
+    suspend fun downloadForResend(link: String, target: File, limit: Long, name: String, type: String): OutgoingFile =
+        withContext(Dispatchers.IO) {
+            try {
+                check(downloadTo(link, target, limit))
+                OutgoingFile(name, type, target)
+            } catch (e: Exception) {
+                target.delete()
+                throw e
             }
         }
-    }
 
     suspend fun approval(id: String): ApprovalRecord = RomeJson.decodeFromString(call("/approvals/${seg(id)}"))
+
+    suspend fun grantVault(request: VaultGrant, pin: String) {
+        require(VaultGrant.accepts(pin))
+        val body = JsonObject(mapOf(
+            "approvalId" to JsonPrimitive(request.approvalId),
+            "names" to JsonArray(request.names.map { JsonPrimitive(it) }),
+            "ttlMinutes" to JsonPrimitive(request.ttlMinutes),
+            "pin" to JsonPrimitive(pin),
+        )).toString().toRequestBody(JSON)
+        // A lost response can still cost a PIN attempt. Only an explicit 401 permits resubmission.
+        call(VAULT_GRANTS, "POST", object : RequestBody() {
+            override fun isOneShot() = true
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+        })
+    }
 
     suspend fun resolveApproval(id: String, approve: Boolean) {
         call("/approvals/${seg(id)}/${if (approve) "approve" else "reject"}", "POST")
     }
+
+    /** `GET /routines`: the guardian's routines, for routine cards. */
+    suspend fun routines(): List<RoutineRef> = RomeJson.decodeFromString(call("/routines"))
+
+    /** `POST /routines`: makes a routine from a routine card and turns it on. A key already made answers 409. */
+    suspend fun createRoutine(body: JsonObject): RoutineRef = RomeJson.decodeFromString(call("/routines", "POST", body))
 
     /** The Concierge's name, as the guardian named it; null when none is set. */
     suspend fun agentName(): String? =
@@ -378,10 +406,24 @@ class InstanceApi(
         return downloadToNow(link, file, limit)
     }
 
-    private suspend fun downloadToNow(link: String, file: java.io.File, limit: Long): Boolean = withContext(Dispatchers.IO) {
+    internal fun fileUrl(link: String): HttpUrl {
         require(link.startsWith("/api/")) { "not an instance file" }
-        val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).encodedQuery(link.substringAfter('?', "").ifEmpty { null }).build()
-        http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->
+        return originUrl.newBuilder().encodedPath(link.substringBefore('?')).encodedQuery(link.substringAfter('?', "").ifEmpty { null }).build()
+    }
+
+    /** A seek makes a new range request. Sign only this file and never forward the cookie on a redirect. */
+    internal fun mediaClient(file: HttpUrl): OkHttpClient {
+        return noRedirectHttp.newBuilder().addInterceptor { chain ->
+            val request = chain.request()
+            if (request.url != file || originOf(file) != originOf(originUrl) || !file.encodedPath.startsWith("/api/")) {
+                throw IOException("Unexpected media URL")
+            }
+            chain.proceed(signed(request.newBuilder()).build())
+        }.build()
+    }
+
+    private suspend fun downloadToNow(link: String, file: java.io.File, limit: Long): Boolean = withContext(Dispatchers.IO) {
+        noRedirectHttp.newCall(signed(Request.Builder().url(fileUrl(link))).build()).execute().use { response ->
             if (!response.isSuccessful) throw ApiException(response.code, "")
             val length = response.body.contentLength()
             if (length > limit) return@withContext false
@@ -410,9 +452,26 @@ class InstanceApi(
         call("/chat/turns/${seg(turnId)}/interrupt", "POST")
     }
 
-    /** The chat's read mark, `lastSeenActivityAt`: an ISO time, or null when the chat was never read. */
-    suspend fun readMark(sessionId: String): String? =
-        ((RomeJson.parseToJsonElement(call("/chat/sessions/${seg(sessionId)}")) as? JsonObject)?.get("lastSeenActivityAt") as? JsonPrimitive)?.contentOrNull
+    /** One chat as the server shows it: its read mark, and whether it follows the default provider. */
+    suspend fun chatSession(sessionId: String): ChatSession =
+        RomeJson.decodeFromString(call("/chat/sessions/${seg(sessionId)}"))
+
+    /** "Back to default": a pinned chat follows the default again from its next turn. */
+    suspend fun followDefault(sessionId: String): ChatSession =
+        RomeJson.decodeFromString(call("/chat/sessions/${seg(sessionId)}/model/follow-default", "POST"))
+
+    /**
+     * A provider failure card's switch (`change` as the web sends it): the chat moves and the
+     * stopped turn runs again. True when the option no longer worked and the server wrote a fresh card.
+     */
+    suspend fun switchProviderFailure(messageId: String, change: JsonObject): Boolean =
+        ((RomeJson.parseToJsonElement(call("/ai-tools/provider-failures/${seg(messageId)}/switch", "POST", change)) as? JsonObject)
+            ?.get("refreshed") as? JsonPrimitive)?.contentOrNull == "true"
+
+    /** A provider failure card's Retry or Continue: the stopped turn runs again where it ran. */
+    suspend fun continueProviderFailure(messageId: String) {
+        call("/ai-tools/provider-failures/${seg(messageId)}/continue", "POST")
+    }
 
     suspend fun markRead(sessionId: String) {
         call("/chat/sessions/${seg(sessionId)}/read", "POST")
@@ -422,9 +481,10 @@ class InstanceApi(
     suspend fun account(): AccountIdentity? {
         val body = RomeJson.parseToJsonElement(call("/auth/me")) as? JsonObject ?: return null
         fun s(key: String) = (body[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val avatarUrl = s("avatarUrl")?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString()
         return when (s("kind")) {
-            "guardian" -> AccountIdentity(guardian = true, name = s("displayName"))
-            "visitor" -> s("email")?.let { AccountIdentity(guardian = false, name = it) }
+            "guardian" -> AccountIdentity(guardian = true, name = s("displayName"), avatarUrl = avatarUrl)
+            "visitor" -> s("email")?.let { AccountIdentity(guardian = false, name = it, avatarUrl = avatarUrl) }
             else -> null
         }
     }
@@ -573,6 +633,7 @@ class InstanceApi(
 
     companion object {
         const val PAGE = 50
+        private const val VAULT_GRANTS = "/vault/grants"
         private val JSON = "application/json".toMediaType()
 
         fun originOf(url: HttpUrl): String {

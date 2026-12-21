@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -21,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,22 +111,49 @@ internal fun NoRomePage(phase: Phase.NoRome, model: AppModel) {
  */
 @Composable
 internal fun FailedPage(phase: Phase.Failed, model: AppModel) {
+    val recovery = phase.error == AuthError.StorageUnavailable
+    var confirmReset by remember { mutableStateOf(false) }
     RomePage(
-        model = model,
+        model = if (recovery || phase.error == AuthError.ResetFailed) null else model,
         alive = false,
         title = errorText(phase.error),
-        hint = if (phase.error == null || phase.error == AuthError.Network) R.string.check_network_hint else null,
+        hint = when (phase.error) {
+            AuthError.Network, AuthError.Offline, AuthError.TimedOut -> R.string.check_network_hint
+            AuthError.ServiceUnavailable -> R.string.try_again_later
+            AuthError.StorageUnavailable -> R.string.sign_in_storage_hint
+            else -> null
+        },
     ) {
         Button(onClick = model::retry) { Text(stringResource(R.string.try_again)) }
+        if (recovery) {
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = { confirmReset = true }) { Text(stringResource(R.string.reset_sign_in)) }
+        }
+    }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text(stringResource(R.string.reset_sign_in_title)) },
+            text = { Text(stringResource(R.string.reset_sign_in_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    model.resetSignIn()
+                }) { Text(stringResource(R.string.reset_sign_in), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.action_cancel)) }
+            },
+        )
     }
 }
 
 /** A page with no Rome open: the mascot, a title, a hint, its action, and the account menu in the corner. */
 @Composable
-private fun RomePage(model: AppModel, alive: Boolean, @StringRes title: Int, @StringRes hint: Int?, action: @Composable () -> Unit) {
+private fun RomePage(model: AppModel?, alive: Boolean, @StringRes title: Int, @StringRes hint: Int?, action: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -142,7 +173,7 @@ private fun RomePage(model: AppModel, alive: Boolean, @StringRes title: Int, @St
             Spacer(Modifier.height(32.dp))
             action()
         }
-        AccountMenu(model, Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp))
+        if (model != null) AccountMenu(model, Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp))
     }
 }
 

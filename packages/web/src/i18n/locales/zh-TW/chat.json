@@ -486,19 +486,6 @@
       "rejectFallback": "拒絕失敗",
       "approveStatus": "核准失敗({{status}})",
       "rejectStatus": "拒絕失敗({{status}})"
-    },
-    "connectionAccess": {
-      "title": "允許 {{appName}} 存取 {{connectionLabel}}",
-      "readCount": "{{count}} 項讀取權限",
-      "writeCount": "{{count}} 項寫入權限",
-      "writeApprovalNote": "寫入操作每次仍會先請你確認",
-      "showDetails": "檢視 {{count}} 項權限明細",
-      "hideDetails": "收起權限明細",
-      "readBadge": "唯讀",
-      "writeBadge": "寫入 · 需確認",
-      "allow": "授權存取",
-      "allowed": "已授權 {{appName}} 存取 {{connectionLabel}}",
-      "rejected": "已拒絕 {{appName}} 存取 {{connectionLabel}}"
     }
   },
   "composer": {
@@ -626,6 +613,7 @@
     "saveFailed": "儲存推理強度失敗。",
     "options": {
       "fast": "快速",
+      "balanced": "均衡",
       "think": "思考",
       "ultrathink": "深度思考"
     }

@@ -2,6 +2,7 @@ import type { AgentInputState, InputStatusEvent } from "@rome-os/app-runtime";
 import type { AgentTurnHandle, AgentTurnInput, SendTurnOptions } from "./agent-session.js";
 import type { ModelSession } from "../domain/model-port.js";
 import { sameActor, type TurnActor } from "../domain/turn-facts.js";
+import { lowestTier, sameTools, tierOf, type TurnTier } from "../domain/turn-tier.js";
 import {
   arrive,
   boundFollow,
@@ -85,6 +86,8 @@ interface ActiveInputTurn {
   mixed: boolean;
   /** Who the turn acts for while it is not mixed; once mixed, a community account's input's. */
   actor: SendTurnOptions["actor"];
+  /** The lowest tier of the inputs it started with. Only inputs with the same tools steer into it. */
+  tier: TurnTier;
 }
 
 /**
@@ -150,7 +153,12 @@ export class AgentInputQueue {
     };
     this.entries.set(input.inputId, entry);
     const active = this.active;
-    const arrival = arrive(active?.turn, entry.priority, !active && this.sessionHeld());
+    // An input whose tier has other tools never joins the running turn, nor
+    // stops it: it waits for a turn of its own (docs/design/access.md).
+    const arrival =
+      active && !sameTools(inputTier(entry), active.tier)
+        ? { landing: "queued" as const, supersede: false }
+        : arrive(active?.turn, entry.priority, !active && this.sessionHeld());
     if (!active) {
       this.start(entry);
       return { inputId: input.inputId, turnId: entry.turnId, landed: arrival.landing, turn };
@@ -175,9 +183,21 @@ export class AgentInputQueue {
   }
 
   private start(first: Entry): void {
-    const { turn, queued } = startInputTurn(first, this.queued, this.carried);
-    this.queued = queued;
-    this.carried = NOTHING_CARRIED;
+    // A turn takes in only queued inputs with its first input's tools; the
+    // rest keep their places for turns of their own.
+    const tier = inputTier(first);
+    // So does what a stopped turn handed on: it waits for an input with its tools.
+    const handedOn = this.carried.inputs[0] ?? this.carried.interrupted[0];
+    const takesHandedOn = !handedOn || sameTools(inputTier(handedOn), tier);
+    const { turn, queued } = startInputTurn(
+      first,
+      this.queued.filter((entry) => sameTools(inputTier(entry), tier)),
+      takesHandedOn ? this.carried : NOTHING_CARRIED,
+    );
+    this.queued = this.queued.filter(
+      (entry) => queued.includes(entry) || !sameTools(inputTier(entry), tier),
+    );
+    if (takesHandedOn) this.carried = NOTHING_CARRIED;
     // Inputs from more than one person in one turn leave it acting for no one,
     // so nothing it does is taken as any one of theirs.
     const joined = [...turn.interrupted, ...turn.prompted];
@@ -186,6 +206,10 @@ export class AgentInputQueue {
     const askedByGuardian = [first, ...joined].some((part) => part.options.askedByGuardian);
     const { actor: _firstActor, ...rest } = first.options;
     const actor = mixed ? communityActor([first, ...joined]) : first.options.actor;
+    // A turn's tools follow its tier from its start (docs/design/access.md).
+    // Work a stopped turn hands on joins only a turn with its tools, so the
+    // lowest of the inputs' tiers is theirs alike; taking it keeps that so.
+    const turnTier = lowestTier([first, ...joined].map(inputTier));
     const prompt = joinPrompts(
       first.input,
       turn.prompted.map((part) => part.input),
@@ -199,10 +223,11 @@ export class AgentInputQueue {
       {
         ...rest,
         ...(actor && { actor }),
+        tier: turnTier,
         ...(askedByGuardian && { askedByGuardian: true as const }),
       },
     );
-    this.active = { handle, turn, mixed, actor };
+    this.active = { handle, turn, mixed, actor, tier: turnTier };
     // The first input lands before the rest, so its reader sees the turn first.
     for (const part of [first, ...turn.prompted.filter((part) => part !== first)]) {
       part.turnId = handle.id;
@@ -252,7 +277,11 @@ export class AgentInputQueue {
     const provider = this.provider();
     if (!active || !canSteer(active.turn) || !provider.steerUserInput) return;
     // A `continue` input waits for a turn of its own; one behind it may go in.
-    const index = this.queued.findIndex(isSteerable);
+    // So does an input whose tier has other tools: a running turn's tools were
+    // settled when it started, so no input runs with another tier's tools.
+    const index = this.queued.findIndex(
+      (entry) => isSteerable(entry) && sameTools(inputTier(entry), active.tier),
+    );
     if (index < 0) return;
     const [entry] = this.queued.splice(index, 1);
     const joins = entry.options.actor;
@@ -346,6 +375,22 @@ export class AgentInputQueue {
 
   private startNext(): void {
     if (this.active || this.closed) return;
+    // What a stopped turn handed on goes on with its own tools: the next turn
+    // starts with the first queued input that has them, else with the handed-on
+    // input itself.
+    const handedOn = this.carried.inputs[0] ?? this.carried.interrupted[0];
+    if (handedOn) {
+      const tier = inputTier(handedOn);
+      const index = this.queued.findIndex((entry) => sameTools(inputTier(entry), tier));
+      if (index > 0) {
+        this.queued = [this.queued[index]!, ...this.queued.filter((_, at) => at !== index)];
+      } else if (index < 0 && this.carried.inputs.length > 0) {
+        const resumed = nextInput([], this.carried);
+        this.carried = resumed.carried;
+        if (resumed.next) this.start(resumed.next);
+        return;
+      }
+    }
     const { next, queued, carried } = nextInput(this.queued, this.carried);
     if (!next) return;
     this.queued = queued;
@@ -384,6 +429,13 @@ export class AgentInputQueue {
     entry.writes = entry.writes.then(() => entry.options.onInputStatus?.(event));
     return entry.writes;
   }
+}
+
+/** The tier of one input the queue holds, which the session settled when it was submitted. */
+function inputTier(entry: {
+  options: Pick<QueueOptions, "actor" | "tierSource" | "tier">;
+}): TurnTier {
+  return entry.options.tier ?? tierOf(entry.options.actor, entry.options.tierSource);
 }
 
 /**

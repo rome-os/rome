@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ButtonDefaults
@@ -36,12 +39,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -58,14 +66,19 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
     val phase by model.phase.collectAsStateWithLifecycle()
     val romeUpdate by model.romeUpdate.status.collectAsStateWithLifecycle()
-    // How wide the window is, read once here for every screen and dialog of the app.
-    CompositionLocalProvider(LocalWide provides windowIsWide()) {
+    // Use the activity window for both chat and its dialogs.
+    val info = currentWindowAdaptiveInfoV2()
+    val fold = foldPanes(
+        info.windowPosture.hingeList, LocalWindowInfo.current.containerSize,
+        LocalDensity.current, LocalLayoutDirection.current,
+    )
+    CompositionLocalProvider(LocalWide provides windowIsWide(info.windowSizeClass), LocalFold provides fold) {
         Box(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                 // The Rome open, or, while it opens, what this phone kept of it: one place, so the
                 // preview becomes the open Rome with its scroll, drafts and chat on screen as they are.
                 val preview by model.preview.collectAsStateWithLifecycle()
-                val shown = (phase as? Phase.Ready)?.workspace ?: preview?.takeIf { phase == Phase.Starting || phase == Phase.Connecting }
+                val shown = (phase as? Phase.Ready)?.workspace ?: preview?.takeIf { phase == Phase.Starting || phase is Phase.Connecting }
                 if (shown != null) {
                     // Before Chat, once per account: nothing reaches the AI companies until the guardian agrees.
                     val agreed by model.aiConsent.given.collectAsStateWithLifecycle()
@@ -73,7 +86,7 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                         if (given) PictureViewerHost { ChatShell(shown, app = model) } else AiConsentPage(shown, model)
                     }
                 } else when (val current = phase) {
-                    Phase.Starting, Phase.Connecting -> Opening()
+                    Phase.Starting, is Phase.Connecting -> Opening()
                     is Phase.SignedOut -> SignIn(error = current.error, busy = false, onSignIn = onSignIn)
                     Phase.SigningIn -> SignIn(error = null, busy = true, onSignIn = onSignIn)
                     is Phase.Choosing -> Instances(current, onOpen = model::open, onSignOut = model::signOut)
@@ -106,7 +119,10 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
 
 @StringRes
 fun errorText(error: AuthError?): Int = when (error) {
-    null -> R.string.error_instance_unreachable
+    null -> R.string.error_open_rome
+    AuthError.StorageUnavailable -> R.string.error_sign_in_storage
+    AuthError.ResetFailed -> R.string.error_reset_failed
+    AuthError.SignOutFailed -> R.string.error_sign_out_failed
     AuthError.Cancelled -> R.string.error_cancelled
     AuthError.CloudUnauthorized -> R.string.error_cloud_unauthorized
     AuthError.InstanceNotReady -> R.string.error_not_ready
@@ -114,6 +130,9 @@ fun errorText(error: AuthError?): Int = when (error) {
     AuthError.NotOwner -> R.string.error_not_owner
     AuthError.SessionRejected -> R.string.error_session_rejected
     AuthError.Network -> R.string.error_network
+    AuthError.ServiceUnavailable -> R.string.error_service_unavailable
+    AuthError.Offline -> R.string.load_offline
+    AuthError.TimedOut -> R.string.error_connection_timeout
     AuthError.InvalidResponse -> R.string.error_invalid_response
 }
 
@@ -135,7 +154,7 @@ private fun Opening() {
 @Composable
 private fun SignIn(error: AuthError?, busy: Boolean, onSignIn: (LoginProvider) -> Unit) {
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -147,7 +166,7 @@ private fun SignIn(error: AuthError?, busy: Boolean, onSignIn: (LoginProvider) -
             ProviderButton(R.string.continue_with_google, R.drawable.google_mark, enabled = !busy) { onSignIn(LoginProvider.Google) }
             ProviderButton(R.string.continue_with_microsoft, R.drawable.microsoft_mark, enabled = !busy) { onSignIn(LoginProvider.Microsoft) }
         }
-        Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.heightIn(min = 56.dp), contentAlignment = Alignment.Center) {
             when {
                 busy -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
                 error != null -> Text(stringResource(errorText(error)), color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
@@ -161,12 +180,17 @@ private fun ProviderButton(@StringRes title: Int, @DrawableRes mark: Int, enable
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.fillMaxWidth().height(52.dp),
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.White,
+            contentColor = Color.Black,
+            disabledContainerColor = Color.White.copy(alpha = 0.4f),
+            disabledContentColor = Color.Black.copy(alpha = 0.4f),
+        ),
     ) {
         Image(painterResource(mark), contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.size(12.dp))
-        Text(stringResource(title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
     }
 }
 

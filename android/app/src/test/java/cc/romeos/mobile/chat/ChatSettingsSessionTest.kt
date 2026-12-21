@@ -17,6 +17,7 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -80,6 +81,19 @@ class ChatSettingsSessionTest {
         }
         workspace.closeChatSettings()
         assertNull(workspace.chatSettings.value)
+    }
+
+    @Test fun editsSaveCannotSendYetStillCountAsEdits() {
+        val workspace = workspace()
+        workspace.openChatSettings(ChatSettingsRequest("c1"))
+        val session = workspace.chatSettings.value!!
+        waitFor { session.state.value.loaded != null }
+        assertFalse(session.edited())
+        session.setNotes("Ask twice")
+        // A name cleared to retype it: Save waits, but the sheet must not drop the notes on a drag.
+        session.setName("")
+        assertFalse(session.canSave())
+        assertTrue(session.edited())
     }
 
     @Test fun aDoneSaveSendsTheChangesAndCloses() {

@@ -278,6 +278,24 @@ describe("provider-accounting", () => {
     ).toBeCloseTo(24.2);
   });
 
+  it("prices GPT-6.2 Sol like GPT-6.1 Sol, and GPT-6.1 Terra at half of it", () => {
+    const usage = {
+      inputTokens: 1_000_000,
+      outputTokens: 1_000_000,
+      cacheReadTokens: 1_000_000,
+      cacheWriteTokens: 1_000_000,
+    };
+
+    expect(calculateImpliedCostUsd("openai", "gpt-6.2-sol", usage)).toBeCloseTo(14.6);
+    expect(
+      calculateImpliedCostUsd("openai", "gpt-6.2-sol", usage, { input_tokens: 272_001 }),
+    ).toBeCloseTo(24.2);
+    expect(calculateImpliedCostUsd("openai", "gpt-6.1-terra", usage)).toBeCloseTo(7.3);
+    expect(
+      calculateImpliedCostUsd("openai", "gpt-6.1-terra", usage, { input_tokens: 272_001 }),
+    ).toBeCloseTo(12.1);
+  });
+
   it("applies GPT-5.6 long-context input and output multipliers", () => {
     const impliedCostUsd = calculateImpliedCostUsd(
       "openai",

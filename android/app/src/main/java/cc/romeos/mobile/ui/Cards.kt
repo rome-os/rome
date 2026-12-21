@@ -22,18 +22,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.ApprovalDecision
 import cc.romeos.mobile.chat.ApprovalPart
+import cc.romeos.mobile.chat.ApprovalStatus
 import cc.romeos.mobile.chat.AskEnd
 import cc.romeos.mobile.chat.AskMode
 import cc.romeos.mobile.chat.ChatStore
@@ -41,14 +39,12 @@ import cc.romeos.mobile.chat.Outcome
 import cc.romeos.mobile.chat.Part
 import cc.romeos.mobile.chat.askTitle
 import cc.romeos.mobile.chat.Row as TranscriptRow
-import cc.romeos.mobile.net.ApprovalRecord
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.widget.WidgetCard
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.HttpUrl
 
 private fun JsonObject.s(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
 
@@ -58,7 +54,7 @@ private fun JsonObject.s(key: String) = (this[key] as? JsonPrimitive)?.contentOr
  * takes an answer here while the task waits on it.
  */
 @Composable
-fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStore, onOpen: () -> Unit) {
+fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStore, onWeb: () -> Unit, onOpen: () -> Unit) {
     val state = when {
         session == null -> null
         session.running == true -> R.string.task_working
@@ -96,7 +92,7 @@ fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStor
                 }
             }
         }
-        if (card != null && waits && session?.running != true) TaskAsk(card, store, onOpen)
+        if (card != null && waits && session?.running != true) TaskAsk(card, store, onWeb, onOpen)
     }
 }
 
@@ -106,7 +102,7 @@ fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStor
  * answer here; any other folds to what it asked and how it ended.
  */
 @Composable
-fun TaskAskRow(row: TranscriptRow.TaskAsk, store: ChatStore, onOpen: () -> Unit) {
+fun TaskAskRow(row: TranscriptRow.TaskAsk, store: ChatStore, onWeb: () -> Unit, onOpen: () -> Unit) {
     val card = row.card
     if (card == null || AskMode.of(card, row.latest) == AskMode.Unavailable) {
         Line(stringResource(R.string.ask_unavailable))
@@ -114,7 +110,7 @@ fun TaskAskRow(row: TranscriptRow.TaskAsk, store: ChatStore, onOpen: () -> Unit)
     }
     val end = AskEnd.of(card, row.latest)
     if (end == null) {
-        TaskAsk(card, store, onOpen)
+        TaskAsk(card, store, onWeb, onOpen)
         return
     }
     val (text, mark) = when (end) {
@@ -137,7 +133,7 @@ fun TaskAskRow(row: TranscriptRow.TaskAsk, store: ChatStore, onOpen: () -> Unit)
 
 /** A task's waiting question or approval, answered in the Chat. */
 @Composable
-private fun TaskAsk(card: JsonObject, store: ChatStore, onOpen: () -> Unit) {
+private fun TaskAsk(card: JsonObject, store: ChatStore, onWeb: () -> Unit, onOpen: () -> Unit) {
     when (card.s("kind")) {
         "question" -> {
             val render = card["render"] as? JsonObject
@@ -155,88 +151,95 @@ private fun TaskAsk(card: JsonObject, store: ChatStore, onOpen: () -> Unit) {
             // What is being approved, as a standalone approval card shows it: its preview's text and fields.
             val part = Part.approval(card, id)
             val title = card.s("title")?.takeIf { it.isNotBlank() } ?: part.title
-            CardFrame { ApprovalButtons(title, part.summary, part.fields, onResolve = { store.resolveApproval(id, it) }) }
+            ApprovalCard(part.copy(title = title), store, onWeb, forwarded = true)
         }
     }
 }
 
-/**
- * An approval the Chat asked for. The stored part always says `pending`, so the card reads
- * the approval itself before it offers its buttons.
- */
+/** A forwarded task card already says whether it waits. The task supplies its outcome on refresh. */
 @Composable
-fun ApprovalCard(part: ApprovalPart, store: ChatStore) {
-    var record by remember(part.approvalId) { mutableStateOf<ApprovalRecord?>(null) }
-    var reads by remember { mutableIntStateOf(0) }
-    LaunchedEffect(part.approvalId, reads) {
-        // After an answer the record settles in a moment: read it again a few times.
-        for (wait in if (reads == 0) listOf(0L) else listOf(0L, 250L, 500L)) {
-            delay(wait)
-            store.approval(part.approvalId)?.let { record = it }
-        }
-        // Until a read answers, keep asking, less often each time.
-        var backoff = 1_000L
-        while (record == null) {
-            delay(backoff)
-            store.approval(part.approvalId)?.let { record = it }
-            backoff = (backoff * 2).coerceAtMost(30_000L)
-        }
+fun ApprovalCard(part: ApprovalPart, store: ChatStore, onWeb: () -> Unit, forwarded: Boolean = false) {
+    val approval = store.approval(part.approvalId)
+    val view by approval.view.collectAsStateWithLifecycle()
+    if (!forwarded) {
+        LaunchedEffect(approval, part.status) { approval.watch(part.status) }
     }
-    val current = record
-    when {
-        current == null -> Row(verticalAlignment = Alignment.CenterVertically) {
+    val status = view.status ?: part.status ?: if (forwarded) ApprovalStatus.Pending else null
+    when (status) {
+        null -> Row(verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             Spacer(Modifier.size(10.dp))
             Text(stringResource(R.string.loading_approval), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        current.status == "pending" -> CardFrame {
-            ApprovalButtons(part.title, part.summary, part.fields, onResolve = { approve ->
-                store.resolveApproval(part.approvalId, approve).also { reads++ }
-            })
+        ApprovalStatus.Pending -> CardFrame {
+            val request = part.vault
+            if (request != null) {
+                VaultPinCard(
+                    request, part.summary, view.decision, view.vaultFailure,
+                    reject = { approval.resolve(false) },
+                    submit = { store.grantVault(request, it) },
+                )
+            } else {
+                ApprovalButtons(part, view.decision, onWeb, approval::resolve)
+            }
         }
         else -> {
-            val (text, ok) = when {
-                part.resolvedBy == "rome:task-ended" -> R.string.turned_down_no_answer to false
-                part.resolvedBy == "rome:task-stopped" -> R.string.turned_down_task_stopped to false
-                current.status == "rejected" -> R.string.rejected to false
-                current.executionState == "failed" -> R.string.approved_failed to false
-                current.executionState == "running" || current.executionState == "queued" -> R.string.approved_running to true
-                else -> R.string.approved to true
+            val (text, mark) = when (status) {
+                ApprovalStatus.TimedOut -> R.string.turned_down_no_answer to Mark.Ended
+                ApprovalStatus.Stopped -> R.string.turned_down_task_stopped to Mark.Ended
+                ApprovalStatus.Rejected -> R.string.rejected to Mark.Ended
+                ApprovalStatus.Failed -> R.string.approved_failed to Mark.Ended
+                ApprovalStatus.Running -> R.string.approved_running to Mark.Done
+                else -> R.string.approved to Mark.Done
             }
-            Resolved(part.title, stringResource(text), if (ok) Mark.Done else Mark.Ended)
+            Resolved(part.title, stringResource(text), mark)
         }
     }
 }
 
 @Composable
-private fun ApprovalButtons(title: String, summary: String?, fields: List<Pair<String, String>>, onResolve: suspend (Boolean) -> Boolean) {
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+private fun ApprovalButtons(part: ApprovalPart, decision: ApprovalDecision, onWeb: () -> Unit, onResolve: (Boolean) -> Unit) {
+    val busy = decision == ApprovalDecision.Sending
+    val needsWeb = part.needsPin || decision == ApprovalDecision.NeedsPin
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.approval), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        summary?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        for ((label, value) in fields) {
+        Text(part.title, style = MaterialTheme.typography.titleMedium)
+        part.summary?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        for ((label, value) in part.fields) {
             Row {
                 Text(fieldLabel(label) + "  ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(value, style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (failed) Text(stringResource(R.string.approve_on_web), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        if (decision == ApprovalDecision.AlreadyAnswered) {
+            Text(stringResource(R.string.approval_answered), style = MaterialTheme.typography.bodySmall)
+            return@Column
+        }
+        if (needsWeb) Text(stringResource(R.string.approve_on_web), style = MaterialTheme.typography.bodySmall)
+        val error = when (decision) {
+            ApprovalDecision.Forbidden -> R.string.approval_forbidden
+            ApprovalDecision.Failed -> R.string.approval_failed
+            else -> null
+        }
+        if (error != null) Text(stringResource(error), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            val press = { approve: Boolean ->
-                busy = true
-                scope.launch {
-                    failed = !onResolve(approve)
-                    busy = false
+            OutlinedButton(onClick = { onResolve(false) }, enabled = !busy) { Text(stringResource(R.string.reject)) }
+            if (needsWeb) {
+                Button(onClick = onWeb, enabled = !busy) { Text(stringResource(R.string.approval_open_web)) }
+            } else {
+                Button(onClick = { onResolve(true) }, enabled = !busy) {
+                    Text(stringResource(R.string.approve))
                 }
-                Unit
             }
-            OutlinedButton(onClick = { press(false) }, enabled = !busy) { Text(stringResource(R.string.reject)) }
-            Button(onClick = { press(true) }, enabled = !busy) { Text(stringResource(R.string.approve)) }
         }
     }
+}
+
+internal fun approvalPage(origin: HttpUrl, chatId: String, main: Boolean): String {
+    val page = origin.newBuilder().encodedPath("/")
+    if (main || chatId == "concierge") page.addPathSegment("message")
+    else page.addPathSegment("chat").addPathSegment(chatId)
+    return page.build().toString()
 }
 
 @Composable
@@ -280,6 +283,7 @@ fun WidgetRow(row: TranscriptRow.Widget, store: ChatStore) {
             ui = row.part.ui,
             bind = row.part.bind,
             waits = row.part.waits,
+            answer = row.answer,
             onEvent = { name, context -> store.cardEvent(row.messageId, name, context) },
             read = { path -> store.appRead(row.part.appId, path) },
         )
@@ -297,10 +301,16 @@ fun SettledLine(title: String, outcome: Outcome) {
 }
 
 @Composable
-private fun CardFrame(content: @Composable () -> Unit) {
+internal fun chatCardColors() = CardDefaults.outlinedCardColors(
+    containerColor = surfaceColors().elevated,
+    contentColor = MaterialTheme.colorScheme.onSurface,
+)
+
+@Composable
+internal fun CardFrame(content: @Composable () -> Unit) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        colors = chatCardColors(),
     ) {
         Column(Modifier.padding(16.dp)) { content() }
     }

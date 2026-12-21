@@ -5,7 +5,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { AREA_PATHS, AREAS, allAreas, areasForFiles } from "./ci-changed-areas.mjs";
+import {
+  AREA_PATHS,
+  AREAS,
+  allAreas,
+  areasForFiles,
+  changedFiles,
+  checksForFiles,
+} from "./ci-changed-areas.mjs";
 
 /**
  * Repo root, resolved from the module URL. These tests run on whatever node the
@@ -20,7 +27,7 @@ const TEST_CONFIGS = [
   "vitest.config.mts",
 ];
 
-test("changedFiles preserves paths that Git quotes in line-delimited output", (t) => {
+function testRepo(t) {
   const cwd = mkdtempSync(join(tmpdir(), "rome-ci-paths-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) =>
@@ -42,7 +49,60 @@ test("changedFiles preserves paths that Git quotes in line-delimited output", (t
   git("init", "--quiet");
   git("config", "core.quotePath", "true");
   git("commit", "--quiet", "--allow-empty", "-m", "baseline");
+  const moduleUrl = new URL("./ci-changed-areas.mjs", import.meta.url).href;
+  const changed = (head, event = "pull_request") =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { changedFiles } from ${JSON.stringify(moduleUrl)};
+         process.stdout.write(JSON.stringify(changedFiles()));`,
+        ],
+        {
+          cwd,
+          encoding: "utf8",
+          env: { ...process.env, GITHUB_EVENT_NAME: event, CI_PR_HEAD: head },
+        },
+      ),
+    );
+  return { cwd, git, changed };
+}
+
+test("a PR excludes web changes merged into main after the event base", (t) => {
+  const { cwd, git, changed } = testRepo(t);
   const base = git("rev-parse", "HEAD").trim();
+  const ios = "ios/RomeTests/LiveResyncTests.swift";
+  mkdirSync(join(cwd, "ios/RomeTests"), { recursive: true });
+  writeFileSync(join(cwd, ios), "// test\n");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "change iOS");
+  const head = git("rev-parse", "HEAD").trim();
+  assert.deepEqual(changed(head), []);
+
+  git("checkout", "--quiet", "--detach", base);
+  mkdirSync(join(cwd, "packages/web"), { recursive: true });
+  writeFileSync(join(cwd, "packages/web/index.ts"), "export {};\n");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "change web");
+  git("merge", "--quiet", "--no-edit", head);
+
+  const files = changed(head);
+  assert.deepEqual(files, [ios]);
+  assert.equal(checksForFiles(files).web, false);
+  assert.deepEqual(changed(base), []);
+  assert.deepEqual(changed(head, "push"), []);
+});
+
+test("changedFiles preserves quoted names and both sides of a move", (t) => {
+  const { cwd, git, changed } = testRepo(t);
+  function mergeLatest() {
+    const head = git("rev-parse", "HEAD").trim();
+    git("checkout", "--quiet", "--detach", "HEAD^");
+    git("merge", "--quiet", "--no-ff", "--no-edit", head);
+    return changed(head);
+  }
   const paths = [
     "packages/web/src/中文.ts",
     "packages/web/src/tab\tname.ts",
@@ -59,24 +119,104 @@ test("changedFiles preserves paths that Git quotes in line-delimited output", (t
   git("add", "--", ".");
   git("commit", "--quiet", "-m", "add paths");
 
-  const moduleUrl = new URL("./ci-changed-areas.mjs", import.meta.url).href;
-  const files = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `import { changedFiles } from ${JSON.stringify(moduleUrl)};
-         process.stdout.write(JSON.stringify(changedFiles({
-           GITHUB_EVENT_BEFORE: ${JSON.stringify(base)}
-         })));`,
-      ],
-      { cwd, encoding: "utf8" },
-    ),
-  );
+  const files = mergeLatest();
   assert.deepEqual(files.sort(), paths.sort());
   assert.deepEqual(areasForFiles(files), { core: false, web: true, rest: true });
+
+  mkdirSync(join(cwd, "android"));
+  git("mv", paths[0], "android/Example.kt");
+  git("commit", "--quiet", "-m", "move across projects");
+  assert.deepEqual(mergeLatest().sort(), ["android/Example.kt", paths[0]]);
+  assert.deepEqual(changed("0".repeat(40)), []);
 });
+
+test("native source changes leave the pnpm jobs idle", () => {
+  const android = [
+    "android/app/src/main/java/ChatStore.kt",
+    "android/app/src/main/res/values/strings.xml",
+    "android/README.md",
+    "android/gradle/libs.versions.toml",
+  ];
+  const idle = { core: false, web: false, rest: false, lint: false, iosMinimum: false };
+  assert.deepEqual(checksForFiles(android), idle);
+  const ios = "ios/Rome/App.swift";
+  assert.deepEqual(checksForFiles([ios]), { ...idle, iosMinimum: true });
+  assert.deepEqual(checksForFiles([...android, ios]), { ...idle, iosMinimum: true });
+  assert.deepEqual(checksForFiles(["ios/Tools/bump-minimum.mjs"]), {
+    ...idle,
+    lint: true,
+    iosMinimum: true,
+  });
+  for (const file of ["android/build.sh", "android/CLAUDE.md", "android/config.json"]) {
+    assert.deepEqual(checksForFiles([file]), { ...idle, lint: true });
+  }
+});
+
+test("mixed changes keep every affected area and run the iOS minimum check once", () => {
+  assert.deepEqual(checksForFiles(["android/app/Main.kt", "packages/web/src/App.tsx"]), {
+    core: false,
+    web: true,
+    rest: true,
+    lint: true,
+    iosMinimum: false,
+  });
+  assert.deepEqual(checksForFiles(["ios/Rome/App.swift", "packages/core/src/index.ts"]), {
+    core: true,
+    web: false,
+    rest: false,
+    lint: true,
+    iosMinimum: true,
+  });
+  assert.deepEqual(checksForFiles(["ios/Rome/App.swift", "packages/desktop/src/main.ts"]), {
+    core: false,
+    web: false,
+    rest: true,
+    lint: true,
+    iosMinimum: false,
+  });
+});
+
+test("shared fixtures and unrecognized paths still run the full workspace", () => {
+  for (const file of [
+    "tests/fixtures/chat-links.md",
+    "tests/fixtures/chat-messages.json",
+    "tests/fixtures/vault-grants.json",
+    "android-extra/Example.kt",
+    "pnpm-lock.yaml",
+    ".github/workflows/ci.yml",
+    "scripts/ci-changed-areas.mjs",
+  ]) {
+    assert.deepEqual(checksForFiles(["android/app/Main.kt", file]), {
+      ...allAreas(),
+      lint: true,
+      iosMinimum: false,
+    });
+  }
+  assert.deepEqual(checksForFiles([]), { ...allAreas(), lint: true, iosMinimum: false });
+});
+
+test("Core also checks the dashboard files the server reads", () => {
+  for (const path of [
+    "public/service-icons/example.svg",
+    "index.html",
+    "src/lib/page-title.ts",
+    "src/i18n/locales/en/settings.json",
+  ]) {
+    assert.deepEqual(areasForFiles([`packages/web/${path}`]), allAreas());
+  }
+});
+
+for (const [file, expected] of [
+  ["packages/web/src/lib/model-options.ts", allAreas()],
+  ["packages/web/src/lib/model-display.ts", allAreas()],
+  ["packages/signer/src/signer.ts", { core: true, web: false, rest: true }],
+]) {
+  test(`Core covers ${file} alone and alongside native changes`, () => {
+    assert.deepEqual(areasForFiles([file]), expected);
+    assert.deepEqual(areasForFiles(["ios/Rome/App.swift", file]), expected);
+    assert.deepEqual(areasForFiles(["android/app/Main.kt", file]), expected);
+  });
+}
 
 test("a change confined to core's own package leaves the other shards idle", () => {
   assert.deepEqual(areasForFiles(["packages/core/src/db/schema.ts"]), {
@@ -173,14 +313,10 @@ async function workspacePackages() {
   return byName;
 }
 
-/** Packages a shard's pnpm script runs, read off the script itself. */
+/** Packages the shard runs, including those behind another root script. */
 async function shardFilters(shard) {
-  const { readFileSync } = await import("node:fs");
-  const { join } = await import("node:path");
-  const root = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
-  const script = root.scripts[`test:unit:${shard}`];
-  assert.ok(script, `no test:unit:${shard} script to derive coverage from`);
-  return [...script.matchAll(/--filter\s+(\S+)/g)].map((m) => m[1]);
+  const scripts = await shardScriptChain(shard);
+  return scripts.flatMap((script) => [...script.matchAll(/--filter\s+(\S+)/g)].map((m) => m[1]));
 }
 
 test("each shard's prefixes cover the workspace dependency closure of the packages it runs", async () => {
@@ -236,64 +372,60 @@ test("the rest shard's prefixes cover every tree the padding-family gates walk",
   }
 });
 
-// The workflow consumes the mapping through three near-identical jobs whose
-// only difference is which output key guards their steps. A mistyped key runs
-// or skips the wrong suite and still reports green, so the wiring is asserted
-// here rather than by reading it. Parsed by line, not with a YAML library, so
-// this file keeps running on a bare runner before any install.
-async function shardJobBlocks() {
+// Keep this check runnable on a bare runner before any npm install.
+async function workflowJobs() {
   const { readFileSync } = await import("node:fs");
-  const { join } = await import("node:path");
-  const lines = readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8").split("\n");
-
-  const blocks = new Map();
-  let current = null;
-
-  for (const line of lines) {
-    const header = line.match(/^ {2}([\w-]+):\s*$/);
-    if (header) {
-      const shard = header[1].match(/^unit-tests-(\w+)$/);
-      current = shard ? shard[1] : null;
-      if (current) blocks.set(current, []);
-      continue;
-    }
-    if (current) blocks.get(current).push(line);
-  }
-
-  return blocks;
+  const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
+  return new Map(
+    [...workflow.matchAll(/^  ([\w-]+):\n((?:^    .*\n|^\n)*)/gm)].map(([, name, body]) => [
+      name,
+      body,
+    ]),
+  );
 }
 
-test("each shard job guards its steps on its own detection output", async () => {
-  const blocks = await shardJobBlocks();
+test("main pushes run all workspace checks for Docker releases", async () => {
+  const scope = (await workflowJobs()).get("scope");
+  assert.match(scope, /^ +CI_PR_HEAD: \$\{\{ github\.event\.pull_request\.head\.sha \}\}$/m);
+  assert.match(scope, /^ +fetch-depth: 2$/m);
+  const files = changedFiles({ GITHUB_EVENT_NAME: "push", CI_PR_HEAD: "" });
+  assert.deepEqual(checksForFiles(files), { ...allAreas(), lint: true, iosMinimum: false });
+});
 
-  assert.deepEqual([...blocks.keys()].sort(), [...AREAS].sort());
+test("the workflow checks the map once and gates each job before setup", async () => {
+  const jobs = await workflowJobs();
+  const scope = jobs.get("scope");
+  assert.match(scope, /^      - run: node --test scripts\/ci-changed-areas.test.mjs$/m);
+  assert.match(
+    scope,
+    /if: steps.areas.outputs.iosMinimum != 'false'\n +run: .*ios\/Tools\/bump-minimum.test.mjs/,
+  );
+  assert.match(scope, /run: node scripts\/ci-changed-areas.mjs >> "\$GITHUB_OUTPUT"/);
 
-  for (const [shard, body] of blocks) {
-    const guards = body.flatMap((line) => [...line.matchAll(/steps\.areas\.outputs\.(\w+)/g)]);
-    const runGuards = body.filter((line) => /steps\.areas\.outputs\.\w+ == 'true'/.test(line));
-
-    for (const [, key] of guards) {
-      assert.equal(key, shard, `the ${shard} job guards a step on steps.areas.outputs.${key}`);
+  for (const [key, names] of Object.entries({
+    core: ["unit-tests-core", "db-schema", "integration-tests"],
+    web: ["unit-tests-web", "layout-shard"],
+    rest: ["unit-tests-rest"],
+    lint: ["lint"],
+  })) {
+    assert.ok(scope.includes(`${key}: \${{ steps.areas.outputs.${key} }}`));
+    for (const name of names) {
+      assert.ok(
+        jobs.get(name).includes(`    needs: scope\n    if: needs.scope.outputs.${key} != 'false'`),
+        name,
+      );
     }
-
-    // A missing guard runs setup or tests on a shard meant to stay idle.
-    // Core also installs rg and checks the local worker configuration.
-    const expectedGuards = shard === "core" ? 6 : 4;
-    assert.equal(
-      runGuards.length,
-      expectedGuards,
-      `the ${shard} job has ${runGuards.length} guarded steps, want ${expectedGuards}`,
-    );
-
-    assert.ok(
-      body.some((line) => line.includes(`steps.areas.outputs.${shard} == ''`)),
-      `the ${shard} job does not fail when detection emits no verdict`,
-    );
-
-    assert.ok(
-      body.some((line) => line.includes("node --test scripts/ci-changed-areas.test.mjs")),
-      `the ${shard} job never validates the mapping it reads`,
-    );
+  }
+  assert.match(jobs.get("e2e-tests"), /^    needs: integration-tests$/m);
+  for (const [name, matrix, key] of [
+    ["core-result", "unit-tests-core", "core"],
+    ["web-result", "unit-tests-web", "web"],
+    ["layout-invariants", "layout-shard", "web"],
+  ]) {
+    const body = jobs.get(name);
+    assert.ok(body.includes(`needs: [scope, ${matrix}]`));
+    assert.ok(body.includes(`!cancelled() && needs.scope.outputs.${key} != 'false'`));
+    assert.ok(body.includes(`test "\${{ needs.${matrix}.result }}" = success`));
   }
 });
 
@@ -348,9 +480,9 @@ async function collectedTests(root) {
   return found;
 }
 
-test("no test collected from a shard's extra include roots imports a package it does not declare", async () => {
+test("each shard covers package and relative imports from its extra test roots", async () => {
   const { readFileSync, existsSync, statSync } = await import("node:fs");
-  const { dirname, join, resolve } = await import("node:path");
+  const { dirname, join, relative, resolve, sep } = await import("node:path");
   const repoRoot = REPO_ROOT;
   const workspace = await workspacePackages();
 
@@ -385,11 +517,16 @@ test("no test collected from a shard's extra include roots imports a package it 
             if (owner) {
               assert.ok(
                 AREA_PATHS[shard].some((prefix) => owner[1].dir.startsWith(prefix)),
-                `${entry.replace(`${repoRoot}/`, "")} reaches ${owner[0]} (${owner[1].dir}), which no ${shard} prefix covers`,
+                `${relative(repoRoot, entry)} reaches ${owner[0]} (${owner[1].dir}), which no ${shard} prefix covers`,
               );
             }
             const next = resolveLocal(spec, file);
             if (next && !seen.has(next)) {
+              const path = relative(repoRoot, next).split(sep).join("/");
+              assert.ok(
+                AREA_PATHS[shard].some((prefix) => path.startsWith(prefix)),
+                `${relative(repoRoot, entry)} reaches ${path}, which no ${shard} prefix covers`,
+              );
               seen.add(next);
               queue.push(next);
             }
@@ -472,15 +609,38 @@ async function shardScriptChain(shard) {
 
   while (queue.length > 0) {
     const name = queue.shift();
-    if (seen.has(name) || !scripts[name]) continue;
+    if (seen.has(name)) continue;
+    assert.ok(scripts[name], `missing root script ${name} in test:unit:${shard}`);
     seen.add(name);
     bodies.push(scripts[name]);
 
-    for (const [, next] of scripts[name].matchAll(/pnpm\s+(test:[\w:]+)/g)) queue.push(next);
+    for (const [, next] of scripts[name].matchAll(/pnpm\s+(test:[\w:-]+)/g)) queue.push(next);
   }
 
   return bodies;
 }
+
+test("Core runs the Docker bundle tests when native and Core changes skip Rest", async () => {
+  const files = ["ios/Rome/App.swift", "packages/core/src/app-host/worker-bootstrap.ts"];
+  assert.deepEqual(areasForFiles(files), { core: true, web: false, rest: false });
+  const [rest] = await shardScriptChain("rest");
+  assert.ok(rest.split(" && ").includes("pnpm test:docker-runtime"));
+  const core = (await workflowJobs()).get("unit-tests-core");
+  assert.match(core, /shard: \[1, 2\]/);
+  assert.match(
+    core,
+    /- if: matrix\.shard == 2 && needs\.scope\.outputs\.rest == 'false'\n +run: pnpm test:docker-runtime/,
+  );
+});
+
+test("the web matrix runs every suite in the local web command", async () => {
+  const [local] = await shardScriptChain("web");
+  const web = (await workflowJobs()).get("unit-tests-web").split("\n");
+  const commands = web.flatMap(
+    (line) => line.match(/^ +(?:- )?run: (pnpm test:[\w:-]+)/)?.[1] ?? [],
+  );
+  assert.deepEqual(commands, local.split(" && "));
+});
 
 test("each shard covers every repo path its script chain names", async () => {
   let checked = 0;

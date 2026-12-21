@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { unreadLabel } from "@/hooks/use-concierge";
 
 /** How long the divider must stay in view at the bottom before the pill gives up on it. */
 const SETTLE_MS = 600;
@@ -20,17 +21,14 @@ export function ConciergeUnreadPill({
   scroller,
   content,
   count,
-  more,
   anchored,
   onJump,
 }: {
   scroller: HTMLElement | null;
   /** The transcript element, which holds the divider. */
   content: HTMLElement | null;
-  /** The unread messages loaded so far. */
+  /** How many replies were unread at open, as the server counts them. */
   count: number;
-  /** More unread messages wait on an older page, so `count` reads as "N+". */
-  more: boolean;
   anchored: boolean;
   onJump: () => void;
 }) {
@@ -89,7 +87,7 @@ export function ConciergeUnreadPill({
   }, [scroller, content, anchored, phase]);
 
   if (phase !== "shown") return null;
-  const label = more ? `${count}+` : String(count);
+  const label = unreadLabel(count);
   return (
     <Button
       variant="outline"

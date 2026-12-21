@@ -4,12 +4,14 @@ import cc.romeos.mobile.net.AccountIdentity
 import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.WorkingFolder
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -102,20 +104,50 @@ class NewTopicStartTest {
         space.close()
     }
 
+    @Test fun leavingABlankPageCancelsThePickAndTheNextPageIsEmpty() = runBlocking {
+        val drafts = drafts()
+        val space = workspace(drafts)
+        space.newChat()
+        val first = space.current.value!!.composer
+        first.open()
+        waitFor { first.ready }
+        first.text = "abandoned"
+        val started = CompletableDeferred<Unit>()
+        val job = first.pick(listOf("slow"), photos = false) {
+            started.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }!!
+        withTimeout(5_000) { started.await() }
+        space.open("concierge")
+        withTimeout(5_000) { job.join() }
+        assertTrue(job.isCancelled)
+        space.newChat()
+        val fresh = space.current.value!!.composer
+        fresh.open()
+        waitFor { fresh.ready }
+        assertTrue(fresh.draft.isEmpty)
+        assertNull(drafts.unsent(Workspace.NEW_CHAT, emptySet()))
+        space.close()
+    }
+
     @Test fun aChatStartedAfterTheWorkspaceClosedOnlySends() = runBlocking {
         holdStart = CountDownLatch(1)
         val space = workspace()
         space.load()
         space.newChat()
         val blank = space.current.value!!
-        blank.send("Hello")
+        val file = space.drafts!!.workingFile()!!.apply { writeText("attachment body") }
+        blank.send("Hello", listOf(PickedFile(OutgoingFile("notes.txt", "text/plain", file), "")))
         waitFor { starts().size == 1 }
-        // Another Rome opens, or the guardian signs out, before the server answers.
         space.close()
+        // Wait for all disk work queued by close before the new chat takes the send.
+        drafts().flush()
+        assertTrue(file.exists())
         holdStart!!.countDown()
         // The message still goes to its new chat, but nothing opens it: no live topic, no retries.
         waitFor { sendsTo("topic-1").isNotEmpty() }
-        delay(300)
+        assertTrue(sendsTo("topic-1").single().body!!.utf8().contains("attachment body"))
+        waitFor { !file.exists() }
         assertTrue(space.current.value === blank)
     }
 
@@ -156,7 +188,7 @@ class NewTopicStartTest {
         assertEquals("Device is offline", page.state.value.startFailure)
         assertTrue(page.state.value.rows.isEmpty())
         assertTrue(BlankChat.shows(page.state.value, page.concierge))
-        assertEquals("Fix the build", page.state.value.takenBack?.text)
+        assertEquals("Fix the build", page.composer.text)
         assertEquals(listOf(website, mac), space.newFolders.value)
         assertEquals("notes", space.newApp.value?.id)
 
@@ -217,6 +249,23 @@ class NewTopicStartTest {
         waitFor { visitor.account.value != null }
         assertEquals(AccountIdentity(guardian = false, name = "lin@example.com"), visitor.account.value)
         visitor.close()
+    }
+
+    @Test fun theAccountKeepsHttpsPicturesForGuardiansAndVisitors() = runBlocking {
+        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        val url = "https://images.example.com/portrait.jpg?size=96"
+        me = """{"kind":"guardian","displayName":"Ada","avatarUrl":"$url"}"""
+        assertEquals(AccountIdentity(true, "Ada", url), api.account())
+        me = """{"kind":"visitor","email":"lin@example.com","avatarUrl":"$url"}"""
+        assertEquals(AccountIdentity(false, "lin@example.com", url), api.account())
+    }
+
+    @Test fun anUnusablePictureDoesNotHideTheAccount() = runBlocking {
+        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        for (value in listOf("null", "\" \"", "\"https://\"", "\"http://example.com/a.png\"", "\"file:///photo.jpg\"")) {
+            me = """{"kind":"guardian","displayName":"Ada","avatarUrl":$value}"""
+            assertEquals(value, AccountIdentity(true, "Ada"), api.account())
+        }
     }
 
     @Test fun aComputersFolderIsReadWithItsHiddenFolders() = runBlocking {

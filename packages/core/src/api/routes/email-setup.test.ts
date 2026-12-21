@@ -351,7 +351,7 @@ describe("Email cutover — generic setup routes + registry-native teardown", ()
     const conn = registry.find("email")[0];
     expect(conn.auth.grants().inbox).toBe("authorized");
 
-    const del = await app.request(`/connections/${conn.id}/grants/inbox`, {
+    const del = await app.request(`/connections/${conn.id}`, {
       method: "DELETE",
       headers: SAME_ORIGIN,
     });
@@ -415,7 +415,7 @@ describe("autoConnectEmail", () => {
     const { app, registry, settingsRepo } = makeSetupApp();
     await runSetup(app);
     const conn = registry.find("email")[0];
-    await app.request(`/connections/${conn.id}/grants/inbox`, {
+    await app.request(`/connections/${conn.id}`, {
       method: "DELETE",
       headers: SAME_ORIGIN,
     });

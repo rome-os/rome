@@ -200,7 +200,8 @@
       "finishSetupOf": "Finish setting up {{name}}",
       "openShort": "Open",
       "disconnectConfirm": "Disconnect {{name}}",
-      "disconnected": "Disconnected {{name}}."
+      "disconnected": "Disconnected {{name}}.",
+      "disconnectedUnnamed": "Disconnected the account."
     },
     "tile": {
       "fix": "Resolve",
@@ -226,13 +227,15 @@
         "github": "Connect your whole account with OAuth instead. Use it for repositories where you can't install the app, such as someone else's open-source project. Only one of the two ways can be connected at a time."
       },
       "githubApp": {
+        "settings": {
+          "install": "Install Rome's GitHub App on a repository",
+          "personal": "Approve the new permissions for {{login}}",
+          "organization": "An owner of {{login}} approves its new permissions"
+        },
         "install": "Pick repositories on GitHub",
         "newPermissions": {
-          "personal": "Rome's GitHub App asks for new permissions on {{login}}. Approve them on GitHub to use them.",
-          "organization": "Rome's GitHub App asks for new permissions on {{login}}. An owner of {{login}} approves them on GitHub.",
-          "review": "Review permissions on GitHub"
+          "review": "Approve permissions for {{login}} on GitHub"
         },
-        "noRepositories": "Connected, but Rome's GitHub App isn't on any repository yet. Install it on GitHub and pick the repositories Rome may use.",
         "repositories": {
           "all": "{{login}}: all repositories",
           "picked": "{{login}}: {{names}}",
@@ -349,6 +352,7 @@
     "connectedTo": "Connected to {{name}}.",
     "reconnectService": "Reconnect {{name}}",
     "openPlatform": "Continue in {{name}}",
+    "cancelFailed": "Couldn't cancel. It may still connect.",
     "sections": {
       "attention": "Needs attention",
       "connected": "Connected · {{count}}",
@@ -627,6 +631,7 @@
         "title": "Chat rules"
       },
       "otherChats": "Group chats by default:",
+      "allChats": "All chats by default:",
       "addChat": "Add chat",
       "noMatches": "No chats match",
       "findChats": "A chat shows up here once Rome sees a message in it.",
@@ -643,9 +648,9 @@
         "thread": "Replies in a thread",
         "inline": "Replies inline",
         "agent": "Answered by {{agent}}",
-        "resetNever": "Never resets",
-        "resetDaily": "Resets daily at {{time}} UTC",
-        "resetIdle": "Resets after {{duration}} idle",
+        "resetNever": "Never starts a new session",
+        "resetDaily": "Starts a new session daily at {{time}} UTC",
+        "resetIdle": "Starts a new session after {{duration}} idle",
         "minutes_one": "{{count}} minute",
         "minutes_other": "{{count}} minutes",
         "hours_one": "{{count}} hour",
@@ -662,7 +667,7 @@
     "reconnect": "Reconnect",
     "disconnectConfirmTitle": "Disconnect {{name}}?",
     "disconnectConfirmTitleUnnamed": "Disconnect this account?",
-    "disconnectConfirmBody": "Rome loses access to the account and stops answering in its chats. If you connect it again, it starts with no chats.",
+    "disconnectConfirmBody": "Rome loses access to the account and stops answering in its chats. If you connect the same account again, its chats keep their history.",
     "status": {
       "connected": "Connected",
       "disconnected": "Disconnected",
@@ -684,11 +689,7 @@
       "botTokenPlaceholder": "Bot token from @BotFather"
     },
     "slackApp": {
-      "remove": "Remove",
-      "removing": "Removing…",
-      "removeNamed": "Remove {{name}}",
-      "removeConfirmTitle": "Remove Rome from {{name}}?",
-      "removeConfirmBody": "This disconnects Slack. Rome stops answering in this workspace, direct messages included. If you add Rome again, it starts with no chats."
+      "disconnectConfirmBody": "Rome stops answering in this workspace, direct messages included. If you add Rome to the same workspace again, its chats keep their history."
     },
     "discordApp": {
       "link": "Link Discord",
@@ -706,9 +707,8 @@
       "removeNamed": "Remove {{name}}",
       "removeTitle": "Remove Rome from {{name}}?",
       "removeBody": "Rome stops answering in this server, and people there can no longer @mention it. To bring it back, add it to the server again.",
-      "disconnect": "Disconnect Discord",
       "disconnectConfirmTitle": "Disconnect Discord?",
-      "disconnectConfirmBody": "This Rome leaves all of its Discord servers and stops answering there, and direct messages to it on Discord stop too. If you connect it again, it starts with no chats."
+      "disconnectConfirmBody": "This Rome leaves all of its Discord servers and stops answering there, and direct messages to it on Discord stop too. If you connect the same bot again, its chats keep their history."
     },
     "community": {
       "trust": {
@@ -1020,6 +1020,10 @@
     },
     "tierModelMappings": {
       "title": "Model ID mappings",
+      "danger": "Danger",
+      "warning": "Changes the model every chat runs on. A wrong ID stops chats from answering.",
+      "edit": "Edit",
+      "close": "Close",
       "description": "Set the model ID each tier uses for a provider. Leave an ID blank to keep its default.",
       "openai": {
         "large": "Codex large model ID",
@@ -1032,10 +1036,6 @@
         "small": "Claude small model ID"
       },
       "save": "Save mappings"
-    },
-    "modelSelector": {
-      "title": "Model selector",
-      "toggleLabel": "Enable model selector in chat"
     },
     "aiToolUsage": {
       "title": "AI tool usage",
@@ -1325,225 +1325,5 @@
       "linkDevice": "Link device",
       "comingSoon": "Coming soon"
     }
-  },
-  "connectionAppAccess": {
-    "title": "App Access",
-    "access": "Authorized apps",
-    "audit": "Activity",
-    "app": "App",
-    "appOption": "{{name}} · {{id}}",
-    "identity": "Connection identity",
-    "hasGrants": "Has grants",
-    "disabled": "Disabled",
-    "needsAttention": "Needs attention",
-    "done": "Done",
-    "addApp": "Add app",
-    "authorizeManually": "Authorize an app",
-    "manualPanelTitle": "Authorize an app",
-    "configureManually": "Customize permissions",
-    "presetLabel": "Access level",
-    "presetRead": "Read-only",
-    "presetReadAndWrite": "Read & write",
-    "presetReadHint": "Allows reading documents, Drive metadata, Wiki, Base, Sheets, Calendar, and chats.",
-    "presetReadAndWriteHint": "Includes all read-only and write operations. Every write still asks for your approval.",
-    "grantAndOpen": "Grant access",
-    "cancel": "Cancel",
-    "close": "Done",
-    "readCount": "{{count}} read",
-    "writeCount": "{{count}} write",
-    "noActiveGrants": "No active grants",
-    "emptyAuthorizedTitle": "No authorized apps yet",
-    "emptyAuthorizedDescription": "When an agent needs an app to use this connection, it will send an authorization card in chat for one-click approval.",
-    "useTemplate": "Use template",
-    "revokeAll": "Revoke all",
-    "refresh": "Refresh access",
-    "grant": "Grant",
-    "save": "Save changes",
-    "retry": "Try again",
-    "loadingApps": "Loading installed apps…",
-    "emptyApps": "No apps are installed.",
-    "emptyOperations": "This identity offers no operations to apps.",
-    "loadFailed": "Could not load app access.",
-    "saveFailed": "Could not update app access.",
-    "policyConflict": "This access policy changed elsewhere. Review the refreshed policy before saving again.",
-    "configureOperation": "Configure {{name}}",
-    "viewPermissionDocs": "Open developer documentation for {{name}}",
-    "additionalPermissionsTitle": "Additional equivalent scopes",
-    "additionalPermissions": "{{count}} more equivalent scopes: {{scopes}}",
-    "restrictedDocsShort": "{{count}} docs allowed",
-    "noAllowedDocumentsShort": "No docs allowed",
-    "documentIds": "Allowed documents",
-    "noAllowedDocuments": "The current rules allow no documents. Enter Docx IDs or links to change access.",
-    "documentHelp": "Enter Docx IDs or Feishu or Lark Docx links, separated by commas or new lines. Leave blank to allow all documents the bot can access.",
-    "invalidDocuments": "Enter up to 100 valid Docx IDs or Feishu or Lark Docx links.",
-    "accessMode": {
-      "disabled": "Disabled",
-      "allow": "Allow",
-      "ask": "Ask every time"
-    },
-    "templates": {
-      "readOnly": {
-        "title": "All read-only",
-        "description": "Allow all read-only operations"
-      },
-      "readAndWrite": {
-        "title": "Read & write (ask on write)",
-        "description": "Allow all reads; ask before every write"
-      },
-      "docsAndWiki": {
-        "title": "Docs & Wiki read-only",
-        "description": "Read documents, Drive metadata, and Wiki only"
-      }
-    },
-    "providerScopesTitle": "Provider permissions",
-    "providerScopesSubtitle": "Verify that required scopes are enabled in the provider console",
-    "providerScopesAllGranted": "All {{total}} required scopes are enabled",
-    "providerScopesMissingSummary": "{{missing}} of {{total}} required scopes missing",
-    "providerConsole": "Developer console",
-    "providerPermissions": "Permissions console",
-    "providerDocs": "Scope docs",
-    "checkScopes": "Check scopes",
-    "checkingScopes": "Checking…",
-    "checkedAt": "Checked at {{date}}",
-    "scopeGranted": "Granted",
-    "scopeMissing": "Missing",
-    "scopeOr": "or",
-    "viewScopeDetails": "View details",
-    "noRequiredScopes": "Current grants require no provider scopes to verify for this identity.",
-    "auditApp": "App",
-    "allApps": "All apps",
-    "loadingAudit": "Loading activity…",
-    "auditFailed": "Could not load the audit log.",
-    "emptyAudit": "No calls recorded.",
-    "loadMore": "Load more",
-    "auditError": "Error code · {{code}}",
-    "execution": "Execution · {{id}}",
-    "request": "Request hash · {{hash}}",
-    "revision": "Grant revision · {{revision}}",
-    "groups": {
-      "document": "Documents",
-      "drive": "Drive",
-      "wiki": "Wiki",
-      "base": "Base",
-      "sheets": "Sheets",
-      "calendar": "Calendar",
-      "im": "Chats",
-      "scopes": "Scopes",
-      "other": "Other operations"
-    },
-    "operations": {
-      "feishu_scopes_list": {
-        "title": "List bot scopes",
-        "description": "Check which Feishu scopes are enabled on this bot"
-      },
-      "feishu_document_read": {
-        "title": "Read documents",
-        "description": "Read document titles and content blocks"
-      },
-      "feishu_document_create": {
-        "title": "Create documents",
-        "description": "Create new cloud documents with optional initial content"
-      },
-      "feishu_document_update": {
-        "title": "Update documents",
-        "description": "Append to or overwrite existing cloud documents"
-      },
-      "feishu_drive_inspect": {
-        "title": "Inspect Drive metadata",
-        "description": "Resolve Feishu URLs and inspect file metadata"
-      },
-      "feishu_wiki_spaces": {
-        "title": "List Wiki spaces",
-        "description": "Browse accessible Feishu Wiki spaces"
-      },
-      "feishu_wiki_node_get": {
-        "title": "Read Wiki node",
-        "description": "Resolve a Wiki page node and its backing object"
-      },
-      "feishu_wiki_nodes_list": {
-        "title": "List Wiki pages",
-        "description": "Browse child pages within a Wiki space or node"
-      },
-      "feishu_base_get": {
-        "title": "Read Base info",
-        "description": "Inspect a Bitable app name and metadata"
-      },
-      "feishu_base_tables_list": {
-        "title": "List Base tables",
-        "description": "List tables inside a Bitable app"
-      },
-      "feishu_base_fields_list": {
-        "title": "List table fields",
-        "description": "Read column schemas for a Bitable table"
-      },
-      "feishu_base_records_list": {
-        "title": "Read table records",
-        "description": "Query rows from a Bitable table"
-      },
-      "feishu_sheets_info": {
-        "title": "Read spreadsheet info",
-        "description": "Read spreadsheet metadata and sheet list"
-      },
-      "feishu_sheets_cells_read": {
-        "title": "Read spreadsheet cells",
-        "description": "Read cell values from a spreadsheet range"
-      },
-      "feishu_calendar_events_list": {
-        "title": "List calendar events",
-        "description": "List events in a time range"
-      },
-      "feishu_calendar_event_get": {
-        "title": "Read event details",
-        "description": "Read full details for a single calendar event"
-      },
-      "feishu_calendar_events_search": {
-        "title": "Search calendar events",
-        "description": "Search calendar events by keyword"
-      },
-      "feishu_calendar_event_create": {
-        "title": "Create calendar events",
-        "description": "Create a new calendar event and optionally invite attendees"
-      },
-      "feishu_im_messages_list": {
-        "title": "Read chat messages",
-        "description": "List message history in a chat conversation"
-      }
-    },
-    "sideEffect": {
-      "read-only": "Read-only",
-      "write": "Write",
-      "unknown": "Unknown"
-    },
-    "renew": "Renew",
-    "grantStatus": {
-      "current": "Granted",
-      "authorization_required": "Connection needs authorization",
-      "replaced": "Connection authorization changed",
-      "unavailable": "Grant unavailable"
-    },
-    "identityState": {
-      "needs_authorization": "Authorize the connection before managing app access.",
-      "unhealthy": "Repair the connection before managing app access.",
-      "unsupported": "This connection identity cannot run app operations."
-    },
-    "scopeStatus": {
-      "checked": "Provider scopes checked.",
-      "unsupported": "This provider does not support scope checks.",
-      "unavailable": "The connection is unavailable for a scope check.",
-      "error": "Could not check provider scopes."
-    },
-    "outcome": {
-      "outcome_unknown": "Outcome unknown — do not retry",
-      "succeeded": "Succeeded",
-      "pending": "Awaiting approval",
-      "failed": "Failed"
-    },
-    "approval": {
-      "not_required": "No approval required",
-      "pending": "Approval pending",
-      "approved": "Approved",
-      "rejected": "Rejected"
-    },
-    "revokeAllBody": "{{app}} can no longer use this account. To give it access again, grant each permission again."
   }
 }

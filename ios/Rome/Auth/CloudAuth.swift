@@ -666,15 +666,21 @@ final class CloudAuth {
         }
     }
 
-    func signOut() async {
+    /// Drop the local account before the first wait. Remote cleanup belongs to that credential alone.
+    func signOut(pushToken: String? = nil, beforeRevoking: (Bool) async -> Void = { _ in }) async {
         endAccount()
-        if let credential = store.value(CloudCredential.self, for: Key.credential) {
-            var request = URLRequest(url: origin.appending(path: "v1/mobile/session"))
-            request.httpMethod = "DELETE"
-            request.setValue("Bearer \(credential.accessToken)", forHTTPHeaderField: "Authorization")
-            _ = try? await perform(request)
+        let credential = deviceCredential
+        let cleared = store.removeAll()
+        await beforeRevoking(cleared)
+        guard let credential else { return }
+        if let pushToken, let body = try? JSONEncoder().encode(["token": pushToken]) {
+            let removal = Self.deviceRequest(origin: origin, accessToken: credential.accessToken, method: "DELETE", body: body)
+            _ = try? await perform(removal)
         }
-        store.removeAll()
+        var request = URLRequest(url: origin.appending(path: "v1/mobile/session"))
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(credential.accessToken)", forHTTPHeaderField: "Authorization")
+        _ = try? await perform(request)
     }
 
     // MARK: Plumbing

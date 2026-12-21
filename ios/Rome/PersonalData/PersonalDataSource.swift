@@ -52,13 +52,34 @@ struct SourceReadFailure: Error, Equatable {
     let code: String
 }
 
+/// The types whose changes a run reads: all of them, or only some, as when
+/// HealthKit says which types changed.
+enum SyncScope: Equatable, Sendable {
+    case all
+    case types(Set<String>)
+
+    /// No type: where a merge of scopes starts.
+    static let empty = SyncScope.types([])
+
+    func union(_ other: SyncScope) -> SyncScope {
+        guard case .types(let mine) = self, case .types(let theirs) = other else { return .all }
+        return .types(mine.union(theirs))
+    }
+
+    func contains(_ type: String) -> Bool {
+        guard case .types(let named) = self else { return true }
+        return named.contains(type)
+    }
+}
+
 protocol PersonalDataSource: Sendable {
     /// The Rome's name for it: `apple_health`.
     var id: String { get }
     /// Starts one sync to `instanceId`. Progress kept for another Rome is
     /// dropped, and a source with no progress takes its anchors and starts
-    /// its backfill here.
-    func beginRun(trigger: SyncTrigger, instanceId: String, now: Date) async throws
+    /// its backfill here. `scope`: the types whose changes the run reads; a
+    /// source read as one snapshot reads everything whatever it says.
+    func beginRun(trigger: SyncTrigger, scope: SyncScope, instanceId: String, now: Date) async throws
     /// The next chunk of this run; nil when the run has nothing more to send.
     func nextChunk() async throws -> SyncChunk?
     /// The Rome has the chunk: its progress is kept. Types the Rome refused

@@ -3,6 +3,8 @@ package cc.romeos.mobile.chat
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.SearchHit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -79,7 +81,7 @@ class MessageSearchTest {
         assertEquals(listOf("n"), search.state.value.hits.map { it.session.id })
     }
 
-    @Test fun earlierResultsStayWhileTheNextSearchRuns() = runTest {
+    @Test fun oldResultsLeaveWhenTheQueryChanges() = runTest {
         val server = Server()
         val search = search(server)
         search.type("one")
@@ -90,8 +92,8 @@ class MessageSearchTest {
         advanceTimeBy(MessageSearch.PAUSE_MS + 1)
         runCurrent()
         val state = search.state.value
-        assertFalse(state.searching)
-        assertEquals(listOf("a"), state.hits.map { it.session.id })
+        assertTrue(state.searching)
+        assertTrue(state.hits.isEmpty())
     }
 
     @Test fun clearingDropsTheSearchOnItsWayAndTheResults() = runTest {
@@ -110,7 +112,7 @@ class MessageSearchTest {
         assertEquals(MessageSearch.State(), search.state.value)
     }
 
-    @Test fun shorteningToOneLetterKeepsTheResults() = runTest {
+    @Test fun shorteningToOneLetterDropsTheResults() = runTest {
         val server = Server()
         val search = search(server)
         search.type("ab")
@@ -121,37 +123,61 @@ class MessageSearchTest {
         advanceTimeBy(MessageSearch.PAUSE_MS + 1)
         runCurrent()
         assertEquals(listOf("ab"), server.asked)
-        assertEquals(listOf("a"), search.state.value.hits.map { it.session.id })
+        assertEquals(MessageSearch.State(query = "a"), search.state.value)
     }
 
-    @Test fun aFailedSearchFindsNothing() = runTest {
-        val search = MessageSearch(backgroundScope) { throw java.io.IOException("offline") }
+    @Test fun aLateFailureCannotReplaceNewResultsOrAClearedField() = runTest {
+        for (next in listOf("new", "")) {
+            val release = CompletableDeferred<Unit>()
+            val search = MessageSearch(backgroundScope) { query ->
+                if (query == "old") withContext(NonCancellable) {
+                    release.await()
+                    throw java.io.IOException("late timeout")
+                }
+                listOf(hit(query))
+            }
+            search.type("old")
+            search.submit()
+            runCurrent()
+            search.type(next)
+            advanceTimeBy(MessageSearch.PAUSE_MS + 1)
+            val expected = search.state.value
+            release.complete(Unit)
+            runCurrent()
+            assertEquals(expected, search.state.value)
+        }
+    }
+
+    @Test fun retryDistinguishesFailureFromNoMatchesAndRefreshesTheSameQuery() = runTest {
+        var attempts = 0
+        val search = MessageSearch(backgroundScope) {
+            assertEquals("words", it)
+            when (++attempts) {
+                1 -> throw java.io.IOException("offline")
+                2 -> emptyList()
+                else -> listOf(hit("fresh"))
+            }
+        }
         search.type("words")
-        advanceTimeBy(MessageSearch.PAUSE_MS + 1)
-        runCurrent()
-        val state = search.state.value
-        assertTrue(state.searched)
-        assertEquals(emptyList<SearchHit>(), state.hits)
-    }
-
-    @Test fun aHitOpensByItsChatsKind() {
-        assertEquals(SearchTarget.Main, SearchTarget.of(ChatSession("m1", kind = "main"), mainId = "m1"))
-        assertEquals(SearchTarget.Topic("t1", archived = false), SearchTarget.of(ChatSession("t1", kind = "topic"), null))
-        assertEquals(SearchTarget.Topic("t2", archived = true), SearchTarget.of(ChatSession("t2", kind = "topic", archivedAt = "2026-12-01T00:00:00Z"), null))
-        assertEquals(SearchTarget.Task("k1"), SearchTarget.of(ChatSession("k1", kind = "task"), null))
-        assertEquals(SearchTarget.Task("f1"), SearchTarget.of(ChatSession("f1", kind = "fork"), null))
+        search.submit().join()
+        assertTrue(search.state.value.failed)
+        search.submit().join()
+        assertEquals(MessageSearch.State(query = "words", searched = true), search.state.value)
+        search.submit().join()
+        assertEquals(listOf(hit("fresh")), search.state.value.hits)
     }
 
     @Test fun anOlderServerSaysNoKind() {
-        assertEquals(SearchTarget.Main, SearchTarget.of(ChatSession("m1"), mainId = "m1"))
-        assertEquals(SearchTarget.Main, SearchTarget.of(ChatSession("concierge"), mainId = null))
-        assertEquals(SearchTarget.Task("k1"), SearchTarget.of(ChatSession("k1", triggerKind = "concierge", agentName = "core:concierge"), "m1"))
-        assertEquals(SearchTarget.Topic("t1", archived = false), SearchTarget.of(ChatSession("t1", agentName = "core:concierge"), "m1"))
-        assertEquals(SearchTarget.Task("o1"), SearchTarget.of(ChatSession("o1", agentName = "app:other"), "m1"))
+        assertEquals("main", ChatSession("m1").chatKind("m1"))
+        assertEquals("main", ChatSession("concierge").chatKind(null))
+        assertEquals("task", ChatSession("k1", triggerKind = "concierge", agentName = "core:concierge").chatKind("m1"))
+        assertEquals("topic", ChatSession("t1", agentName = "core:concierge").chatKind("m1"))
+        assertEquals("other", ChatSession("o1", agentName = "app:other").chatKind("m1"))
     }
 
     @Test fun theLineLosesMarkdownsMarks() {
         assertEquals("Deploy the build to staging now", SearchSnippet.plain("**Deploy** the `build`\nto [staging](https://x.y) now"))
+        assertEquals("C# #42 __init__", SearchSnippet.plain("C# #42 __init__"))
         assertEquals("Title and image", SearchSnippet.plain("## Title and ![image](a.png)"))
     }
 

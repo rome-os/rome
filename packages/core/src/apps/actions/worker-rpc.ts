@@ -4,6 +4,7 @@ import { z } from "zod";
 import { parseWorkerCallParams } from "../../lib/worker-call-params.js";
 import { runWithHookInvocationContext } from "../../core/hook-recursion.js";
 import type { BackendTurnRunner, PreviewPayload, ThreadContext } from "@rome-os/app-runtime";
+import { MAX_EVENT_ID } from "../../events/events.js";
 import type { EventService } from "../../events/event-service.js";
 import type { AppLifecycleService } from "../lifecycle-service.js";
 import type { AppStoreReader } from "../store-service.js";
@@ -96,7 +97,7 @@ const EventsPublishParams = z.object({
   name: z.string().min(1),
   source: z.string().min(1),
   payload: z.record(z.string(), z.unknown()).default({}),
-  id: z.string().min(1).max(200).optional(),
+  id: z.string().min(1).max(MAX_EVENT_ID).optional(),
 });
 
 const EventsSearchCatalogParams = z.object({

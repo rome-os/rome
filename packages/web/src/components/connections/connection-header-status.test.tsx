@@ -92,6 +92,36 @@ describe("ConnectionHeaderStatus", () => {
     expect(link.getAttribute("href")).toBe("https://github.com/apps/rome-os/installations/new");
   });
 
+  it("words GitHub's settings in the guardian's language, naming who approves an organization's", async () => {
+    await i18n.changeLanguage("zh-CN");
+    render(
+      <ConnectionHeaderStatus
+        status={{
+          state: "needs-setup",
+          settings: [
+            {
+              id: "github-app.permissions.organization",
+              params: { login: "rome-os" },
+              text: "An owner of rome-os approves its new permissions",
+              url: "https://github.com/organizations/rome-os/settings/installations/1",
+            },
+            {
+              id: "github-app.permissions.personal",
+              params: { login: "ouou" },
+              text: "Approve the new permissions for ouou",
+              url: null,
+            },
+          ],
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: "rome-os 的组织所有者批准新权限后才能用" }),
+    ).toBeTruthy();
+    expect(screen.getByText("批准 ouou 的新权限")).toBeTruthy();
+    await i18n.changeLanguage("en");
+  });
+
   it("says why a kind with no account cannot be connected", () => {
     render(
       <ConnectionHeaderStatus status={null} connect={{ unavailable: "Rome Cloud is down." }} />,

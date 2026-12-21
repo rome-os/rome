@@ -52,6 +52,20 @@ class TranscriptTest {
         assertEquals(Row.Error("a1:4", TurnError("boom")), rows[5])
     }
 
+    @Test fun liveApprovalUpdatesChangeTheRowEvenWhenTheIdAndPreviewStayTheSame() {
+        fun row(status: String): Row.Approval {
+            val card = """[{"type":"approval_card","approvalId":"ap","actionName":"mail:send","status":"$status"}]"""
+            return Transcript.rows(listOf(msg("card", "assistant", card)), emptyList(), concierge = true)
+                .filterIsInstance<Row.Approval>().single()
+        }
+        val waiting = row("pending")
+        val running = row("executing")
+        val done = row("executed")
+        assertEquals(waiting.key, done.key)
+        assertTrue(waiting != running)
+        assertTrue(running != done)
+    }
+
     @Test fun anApprovalWithoutATitleIsNamedByItsAction() {
         val part = Part.approval(kotlinx.serialization.json.Json.parseToJsonElement("""{"actionName":"core:send_message"}""") as kotlinx.serialization.json.JsonObject, "y")
         assertEquals("send message", part.title)
@@ -114,6 +128,19 @@ class TranscriptTest {
         assertEquals(Outcome.Answered(null), Transcript.outcome(json.parseToJsonElement("""{"answers":[{"value":"a very long answer that goes on"}]}""")))
     }
 
+    @Test fun aConnectCardKeepsItsContentsAndStoredResult() {
+        val ui = """{"components":[{"id":"root","component":"Text","text":"设备"}]}"""
+        val card = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"connect-card","ui":$ui}}]"""
+        val request = msg("a1", "assistant", card)
+        val waiting = rows(listOf(request)).single() as Row.Widget
+        assertNull(waiting.answer)
+        for (output in listOf("""{"dismissed":true}""", """{"status":"connected"}""")) {
+            val result = """[{"type":"interaction_result","toolUseId":"tu","messageId":"a1","output":$output}]"""
+            val history = listOf(request, msg("u1", "user", result, turn = "t2"))
+            assertEquals(waiting.copy(answer = kotlinx.serialization.json.Json.parseToJsonElement(output)), rows(history).single())
+        }
+    }
+
     @Test fun theLocationCardStaysOnTheWebAndConnectIsDrawn() {
         val ui = """"ui":{"components":[{"id":"root","component":"Column","children":[]}]}"""
         val location = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"location-card",$ui}}]"""
@@ -161,7 +188,7 @@ class TranscriptTest {
             ),
         )
         assertTrue(out.none { it is Row.Error })
-        assertEquals(Row.Notice("s1:0", ModelSwitch.QuotaRanOut("Claude", "Codex")), out.last())
+        assertEquals(Row.Notice("s1:0", ModelSwitch.QuotaRanOut("Claude", "Codex").words), out.last())
         // With no switch after it, the stored error stays.
         val alone = rows(listOf(msg("e1", "assistant", """[{"type":"error","error":"quota","provider":"anthropic","reason":"quota_exhausted"}]""")))
         assertEquals(TurnError.Kind.Limit, (alone.single() as Row.Error).error.kind)
@@ -174,7 +201,7 @@ class TranscriptTest {
     }
 
     @Test fun pendingSendsGoLastUntilStored() {
-        val pending = listOf(PendingSend("p1", "on its way"), PendingSend("p2", "lost", failed = true))
+        val pending = listOf(PendingSend("p1", "on its way"), PendingSend("p2", "lost", state = SendState.Failed))
         val out = rows(listOf(msg("p1", "user", text("on its way"))), pending)
         assertEquals(SendState.Sent, (out[0] as Row.UserText).state)
         assertEquals(Row.UserText("pending-p2", null, "lost", emptyList(), SendState.Failed, null, null), out[1])

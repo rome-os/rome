@@ -469,6 +469,10 @@ struct ChatConnection: Codable, Hashable, Sendable {
     /// The platform's mark, light and dark.
     var iconUrl: String? = nil
     var iconDarkUrl: String? = nil
+    /// The platform's logo alone, in one color on nothing, which the drawer
+    /// tints as a topic chat's `#`; nil from an instance before it, or for a
+    /// platform with none, which keep `iconUrl`.
+    var markUrl: String? = nil
     /// The platform's name for the chat, such as a channel's name.
     var place: String? = nil
     /// A DM, rather than a channel or a thread.
@@ -819,7 +823,7 @@ struct PendingApproval: Hashable, Sendable {
         if let preview = payload?["preview"] { fields["preview"] = preview }
         var part = MessagePart.approval(.object(fields), id: id)
         if part.title == nil, let description = row["description"]?.string, !description.isEmpty {
-            part = .init(approvalId: id, actionName: part.actionName, title: description, summary: part.summary, fields: part.fields, storedStatus: part.storedStatus)
+            part = .init(approvalId: id, actionName: part.actionName, title: description, summary: part.summary, fields: part.fields, storedStatus: part.storedStatus, vault: part.vault)
         }
         self.part = part
         createdAt = row["createdAt"]?.string.flatMap(RomeDate.parse) ?? .distantPast

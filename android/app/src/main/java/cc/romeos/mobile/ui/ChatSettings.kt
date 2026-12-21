@@ -52,9 +52,18 @@ import java.time.format.DateTimeFormatter
  * the chat's own person. What it shows and the edits live in [session],
  * which the workspace keeps, so turning the phone keeps them.
  */
+@Composable
+fun ChatSettingsSheet(workspace: Workspace, session: ChatSettingsSession?) {
+    // A drag down would drop edits, even ones Save cannot send yet: only the close button and Back drop them.
+    val edited = session?.let { it.edited(it.state.collectAsStateWithLifecycle().value) } == true
+    FullScreenSheet(shown = session, onDismiss = workspace::closeChatSettings, canDrag = !edited) { shown ->
+        ChatSettingsPage(workspace, shown, onClose = workspace::closeChatSettings)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose: () -> Unit) {
+private fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose: () -> Unit) {
     val request = session.request
     val main = request.main
     val state by session.state.collectAsStateWithLifecycle()
@@ -73,9 +82,11 @@ fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose
         ChatSettingsSession.Notice.Failed -> stringResource(R.string.settings_save_failed)
         is ChatSettingsSession.Notice.Server -> n.message
     }
-    val save = session::save
+    // Only the open Settings save: closed, they may still show as the sheet lowers, and a key
+    // on the focused Save (a hardware keyboard) still reaches it there.
+    val save = { if (workspace.chatSettings.value === session) session.save() }
 
-    FullScreenDialog(onDismiss = onClose) {
+    Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
@@ -109,7 +120,7 @@ fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose
                         FormSection(header = stringResource(R.string.settings_name)) {
                             if (main) {
                                 // The main Chat keeps its name: shown, never changed.
-                                FormText(stringResource(R.string.main_chat), muted = true)
+                                FormText(stringResource(R.string.chat), muted = true)
                             } else if (request.appMain) {
                                 FormText(name, muted = true)
                             } else {

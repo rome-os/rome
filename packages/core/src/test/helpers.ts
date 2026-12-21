@@ -82,7 +82,6 @@ import type {
 } from "@rome-os/app-runtime";
 import type { Talker } from "../connections/types.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
-import { AppConnectionAccessRepository } from "../connections/app-connection-access.js";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { LinkedInStoreRepository } from "../db/repositories/linkedin-store.js";
 import { WhatsAppStoreRepository } from "../db/repositories/whatsapp-store.js";
@@ -531,7 +530,6 @@ export async function buildTestDeps(
     transports.set(name, new FakeTransport(name));
   }
 
-  const appConnectionAccessRepo = new AppConnectionAccessRepository(db);
   const channelRecords = new ChannelRecordsRepository(db, testAccountLinkOf);
   const whatsAppStoreRepo = new WhatsAppStoreRepository(db);
   const whatsAppAccounts = new WhatsAppAccounts(whatsAppStoreRepo);
@@ -782,7 +780,6 @@ export async function buildTestDeps(
     actionEngine,
     actionLoader,
     db,
-    appConnectionAccessRepo,
     sessionRepository,
     guardianPerson: async () => (await guardianWithAccounts(memberContext(db)))?.person ?? null,
     whatsAppStoreRepo,

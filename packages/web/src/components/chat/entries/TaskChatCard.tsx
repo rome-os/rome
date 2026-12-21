@@ -14,12 +14,7 @@ import { chatStatusTopic, useLiveEvents } from "@/hooks/use-live-events";
 import { QuestionCard } from "./QuestionCard";
 import { WidgetHostContext } from "./widget-ui/turn-fields";
 import { cardWaits } from "../waiting-task-cards";
-import {
-  answerOutcome,
-  approvalOutcome,
-  connectionAccessOutcome,
-  SettledCard,
-} from "./SettledCard";
+import { answerOutcome, approvalOutcome, SettledCard } from "./SettledCard";
 
 const sessionRunningSchema = z.object({ sessionId: z.string(), running: z.boolean() });
 
@@ -147,38 +142,23 @@ const previewSchema = z
       text: z.string(),
       reason: z.string().optional(),
     }),
-    z.object({
-      kind: z.literal("connection_access"),
-      appId: z.string(),
-      appName: z.string(),
-      connectionId: z.string(),
-      connectionKind: z.string(),
-      connectionLabel: z.string(),
-      identity: z.string(),
-      preset: z.enum(["read", "read_and_write", "custom"]),
-      operations: z.array(
-        z.object({
-          name: z.string(),
-          sideEffect: z.enum(["read-only", "write"]),
-          summary: z.string().optional(),
-        }),
-      ),
-      reason: z.string(),
-      title: z.string(),
-      summary: z.string(),
-    }),
   ])
   .optional()
   .catch(undefined);
 
+/** The plain-text fallback every stored preview carries, such as an old
+ *  connection-access request, whose kind Rome no longer draws. */
+const storedTextSchema = z.object({ title: z.string(), summary: z.string() });
+
 function previewOf(card: Extract<AskedCard, { kind: "approval" }>) {
-  return (
-    previewSchema.parse(card.preview) ?? {
-      kind: "generic" as const,
-      title: card.title,
-      summary: "",
-    }
-  );
+  const parsed = previewSchema.parse(card.preview);
+  if (parsed) return parsed;
+  const stored = storedTextSchema.safeParse(card.preview);
+  return {
+    kind: "generic" as const,
+    title: stored.success ? stored.data.title : card.title,
+    summary: stored.success ? stored.data.summary : "",
+  };
 }
 
 /**
@@ -200,12 +180,7 @@ function FoldedAskCard({ card }: { card: AskedCard }) {
           : t("concierge.ask.waitingBelow");
   } else if (card.kind === "approval") {
     const { status, resolvedBy } = decided(card.outcome);
-    const parsedPreview = previewOf(card);
-    outcome =
-      card.actionName === "core:request_connection_access" &&
-      parsedPreview.kind === "connection_access"
-        ? connectionAccessOutcome(t, parsedPreview, status, resolvedBy)
-        : approvalOutcome(t, status, resolvedBy);
+    outcome = approvalOutcome(t, status, resolvedBy);
   } else {
     outcome = answerOutcome(
       t,

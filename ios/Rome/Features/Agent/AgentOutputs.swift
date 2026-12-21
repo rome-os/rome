@@ -200,13 +200,15 @@ enum OutputsFilter: CaseIterable, Hashable {
 
 /// The Agent page's Outputs tab: the files the chat's agent wrote or showed,
 /// under Today and Earlier, newest first, as the Tasks tab lists its rows.
-/// A tap opens one as a chat's link to it opens (`linkedFileViewer`).
+/// A tap opens one as a chat's link to it opens (`linkedFileViewer`), but a
+/// picture opens among the list's pictures, so a swipe sideways shows the next.
 struct AgentOutputsView: View {
     let store: ChatOutputsStore?
     let backend: RomeBackend
     let onOpenChat: (ConciergeTask.LinkedChat) -> Void
 
     @State private var opening: LinkedFileRequest?
+    @State private var gallery: OutputsGallery?
     @State private var notice: String?
     @State private var filter: OutputsFilter = .all
     @Environment(\.scenePhase) private var scenePhase
@@ -234,6 +236,9 @@ struct AgentOutputsView: View {
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: notice)
+        .fullScreenCover(item: $gallery) { gallery in
+            PhotoViewer(images: gallery.images, start: gallery.start)
+        }
         .linkedFileViewer(backend: backend, request: $opening, top: 4, shown: { _ in }, openPage: { _ in })
     }
 
@@ -340,10 +345,11 @@ struct AgentOutputsView: View {
         let filtered = store.outputs.count > OutputsFilter.shownFrom
         let active = filtered ? filter : .all
         let lines = Self.lines(active.apply(to: store.outputs), filtered: filtered, indexing: store.indexing, now: now)
+        let rows = Self.rows(in: lines)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                    self.line(line, active: active, now: now)
+                    self.line(line, active: active, rows: rows, now: now)
                         // 18 between blocks, 8 under a heading, none between rows.
                         .padding(.top, index == 0 || !line.startsBlock ? 0 : 18)
                 }
@@ -356,7 +362,7 @@ struct AgentOutputsView: View {
     }
 
     @ViewBuilder
-    private func line(_ line: Line, active: OutputsFilter, now: Date) -> some View {
+    private func line(_ line: Line, active: OutputsFilter, rows: [ChatOutput], now: Date) -> some View {
         switch line {
         case .filters:
             filters(active)
@@ -381,7 +387,7 @@ struct AgentOutputsView: View {
                 backend: backend,
                 now: now,
                 last: place.last,
-                onOpen: { open(output) },
+                onOpen: { open(output, among: rows) },
                 onOpenChat: output.from.map { from in { onOpenChat(.init(id: from.chatId, name: from.name)) } }
             )
             .groupedRow(place)
@@ -418,7 +424,20 @@ struct AgentOutputsView: View {
         return calendar.isDate(date, inSameDayAs: now)
     }
 
-    private func open(_ output: ChatOutput) {
+    /// The outputs the list shows, in its order.
+    static func rows(in lines: [Line]) -> [ChatOutput] {
+        lines.compactMap { line in
+            guard case .row(let output, _) = line else { return nil }
+            return output
+        }
+    }
+
+    /// Opens `output`; a picture opens among the pictures of `rows`, the list as shown.
+    private func open(_ output: ChatOutput, among rows: [ChatOutput]) {
+        if let gallery = OutputsGallery(opening: output, in: rows) {
+            self.gallery = gallery
+            return
+        }
         guard let file = output.linkedFile else {
             notice = output.missing ? String(localized: "Moved or deleted") : String(localized: "This file cannot be opened here.")
             return
@@ -502,6 +521,25 @@ private struct OutputRow: View {
             }
         }
         .accessibilityHint(Text(verbatim: output.name))
+    }
+}
+
+/// The pictures the Outputs list shows, in its order, as the picture viewer's
+/// pages, opened at the one tapped. Taken when it opens, so a list that
+/// changes meanwhile does not move the pages. Each page loads its own
+/// picture, as a reply's pictures do.
+struct OutputsGallery: Identifiable {
+    let id = UUID()
+    let images: [ViewerImage]
+    let start: Int
+
+    /// Nil when `output` is not a picture the viewer shows.
+    init?(opening output: ChatOutput, in rows: [ChatOutput]) {
+        let pictures = rows.filter(\.isPicture)
+        guard let start = pictures.firstIndex(where: { $0.id == output.id }) else { return nil }
+        // A picture always has its file: `isPicture` says so.
+        images = pictures.enumerated().compactMap { index, picture in picture.linkedFile?.viewerImage(position: index) }
+        self.start = start
     }
 }
 

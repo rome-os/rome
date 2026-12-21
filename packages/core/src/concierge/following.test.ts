@@ -554,7 +554,11 @@ describe("following_list", () => {
     expect(github?.account).toBe("octo-me");
     expect(github?.connect).toBeNull();
     expect(gmail?.connect).toMatchObject({ kind: "composio", body: { provider: "gmail" } });
-    expect(telegram?.connect).toEqual({ kind: "dashboard" });
+    // A Rome connection names where a client starts its setup.
+    expect(telegram?.connect).toEqual({
+      kind: "dashboard",
+      start: "/api/connections/telegram_user/start",
+    });
     // Chat and act come from the connection as `GET /connections` reads it.
     expect(telegram?.capabilities.chat).toEqual({
       state: "needs-auth",
@@ -2631,6 +2635,50 @@ it("explicitly revokes a retired backlog permission without touching another own
       (f) => f.owner,
     ),
   ).toEqual(["visitor:ann"]);
+  s.stop();
+});
+
+it("names on a follow row only the digest times that still run", async () => {
+  const s = setup();
+  s.calling.chat = "calendar";
+  await s.following().follow({ source: "gmail" });
+  s.calling.chat = null;
+  const old = [...s.routines.values()].filter((row) => row.key?.startsWith("concierge-digest:"));
+  const timing = async () =>
+    (await s.following().followsIn!("calendar", GUARDIAN_OWNER)).map((r) => [
+      r.digestTimes,
+      r.nextAt,
+    ]);
+  // An owner who kept an older schedule: their digest routines still run, at
+  // the times the routines say. One runs every week, which apps cannot call daily.
+  const next = Date.now() + 3_600_000;
+  const daily = old.find((row) => row.key === "concierge-digest:18:00")!;
+  daily.trigger = { ...daily.trigger, localTime: "19:30", rrule: "FREQ=DAILY;INTERVAL=1" } as never;
+  daily.nextRunAt = new Date(next);
+  const weekly = old.find((row) => row.key === "concierge-digest:09:00")!;
+  weekly.trigger = { ...weekly.trigger, rrule: "FREQ=WEEKLY;BYDAY=MO" } as never;
+  weekly.nextRunAt = new Date(next - 60_000);
+  s.settings.set("conciergeBriefs", {
+    version: 1,
+    cutoff: Date.now(),
+    owners: {
+      guardian: {
+        phase: "legacy",
+        plan: { status: "keep_legacy" },
+        old: old.map((row) => ({ id: row.id, key: row.key, enabled: true, trigger: row.trigger })),
+      },
+    },
+  });
+  expect(await timing()).toEqual([[["19:30"], next]]);
+  // The daily brief replaced the digest: its routines are gone, though the rules keep their times.
+  for (const row of old) s.routines.delete(row.id);
+  s.settings.set("conciergeBriefs", {
+    version: 1,
+    cutoff: Date.now(),
+    owners: { guardian: { phase: "active", plan: { status: "ready" }, old: [] } },
+  });
+  expect((await s.following().list()).rules.digestTimes).toEqual(["09:00", "18:00"]);
+  expect(await timing()).toEqual([[[], null]]);
   s.stop();
 });
 

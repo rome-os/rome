@@ -232,22 +232,25 @@ final class DeviceConnections {
         return task
     }
 
-    /// Sign-out, before the account ends: reports no connections, so the Rome
+    /// Sign-out captures the device before clearing its credential, so the Rome
     /// keeps none for a device id that is over. Waits at most `limit`, so an
     /// unreachable Rome does not hold the sign-out; the next full report or
     /// the 7-day stale rule covers a report that did not land.
-    func reportNone(limit: Duration = .seconds(3)) async {
+    func reportNone(for device: (id: String, name: String)?, limit: Duration = .seconds(3)) async {
         let previous = reporting
-        guard let send, let device = device?() else { return }
+        guard let send, let device else { return }
         // The next account's Rome is told everything again.
         landed = nil
         let report = DeviceConnectionReport(device: reportedDevice(device), connections: [])
         let task = Task { @MainActor in
             await previous?.value
+            guard !Task.isCancelled else { return }
             _ = await send(report)
         }
         reporting = task
         await Self.wait(atMost: limit) { await task.value }
+        // A report still queued at timeout must not go through the next workspace.
+        task.cancel()
     }
 
     /// Returns once `work` ends or `limit` passes, whichever is first. The

@@ -1,6 +1,8 @@
 package cc.romeos.mobile.ui
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +26,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -36,7 +40,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +58,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -68,6 +76,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.MessageSearch
 import cc.romeos.mobile.chat.SearchSnippet
+import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.SearchHit
 import java.time.Instant
 
@@ -84,16 +93,23 @@ fun SearchPage(
     search: MessageSearch,
     /** The main Chat's id: its hits are named "Chat". */
     mainId: String?,
+    drawerVisible: Boolean,
     onMenu: () -> Unit,
     /** A reply waits unread in a chat of the drawer: the drawer button's dot, as a chat's header has it. */
     menuDot: Boolean,
-    onOpen: (SearchHit) -> Unit,
+    onOpen: (ChatSession) -> Unit,
 ) {
     val state by search.state.collectAsStateWithLifecycle()
+    val field = remember(search) { TextFieldState(search.state.value.query) }
+    LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect(search::type) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // RevealDrawer blocks focus until its closing animation ends.
+    var requested by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(drawerVisible) {
+        if (!drawerVisible && !requested) requested = focus.requestFocus()
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -105,9 +121,9 @@ fun SearchPage(
         // A wide window keeps the field and the hits in the chat's readable column.
         Column(Modifier.fillMaxSize().readableColumn()) {
             SearchCapsule(
-                value = state.query,
-                onChange = search::type,
+                field = field,
                 onSearch = {
+                    search.type(field.text.toString())
                     search.submit()
                     keyboard?.hide()
                 },
@@ -116,26 +132,30 @@ fun SearchPage(
             val sub = MaterialTheme.colorScheme.onSurfaceVariant
             when {
                 state.searching -> Centered { LoadingIndicator(Modifier.size(36.dp)) }
-                state.searched && state.hits.isEmpty() -> Centered {
-                    Text(stringResource(R.string.search_none), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
-                    Text(stringResource(R.string.search_none_hint), fontSize = 15.sp, color = sub, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
-                }
                 !state.searched -> Centered {
                     Text(stringResource(R.string.search_hint), fontSize = 15.sp, color = sub, textAlign = TextAlign.Center)
                 }
-                else -> {
-                    val list = rememberLazyListState()
-                    // A drag through the results puts the keyboard away, as on iOS.
-                    LaunchedEffect(list) {
-                        snapshotFlow { list.isScrollInProgress }.collect { if (it) focusManager.clearFocus() }
-                    }
-                    LazyColumn(
-                        state = list,
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-                    ) {
-                        itemsIndexed(state.hits, key = { _, hit -> hit.session.id }) { index, hit ->
-                            HitRow(hit, state.query, mainId, first = index == 0, last = index == state.hits.lastIndex, onClick = { onOpen(hit) })
+                else -> Refreshable(onRefresh = search::submit) {
+                    when {
+                        state.failed -> Centered { RetryNotice(R.string.search_failed) { search.submit() } }
+                        state.hits.isEmpty() -> Centered {
+                            Text(stringResource(R.string.search_none), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
+                            Text(stringResource(R.string.search_none_hint), fontSize = 15.sp, color = sub, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+                        }
+                        else -> {
+                            val list = rememberLazyListState()
+                            LaunchedEffect(list) {
+                                snapshotFlow { list.isScrollInProgress }.collect { if (it) focusManager.clearFocus() }
+                            }
+                            LazyColumn(
+                                state = list,
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                                modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                            ) {
+                                itemsIndexed(state.hits, key = { _, hit -> hit.session.id }) { index, hit ->
+                                    HitRow(hit, state.query, mainId, first = index == 0, last = index == state.hits.lastIndex, onClick = { onOpen(hit.session) })
+                                }
+                            }
                         }
                     }
                 }
@@ -174,7 +194,7 @@ private fun PageHeader(onMenu: () -> Unit, menuDot: Boolean) {
 
 /** The search field: a raised capsule with the magnifier, the words, and a clear button while it holds any. */
 @Composable
-private fun SearchCapsule(value: String, onChange: (String) -> Unit, onSearch: () -> Unit, modifier: Modifier = Modifier) {
+private fun SearchCapsule(field: TextFieldState, onSearch: () -> Unit, modifier: Modifier = Modifier) {
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val colors = drawerColors()
     Row(
@@ -190,22 +210,22 @@ private fun SearchCapsule(value: String, onChange: (String) -> Unit, onSearch: (
     ) {
         Icon(RomeIcons.Search, contentDescription = null, tint = sub, modifier = Modifier.size(20.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text(stringResource(R.string.search_messages), color = sub, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val label = stringResource(R.string.search_messages)
+            if (field.text.isEmpty()) Text(label, color = sub, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
-                value = value,
-                onValueChange = onChange,
-                singleLine = true,
+                state = field,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 17.sp),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                modifier = modifier.fillMaxWidth(),
+                onKeyboardAction = { onSearch() },
+                modifier = modifier.fillMaxWidth().semantics { contentDescription = label },
             )
         }
-        if (value.isNotEmpty()) {
+        if (field.text.isNotEmpty()) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button) { onChange("") },
+                modifier = Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button) { field.clearText() },
             ) {
                 Icon(RomeIcons.Close, contentDescription = stringResource(R.string.clear_search), tint = sub, modifier = Modifier.size(18.dp))
             }
@@ -213,13 +233,15 @@ private fun SearchCapsule(value: String, onChange: (String) -> Unit, onSearch: (
     }
 }
 
-/** A note or the spinner in the middle of the page under the field, a little above its center, as on iOS. */
+/** A note or the spinner in the middle of the page under the field, scrollable so an empty list can refresh. */
 @Composable
 private fun Centered(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.weight(1f))
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
         content()
-        Spacer(Modifier.weight(1.6f))
     }
 }
 

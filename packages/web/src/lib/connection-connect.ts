@@ -3,8 +3,8 @@
  *
  * OAuth (Rome Cloud-brokered) connect/reconnect/disconnect no longer live here:
  * connect/reconnect run through the setup (#1611, via
- * `useSetup` in `oauth-connection-section.tsx`) and disconnect is the
- * registry-native grant revoke (`revokeConnectionGrant`). What remains is the
+ * `useSetup` in `oauth-connection-section.tsx`) and disconnect is
+ * `AccountActions`. What remains is the
  * Composio account prerequisite that sits above the connection list.
  */
 

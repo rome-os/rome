@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
@@ -38,8 +37,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatNotice
-import cc.romeos.mobile.chat.ModelSwitch
 import cc.romeos.mobile.chat.TurnError
+import cc.romeos.mobile.chat.Words
 import cc.romeos.mobile.chat.providerName
 
 /**
@@ -51,7 +50,7 @@ fun TurnErrorCard(error: TurnError, onSeeUsage: () -> Unit) {
     val hint = turnErrorHint(error)
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        colors = chatCardColors(),
     ) {
         Row(Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = if (error.offersUsage) 4.dp else 14.dp)) {
             Icon(
@@ -103,19 +102,11 @@ private fun turnErrorHint(error: TurnError): String? = when (error.kind) {
     TurnError.Kind.Other -> null
 }
 
-/** The one faint centered line of the transcript: the chat moving to another model (iOS `NoticeLine`). */
+/** The one faint centered line of the transcript: the chat moving to another model, or a failure card that settled (iOS `NoticeLine`). */
 @Composable
-fun NoticeLine(switch: ModelSwitch) {
-    val text = when (switch) {
-        is ModelSwitch.OneTurn -> stringResource(R.string.switch_one_turn, switch.model)
-        is ModelSwitch.ModelLimit -> stringResource(R.string.switch_model_limit, switch.fromModel, switch.model)
-        is ModelSwitch.SignInFailed -> stringResource(R.string.switch_sign_in_failed, switch.from, switch.to)
-        is ModelSwitch.Unavailable -> stringResource(R.string.switch_unavailable, switch.from, switch.to)
-        is ModelSwitch.QuotaRanOut -> stringResource(R.string.switch_quota, switch.from, switch.to)
-        is ModelSwitch.Switched -> stringResource(R.string.switch_to, switch.model)
-    }
+fun NoticeLine(text: Words) {
     Text(
-        text,
+        wordsText(text),
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
         textAlign = TextAlign.Center,
@@ -140,6 +131,8 @@ fun ChatNoticeBanner(notice: ChatNotice?, modifier: Modifier = Modifier) {
         exit = slideOutVertically(spatial) { -it } + fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
     ) {
         val text = when (shown) {
+            ChatNotice.ResendFailed -> stringResource(R.string.resend_failed)
+            ChatNotice.FollowDefaultFailed -> stringResource(R.string.pinned_follow_failed)
             ChatNotice.StopFailed, null -> stringResource(R.string.stop_failed)
         }
         Row(

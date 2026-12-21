@@ -21,7 +21,12 @@ import {
   type ConciergeChatSettings,
   type WorkingFolder,
 } from "@rome/api-types/concierge";
-import type { Account, AgentTurnFailure, BackendTurnParams } from "@rome-os/app-runtime";
+import type {
+  Account,
+  AgentTurnFailure,
+  BackendTurnParams,
+  ReasoningEffort,
+} from "@rome-os/app-runtime";
 import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
 import { DASHBOARD_PLATFORM } from "../webchat/dashboard-account.js";
@@ -33,7 +38,7 @@ import {
 } from "../db/repositories/settings.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
-import type { SkillCatalog } from "../agent/index.js";
+import type { SkillCatalog, TierSource } from "../agent/index.js";
 import { resolveWebchatLargeModelSelection } from "../core/model-selector.js";
 import type { AgentTurnFailedBeforeStart } from "../agent/index.js";
 import type { Sessions } from "../agent/index.js";
@@ -114,7 +119,7 @@ import {
   TASK_CHAT_TRIGGER_KIND,
 } from "../webchat/privacy.js";
 import { OWNERS_BY_ROLE, type ConciergeOwners, type OwnerProfile } from "./owners.js";
-import { serviceIconUrls } from "@rome/api-types/service-icons";
+import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import { guardianNow } from "./alerts.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
 
@@ -251,13 +256,14 @@ export function fixedName(chat: {
 
 /** Where a chat on a connection is, as its list row and its routes say it. */
 export function connectionOf(chat: ConciergeConnectionChat): ConciergeChatConnection {
-  const { iconUrl, iconDarkUrl } = serviceIconUrls(
-    chat.connectionKind ? `brand:${chat.connectionKind}` : null,
-  );
+  const brand = chat.connectionKind ? `brand:${chat.connectionKind}` : null;
+  const { iconUrl, iconDarkUrl } = serviceIconUrls(brand);
+  const markUrl = serviceMarkUrl(brand);
   return {
     ...(chat.platform ? { platform: chat.platform } : {}),
     ...(iconUrl ? { iconUrl } : {}),
     ...(iconDarkUrl ? { iconDarkUrl } : {}),
+    ...(markUrl ? { markUrl } : {}),
     ...(chat.place ? { place: chat.place } : {}),
     ...(chat.direct ? { direct: true as const } : {}),
     reachable: chat.reachable,
@@ -354,7 +360,7 @@ export interface TaskChats {
       /** Who chose `model`: Rome ("auto", the default), which follows the default provider, or its owner. */
       modelBy?: "auto" | "owner";
       /** The effort its messages run at when they name none. */
-      reasoningEffort?: "low" | "high";
+      reasoningEffort?: ReasoningEffort;
       /** A folder on a device to work in, instead of a project. */
       deviceFolder?: { deviceId: string; path: string };
     },
@@ -604,7 +610,17 @@ export interface SystemTurnOptions {
   /** The tasks whose news the turn carries, as a task event's batch names them. */
   taskIds?: readonly string[];
   /** The turn's reasoning effort over the Concierge's own. Absent, the Concierge's. */
-  reasoningEffort?: "low" | "high";
+  reasoningEffort?: ReasoningEffort;
+  /** Where the turn's tier comes from (docs/design/access.md): `event` when
+   *  something from outside started it, such as a mail alert or a digest;
+   *  `{ continues }` when it carries on a turn, such as a reminder or a
+   *  recovery. Absent, it is Rome's own work. */
+  tierSource?: TierSource;
+}
+
+/** A system turn's options, at Rome's own tier unless they name another. */
+function systemTurn(options: SystemTurnOptions): SystemTurnOptions {
+  return { ...options, tierSource: options.tierSource ?? "rome" };
 }
 
 /**
@@ -2264,7 +2280,7 @@ export class ConciergeService {
       ...(options.taskIds ? { taskIds: options.taskIds } : {}),
     });
     if (!params.sessionId) return "failed";
-    const outcome = (await this.deps.runBackendTurn(params, options)) ?? "failed";
+    const outcome = (await this.deps.runBackendTurn(params, systemTurn(options))) ?? "failed";
     // A newer input took a report over before the Concierge said it: the
     // turn that took over also carries every task's news it held, one task's
     // or a batch's.
@@ -2305,7 +2321,7 @@ export class ConciergeService {
       ...(options.taskIds ? { taskIds: options.taskIds } : {}),
       ...(reportedTask ? { reportedTask } : {}),
     };
-    const outcome = (await this.deps.runBackendTurn(params, options)) ?? "failed";
+    const outcome = (await this.deps.runBackendTurn(params, systemTurn(options))) ?? "failed";
     if (outcome === "interrupted") {
       const carried = await this.ownTasks(taskIds, chat.id);
       if (carried.length > 0) this.carriedReports.set(chat.id, carried);

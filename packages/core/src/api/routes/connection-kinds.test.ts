@@ -196,6 +196,23 @@ describe("kindEntries", () => {
     expect(bare!.accounts[0]).not.toHaveProperty("settingsToCheck");
   });
 
+  it("passes on the communities an account is in, and leaves out an empty list", () => {
+    const communities = [
+      { id: "5", name: "Wall Street" },
+      { id: "6", name: "Rome Lab" },
+    ];
+    const [discord] = kindEntries(
+      [account("discord_app", "d1", working, { communities })],
+      noExcludes,
+    );
+    expect(discord!.accounts[0]).toMatchObject({ communities });
+    const [bare] = kindEntries(
+      [account("discord_app", "d1", working, { communities: [] })],
+      noExcludes,
+    );
+    expect(bare!.accounts[0]).not.toHaveProperty("communities");
+  });
+
   describe("a kind this Rome does not offer, such as a deprecated one", () => {
     const notOffered = { excludesOf: () => [], offers: (kind: string) => kind !== "discord" };
 
@@ -227,61 +244,68 @@ describe("kindEntries", () => {
 });
 
 describe("composioKindEntries", () => {
-  const notionOf = (entries: ReturnType<typeof composioKindEntries>) =>
-    entries.find((entry) => entry.kind === "composio:notion")!;
+  const linearOf = (entries: ReturnType<typeof composioKindEntries>) =>
+    entries.find((entry) => entry.kind === "composio:linear")!;
 
   it("lists each offered service, with no account and no way to connect while signed out", () => {
     const entries = composioKindEntries({ ready: false, reason: SIGN_IN_TO_COMPOSIO });
     expect(entries.map((entry) => entry.kind)).not.toContain("composio:gmail");
-    expect(notionOf(entries)).toMatchObject({
-      name: "Notion",
+    expect(linearOf(entries)).toMatchObject({
+      name: "Linear",
       origin: "composio",
       status: null,
       connect: { unavailable: expect.stringContaining("Sign in to Composio") },
       accounts: [],
     });
-    expect(notionOf(entries).icon.url).toMatch(/^\/service-icons\/glyph-notion\.png/);
+    expect(linearOf(entries).icon.url).toMatch(/^\/service-icons\/glyph-linear\.png/);
   });
 
   it("offers a service with no account through its start path", () => {
-    const notion = notionOf(composioKindEntries({ ready: true, accounts: [] }));
-    expect(notion.connect).toEqual({ start: "/api/connections/composio%3Anotion/start" });
+    const linear = linearOf(composioKindEntries({ ready: true, accounts: [] }));
+    expect(linear.connect).toEqual({ start: "/api/connections/composio%3Alinear/start" });
   });
 
   it("shows a connected service's account, and offers no second", () => {
-    const notion = notionOf(
+    const linear = linearOf(
       composioKindEntries({
         ready: true,
-        accounts: [{ id: "ca_1", toolkit: "notion", status: "ACTIVE" }],
+        accounts: [{ id: "ca_1", toolkit: "linear", status: "ACTIVE" }],
       }),
     );
-    expect(notion).toMatchObject({ status: working, connect: null });
-    expect(notion.accounts).toEqual([
-      { id: "composio:notion", name: null, handle: null, status: working },
+    expect(linear).toMatchObject({ status: working, connect: null });
+    expect(linear.accounts).toEqual([
+      { id: "composio:linear", name: null, handle: null, status: working },
     ]);
   });
 
   it("marks an account Composio can no longer use as broken, fixed by connecting again", () => {
     for (const status of ["EXPIRED", "INACTIVE", "REVOKED"]) {
-      const notion = notionOf(
+      const linear = linearOf(
         composioKindEntries({
           ready: true,
-          accounts: [{ id: "ca_1", toolkit: "notion", status }],
+          accounts: [{ id: "ca_1", toolkit: "linear", status }],
         }),
       );
-      expect(notion.status).toEqual(broken);
-      expect(notion.accounts[0]!.reconnect).toEqual({
-        start: "/api/connections/composio%3Anotion/start",
+      expect(linear.status).toEqual(broken);
+      expect(linear.accounts[0]!.reconnect).toEqual({
+        start: "/api/connections/composio%3Alinear/start",
       });
     }
   });
 
   it("lists a leftover account on a service Rome connects itself, with no way to connect again", () => {
-    const gmail = composioKindEntries({
-      ready: true,
-      accounts: [{ id: "ca_1", toolkit: "gmail", status: "EXPIRED" }],
-    }).find((entry) => entry.kind === "composio:gmail")!;
-    expect(gmail).toMatchObject({ status: broken, connect: null });
-    expect(gmail.accounts[0]!.reconnect).toBeUndefined();
+    for (const toolkit of ["gmail", "notion"]) {
+      const leftover = composioKindEntries({
+        ready: true,
+        accounts: [{ id: "ca_1", toolkit, status: "EXPIRED" }],
+      }).find((entry) => entry.kind === `composio:${toolkit}`)!;
+      expect(leftover).toMatchObject({ status: broken, connect: null });
+      expect(leftover.accounts[0]!.reconnect).toBeUndefined();
+    }
+  });
+
+  it("does not offer a service Rome connects itself to anyone without an account there", () => {
+    const kinds = composioKindEntries({ ready: true, accounts: [] }).map((entry) => entry.kind);
+    expect(kinds).not.toContain("composio:notion");
   });
 });

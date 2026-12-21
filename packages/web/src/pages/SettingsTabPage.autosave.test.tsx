@@ -26,7 +26,10 @@ function ok(json: unknown): Response {
   return { ok: true, status: 200, json: async () => structuredClone(json) } as Response;
 }
 
-function mockSettingsBackend(initialSettings: Record<string, unknown> = {}) {
+function mockSettingsBackend(
+  initialSettings: Record<string, unknown> = {},
+  { putSettled }: { putSettled?: Promise<void> } = {},
+) {
   const calls: FetchCall[] = [];
   const settings = { ...initialSettings };
 
@@ -41,6 +44,7 @@ function mockSettingsBackend(initialSettings: Record<string, unknown> = {}) {
 
     if (url === "/api/settings") {
       if (method === "PUT") {
+        await putSettled;
         Object.assign(settings, body);
         return ok({ success: true });
       }
@@ -115,13 +119,13 @@ describe("SettingsPage Advanced autosave", () => {
     const user = userEvent.setup();
     renderAdvancedSettings();
 
-    await user.click(await screen.findByRole("switch", { name: "Enable model selector in chat" }));
+    await user.click(await screen.findByRole("switch", { name: "Show Claude and ChatGPT usage" }));
 
     await waitFor(() =>
       expect(calls).toContainEqual({
         url: "/api/settings",
         method: "PUT",
-        body: { enableModelSelector: true },
+        body: { showAiToolUsage: false },
       }),
     );
   });
@@ -137,6 +141,48 @@ describe("SettingsPage Advanced autosave", () => {
     expect(toggle.closest("details")).toBeNull();
   });
 
+  it("opens Model ID mappings in a side sheet from a Developer settings row marked as dangerous", async () => {
+    mockSettingsBackend();
+    const user = userEvent.setup();
+    renderAdvancedSettings();
+
+    const edit = await screen.findByRole("button", { name: "Edit" });
+    const section = edit.closest("section");
+    expect(
+      within(section as HTMLElement).getByRole("heading", { name: "Developer settings" }),
+    ).toBeTruthy();
+    expect(within(section as HTMLElement).getByText("Danger")).toBeTruthy();
+    expect(screen.queryByLabelText("Codex medium model ID")).toBeNull();
+
+    await user.click(edit);
+    const sheet = await screen.findByRole("dialog", { name: "Model ID mappings" });
+    const medium = within(sheet).getByLabelText("Codex medium model ID") as HTMLInputElement;
+    expect(medium.placeholder).toBe("gpt-6.2-sol");
+    await user.click(within(sheet).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("offers no Edit for model ID mappings until a save settles", async () => {
+    let settle = () => {};
+    const putSettled = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    mockSettingsBackend({}, { putSettled });
+    const user = userEvent.setup();
+    renderAdvancedSettings();
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const sheet = await screen.findByRole("dialog", { name: "Model ID mappings" });
+    await user.type(within(sheet).getByLabelText("Codex small model ID"), "gpt-6.1-terra");
+    await user.click(within(sheet).getByRole("button", { name: "Save mappings" }));
+    await user.click(within(sheet).getByRole("button", { name: "Close" }));
+
+    const edit = () => screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement;
+    await waitFor(() => expect(edit().disabled).toBe(true));
+    settle();
+    await waitFor(() => expect(edit().disabled).toBe(false));
+  });
+
   it("saves trimmed, per-provider tier model mappings", async () => {
     const calls = mockSettingsBackend({
       tierModelMappings: { openai: { large: "gpt-6-astra" } },
@@ -144,6 +190,7 @@ describe("SettingsPage Advanced autosave", () => {
     const user = userEvent.setup();
     renderAdvancedSettings();
 
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
     const largeModel = await screen.findByLabelText("Codex large model ID");
     expect((largeModel as HTMLInputElement).value).toBe("gpt-6-astra");
     await user.clear(largeModel);

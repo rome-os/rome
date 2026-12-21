@@ -24,7 +24,7 @@ import { type TaskPath, readSpans, taskPath } from "./task-path.js";
 import { type TimedTurn, timedTurns } from "./timing.js";
 import { textOf, transcriptOf } from "./transcript.js";
 
-const USAGE = `pnpm concierge:baseline --config <label> --model <selection id> --effort <low|high> [--runs N]
+const USAGE = `pnpm concierge:baseline --config <label> --model <selection id> --effort <low|medium|high|xhigh> [--runs N]
 pnpm concierge:baseline --report
 pnpm concierge:baseline --rejudge id,id   score the saved runs of these scenarios again, by their current rubric
 

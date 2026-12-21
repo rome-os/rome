@@ -23,7 +23,10 @@ const limited: ModelAccountReport = {
 };
 const restricted: ModelAccountReport = {
   ...available,
-  account: { ...available.account, modelsDenied: ["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6-luna"] },
+  account: {
+    ...available.account,
+    modelsDenied: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna"],
+  },
 };
 const noAstra: ModelAccountReport = {
   ...available,
@@ -101,14 +104,14 @@ describe("resolveModel", () => {
 
   it.each([
     ["Codex first when its account is usable", large, facts(), "openai", "gpt-6.3-astra"],
-    ["Sol for a medium tier", medium, facts(), "openai", "gpt-6.1-sol"],
+    ["Sol for a medium tier", medium, facts(), "openai", "gpt-6.2-sol"],
     ["Luna for a small tier", small, facts(), "openai", "gpt-6-luna"],
     [
       "Sol when the plan withholds Astra",
       large,
       facts({ reports: reports(noAstra) }),
       "openai",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ],
     [
       "Terra when the plan withholds Astra and Sol",
@@ -139,8 +142,35 @@ describe("resolveModel", () => {
       "gpt-6.3-astra",
     ],
     [
-      "Sol on credits when the gateway serves Sol but not Astra",
+      "GPT-6.1 Sol on credits when the gateway serves it but not Astra or GPT-6.2 Sol",
       large,
+      facts({
+        reports: reports(unauthorized, unauthorized),
+        logins: { openai: credits(["gpt-6.1-sol", "gpt-5.6-terra"]) },
+      }),
+      "openai",
+      "gpt-6.1-sol",
+    ],
+    [
+      "GPT-6.1 Sol for a medium tier on credits before the gateway lists its models",
+      medium,
+      facts({ reports: reports(unauthorized, unauthorized), logins: { openai: credits() } }),
+      "openai",
+      "gpt-6.1-sol",
+    ],
+    [
+      "GPT-6.2 Sol for a medium tier on credits once the gateway lists it",
+      medium,
+      facts({
+        reports: reports(unauthorized, unauthorized),
+        logins: { openai: credits(["gpt-6.2-sol", "gpt-6.1-sol", "gpt-5.6-terra"]) },
+      }),
+      "openai",
+      "gpt-6.2-sol",
+    ],
+    [
+      "GPT-6.1 Sol for a medium tier on credits when the gateway serves no GPT-6.2 Sol",
+      medium,
       facts({
         reports: reports(unauthorized, unauthorized),
         logins: { openai: credits(["gpt-6.1-sol", "gpt-5.6-terra"]) },
@@ -284,6 +314,20 @@ describe("resolveModel on the default provider", () => {
       ok: true,
       providerId: "anthropic",
       model: "claude-sonnet-5-5",
+    });
+  });
+
+  it("drops a GPT-6.2 Sol pin on Rome credits before the gateway lists its models", () => {
+    const pin = { providerId: "openai" as const, model: "gpt-6.2-sol" };
+    const given = facts({
+      reports: reports(unauthorized, unauthorized),
+      defaultProvider: "rome_credits",
+      logins: { openai: credits() },
+    });
+    expect(resolveModel({ ...medium, pin }, given)).toEqual({
+      ok: true,
+      providerId: "openai",
+      model: "gpt-6.1-sol",
     });
   });
 

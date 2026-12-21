@@ -281,6 +281,169 @@ describe("Rome's Discord bot connection", () => {
     }
   });
 
+  it("names the servers it is in as Discord shows them, else as the Worker stored them", async () => {
+    const kit = {
+      connectionId: "conn-1",
+      persist: async () => {},
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({
+        bindings: async () => ({
+          servers: [
+            { serverId: "5", serverName: "Old name", createdAt: 1 },
+            { serverId: "6", serverName: "Rome Lab", createdAt: 2 },
+            { serverId: "7", serverName: "", createdAt: 3 },
+          ],
+          users: [],
+        }),
+        servers: async () => [{ id: "5", name: "Wall Street", icon: null }],
+      }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    try {
+      expect(talker.communities?.()).toEqual([]);
+      talker.start(
+        () => Promise.resolve(),
+        () => {},
+      );
+      await rs.waitFor(() =>
+        expect(talker.communities?.()).toEqual([
+          { id: "5", name: "Wall Street" },
+          { id: "6", name: "Rome Lab" },
+          { id: "7", name: "7" },
+        ]),
+      );
+    } finally {
+      await talker.stop();
+    }
+  });
+
+  it("still names its servers when Discord cannot say", async () => {
+    const kit = {
+      connectionId: "conn-1",
+      persist: async () => {},
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({
+        bindings: async () => ({
+          servers: [{ serverId: "5", serverName: "Wall Street", createdAt: 1 }],
+          users: [],
+        }),
+        servers: async () => {
+          throw new Error("Discord unreachable");
+        },
+      }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    try {
+      talker.start(
+        () => Promise.resolve(),
+        () => {},
+      );
+      await rs.waitFor(() =>
+        expect(talker.communities?.()).toEqual([{ id: "5", name: "Wall Street" }]),
+      );
+      expect(talker.neededSettings?.()).toEqual([]);
+    } finally {
+      await talker.stop();
+    }
+  });
+
+  it("settles its status without waiting for Discord to name the servers", async () => {
+    const kit = {
+      connectionId: "conn-1",
+      persist: async () => {},
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    let name: (value: Array<{ id: string; name: string; icon: null }>) => void = () => {};
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({
+        bindings: async () => ({
+          servers: [{ serverId: "5", serverName: "Wall Street", createdAt: 1 }],
+          users: [],
+        }),
+        servers: () => new Promise((resolve) => (name = resolve)),
+      }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    try {
+      talker.start(
+        () => Promise.resolve(),
+        () => {},
+      );
+      await rs.waitFor(() =>
+        expect(talker.communities?.()).toEqual([{ id: "5", name: "Wall Street" }]),
+      );
+      expect(talker.neededSettings?.()).toEqual([]);
+      expect(talker.checking?.()).toBe(false);
+      name([]);
+    } finally {
+      await talker.stop();
+    }
+  });
+
+  it("keeps a name Discord gave while the next lookup is pending", async () => {
+    const kit = {
+      connectionId: "conn-1",
+      persist: async () => {},
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    let lookups = 0;
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({
+        bindings: async () => ({
+          servers: [{ serverId: "5", serverName: "Old name", createdAt: 1 }],
+          users: [],
+        }),
+        servers: () =>
+          ++lookups === 1
+            ? Promise.resolve([{ id: "5", name: "Wall Street", icon: null }])
+            : new Promise(() => {}),
+      }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    let now = 1_000_000;
+    const clock = rs.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      talker.start(
+        () => Promise.resolve(),
+        () => {},
+      );
+      await rs.waitFor(() =>
+        expect(talker.communities?.()).toEqual([{ id: "5", name: "Wall Street" }]),
+      );
+      now += SERVERS_RECHECK_MS + 1;
+      talker.neededSettings?.();
+      await rs.waitFor(() => expect(lookups).toBe(2));
+      expect(talker.communities?.()).toEqual([{ id: "5", name: "Wall Street" }]);
+    } finally {
+      clock.mockRestore();
+      await talker.stop();
+    }
+  });
+
   it("is being checked until the Worker first says where it is bound", async () => {
     const kit = {
       connectionId: "conn-1",

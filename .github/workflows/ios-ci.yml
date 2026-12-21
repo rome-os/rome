@@ -2,17 +2,23 @@ name: iOS CI
 
 # Builds the native app in ios/ and runs its unit tests on a simulator. The app
 # is an Xcode project outside the pnpm workspace, so the main CI never sees it;
-# this job runs only when ios/ or this file changes.
+# both mobile jobs run when the shared chat examples change.
 
 on:
   pull_request:
     paths:
       - "ios/**"
+      - "tests/fixtures/chat-links.md"
+      - "tests/fixtures/chat-messages.json"
+      - "tests/fixtures/vault-grants.json"
       - ".github/workflows/ios-ci.yml"
   push:
     branches: [main]
     paths:
       - "ios/**"
+      - "tests/fixtures/chat-links.md"
+      - "tests/fixtures/chat-messages.json"
+      - "tests/fixtures/vault-grants.json"
       - ".github/workflows/ios-ci.yml"
   # Nightly, every voice input UI test, including the ones too long for each PR,
   # and the photo test that goes through the system picker.
@@ -127,16 +133,48 @@ jobs:
           done
           echo "Release binary holds no test audio source."
 
-  # UI tests launch the Debug app on a simulator and drive it. They run here,
-  # apart from the unit tests, so Build + Test keeps its time.
-  ui-tests:
-    name: UI tests
+  # Decide before starting macOS runners. Ordinary changes need one simulator.
+  ui-scope:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.scope.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The first parent of a PR merge commit is the base we compare with.
+          fetch-depth: 2
+      - name: Decide which UI tests run
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # ZHA-241 tracks the voice suite's runtime. When enabled it needs
+          # the stand-in instance and the measurement checks on one runner.
+          VOICE_INPUT_UI_TESTS: "off"
+        run: |
+          # A push can span several commits. An unknown base or a failed diff
+          # must run the full suite, as do scheduled and manual runs.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_EVENT_NAME" == push ]] &&
+             [[ -n "$BASE" ]] &&
+             { git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE"; } &&
+             git diff --quiet --no-renames "$BASE" HEAD -- \
+               ios/Rome/Features/VoiceInput/ 'ios/RomeUITests/VoiceInput*' 'ios/RomeTests/VoiceInput*' \
+               ios/RomeUITests/speech.wav ios/Rome/Features/Chat/Composer{,TextView}.swift \
+               ios/Rome/Features/Settings/MicrophoneRow.swift .github/workflows/ios-ci.yml; then
+            echo 'shards=["smoke"]' >> "$GITHUB_OUTPUT"
+          elif [[ "$VOICE_INPUT_UI_TESTS" == on ]]; then
+            echo 'shards=["voice"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'shards=["drawer","menus","remaining"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  ui-shard:
+    needs: ui-scope
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.ui-scope.outputs.shards) }}
     runs-on: macos-latest
     timeout-minutes: 60
-    env:
-      # The voice input suite is off while a run of it takes about 35 minutes; ZHA-241
-      # speeds it up. "on" brings it back, with its stand-in instance and rule 1 and 9 checks.
-      VOICE_INPUT_UI_TESTS: "off"
     defaults:
       run:
         working-directory: ios
@@ -179,41 +217,9 @@ jobs:
         # A hung boot fails here, readably, not at the job's limit.
         timeout-minutes: 10
         run: xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
-      # The voice input suite takes about 20 minutes, so a PR or push runs it only when it
-      # changes voice input; nightly runs it whole, with rules 4, 5 and 14, whose three
-      # minutes of dictation, 60 s wait and 90 s of silence are too long for every change.
-      - name: Decide which UI tests run
-        id: scope
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
-            echo "voice=true" >> "$GITHUB_OUTPUT"
-            echo "long=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "long=false" >> "$GITHUB_OUTPUT"
-          # The voice control lives in the message field, so the field's files count too, as
-          # does Settings' microphone row. The message bubbles sit apart from the field, so a
-          # change to them alone leaves the voice input suite to the nightly run.
-          voice='^(ios/Rome/Features/VoiceInput/|ios/Rome(UI)?Tests/VoiceInput|ios/RomeUITests/speech\.wav$|ios/Rome/Features/Chat/Composer(TextView)?\.swift$|ios/Rome/Features/Settings/MicrophoneRow\.swift$|\.github/workflows/ios-ci\.yml$)'
-          if git fetch --quiet --no-tags --depth=1 origin "$BASE" 2>/dev/null &&
-             git diff --name-only "$BASE" HEAD | grep -qE "$voice"; then
-            echo "voice=true" >> "$GITHUB_OUTPUT"
-          elif git cat-file -e "$BASE" 2>/dev/null; then
-            echo "::notice::No voice input change, so only the launch, single-select and composer photo UI tests run; the rest run nightly."
-            echo "voice=false" >> "$GITHUB_OUTPUT"
-          else
-            # No base to compare with, such as a branch's first push: run it.
-            echo "voice=true" >> "$GITHUB_OUTPUT"
-          fi
-      # The voice input tests run against a stand-in instance that the
-      # voice-input environment keeps on its own branch. Without it, only the
-      # launch test runs.
       - name: Fetch the stand-in instance
         id: standin
-        if: steps.scope.outputs.voice == 'true' && env.VOICE_INPUT_UI_TESTS == 'on'
+        if: matrix.shard == 'voice'
         run: |
           # The job runs in ios/, but the stand-in's path is from the repository root.
           set -o pipefail
@@ -224,7 +230,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
             echo "commit=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::No stand-in instance on the voice-input branch, so only LaunchTests run; the voice input UI tests are skipped."
+            echo "::notice::No stand-in instance on the voice-input branch, so only the smoke tests run; the voice input UI tests are skipped."
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Start the stand-in instance
@@ -237,8 +243,8 @@ jobs:
       - name: Run the UI tests
         env:
           STANDIN: ${{ steps.standin.outputs.present }}
-          SCOPE: ${{ steps.scope.outputs.voice }}
-          LONG: ${{ steps.scope.outputs.long }}
+          SHARD: ${{ matrix.shard }}
+          LONG: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         run: |
           # xcodebuild hands TEST_RUNNER_* environment variables to the tests
           # without the prefix; the tests pass them to the app.
@@ -252,16 +258,28 @@ jobs:
                      -skip-testing:RomeUITests/VoiceInputTests/testRule5OnlyTheGuardianSends
                      -skip-testing:RomeUITests/VoiceInputTests/testRule14TheWaveformIsFlatInSilence)
             fi
-          elif [ "$SCOPE" = "true" ] && [ "$VOICE_INPUT_UI_TESTS" != "on" ]; then
-            # The voice input suite is off, so the rest of the UI suite runs without it.
-            extra=(-skip-testing:RomeUITests/VoiceInputTests)
-          else
+          elif [ "$SHARD" = smoke ] || [ "$SHARD" = voice ]; then
             # The launch test, the single-select check and the composer photo
             # check run on every change, since a page change alone can break the
             # field on it. They alone get a second try, so a simulator hiccup does
             # not fail the job. The voice input suite gets none: its rules exist to
             # catch a start that misses now and then.
             extra=(-only-testing:RomeUITests/LaunchTests -only-testing:RomeUITests/SingleSelectTests -only-testing:RomeUITests/ComposerPhotoTests -retry-tests-on-failure -test-iterations 2)
+          else
+            # Use the same lists for inclusion and exclusion so every new
+            # test class runs on the remaining shard until assigned elsewhere.
+            drawer=(DrawerOlderTests DrawerSwipeTests MainChatSettingsTests OutputsTabTests)
+            menus=(AppChatTests ReplyMenuTests PhotoViewerTests SharedLinksStopTests)
+            case "$SHARD" in
+              drawer) extra=("${drawer[@]/#/-only-testing:RomeUITests/}") ;;
+              menus) extra=("${menus[@]/#/-only-testing:RomeUITests/}") ;;
+              remaining)
+                extra=(-skip-testing:RomeUITests/VoiceInputTests
+                       "${drawer[@]/#/-skip-testing:RomeUITests/}"
+                       "${menus[@]/#/-skip-testing:RomeUITests/}")
+                ;;
+              *) exit 1 ;;
+            esac
           fi
           # The system photo picker runs in its own process and fails now and then
           # on these runners, so only the nightly (or a manual) run goes through it;
@@ -269,13 +287,19 @@ jobs:
           if [ "$LONG" != "true" ]; then
             extra+=(-skip-testing:RomeUITests/ComposerLibraryPickerTests)
           fi
+          # The build already resolved the Swift packages. Passing its test
+          # run file lets Xcode launch the tests without loading the project again.
+          shopt -s nullglob
+          plans=("$RUNNER_TEMP"/ui-dd/Build/Products/*.xctestrun)
+          if [ "${#plans[@]}" -ne 1 ]; then
+            echo "::error::Expected one UI test run file, found ${#plans[@]}."
+            exit 1
+          fi
+          # Xcode can still be discovering devices after simctl reports a boot.
           xcodebuild test-without-building \
-            -project Rome.xcodeproj \
-            -scheme RomeUITests \
+            -xctestrun "${plans[0]}" \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath "$RUNNER_TEMP/ui-dd" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution \
+            -destination-timeout 180 \
             -resultBundlePath "$RUNNER_TEMP/ui-tests.xcresult" \
             "${extra[@]}"
       # Rule 1: the field shows listening within 0.5 s of the start action. The app marks each
@@ -384,7 +408,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ui-tests-xcresult
+          name: ui-tests-xcresult-${{ matrix.shard }}
           path: ${{ runner.temp }}/ui-tests.xcresult
           if-no-files-found: ignore
           retention-days: 7
@@ -395,3 +419,11 @@ jobs:
           name: stand-in-log
           path: /tmp/stand-in.log
           if-no-files-found: ignore
+
+  ui-tests:
+    name: UI tests
+    needs: [ui-scope, ui-shard]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.ui-scope.result }}" = success && test "${{ needs.ui-shard.result }}" = success

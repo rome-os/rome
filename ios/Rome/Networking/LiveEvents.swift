@@ -9,7 +9,7 @@ enum LiveEvent: Sendable {
     /// `chat.session:<id>`): `exact` while `writing`, or `simulated`.
     case messageWriting(sessionId: String, turnId: String, mode: WritingMode, writing: Bool)
     /// A message was stored in a chat (`chat.session:<id>`).
-    case messageInsert(ChatMessage)
+    case messageInsert(ChatMessage, rewritten: Bool = false)
     /// The Concierge's reaction on a guardian message changed (`message_reaction`).
     /// Nil: it has none now.
     case reaction(sessionId: String, messageId: String, reaction: String?)
@@ -165,6 +165,7 @@ final class LiveEventsSocket: LiveEventSource {
 
     private let client: APIClient
     private let session = URLSession(configuration: .default)
+    private var retries: [String: (waitMs: Int, work: Task<Void, Never>)] = [:]
     private var task: URLSessionWebSocketTask?
     private var subscriptions: [UUID: Subscription] = [:]
     private var attempt = 0
@@ -195,6 +196,7 @@ final class LiveEventsSocket: LiveEventSource {
     func unsubscribe(_ token: UUID) {
         guard let removed = subscriptions.removeValue(forKey: token) else { return }
         if !subscriptions.values.contains(where: { $0.topic == removed.topic }) {
+            retries.removeValue(forKey: removed.topic)?.work.cancel()
             sendFrame(type: "unsubscribe", topic: removed.topic)
         }
     }
@@ -243,6 +245,9 @@ final class LiveEventsSocket: LiveEventSource {
 
     func watch(_ chatId: String?) {
         let frames = watching.move(to: chatId)
+        for frame in frames where frame.type == "unsubscribe" {
+            retries.removeValue(forKey: frame.topic)?.work.cancel()
+        }
         // A chat that comes on screen before the server confirms its topic
         // refetches now, as the chat on screen at the return did: a socket
         // that never comes back must not leave it stale. The confirmation
@@ -280,7 +285,13 @@ final class LiveEventsSocket: LiveEventSource {
         }
     }
 
+    private func cancelRetries() {
+        for retry in retries.values { retry.work.cancel() }
+        retries.removeAll()
+    }
+
     private func disconnect() {
+        cancelRetries()
         reconnectWork?.cancel()
         pingWork?.cancel()
         task?.cancel(with: .goingAway, reason: nil)
@@ -292,7 +303,7 @@ final class LiveEventsSocket: LiveEventSource {
             // Read here, off the main actor: only the typed event goes over.
             let frame: LiveFrame? = if case .success(.string(let text)) = result { Self.frame(text) } else { nil }
             Task { @MainActor in
-                guard let self, self.generation == current else { return }
+                guard let self, self.generation == current, self.task === task else { return }
                 switch result {
                 case .success:
                     self.attempt = 0
@@ -310,6 +321,7 @@ final class LiveEventsSocket: LiveEventSource {
     }
 
     private func scheduleReconnect() {
+        cancelRetries()
         guard !paused, !subscriptions.isEmpty else { return }
         task = nil
         attempt += 1
@@ -330,8 +342,23 @@ final class LiveEventsSocket: LiveEventSource {
     /// Delivers one frame to the topic's listeners; internal so tests can feed frames.
     func handle(_ frame: LiveFrame) {
         switch frame {
+        case .rejected(let topic, let temporary):
+            let previous = retries.removeValue(forKey: topic)
+            previous?.work.cancel()
+            guard temporary, !paused,
+                  watching.topic == topic || subscriptions.values.contains(where: { $0.topic == topic })
+            else { return }
+            let waitMs = min(30_000, (previous?.waitMs ?? 500) * 2)
+            let work = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(waitMs))
+                guard !Task.isCancelled else { return }
+                self?.sendFrame(type: "subscribe", topic: topic)
+            }
+            retries[topic] = (waitMs, work)
         case .subscribed(let topic):
-            let owed = resync.confirmed(topic)
+            let retry = retries.removeValue(forKey: topic)
+            retry?.work.cancel()
+            let owed = resync.confirmed(topic) || retry != nil
             for (token, subscription) in Array(subscriptions) where subscription.topic == topic {
                 let first = !subscription.confirmed
                 subscriptions[token]?.confirmed = true
@@ -344,9 +371,10 @@ final class LiveEventsSocket: LiveEventSource {
         }
     }
 
-    /// One frame of the socket, read: a topic confirmed, or an event on it.
+    /// A subscription result or an event on the socket.
     enum LiveFrame: Sendable {
         case subscribed(topic: String)
+        case rejected(topic: String, temporary: Bool)
         case event(topic: String, LiveEvent)
     }
 
@@ -363,11 +391,17 @@ final class LiveEventsSocket: LiveEventSource {
               let topic = frame["topic"]?.string
         else { return nil }
         if frame["type"]?.string == "subscribed" { return .subscribed(topic: topic) }
+        if frame["type"]?.string == "error" {
+            return .rejected(topic: topic, temporary: frame["message"]?.string == "Subscribe failed")
+        }
         guard frame["type"]?.string == "event", let name = frame["event"]?.string else { return nil }
         // A message is decoded from the text itself, not encoded
         // from its JSON value and decoded again.
         let event: LiveEvent? = switch name {
-        case "message_insert": (try? JSONDecoder().decode(Envelope<ChatMessage>.self, from: data)).map { .messageInsert($0.data) }
+        case "message_insert":
+            (try? JSONDecoder().decode(Envelope<ChatMessage>.self, from: data)).map {
+                .messageInsert($0.data, rewritten: frame["data"]?["rewritten"]?.bool == true)
+            }
         default: decode(name: name, data: frame["data"])
         }
         return event.map { .event(topic: topic, $0) }
@@ -399,7 +433,7 @@ final class LiveEventsSocket: LiveEventSource {
             return .outputsChanged(chatId: id)
         case "message_insert":
             guard let message = data.decoded(ChatMessage.self) else { return nil }
-            return .messageInsert(message)
+            return .messageInsert(message, rewritten: data["rewritten"]?.bool == true)
         case "message_reaction":
             guard let id = data["sessionId"]?.string, let message = data["messageId"]?.string else { return nil }
             return .reaction(sessionId: id, messageId: message, reaction: data["reaction"]?.string)

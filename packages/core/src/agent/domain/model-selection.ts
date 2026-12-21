@@ -1,4 +1,5 @@
 import {
+  CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_CATALOG,
   isModelSelectionId,
@@ -8,6 +9,7 @@ import {
 import type { ProviderId } from "./model-port.js";
 
 export {
+  CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   isModelSelectionId,
   canonicalModelSelection,
@@ -23,6 +25,6 @@ export const MODEL_SELECTIONS = Object.fromEntries(
   MODEL_CATALOG.map(({ id, providerId, modelId }) => [id, { id, providerId, model: modelId }]),
 ) as Record<ModelSelectionId, ModelSelection>;
 
-export const CODEX_SOL_MODEL = MODEL_SELECTIONS["openai/gpt-6.1-sol"].model;
+export const CODEX_SOL_MODEL = MODEL_SELECTIONS["openai/gpt-6.2-sol"].model;
 export const CODEX_LUNA_MODEL = MODEL_SELECTIONS["openai/gpt-6-luna"].model;
 export const CODEX_TERRA_MODEL = MODEL_SELECTIONS["openai/gpt-5.6-terra"].model;

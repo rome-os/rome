@@ -19,9 +19,10 @@ export interface TopicChatPlace {
  * the rest, latest activity first; chats with the same times keep their order.
  * Each is marked `older` when it has had no new message for seven days, is
  * not pinned and has nothing unread. A chat on a connection that is not pinned
- * is also marked `channels`, however new or unread it is: a client that knows
- * the mark puts it in Channels and never in Older, and one before it, such as
- * the iOS app, folds it into Older by the time rule as before.
+ * and not older is marked `channels` instead, however unread it is: a client
+ * that knows the mark puts it in Channels, and every older chat, one on a
+ * connection too, goes in the one Older group. A client before the mark goes
+ * by `older` alone.
  */
 export function orderTopicChats<T>(
   chats: readonly T[],
@@ -37,12 +38,12 @@ export function orderTopicChats<T>(
         : b.place.activityAt - a.place.activityAt,
     )
     .map(({ chat, place }) => {
-      const channels = place.onConnection === true && place.pinnedAt === null;
+      const older =
+        place.pinnedAt === null && place.unread === 0 && place.activityAt <= now - OLDER_AFTER_MS;
       return {
         ...chat,
-        channels,
-        older:
-          place.pinnedAt === null && place.unread === 0 && place.activityAt <= now - OLDER_AFTER_MS,
+        channels: place.onConnection === true && place.pinnedAt === null && !older,
+        older,
       };
     });
 }

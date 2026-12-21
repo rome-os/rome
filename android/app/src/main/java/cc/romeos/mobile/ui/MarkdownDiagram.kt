@@ -66,7 +66,7 @@ fun MarkdownDiagram(source: String, fallback: @Composable () -> Unit) {
         Modifier
             .fillMaxWidth()
             .clip(DiagramCorner)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .background(surfaceColors().fill)
             .clickable(role = Role.Image) {
                 openViewer(listOf(Picture(shown.link, shown.link, label, onFill = true)), 0)
             }
@@ -99,7 +99,7 @@ fun MarkdownDiagram(source: String, fallback: @Composable () -> Unit) {
 @Composable
 private fun diagramTheme(): String {
     val colors = MaterialTheme.colorScheme
-    val fill = colors.surfaceContainerHighest
+    val fill = surfaceColors().fill
     val fg = colors.onSurface
     val sub = colors.onSurfaceVariant
     val alt = colors.surfaceContainerHigh

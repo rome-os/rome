@@ -9,6 +9,7 @@ import { serviceIconUrls } from "./service-icons.js";
 import type {
   AccountEntry,
   ChatLink,
+  Community,
   ConnectionStatus,
   ConnectStart,
   FinishesOn,
@@ -37,6 +38,8 @@ export interface KindSource {
   settingsToCheck?: NeededSetting[];
   /** How to open a chat with the account. */
   chatLink?: ChatLink;
+  /** The communities the account is in, such as Discord servers. */
+  communities?: Community[];
 }
 
 /** A service Composio connects, as Rome lists it. */
@@ -64,6 +67,7 @@ const CONNECTED_BY_ROME = new Set([
   "gmail",
   "discord",
   "linkedin",
+  "notion",
 ]);
 
 const NAME_OF: Readonly<Record<string, string>> = {
@@ -172,6 +176,7 @@ function accountOf(view: KindSource & { id: string; status: ConnectionStatus }):
     ...(view.checking ? { checking: true as const } : {}),
     ...(view.settingsToCheck?.length ? { settingsToCheck: view.settingsToCheck } : {}),
     ...(view.chatLink ? { chatLink: view.chatLink } : {}),
+    ...(view.communities?.length ? { communities: view.communities } : {}),
   };
 }
 

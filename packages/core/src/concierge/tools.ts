@@ -16,7 +16,12 @@ import type { AgentPlan } from "@rome/api-types/trace-segments";
 import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
 import { CONCIERGE_TASK_STATUSES } from "@rome/api-types/concierge-task-status";
 import { taskLink } from "@rome/api-types/task-link";
-import { MODEL_CATALOG, isModelSelectionId, type ModelSelectionId } from "@rome/api-types/models";
+import {
+  MODEL_CATALOG,
+  isModelSelectionId,
+  type ModelSelectionId,
+  type ReasoningEffort,
+} from "@rome/api-types/models";
 import { finiteOrNull, type TaskStatusView } from "./tasks.js";
 import type { SaidMessage } from "../chats/message.js";
 import {
@@ -35,7 +40,12 @@ import {
   CONVERSATION_TITLE_MAX_LENGTH,
   conversationTitleLength,
 } from "../core/conversation-title.js";
-import { REPLY_TO_PARAMETER, romeToolRunner, type RomeTool } from "../agent/index.js";
+import {
+  isLimitedTier,
+  REPLY_TO_PARAMETER,
+  romeToolRunner,
+  type RomeTool,
+} from "../agent/index.js";
 import { webchatSessionKey } from "../core/agent-session-key.js";
 import type { TaskInputSender, SessionToolContext } from "../core/session-tools.js";
 import { createLogger } from "../logger.js";
@@ -221,6 +231,9 @@ const TASK_MODELS: readonly ("fast" | "strong" | ModelSelectionId)[] = [
   "strong",
   ...MODEL_CATALOG.map((entry) => entry.id),
 ];
+
+/** What `chat_start` takes as `effort`. */
+const TASK_EFFORTS = ["low", "medium", "high"] as const satisfies readonly ReasoningEffort[];
 
 /** A chat whose latest turn ended in an error, such as on a model it could not use, is failed. */
 function statusOf(
@@ -457,6 +470,12 @@ export async function buildConciergeTools(
     !onConnection ||
     (service.deps.reactInChat !== undefined &&
       (service.deps.takesReaction?.(context.getThreadContext()?.channel ?? "") ?? true));
+  // What the running turn's tools may reach (docs/design/access.md). Which
+  // tools a turn with limited tools may call is checked before any runs; those
+  // it may call read only this chat's tasks.
+  const turnTier = () => context.getTurnTier?.() ?? "rome";
+  const limited = () => isLimitedTier(turnTier());
+
   // The connection chat this session is in, for a turn whose thread does not
   // name it, as a task's report does.
   let sessionChatId: string | null = null;
@@ -614,6 +633,41 @@ export async function buildConciergeTools(
     return chat;
   };
 
+  // A task chat this chat started, by the row that says so, for a turn with
+  // limited tools. Any other chat is refused alike, naming none.
+  const requireTaskOfThisChat = async (chatId: string) => {
+    const { chatId: here } = currentTurn();
+    const found = await tasks.repo.getWithChat(chatId);
+    const chat = found?.conciergeChat.id === here ? await webchatRepo.getSession(chatId) : null;
+    if (chat?.triggerKind !== TASK_CHAT_TRIGGER_KIND) {
+      throw new Error(`No task chat ${chatId} started from this chat. chat_list lists them.`);
+    }
+    return chat;
+  };
+
+  // A task chat this chat may act on: for a turn with limited tools only one
+  // this chat started, by the row that says so.
+  const taskChatHere = (chatId: string) =>
+    limited() ? requireTaskOfThisChat(chatId) : requireOwnTaskChat(chatId);
+
+  // Why card `cardId` goes nowhere: the same words whether it is missing or
+  // a task out of reach holds it, so a refusal tells nothing of either.
+  const noCard = (cardId: string) =>
+    new Error(
+      `No card ${cardId} in a task chat. Pass the id of a \`card id=…\` line from a task event, or a cardId from chat_read. Nothing was sent. To tell the result yourself, use say, replying to the task's start message: pass its start_message_id from chat_list as replyTo.`,
+    );
+
+  // The task chat that holds card `cardId`, when this turn may act on it.
+  // A turn with limited tools hears of a card out of its reach as of none.
+  const cardTaskHere = async (cardId: string, taskChatId: string) => {
+    if (!limited()) return requireOwnTaskChat(taskChatId);
+    try {
+      return await requireTaskOfThisChat(taskChatId);
+    } catch {
+      throw noCard(cardId);
+    }
+  };
+
   // A chat the Concierge may read: a task chat, a Concierge chat, or any
   // other dashboard chat, since every member may read every chat (#2722 D12).
   const requireReadableChat = async (chatId: string) => {
@@ -688,10 +742,15 @@ export async function buildConciergeTools(
     chatId: string,
     text: string,
     skillName?: string,
+    agentNote?: string,
   ) => {
     const asking = askingDeviceOf(context.getThreadContext());
     if (asking) await webchatRepo.setAskingDevice(chatId, asking);
-    const body = { text, ...(skillName ? { skillName } : {}) };
+    const body = {
+      text,
+      ...(skillName ? { skillName } : {}),
+      ...(agentNote ? { agentNote } : {}),
+    };
     const send = () => service.dashboard.send(taskChatPlace(chatId), body, CONCIERGE_ACCOUNT);
     const sent = sender ? await sender(chatId, body, send) : await send();
     if (!sent.ok) throw new Error(refusal(sent));
@@ -1564,7 +1623,7 @@ export async function buildConciergeTools(
           brief: {
             type: "string",
             description:
-              "The guardian's request, in their language, plus only what this conversation settled that the task cannot find itself. The task does not see this conversation.",
+              "The guardian's request, in their language, plus only what this conversation settled that the task cannot find itself. The task does not see this conversation, but reads memory and this chat's instructions itself.",
           },
           skill: {
             type: "string",
@@ -1581,7 +1640,7 @@ export async function buildConciergeTools(
           },
           effort: {
             type: "string",
-            enum: ["low", "high"],
+            enum: TASK_EFFORTS,
             description:
               "How hard the task thinks. low with fast work, high with strong work. Defaults to high.",
           },
@@ -1680,7 +1739,7 @@ export async function buildConciergeTools(
             }
             // The task chat is the owner's, private to them as their Concierge is.
             const requestedModel = optionalEnum(args, "model", TASK_MODELS);
-            const effort = optionalEnum(args, "effort", ["low", "high"] as const);
+            const effort = optionalEnum(args, "effort", TASK_EFFORTS);
             // A strength is Rome's choice and follows the default; an exact
             // model is the guardian's and stays. Left out, the effort is the
             // dashboard's.
@@ -1834,7 +1893,7 @@ export async function buildConciergeTools(
           text: {
             type: "string",
             description:
-              "The message for the other agent, written by the rule for a brief, adding only facts settled in this conversation and none from memory.",
+              "The message for the other agent, written by the rule for a brief, adding only facts settled in this conversation, none from memory or this chat's instructions, which the task reads itself.",
           },
           answers: {
             type: "string",
@@ -1848,7 +1907,7 @@ export async function buildConciergeTools(
           const sender = context.captureTaskInput?.();
           currentTurn();
           const chatId = requireString(args, "chatId");
-          const chat = await requireOwnTaskChat(chatId);
+          const chat = await taskChatHere(chatId);
           const task = await tasks.repo.findBySession(chatId);
           const text = requireString(args, "text");
           // The guardian message whose words go on. It shows working while
@@ -1892,12 +1951,13 @@ export async function buildConciergeTools(
           // follow-up is: it links and moves no start message (below).
           const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
           // Instructions of its chat that changed since the task read them
-          // ride this follow-up: its session read them when it opened.
+          // ride this follow-up as a note only the task reads, as its session
+          // read them in its system prompt when it opened: the task chat shows
+          // only the Concierge's words.
           const changed = await service.changedTaskInstructions(chatId);
-          const sent = changed ? `${text}\n\n${changed.section}` : text;
           let landing: SendLanding | undefined;
           const deliver = async () => {
-            landing = await sendInput(sender, chatId, sent);
+            landing = await sendInput(sender, chatId, text, undefined, changed?.section);
           };
           let waits: FollowUpWait | null = null;
           try {
@@ -1984,7 +2044,10 @@ export async function buildConciergeTools(
       handler: (input) =>
         runTool("chat_read", input, async (args) => {
           const chatId = requireString(args, "chatId");
-          const chat = await requireReadableChat(chatId);
+          // A turn with limited tools reads only the tasks this chat started.
+          const chat = limited()
+            ? await requireTaskOfThisChat(chatId)
+            : await requireReadableChat(chatId);
           const limit =
             typeof args.last === "number"
               ? Math.min(MAX_READ_LIMIT, Math.max(1, Math.floor(args.last)))
@@ -2075,7 +2138,7 @@ export async function buildConciergeTools(
       handler: (input) =>
         runTool("chat_stop", input, async (args) => {
           const chatId = requireString(args, "chatId");
-          await requireOwnTaskChat(chatId);
+          await taskChatHere(chatId);
           // The task ends stopped, whether or not it was running.
           return { stopped: await stopTask(chatId) };
         }),
@@ -2208,7 +2271,7 @@ export async function buildConciergeTools(
       description:
         'List your other chats, each with its kind: the main chat and your topic chats (kind main chat or topic chat), then the task chats you started (kind task chat), each with its chatId, title, link, the id of the Concierge chat it came from (from), and its status, which Rome keeps: needs_you, active, later, or ended (with endReason done, failed, stopped or no_response). Only the task chats that have not ended, unless you pass includeEnded, recentlyEnded or a status; an ended one says when (endedAt). A task chat that delivered a result gives the opening of its latest answer as result, and one running a turn with a plan gives plan, the step it is on out of all steps, such as "3/7: writing tests", and one that reported a milestone gives the latest as milestone. Pass here for only the task chats started from the chat you are in. Check it before you start a task, so you do not start one twice. chat_read reads any of them.' +
         (onConnection
-          ? " Here it lists every member's chats: each person's main and topic chats with whose they are (owner), the other dashboard chats (kind dashboard chat), and every task chat."
+          ? " Here it lists only the task chats started from this chat unless you pass here: false; then it lists every member's chats: each person's main and topic chats with whose they are (owner), the other dashboard chats (kind dashboard chat), and every task chat."
           : ""),
       inputSchema: {
         type: "object",
@@ -2230,14 +2293,17 @@ export async function buildConciergeTools(
           },
           here: {
             type: "boolean",
-            description:
-              "List only the task chats started from the chat you are in (their from is this chat), and no other chats.",
+            description: onConnection
+              ? "List only the task chats started from this chat (their from is this chat), and no other chats. The default here; pass false for every chat."
+              : "List only the task chats started from the chat you are in (their from is this chat), and no other chats.",
           },
         },
       },
       handler: (input) =>
         runTool("chat_list", input, async (args) => {
-          const onlyHere = args.here === true;
+          // A turn with limited tools lists only the tasks this chat started,
+          // and so does a turn on a connection unless it asks for every chat.
+          const onlyHere = args.here === true || limited() || (onConnection && args.here !== false);
           const wanted = CONCIERGE_TASK_STATUSES.find((status) => status === args.status);
           const { chatId: here } = currentTurn();
           const owner = await ownerHere();
@@ -2421,10 +2487,13 @@ export async function buildConciergeTools(
             args.notes !== undefined ||
             args.addDecisions !== undefined ||
             args.removeDecisions !== undefined;
+          // Several team members' messages in one turn act for no one, but
+          // are still the team's own words (docs/design/access.md).
+          const byTeam = isPerson(actor) || (actor === undefined && turnTier() === "team");
           const loopback = actor?.kind === "guardian" && actor.via === "loopback";
           if (
             changesInstructions &&
-            (!isPerson(actor) ||
+            (!byTeam ||
               (loopback &&
                 !targetOnConnection &&
                 (chatId === here ? owner : await service.ownerOfConciergeChat(chatId)) !==
@@ -2441,7 +2510,7 @@ export async function buildConciergeTools(
           if (
             onConnection &&
             (args.addWorkingFolders !== undefined || args.removeWorkingFolders !== undefined) &&
-            !isPerson(actor)
+            !byTeam
           ) {
             throw new Error(
               "Not changed: on a connection, only a member of this Rome, in their own message, can change the working folders. Nothing was changed.",
@@ -2510,7 +2579,7 @@ export async function buildConciergeTools(
           if (!found) {
             const question = await questionCardIn(cardId);
             if (question) {
-              const chat = await requireOwnTaskChat(question.chatId);
+              const chat = await cardTaskHere(cardId, question.chatId);
               const waitedOn = {
                 kind: "question" as const,
                 id: question.toolUseId,
@@ -2528,7 +2597,7 @@ export async function buildConciergeTools(
             }
             const approval = await approvalIn(cardId);
             if (approval) {
-              const chat = await requireOwnTaskChat(approval.chatId);
+              const chat = await cardTaskHere(cardId, approval.chatId);
               if (!approval.pending) {
                 throw new Error(
                   `Approval ${cardId} is already decided. Nothing was sent; its outcome reaches you as a task event.`,
@@ -2552,12 +2621,8 @@ export async function buildConciergeTools(
             }
           }
           // Everything that can refuse comes before anything is said.
-          if (!found || holder?.triggerKind !== TASK_CHAT_TRIGGER_KIND) {
-            throw new Error(
-              `No card ${cardId} in a task chat. Pass the id of a \`card id=…\` line from a task event, or a cardId from chat_read. Nothing was sent. To tell the result yourself, use say, replying to the task's start message: pass its start_message_id from chat_list as replyTo.`,
-            );
-          }
-          const chat = await requireOwnTaskChat(found.chatId);
+          if (!found || holder?.triggerKind !== TASK_CHAT_TRIGGER_KIND) throw noCard(cardId);
+          const chat = await cardTaskHere(cardId, found.chatId);
           const messageId = await forwardCard(
             found.card,
             cardId,

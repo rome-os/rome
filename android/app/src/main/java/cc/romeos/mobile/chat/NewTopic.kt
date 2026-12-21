@@ -15,9 +15,10 @@ import kotlinx.serialization.json.contentOrNull
 object BlankChat {
     /**
      * Only once a read showed the chat empty, a message being sent counting as something in it,
-     * so never under a failed load. A task chat has no blank page.
+     * so never under a failed load. A task chat has no blank page. A pinned chat's hint is not a
+     * message: the blank page shows it under the greeting.
      */
-    fun shows(state: ChatState, concierge: Boolean): Boolean = concierge && state.loaded && state.rows.isEmpty() && state.thread == null
+    fun shows(state: ChatState, concierge: Boolean): Boolean = concierge && state.loaded && state.rows.all { it is Row.PinnedHint } && state.thread == null
 
     /** The first word of the account's name, for "Hi Ada,"; null for "Welcome," when there is none, or only an email address. */
     fun firstName(name: String?): String? =

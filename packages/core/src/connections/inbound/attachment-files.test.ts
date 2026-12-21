@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import {
+  chatAttachmentDirectory,
   isAllowedAttachmentUrl,
   MAX_ATTACHMENT_BYTES,
   readAttachmentByteStream,
@@ -187,6 +188,15 @@ describe("attachment file sanitization", () => {
     expect(safePathSegment("..")).toBe("unknown");
     expect(safePathSegment("画像 report")).toBe("画像-report");
     expect(Buffer.byteLength(safePathSegment("a".repeat(300)))).toBeLessThanOrEqual(180);
+  });
+
+  it("gives each chat a folder of its own, even ids the sanitizer changes", () => {
+    const group = chatAttachmentDirectory("telegram", "-100555");
+    const other = chatAttachmentDirectory("telegram", "100555");
+    expect(group).not.toBe(other);
+    // No chat's folder is the bare id two chats once shared.
+    expect(basename(other)).toMatch(/^100555~[0-9a-f]{12}$/);
+    expect(basename(group)).toMatch(/^100555~[0-9a-f]{12}$/);
   });
 
   it("builds safe attachment names for empty, traversal, and missing-mime inputs", () => {

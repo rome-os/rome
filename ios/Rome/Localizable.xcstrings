@@ -1,6 +1,136 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Vault access" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权使用保险库密钥"
+          }
+        }
+      }
+    },
+    "Access applies to all chats for %lld min." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权在所有聊天中生效，有效期为 %lld 分钟。"
+          }
+        }
+      }
+    },
+    "Vault PIN" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保险库 PIN"
+          }
+        }
+      }
+    },
+    "Allow for %lld min" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许使用 %lld 分钟"
+          }
+        }
+      }
+    },
+    "Incorrect PIN. Attempts left: %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PIN 不正确，还可尝试 %lld 次。"
+          }
+        }
+      }
+    },
+    "Check your six-digit PIN and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查六位 PIN 后重试。"
+          }
+        }
+      }
+    },
+    "Vault locked. Try again later." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保险库已锁定，请稍后重试。"
+          }
+        }
+      }
+    },
+    "Vault locked. Try again at %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保险库已锁定，请在 %@ 后重试。"
+          }
+        }
+      }
+    },
+    "Set a vault PIN in Settings on the web first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在网页版的设置中设定保险库 PIN。"
+          }
+        }
+      }
+    },
+    "This request changed or was already answered." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请求已变更或已处理。"
+          }
+        }
+      }
+    },
+    "Could not finish signing out on this phone" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在这台手机上完成退出登录"
+          }
+        }
+      }
+    },
+    "Could not confirm vault access. Check the approval before entering your PIN again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法确认授权结果。请先查看审批状态，再决定是否重新输入 PIN 码。"
+          }
+        }
+      }
+    },
+    "Couldn't grant access. Check your connection and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权失败，请检查网络连接后重试。"
+          }
+        }
+      }
+    },
     "Stop “%@”?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -116,7 +246,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话的账号已不再连接，仍可阅读记录。"
+            "value" : "这个聊天的账号已不再连接，仍可阅读记录。"
           }
         }
       }
@@ -191,16 +321,6 @@
         }
       }
     },
-    "Main chat" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "主对话"
-          }
-        }
-      }
-    },
     "These settings can't be changed from here." : {
       "localizations" : {
         "zh-Hans" : {
@@ -256,7 +376,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话最多记 20 条，删掉一条才能再记。"
+            "value" : "这个聊天最多记 20 条，删掉一条才能再记。"
           }
         }
       }
@@ -736,7 +856,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 额度用完了"
+            "value" : "%@ 额度已用完"
           }
         }
       }
@@ -1145,12 +1265,22 @@
         }
       }
     },
-    "A card" : {
+    "Select all that apply" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "一张卡片"
+            "value" : "可多选"
+          }
+        }
+      }
+    },
+    "View on the web" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在网页版查看"
           }
         }
       }
@@ -3798,7 +3928,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你在对话中分享的链接会显示在这里。"
+            "value" : "你在聊天中分享的链接会显示在这里。"
           }
         }
       }
@@ -4298,7 +4428,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "挪回这个对话"
+            "value" : "挪回这个聊天"
           }
         }
       }
@@ -5158,7 +5288,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开任务对话"
+            "value" : "打开任务聊天"
           }
         }
       }
@@ -5188,7 +5318,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开任务对话来回答"
+            "value" : "打开任务聊天来回答"
           }
         }
       }
@@ -5358,7 +5488,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已暂停，到 %@"
+            "value" : "已暂停，%@ 后可继续"
           }
         }
       }
@@ -5368,7 +5498,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已暂停，到 %@ %@"
+            "value" : "已暂停，%@ %@ 后可继续"
           }
         }
       }
@@ -5378,7 +5508,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已暂停，到明天 %@"
+            "value" : "已暂停，明天 %@ 后可继续"
           }
         }
       }
@@ -5588,7 +5718,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在查看对话"
+            "value" : "正在查看聊天"
           }
         }
       }
@@ -6338,7 +6468,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "分享的对话"
+            "value" : "分享的聊天"
           }
         }
       }
@@ -6748,7 +6878,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在开启话题对话"
+            "value" : "正在开启话题聊天"
           }
         }
       }
@@ -7338,7 +7468,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话已归档"
+            "value" : "这个聊天已归档"
           }
         }
       }
@@ -7448,7 +7578,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话会被永久删除。"
+            "value" : "这个聊天会被永久删除。"
           }
         }
       }
@@ -7458,7 +7588,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话会被永久删除。其中有："
+            "value" : "这个聊天会被永久删除。其中有："
           }
         }
       }
@@ -7468,7 +7598,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话会被永久删除。它的关注和未完成的任务会转到 Chat。"
+            "value" : "这个聊天会被永久删除。它的关注和未完成的任务会转到 Chat。"
           }
         }
       }
@@ -7478,7 +7608,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话会被归档。其中有："
+            "value" : "这个聊天会被归档。其中有："
           }
         }
       }
@@ -7928,7 +8058,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "其他对话有未读消息"
+            "value" : "其他聊天有未读消息"
           }
         }
       }
@@ -8466,7 +8596,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这个对话归档时，以下关注转到了 Chat："
+            "value" : "这个聊天归档时，以下关注转到了 Chat："
           }
         }
       }
@@ -8566,7 +8696,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在给任务对话发消息"
+            "value" : "正在给任务聊天发消息"
           }
         }
       }
@@ -9363,22 +9493,22 @@
         }
       }
     },
-    "Sent through Rome Cloud to its speech provider to turn it into text and speak replies. The text then goes to %@." : {
+    "Sent through Rome Cloud to its speech provider, with a list of names and terms from your memory, to turn it into text and speak replies. The text then goes to %@." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "经 Rome Cloud 发送给它的语音服务商，用来转成文字和朗读回复。转出的文字再发送给 %@。"
+            "value" : "连同记忆里的专有名词和术语清单，经 Rome Cloud 发送给它的语音服务商，用来转成文字和朗读回复。转出的文字再发送给 %@。"
           }
         }
       }
     },
-    "Sent through Rome Cloud to %@ to turn it into text and speak replies. The text then goes to %@." : {
+    "Sent through Rome Cloud to %@, with a list of names and terms from your memory, to turn it into text and speak replies. The text then goes to %@." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "经 Rome Cloud 发送给 %@，用来转成文字和朗读回复。转出的文字再发送给 %@。"
+            "value" : "连同记忆里的专有名词和术语清单，经 Rome Cloud 发送给 %@，用来转成文字和朗读回复。转出的文字再发送给 %@。"
           }
         }
       }
@@ -10353,62 +10483,52 @@
         }
       }
     },
-    "Connect on the web" : {
+    "Connect it on the web: open Settings → Connections in a browser." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在网页上连接"
+            "value" : "请在网页上连接：用浏览器打开「设置 → 连接」。"
           }
         }
       }
     },
-    "Add another account on the web" : {
+    "Manage it on the web: open Settings → Connections in a browser." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在网页上添加另一个账户"
+            "value" : "请在网页上管理：用浏览器打开「设置 → 连接」。"
           }
         }
       }
     },
-    "Reconnect on the web" : {
+    "Reconnect it on the web: open Settings → Connections in a browser." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在网页上重新连接"
+            "value" : "请在网页上重新连接：用浏览器打开「设置 → 连接」。"
           }
         }
       }
     },
-    "On a computer" : {
+    "Connect it on the web: open Settings → Connections in a browser on a computer." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在电脑上"
+            "value" : "请在网页上连接：在电脑上用浏览器打开「设置 → 连接」。"
           }
         }
       }
     },
-    "Do this on a computer: open Settings → Connections on the web." : {
+    "Reconnect it on the web: open Settings → Connections in a browser on a computer." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在电脑上打开网页版的「设置 → 连接」完成。"
-          }
-        }
-      }
-    },
-    "Manage on the web" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在网页上管理"
+            "value" : "请在网页上重新连接：在电脑上用浏览器打开「设置 → 连接」。"
           }
         }
       }
