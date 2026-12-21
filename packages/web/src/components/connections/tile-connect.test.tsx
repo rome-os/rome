@@ -180,6 +180,31 @@ describe("TileConnect", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
+  it("waits on the tile after Continue until the setup's state lands, so a second click cannot start over", async () => {
+    running.cid = "cid-1";
+    let reads = 0;
+    let answer: () => void = () => {};
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    const signIn = { state: { status: "awaiting-redirect", url: "https://broker/google" } };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      reads += 1;
+      if (reads === 1) return json(signIn);
+      return new Promise<Response>((resolve) => {
+        answer = () => resolve(json(signIn));
+      });
+    });
+    renderTile("google", true);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Continue in Gmail" }));
+
+    expect(screen.queryByRole("button", { name: /^Reconnect/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    await act(async () => {
+      answer();
+    });
+    await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
+  });
+
   it("starts nothing when the setup behind Continue ended meanwhile", async () => {
     running.cid = "cid-1";
     const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });

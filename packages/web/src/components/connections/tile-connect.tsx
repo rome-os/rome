@@ -305,7 +305,11 @@ function TileConnectAt({
   };
   const stop = () => void cancel();
 
-  const waiting = started && !dialog && (setup.busy || (state !== null && !asks));
+  // A setup joined by Continue waits here until its first read lands.
+  const waiting =
+    started &&
+    !dialog &&
+    (setup.busy || (setup.cid !== null && state === null) || (state !== null && !asks));
   const button = (
     <Button
       type="button"
