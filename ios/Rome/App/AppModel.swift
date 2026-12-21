@@ -148,21 +148,23 @@ final class Workspace {
     func register(_ actions: ShellActions) { shells[ObjectIdentifier(actions)] = actions }
 
     func unregister(_ actions: ShellActions) { shells[ObjectIdentifier(actions)] = nil }
-    /// Whose session this is. Apps, the update page, AI tool usage, approvals
-    /// and the instance's own settings are the guardian's; a visitor never sees
-    /// them. Unknown (not read yet, or unreadable) is treated as the guardian,
-    /// so a slow network never hides the owner's controls.
+    /// A cached launch shows the last role until the instance answers.
     enum Role: Equatable { case unknown, guardian, visitor }
     private(set) var role: Role = .unknown
     /// Apps shows for the guardian only, once that is known.
     var isGuardian: Bool { role == .guardian }
     var isVisitor: Bool { role == .visitor }
 
+    /// Only a guardian or member identified by this instance can manage AI Tools.
+    /// The cached role alone cannot tell a member from an anonymous reply.
+    private(set) var canManageAITools = false
+
     /// Reads who this session is from `/auth/me`. A read that fails keeps
     /// what is shown: the role kept from last time stays until one answers.
     func readRole() async {
         do {
             let identity = try await backend.me()
+            canManageAITools = identity != nil
             role = identity?.isGuardian == true ? .guardian : .visitor
             if let identity {
                 accountLabel = identity.name

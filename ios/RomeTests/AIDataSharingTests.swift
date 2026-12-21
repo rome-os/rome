@@ -30,7 +30,7 @@ import Testing
         #expect(sharing.modelText == "OpenAI (ChatGPT) and Anthropic (Claude)")
     }
 
-    /// Not read yet, a visitor, or nothing set up: both companies, as either.
+    /// Not read yet or nothing set up: both companies, as either.
     @Test func anUnknownModelNamesBothAsEither() {
         for read in [nil, status(default: nil)] {
             let sharing = AIDataSharing.of(read, voice: nil)

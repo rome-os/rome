@@ -102,6 +102,26 @@ import Testing
         #expect(fresh.role == .unknown && !fresh.isVisitor)
     }
 
+    @Test func aiToolsNeedsADashboardIdentityFromThisInstance() async {
+        let backend = FakeBackend()
+        let space = workspace(backend, drafts: draftStore())
+        #expect(!space.canManageAITools)
+        space.restore(KeptIdentity(guardian: false, name: "Lin"))
+        #expect(!space.canManageAITools)
+
+        backend.identity = .success(AccountIdentity(json: .object(["kind": .string("visitor"), "email": .string("v@example.com")])))
+        await space.readRole()
+        #expect(space.canManageAITools && space.isVisitor && !space.isGuardian)
+
+        backend.identity = .success(AccountIdentity(json: .object(["kind": .string("anonymous")])))
+        await space.readRole()
+        #expect(!space.canManageAITools)
+
+        backend.identity = .success(AccountIdentity(name: "Lin"))
+        await space.readRole()
+        #expect(space.canManageAITools && space.isGuardian)
+    }
+
     @Test func visitorIdentityFromAuthMe() {
         let visitor = AccountIdentity(json: .object(["kind": .string("visitor"), "email": .string("v@example.com")]))
         #expect(visitor?.isGuardian == false)
