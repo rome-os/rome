@@ -57,8 +57,6 @@ final class PhotoViewerTests: XCTestCase {
         let pages = app.pageIndicators.firstMatch
         XCTAssertTrue(pages.waitForExistence(timeout: 10), "the viewer did not open:\n\(app.debugDescription)")
         XCTAssertEqual(pages.value as? String, "page 3 of 3")
-        // A reply's pictures are not files: no name at the top.
-        XCTAssertFalse(app.staticTexts["viewer-name"].exists)
     }
 
     /// The viewer is dark on a light app, and the Agent's bubble behind it
@@ -80,6 +78,8 @@ final class PhotoViewerTests: XCTestCase {
         picture.tap()
         let close = app.buttons["Close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 10), "the viewer did not open:\n\(app.debugDescription)")
+        // An agent reply's picture is not a file: no name at the top.
+        XCTAssertFalse(app.staticTexts["viewer-name"].exists)
         close.tap()
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: close)
         wait(for: [gone], timeout: 10)

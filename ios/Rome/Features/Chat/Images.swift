@@ -446,11 +446,16 @@ struct PhotoViewer: View {
                     if showsNames, let current = currentImage {
                         // Centred on the screen whichever buttons show, and
                         // never under them: the extension stays at the end.
+                        // On the "View original" capsule's dark fill, so a light
+                        // picture under it leaves it readable.
                         Text(verbatim: current.fileName)
                             .romeFont(17, .semibold)
                             .foregroundStyle(.white)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Palette.viewerPill, in: Capsule())
                             .padding(.horizontal, 52)
                             // A long name's padding lies over the buttons: taps go to them.
                             .allowsHitTesting(false)
