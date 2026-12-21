@@ -16,6 +16,7 @@ flowchart TD
     end
     GG["Google gateway<br/><i>Rome Cloud, routes by mailbox</i>"]
     MG["Microsoft gateway<br/><i>Rome Cloud, routes by mailbox</i>"]
+    CG["Composio gateway<br/><i>Rome Cloud, routes by trigger</i>"]
     Relay["Relay mailbox<br/><i>Rome Cloud, one per instance</i>"]
     subgraph Conn["Connection: connector app"]
         Catalog["Catalog<br/><i>what can be watched</i>"]
@@ -44,7 +45,7 @@ flowchart TD
     GH --> Relay
     GM --> GG --> Relay
     OL --> MG --> Relay
-    CP --> Relay
+    CP --> CG --> Relay
     Relay --> Ingest --> Bus --> Engine
     Bus --> Mail
     Engine --> Follow
@@ -119,7 +120,7 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 
 - **Unfollowing removes the Concierge's routines and leaves the subscription at the source.** One subscription, such as a repository's webhook, may serve several consumers, and the connection does not count them yet, so nothing releases one ([#1658](https://github.com/rome-os/rome/issues/1658)).
 - **The Concierge resubscribes its follows after boot and at a fixed interval,** restoring one another consumer removed.
-- **Each Rome gets only its own Composio events.** Every Rome reaches Composio through Rome Cloud's Composio gateway, which takes the one webhook of Rome's Composio project and passes each event on to the Rome whose trigger it is, signed with the secret that Rome gave it. Arming a follow gives the gateway this Rome's mailbox and secret again, so a changed mailbox is repaired.
+- **Each Rome gets only its own Composio events.** Every Rome reaches Composio through Rome Cloud's Composio gateway, which takes the one webhook of Rome's Composio project and passes each event on to the Rome whose trigger it is, signed with the secret that Rome gave it. Arming a `defer` wait for a Composio event gives the gateway this Rome's mailbox and secret again, so a changed mailbox is repaired.
 - **A follow whose subscription at the source is gone says so.** The connection names each kind missing one, and a follow with such a kind on reports itself unavailable with that reason until followed again. Reading this never arms a subscription.
 
 ### The Concierge reaches following through actions

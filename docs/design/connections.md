@@ -127,7 +127,7 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A mail sent through Outlook is always a new message, never a reply in a thread.** This is the cost of the approval of the exact recipients.
 - **Only one GitHub connection at a time.** GitHub for the whole account and GitHub by repository give `gh` and `git` the same token, so a grant to one is refused while the other is connected, and a sign-in through one then grants nothing.
 - **A Rome that is not linked to Rome Cloud reaches no service through Composio.** The gateway knows a Rome only by its link. A Rome linked again gets a new instance id, so it is a new Composio user, and its services are connected again.
-- **A service through Composio reaches one account at a time.** With two accounts of one service, a call to it is refused until the guardian disconnects the service and connects it once.
+- **A service through Composio reaches one account at a time.** With two working accounts of one service, a call to it is refused until the guardian disconnects the service and connects it once.
 - **Rome's own Notion connection reaches one workspace at a time.** With two workspaces connected, a Notion call is refused until the guardian keeps one.
 - **An approval to trash or comment in Notion names a page by its title, or a block by its text.** Rome checks that the title or text still matches before it changes anything, but not the rest of the page.
 
