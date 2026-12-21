@@ -389,7 +389,10 @@ describe("Scenario 13 — kit.persist write-through", () => {
   });
 
   /** A registry whose talker hands each build's kit to `kits`. */
-  async function persistingRegistry(ledger: ReturnType<typeof makeLedger>["ledger"]) {
+  async function persistingRegistry(
+    ledger: ReturnType<typeof makeLedger>["ledger"],
+    opts: { onStop?: (kit: import("./types.js").RuntimeKit) => Promise<void> } = {},
+  ) {
     const kits: import("./types.js").RuntimeKit[] = [];
     const { descriptor } = makePasteTalk();
     const build = descriptor.capabilities.talker!.build.bind(descriptor.capabilities.talker!);
@@ -397,7 +400,16 @@ describe("Scenario 13 — kit.persist write-through", () => {
       ...descriptor.capabilities.talker!,
       build(cred, kit) {
         kits.push(kit);
-        return build(cred, kit);
+        const talker = build(cred, kit);
+        const onStop = opts.onStop;
+        if (!onStop) return talker;
+        return {
+          ...talker,
+          async stop() {
+            await talker.stop();
+            await onStop(kit);
+          },
+        };
       },
     };
     const registry = new ConnectionRegistry({
@@ -454,9 +466,9 @@ describe("Scenario 13 — kit.persist write-through", () => {
       };
 
       const rotation = kits[0].persist({ token: "rotated-first" });
-      await give("second");
+      const regrant = give("second");
       release();
-      await rotation;
+      await Promise.all([rotation, regrant]);
 
       expect(await stored()).toEqual({ kind: "inline", record: { token: "second" } });
       expect(conn.auth.grants().bot).toBe("authorized");
@@ -489,11 +501,57 @@ describe("Scenario 13 — kit.persist write-through", () => {
       };
 
       const rotation = kits[0].persist({ token: "rotated-old" });
-      await give("same");
+      const regrant = give("same");
       release();
-      await rotation;
+      await Promise.all([rotation, regrant]);
 
       expect(await stored()).toEqual({ kind: "inline", record: { token: "same" } });
+    } finally {
+      close();
+    }
+  });
+
+  it("saves a rotation made while a new grant fails to save", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { registry, conn, kits, give, stored } = await persistingRegistry(ledger);
+      await give("first");
+
+      let rotation: Promise<void> | undefined;
+      const failing = registry.giveGrant(
+        conn.connectionKind,
+        conn.id,
+        "bot",
+        { material: { token: "second" }, expiresAt: "never" },
+        undefined,
+        {
+          inTx: () => {
+            rotation = kits[0].persist({ token: "rotated-first" });
+            throw new Error("participant failed");
+          },
+        },
+      );
+
+      await expect(failing).rejects.toThrow("participant failed");
+      await rotation;
+      expect(await stored()).toEqual({ kind: "inline", record: { token: "rotated-first" } });
+    } finally {
+      close();
+    }
+  });
+
+  it("saves the rotation a capability flushes as it stops at shutdown", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { registry, kits, give, stored } = await persistingRegistry(ledger, {
+        onStop: (kit) => kit.persist({ token: "flushed-at-stop" }),
+      });
+      await give("first");
+      expect(kits).toHaveLength(1);
+
+      await registry.stopAll();
+
+      expect(await stored()).toEqual({ kind: "inline", record: { token: "flushed-at-stop" } });
     } finally {
       close();
     }

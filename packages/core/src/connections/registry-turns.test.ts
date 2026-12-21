@@ -2,6 +2,7 @@
 // connection group runs. Observed through the order work runs in and what
 // callers get back.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { describe, expect, it, rs } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -37,6 +38,26 @@ describe("ConnectionRegistry.inGroupTurn", () => {
       await Promise.all([first, next]);
       expect(order).toEqual(["turn starts", "granted in turn", "next turn"]);
       expect(registry.find(kind)).toHaveLength(1);
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  // The logger reads the session from the async context.
+  it("runs each turn in the context of the caller that posted it", async () => {
+    const { registry, kind, close } = setupRegistry();
+    const session = new AsyncLocalStorage<string>();
+    const seen: (string | undefined)[] = [];
+    const record = () =>
+      registry.inGroupTurn(kind, async () => {
+        seen.push(session.getStore());
+      });
+    try {
+      await session.run("A", record);
+      await session.run("B", record);
+      await record();
+      expect(seen).toEqual(["A", "B", undefined]);
     } finally {
       await registry.stopAll();
       close();

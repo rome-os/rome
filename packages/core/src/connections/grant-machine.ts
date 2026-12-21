@@ -52,7 +52,7 @@ export type GrantWrite =
   | { kind: "broken"; reason: string }
   | { kind: "revoked"; inTx?: (tx: DrizzleTx) => void }
   | { kind: "removed"; inTx?: (tx: DrizzleTx) => void }
-  | { kind: "material"; cred: Credential; gen: number };
+  | { kind: "material"; cred: Credential };
 
 /** What follows the state change. `reconcile` starts, restarts or stops the
  *  capabilities to match the state; `teardown` stops them for good. */
@@ -160,7 +160,7 @@ export function decide(status: GrantStatus, message: GrantMessage, fresh: number
       if (!holds(status) || message.gen !== status.gen) return null;
       const cred: Credential = { material: message.material, expiresAt: status.cred.expiresAt };
       return {
-        write: { kind: "material", cred, gen: status.gen },
+        write: { kind: "material", cred },
         next: { ...status, cred },
         after: [],
       };

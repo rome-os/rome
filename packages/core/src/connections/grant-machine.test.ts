@@ -204,7 +204,7 @@ describe("decide: rotated material and stop", () => {
   it("saves rotated material and keeps the credential's name", () => {
     const material = { token: "rotated" };
     expect(decide(renewing, { type: "rotated", gen: 1, material }, FRESH)).toEqual({
-      write: { kind: "material", cred: { material, expiresAt: cred.expiresAt }, gen: 1 },
+      write: { kind: "material", cred: { material, expiresAt: cred.expiresAt } },
       next: { ...renewing, cred: { material, expiresAt: cred.expiresAt } },
       after: [],
     });

@@ -1,5 +1,6 @@
 // Connection lifecycle registry. Vocabulary: docs/design/connections.md.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Effect, Layer, ManagedRuntime, Scheduler } from "effect";
 import type { DrizzleTx } from "../db/index.js";
 import { createLogger, type Logger } from "../logger.js";
@@ -758,6 +759,16 @@ export class ConnectionRegistry {
    *  inside it. With `held`, the caller is already inside that turn and `work`
    *  runs at once. A turn whose work fails ends like any other, and the
    *  failure goes back to this caller. */
+  /** True while Connections stop, when every turn is refused. */
+  isStopping(): boolean {
+    return this.stopping;
+  }
+
+  /** Settles once every turn now running has finished. */
+  async turnsFinished(): Promise<void> {
+    await Promise.allSettled(this.turnsRunning);
+  }
+
   inGroupTurn<T>(
     connectionKind: string,
     work: (turn: GroupTurn) => Promise<T>,
@@ -771,6 +782,9 @@ export class ConnectionRegistry {
       return work(held);
     }
     if (this.stopping) return Promise.reject(new Error("Connections stopped"));
+    // The actor's fiber keeps the context of whoever created the group; the
+    // work runs in its own caller's (the logger reads the session from it).
+    const inCallerContext = AsyncLocalStorage.snapshot();
     return new Promise<T>((resolve, reject) => {
       this.groupOf(connectionKind).post({
         type: "turn",
@@ -782,7 +796,7 @@ export class ConnectionRegistry {
             return Promise.resolve();
           }
           const turn: GroupTurn = { group, active: true };
-          const running = (async () => {
+          const running = inCallerContext(async () => {
             try {
               resolve(await work(turn));
             } catch (err) {
@@ -790,7 +804,7 @@ export class ConnectionRegistry {
             } finally {
               turn.active = false;
             }
-          })();
+          });
           this.turnsRunning.add(running);
           return running.finally(() => this.turnsRunning.delete(running));
         },
@@ -922,10 +936,6 @@ class ConnectionImpl implements Connection {
   private grantStatus: GrantStatus = { tag: "unauthorized" };
   /** A count {@link decide} takes fresh numbers from. */
   private seq = 0;
-  /** True from a step's write until its new state is set. */
-  private writing = false;
-  /** Rotated material saves one at a time, each over the last. */
-  private rotations: Promise<unknown> = Promise.resolve();
   /** The renewals running beside the mailbox, by task. */
   private readonly renewals = new Map<number, RenewalTask>();
 
@@ -1041,18 +1051,9 @@ class ConnectionImpl implements Connection {
   async handle(message: GrantMessage): Promise<void> {
     const decision = decide(this.grantStatus, message, ++this.seq);
     if (decision === null) return;
-    if (decision.write) {
-      this.writing = true;
-      try {
-        await this.write(decision.write);
-      } catch (err) {
-        this.writing = false;
-        throw err;
-      }
-    }
+    if (decision.write) await this.write(decision.write);
     const left = this.grantStatus;
     this.grantStatus = decision.next;
-    this.writing = false;
     if (
       left.tag === "renewing" &&
       !(decision.next.tag === "renewing" && decision.next.task === left.task)
@@ -1072,33 +1073,20 @@ class ConnectionImpl implements Connection {
     }
   }
 
-  /** False only for material whose credential was replaced first. */
-  private async write(write: GrantWrite): Promise<boolean> {
+  private async write(write: GrantWrite): Promise<void> {
     const connection = { id: this.id, connectionKind: this.connectionKind };
     switch (write.kind) {
       case "grant":
         write.commit();
-        return true;
+        return;
       case "renewed":
         await this.replaceGrant((current) =>
           renewedGrant(current, write.cred, this.registry.now()),
         );
-        return true;
-      case "material": {
-        // Checked again inside the store's transaction: a turn may have
-        // written a new credential while this waited for the store, and
-        // one whose write is saved but whose state is not yet set shows
-        // as `writing`.
-        let saved = false;
-        await this.replaceGrant((current) => {
-          const now = this.grantStatus;
-          const held = (now.tag === "working" || now.tag === "renewing") && now.gen === write.gen;
-          if (!held || this.writing) return current;
-          saved = true;
-          return { ...current, credential: toPersisted(write.cred) };
-        });
-        return saved;
-      }
+        return;
+      case "material":
+        await this.replaceGrant((current) => ({ ...current, credential: toPersisted(write.cred) }));
+        return;
       case "broken":
         await this.store.update(
           this.id,
@@ -1109,7 +1097,7 @@ class ConnectionImpl implements Connection {
           (tx) => this.registry.raise(tx, { kind: "broken", connection, reason: write.reason }),
         );
         this.log.warn("grant degraded", { connectionId: this.id, reason: write.reason });
-        return true;
+        return;
       case "revoked":
         await this.store.update(
           this.id,
@@ -1119,14 +1107,14 @@ class ConnectionImpl implements Connection {
             write.inTx?.(tx);
           },
         );
-        return true;
+        return;
       case "removed":
         this.store.transaction((tx) => {
           this.store.remove(tx, this.id);
           this.registry.raise(tx, { kind: "disconnected", connection });
           write.inTx?.(tx);
         });
-        return true;
+        return;
     }
   }
 
@@ -1649,26 +1637,21 @@ class ConnectionImpl implements Connection {
    *  `gen` rotated, in place, and use it for the NEXT build. No epoch
    *  rebuild, no onUnlocked. Store first: a failed write throws with the
    *  prior material kept. Material for a credential since replaced is
-   *  dropped. Runs outside a turn: a capability saves while it stops, which
-   *  may be while a turn waits for it (a disconnect, or a stop at shutdown
-   *  that flushes the last rotation). */
-  private persistMaterial(gen: number, material: SecretRecord): Promise<void> {
-    const saved = this.rotations.then(() => this.rotate(gen, material));
-    this.rotations = saved.catch(() => {});
-    return saved;
-  }
-
-  /** {@link handle} for rotated material, which arrives outside a turn: a
-   *  turn may change the state while the material is written, and the
-   *  turn's state stands. */
-  private async rotate(gen: number, material: SecretRecord): Promise<void> {
-    const decision = decide(this.grantStatus, { type: "rotated", gen, material }, ++this.seq);
-    if (decision?.write?.kind !== "material") return;
-    if (!(await this.write(decision.write))) return;
-    const now = this.grantStatus;
-    if ((now.tag === "working" || now.tag === "renewing") && now.gen === gen) {
-      this.grantStatus = { ...now, cred: decision.write.cred };
+   *  dropped. Runs in a turn, so a disconnect that waits for capabilities
+   *  to stop (at most {@link TAKE_BACK_TIMEOUT_MS}) holds up a save made
+   *  while stopping; no kind that takes back access saves then. */
+  private async persistMaterial(gen: number, material: SecretRecord): Promise<void> {
+    const rotated = () => this.handle({ type: "rotated", gen, material });
+    try {
+      return await this.registry.inGroupTurn(this.connectionKind, rotated);
+    } catch (err) {
+      if (!this.registry.isStopping()) throw err;
     }
+    // A capability flushes its last rotation as it stops at shutdown, when
+    // turns are refused. Once the last turn has finished, nothing can change
+    // the grant beside this save.
+    await this.registry.turnsFinished();
+    return rotated();
   }
 
   /** Materialize a grant's custody artifacts (token files, shell auth) from its
