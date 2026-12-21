@@ -63,17 +63,15 @@ export type ConciergeItem =
   | {
       kind: "group";
       key: string;
-      /**
-       * `participant` is someone who said it on a chat on a connection's
-       * platform: their messages read as received, by name, as iOS draws them.
-       */
+      /** `guardian` is a person: the owner, or someone who said it on a chat
+       *  on a connection's platform. */
       sender: ConciergeSender;
       entries: ConciergeEntry[];
       typing: boolean;
     };
 
 /** Who a group of a Concierge transcript is from. */
-export type ConciergeSender = "guardian" | "agent" | "participant";
+export type ConciergeSender = "guardian" | "agent";
 
 const UNREAD_DIVIDER: ConciergeItem = { kind: "unread", key: "unread-divider" };
 
@@ -303,9 +301,9 @@ export function buildConciergeItems(
           });
         }
       } else if (isRenderable(row.message)) {
-        // Someone on a chat on a connection's platform said it, not its owner.
-        if (sender?.kind === "participant") add(row.message, "participant", sender.accountId);
-        else add(row.message, "guardian");
+        // On a chat on a connection, each person on its platform is on the
+        // people's side, in groups of their own.
+        add(row.message, "guardian", sender?.kind === "participant" ? sender.accountId : undefined);
       }
     } else if (row.kind === "agent") {
       for (const message of row.messages) {

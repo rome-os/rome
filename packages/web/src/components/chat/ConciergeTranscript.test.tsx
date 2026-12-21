@@ -94,6 +94,39 @@ function entering(container: HTMLElement): string[] {
 const history = [user("u1", "t1"), agent("a1", "t1"), agent("a2", "t1")];
 
 describe("ConciergeTranscript bubble arrival", () => {
+  it("draws everyone on a connection's platform on the people's side, named with their picture, and marks who is not on the team", () => {
+    const said = (id: string, sender: ChatMessage["sender"]): ChatMessage => ({
+      ...user(id, `turn-${id}`),
+      content: JSON.stringify([{ type: "text", content: `said ${id}` }]),
+      sender,
+    });
+    const person = (accountId: string, name: string, team?: "guardian" | "member") => ({
+      kind: "participant" as const,
+      accountId,
+      name,
+      avatarUrl: null,
+      ...(team ? { team } : {}),
+    });
+    render(
+      transcript([
+        said("p1", person("discord:ann", "Ann")),
+        said("m1", person("discord:mei", "Mei", "member")),
+        said("g1", person("discord:ray", "Ray", "guardian")),
+      ]),
+    );
+    const labels = [...document.querySelectorAll("[data-sender-label]")];
+    expect(
+      labels.map((label) => label.querySelector("[data-participant-name]")?.textContent),
+    ).toEqual(["Ann", "Mei", "Ray"]);
+    for (const label of labels) expect(label.parentElement?.className).toContain("items-end");
+    // Only Ann, who is not on the team, carries the platform's mark.
+    expect(labels.map((label) => label.querySelector("[data-outside-mark]") !== null)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
   it("shows the history in place and brings later bubbles in, stepped per batch", () => {
     const { container, rerender } = render(transcript(history));
     expect(entering(container)).toEqual([]);

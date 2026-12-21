@@ -247,7 +247,11 @@ JOIN rome_sessions r ON r.id = m.session_id
 JOIN legacy_chat_speakers s ON s.session_id = r.id
 WHERE r.chat_id IS NOT NULL
   AND m.role IN ('user', 'assistant', 'notification')
-  AND (NOT s.dashboard OR m.role IN ('user', 'assistant'));
+  AND (NOT s.dashboard OR m.role IN ('user', 'assistant'))
+  -- A system turn's prompt in a chat on a connection was never said there:
+  -- it stays in the turn's trace.
+  AND (s.dashboard OR m.role <> 'user' OR m.platform_message_id IS NOT NULL
+    OR m.id NOT LIKE 'transcript-message:%');
 --> statement-breakpoint
 INSERT OR IGNORE INTO chats (platform, key, kind, name, started_at)
 SELECT s.platform, s.key, s.kind, s.name, s.created_at

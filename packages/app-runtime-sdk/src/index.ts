@@ -1840,6 +1840,9 @@ export interface ChannelMessage {
   senderId: string;
   senderDisplayName?: string;
   senderUsername?: string;
+  /** The picture the platform shows for the sender, as a URL. Absent where
+   *  the channel does not tell. */
+  senderAvatarUrl?: string;
   text: string;
   attachments: Attachment[];
   timestamp: Date;

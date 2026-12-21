@@ -259,6 +259,7 @@
   },
   "senderParticipant": "某人",
   "senderGuardian": "守护者",
+  "senderOutside": "{{platform}} 上的人，不在你的团队里",
   "inputState": {
     "queued": "等待加入对话",
     "submitted": "正在发送给 Agent",

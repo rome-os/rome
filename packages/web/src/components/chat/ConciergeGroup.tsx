@@ -1,7 +1,7 @@
 import { SourceLabel } from "@/components/chat/reply/SourceLabel";
 import { QuotedReply } from "@/components/chat/reply/QuotedReply";
 import type { ReplyDrawing } from "@/components/chat/reply/reply-drawing";
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useContext, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import Markdown from "@/components/chat/ChatMarkdown";
@@ -22,6 +22,11 @@ import { isSettledUserMessage } from "@/components/chat/reply/reply-source";
 import type { ArrivalProps } from "@/components/chat/use-bubble-arrivals";
 import type { ChatMessage, TranscriptPart } from "@/lib/chat-types";
 import { cn } from "@/lib/utils";
+import { SenderAvatar } from "@/components/chat/SenderAvatar";
+import { ServiceMark } from "@/components/brand-icons/connector-icon";
+import { ConnectionChatContext, platformName } from "@/lib/connection-chat";
+import type { ConciergeChatConnection } from "@rome/api-types/concierge";
+import { Globe } from "lucide-react";
 
 // Room every guardian bubble keeps above it for its reaction, whose badge
 // stands 14px above the bubble's top-left corner (reaction.tsx).
@@ -32,18 +37,8 @@ const GUARDIAN_BUBBLE_GAP = "mt-4";
 
 // The same bubble reparses nothing while the transcript re-renders around it;
 // a message's identity changes on every reload, so compare what it shows.
-// `own` is false for a message someone said on a chat on a connection's
-// platform: it reads as received, on the start side.
 const GuardianBubble = memo(
-  function GuardianBubble({
-    msg,
-    arrival,
-    own = true,
-  }: {
-    msg: ChatMessage;
-    arrival?: number;
-    own?: boolean;
-  }) {
+  function GuardianBubble({ msg, arrival }: { msg: ChatMessage; arrival?: number }) {
     const text = useMemo(() => userMessageText(msg.content), [msg.content]);
     const reaction = useReaction(msg);
     const status = useMessageStatus(msg);
@@ -51,7 +46,7 @@ const GuardianBubble = memo(
     // of the column, as the agent's is.
     return (
       <ConciergeBubble
-        side={own ? "end" : "start"}
+        side="end"
         copyText={text}
         createdAt={msg.createdAt}
         feedbackTurn={null}
@@ -76,7 +71,7 @@ const GuardianBubble = memo(
         <UserMessageBubble
           msg={msg}
           text={text}
-          own={own}
+          own
           badge={<ReactionBadge reaction={reaction} status={status} />}
         />
       </ConciergeBubble>
@@ -88,8 +83,7 @@ const GuardianBubble = memo(
     prev.msg.inputState === next.msg.inputState &&
     prev.msg.reaction === next.msg.reaction &&
     prev.msg.status === next.msg.status &&
-    prev.arrival === next.arrival &&
-    prev.own === next.own,
+    prev.arrival === next.arrival,
 );
 
 // Each `say` call is its own message, so each text part is its own bubble,
@@ -238,6 +232,10 @@ export const ConciergeGroup = memo(function ConciergeGroup({
   drawings?: ReadonlyMap<string, ReplyDrawing>;
 }) {
   const { t } = useTranslation("chat");
+  const connection = useContext(ConnectionChatContext);
+  const first = group.entries[0]?.message.sender;
+  // On a chat on a connection, each person who said it on the platform.
+  const said = first?.kind === "participant" ? first : undefined;
   return (
     <div
       className={cn(
@@ -247,13 +245,26 @@ export const ConciergeGroup = memo(function ConciergeGroup({
         group.sender === "guardian" ? "items-end" : "items-start",
       )}
     >
-      {/* Someone on the platform is named over their messages, as on iOS. */}
-      {group.sender === "participant" ? (
+      {/* Everyone on the platform is named over their messages, with their
+          picture, the team and the reader too. Someone not on the team also
+          carries the platform's mark. */}
+      {said ? (
         <span
-          data-participant-name
-          className="-mb-3 max-w-full truncate px-1 text-aux text-muted-foreground"
+          data-sender-label
+          className="-mb-3 flex max-w-full flex-row-reverse items-center gap-2 px-1"
         >
-          {group.entries[0]?.message.sender?.name?.trim() || t("senderParticipant")}
+          <SenderAvatar sender={said} size="sm" />
+          <span data-participant-name className="min-w-0 truncate text-aux text-muted-foreground">
+            {said.name?.trim() || t("senderParticipant")}
+          </span>
+          {said.team ? null : (
+            <OutsideMark
+              connection={connection}
+              label={t("senderOutside", {
+                platform: platformName(connection?.platform) || t("connectionChat.platform"),
+              })}
+            />
+          )}
         </span>
       ) : null}
       {group.entries.map((entry) => {
@@ -266,7 +277,6 @@ export const ConciergeGroup = memo(function ConciergeGroup({
               <GuardianBubble
                 key={entry.message.id}
                 msg={entry.message}
-                own={group.sender === "guardian"}
                 arrival={arrival(entry.message.id)["data-arrival"]}
               />
             ) : (
@@ -323,3 +333,43 @@ export const ConciergeGroup = memo(function ConciergeGroup({
     </div>
   );
 });
+
+/** Marks a person who said it on the platform and is not on the team: the
+ *  platform's mark, in the muted color of the name beside it. */
+function OutsideMark({
+  connection,
+  label,
+}: {
+  connection: ConciergeChatConnection | undefined;
+  label: string;
+}) {
+  return (
+    <span
+      data-outside-mark
+      title={label}
+      className="flex shrink-0 items-center text-subtle-foreground"
+    >
+      {connection?.markUrl ? (
+        <span
+          aria-hidden
+          className="size-3"
+          style={{
+            backgroundColor: "currentColor",
+            maskImage: `url("${connection.markUrl}")`,
+            maskSize: "contain",
+            maskRepeat: "no-repeat",
+            maskPosition: "center",
+          }}
+        />
+      ) : (
+        <ServiceMark
+          iconUrl={connection?.iconUrl}
+          iconDarkUrl={connection?.iconDarkUrl}
+          className="size-3 rounded-4"
+          fallback={<Globe aria-hidden className="size-3" />}
+        />
+      )}
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}

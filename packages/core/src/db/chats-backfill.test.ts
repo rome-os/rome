@@ -223,6 +223,15 @@ describe("Chats backfill", () => {
         reply: "om_3",
       },
       { id: "dm-4", session: "dm", role: "assistant", content: text("No id"), at: 403, turn: "d2" },
+      // A task's report the recorder said as a prompt: no platform id, no sender.
+      {
+        id: "transcript-message:channel:feishu:oc_p2p:d3:user",
+        session: "dm",
+        role: "user",
+        content: text("<task_events>"),
+        at: 404,
+        turn: "d3",
+      },
       {
         id: "th-1",
         session: "thread",
@@ -578,6 +587,12 @@ describe("Chats backfill", () => {
     expect(line("rome:dm-4")).toMatchObject({ sender_account_id: "bot", text: "No id" });
   });
 
+  it("leaves a system turn's prompt in a chat on a connection to its trace, after the said-prompts migration ran", () => {
+    // Every migration, 0182 included, ran before this backfill.
+    expect(line("rome:transcript-message:channel:feishu:oc_p2p:d3:user")).toBeUndefined();
+    expect(all("SELECT key FROM chat_messages WHERE key LIKE '%transcript-message%'")).toEqual([]);
+  });
+
   it("keeps where each account reaches a direct message and a thread", () => {
     expect(
       all(
@@ -611,7 +626,7 @@ describe("Chats backfill", () => {
 
   it("leaves a fork's rows its own and every legacy row in place", () => {
     expect(line("fork-in")).toBeUndefined();
-    expect(all("SELECT count(*) AS n FROM rome_agent_messages")).toEqual([{ n: 17 }]);
+    expect(all("SELECT count(*) AS n FROM rome_agent_messages")).toEqual([{ n: 18 }]);
     expect(all("SELECT name FROM sqlite_master WHERE name LIKE 'legacy_chat%'")).toEqual([]);
     expect(all("SELECT name FROM sqlite_temp_master WHERE name LIKE 'legacy_chat%'")).toEqual([]);
   });

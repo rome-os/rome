@@ -112,12 +112,17 @@ struct MessageSender: Codable, Hashable, Sendable {
         var name: String?
     }
 
-    /// `automated`, `guardian` or `visitor`.
+    /// `automated`, `guardian`, `visitor` or `participant`.
     var kind: String?
     /// For `automated`: `agent`, `app`, `routine` or null.
     var sourceType: String?
     var name: String?
     var onBehalfOf: OnBehalfOf?
+    /// For `participant`: their account on the chat's platform.
+    var accountId: String?
+    /// For `participant`: `guardian` or `member` when the account is the
+    /// team's, absent for anyone else.
+    var team: String?
 }
 
 extension ChatMessage {

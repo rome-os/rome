@@ -45,6 +45,24 @@ describe("AccountProfiles", () => {
     ]);
   });
 
+  it("learns the sender's picture from the message, keeps it when a later one shows none, and takes only https", async () => {
+    profiles.heard(inbound({ senderAvatarUrl: "https://cdn.example/ada.png" }));
+    await settle();
+    profiles.heard(inbound({ senderDisplayName: "Ada L" }));
+    profiles.heard(inbound({ senderId: "1002", senderAvatarUrl: "javascript:alert(1)" }));
+    await settle();
+
+    expect(
+      await repo.profilesOf([
+        { platform: "telegram", id: "1001" },
+        { platform: "telegram", id: "1002" },
+      ]),
+    ).toEqual([
+      { displayName: "Ada L", handle: "ada", avatarUrl: "https://cdn.example/ada.png" },
+      { displayName: "Ada", handle: "ada", avatarUrl: null },
+    ]);
+  });
+
   it("learns nothing from an outbound message, a message with no sender or account, or a blank name", async () => {
     profiles.heard(inbound({ direction: "outbound" }));
     profiles.heard(inbound({ senderId: "" }));

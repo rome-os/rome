@@ -33,6 +33,7 @@ import type { SessionRecords } from "../sessions/session-records.js";
 import {
   approvalCardNeedle,
   type EnsureRomeSessionInput,
+  type ConnectionSpeaker,
   type InterruptedTurn,
   type MessagePageCursor,
   type MessagePageOptions,
@@ -298,12 +299,23 @@ export class ChatsWebChatRepository extends WebChatRepository {
    */
   protected override writeTraceBatch(input: TraceBatch, now = new Date()): number {
     const said = input.transcriptMessages ?? [];
-    const inChat = said.flatMap((message) => {
-      const standing = this.standingOf(message.sessionId);
-      return standing ? [{ message, standing }] : [];
+    const standings = said.map((message) => this.standingOf(message.sessionId));
+    // A chat on a connection holds only what was said on its platform, and
+    // what Rome said there. A turn's prompt there was recorded as it arrived,
+    // or was Rome's own input, such as a task's report: that one stays in the
+    // trace and is said by nobody (docs/domains/chats.md#message).
+    const unsaid = said.filter((message, i) => {
+      const platform = standings[i]?.place.chat.platform;
+      return message.role === "user" && platform !== undefined && platform !== WEBCHAT_PLATFORM;
     });
-    if (inChat.length === 0) return super.writeTraceBatch(input, now);
-    const own = said.filter((message) => !inChat.some((line) => line.message === message));
+    const inChat = said.flatMap((message, i) => {
+      const standing = standings[i];
+      return standing && !unsaid.includes(message) ? [{ message, standing }] : [];
+    });
+    if (inChat.length === 0 && unsaid.length === 0) return super.writeTraceBatch(input, now);
+    const own = said.filter(
+      (message) => !unsaid.includes(message) && !inChat.some((line) => line.message === message),
+    );
     // Prompt, trace, answer, at the times the base class gives them.
     const sayAll = (role: "user" | "assistant", at: Date) => {
       for (const { message, standing } of inChat) {
@@ -1070,12 +1082,18 @@ export class ChatsWebChatRepository extends WebChatRepository {
   override async getConnectionSpeakers(
     sessionId: string,
     ids: readonly string[],
-  ): Promise<Map<string, { accountId: string; name: string | null }>> {
+  ): Promise<Map<string, ConnectionSpeaker>> {
     if (ids.length === 0) return new Map();
     // Said on the platform by a person, not by an agent or the account the
     // session answers as.
-    const rows = this.db.all<{ id: string; account_id: string; name: string | null }>(sql`
-      SELECT m.key AS id, m.sender_account_id AS account_id, m.sender_name AS name
+    const rows = this.db.all<{
+      id: string;
+      platform: string;
+      account_id: string;
+      name: string | null;
+    }>(sql`
+      SELECT m.key AS id, c.platform AS platform, m.sender_account_id AS account_id,
+        m.sender_name AS name
       FROM rome_sessions s
       JOIN ${CHATS} c ON c.id = s.chat_id AND c.platform != ${WEBCHAT_PLATFORM}
       JOIN ${CHAT_MESSAGES} m ON m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
@@ -1086,7 +1104,10 @@ export class ChatsWebChatRepository extends WebChatRepository {
         AND m.key IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
     `);
     return new Map(
-      rows.map((row) => [row.id, { accountId: row.account_id, name: row.name }] as const),
+      rows.map(
+        (row) =>
+          [row.id, { platform: row.platform, accountId: row.account_id, name: row.name }] as const,
+      ),
     );
   }
 

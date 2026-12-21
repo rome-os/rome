@@ -259,6 +259,7 @@
   },
   "senderParticipant": "Someone",
   "senderGuardian": "Guardian",
+  "senderOutside": "On {{platform}}, not on your team",
   "inputState": {
     "queued": "Waiting to be included",
     "submitted": "Sending to agent",

@@ -38,6 +38,9 @@ export interface MessageSender {
   readonly name?: string;
   /** The sender's handle on the platform, such as a username. */
   readonly handle?: string;
+  /** The picture the platform shows for the sender, as a URL. Absent where
+   *  the platform does not tell. */
+  readonly avatarUrl?: string;
   /** The platform says a bot account said it, as with a Discord webhook.
    *  Absent where the platform does not tell. */
   readonly isBot?: boolean;

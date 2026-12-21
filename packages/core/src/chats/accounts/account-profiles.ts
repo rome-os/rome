@@ -67,7 +67,8 @@ export class AccountProfiles {
   }
 
   /**
-   * Learn what an inbound message's sender called themselves. The sender is on
+   * Learn what an inbound message's sender called themselves, and the picture
+   * the platform showed for them. The sender is on
    * the platform of the account the message arrived on, so a message that
    * names no account, such as one on a channel Rome serves itself, teaches
    * nothing. A platform an address book fills
@@ -79,17 +80,23 @@ export class AccountProfiles {
   heard(
     message: Pick<
       ChannelMessage,
-      "account" | "direction" | "senderId" | "senderDisplayName" | "senderUsername"
+      | "account"
+      | "direction"
+      | "senderId"
+      | "senderDisplayName"
+      | "senderUsername"
+      | "senderAvatarUrl"
     >,
   ): void {
     if (message.direction !== "inbound" || !message.senderId || !message.account) return;
     const displayName = notAnId(named(message.senderDisplayName), message.senderId);
     const handle = named(message.senderUsername);
-    if (!displayName && !handle) return;
+    const avatarUrl = picture(message.senderAvatarUrl);
+    if (!displayName && !handle && !avatarUrl) return;
     const { platform } = message.account;
     if (this.booked.has(platform)) return;
     this.repo
-      .fromMessage({ platform, id: message.senderId }, { displayName, handle, avatarUrl: null })
+      .fromMessage({ platform, id: message.senderId }, { displayName, handle, avatarUrl })
       .catch((err) => {
         log.warn("could not record a sender's profile", {
           platform,
@@ -160,4 +167,14 @@ function notAnId(name: string | null, senderId: string): string | null {
 function named(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed ? trimmed : null;
+}
+
+/** `value` when it is an https URL, the only kind a client loads as a picture. */
+function picture(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    return new URL(value).protocol === "https:" ? value : null;
+  } catch {
+    return null;
+  }
 }

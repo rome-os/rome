@@ -90,6 +90,7 @@ holds<
     | "senderId"
     | "senderDisplayName"
     | "senderUsername"
+    | "senderAvatarUrl"
     | "text"
     | "attachments"
     | "timestamp"

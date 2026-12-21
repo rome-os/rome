@@ -2006,16 +2006,18 @@ final class DemoBackend: RomeBackend {
             ]
         }
         // A Discord channel: its people's messages, each by who said it there.
-        let said = { (id: String, name: String, text: String, minutes: Double) -> ChatMessage in
+        let said = { (id: String, name: String, team: String?, text: String, minutes: Double) -> ChatMessage in
             var message = ChatMessage(id: id, sessionId: Self.discordChatID, role: "user", content: self.json([.object(["type": .string("text"), "content": .string(text)])]), createdAt: RomeDate.string(Date.now.addingTimeInterval(-minutes * 60)))
-            message.sender = MessageSender(kind: "participant", name: name)
+            message.sender = MessageSender(kind: "participant", name: name, accountId: "discord:\(name.lowercased())", team: team)
             return message
         }
         messages[Self.discordChatID] = [
-            said("d1", "Ann", demoText("@Rome 看看 1 月 12 号去东京的机票有没有低于 900 美元的？", "@Rome can you check whether Tokyo flights on Jan 12 dropped below $900?"), 30),
+            said("d1", "Ann", nil, demoText("@Rome 看看 1 月 12 号去东京的机票有没有低于 900 美元的？", "@Rome can you check whether Tokyo flights on Jan 12 dropped below $900?"), 30),
             agent(demoText("好，我查一下 1 月 12 号的票价。", "On it, checking Jan 12 fares now."), at: .now.addingTimeInterval(-29 * 60), session: Self.discordChatID),
-            said("d3", "Ben", demoText("19 号回来我也可以", "Returning Jan 19 works for me too"), 20),
+            said("d3", "Ben", nil, demoText("19 号回来我也可以", "Returning Jan 19 works for me too"), 20),
             agent(demoText("1 月 12 号有两班直飞低于 900 美元：ZIPAIR 742 美元，United 886 美元。19 号回程的话 ZIPAIR 多 40 美元。", "Two nonstops are under $900 on Jan 12: ZIPAIR at $742 and United at $886. Coming back on Jan 19 adds $40 to the ZIPAIR fare."), at: .now.addingTimeInterval(-4 * 60), session: Self.discordChatID),
+            said("d5", "Mei", "member", demoText("ZIPAIR 可以，能帮我们订连座吗？", "ZIPAIR works for me. Can we hold seats together?"), 3),
+            said("d6", "Rome Demo", "guardian", demoText("四个人都订 ZIPAIR，我来付。", "Book ZIPAIR for all four, I'll cover it"), 2),
         ]
         // The weather's question and answer sit between the trip's messages.
         // The last word is the guardian's reply to the hotel message, with its quote.

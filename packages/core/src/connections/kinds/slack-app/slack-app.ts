@@ -37,6 +37,7 @@ import {
   type SlackMember,
   SlackWorkspaceUnknown,
   slackMessage,
+  slackPicture,
   type SlackWireMessage,
 } from "./message.js";
 import { SlackReadGate } from "./read-gate.js";
@@ -130,17 +131,13 @@ function accountLinkOf(value: unknown): SlackAppAccountLink | null | "invalid" {
     !SLACK_ID.test(raw.account.id)
   )
     return "invalid";
-  const picture = raw.account.picture;
   return {
     personId: raw.personId,
     teamId: raw.team_id,
     userId: raw.account.id,
     name: typeof raw.account.name === "string" && raw.account.name ? raw.account.name : null,
-    // Only a picture Slack hosts, so nothing else is ever loaded from it.
-    avatarUrl:
-      typeof picture === "string" && /^https:\/\/[a-z0-9.-]+\.slack-edge\.com\//.test(picture)
-        ? picture
-        : null,
+    // Only a picture Slack hosts.
+    avatarUrl: slackPicture(raw.account.picture),
   };
 }
 
@@ -236,6 +233,7 @@ export function messageOf(
       accountId: kept.senderId,
       ...(kept.senderDisplayName !== undefined ? { name: kept.senderDisplayName } : {}),
       ...(kept.senderUsername !== undefined ? { handle: kept.senderUsername } : {}),
+      ...(kept.senderAvatarUrl !== undefined ? { avatarUrl: kept.senderAvatarUrl } : {}),
       ...(viaApp ? { viaApp } : {}),
       ...(installation ? { installation } : {}),
     },
@@ -408,6 +406,7 @@ export class SlackAppAdapter {
       ...said,
       ...(name.displayName ? { senderDisplayName: name.displayName } : {}),
       ...(name.username ? { senderUsername: name.username } : {}),
+      ...(name.avatarUrl ? { senderAvatarUrl: name.avatarUrl } : {}),
       raw: payload,
       // A thread lives inside its conversation's chat. The reply finds the
       // thread from the id of the message it answers.
