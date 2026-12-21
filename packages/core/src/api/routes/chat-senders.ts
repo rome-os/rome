@@ -172,13 +172,13 @@ export async function resolveConnectionSenders(
     if (!who) continue;
     // A name the platform holds, else the one this message or another of the
     // account's showed, else its handle, else its id, so two people with no
-    // name still read apart.
-    const platformName =
-      who.displayName ??
-      shownOf(speaker) ??
-      shownByAccount.get(key) ??
-      who.handle ??
-      speaker.accountId;
+    // name still read apart. A Discord name may be a server's nickname, which
+    // the profile keeps for whichever server spoke last, so there the name
+    // this chat recorded comes first.
+    const inChat = shownOf(speaker) ?? shownByAccount.get(key) ?? null;
+    const named =
+      speaker.platform === "discord" ? (inChat ?? who.displayName) : (who.displayName ?? inChat);
+    const platformName = named ?? who.handle ?? speaker.accountId;
     senders.set(messageId, {
       kind: "participant",
       accountId: speaker.accountId,

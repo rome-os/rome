@@ -213,14 +213,15 @@ describe("resolveConnectionSenders", () => {
     expect(senders.get("2")).toEqual({
       kind: "participant",
       accountId: "m-1",
-      name: "Eric D",
+      // On Discord, the name this chat recorded.
+      name: "eric_on_discord",
       avatarUrl: "https://cloud.example/eric.png",
       team: "member",
     });
     expect(senders.get("3")).toEqual({
       kind: "participant",
       accountId: "p-1",
-      name: "Ana",
+      name: "ana_on_discord",
       avatarUrl: "https://cdn.example/p-1.png",
     });
     // No profile yet: the name the message showed, and no picture.
@@ -269,5 +270,28 @@ describe("resolveConnectionSenders", () => {
       ]),
     );
     expect([unnamed.get("4")?.name, unnamed.get("5")?.name]).toEqual(["T_A/U_1", "T_A/U_3"]);
+  });
+
+  it("keeps a Discord server's nickname to its own chat, whatever another server put in the profile", async () => {
+    const deps = { db: testDb.db, settingsRepo: { get: async () => null } } as never;
+    // Server B spoke last: the profile holds its nickname.
+    await new AccountProfilesRepository(testDb.db).fromMessage(
+      { platform: "discord", id: "d-1" },
+      { displayName: "Nick in B", handle: "dee", avatarUrl: "https://cdn.example/d-1.png" },
+    );
+    const inA = await resolveConnectionSenders(
+      deps,
+      new Map([["1", { platform: "discord", accountId: "d-1", name: "Nick in A" }]]),
+    );
+    expect(inA.get("1")).toMatchObject({
+      name: "Nick in A",
+      avatarUrl: "https://cdn.example/d-1.png",
+    });
+    // A message that recorded no name reads by the profile's.
+    const unnamed = await resolveConnectionSenders(
+      deps,
+      new Map([["2", { platform: "discord", accountId: "d-1", name: "d-1" }]]),
+    );
+    expect(unnamed.get("2")?.name).toBe("Nick in B");
   });
 });
