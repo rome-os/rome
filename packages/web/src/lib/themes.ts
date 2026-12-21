@@ -26,6 +26,13 @@
  * The scale — every primitive name and why the values are what they are — is
  * documented in `docs/ui/primitive-token/color-primitives.md`.
  *
+ * The native apps keep their own copies of the Ember theme's colors, and
+ * nothing checks that the copies agree: iOS `Palette` in
+ * `ios/Rome/Design/Theme.swift`, and Android's
+ * `android/app/src/main/java/cc/romeos/mobile/ui/Theme.kt`, which copies iOS.
+ * A change to Ember's palette or mapping changes the matching iOS and Android
+ * color in the same PR, unless the PR says why a platform keeps its own value.
+ *
  * To add a theme, append a definition here. Nothing else changes: the picker,
  * the CSS injection, and the no-flash bootstrap are all data-driven.
  *

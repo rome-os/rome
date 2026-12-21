@@ -3,6 +3,15 @@ import UIKit
 
 /// The design's color tokens. Each one has a light and a dark value, taken
 /// from the design boards (Ember theme). OKLCH values were converted to sRGB.
+///
+/// Each platform keeps its own copy of Rome's colors, and nothing checks
+/// that the copies agree: this enum, the web's Ember theme in
+/// `packages/web/src/lib/themes.ts`, and Android's
+/// `android/app/src/main/java/cc/romeos/mobile/ui/Theme.kt`, which copies
+/// this enum. A color changed here changes in those two files in the same
+/// PR, unless the PR says why a platform keeps its own value. `bg` is also
+/// repeated in `Assets.xcassets/LaunchBackground.colorset` and
+/// `RomeWidget/AppsWidget.swift`.
 enum Palette {
     static let bg = dynamic(0xF4F3EF, 0x0B0907)
     static let sheet = dynamic(0xF4F3EF, 0x120F0D)
