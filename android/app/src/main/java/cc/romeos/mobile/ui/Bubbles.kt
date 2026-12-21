@@ -87,7 +87,11 @@ fun TimeLine(at: Instant) {
     }
 }
 
-/** The guardian's message: a bubble on the right, with the photos it sent above it and the Concierge's mark on the bubble's corner. */
+/**
+ * The guardian's message: a bubble on the right, with the photos it sent above it and the
+ * Concierge's mark on the bubble's corner. In a chat on a connection, anyone's said on its
+ * platform, under their name.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, onSendAgain: () -> Unit) {
@@ -106,6 +110,17 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
     val hasBubble = hasUserBubble(words, row.quote != null, files.isNotEmpty())
     // 56 dp clear of the row's start, as on iOS.
     Column(Modifier.fillMaxWidth().padding(start = 56.dp), horizontalAlignment = Alignment.End) {
+        // Someone said it on a chat on a connection's platform: their name over the first of their messages.
+        row.sender?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
+            )
+        }
         Box(Modifier.notePress(press)) {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (images.isNotEmpty()) {

@@ -308,6 +308,10 @@
     <string name="status_tidyingUp">整理上下文…</string>
     <string name="just_now">刚刚</string>
     <string name="new_topic_chat">新的话题聊天</string>
+    <string name="channels">频道</string>
+    <string name="channel_chat_note">大家在 %1$s 上和 Rome 对话。请在那里回复。</string>
+    <string name="channel_chat_their_platform">原平台</string>
+    <string name="channel_chat_unreachable">这个聊天的账号已不再连接，仍可阅读记录。</string>
     <string name="older">更早</string>
     <string name="archived">已归档</string>
     <string name="expanded">已展开</string>

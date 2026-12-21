@@ -54,6 +54,8 @@ sealed interface Row {
         /** The Concierge's mark on it: its status (👀, ⚠️) or its reaction. */
         val mark: String?,
         val quote: Quote?,
+        /** Someone said it on a chat on a connection's platform: their name, over the first of their messages in a row. */
+        val sender: String? = null,
     ) : Row
     data class AgentText(
         override val key: String,
@@ -148,6 +150,8 @@ object Transcript {
 
         val rows = mutableListOf<Row>()
         var lastAt: Instant? = null
+        // Who said the last message on the platform, so a run of theirs is named once.
+        var speaker: String? = null
         for ((index, message) in messages.withIndex()) {
             // A Chat holds no automated messages; what answers them still shows.
             if (concierge && message.isAutomated) continue
@@ -187,7 +191,12 @@ object Transcript {
                             // A provider failure card says why its turn did not run: no failed send, no ⚠️.
                             val carded = message.turnId in cardedTurns
                             val state = if (carded) SendState.Sent else sendState(message.inputState)
-                            Row.UserText(key, message.id, text, uploads, state, if (concierge) mark(message, carded) else null, shows)
+                            // Said on the platform: its marks are the platform's own, and a run of one person's is named once.
+                            val account = if (message.saidOnPlatform) message.sender?.accountId ?: message.sender?.name else null
+                            val named = message.sender?.name?.takeIf { account != null && account != speaker && it.isNotBlank() }
+                            speaker = account
+                            val mark = if (concierge && account == null) mark(message, carded) else null
+                            Row.UserText(key, message.id, text, uploads, state, mark, shows, named)
                         } else {
                             Row.AgentText(key, message.id, part.text, shows, Position.Single)
                         }

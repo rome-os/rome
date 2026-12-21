@@ -107,6 +107,20 @@ class ChatSettingsSessionTest {
         assertEquals("""{"name":"Trip 2"}""", sent.single())
     }
 
+    @Test fun aChatOnAConnectionKeepsItsPlatformsName() {
+        reads.add("""{"name":"plans","workingFolders":[],"notes":"","canChangeInstructions":true,"fixedName":true}""")
+        val workspace = workspace()
+        workspace.openChatSettings(ChatSettingsRequest("c1"))
+        val session = workspace.chatSettings.value!!
+        waitFor { session.state.value.loaded != null }
+        assertTrue(session.keepsName())
+        session.setName("renamed")
+        session.setNotes("Ask first")
+        session.save()
+        waitFor { workspace.chatSettings.value == null }
+        assertFalse(sent.single().contains("name"))
+    }
+
     @Test fun aConflictKeepsThePageWithWhatChangedElsewhere() {
         val workspace = workspace()
         val request = ChatSettingsRequest("c1", main = true)

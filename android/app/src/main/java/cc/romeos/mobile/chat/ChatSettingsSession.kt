@@ -92,9 +92,12 @@ class ChatSettingsSession(
 
     fun setPicking(open: Boolean) = _state.update { it.copy(picking = open) }
 
+    /** The chat keeps its name: as asked, or a chat on a connection's, as the instance says. */
+    fun keepsName(s: State = _state.value): Boolean = request.keepsName || s.loaded?.fixedName == true
+
     /** What Save would send now; null until the settings are read. */
     fun update(s: State = _state.value) = s.loaded?.let {
-        ChatSettingsChanges.update(it, keepsName = request.keepsName, name = s.name.trim(), folders = s.folders, notes = s.notes, removed = s.removed)
+        ChatSettingsChanges.update(it, keepsName = keepsName(s), name = s.name.trim(), folders = s.folders, notes = s.notes, removed = s.removed)
     }
 
     /** Whether closing now drops edits: any change Save would send, valid to send or not. */
@@ -102,7 +105,7 @@ class ChatSettingsSession(
 
     fun canSave(s: State = _state.value): Boolean {
         val update = update(s) ?: return false
-        return !s.saving && (request.keepsName || s.name.trim().isNotEmpty()) && !update.isEmpty &&
+        return !s.saving && (keepsName(s) || s.name.trim().isNotEmpty()) && !update.isEmpty &&
             ChatSettingsChanges.length(s.notes) <= ChatSettingsChanges.NOTES_MAX
     }
 
