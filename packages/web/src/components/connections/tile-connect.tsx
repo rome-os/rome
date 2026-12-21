@@ -209,7 +209,10 @@ export function TileConnect({
     clicked.current = true;
     setBlockedPage(null);
     setStarted(true);
-    setup.start(again);
+    // Never forced: the server answers a start from the same person with the
+    // setup already running, so a click after a reload picks that one up.
+    // Only the dialog's Try again starts over.
+    setup.start(false);
   };
   // Closes the tile at once, even when the setup is already gone. The cancel
   // goes around the runner, so its late answer cannot land on a next Connect.

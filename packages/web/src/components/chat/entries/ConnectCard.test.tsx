@@ -548,7 +548,7 @@ describe("ConnectCard for a Rome connection", () => {
     await waitFor(() => expect(notices()).toHaveLength(1));
   });
 
-  it("fixes a broken account as Settings does, starting over", async () => {
+  it("fixes a broken account as Settings does", async () => {
     broken = true;
     fresh = OAUTH;
     routes[`POST ${START}`] = () => ({
@@ -565,10 +565,10 @@ describe("ConnectCard for a Rome connection", () => {
 
     await waitFor(() =>
       expect(calls.find((call) => call.key === `POST ${START}`)?.body).toMatchObject({
-        force: true,
         chatId: "concierge",
       }),
     );
+    expect(calls.find((call) => call.key === `POST ${START}`)?.body).not.toHaveProperty("force");
   });
 
   it("takes up the setup once the list reads again, for a card drawn when it could not", async () => {
@@ -632,10 +632,10 @@ describe("ConnectCard for a Rome connection", () => {
     expect(screen.queryByText("Connected")).toBeNull();
     await waitFor(() =>
       expect(calls.find((call) => call.key === `POST ${other}`)?.body).toMatchObject({
-        force: true,
         chatId: "concierge",
       }),
     );
+    expect(calls.find((call) => call.key === `POST ${other}`)?.body).not.toHaveProperty("force");
   });
   it("starts the service's Composio sign-in when Rome's own connection beside it works", async () => {
     working = true;

@@ -178,8 +178,6 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       settle(next);
     };
     const handle = setInterval(() => void tick(), POLL_MS);
-    // Fetch once immediately when we (re-)attach to an unseen setup.
-    if (!state) void tick();
     return () => {
       cancelled = true;
       clearInterval(handle);
