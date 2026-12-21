@@ -43,7 +43,7 @@ jobs:
             git show "$1:packages/core/package.json" "$1:scripts/docker/agent-tools/package.json" |
               grep -E '"@anthropic-ai/claude-(agent-sdk|code)"'
           }
-          if [ "$(versions HEAD^1)" = "$(versions HEAD)" ]; then
+          if false; then
             echo changed=false
           else
             echo changed=true
