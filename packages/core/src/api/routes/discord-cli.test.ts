@@ -2,20 +2,18 @@ import { describe, expect, it, rs } from "@rstest/core";
 import type { ConnectionApiResult } from "../../apps/platform-requests.js";
 import type { ConnectionState } from "../../connections/types.js";
 import { CredentialRejected } from "../../connections/errors.js";
-import { anotherAccountKey } from "../../connections/setup/manager.js";
 import type { ApiDeps } from "../deps.js";
 import { discordCliRoutes } from "./discord-cli.js";
 
 const SETUP_KEYS = {
-  placeholder: "discord",
-  another: anotherAccountKey("discord"),
+  new: "discord",
   existing: "discord-1",
 } as const;
 
 function appWith(
   execute?: (request: unknown) => Promise<ConnectionApiResult>,
   opts: {
-    activeSetup?: "placeholder" | "another" | "existing";
+    activeSetup?: "new" | "existing";
     botState?: ConnectionState;
   } = {},
 ) {
@@ -77,8 +75,7 @@ describe("Discord CLI loopback broker routes", () => {
   });
 
   it.each([
-    "placeholder",
-    "another",
+    "new",
     "existing",
   ] as const)("reports an in-progress %s Discord setup as not paired", async (activeSetup) => {
     const response = await appWith(undefined, { activeSetup }).request("/_internal/discord/auth");

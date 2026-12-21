@@ -588,19 +588,57 @@ describe("SetupManager over the registry's mailbox", () => {
     }
   });
 
-  it("ends a setup started by kind when the kind's own account is disconnected", async () => {
+  it("connects a new connection by kind, which a kind that holds one takes only while it holds none", async () => {
     const { db, registry, mgr, kind } = pasteRegistry();
     try {
-      const first = await mgr.start({ connectionKind: kind }, "bot");
-      await mgr.provideInput(first.cid, { token: "abc" });
+      // Two people connect the kind while it holds none.
+      const one = await mgr.start({ connectionKind: kind }, "bot", { startedBy: "a" });
+      const other = await mgr.start({ connectionKind: kind }, "bot", { startedBy: "b" });
+      expect(mgr.state(one.cid)).toEqual({ status: "cancelled" });
+      await mgr.provideInput(other.cid, { token: "abc" });
       const [connection] = registry.find(kind);
-      const byKind = await mgr.start({ connectionKind: kind }, "bot");
-      await registry.disconnect(connection!.id, {
-        disconnecting: () => mgr.endSetupsOf(connection!.id),
+
+      // A start by kind is a new connection, not a fix of the one held.
+      await expect(mgr.start({ connectionKind: kind }, "bot")).rejects.toThrow(
+        /already has a .* connection\. Fix it, or disconnect it first\./,
+      );
+      // Fixing it names it.
+      const fix = await mgr.start({ connectionKind: kind, connectionId: connection!.id }, "bot");
+      await mgr.provideInput(fix.cid, { token: "def" });
+      expect(registry.find(kind)).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("refuses the grant of a new connection when the kind came to hold one after its start", async () => {
+    const { db, registry, mgr, kind } = pasteRegistry();
+    try {
+      const fix = registry.getDescriptor(kind)!;
+      fix.severalAccounts = true;
+      const first = await mgr.start({ connectionKind: kind }, "bot", { startedBy: "a" });
+      // Another way in, such as a second Rome window keyed apart, while the
+      // kind still holds none: only the grant can tell.
+      fix.severalAccounts = false;
+      await registry.giveGrant(
+        kind,
+        undefined,
+        "bot",
+        {
+          material: { token: "first" },
+          expiresAt: "never",
+        },
+        undefined,
+        { newConnection: true },
+      );
+
+      const outcome = await mgr.provideInput(first.cid, { token: "second" });
+
+      expect(outcome?.state).toEqual({
+        status: "failed",
+        reason: expect.stringMatching(/already has a .* connection/),
       });
-      expect(mgr.state(byKind.cid)).toEqual({ status: "cancelled" });
-      await mgr.provideInput(byKind.cid, { token: "late" });
-      expect(registry.find(kind)).toEqual([]);
+      expect(registry.find(kind)).toHaveLength(1);
     } finally {
       db.close();
     }

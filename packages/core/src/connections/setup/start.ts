@@ -19,11 +19,10 @@ export type SetupStartOutcome =
 
 /**
  * Starts the setup for `grant` of what `idOrKind` addresses, or re-attaches to
- * the one running there. `idOrKind` is a connection id, or a connection kind
- * the guardian never connected; with `another`, a kind that offers several
- * accounts, for a new one. `force` cancels a live setup and starts a fresh
- * one. A connection a failed removal left behind is removed first and refused,
- * so no setup connects into its old account.
+ * the one running there. `idOrKind` is a connection id, to fix that
+ * connection, or a connection kind, to connect a new one. `force` cancels a
+ * live setup and starts a fresh one. A connection a failed removal left behind
+ * is removed first and refused, so no setup connects into its old account.
  */
 export async function startConnectionSetup(
   deps: {
@@ -37,7 +36,6 @@ export async function startConnectionSetup(
     idOrKind: string;
     grant: string;
     force?: boolean;
-    another?: boolean;
     /** The Rome Cloud account of the person who pressed Connect. */
     startedBy?: string;
     /** The dashboard origin Connect was pressed on, where the OAuth callback
@@ -50,13 +48,9 @@ export async function startConnectionSetup(
   },
 ): Promise<SetupStartOutcome> {
   const { registry, manager } = deps;
-  const { idOrKind, grant, force = false, another = false, startedBy, returnOrigin } = request;
-  const target = resolveTarget(registry, idOrKind, another);
-  if (!target) {
-    return another
-      ? { status: "refused", code: 400, error: `"${idOrKind}" does not offer another account.` }
-      : { status: "refused", code: 404, error: "Unknown connection." };
-  }
+  const { idOrKind, grant, force = false, startedBy, returnOrigin } = request;
+  const target = resolveTarget(registry, idOrKind);
+  if (!target) return { status: "refused", code: 404, error: "Unknown connection." };
   if (!target.connectionId && !(await deps.offered(target.connectionKind))) {
     return { status: "refused", code: 404, error: "This kind of connection is not offered yet." };
   }
@@ -68,11 +62,7 @@ export async function startConnectionSetup(
   }
   // A deprecated kind connects no new account. The grant write refuses one
   // too; this answers before the guardian gives anything.
-  if (
-    descriptor.deprecated &&
-    !target.connectionId &&
-    (target.another || registry.find(target.connectionKind).length === 0)
-  ) {
+  if (descriptor.deprecated && !target.connectionId) {
     return {
       status: "refused",
       code: 409,
@@ -104,22 +94,9 @@ export async function startConnectionSetup(
   }
 }
 
-/** Resolve what a setup start addresses. `:id` is either a live connection id
- *  (carry the id AND its connection kind so the terminal write imports into THAT
- *  connection) or, for a never-connected connection kind, the bare connection kind — valid
- *  only when a descriptor is registered for it (placeholder; the write mints the
- *  row). With `another`, `:id` must name a connection kind that offers several
- *  accounts, and the write mints a new one. Null when none of these. */
-function resolveTarget(
-  registry: ConnectionRegistry,
-  id: string,
-  another: boolean,
-): SetupTarget | null {
-  if (another) {
-    return registry.getDescriptor(id)?.severalAccounts === true
-      ? { connectionKind: id, another: true }
-      : null;
-  }
+/** Resolve what a setup start addresses: a connection, by its id, or a
+ *  registered connection kind, for a new connection. Null when neither. */
+function resolveTarget(registry: ConnectionRegistry, id: string): SetupTarget | null {
   const conn = registry.all().find((c) => c.id === id);
   if (conn) return { connectionKind: conn.connectionKind, connectionId: conn.id };
   return registry.isRegistered(id) ? { connectionKind: id } : null;
