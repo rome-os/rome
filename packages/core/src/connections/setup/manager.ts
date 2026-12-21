@@ -120,7 +120,8 @@ interface Managed {
    *  redeem, which shares the OAuth primitive and would race the redemption
    *  already in flight. */
   ownedRedirectState?: string;
-  /** Who started this setup and from which chat: its latest start's. */
+  /** Who started this setup and from which chat: its first start's. A start
+   *  that joins it keeps this, so the chat it began in hears how it ended. */
   origin?: ConnectOrigin;
 }
 
