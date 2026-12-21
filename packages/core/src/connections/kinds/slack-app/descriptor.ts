@@ -14,8 +14,10 @@
 // reads go through the Worker (`kinds/slack-app/web-api.ts`).
 
 import type { ChatId } from "@rome-os/app-runtime";
+import { Effect } from "effect";
 import { z } from "zod";
 import { createLogger } from "../../../logger.js";
+import { makeFiberRuntime } from "../../actor/fibers.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { isSlackCredentialError, SlackApiError } from "../slack/slack.js";
 import {
@@ -41,6 +43,7 @@ import type {
 } from "../../types.js";
 
 const log = createLogger("slack-app");
+const runtime = makeFiberRuntime();
 
 export const SLACK_APP_KIND = "slack_app";
 
@@ -133,21 +136,6 @@ export interface SlackAppSetupDeps {
   holdSlackFrames?: () => () => void;
 }
 
-function wait(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) return reject(signal.reason);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 /** The workspace bound to this instance since `before` was listed: a new one,
  *  or one bound again by approving the app once more. */
 async function approved(
@@ -157,23 +145,24 @@ async function approved(
   signal: AbortSignal,
 ): Promise<SlackAppWorkspace> {
   const boundAt = new Map(before.map((workspace) => [workspace.teamId, workspace.boundAt]));
-  const until = Date.now() + approval.limitMs;
-  while (Date.now() < until) {
-    await wait(approval.pollMs, signal);
-    let now: SlackAppWorkspace[];
-    try {
-      now = await cloud.workspaces(signal);
-    } catch (error) {
-      if (signal.aborted || isSlackAppCredentialError(error)) throw error;
+  const poll = Effect.tryPromise(() => cloud.workspaces(signal)).pipe(
+    Effect.map((now) => now.find((w) => w.boundAt > (boundAt.get(w.teamId) ?? 0))),
+    Effect.catch(({ cause }) => {
+      if (isSlackAppCredentialError(cause)) return Effect.fail(cause);
       log.warn("slack app setup could not list workspaces; asking again", {
-        error: describe(error),
+        error: describe(cause),
       });
-      continue;
-    }
-    const added = now.find((workspace) => workspace.boundAt > (boundAt.get(workspace.teamId) ?? 0));
-    if (added) return added;
-  }
-  throw new Error("Slack was not added. Press Connect again when you are ready.");
+      return Effect.succeed(undefined);
+    }),
+    Effect.delay(approval.pollMs),
+    Effect.repeat({ until: (added) => added !== undefined }),
+    Effect.timeoutOrElse({
+      duration: approval.limitMs,
+      orElse: () =>
+        Effect.fail(new Error("Slack was not added. Press Connect again when you are ready.")),
+    }),
+  );
+  return (await runtime.runPromise(poll, { signal })) as SlackAppWorkspace;
 }
 
 /**

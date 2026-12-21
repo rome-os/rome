@@ -5,6 +5,7 @@
 // `kinds/slack/slack.ts`, so `isSlackCredentialError` reads them.
 
 import { cloudBearer } from "../../../instance/instance-identity.js";
+import { sleep } from "../../actor/fibers.js";
 import { SlackApiError } from "../slack/slack.js";
 import { type SlackMember, type SlackWireMessage, slackPicture } from "./message.js";
 import { SlackTooSoonError } from "./read-gate.js";
@@ -100,21 +101,6 @@ function retryAfterMs(response: Response): number {
   return Math.max(1_000, Number.isFinite(seconds) ? seconds * 1_000 : 1_000);
 }
 
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.reject(signal.reason);
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason);
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 /** What a call answers while this Rome can't sign in to Rome Cloud: a
  *  passing fault of its link to Rome Cloud, retried, never a refused Slack
  *  credential, since approving the app again in Slack would not fix it. */
@@ -190,7 +176,7 @@ export function createSlackAppWebApi(
         if (waitMs > SLACK_RATE_LIMIT_MAX_WAIT_MS) {
           throw new SlackApiError("ratelimited", `Slack asked Rome to wait ${waitMs}ms.`);
         }
-        await delay(waitMs, signal);
+        await sleep(waitMs, signal);
         continue;
       }
       return read(response);
