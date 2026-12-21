@@ -291,12 +291,18 @@ export class SetupManager {
     return managed.startedBy === startedBy ? managed.cid : null;
   }
 
-  /** Feed the guardian's answers to a setup awaiting input. */
-  provideInput(cid: string, answers: Record<string, string>): Promise<SetupInputOutcome> | null {
+  /** Feed the guardian's answers to a setup awaiting input. `step` is the
+   *  form they answer, as the state showing it numbered it. */
+  provideInput(
+    cid: string,
+    answers: Record<string, string>,
+    step?: number,
+  ): Promise<SetupInputOutcome> | null {
     const managed = this.#byCid.get(cid);
     if (!managed) return null;
-    // The form this answer was sent for: the one the setup shows as it arrives.
-    const asked = managed.session.asking;
+    // The form this answer was sent for: the one its sender names, else the
+    // one the setup shows as it arrives.
+    const asked = step ?? managed.session.asking;
     return this.#inTurn(managed, () => managed.session.provideInput(answers, asked));
   }
 

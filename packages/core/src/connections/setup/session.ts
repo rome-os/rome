@@ -79,6 +79,8 @@ export class SetupSession {
     reject: (err: unknown) => void;
   } | null = null;
   #terminal = false;
+  /** The number of the form or link the setup waits on, or last waited on. */
+  #asked = 0;
   /** The coroutine stands at a park: a form or link, a step's wait, or an end. */
   #parked = false;
   /** Its grant's turn took it: a cancel from then on finds it already past. */
@@ -126,11 +128,11 @@ export class SetupSession {
     return this.#terminal;
   }
 
-  /** The form or link the setup waits on now, by identity, or null. An
+  /** The number of the form or link the setup waits on now, or null. An
    *  answer passes the one its sender saw, and is refused once that one has
    *  passed. */
-  get asking(): object | null {
-    return this.#pending;
+  get asking(): number | null {
+    return this.#pending ? this.#asked : null;
   }
 
   /** Feed the guardian's answers to a coroutine suspended at `prompt`. Idempotent
@@ -138,14 +140,14 @@ export class SetupSession {
    *  (`accepted: false`) rather than mis-applied. Resolves once the coroutine has
    *  settled at its next stable state (which may be a re-prompt carrying a
    *  validation error, the next view, or a terminal state). */
-  provideInput(answers: Record<string, string>, asked?: object | null): Promise<SetupInputOutcome> {
+  provideInput(answers: Record<string, string>, asked?: number | null): Promise<SetupInputOutcome> {
     return this.#resume("input", answers, asked);
   }
 
   /** Feed the return-leg payload to a coroutine suspended at `redirect`. */
   provideReturn(
     payload: Record<string, string>,
-    asked?: object | null,
+    asked?: number | null,
   ): Promise<SetupInputOutcome> {
     return this.#resume("redirect", payload, asked);
   }
@@ -179,7 +181,7 @@ export class SetupSession {
   async #resume(
     kind: PendingKind,
     answers: Record<string, string>,
-    asked?: object | null,
+    asked?: number | null,
   ): Promise<SetupInputOutcome> {
     if (this.#terminal) {
       return { accepted: false, reason: "Setup already finished.", state: this.#state };
@@ -189,7 +191,7 @@ export class SetupSession {
       const reason = kind === "input" ? "Not awaiting input." : "Not awaiting a redirect return.";
       return { accepted: false, reason, state: this.#state };
     }
-    if (asked !== undefined && asked !== pending) {
+    if (asked !== undefined && asked !== this.#asked) {
       return { accepted: false, reason: "That step has passed.", state: this.#state };
     }
     const parked = this.#nextPark();
@@ -239,11 +241,12 @@ export class SetupSession {
     if (this.#abort.signal.aborted) return Promise.reject(new SetupAbortError());
     return new Promise<Record<string, string>>((resolve, reject) => {
       this.#pending = { kind, resolve, reject };
+      const step = ++this.#asked;
       const { error, ...rest } = form;
       this.#setState(
         error !== undefined
-          ? { status: "awaiting-input", form: rest, error }
-          : { status: "awaiting-input", form: rest },
+          ? { status: "awaiting-input", form: rest, error, step }
+          : { status: "awaiting-input", form: rest, step },
       );
       this.#park();
     });
@@ -254,6 +257,7 @@ export class SetupSession {
     if (this.#abort.signal.aborted) return Promise.reject(new SetupAbortError());
     return new Promise<Record<string, string>>((resolve, reject) => {
       this.#pending = { kind: "redirect", resolve, reject };
+      this.#asked += 1;
       this.#setState({ status: "awaiting-redirect", url });
       this.#park();
     });

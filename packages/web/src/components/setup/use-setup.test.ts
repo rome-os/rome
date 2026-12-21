@@ -81,6 +81,29 @@ describe("useSetup stale-state handling", () => {
     expect(onDone).toHaveBeenCalled();
   });
 
+  it("sends answers with the form they answer", async () => {
+    const form = { status: "awaiting-input", form: { fields: [] }, step: 3 };
+    const fetchMock = rs.spyOn(globalThis, "fetch");
+    fetchMock.mockImplementation(async (input) =>
+      String(input).endsWith("/input")
+        ? new Response(JSON.stringify({ accepted: true, state: { status: "cancelled" } }))
+        : new Response(JSON.stringify({ state: form }), { status: 200 }),
+    );
+    const { result } = renderHook(() =>
+      useSetup({ idOrKind: "telegram", grant: "bot", activeCid: "cid-1" }),
+    );
+    await waitFor(() => expect(result.current.state?.status).toBe("awaiting-input"));
+
+    act(() => result.current.submit({ token: "t" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/setups/cid-1/input",
+        expect.objectContaining({ body: JSON.stringify({ answers: { token: "t" }, step: 3 }) }),
+      ),
+    );
+  });
+
   it("cancels a new account's live setup when the card goes away", async () => {
     const started = JSON.stringify({
       cid: "cid-new",
@@ -89,7 +112,7 @@ describe("useSetup stale-state handling", () => {
     const fetchMock = rs.spyOn(globalThis, "fetch");
     fetchMock.mockImplementation(async () => new Response(started, { status: 200 }));
     const { result, unmount } = renderHook(() =>
-      useSetup({ idOrKind: "feishu", grant: "bot", another: true }),
+      useSetup({ idOrKind: "feishu", grant: "bot", cancelOnLeave: true }),
     );
     act(() => result.current.start());
     await waitFor(() => expect(result.current.cid).toBe("cid-new"));
@@ -128,7 +151,7 @@ describe("useSetup stale-state handling", () => {
       });
     });
     const { result, unmount } = renderHook(() =>
-      useSetup({ idOrKind: "feishu", grant: "bot", another: true }),
+      useSetup({ idOrKind: "feishu", grant: "bot", cancelOnLeave: true }),
     );
     act(() => result.current.start());
 
@@ -153,7 +176,7 @@ describe("useSetup stale-state handling", () => {
     const fetchMock = rs.spyOn(globalThis, "fetch");
     fetchMock.mockImplementation(async () => new Response(started, { status: 200 }));
     const { result, unmount } = renderHook(() =>
-      useSetup({ idOrKind: "feishu", grant: "bot", another: true }),
+      useSetup({ idOrKind: "feishu", grant: "bot", cancelOnLeave: true }),
     );
     act(() => result.current.start());
     await waitFor(() => expect(result.current.cid).toBe("cid-other"));

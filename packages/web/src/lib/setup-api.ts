@@ -77,7 +77,9 @@ export interface SetupDoneView {
 }
 
 export type SetupState =
-  | { status: "awaiting-input"; form: SetupForm; error?: string }
+  /** `step` numbers the forms and links of one setup, so an answer names
+   *  the form it answers. */
+  | { status: "awaiting-input"; form: SetupForm; error?: string; step: number }
   | { status: "awaiting-redirect"; url: string }
   | { status: "presenting"; view: SetupView }
   | { status: "done"; grant: SetupDoneView }
@@ -102,17 +104,15 @@ export interface SetupStart {
 export type SetupStartResult = { ok: true; start: SetupStart } | { ok: false; error: string };
 
 /** Start or re-attach a setup for one grant. `idOrKind` is the connection
- *  id, or the bare connection kind for a never-connected connection kind (the terminal
- *  grant mints the row). With `another`, `idOrKind` is the connection kind and
- *  the setup connects a new account of it. */
+ *  id, to fix it, or the connection kind, to connect a new one. */
 export async function startSetup(
   idOrKind: string,
   grant: string,
-  opts: { force?: boolean; another?: boolean } = {},
+  opts: { force?: boolean } = {},
 ): Promise<SetupStartResult> {
   return postSetupStart(
     `/api/connections/${encodeURIComponent(idOrKind)}/grants/${encodeURIComponent(grant)}/setup`,
-    { force: opts.force ?? false, ...(opts.another ? { another: true } : {}) },
+    { force: opts.force ?? false },
   );
 }
 
@@ -181,20 +181,25 @@ export type SetupInputResult =
   | { ok: true; outcome: SetupInputOutcome }
   | { ok: false; error: string };
 
-/** Submit the guardian's answers to a setup awaiting input. A non-accepted
- *  input (409, late/double delivery) still returns `ok: true` with the outcome
- *  so the caller can re-poll rather than treat it as a hard error. */
+/** Submit the guardian's answers to the form numbered `step`. An answer the
+ *  setup refuses (409: that form has passed, or the setup ended) still returns
+ *  `ok: true`, with how the setup stands now. */
 export async function submitSetupInput(
   cid: string,
   answers: Record<string, string>,
+  step: number,
 ): Promise<SetupInputResult> {
   const res = await fetch(`/api/setups/${encodeURIComponent(cid)}/input`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ answers }),
+    body: JSON.stringify({ answers, step }),
   });
   if (res.status === 404) {
     return { ok: false, error: "This setup is no longer active." };
+  }
+  if (!res.ok && res.status !== 409) {
+    const failed = (await res.json().catch(() => null)) as { error?: string } | null;
+    return { ok: false, error: failed?.error || "Failed to submit." };
   }
   const payload = (await res.json().catch(() => null)) as SetupInputOutcome | null;
   if (!payload) return { ok: false, error: "Failed to submit." };
