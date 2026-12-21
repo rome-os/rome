@@ -495,6 +495,13 @@
     }
   },
   "composer": {
+    "taskRunsAtHint": "由任务档位决定，要改请告诉 Concierge",
+    "taskRunsAtDepthHint": "{{depth}}档。要换档请告诉 Concierge",
+    "taskDepth": {
+      "quick": "快速",
+      "standard": "标准",
+      "deep": "深入"
+    },
     "placeholderDefault": "今天我能帮你做点什么?",
     "lockedByCard": "请先回答上方的卡片，再继续。",
     "placeholderInThread": "在回复串中发送消息",

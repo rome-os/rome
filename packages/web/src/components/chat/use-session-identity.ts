@@ -27,6 +27,13 @@ export interface SessionIdentity {
   isForkChat: boolean;
   /** Provider-reported effort of the session's last successful turn, or null when unknown. */
   reasoningEffort: string | null;
+  /**
+   * The effort the chat stores, which its turns run at, as a task chat stores
+   * its depth's; null when it takes the dashboard's.
+   */
+  savedReasoningEffort: string | null;
+  /** A task chat's depth, when its stored model and effort tell it. */
+  taskDepth: string | null;
   /** The session's locked agent, resolved to its owning app's label + icon. */
   pinnedAgentMention: AgentMention | null;
   /** ISO timestamp when the session was archived, or null when not archived. */
@@ -97,6 +104,8 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
   const [nextModel, setNextModel] = useState<string | null | undefined>(undefined);
   const [isForkChat, setIsForkChat] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState<string | null>(null);
+  const [savedReasoningEffort, setSavedReasoningEffort] = useState<string | null>(null);
+  const [taskDepth, setTaskDepth] = useState<string | null>(null);
   const [sessionName, setSessionName] = useState<string | null>(null);
   const [pinnedAgentMention, setPinnedAgentMention] = useState<AgentMention | null>(null);
   const [archivedAt, setArchivedAt] = useState<string | null>(null);
@@ -121,6 +130,8 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
       setNextModel(undefined);
       setIsForkChat(false);
       setReasoningEffort(null);
+      setSavedReasoningEffort(null);
+      setTaskDepth(null);
       setSessionName(null);
       setArchivedAt(null);
       setPinnedAt(null);
@@ -137,6 +148,8 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     setNextModel(undefined);
     setIsForkChat(false);
     setReasoningEffort(null);
+    setSavedReasoningEffort(null);
+    setTaskDepth(null);
     // Drop the previous session's identity so it never shows under the new id.
     setSessionName(null);
     setPinnedAgentMention(null);
@@ -155,6 +168,8 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setNextModel(session?.nextModel);
         setIsForkChat(!!session?.parentSessionId);
         setReasoningEffort(session?.reasoningEffort ?? null);
+        setSavedReasoningEffort(session?.savedReasoningEffort ?? null);
+        setTaskDepth(session?.taskDepth ?? null);
         setArchivedAt(session?.archivedAt ?? null);
         setPinnedAt(session?.pinnedAt ?? null);
         setForkable(!!session && isProjectChat(session.kind));
@@ -189,6 +204,8 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
           setNextModel(undefined);
           setIsForkChat(false);
           setReasoningEffort(null);
+          setSavedReasoningEffort(null);
+          setTaskDepth(null);
           setSessionName(null);
           setPinnedAgentMention(null);
           setArchivedAt(null);
@@ -227,6 +244,8 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setNextModel(session?.nextModel);
         setIsForkChat(!!session?.parentSessionId);
         setReasoningEffort(session?.reasoningEffort ?? null);
+        setSavedReasoningEffort(session?.savedReasoningEffort ?? null);
+        setTaskDepth(session?.taskDepth ?? null);
         setArchivedAt(session?.archivedAt ?? null);
         setPinnedAt(session?.pinnedAt ?? null);
         setForkable(!!session && isProjectChat(session.kind));
@@ -252,6 +271,10 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     setLargeModelSelection(shownSelection(session));
     setNextModel(session?.nextModel);
     setPinnedModel(pinnedModelOf(session));
+    if (session.savedReasoningEffort !== undefined) {
+      setSavedReasoningEffort(session.savedReasoningEffort);
+    }
+    if (session.taskDepth !== undefined) setTaskDepth(session.taskDepth);
   }, []);
 
   return {
@@ -262,6 +285,8 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     nextModel,
     isForkChat,
     reasoningEffort,
+    savedReasoningEffort,
+    taskDepth,
     pinnedAgentMention: presentationMode ? null : pinnedAgentMention,
     archivedAt,
     pinnedAt,

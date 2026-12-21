@@ -45,6 +45,14 @@ export interface ChatSession {
   nextModel?: string | null;
   /** Effort the session’s last successful turn ran with, in the provider’s own terms, when known. */
   reasoningEffort?: string | null;
+  /**
+   * The effort the chat stores, which every turn runs at whatever its message
+   * names, as a task chat stores its depth's. Null: the message's, else the
+   * dashboard's; absent from an older server.
+   */
+  savedReasoningEffort?: string | null;
+  /** A task chat's depth, quick, standard or deep, when its model and effort tell it. */
+  taskDepth?: string | null;
   projectName: string;
   projectPath?: string | null;
   /** Folder on a rome-node device the chat works in, set when the chat was created. */

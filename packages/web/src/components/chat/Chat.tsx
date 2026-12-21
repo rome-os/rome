@@ -216,7 +216,7 @@ import type {
   CreateTurnResponse,
   DoneEventData,
 } from "@/lib/chat-types";
-import { buildOptimisticUserText } from "@/lib/chat-helpers";
+import { buildOptimisticUserText, isReasoningEffort } from "@/lib/chat-helpers";
 import { isUpgradeUnderWay } from "@/lib/upgrade-under-way";
 import {
   parseSSEEvents,
@@ -247,6 +247,7 @@ import {
   type PostTurnResult,
   pinSession,
   renameSession,
+  readSession,
   updateSessionModel,
 } from "@/lib/chat-api";
 import { emitChatReconnected, emitSessionsChanged, useArchiveSession } from "@/lib/session-events";
@@ -755,6 +756,8 @@ export function Chat({
     pinnedModel,
     canChangeSettings,
     applySession,
+    savedReasoningEffort,
+    taskDepth,
   } = useSessionIdentity(mainSessionId);
   // A main chat, the signed-in person's or another owner's, is never archived
   // or deleted, so its menu offers neither.
@@ -801,6 +804,10 @@ export function Chat({
     },
     [mainSessionId, chatModelValue, t, applySession],
   );
+  // The open chat's own effort, when it stores one, as a task chat stores its
+  // depth's: every turn runs at it, so the menu shows it and takes no pick.
+  // The guardian asks the Concierge for another depth instead.
+  const chatEffort = isReasoningEffort(savedReasoningEffort) ? savedReasoningEffort : undefined;
   // "Back to default": the chat follows the default again, so the model
   // selector reads Auto and the hint goes.
   const followedDefault = useCallback(
@@ -2992,6 +2999,23 @@ export function Chat({
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(outputsChatId) });
     }
   }, [turnEnds, outputsChatId, queryClient]);
+  // A task's turn may come with a new depth from the Concierge: read the chat
+  // again, so its menus show what its next turn runs.
+  const mayHaveOwnEffort = savedReasoningEffort !== null || isTaskChat;
+  useEffect(() => {
+    if (turnEnds === 0 || !mainSessionId || !mayHaveOwnEffort) return;
+    // Only the latest read counts: an earlier one may answer after it.
+    let current = true;
+    readSession(mainSessionId).then(
+      (session) => {
+        if (current && session) applySession(session);
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [turnEnds, mainSessionId, mayHaveOwnEffort, applySession]);
   // Read through a ref, so the context stays the same object and the
   // memoized transcript does not draw again when the list or pane changes.
   const outputsLatest = useRef({ chatId: outputsChatId, open: outputsPane.open });
@@ -3696,6 +3720,21 @@ export function Chat({
                         showProjectSelector={!mainSessionId}
                         showModelSelector={!mainSessionId || chatModelPickable}
                         chatModelSelection={composerModelSelection}
+                        // A chat whose depth set its effort shows what its turns run on;
+                        // one that stores none, such as a task on another agent, keeps
+                        // the menus, whose effort its turns run at.
+                        taskRunsAt={
+                          mainSessionId && !sessionLoading && chatEffort
+                            ? {
+                                effort: chatEffort,
+                                model: nextModel ? modelDisplayName(nextModel) : undefined,
+                                depth: taskDepth,
+                              }
+                            : undefined
+                        }
+                        // Until the chat is read, its own effort is unknown: no pick
+                        // may go to the dashboard's in its place.
+                        effortLocked={Boolean(mainSessionId) && sessionLoading}
                         initialProjectName={initialProjectName}
                         initialDeviceFolder={initialDeviceFolder}
                         initialAgentMention={initialAgentMention}

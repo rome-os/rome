@@ -1523,7 +1523,15 @@ const chatSessions: ChatSession[] = [
     nextModel: "gpt-5.6-sol",
     reasoningEffort: "xhigh",
   },
-  { ...session("mock-chat-lisbon", "Lisbon flights"), triggerKind: "concierge", kind: "task" },
+  // A task the Concierge started at standard depth: its composer shows the
+  // task's own effort, not the dashboard's.
+  {
+    ...session("mock-chat-lisbon", "Lisbon flights"),
+    triggerKind: "concierge",
+    kind: "task",
+    savedReasoningEffort: "medium",
+    taskDepth: "standard",
+  },
   // A task chat that is still working, for the chat list's Tasks section.
   {
     ...session("mock-task-running", "Compare standing desks"),
