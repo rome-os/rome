@@ -1624,6 +1624,47 @@ describe("rotated material", () => {
     }
   });
 
+  it("tries a waiting save at once when Rome stops, and again while it stops", async () => {
+    let down = true;
+    const { ledger, close, refused } = ledgerFailingRotation(() => (down ? Infinity : 0), "");
+    let landed: Promise<void> = Promise.resolve();
+    try {
+      // The capability's stop waits for its save, as WhatsApp's flush does.
+      const fx = talkWithKit(() => landed);
+      const registry = new ConnectionRegistry({
+        repository: ledger,
+        backoff: { baseMs: 1_000, maxMs: 60_000 },
+      });
+      registry.register(fx.descriptor);
+      const conn = await registry.connect("fake-telegram");
+      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      rs.useFakeTimers();
+      landed = fx.kit().persist({ token: "rotated-1" });
+      // Five failed tries leave the next one 16 s away.
+      for (let tries = 1; tries <= 5; tries++) {
+        await rs.waitFor(() => expect(refused()).toBe(tries));
+        await rs.advanceTimersByTimeAsync(2 ** (tries - 1) * 1_000);
+      }
+      await rs.waitFor(() => expect(refused()).toBe(6));
+      let stopped = false;
+      void registry.stopAll().then(() => {
+        stopped = true;
+      });
+      await rs.waitFor(() => expect(refused()).toBe(7));
+      await rs.advanceTimersByTimeAsync(2_000);
+      down = false;
+      await rs.advanceTimersByTimeAsync(1_000);
+      expect(stopped).toBe(true);
+      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+        kind: "inline",
+        record: { token: "rotated-1" },
+      });
+    } finally {
+      rs.useRealTimers();
+      close();
+    }
+  });
+
   it("stops within 5s when the last rotated material never saves", async () => {
     const { ledger, close } = ledgerFailingRotation(() => Number.POSITIVE_INFINITY);
     try {

@@ -126,6 +126,15 @@ const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
+describe("the Slack app's grant, which rotates its key", () => {
+  // Kind contract: a kind whose capability rotates its material never renews.
+  it("never renews: a broken grant needs the same sign-in again", async () => {
+    await expect(descriptor().auth.renew({ material: MATERIAL, expiresAt: "never" })).resolves.toBe(
+      "needs-fix",
+    );
+  });
+});
+
 describe("connecting Rome's Slack app (R1)", () => {
   it("asks for Slack's link in the name of the person who started the setup", async () => {
     const c = cloud();

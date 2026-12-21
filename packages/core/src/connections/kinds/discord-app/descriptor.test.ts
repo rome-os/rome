@@ -79,6 +79,18 @@ describe("Rome's Discord bot connection", () => {
     ).rejects.toThrow("Discord is unavailable right now.");
   });
 
+  // Kind contract: a kind whose capability rotates its material never renews.
+  it("never renews, as its key rotates: a broken grant needs the same sign-in again", async () => {
+    const descriptor = createDiscordAppDescriptor({
+      cloud: cloud({}),
+      depositUrl: async () => null,
+      ...people,
+    });
+    await expect(descriptor.auth.renew({ material: {}, expiresAt: "never" })).resolves.toBe(
+      "needs-fix",
+    );
+  });
+
   it("answers as the guardian's Concierge with no chat rules, and lets go at the Worker on disconnect", async () => {
     const disconnect = rs.fn(async () => {});
     const descriptor = createDiscordAppDescriptor({

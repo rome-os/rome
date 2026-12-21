@@ -398,6 +398,7 @@ export class ConnectionRegistry {
   async stopAll(): Promise<void> {
     this.stopping = true;
     this.capabilityActivationPaused = true;
+    for (const conn of this.connections.values()) conn.hurrySaves();
     for (const conn of this.connections.values()) await conn.teardownAllAwaiting();
     await this.groups.stop();
     for (const conn of this.connections.values()) conn.stopped();
@@ -1556,6 +1557,14 @@ class ConnectionImpl implements Connection {
   /** Tear down every capability, AWAITING each instance's stop() drain (graceful
    *  shutdown, registry.stopAll). Mirrors teardownEpoch's bookkeeping but blocks
    *  on the transport drain. */
+  /** Rome starts to stop: a rotated save waiting out its backoff tries now,
+   *  and keeps trying while the capabilities stop, so a passing failure does
+   *  not become lost material. */
+  hurrySaves(): void {
+    this.stopping = true;
+    for (const save of this.rotatedSaves.values()) save.wake();
+  }
+
   async teardownAllAwaiting(): Promise<void> {
     for (const slot of this.slots.values()) {
       const epoch = slot.epoch;
@@ -1594,6 +1603,8 @@ class ConnectionImpl implements Connection {
     }
   }
 
+  /** Rome is stopping: a rotated save waits its shortest time between tries. */
+  private stopping = false;
   /** The save of rotated material still to land, one per credential's
    *  ticket, holding the latest material that credential's capability made. */
   private readonly rotatedSaves = new Map<
@@ -1654,6 +1665,7 @@ class ConnectionImpl implements Connection {
                 woken.then(() => {
                   woken = sleeping();
                 }),
+              () => this.stopping,
             ),
           )
           .finally(() => {
