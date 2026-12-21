@@ -4,6 +4,7 @@ import type { ActionRegistry, ActionResult } from "../../apps/actions/types.js";
 import { approvedSendId, type ApprovedSendOptions } from "../approved-send.js";
 import type { ConnectionRegistry } from "../registry.js";
 import { outlookReadSchema, outlookSendSchema, type OutlookResponse } from "./api.js";
+import { connectionRequiredError } from "../connection-required.js";
 
 export const OUTLOOK_READ_ACTION = "core:outlook_read";
 export const OUTLOOK_SEND_ACTION = "core:outlook_send";
@@ -38,6 +39,9 @@ function response(result: unknown, connectionId: string): ActionResult {
   return { status: "ok", data: { ...reply, connectionId } };
 }
 
+/** Outlook as a `connection_required` names it: Rome's Microsoft connection. */
+const OUTLOOK = { kind: "microsoft", service: "Outlook", connect: "connect_service" } as const;
+
 export function registerOutlookActions(
   actions: Pick<ActionRegistry, "register">,
   connections: Pick<ConnectionRegistry, "find" | "grantOf"> | undefined,
@@ -48,7 +52,7 @@ export function registerOutlookActions(
       name: OUTLOOK_READ_ACTION,
       type: "system",
       description:
-        "Read the mailbox of Rome's Outlook connection through Microsoft Graph. GET only: /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id}, /v1.0/me/mailFolders/{id}/messages, /v1.0/me/mailFolders/{id}/messages/delta. Query options: $select, $filter, $search, $top, $skip, $orderby, $count, and for the delta $deltatoken, $skiptoken and changeType. No modifying, moving, deleting or flagging mail, and no attachments. Returns connectionId for core:outlook_send; /v1.0/me returns the sender address (mail, else userPrincipalName). Calendar, contacts and other Graph APIs are not available. outlook_not_connected means Outlook is not connected, or not with read permission: ask the guardian to connect it, with connect_service kind microsoft (the Outlook card) where offered, else in Settings → Connections.",
+        "Read the mailbox of Rome's Outlook connection through Microsoft Graph. GET only: /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id}, /v1.0/me/mailFolders/{id}/messages, /v1.0/me/mailFolders/{id}/messages/delta. Query options: $select, $filter, $search, $top, $skip, $orderby, $count, and for the delta $deltatoken, $skiptoken and changeType. No modifying, moving, deleting or flagging mail, and no attachments. Returns connectionId for core:outlook_send; /v1.0/me returns the sender address (mail, else userPrincipalName). Calendar, contacts and other Graph APIs are not available. When Outlook is not connected, not with read permission, or broken, the error carries connection_required with what to do.",
       complexity: "simple",
       speed: "moderate",
       reliability: "high",
@@ -77,8 +81,10 @@ export function registerOutlookActions(
       if (found.length === 0)
         return {
           status: "error",
-          error:
-            "outlook_not_connected: Outlook is not connected. Ask the guardian to connect Outlook in Settings → Connections (connect_service kind microsoft, where offered).",
+          error: connectionRequiredError("outlook_not_connected", {
+            ...OUTLOOK,
+            state: "not_connected",
+          }),
         };
       if (found.length !== 1)
         return {
@@ -91,15 +97,21 @@ export function registerOutlookActions(
       if (!hasScope(scopes, "Mail.Read")) {
         return {
           status: "error",
-          error:
-            "outlook_not_connected: Outlook is connected without read permission. Ask the guardian to reconnect Outlook in Settings → Connections to grant it.",
+          error: connectionRequiredError("outlook_not_connected", {
+            ...OUTLOOK,
+            state: "missing_scope",
+            connect: "settings",
+          }),
         };
       }
       if (!found[0].act)
         return {
           status: "error",
-          error:
-            "outlook_connection_broken: Outlook connection is unavailable. Fix Outlook in Settings → Connections.",
+          error: connectionRequiredError("outlook_connection_broken", {
+            ...OUTLOOK,
+            state: "broken",
+            connect: "settings",
+          }),
         };
       const parsed = outlookReadSchema.safeParse(args);
       if (!parsed.success)
@@ -126,7 +138,7 @@ export function registerOutlookActions(
       name: OUTLOOK_SEND_ACTION,
       type: "system",
       description:
-        "Send one new plain-text message through Rome's Outlook connection, only after the guardian approves this exact From/To/Subject/Body on the approval card. First read /v1.0/me with core:outlook_read to get connectionId and the From address. To answer a message, send a new message to its sender with a matching subject; it is not threaded as an Outlook reply. No attachments, Cc, Bcc or drafts. Every invocation requires a fresh approval, including scheduled and nested calls. outlook_send_not_granted means the connection lacks send permission, and outlook_connection_broken that it is broken: ask the guardian to reconnect Outlook in Settings → Connections. outlook_connection_changed means the connectionId is stale: read /v1.0/me again and follow its answer. Never answer an error by sending from another mailbox.",
+        "Send one new plain-text message through Rome's Outlook connection, only after the guardian approves this exact From/To/Subject/Body on the approval card. First read /v1.0/me with core:outlook_read to get connectionId and the From address. To answer a message, send a new message to its sender with a matching subject; it is not threaded as an Outlook reply. No attachments, Cc, Bcc or drafts. Every invocation requires a fresh approval, including scheduled and nested calls. outlook_send_not_granted means the connection lacks send permission, and outlook_connection_broken that it is broken: both carry connection_required, which says to ask the guardian to reconnect Outlook in Settings → Connections. outlook_connection_changed means the connectionId is stale: read /v1.0/me again and follow its answer. Never answer an error by sending from another mailbox.",
       complexity: "simple",
       speed: "moderate",
       reliability: "high",
@@ -173,15 +185,21 @@ export function registerOutlookActions(
       if (!connection.act)
         return {
           status: "error",
-          error:
-            "outlook_connection_broken: The approved Outlook connection is unavailable. Reconnect Outlook in Settings → Connections. Nothing was sent.",
+          error: connectionRequiredError(
+            "outlook_connection_broken",
+            { ...OUTLOOK, state: "broken", connect: "settings" },
+            "Nothing was sent.",
+          ),
         };
       const scopes = (await connections.grantOf(connection.id))?.profile?.scopes;
       if (!hasScope(scopes, "Mail.Send") || !hasScope(scopes, "User.Read")) {
         return {
           status: "error",
-          error:
-            "outlook_send_not_granted: Outlook is connected, but without permission to send mail. Reconnect Outlook in Settings → Connections to grant sending. Nothing was sent.",
+          error: connectionRequiredError(
+            "outlook_send_not_granted",
+            { ...OUTLOOK, state: "missing_scope", connect: "settings" },
+            "It lacks permission to send mail. Nothing was sent.",
+          ),
         };
       }
       const approved = approvedSendId();

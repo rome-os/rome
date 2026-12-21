@@ -87,6 +87,21 @@ describe("connect_service", () => {
     expect(parseConnectServiceInput({ kind: "notion" })).toMatchObject({ ok: false });
     expect(parseConnectServiceInput({ kind: "github" })).toEqual({ ok: true, kind: "github" });
   });
+
+  it("takes a kind by its card's name or its connector toolkit, in any case", () => {
+    rs.stubEnv("SHOW_MICROSOFT_OAUTH", "1");
+    expect(parseConnectServiceInput({ kind: "Outlook" })).toEqual({ ok: true, kind: "microsoft" });
+    expect(parseConnectServiceInput({ kind: "outlook" })).toEqual({ ok: true, kind: "microsoft" });
+    // GitHub's two connections share the name: the card picks one.
+    expect(parseConnectServiceInput({ kind: "GitHub" })).toEqual({ ok: true, kind: "github" });
+    expect(parseConnectServiceInput({ kind: "github_app" })).toEqual({
+      ok: true,
+      kind: "github_app",
+    });
+    // A toolkit for a kind this Rome does not offer names nothing.
+    rs.stubEnv("SHOW_GOOGLE_OAUTH", "");
+    expect(parseConnectServiceInput({ kind: "gmail" })).toMatchObject({ ok: false });
+  });
 });
 
 describe("connect_service for a device kind", () => {

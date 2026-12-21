@@ -1,9 +1,11 @@
 // The header blocks an input opens with that a thread reads again only when
-// they change: the Concierge chat a turn runs in, whose chat it is, a topic
+// they change: the services Rome is connected to (core/connections-header.ts),
+// the Concierge chat a turn runs in, whose chat it is, a topic
 // chat's working folders, a Concierge chat's instructions and, in an app
 // chat, its app (concierge/service.ts `turnHeader`), and the dashboard's open
 // workspace (agent/domain/prompt.ts `buildWorkspaceContextSection`).
 export const STICKY_HEADERS: readonly string[] = [
+  "connections",
   "concierge_chat",
   "concierge_owner",
   "working_folders",

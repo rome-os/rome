@@ -1,29 +1,41 @@
-import type { RomeTool, WidgetDrawing } from "../agent/index.js";
+import type { RomeTool, RomeToolResult, WidgetDrawing } from "../agent/index.js";
 import {
   connectableKinds,
   connectCardRequest,
   connectCardToolOutput,
+  type ConnectCardSources,
   type DeviceKind,
-  type DeviceKindState,
+  parseConnectServiceInput,
 } from "../connections/connect-card.js";
+import { connectCardLabel } from "../connections/oauth/oauth-providers.js";
+
+/** The tool's name: the one way an agent asks the guardian to connect something. */
+export const CONNECT_SERVICE_TOOL = "connect_service";
+
+/** Names the tool had before. The Concierge's `connect_card` became this tool. */
+export const CONNECT_SERVICE_FORMER_NAMES = ["connect_account", "connect_card"];
 
 /**
  * A device kind's id is whatever its device chose, and an id such as `device`
  * reads as "connect a device", so the tool says what a device kind is and that
  * no card brings an offline device back.
  */
-const NOT_A_DEVICE =
+export const NOT_A_DEVICE =
   "A device kind turns on one capability, in the Rome app of a device that already reported it. " +
   "It never adds, pairs or wakes a device: when a device is offline or a call to it answers " +
   "`target_unavailable`, show no card and ask the guardian to bring that device online.";
 
 /**
- * The `kind` argument's description: each device kind with what its device
- * says it lets Rome do. It names no state or device, which change during a
- * session while its tools stay the same.
+ * The `kind` argument's description: the kinds Rome connects itself, and each
+ * device kind with what its device says it lets Rome do. It names no state or
+ * device, which change during a session while its tools stay the same.
  */
-function kindDescription(devices: readonly DeviceKind[]): string {
-  const base = "The kind of connection to connect.";
+export function kindDescription(devices: readonly DeviceKind[], more = ""): string {
+  const own = connectableKinds()
+    .filter((kind) => kind !== "github_app")
+    .map((kind) => `"${kind}" (${connectCardLabel(kind)})`)
+    .join(", ");
+  const base = `The kind of connection to connect: ${own}${more}. A name as Settings shows it, such as Gmail, works too.`;
   if (devices.length === 0) return base;
   const listed = devices
     .map((d) => `"${d.kind}" is ${d.label}${d.summary ? ` (${d.summary.replace(/\.$/, "")})` : ""}`)
@@ -31,77 +43,77 @@ function kindDescription(devices: readonly DeviceKind[]): string {
   return `${base} Device kinds, each one capability a device reported: ${listed}.`;
 }
 
+/** What `connect_service` reads to answer one call. */
+export type ConnectServiceSources = ConnectCardSources;
+
+function textResult(text: string, isError = false): RomeToolResult {
+  return { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) };
+}
+
+/**
+ * Answers one `connect_service` call for what Rome connects itself and the
+ * device kinds: the card, or why there is none. `widgetsShow` says whether the
+ * turn's place draws cards.
+ */
+export async function connectServiceCall(
+  args: unknown,
+  sources: ConnectServiceSources,
+  widgetsShow: boolean,
+): Promise<RomeToolResult> {
+  const request = await connectCardRequest(args, sources);
+  if (request.status === "refused") return textResult(request.error, true);
+  const output = connectCardToolOutput(request, widgetsShow);
+  return textResult(typeof output === "string" ? output : JSON.stringify(output));
+}
+
+/**
+ * The card for a device kind `kind` names, or null when it names none, for a
+ * session whose own `connect_service` connects the rest (the Concierge's).
+ */
+export function deviceConnect(
+  sources: ConnectServiceSources,
+  widgetsShow: boolean,
+): (kind: string) => Promise<RomeToolResult | null> {
+  return async (kind) => {
+    // Only a device kind's own id: a name such as "Calendar" may be a
+    // connector toolkit's too, which the session's own tool connects.
+    const parsed = parseConnectServiceInput({ kind }, sources.devices ?? []);
+    if (!parsed.ok || !parsed.device || parsed.device.kind !== kind) return null;
+    return connectServiceCall({ kind: parsed.kind }, sources, widgetsShow);
+  };
+}
+
 /**
  * `connect_service`, served with the session's own tools. Where the place
  * draws cards the turn waits on the connect card; elsewhere the model asks the
- * guardian to connect in Settings. A session with no speaker (a fork) keeps the
- * tool, so its catalog matches its source, and the handler refuses.
- * `devicesOnly` serves it for device kinds alone, beside a session's own card
- * for the kinds Rome connects itself (the Concierge's `connect_card`); with
- * no device kind reported, there is then no tool.
+ * guardian to connect in Settings. A kind that already works shows no card and
+ * the answer says so. A session with no speaker (a fork) keeps the tool, so its
+ * catalog matches its source, and the handler refuses. A session whose own
+ * tools carry `connect_service` (the Concierge's) gets none here.
  */
-export function connectServiceTools(input: {
-  widgets: WidgetDrawing;
-  hasSpeaker: boolean;
-  /** The device kinds devices reported, read when the session's tools are built. */
-  devices?: readonly DeviceKind[];
-  /**
-   * How a device kind stands for this turn when the tool is called: on the
-   * device the guardian asks from, when the turn has one, never on another.
-   */
-  deviceState?: (kind: string) => DeviceKindState | undefined;
-  /** The guardian's language, which a device card's words follow. */
-  language?: () => Promise<string | null>;
-  devicesOnly?: boolean;
-  /** Whether a connection of `kind` gives Rome access, working or broken. */
-  connected?: (kind: string) => boolean;
-}): RomeTool[] {
+export function connectServiceTools(
+  input: { widgets: WidgetDrawing; hasSpeaker: boolean } & ConnectServiceSources,
+): RomeTool[] {
   const widgetsShow = input.widgets === "card";
   const devices = input.devices ?? [];
-  if (input.devicesOnly && devices.length === 0) return [];
-  const kinds = [...(input.devicesOnly ? [] : connectableKinds()), ...devices.map((d) => d.kind)];
   return [
     {
-      name: "connect_service",
-      formerNames: ["connect_account"],
+      name: CONNECT_SERVICE_TOOL,
+      formerNames: CONNECT_SERVICE_FORMER_NAMES,
       endsTurn: widgetsShow,
-      description: input.devicesOnly
-        ? `Ask the guardian to connect a capability of one of their devices, such as Apple Health on an iPhone, through a card in the chat. Call it here, in this chat, before starting a task that reads a device, when they ask to connect one, or when a reply or a device says \`not_connected\` or \`live_off\`. It answers at once that a kind already works, with no card, so call it instead of asking whether a device is connected. Never show the card again for a kind whose card the guardian just answered. The card opens the device's own flow; whether the guardian connected it or dismissed the card comes back as the next turn. ${NOT_A_DEVICE}`
-        : `Ask the guardian to connect an account of a kind Rome connects itself, such as GitHub, Slack or Shopify, or a capability of one of their devices, such as Apple Health on an iPhone, through a card in the chat. Call it when a task needs one of these and it is not connected, or a call reports it is not connected. The card opens the provider's authorization page, or the device's own flow; whether the guardian connected it or dismissed the card comes back as the next turn. Where no card shows, ask the guardian to connect it in Settings › Connections.${devices.length > 0 ? ` ${NOT_A_DEVICE}` : ""}`,
+      description: `Ask the guardian to connect an account of a kind Rome connects itself, such as GitHub, Gmail or Shopify, or a capability of one of their devices, such as Apple Health on an iPhone, through a card in the chat. Call it when a task needs one of these that the \`<connections>\` header does not show as connected, or a call answers \`connection_required\` with \`connect\` \`connect_service\`. It answers at once, with no card, when the kind already works. The card opens the provider's authorization page, or the device's own flow; whether the guardian connected it or dismissed the card comes back as the next turn. Never show the card again for a kind whose card the guardian just answered. Where no card shows, ask the guardian to connect it in Settings › Connections.${devices.length > 0 ? ` ${NOT_A_DEVICE}` : ""}`,
       inputSchema: {
         type: "object",
         required: ["kind"],
         properties: {
-          kind: {
-            type: "string",
-            enum: kinds,
-            description: kindDescription(devices),
-          },
+          kind: { type: "string", description: kindDescription(devices) },
         },
       },
       handler: async (args) => {
         if (!input.hasSpeaker) {
-          return {
-            content: [{ type: "text", text: "connect_service is unavailable in a forked turn." }],
-            isError: true,
-          };
+          return textResult("connect_service is unavailable in a forked turn.", true);
         }
-        const request = await connectCardRequest(args, {
-          devices,
-          deviceState: input.deviceState,
-          language: input.language,
-          devicesOnly: input.devicesOnly,
-          connected: input.connected,
-        });
-        if (request.status === "refused") {
-          return { content: [{ type: "text", text: request.error }], isError: true };
-        }
-        const output = connectCardToolOutput(request, widgetsShow);
-        return {
-          content: [
-            { type: "text", text: typeof output === "string" ? output : JSON.stringify(output) },
-          ],
-        };
+        return connectServiceCall(args, input, widgetsShow);
       },
     },
   ];

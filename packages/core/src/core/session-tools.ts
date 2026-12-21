@@ -1,6 +1,7 @@
 import type { SessionActor } from "../access/session-actor.js";
-import type { RomeTool, TurnTier, WidgetDrawing } from "../agent/index.js";
+import type { RomeTool, RomeToolResult, TurnTier, WidgetDrawing } from "../agent/index.js";
 import type { NotifyLevel } from "../instance/notify-client.js";
+import type { DeviceKind } from "../connections/connect-card.js";
 import type { ThreadContext } from "./types.js";
 
 /** What a session-tools provider sees of the session it equips. */
@@ -28,6 +29,14 @@ export interface SessionToolContext {
   getTurnActor?(): SessionActor | undefined;
   /** What the running turn's tools may reach (docs/design/access.md). */
   getTurnTier?(): TurnTier;
+  /**
+   * The connect card for the device kind `kind` names, as `connect_service`
+   * answers it, or null when it names no device kind: for a session whose own
+   * `connect_service` connects the rest.
+   */
+  connectDevice?(kind: string): Promise<RomeToolResult | null>;
+  /** The device kinds `connectDevice` connects, for the tool to describe. */
+  connectDeviceKinds?: readonly DeviceKind[];
   /** Capture at tool-handler entry, before async setup. The sender refuses a changed source. */
   captureTaskInput?(): TaskInputSender;
 }

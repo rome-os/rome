@@ -9,6 +9,8 @@ const SHORT_ANSWER = 24;
 /** How a question card's answer reads folded: the answer when short, or that it was dismissed. */
 export function answerOutcome(t: TFunction<"chat">, output: Record<string, unknown>): string {
   if (output.dismissed === true) return t("concierge.ask.dismissed");
+  // A connect card's answer says the service is connected.
+  if (output.status === "connected") return t("concierge.ask.connected");
   // A stored answer carries `value`; what a card described as data sends
   // carries the picked `values` and the typed `text`.
   const values = (Array.isArray(output.answers) ? output.answers : [])

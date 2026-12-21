@@ -18,7 +18,6 @@ import {
   type ShopifyOAuthToken,
 } from "../../api/shopify-proxy.js";
 import {
-  SLACK_APP_CONNECT_HINT,
   SLACK_APP_NOT_READY,
   slackAppConnection,
   slackAppProxyCall,
@@ -27,7 +26,7 @@ import {
   buildProxyEndpoint,
   composioActionError,
   isRomeManagedToolkit,
-  romeManagedConnectHint,
+  romeManagedNotConnected,
   validateProxyEndpoint,
 } from "../../shared.js";
 
@@ -150,7 +149,10 @@ export function createAction(
       if (toolkit.toLowerCase() === SHOPIFY_TOOLKIT) {
         shopifyToken = await readShopifyOAuthToken();
         if (!shopifyToken) {
-          return { status: "error", error: romeManagedConnectHint(toolkit) };
+          return {
+            status: "error",
+            error: romeManagedNotConnected(toolkit, `${toolkit.toLowerCase()}_not_connected`),
+          };
         }
       }
 
@@ -183,7 +185,10 @@ export function createAction(
       if (toolkit.toLowerCase() === GITHUB_TOOLKIT) {
         const token = await readGithubOAuthToken();
         if (!token) {
-          return { status: "error", error: romeManagedConnectHint(toolkit) };
+          return {
+            status: "error",
+            error: romeManagedNotConnected(toolkit, `${toolkit.toLowerCase()}_not_connected`),
+          };
         }
         try {
           const res = await githubProxyCall({ token, endpoint, method, body, query, headers });
@@ -201,7 +206,12 @@ export function createAction(
       if (toolkit.toLowerCase() === SLACK_TOOLKIT) {
         const channels = deps.channelsService;
         const app = channels ? await slackAppConnection(channels) : null;
-        if (!channels || !app) return { status: "error", error: SLACK_APP_CONNECT_HINT };
+        if (!channels || !app) {
+          return {
+            status: "error",
+            error: romeManagedNotConnected(toolkit, "slack_not_connected"),
+          };
+        }
         if (!app.account) return { status: "error", error: SLACK_APP_NOT_READY };
         // A parameter can come in the path's query string as well as in
         // `query`; `query` wins a clash.

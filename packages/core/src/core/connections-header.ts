@@ -1,0 +1,147 @@
+// The `<connections>` header a Concierge or main-agent turn opens with: each
+// service Rome holds a connection to and how it stands, read from Rome's own
+// records, never by asking a provider. It is sticky (sticky-headers.ts): a
+// thread reads it again only when it changes. It is a hint for planning: the
+// result of the call that uses a service is what counts
+// (connections/connection-required.ts).
+
+import { createLogger } from "../logger.js";
+
+const log = createLogger("connections-header");
+
+/** One service the header lists. */
+export interface ListedService {
+  /** The name `connect_service` takes for it: a connection kind, or a connector toolkit's slug. */
+  kind: string;
+  /** Its name as Settings shows it. */
+  label: string;
+  state: "working" | "broken";
+  /** The account it reaches, as a person reads it. */
+  account?: string | null;
+  /** A service the Connector app connects through Composio. */
+  connector?: boolean;
+}
+
+/** What the header reads its services from. */
+export interface ConnectionsHeaderSources {
+  /** Rome's connections that give access, working or broken. */
+  connections(): Promise<ListedService[]>;
+  /**
+   * The connector's toolkits that are connected, as last read, without
+   * waiting for a read; null before the first read ends.
+   */
+  connectorServices?(): ListedService[] | null;
+}
+
+/** Keeps a value from closing or breaking out of its line. */
+function clean(text: string): string {
+  return text
+    .replace(/[\r\n]+/g, " ")
+    .replace(/</g, "‹")
+    .trim();
+}
+
+/** One line per service, working first, each in the order given. */
+export function connectionsBlock(
+  services: readonly ListedService[],
+  /** Whether the connector's toolkits were read; false lists none and says so. */
+  connectorRead = true,
+): string {
+  const ordered = [
+    ...services.filter((service) => service.state === "working"),
+    ...services.filter((service) => service.state === "broken"),
+  ];
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const service of ordered) {
+    const account = service.account ? clean(service.account) : "";
+    // Rome's own connection and a connector toolkit may share a kind (Notion).
+    const key = `${service.kind}\u0000${service.state}\u0000${account}\u0000${service.connector === true}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    lines.push(
+      [
+        `- ${clean(service.kind)}`,
+        clean(service.label),
+        service.state,
+        ...(account ? [account] : []),
+        ...(service.connector ? ["via connector"] : []),
+      ].join(" · "),
+    );
+  }
+  if (!connectorRead) lines.push("- connector toolkits: not read yet");
+  if (lines.length === 0) return "<connections/>";
+  return ["<connections>", ...lines, "</connections>"].join("\n");
+}
+
+/** The header for this turn, or null when no source can be read. */
+export async function readConnectionsHeader(
+  sources: ConnectionsHeaderSources,
+): Promise<string | null> {
+  const own = await sources.connections().catch((error: unknown) => {
+    log.warn("connections header not read", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  });
+  if (own === null) return null;
+  const connector = sources.connectorServices ? sources.connectorServices() : [];
+  return connectionsBlock([...own, ...(connector ?? [])], connector !== null);
+}
+
+/** What {@link registryServices} reads of Rome's connections. */
+export interface HeaderRegistry {
+  all(): readonly {
+    id: string;
+    connectionKind: string;
+    state(): "working" | "broken" | null;
+  }[];
+  getDescriptor(kind: string): {
+    label?: string;
+    unlisted?: boolean;
+    reviveProfile?(record: never): {
+      displayName?: string | null;
+      handle?: string | null;
+      email?: string | null;
+    };
+  } | null;
+  grantOf(id: string): Promise<{ profile?: unknown } | null>;
+}
+
+/**
+ * Rome's connections that give access, each with the account it reaches as
+ * Settings names it. A connection a disconnect kept with no access, and a kind
+ * Settings does not list, are left out.
+ */
+export async function registryServices(registry: HeaderRegistry): Promise<ListedService[]> {
+  const listed = await Promise.all(
+    registry.all().map(async (connection): Promise<ListedService | null> => {
+      const state = connection.state();
+      if (state === null) return null;
+      const descriptor = registry.getDescriptor(connection.connectionKind);
+      if (descriptor?.unlisted) return null;
+      const profile = descriptor?.reviveProfile
+        ? (await registry.grantOf(connection.id).catch(() => null))?.profile
+        : undefined;
+      // A stored profile its kind no longer reads names no account; the
+      // connection is still listed.
+      let display:
+        | { displayName?: string | null; handle?: string | null; email?: string | null }
+        | undefined;
+      try {
+        display = profile ? descriptor?.reviveProfile?.(profile as never) : undefined;
+      } catch {
+        display = undefined;
+      }
+      return {
+        kind: connection.connectionKind,
+        label: descriptor?.label ?? connection.connectionKind,
+        state,
+        account: display?.email ?? display?.handle ?? display?.displayName ?? null,
+      };
+    }),
+  );
+  return listed
+    .filter((service): service is ListedService => service !== null)
+    .sort((a, b) => a.kind.localeCompare(b.kind));
+}

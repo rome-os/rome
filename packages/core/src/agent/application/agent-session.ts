@@ -485,6 +485,13 @@ interface ManagerDeps {
    */
   stickyHeaders?: readonly string[];
   /**
+   * Header blocks a conversation turn of `agentName` opens with, before what
+   * its chat opens with, such as the services Rome is connected to. Read on
+   * every such turn that is not a subagent's or a limited tier's. Absent or
+   * null, none.
+   */
+  turnHeaders?: (turn: { agentName: string; romeSessionId: string }) => Promise<string | null>;
+  /**
    * Writes a renewal's handoff when the retired session cannot, says the chat
    * is tidying up while one is written, and reads what the successor's first
    * turn shows beside it. Absent, no renewal writes a handoff.
@@ -4490,6 +4497,21 @@ class AgentSessionImpl implements AgentSession {
       // The opener's own headers, which no one wrote, stand apart from the
       // prompt, so what the turn catches up on never wraps them.
       let settingsOpening = sink.opening ?? "";
+      // What Rome opens every turn of the agent with goes first, so it stays
+      // in the run of headers a thread reads again only when they change. A
+      // limited turn, a community account's or an outside event's, reads none:
+      // they hold what Rome is connected to, which that tier may not read.
+      const headers =
+        this.kind === "conversation" &&
+        !this.isSubagent &&
+        this.deps.turnHeaders &&
+        !(sink.tier && isLimitedTier(sink.tier))
+          ? await this.deps
+              .turnHeaders({ agentName: this.key.agentName, romeSessionId: sink.romeSessionId })
+              // A header that cannot be read leaves the turn as it was.
+              .catch(() => null)
+          : null;
+      if (headers) settingsOpening = settingsOpening ? `${headers}\n${settingsOpening}` : headers;
       // Headers the thread already read on an input of its own are left out.
       const stickyHeaders = this.isSubagent ? undefined : this.deps.stickyHeaders;
       if (stickyHeaders?.length) {

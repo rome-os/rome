@@ -93,8 +93,9 @@ export function cardMessagesOf(
   );
 }
 
-/** The answer a question card sent, as one line: its answers' values. */
+/** The answer a question card sent, as one line: its answers' values, or `connected` from a connect card. */
 function answerText(output: Record<string, unknown>): string {
+  if (output.status === "connected") return "connected";
   const answers = Array.isArray(output.answers) ? output.answers : [];
   return answers
     .map((entry) =>
