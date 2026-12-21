@@ -5,7 +5,7 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "@rstest/core";
 
 const MIGRATIONS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../drizzle/system");
-const TAG = "0181_drop_said_system_prompts";
+const TAG = "0182_drop_said_system_prompts";
 
 function migrationSql(tag: string): string[] {
   return readFileSync(join(MIGRATIONS_DIR, `${tag}.sql`), "utf8")
