@@ -12,13 +12,9 @@
 
 import type { GrantState, ProfileRecord, SecretRecord } from "./types.js";
 
-/**
- * The persisted form of a `Credential`. Inline custody stores the secret record
- * verbatim; external custody (`{ kind: "external" }`) stores no secret — the
- * live material comes from the scheme's `resolveExternal` resolver at rehydration.
- */
+/** The persisted form of a `Credential`: the secret record, verbatim. */
 export interface PersistedCredential {
-  material: { kind: "inline"; record: SecretRecord } | { kind: "external" };
+  material: { kind: "inline"; record: SecretRecord };
   expiresAt: Date | "never";
 }
 

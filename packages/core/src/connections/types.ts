@@ -214,11 +214,10 @@ export interface AuthState {
 
 /**
  * The credential record both sub-problems agree on. Opaque to
- * the runtime except for `expiresAt`. `material` may be a read-through resolver
- * for externally-custodied credentials (Composio's CLI session file).
+ * the runtime except for `expiresAt`.
  */
 export interface Credential {
-  material: SecretRecord | (() => Promise<SecretRecord>);
+  material: SecretRecord;
   expiresAt: Date | "never";
 }
 
@@ -254,12 +253,6 @@ export interface AuthScheme {
   /** Renew WITHOUT the guardian, if the scheme can; "needs-fix" is the honest
    *  answer for pasted tokens and pairing sessions. Required, not optional. */
   renew(cred: Credential): Promise<Credential | "needs-fix">;
-  /**
-   * External-custody resolver. When a rehydrated credential persisted
-   * as `{ kind: "external" }`, the registry re-wraps its live `material` with
-   * this resolver — rehydration must never grant.
-   */
-  resolveExternal?: () => Promise<SecretRecord>;
 }
 
 /** A live capability can remain unlocked while its provider transport is

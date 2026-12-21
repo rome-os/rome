@@ -5,7 +5,6 @@
 //   pasteTalk       — telegram-like: one pasted grant → Talker
 //   botAll          — discord-like: one pasted grant → talker+actor
 //   renewableAct    — github-like: one renewable grant → Actor (N renewals, then fix)
-//   externalCustody — Composio-like: scheme with resolveExternal; no secrets in ledger
 //
 // All factories produce plain objects — no singletons, safe to call per test.
 
@@ -221,7 +220,6 @@ export function makeFakeActorFactory(): FakeActorFactory {
  * A headless AuthScheme that:
  * - renew(): returns fresh credentials `successCount` times (decrements each
  *   call), then returns "needs-fix" forever. Pass Infinity to always renew.
- * - resolveExternal: optional, enables external-custody tests.
  */
 export interface FakeRenewableScheme extends AuthScheme {
   /** Number of remaining successful renewals (starts at the configured value). */
@@ -230,10 +228,7 @@ export interface FakeRenewableScheme extends AuthScheme {
   readonly materialHistory: SecretRecord[];
 }
 
-export function makeFakeRenewableScheme(opts?: {
-  successCount?: number;
-  resolveExternal?: () => Promise<SecretRecord>;
-}): FakeRenewableScheme {
+export function makeFakeRenewableScheme(opts?: { successCount?: number }): FakeRenewableScheme {
   let successCount = opts?.successCount ?? Number.POSITIVE_INFINITY;
   const materialHistory: SecretRecord[] = [];
 
@@ -253,8 +248,6 @@ export function makeFakeRenewableScheme(opts?: {
       materialHistory.push(material);
       return { material, expiresAt: "never" };
     },
-
-    ...(opts?.resolveExternal ? { resolveExternal: opts.resolveExternal } : {}),
   };
 
   return scheme;
@@ -463,72 +456,6 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
   });
 
   return { descriptor, actorFactory, userScheme, userCredential };
-}
-
-// Descriptor: externalCustody (Composio-like)
-//
-// A scheme with resolveExternal: the ledger must persist { kind: "external" }
-// (no secret material) and the registry re-wraps the material at rehydration
-// by calling resolveExternal instead of granting again.
-//
-// The fixture exposes the resolver spy so tests can verify it was called and
-// what material it produced.
-
-export interface ExternalCustodyFixture {
-  descriptor: ConnectionDescriptor;
-  actorFactory: FakeActorFactory;
-  scheme: FakeRenewableScheme;
-  /** The external material returned by resolveExternal on every call. */
-  externalMaterial: SecretRecord;
-  /** Number of times resolveExternal has been called. */
-  resolveExternalCallCount: () => number;
-  /** Valid credential for the "account" grant (already external-form). */
-  externalCredential: () => Credential;
-}
-
-export function makeExternalCustody(): ExternalCustodyFixture {
-  const actorFactory = makeFakeActorFactory();
-  const externalMaterial: SecretRecord = { apiKey: "composio-api-key" };
-  let resolveCount = 0;
-
-  const resolveExternal = async (): Promise<SecretRecord> => {
-    resolveCount++;
-    return { ...externalMaterial };
-  };
-
-  // The ledger must persist a resolver-backed credential as { kind: "external" }.
-  const scheme = makeFakeRenewableScheme({
-    successCount: 0, // cannot renew — always "needs-fix"
-    resolveExternal,
-  });
-
-  const descriptor: ConnectionDescriptor = {
-    connectionKind: "fake-composio",
-    grant: "account",
-    auth: scheme,
-    capabilities: {
-      actor: {
-        build(cred) {
-          return actorFactory.build(cred);
-        },
-      },
-    },
-  };
-
-  // An "external" form credential as the registry would restore it at rehydration.
-  const externalCredential = (): Credential => ({
-    material: resolveExternal,
-    expiresAt: "never",
-  });
-
-  return {
-    descriptor,
-    actorFactory,
-    scheme,
-    externalMaterial,
-    resolveExternalCallCount: () => resolveCount,
-    externalCredential,
-  };
 }
 
 // Descriptor: custodyGrant (github/slack-like OAuth provider)

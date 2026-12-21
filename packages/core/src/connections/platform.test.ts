@@ -47,9 +47,6 @@ describe("domainOfGrant", () => {
     expect(domainOfGrant(grant({ credential: inline({ appId: "a", domain: "lark" }) }))).toBe(
       "lark",
     );
-    expect(
-      domainOfGrant(grant({ credential: { material: { kind: "external" }, expiresAt: "never" } })),
-    ).toBe(undefined);
     expect(domainOfGrant(null)).toBeUndefined();
   });
 });

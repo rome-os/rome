@@ -41,8 +41,7 @@ export function romeCloudOAuth(opts: {
 }): AuthScheme {
   return {
     async renew(cred: Credential): Promise<Credential | "needs-fix"> {
-      const refreshToken =
-        typeof cred.material === "function" ? undefined : cred.material.refreshToken;
+      const refreshToken = cred.material.refreshToken;
       // Without a refresh path, a stale or refused bundle can only be replaced by
       // the guardian reconnecting.
       if (!opts.refresh || !refreshToken) return "needs-fix";

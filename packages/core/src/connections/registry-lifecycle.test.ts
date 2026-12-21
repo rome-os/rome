@@ -5,8 +5,6 @@
 //   Scenario 12 — Rehydration on DrizzleConnectionsRepository
 //   Scenario 13 — a capability's own state
 //   Extra: remove(id) stops instances and cascades the connection's grants
-//   Extra: externalCustody — ledger row kind "external", no secret, build
-//          receives resolver-produced material; also after rehydration.
 
 import { describe, it, expect, rs } from "@rstest/core";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -19,7 +17,6 @@ import {
   makeFakeTalker,
   makePasteTalk,
   makeRenewableAct,
-  makeExternalCustody,
   makeRecordingSleep,
 } from "./test-fixtures.js";
 import type { ConnectionsRepository } from "./repository.js";
@@ -384,151 +381,6 @@ describe("stopAll() awaits each transport drain", () => {
       expect(talker.state.stopResolved).toBe(0);
       await done;
       expect(talker.state.stopResolved).toBe(1);
-    } finally {
-      close();
-    }
-  });
-});
-
-// Extra: external custody fixture
-
-describe("external custody", () => {
-  it("ledger row has kind='external' with no secret material", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const { descriptor, externalCredential } = makeExternalCustody();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-composio");
-
-      // Import an external credential (function-valued material)
-      await registry.giveGrant(conn.connectionKind, conn.id, "account", externalCredential());
-
-      const grantRow = await ledger.grantOf(conn.id);
-      expect(grantRow).not.toBeNull();
-      expect(grantRow!.credential).not.toBeNull();
-      expect(grantRow!.credential!.material.kind).toBe("external");
-      // No secret material stored
-      const mat = grantRow!.credential!.material;
-      if (mat.kind === "external") {
-        // Type guard: external has no 'record' field
-        expect((mat as Record<string, unknown>)["record"]).toBeUndefined();
-      }
-    } finally {
-      close();
-    }
-  });
-
-  it("build() receives resolver-produced material (not the function itself)", async () => {
-    const { ledger, close } = makeLedger();
-    try {
-      const {
-        descriptor,
-        actorFactory,
-        externalMaterial,
-        externalCredential,
-        resolveExternalCallCount,
-      } = makeExternalCustody();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry.register(descriptor);
-      const conn = await registry.connect("fake-composio");
-
-      await registry.giveGrant(conn.connectionKind, conn.id, "account", externalCredential());
-
-      // Actor was built with the external credential
-      expect(actorFactory.instances).toHaveLength(1);
-      const actor = actorFactory.instances[0];
-      // The registry passes the raw credential (including function material)
-      // to build() — it does not resolve it. FakeActor records the credential
-      // on each invoke(), so invoke and check.
-      const act = conn.act;
-      expect(act).not.toBeNull();
-      await act!.invoke({ operation: "test" });
-
-      // The invocation creds should have the external resolver as material
-      expect(actor.state.invocations).toHaveLength(1);
-      const accountCred = actor.state.invocations[0].cred;
-      // The credential's material is the resolver function
-      expect(typeof accountCred.material).toBe("function");
-
-      // When resolved, it returns the external material
-      const resolved = await (
-        accountCred.material as () => Promise<import("./types.js").SecretRecord>
-      )();
-      expect(resolved).toMatchObject(externalMaterial);
-      expect(resolveExternalCallCount()).toBeGreaterThanOrEqual(1);
-    } finally {
-      close();
-    }
-  });
-
-  it("after rehydration (drizzle): external credential is re-wrapped with resolveExternal", async () => {
-    // Rehydration over the same db exercises the fromPersisted code path.
-    const { db, close } = createTestDb();
-    try {
-      const {
-        descriptor,
-        actorFactory: af1,
-        externalCredential,
-        externalMaterial,
-        resolveExternalCallCount,
-      } = makeExternalCustody();
-
-      // Registry A: connect + import external cred
-      const ledgerA = new DrizzleConnectionsRepository(db);
-      const registryA = new ConnectionRegistry({ repository: ledgerA });
-      registryA.register(descriptor);
-      const connA = await registryA.connect("fake-composio");
-      await registryA.giveGrant(connA.connectionKind, connA.id, "account", externalCredential());
-      const connAId = connA.id;
-
-      const rowBeforeReload = await ledgerA.grantOf(connAId);
-      expect(rowBeforeReload!.credential!.material.kind).toBe("external");
-
-      // Registry B: rehydrate
-      const ledgerB = new DrizzleConnectionsRepository(db);
-      const {
-        descriptor: desc2,
-        actorFactory: af2,
-        externalMaterial: em2,
-        resolveExternalCallCount: rc2,
-      } = makeExternalCustody();
-      const registryB = new ConnectionRegistry({ repository: ledgerB });
-      registryB.register(desc2);
-      await registryB.load();
-
-      const connB = registryB.get(connAId);
-      expect(connB).toBeDefined();
-      // Act should be unlocked (external cred was rehydrated)
-      expect(connB.act).not.toBeNull();
-      expect(connB.status().act).toEqual({ state: "unlocked" });
-
-      // The actor was built with an external-custody credential
-      expect(af2.instances).toHaveLength(1);
-
-      // Invoke to get the creds
-      await connB.act!.invoke({ operation: "rehydrated-op" });
-      const accountCred = af2.instances[0].state.invocations[0].cred;
-      expect(typeof accountCred.material).toBe("function");
-
-      // Resolved material matches
-      const resolved = await (
-        accountCred.material as () => Promise<import("./types.js").SecretRecord>
-      )();
-      expect(resolved).toMatchObject(em2);
-      expect(rc2()).toBeGreaterThanOrEqual(1);
-
-      // No grant was called (rehydration must not grant)
-      // The key invariant: resolveExternal was used, not grant
-      void af1;
-      void externalMaterial;
-      void resolveExternalCallCount;
     } finally {
       close();
     }
@@ -961,53 +813,6 @@ describe("disconnect takes back access at the platform", () => {
       expect(await ledger.grantOf(conn.id)).toBeNull();
       expect(custody.syncs).toHaveLength(syncsBefore);
     } finally {
-      close();
-    }
-  });
-
-  it("counts resolving the material in the 6s, and never calls the kind after", async () => {
-    const { ledger, close } = makeLedger();
-    const { descriptor, externalCredential } = makeExternalCustody();
-    let hang = false;
-    let resolveLate: (material: Record<string, string>) => void = () => {};
-    const resolveExternal = descriptor.auth.resolveExternal;
-    const taken: unknown[] = [];
-    const registry = new ConnectionRegistry({
-      repository: ledger,
-      backoff: { baseMs: 1, maxMs: 1 },
-    });
-    registry.register({
-      ...descriptor,
-      auth: {
-        ...descriptor.auth,
-        resolveExternal: () =>
-          hang
-            ? new Promise((resolve) => {
-                resolveLate = resolve;
-              })
-            : (resolveExternal?.() ?? Promise.resolve({})),
-      },
-      onDisconnect: async ({ material }) => {
-        taken.push(material);
-      },
-    });
-    try {
-      const conn = await registry.connect("fake-composio");
-      await registry.giveGrant(conn.connectionKind, conn.id, "account", externalCredential());
-      hang = true;
-      rs.useFakeTimers();
-
-      const ended = registry.disconnect(conn.id);
-      // Three tries of 6 s, 1 and 2 ms apart in this registry.
-      await rs.advanceTimersByTimeAsync(18_003);
-      expect(await ended).toEqual({ notTakenBack: "no answer within 6s" });
-      expect(registry.find("fake-composio")).toHaveLength(0);
-
-      resolveLate({ apiKey: "late" });
-      await rs.advanceTimersByTimeAsync(0);
-      expect(taken).toEqual([]);
-    } finally {
-      rs.useRealTimers();
       close();
     }
   });
