@@ -82,7 +82,7 @@ const KIND_OF: Record<Capability, CapabilityKind> = {
 /** Whether a setup may start, and the connection it grants into when one
  *  exists, or why it may not. */
 export type SetupAdmission =
-  | { admitted: true; into?: ConnectionId }
+  | { admitted: true }
   | { admitted: false; why: "gone" | "disconnecting" | "stuck" | "held" };
 
 /** How {@link ConnectionRegistry.giveGrant} writes. */
@@ -510,24 +510,23 @@ export class ConnectionRegistry {
    *  included ("held"). A start by id fixes that connection: an account a
    *  disconnect left behind is removed first, so a setup that names it is
    *  refused, and it connects again as a new one; "stuck" when that removal
-   *  fails. While Rome stops, no setup starts. Answers the connection the
-   *  setup grants into, when it fixes one. */
+   *  fails. While Rome stops, no setup starts. */
   async admitSetup(target: {
     connectionKind: string;
     connectionId?: ConnectionId;
   }): Promise<SetupAdmission> {
     if (this.stopping) throw new Error("Rome is stopping, so it changes no connection now.");
     if (!target.connectionId) {
-      return this.holding(target.connectionKind)
-        ? { admitted: false, why: "held" }
-        : { admitted: true };
+      const held = this.holding(target.connectionKind);
+      if (!held) return { admitted: true };
+      return { admitted: false, why: held.phase === "disconnecting" ? "disconnecting" : "held" };
     }
     const current = this.connections.get(target.connectionId);
     if (!current) return { admitted: false, why: "gone" };
     if (current.phase === "disconnecting") return { admitted: false, why: "disconnecting" };
     try {
       if (!(await isUnconnectedAccount(this, current))) {
-        return { admitted: true, into: current.id };
+        return { admitted: true };
       }
       this.removeInTurn(current);
     } catch (error) {
@@ -609,7 +608,12 @@ export class ConnectionRegistry {
         `${label(excluding.connectionKind)} is connected, and only one of it and ${label(connectionKind)} can be. Disconnect it in Settings → Connections first.`,
       );
     }
-    if (!connectionId && opts.newConnection && this.holding(connectionKind)) {
+    const beingDisconnected = new Error(
+      `${label(connectionKind)} is being disconnected. Connect it again once that finishes.`,
+    );
+    const held = !connectionId && opts.newConnection ? this.holding(connectionKind) : undefined;
+    if (held?.phase === "disconnecting") throw beingDisconnected;
+    if (held) {
       throw new Error(
         `This Rome already has a ${label(connectionKind)} connection. Fix it, or disconnect it first.`,
       );
@@ -641,9 +645,6 @@ export class ConnectionRegistry {
         conn = undefined;
       }
     }
-    const beingDisconnected = new Error(
-      `${label(connectionKind)} is being disconnected. Connect it again once that finishes.`,
-    );
     const minting = !conn;
     if (minting && !registered) {
       throw new Error(`no registered descriptor for connection kind "${connectionKind}"`);

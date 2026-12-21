@@ -92,7 +92,7 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
       if (!connectionId) return { admitted: true };
       if (disconnecting.has(connectionId)) return { admitted: false, why: "disconnecting" };
       return connected.some((c) => c.id === connectionId)
-        ? { admitted: true, into: connectionId }
+        ? { admitted: true }
         : { admitted: false, why: "gone" };
     },
     inGroup: (_kind, work) => {
@@ -580,6 +580,9 @@ describe("SetupManager over the registry's mailbox", () => {
       expect(await startConnectionSetup(deps, { idOrKind: kind, grant: "bot" })).toMatchObject({
         status: "refused",
         code: 409,
+        error: expect.stringMatching(
+          /is being disconnected\. Connect it again once that finishes\./,
+        ),
       });
       release();
       await disconnected;

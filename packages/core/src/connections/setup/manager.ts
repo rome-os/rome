@@ -84,7 +84,8 @@ export class NoSetupError extends Error {
 
 const REFUSED = {
   gone: () => "This account was disconnected. Connect it again from Connections.",
-  disconnecting: () => "This account is being disconnected. Connect it again once that finishes.",
+  disconnecting: (label: string) =>
+    `${label} is being disconnected. Connect it again once that finishes.`,
   stuck: () =>
     "Rome could not clear this disconnected account. Restart Rome, then connect it again.",
   held: (label: string) =>
@@ -114,10 +115,6 @@ export interface SetupStart {
 interface Managed {
   cid: string;
   target: SetupTarget;
-  /** The connection the setup grants into, decided at its start: the one it
-   *  names, or for a start by kind the kind's own. A disconnect of it ends
-   *  the setup. */
-  into?: string;
   grant: string;
   session: SetupSession;
   /** The Rome Cloud account of the person who started the setup. */
@@ -243,7 +240,6 @@ export class SetupManager {
       target,
       grant,
       session,
-      ...(admission.into ? { into: admission.into } : {}),
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       ...(opts.returnOrigin ? { returnOrigin: opts.returnOrigin } : {}),
       ...(opts.origin ? { origin: opts.origin } : {}),
@@ -256,7 +252,7 @@ export class SetupManager {
   /** In the turn of a disconnect of `connectionId`: end every setup on it. */
   endSetupsOf(connectionId: string): void {
     for (const managed of this.#byKey.values()) {
-      if (managed.into === connectionId && !managed.session.isTerminal) {
+      if (managed.target.connectionId === connectionId && !managed.session.isTerminal) {
         void this.#cancelManaged(managed);
       }
     }
