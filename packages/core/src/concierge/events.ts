@@ -48,9 +48,11 @@ interface ConnectionTurn {
 const DETAIL_EXCERPT_CHARS = 300;
 /**
  * The reasoning effort of a turn whose input is only task events, over the
- * Concierge's own low.
+ * Concierge's own low. Medium, not high: the task already did the thinking,
+ * and the relay reads its answer and retells it (concierge:baseline measures
+ * the relay's cost, latency and quality).
  */
-export const TASK_EVENTS_EFFORT = "high";
+export const TASK_EVENTS_EFFORT = "medium";
 const SETTLE_POLL_MS = 200;
 const SETTLE_TIMEOUT_MS = 10_000;
 
