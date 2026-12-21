@@ -1,9 +1,10 @@
-// Wire types of share links: turns of a chat, or one of its outputs, which
+// Wire types of share links: turns of a chat, or one of its outputs or project files, which
 // anyone with the link opens at `/share/<token>` without signing in. The
 // server is packages/core (api/routes/share.ts, webchat.ts, chat-outputs.ts)
 // and the clients are packages/web and the apps. Fields are only ever added.
 // docs/domains/chats.md#share-link
 
+import type { ChatOutputShareLink } from "./chat-outputs.js";
 import type { FileKind } from "./file-kinds.js";
 
 /** What a link opens: turns of a chat, or one file from its outputs. */
@@ -50,17 +51,19 @@ export interface SharedFilePayload {
 }
 
 /**
- * Why an output cannot be shared: its file is in memory, it is a shown copy
- * that does not name the file it copied, its file is gone or may not be
- * served, it is larger than the asset store takes, or its chat is on a
- * connection, which is read only on the dashboard.
+ * Why an output or a project file cannot be shared: its file is in memory, it
+ * is a shown copy that does not name the file it copied, its file is gone or
+ * may not be served, it is larger than the asset store takes, its chat is on
+ * a connection, which is read only on the dashboard, or a project file's
+ * links lead out of the projects folder.
  */
 export type OutputShareRefusal =
   | "memory"
   | "unknown_source"
   | "missing"
   | "too_large"
-  | "on_connection";
+  | "on_connection"
+  | "outside_projects";
 
 /**
  * `POST /chat/sessions/:id/outputs/:outputId/share`. A file has one live link:
@@ -83,4 +86,24 @@ export interface OutputShareResult {
 export interface OutputShareConflict {
   error: string;
   link: { id: string; url: string };
+}
+
+/**
+ * `POST /chat/sessions/:id/files/share`: a link to one project file, made from
+ * the chat whose Projects panel shows it, as an output's is. `path` is the
+ * file as the projects browser names it, `projects/<project>/<path>`. It
+ * answers as `POST …/outputs/:outputId/share` does.
+ */
+export interface ProjectFileShareRequest extends OutputShareRequest {
+  path: string;
+}
+
+/** `GET /chat/sessions/:id/files/share?path=`: what a project file's menu offers. */
+export interface ProjectFileShareState {
+  /** It may get a link now. */
+  shareable: boolean;
+  /** Why not, when it may not. */
+  reason: OutputShareRefusal | null;
+  /** Its live link, from any chat, or null. */
+  share: ChatOutputShareLink | null;
 }

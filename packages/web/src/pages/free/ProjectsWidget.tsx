@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { FileBrowserPage } from "@/components/file-browser-page";
 import { useResolvedSelection } from "@/components/file-browser/hooks/useResolvedSelection";
+import { useProjectFileShare } from "@/components/chat/outputs/use-output-share";
 import { getSession } from "@/lib/chat-api";
 import { updateProjectsSelection } from "./use-free-cells";
 import { projectsLocation } from "./widget-links";
@@ -14,6 +23,8 @@ interface ProjectsWidgetProps {
   placementId?: string;
   /** File or folder selected before the last reload, restored once on mount. */
   initialSelectedPath?: string;
+  /** The chat the panel sits beside, which its files are shared from. */
+  chatId?: string;
 }
 
 function useActiveProjectPath(): string | null {
@@ -36,6 +47,18 @@ function useActiveProjectPath(): string | null {
   return projectPath;
 }
 
+/** The chat this panel sits beside, which shares the files it shows. */
+const PanelChatContext = createContext<string | null>(null);
+
+/**
+ * The share link entries of the open file's ⋯ menu, shared from the chat this
+ * panel sits beside. Only here: the Projects page has no chat to share from.
+ * docs/domains/chats.md#share-link
+ */
+function useChatFileShare(path: string | null) {
+  return useProjectFileShare(useContext(PanelChatContext), path);
+}
+
 const PROJECTS_SLOT_ID = "projects";
 const PROJECTS_ROOT_SELECTION = { path: "projects", type: "directory" } as const;
 
@@ -43,6 +66,7 @@ export function ProjectsWidget({
   dragging,
   placementId,
   initialSelectedPath,
+  chatId,
 }: ProjectsWidgetProps) {
   const { t: tFiles } = useTranslation("files");
   const registry = useWorkspaceContextRegistry();
@@ -156,20 +180,23 @@ export function ProjectsWidget({
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
       <div className="min-h-0 flex-1">
-        <FileBrowserPage
-          apiBasePath="/api/projects"
-          embedded
-          externalSelection={externalSelection}
-          // Frozen at mount. A saved location is selected through
-          // `externalSelection` instead, so the root folder never flashes first.
-          initialSelectedFolderPath={restorePath === null ? "projects" : undefined}
-          logicalRootPath="projects"
-          onSelectionChange={handleSelectionChange}
-          rootLabel={tFiles("projects.rootLabel")}
-          rootPanelTrigger
-          searchPlaceholder={tFiles("projects.searchPlaceholder")}
-          sidebarHeading={tFiles("projects.title")}
-        />
+        <PanelChatContext.Provider value={chatId ?? null}>
+          <FileBrowserPage
+            apiBasePath="/api/projects"
+            embedded
+            externalSelection={externalSelection}
+            // Frozen at mount. A saved location is selected through
+            // `externalSelection` instead, so the root folder never flashes first.
+            initialSelectedFolderPath={restorePath === null ? "projects" : undefined}
+            logicalRootPath="projects"
+            onSelectionChange={handleSelectionChange}
+            rootLabel={tFiles("projects.rootLabel")}
+            rootPanelTrigger
+            searchPlaceholder={tFiles("projects.searchPlaceholder")}
+            sidebarHeading={tFiles("projects.title")}
+            useHostActions={useChatFileShare}
+          />
+        </PanelChatContext.Provider>
       </div>
       {!restored.settled && (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-surface">

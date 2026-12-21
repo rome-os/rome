@@ -14,6 +14,7 @@ import type {
   ExternalSelection,
   FileBrowserConfig,
 } from "./file-browser/store/types";
+import type { FileViewHeaderParts, HostFileActions } from "./file-browser/FileView";
 
 interface FileBrowserPageProps {
   apiBasePath: string;
@@ -54,6 +55,17 @@ interface FileBrowserPageProps {
    * already chose the file, as a chat's Outputs tab does.
    */
   singleFile?: boolean;
+  /**
+   * Draws the file's header in place of the browser's own, with the file's
+   * own parts: Save while it is edited, and History for the host's ⋯ menu.
+   * For a host that names the file itself, as a chat's Outputs tab does.
+   */
+  fileHeader?: (parts: FileViewHeaderParts) => ReactNode;
+  /**
+   * What the host adds to the open file's ⋯ menu, such as a chat's share
+   * link entries. A hook: pass the same one for the browser's lifetime.
+   */
+  useHostActions?: HostFileActions;
   sidebarHeading?: string;
   searchPlaceholder: string;
 }
@@ -76,6 +88,8 @@ export function FileBrowserPage({
   rootLabel,
   rootPanelTrigger = false,
   singleFile = false,
+  fileHeader,
+  useHostActions,
   sidebarHeading,
   searchPlaceholder,
 }: FileBrowserPageProps) {
@@ -157,6 +171,8 @@ export function FileBrowserPage({
         rootLabel={rootLabel}
         rootPanelTrigger={rootPanelTrigger}
         singleFile={singleFile}
+        fileHeader={fileHeader}
+        useHostActions={useHostActions}
         sidebarHeading={sidebarHeading}
         searchPlaceholder={searchPlaceholder}
         externalSelection={externalSelection}

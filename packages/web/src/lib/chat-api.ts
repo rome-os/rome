@@ -41,6 +41,7 @@ import type {
 import type { TraceSnapshot } from "@rome/api-types/trace-segments";
 import type {
   OutputShareResult,
+  ProjectFileShareState,
   ShareLinkSummary,
   SharedFilePayload,
 } from "@rome/api-types/shares";
@@ -1088,6 +1089,33 @@ export async function shareOutput(
       body: JSON.stringify({ update }),
     },
   );
+  return jsonOrThrow<OutputShareResult>(res);
+}
+
+/** What project file `path` (`projects/…`) offers to share from chat `chatId`. */
+export async function projectFileShareState(
+  chatId: string,
+  path: string,
+): Promise<ProjectFileShareState> {
+  const res = await fetch(
+    `/api/chat/sessions/${encodeURIComponent(chatId)}/files/share?path=${encodeURIComponent(path)}`,
+    { credentials: "include" },
+  );
+  return jsonOrThrow<ProjectFileShareState>(res);
+}
+
+/** Shares project file `path` from chat `chatId`, as `shareOutput` shares an output. */
+export async function shareProjectFile(
+  chatId: string,
+  path: string,
+  update: boolean,
+): Promise<OutputShareResult> {
+  const res = await fetch(`/api/chat/sessions/${encodeURIComponent(chatId)}/files/share`, {
+    method: "POST",
+    credentials: "include",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ path, update }),
+  });
   return jsonOrThrow<OutputShareResult>(res);
 }
 

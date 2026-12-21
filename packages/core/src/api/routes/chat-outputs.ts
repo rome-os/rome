@@ -1,4 +1,3 @@
-import { unlink } from "node:fs/promises";
 import { Readable } from "node:stream";
 import type { ChatOutputSource, ChatOutputsResponse } from "@rome/api-types/chat-outputs";
 import type {
@@ -6,9 +5,11 @@ import type {
   OutputShareRefusal,
   OutputShareRequest,
   OutputShareResult,
+  ProjectFileShareRequest,
+  ProjectFileShareState,
 } from "@rome/api-types/shares";
 import { IMAGE_THUMBNAIL_WIDTHS, imageThumbnailWidthOf } from "@rome/api-types/image-thumbnails";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { ChatOutputChanges } from "../../chats/outputs/changes.js";
 import { ChatOutputs, type OutputLiveLink } from "../../chats/outputs/chat-outputs.js";
 import { ChatOutputsRepository } from "../../chats/outputs/repository.js";
@@ -19,19 +20,8 @@ import {
   THUMBNAIL_IMAGE_TYPES,
 } from "../../assets/thumbnails.js";
 import { describeFile, parseRangeHeader } from "../../lib/file-browser-server.js";
-import {
-  AssetSourceError,
-  AssetTooLargeError,
-  type StoredAsset,
-  storeAssetFromPath,
-} from "../../assets/store.js";
-import { sha256OfFile } from "../../lib/file-hash.js";
-import {
-  newShareToken,
-  parseSharedFile,
-  removeSharedCopy,
-  sharedFileSnapshot,
-} from "../../webchat/shared-files.js";
+import { differsFromCopy } from "../../lib/file-hash.js";
+import { type FileShareOutcome, parseSharedFile, shareFile } from "../../webchat/shared-files.js";
 import { resolveWebchatProjectPath } from "../../webchat/projects.js";
 import { isChatOnConnection, ownerOf } from "../../webchat/owner.js";
 import { isConciergeChat } from "../../webchat/privacy.js";
@@ -261,6 +251,36 @@ export function chatOutputsRoutes(
     });
   });
 
+  /** The answer to a share request for the file named `name`, by what sharing it came to. */
+  const answerShare = (c: Context, outcome: FileShareOutcome, name: string) => {
+    switch (outcome.kind) {
+      case "shared":
+        return c.json(
+          {
+            id: outcome.id,
+            url: `/share/${outcome.id}`,
+            title: name,
+            updated: outcome.updated,
+          } satisfies OutputShareResult,
+          outcome.updated ? 200 : 201,
+        );
+      case "conflict":
+        return c.json(
+          {
+            error: "This file already has a share link",
+            link: { id: outcome.id, url: `/share/${outcome.id}` },
+          } satisfies OutputShareConflict,
+          409,
+        );
+      case "refused":
+        return refuse(c, outcome.reason);
+      case "retry":
+        return c.json({ error: "Try again" }, 409);
+    }
+  };
+  const refuse = (c: Context, reason: OutputShareRefusal) =>
+    c.json({ error: `This file cannot be shared (${reason})`, reason }, 422);
+
   // A link to one output's file: a copy of it as it is now, which anyone with
   // the link opens at /share/<token>. A file has one live link; sharing it
   // again gives that link a new copy when `update` says so, and answers 409
@@ -272,73 +292,70 @@ export function chatOutputsRoutes(
     const body = await c.req.json<OutputShareRequest>().catch((): OutputShareRequest => ({}));
     const source = await outputs.shareSource(chatId, c.req.param("outputId"), chat.taskChats);
     if (!source) return c.json({ error: "Not found" }, 404);
-    const refuse = (reason: OutputShareRefusal) =>
-      c.json({ error: `This file cannot be shared (${reason})`, reason }, 422);
-    if (chat.onConnection) return refuse("on_connection");
-    if ("refused" in source) return refuse(source.refused);
-    const conflict = (link: { id: string }) =>
-      c.json(
-        {
-          error: "This file already has a share link",
-          link: { id: link.id, url: `/share/${link.id}` },
-        } satisfies OutputShareConflict,
-        409,
-      );
-    const existing = await deps.webchatRepo.getLiveSharedFile(source.key);
-    if (existing && body.update !== true) return conflict(existing);
-
-    let copy: StoredAsset;
-    try {
-      copy = await storeAssetFromPath(source.path);
-    } catch (error) {
-      if (error instanceof AssetTooLargeError) return refuse("too_large");
-      // Gone since it was checked.
-      if (error instanceof AssetSourceError) return refuse("missing");
-      throw error;
-    }
-    // The file it read, links resolved, may have moved into memory since the check.
-    if (copy.sourcePath && (await outputs.isInMemory(copy.sourcePath))) {
-      await unlink(copy.path).catch(() => undefined);
-      return refuse("memory");
-    }
-    // The copy's bytes, which the file is compared with to tell it changed.
-    const sourceHash = await sha256OfFile(copy.path);
-    const snapshot = JSON.stringify(sharedFileSnapshot(copy, source.name, sourceHash));
-    const answer = (id: string, updated: boolean) =>
-      c.json(
-        { id, url: `/share/${id}`, title: source.name, updated } satisfies OutputShareResult,
-        updated ? 200 : 201,
-      );
-
-    if (existing) {
-      const before = await deps.webchatRepo.updateSharedFile(existing.id, {
-        title: source.name,
-        snapshot,
-      });
-      if (before) {
-        await removeSharedCopy(before.snapshot);
-        return answer(existing.id, true);
-      }
-      // Revoked meanwhile: the file has no link now, so it gets a new one.
-    }
-    const id = newShareToken();
-    const created = await deps.webchatRepo.createSharedChat({
-      id,
-      sessionId: chatId,
-      title: source.name,
-      snapshot,
-      layout: "[]",
-      projectPath: null,
-      kind: "file",
-      sourceKey: source.key,
+    if (chat.onConnection) return refuse(c, "on_connection");
+    if ("refused" in source) return refuse(c, source.refused);
+    const outcome = await shareFile(deps.webchatRepo, {
+      chatId,
+      source,
+      update: body.update === true,
+      // The file it read, links resolved, may have moved into memory since the check.
+      refuseCopy: async (real) => ((await outputs.isInMemory(real)) ? "memory" : null),
     });
-    if (!created) {
-      // Another request shared the same file first.
-      await removeSharedCopy(snapshot);
-      const winner = await deps.webchatRepo.getLiveSharedFile(source.key);
-      return winner ? conflict(winner) : c.json({ error: "Try again" }, 409);
-    }
-    return answer(id, false);
+    return answerShare(c, outcome, source.name);
+  });
+
+  // A link to one project file, made from the chat whose Projects panel shows
+  // it. It works as an output's does, and the file keeps one live link
+  // whether it is shared from here or as an output.
+  // docs/domains/chats.md#share-link
+  app.get("/chat/sessions/:id/files/share", async (c) => {
+    const chat = await chatOf(c.req.param("id"));
+    if (!chat) return c.json({ error: "Not found" }, 404);
+    const source = await outputs.projectFileShareSource(c.req.query("path") ?? "");
+    if (!source) return c.json({ error: "Not found" }, 404);
+    const live = await deps.webchatRepo.getLiveSharedFile(source.key);
+    const copy = live ? parseSharedFile(live.snapshot) : null;
+    const reason: OutputShareRefusal | null = chat.onConnection
+      ? "on_connection"
+      : (source.refused ?? null);
+    return c.json({
+      shareable: reason === null,
+      reason,
+      // A chat on a connection is read only, as its outputs list says.
+      share:
+        live && !chat.onConnection
+          ? {
+              id: live.id,
+              url: `/share/${live.id}`,
+              stale:
+                source.refused === undefined && copy !== null
+                  ? await differsFromCopy(source.path, copy)
+                  : false,
+            }
+          : null,
+    } satisfies ProjectFileShareState);
+  });
+
+  app.post("/chat/sessions/:id/files/share", async (c) => {
+    const chatId = c.req.param("id");
+    const chat = await chatOf(chatId);
+    if (!chat) return c.json({ error: "Not found" }, 404);
+    const body = await c.req
+      .json<ProjectFileShareRequest>()
+      .catch((): ProjectFileShareRequest => ({ path: "" }));
+    const source = await outputs.projectFileShareSource(
+      typeof body.path === "string" ? body.path : "",
+    );
+    if (!source) return c.json({ error: "Not found" }, 404);
+    if (chat.onConnection) return refuse(c, "on_connection");
+    if (source.refused) return refuse(c, source.refused);
+    const outcome = await shareFile(deps.webchatRepo, {
+      chatId,
+      source,
+      update: body.update === true,
+      refuseCopy: (real) => outputs.projectCopyRefusal(real),
+    });
+    return answerShare(c, outcome, source.name);
   });
 
   return app;

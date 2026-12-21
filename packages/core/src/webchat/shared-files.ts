@@ -2,10 +2,17 @@ import { randomBytes } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { describeFile } from "@rome/api-types/file-kinds";
-import type { SharedFile } from "@rome/api-types/shares";
-import type { StoredAsset } from "../assets/store.js";
+import type { OutputShareRefusal, SharedFile } from "@rome/api-types/shares";
+import {
+  AssetSourceError,
+  AssetTooLargeError,
+  type StoredAsset,
+  storeAssetFromPath,
+} from "../assets/store.js";
+import { sha256OfFile } from "../lib/file-hash.js";
 import { createLogger } from "../logger.js";
 import { getAssetsDir } from "../paths.js";
+import type { WebChatRepository } from "./repository.js";
 
 const log = createLogger("shared-files");
 
@@ -101,4 +108,92 @@ export async function removeSharedCopy(snapshot: string): Promise<void> {
       });
     }
   });
+}
+
+/** A file a link copies: the path read, the name the page shows, and its one-link key. */
+export interface FileShareSource {
+  /** The real path to copy. */
+  path: string;
+  name: string;
+  /** One per file, so the file keeps one live link whichever chat shares it. */
+  key: string;
+}
+
+/** What sharing a file came to. */
+export type FileShareOutcome =
+  | { kind: "shared"; id: string; updated: boolean }
+  /** The file already has link `id`, and `update` did not ask to give it a new copy. */
+  | { kind: "conflict"; id: string }
+  | { kind: "refused"; reason: OutputShareRefusal }
+  /** A link that went while it was being made: asking again succeeds. */
+  | { kind: "retry" };
+
+type SharedFileRepo = Pick<
+  WebChatRepository,
+  "getLiveSharedFile" | "updateSharedFile" | "createSharedChat"
+>;
+
+/**
+ * Gives `source` a link made from chat `chatId`, or gives its live link a copy
+ * of it as it is now when `update` says so. `refuseCopy` checks the real path
+ * the copy was read from, which may have changed since the file was checked.
+ * docs/domains/chats.md#share-link
+ */
+export async function shareFile(
+  repo: SharedFileRepo,
+  input: {
+    chatId: string;
+    source: FileShareSource;
+    update: boolean;
+    refuseCopy?: (realPath: string) => Promise<OutputShareRefusal | null>;
+  },
+): Promise<FileShareOutcome> {
+  const { source } = input;
+  const existing = await repo.getLiveSharedFile(source.key);
+  if (existing && !input.update) return { kind: "conflict", id: existing.id };
+
+  let copy: StoredAsset;
+  try {
+    copy = await storeAssetFromPath(source.path);
+  } catch (error) {
+    if (error instanceof AssetTooLargeError) return { kind: "refused", reason: "too_large" };
+    // Gone since it was checked.
+    if (error instanceof AssetSourceError) return { kind: "refused", reason: "missing" };
+    throw error;
+  }
+  const refused = copy.sourcePath ? await input.refuseCopy?.(copy.sourcePath) : null;
+  if (refused) {
+    await unlink(copy.path).catch(() => undefined);
+    return { kind: "refused", reason: refused };
+  }
+  // The copy's bytes, which the file is compared with to tell it changed.
+  const sourceHash = await sha256OfFile(copy.path);
+  const snapshot = JSON.stringify(sharedFileSnapshot(copy, source.name, sourceHash));
+
+  if (existing) {
+    const before = await repo.updateSharedFile(existing.id, { title: source.name, snapshot });
+    if (before) {
+      await removeSharedCopy(before.snapshot);
+      return { kind: "shared", id: existing.id, updated: true };
+    }
+    // Revoked meanwhile: the file has no link now, so it gets a new one.
+  }
+  const id = newShareToken();
+  const created = await repo.createSharedChat({
+    id,
+    sessionId: input.chatId,
+    title: source.name,
+    snapshot,
+    layout: "[]",
+    projectPath: null,
+    kind: "file",
+    sourceKey: source.key,
+  });
+  if (!created) {
+    // Another request shared the same file first.
+    await removeSharedCopy(snapshot);
+    const winner = await repo.getLiveSharedFile(source.key);
+    return winner ? { kind: "conflict", id: winner.id } : { kind: "retry" };
+  }
+  return { kind: "shared", id, updated: false };
 }

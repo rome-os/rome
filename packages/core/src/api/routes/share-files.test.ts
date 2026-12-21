@@ -14,7 +14,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import type { ChatOutputsResponse } from "@rome/api-types/chat-outputs";
-import type { ShareLinkSummary, SharedFilePayload } from "@rome/api-types/shares";
+import type {
+  ProjectFileShareState,
+  ShareLinkSummary,
+  SharedFilePayload,
+} from "@rome/api-types/shares";
 import { runWithSessionActor } from "../../access/session-actor.js";
 import { MAX_ASSET_BYTES, storeAssetBytes, storeAssetFromPath } from "../../assets/store.js";
 import { getAssetsDir, getProfileMemoryDir } from "../../paths.js";
@@ -349,5 +353,92 @@ describe("File links", () => {
     // The chat's own copy stays; the link's first copy went.
     expect(copies()).toHaveLength(2);
     expect(copies()).toContain(shown.fileName);
+  });
+  describe("a project file, from the chat's Projects panel", () => {
+    const state = async (path: string) =>
+      (await (
+        await manage.request(`/chat/sessions/chat-1/files/share?path=${encodeURIComponent(path)}`)
+      ).json()) as ProjectFileShareState;
+    const shareFileAt = (path: string, body: object = {}) =>
+      manage.request("/chat/sessions/chat-1/files/share", {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ path, ...body }),
+      });
+
+    it("shares it, then copies its one link, updates it once it changed, and stops it", async () => {
+      const notes = join(projects, "demo", "notes.md");
+      writeFileSync(notes, "# Notes");
+      expect(await state("projects/demo/notes.md")).toEqual({
+        shareable: true,
+        reason: null,
+        share: null,
+      });
+      const created = await shareFileAt("projects/demo/notes.md");
+      expect(created.status).toBe(201);
+      const token = await tokenOf(created);
+      expect((await shareFileAt("projects/demo/notes.md")).status).toBe(409);
+      expect(await state("projects/demo/notes.md")).toMatchObject({
+        share: { id: token, url: `/share/${token}`, stale: false },
+      });
+
+      writeFileSync(notes, "# Notes, longer");
+      expect(await state("projects/demo/notes.md")).toMatchObject({ share: { stale: true } });
+      const updated = await shareFileAt("projects/demo/notes.md", { update: true });
+      expect(updated.status).toBe(200);
+      expect(await tokenOf(updated)).toBe(token);
+      expect(await (await publicApp.request(`/share/${token}/file`)).text()).toBe(
+        "# Notes, longer",
+      );
+
+      expect((await manage.request(`/chat/shares/${token}`, { method: "DELETE" })).status).toBe(
+        200,
+      );
+      expect(await state("projects/demo/notes.md")).toMatchObject({ share: null });
+    });
+
+    it("keeps one link with the same file shared as an output", async () => {
+      const token = await tokenOf(await share("report.txt"));
+      expect(await state("projects/demo/report.txt")).toMatchObject({ share: { id: token } });
+      const again = await shareFileAt("projects/demo/report.txt");
+      expect(again.status).toBe(409);
+      expect(await again.json()).toMatchObject({ link: { id: token } });
+    });
+
+    it("refuses a link into memory or out of the projects folder, and anything outside it", async () => {
+      const note = join(getProfileMemoryDir(), "private.md");
+      writeFileSync(note, "private");
+      symlinkSync(note, join(projects, "demo", "memo.md"));
+      const outside = join(home, "secret.txt");
+      writeFileSync(outside, "secret");
+      symlinkSync(outside, join(projects, "demo", "secret.txt"));
+
+      expect(await state("projects/demo/memo.md")).toMatchObject({
+        shareable: false,
+        reason: "memory",
+      });
+      expect(await (await shareFileAt("projects/demo/memo.md")).json()).toMatchObject({
+        reason: "memory",
+      });
+      const refused = await shareFileAt("projects/demo/secret.txt");
+      expect(refused.status).toBe(422);
+      expect(await refused.json()).toMatchObject({ reason: "outside_projects" });
+      expect((await shareFileAt("projects/../secret.txt")).status).toBe(404);
+      expect((await shareFileAt("memory/private.md")).status).toBe(404);
+      expect(await state("projects/demo")).toMatchObject({ shareable: false, reason: "missing" });
+      // Nothing was copied for a file it refused.
+      expect(existsSync(getAssetsDir()) ? copies() : []).toHaveLength(0);
+    });
+
+    it("shares nothing from a chat on a connection", async () => {
+      testDb.db.run(
+        sql`UPDATE rome_sessions SET type = 'channel', chat_platform = 'slack' WHERE id = 'chat-1'`,
+      );
+      expect(await state("projects/demo/report.txt")).toMatchObject({
+        shareable: false,
+        reason: "on_connection",
+      });
+      expect((await shareFileAt("projects/demo/report.txt")).status).toBe(422);
+    });
   });
 });

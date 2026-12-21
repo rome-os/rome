@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type MutableRefObject, useEffect } from "react";
+import { type MutableRefObject, type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { FileBrowserPage } from "@/components/file-browser-page";
+import type { FileViewHeaderParts } from "@/components/file-browser/FileView";
 import type { ResolveResult } from "@/components/file-browser/store/types";
 import { decodeFileBrowserRoutePath } from "@/lib/file-browser-routing";
 import { LARGE_TEXT_FILE_BYTES, getProjectsAutoSavePolicy } from "@/lib/projects-autosave";
@@ -71,7 +72,7 @@ export function useEditablePath(output: ChatOutput, candidate: boolean): string 
 }
 
 /**
- * One project file in the Projects page's editor, with nothing around it.
+ * One project file in the Projects page's editor, under the output's header.
  * Edits save as they do there, and the preview it came from reads again once
  * the editor closes.
  */
@@ -79,11 +80,14 @@ export function OutputEditor({
   path,
   textUrl,
   leaveGuard,
+  header,
 }: {
   path: string;
   /** The content URL of the preview this stands in for. */
   textUrl: string | null;
   leaveGuard: LeaveGuard;
+  /** The output's header, with the editor's own parts such as Save. */
+  header: (parts: FileViewHeaderParts) => ReactNode;
 }) {
   const { t } = useTranslation("files");
   const queryClient = useQueryClient();
@@ -97,6 +101,7 @@ export function OutputEditor({
       autoSave={getProjectsAutoSavePolicy}
       embedded
       externalSelection={{ path, type: "file" }}
+      fileHeader={header}
       leaveGuard={leaveGuard}
       logicalRootPath={PROJECTS_ROOT}
       rootLabel={t("projects.rootLabel")}

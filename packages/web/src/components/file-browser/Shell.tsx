@@ -10,6 +10,7 @@ import {
 import { useFileBrowserStore, useFileBrowserStoreApi } from "./store/context";
 import { Sidebar } from "./Sidebar";
 import { Content, HistoryMobileSheet } from "./Content";
+import type { FileViewHeaderParts, HostFileActions } from "./FileView";
 import { Dialogs } from "./Dialogs";
 import { DropOverlay } from "./DropOverlay";
 import { UploadProgressFromStore } from "./UploadProgress";
@@ -39,6 +40,8 @@ interface ShellProps {
   rootLabel: string;
   rootPanelTrigger: boolean;
   singleFile: boolean;
+  fileHeader?: (parts: FileViewHeaderParts) => ReactNode;
+  useHostActions?: HostFileActions;
   sidebarHeading?: string;
   searchPlaceholder: string;
   externalSelection?: ExternalSelection | null;
@@ -56,6 +59,8 @@ export function Shell({
   rootLabel,
   rootPanelTrigger,
   singleFile,
+  fileHeader,
+  useHostActions,
   sidebarHeading,
   searchPlaceholder,
   externalSelection,
@@ -218,7 +223,12 @@ export function Shell({
             contextMenuActions={contextMenuActions}
           />
         )}
-        <Content folderPanel={folderPanel} singleFile={singleFile} />
+        <Content
+          folderPanel={folderPanel}
+          singleFile={singleFile}
+          fileHeader={fileHeader}
+          useHostActions={useHostActions}
+        />
       </div>
       {showHistory && <HistoryMobileSheet />}
       <DropOverlay rootLabel={rootLabel} />
