@@ -141,6 +141,8 @@ describe("TileConnect", () => {
     const { onRefresh } = renderTile("discord_app", true);
 
     fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
+    // Reconnect first learns no setup runs there, then starts over.
+    await waitFor(() => expect(server.requests).toContain(`POST ${startPath("discord_app")}`));
     server.connect();
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
@@ -220,16 +222,57 @@ describe("TileConnect", () => {
     expect(server.requests.filter((each) => each.startsWith("POST"))).toEqual([]);
   });
 
-  it("refreshes the page when a sign-in it shows connects elsewhere, with no click", async () => {
+  it("refreshes the list, opening nothing, when a sign-in it shows connects elsewhere", async () => {
     running.cid = "cid-1";
     const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
-    const { onRefresh } = renderTile("google");
+    const onRefresh = rs.fn();
+    const onConnected = rs.fn();
+    render(
+      <MemoryRouter>
+        <TileConnect
+          service="google"
+          name="Gmail"
+          start={startPath("google")}
+          cancelOnLeave
+          onConnected={onConnected}
+          onRefresh={onRefresh}
+          onFlash={rs.fn()}
+        />
+      </MemoryRouter>,
+    );
     await screen.findByRole("button", { name: "Continue in Gmail" });
 
     server.connect();
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
+    // Opening the new account is for the guardian's own click.
+    expect(onConnected).not.toHaveBeenCalled();
     expect(opened).toEqual([]);
+  });
+
+  it("continues, not replaces, a running setup when Reconnect is clicked before the read answers", async () => {
+    running.cid = "cid-1";
+    let lookup: () => void = () => {};
+    const requests: string[] = [];
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    const signIn = { state: { status: "awaiting-redirect", url: "https://broker/google" } };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      requests.push(`${init?.method ?? "GET"} ${String(input)}`);
+      if (requests.length > 1) return json(signIn);
+      return new Promise<Response>((resolve) => {
+        lookup = () => resolve(json(signIn));
+      });
+    });
+    renderTile("google", true);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
+    expect(screen.getByRole("status")).toBeTruthy();
+    await act(async () => {
+      lookup();
+    });
+
+    await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
+    expect(requests.filter((each) => each.startsWith("POST"))).toEqual([]);
   });
 
   it("puts Continue back to Connect once the setup it shows ends elsewhere", async () => {

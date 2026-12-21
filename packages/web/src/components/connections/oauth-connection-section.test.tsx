@@ -826,8 +826,12 @@ describe("OAuthConnectionSection", () => {
     );
     let starts = 0;
     let answerSecond: (() => void) | null = null;
-    const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const requested = typeof input === "string" ? input : (input as Request).url;
+      // No setup runs there when the card mounts.
+      if (requested.endsWith("/setup") && init?.method !== "POST") {
+        return new Response(JSON.stringify({ cid: null }), { status: 200 });
+      }
       if (requested.endsWith("/setup")) {
         starts += 1;
         if (starts === 2) await new Promise<void>((resolve) => (answerSecond = resolve));
@@ -861,6 +865,7 @@ describe("OAuthConnectionSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Reconnect GitHub" }));
     // While the second start is in flight there is no Cancel aimed at the first.
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    await waitFor(() => expect(answerSecond).not.toBeNull());
     await act(async () => answerSecond?.());
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() =>

@@ -335,9 +335,9 @@ describe("ChannelConnectCard — shared frame", () => {
 
   it("shows the setup the server has running when it mounts", async () => {
     running.cid = "live-cid";
-    // Continue starts as Connect does, which joins the running setup.
+    // Continue reads the running setup by its id and starts nothing.
     const fetchMock = stubFetch((url) =>
-      url === "/api/setups/live-cid" || url.endsWith("/start")
+      url === "/api/setups/live-cid"
         ? new Response(
             JSON.stringify({
               cid: "live-cid",
@@ -358,7 +358,7 @@ describe("ChannelConnectCard — shared frame", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Continue in Discord bot" }));
     expect(await screen.findByText("Link your account")).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(fetchMock).not.toHaveBeenCalledWith(
       "/api/connections/discord/start",
       expect.objectContaining({ method: "POST" }),
     );
