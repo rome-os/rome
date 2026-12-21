@@ -2069,24 +2069,51 @@ export class ConciergeService {
   async setTaskDepth(
     chatId: string,
     depth: TaskDepth,
-  ): Promise<{ model: ModelSelectionId | null; effort: ReasoningEffort }> {
+  ): Promise<{
+    model: ModelSelectionId | null;
+    effort: ReasoningEffort;
+    /** Puts back the model and effort it replaced, unless something changed them since. */
+    undo: () => Promise<void>;
+  }> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (!chat) throw new Error(`No chat ${chatId}`);
     const stored = isModelSelectionId(chat.largeModelSelection) ? chat.largeModelSelection : null;
     const by = chat.largeModelSelectionBy;
-    const romes = by === "auto" || by === "kept";
-    const storedProvider = stored ? MODEL_SELECTIONS[stored].providerId : null;
+    const romeBy = by === "auto" || by === "kept" ? by : null;
+    // A chat held with no stored model, as on an Anthropic-compatible provider, is held there.
+    const storedProvider = stored
+      ? MODEL_SELECTIONS[stored].providerId
+      : (this.deps.chatProviders?.heldProvider(chatSessionKey(chat)) ?? null);
     const held =
       storedProvider === "anthropic" || storedProvider === "openai" ? storedProvider : null;
-    const picked = await this.taskDepth(depth, by === "auto" ? null : held);
-    // A chat with no stored model runs by its agent's tier, as it started.
-    if (stored && romes && picked.model && picked.model !== stored) {
-      await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, picked.model, by);
+    const picked = await this.taskDepth(depth, by === "auto" && stored ? null : held);
+    const moved = stored && romeBy && picked.model && picked.model !== stored ? picked.model : null;
+    if (moved && romeBy) {
+      await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, moved, romeBy);
     }
     await this.deps.webchatRepo.updateSessionReasoningEffort(chatId, picked.effort);
+    const undo = async () => {
+      const now = await this.deps.webchatRepo.getSession(chatId);
+      if (!now) return;
+      if (
+        moved &&
+        romeBy &&
+        now.largeModelSelection === moved &&
+        now.largeModelSelectionBy === romeBy
+      ) {
+        await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, stored, romeBy);
+      }
+      if (now.reasoningEffort === picked.effort) {
+        await this.deps.webchatRepo.updateSessionReasoningEffort(
+          chatId,
+          chat.reasoningEffort ?? null,
+        );
+      }
+    };
     return {
-      model: stored && romes ? (picked.model ?? stored) : stored,
+      model: stored && romeBy ? (picked.model ?? stored) : stored,
       effort: picked.effort,
+      undo,
     };
   }
 

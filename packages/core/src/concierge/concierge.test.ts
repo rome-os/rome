@@ -3004,6 +3004,29 @@ describe("Concierge tools", () => {
     );
   });
 
+  it("chat_send takes a held task's depth effort from the provider it is held on", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    s.service.deps.settingsRepo = {
+      get: (async (key: string) =>
+        key === "taskDepthMappings" ? { openai: { deep: { effort: "medium" } } } : null) as never,
+      set: async () => {},
+    };
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
+    // Held on Codex with no stored model, as an Anthropic-compatible hold is.
+    s.sessions.set("task-1", { ...s.sessions.get("task-1"), largeModelSelection: null });
+    s.service.deps.chatProviders = {
+      keep: rs.fn(async () => null),
+      heldProvider: (key: string) => (key === "webchat:task-1" ? "openai" : undefined),
+      release: rs.fn(async () => {}),
+    };
+    await s.tool("chat_send", { chatId: "task-1", text: "Deeper", depth: "deep" });
+    expect(s.service.deps.webchatRepo.updateSessionReasoningEffort).toHaveBeenLastCalledWith(
+      "task-1",
+      "medium",
+    );
+  });
+
   it("chat_send resolves a depth on the default a task that follows it moves to", async () => {
     const s = setup();
     s.service.deps.accounts = fakeAccounts({
@@ -3238,6 +3261,20 @@ describe("Concierge tools", () => {
     const result = await s.tool("chat_send", { chatId: "task-1", text: "Trains too" });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("This chat is archived and read-only");
+    // A depth it asked for is put back: nothing reached the task.
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      largeModelSelectionBy: "auto",
+      reasoningEffort: "medium",
+    });
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const deeper = await s.tool("chat_send", { chatId: "task-1", text: "Less", depth: "quick" });
+    expect(deeper.isError).toBe(true);
+    expect(s.sessions.get("task-1")).toMatchObject({
+      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      reasoningEffort: "medium",
+    });
   });
 
   it("chat_read reads the latest messages that carry text, past card-only ones", async () => {

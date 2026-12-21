@@ -2016,18 +2016,7 @@ export async function buildConciergeTools(
           if (task) await tasks.repo.resume(task.id);
           // Before the send, so a turn that starts with it runs at the new
           // depth. One it is steered into keeps the depth it started at.
-          if (depth) {
-            const now = await service.setTaskDepth(chatId, depth);
-            log.info("concierge.task_depth", {
-              chatId: currentTurn().chatId,
-              taskChatId: chatId,
-              via: "chat_send",
-              depth,
-              asked: depth,
-              model: now.model,
-              effort: now.effort,
-            });
-          }
+          const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
           // A scheduled task's runs are no work for one message, but a
           // follow-up is: it links and moves no start message (below).
           const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
@@ -2072,9 +2061,26 @@ export async function buildConciergeTools(
               waits = waitsOf(chatId, landing);
             }
           } catch (error) {
-            // Nothing reached the task: it went back no time.
+            // Nothing reached the task: it went back no time, and keeps its depth.
             if (sendBack) service.uncountSendBack(sendBack.taskId, sendBack.request);
+            await moved?.undo().catch((undoError: unknown) =>
+              log.warn("failed to put back a task's depth", {
+                taskChatId: chatId,
+                error: undoError instanceof Error ? undoError.message : String(undoError),
+              }),
+            );
             throw error;
+          }
+          if (depth && moved) {
+            log.info("concierge.task_depth", {
+              chatId: currentTurn().chatId,
+              taskChatId: chatId,
+              via: "chat_send",
+              depth,
+              asked: depth,
+              model: moved.model,
+              effort: moved.effort,
+            });
           }
           // The task read the instructions it was sent.
           changed?.given();
