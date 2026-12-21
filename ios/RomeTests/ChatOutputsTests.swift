@@ -96,6 +96,44 @@ private let outputsJSON = #"""
         #expect(gone.linkedFile == nil)
     }
 
+    /// A picture opens among the pictures the list shows, in its order, at
+    /// the one tapped; a file that is not a picture the viewer shows (a
+    /// document, an SVG, one that went) is no page.
+    @Test func aPictureOpensAmongTheListsPictures() {
+        func output(_ id: String, _ name: String, _ mime: String, missing: Bool = false) -> ChatOutput {
+            ChatOutput(id: id, kind: "shown", name: name, link: nil, mimeType: mime, at: "", missing: missing, from: nil, contentUrl: missing ? nil : "/api/chat/sessions/c1/outputs/\(id)/content")
+        }
+        let rows = [
+            output("a", "plan.md", "text/markdown"),
+            output("b", "hotel.jpg", "image/jpeg"),
+            output("c", "logo.svg", "image/svg+xml"),
+            output("d", "gone.png", "image/png", missing: true),
+            output("e", "map.png", "image/png"),
+            output("f", "kitchen.webp", "image/webp"),
+        ]
+        let gallery = OutputsGallery(opening: rows[4], in: rows)
+        #expect(gallery?.start == 1)
+        #expect(gallery?.images.map(\.fileName) == ["hotel.jpg", "map.png", "kitchen.webp"])
+        // Each page has an id of its own.
+        #expect(Set(gallery?.images.map(\.id) ?? []).count == 3)
+        #expect(gallery?.images[0].instanceSource == .instance(path: "/chat/sessions/c1/outputs/b/content", query: nil))
+        #expect(OutputsGallery(opening: rows[0], in: rows) == nil)
+        #expect(OutputsGallery(opening: rows[2], in: rows) == nil)
+        #expect(OutputsGallery(opening: rows[3], in: rows) == nil)
+        // A picture alone is a gallery of one.
+        #expect(OutputsGallery(opening: rows[1], in: [rows[1]])?.images.count == 1)
+    }
+
+    /// The viewer shows a smaller copy of a large picture only where the
+    /// instance makes one: its asset routes, not an output's own content.
+    @Test func onlyAnAssetRouteMakesTheViewerACopy() {
+        #expect(ViewerFiles.makesCopies(of: .asset(path: "projects/demo/hotel.jpg")))
+        #expect(ViewerFiles.makesCopies(of: .instance(path: "/assets/abc.jpg", query: nil)))
+        #expect(ViewerFiles.makesCopies(of: .instance(path: "/projects/asset", query: "path=projects%2Fa.jpg")))
+        #expect(!ViewerFiles.makesCopies(of: .instance(path: "/chat/sessions/c1/outputs/o2/content", query: nil)))
+        #expect(!ViewerFiles.makesCopies(of: .external(URL(string: "https://example.com/a.jpg")!)))
+    }
+
     @Test func aChatLinkOpensByItsName() {
         #expect(LinkedFile(apiPath: "/assets/a.mp4", query: nil, name: "a.mp4").opening == .media)
         #expect(LinkedFile(apiPath: "/assets/a.m4a", query: nil, name: "a.m4a").opening == .media)
