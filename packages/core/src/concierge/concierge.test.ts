@@ -6075,7 +6075,15 @@ describe("Concierge events", () => {
       largeModelSelectionBy: "auto",
       reasoningEffort: "medium",
     });
+    const answer = (turnId: string, text: string) =>
+      s.messages.get(chatId)?.push({
+        role: "assistant",
+        content: JSON.stringify([{ type: "text", content: text }]),
+        turnId,
+      });
+    answer("task-turn-1", "3 options");
     s.fakeTimers();
+    s.onBackendTurn(() => "completed");
     await s.finish({
       turnId: "task-turn-1",
       agentName: "core:main",
@@ -6086,6 +6094,23 @@ describe("Concierge events", () => {
     await rs.advanceTimersByTimeAsync(2_000);
     expect(s.backendTurns[0].prompt).toContain('depth="standard"');
     expect(s.backendTurns[0].prompt).toContain("context: compacted 2 time(s)");
+    // An earlier turn's compaction told in the same batch as a later clean
+    // answer is not that answer's.
+    await s.finish({
+      turnId: "task-turn-2",
+      agentName: "core:main",
+      chatId,
+      text: "y",
+      contextCompactions: 1,
+    });
+    answer("task-turn-3", "4 options");
+    await s.finish({ turnId: "task-turn-3", agentName: "core:main", chatId, text: "z" });
+    s.service.turnSettled(CONCIERGE_CHAT);
+    await rs.advanceTimersByTimeAsync(MIN_FLUSH_SPACING_MS + 2_000);
+    const later = s.backendTurns.at(-1)?.prompt ?? "";
+    expect(s.backendTurns.length).toBeGreaterThan(1);
+    expect(later).toContain("4 options");
+    expect(later).not.toContain("context: compacted");
   });
 
   it("tells the Concierge of a failed or stopped turn at once, a failed one with its cause", async () => {

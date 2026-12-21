@@ -1959,7 +1959,7 @@ export async function buildConciergeTools(
             type: "string",
             enum: TASK_DEPTHS,
             description:
-              "Moves the task to this depth from its next turn, by the rules of chat_start's depth: deep when the guardian finds its result not deep or careful enough, or the task says it is unsure. Leave it out to keep the depth it runs at.",
+              "Moves the task to this depth from its next turn; when to is in your instructions. A depth only goes up: pass a lower one only when the guardian asks. Leave it out to keep the depth it runs at.",
           },
           answers: {
             type: "string",

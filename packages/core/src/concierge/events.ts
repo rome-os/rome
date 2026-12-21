@@ -263,8 +263,10 @@ export async function renderTaskEvents(
     if (changes.some((kind) => kind.startsWith("turn_end"))) group.resultTaskIds.push(task.taskId);
     // The answer goes last: every other line is about it, and it may be long.
     const answer: string[] = [];
+    let answerTurn: string | undefined;
     if (row.sessionId && wantsReply) {
       const final = await finalAnswer(messages, taskChatPlace(row.sessionId));
+      answerTurn = final?.turnId;
       // Every card the answer's turn showed is what `card_forward` sends by
       // id, as it is.
       for (const { id, card } of final?.cards ?? []) {
@@ -295,6 +297,12 @@ export async function renderTaskEvents(
     if (row.sessionId && wantsReply) {
       const schedule = await service.deps.schedules?.of(task.taskId);
       if (schedule?.report === "when_it_matters") lines.push("report: when_it_matters");
+      // Only for the turn whose answer goes out, and not for a scheduled
+      // run: a chat that runs again and again fills its context in time.
+      const compacted = task.changes.find((change) => change.compacted?.turnId === answerTurn);
+      if (compacted?.compacted && answerTurn && !schedule) {
+        lines.push(`context: compacted ${compacted.compacted.count} time(s)`);
+      }
     }
     for (const change of task.changes) {
       if (change.detail) lines.push(change.detail);
@@ -926,10 +934,9 @@ export function startConciergeEvents(
     const { failure, error } = event.output;
     const cause = event.status === "error" ? (failure?.message ?? error) : undefined;
     const why = cause ? `error: ${excerpt(cause, DETAIL_EXCERPT_CHARS)}` : null;
+    const detail = [said, why].filter(Boolean);
     // A turn that filled its context had more work than its depth expected.
     const compactions = (event as EndedAgentTurn).contextCompactions ?? 0;
-    const compacted = compactions > 0 ? `context: compacted ${compactions} time(s)` : null;
-    const detail = [said, why, compacted].filter(Boolean);
     coalescer.mark({
       taskId,
       kind: `turn_end:${event.status} by=${by}`,
@@ -938,6 +945,7 @@ export function startConciergeEvents(
       urgent: true,
       ...(replyTo ? { replyTo } : {}),
       ...(detail.length ? { detail: detail.join("\n") } : {}),
+      ...(compactions > 0 ? { compacted: { turnId: event.turn.turnId, count: compactions } } : {}),
     });
   };
 
