@@ -363,8 +363,9 @@ private fun PageDots(current: Int, count: Int) {
 
 /**
  * One page: the picture, fitted, at up to twice the screen. What the chat drew
- * shows while it loads. A picture of the instance's says its size first (HEAD), so
- * a large still one loads its `Pictures.VIEWER_WIDTH` copy until `wantsOriginal`.
+ * shows while it loads. A picture on a route of the instance's that makes copies says
+ * its size first (HEAD), so a large still one loads its `Pictures.VIEWER_WIDTH` copy
+ * until `wantsOriginal`.
  */
 @Composable
 private fun ViewerPage(
@@ -378,11 +379,12 @@ private fun ViewerPage(
 ) {
     val context = LocalContext.current
     val address = remember(picture, origin) { Pictures.address(picture.link, origin, null) }
-    val instance = origin != null && Pictures.isInstance(address, origin)
+    // Only a route that makes a smaller copy can show one, so only it is asked the original's size first.
+    val copies = Pictures.makesCopies(address, origin)
     var head by remember(address) { mutableStateOf<PictureFiles.Head?>(null) }
-    var headRead by remember(address) { mutableStateOf(!instance) }
+    var headRead by remember(address) { mutableStateOf(!copies) }
     LaunchedEffect(address) {
-        if (instance) {
+        if (copies) {
             head = PictureFiles.head(address)
             headRead = true
         }
@@ -418,13 +420,26 @@ private fun ViewerPage(
         Box(
             Modifier.fillMaxSize().zoomLayer(zoom),
         ) {
-            if (shown != src) {
-                AsyncImage(model = shown ?: picture.thumb, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            // A thumb that is the original itself would load it twice, and past the opening's own cache.
+            val under = shown ?: picture.thumb.takeIf { it != src }
+            if (shown != src && under != null) {
+                AsyncImage(model = under, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             }
             if (src != null) {
                 key(src, attempt) {
                     AsyncImage(
-                        model = remember(src) { ImageRequest.Builder(context).data(src).size(maxPixels).build() },
+                        model = remember(src, attempt) {
+                            ImageRequest.Builder(context).data(src).size(maxPixels).apply {
+                                // A file that can change at its address: never what an earlier opening kept,
+                                // nor a 404 an earlier try cached, so Try again asks again. Keys, not a disabled
+                                // disk cache, so Coil still streams a large original to disk.
+                                picture.session?.let { session ->
+                                    val key = "$src#$session#$attempt"
+                                    memoryCacheKey(key)
+                                    diskCacheKey(key)
+                                }
+                            }.build()
+                        },
                         contentDescription = picture.name,
                         contentScale = ContentScale.Fit,
                         onSuccess = {

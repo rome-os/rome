@@ -94,6 +94,37 @@ class FileOpeningTest {
         }
     }
 
+    /** A picture opened in the viewer takes the place of a file still downloading, which then never shows. */
+    @Test fun aGalleryCancelsASlowFileOpen() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val shown = mutableListOf<String>()
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    started.complete(Unit)
+                    release.await(10, TimeUnit.SECONDS)
+                    return MockResponse.Builder().body(request.target).build()
+                }
+            }
+            server.start()
+            withTimeout(15_000) {
+                coroutineScope {
+                    val links = ChatLinkOpener(context, api(server), this, SnackbarHostState(), { shown += it.file.name }) {}
+                    try {
+                        links.open(LinkedFile("/api/slow", "slow.pdf"), "slow", this)
+                        started.await()
+                        links.cancel()
+                        assertNull(links.openingOutput)
+                    } finally {
+                        release.countDown()
+                    }
+                }
+            }
+            assertEquals(emptyList<String>(), shown)
+        }
+    }
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test fun warnOnlyWhenAnEntireTrackTypeIsUnsupported() {
         fun group(mime: String, support: Int) = Tracks.Group(
