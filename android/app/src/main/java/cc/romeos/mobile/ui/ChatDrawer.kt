@@ -143,7 +143,7 @@ internal fun ChatDrawer(
                     selected = main != null && main.id == currentId,
                     unread = if (main == null || main.id == currentId) 0 else main.unread ?: 0,
                     onClick = { main?.let { onOpen(it.id) } },
-                ) { tint -> Icon(RomeIcons.Home, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
+                ) { tint -> Icon(RomeIcons.Chat, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
                 Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp).fillMaxWidth().height(0.5.dp).background(colors.hair))
                 TopicsHeader(
                     folded = folded,
