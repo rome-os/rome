@@ -1,4 +1,8 @@
-import { MODEL_CATALOG } from "@rome/api-types/models";
+import {
+  DEFAULT_REASONING_EFFORT,
+  MODEL_CATALOG,
+  REASONING_EFFORT_VALUES,
+} from "@rome/api-types/models";
 import type { DefaultModelProvider } from "@rome/api-types/chat";
 import type { ReasoningEffort } from "./chat-types";
 import { LARGE_MODEL_OPTIONS } from "./model-options";
@@ -64,12 +68,16 @@ export function runnableLargeModelOptions(
   );
 }
 
-export const DEFAULT_REASONING_EFFORT = "high" satisfies ReasoningEffort;
+export { DEFAULT_REASONING_EFFORT };
+// One label per effort, so an effort added to the shared list fails the type
+// check here instead of missing from the menu.
+export const REASONING_EFFORT_LABEL_KEYS: Record<ReasoningEffort, string> = {
+  low: "reasoningEffort.options.fast",
+  medium: "reasoningEffort.options.balanced",
+  high: "reasoningEffort.options.think",
+  xhigh: "reasoningEffort.options.ultrathink",
+};
 export const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
   id: ReasoningEffort;
   labelKey: string;
-}> = [
-  { id: "low", labelKey: "reasoningEffort.options.fast" },
-  { id: "high", labelKey: "reasoningEffort.options.think" },
-  { id: "xhigh", labelKey: "reasoningEffort.options.ultrathink" },
-];
+}> = REASONING_EFFORT_VALUES.map((id) => ({ id, labelKey: REASONING_EFFORT_LABEL_KEYS[id] }));

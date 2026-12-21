@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { ChannelType, MessageReferenceType, MessageType, type Message } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
@@ -197,9 +198,14 @@ describe("DiscordAdapter.saveIncomingAttachments", () => {
 
     expect(attachments).toHaveLength(1);
     expect(attachments[0].localPath).toContain(sandboxHome);
-    // Saved under the same channel/conversation/message path as before.
+    // Saved under the channel, the chat's own folder and the message.
     expect(attachments[0].localPath).toContain(
-      join("channel-attachments", "discord", "thread-1", "msg-7"),
+      join(
+        "channel-attachments",
+        "discord",
+        basename(chatAttachmentDirectory("discord", "thread-1")),
+        "msg-7",
+      ),
     );
     await expect(readFile(attachments[0].localPath!)).resolves.toEqual(body);
   });

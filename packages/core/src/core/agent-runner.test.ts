@@ -21,7 +21,7 @@ import { version as uuidVersion } from "uuid";
 import type { TurnOpening } from "./turn-opening.js";
 import { AgentRunner } from "./agent-runner.js";
 import { runDefer } from "../routines/defer.js";
-import { createSubagentCalls } from "../agent/index.js";
+import { createSubagentCalls, memoryTurnTiers } from "../agent/index.js";
 import { AgentLoader } from "../app-host/agent-loader.js";
 import { DrizzleSessionRepository, Session, type SessionRepository } from "../agent/index.js";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
@@ -1904,6 +1904,40 @@ describe("AgentRunner", () => {
       ).rejects.toThrow("Unknown tool: execute_action");
     });
 
+    it.each([
+      ["a team member's", { kind: "guardian", userId: "seat" }, false],
+      [
+        "a community account's",
+        { kind: "community", account: { platform: "discord", id: "tao" } },
+        true,
+      ],
+    ] as const)("gates an exact fork's builtins by %s own tier, not the source's turn", async (_who, actor, limited) => {
+      let forkOpen: ModelSessionParams | undefined;
+      await runForkAgainstLiveSession(
+        (openParams) => {
+          forkOpen = openParams;
+          return forkSessionStub({
+            events: (async function* (): AsyncIterable<ModelSessionEvent> {
+              yield { type: "result", reasoningEffort: "high", content: "Fork complete" };
+            })(),
+          });
+        },
+        {
+          sourceModelThreadId: "model-thread",
+          fork: {
+            mode: "exact",
+            actor,
+            sourceCheckpoint: {
+              providerId: "mock",
+              providerThreadId: "model-thread",
+              checkpointId: "provider-turn-t2",
+            },
+          },
+        },
+      );
+      expect(forkOpen?.builtinGate?.limited()).toBe(limited);
+    });
+
     it("lets the session's tools read its place while the session first opens", async () => {
       const provider = new MockModelProvider([[{ type: "result", content: "Done" }]]);
       const places: Array<string | undefined> = [];
@@ -3021,6 +3055,120 @@ describe("AgentRunner", () => {
       await manager.shutdown();
     });
 
+    it("lets a team member's now input wait behind a turn an outside event started, not stop it", async () => {
+      const prompts: string[] = [];
+      const cancels = rs.fn();
+      let releaseFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      const provider: ModelProvider = {
+        id: "anthropic",
+        builtinTools: new Set(),
+        async openSession(params) {
+          const model = createSessionFromRun(
+            "anthropic",
+            async function* ({ prompt }) {
+              prompts.push(prompt);
+              if (prompts.length === 1) await firstGate;
+              yield { type: "result", content: `answer:${prompt}` };
+            },
+            params,
+          );
+          return {
+            ...model,
+            async interrupt() {
+              cancels();
+              releaseFirst();
+            },
+          };
+        },
+      };
+      const manager = createSessions(
+        managerDeps(createTestModelResolver({ providers: [provider] })),
+        { keepAliveAcrossTurns: true },
+      );
+      const session = await manager.open({
+        agentName: "test-main",
+        channelThreadKey: "webchat:event-then-team",
+      });
+
+      const alert = session.submit({ prompt: "alert" }, { priority: "after", tierSource: "event" });
+      const alertMessages = collectMessages((await alert.turn).events());
+      await rs.waitFor(() => expect(prompts).toEqual([expect.stringContaining("alert")]));
+      const urgent = session.submit(
+        { inputId: "urgent", prompt: "urgent" },
+        { priority: "now", actor: { kind: "guardian", userId: "seat" } },
+      );
+      expect(cancels).not.toHaveBeenCalled();
+      releaseFirst();
+      expect(await alertMessages).toContainEqual(
+        expect.objectContaining({ type: "turn_end", status: "completed" }),
+      );
+      expect(await collectMessages((await urgent.turn).events())).toContainEqual(
+        expect.objectContaining({ type: "result", content: "answer:urgent" }),
+      );
+      expect(cancels).not.toHaveBeenCalled();
+      // The event turn opened with its tier line; the member's turn did not.
+      expect(prompts[0]).toContain('<turn_tier tier="event"/>');
+      expect(prompts[1]).toBe("urgent");
+      await manager.shutdown();
+    });
+
+    it("runs a continuation at the tier the turn it carries on ran at, limited when none is kept", async () => {
+      const prompts: string[] = [];
+      const provider: ModelProvider = {
+        id: "anthropic",
+        builtinTools: new Set(),
+        async openSession(params) {
+          return createSessionFromRun(
+            "anthropic",
+            async function* ({ prompt }) {
+              prompts.push(prompt);
+              yield { type: "result", content: "ok" };
+            },
+            params,
+          );
+        },
+      };
+      const manager = createSessions(
+        {
+          ...managerDeps(createTestModelResolver({ providers: [provider] })),
+          turnTiers: memoryTurnTiers(),
+        },
+        { keepAliveAcrossTurns: true },
+      );
+      const key = { agentName: "test-main", channelThreadKey: "webchat:continuations" };
+      const turn = async (options: Parameters<AgentSession["submit"]>[1]) => {
+        const session = await manager.open(key);
+        const receipt = session.submit({ prompt: "go" }, { priority: "after", ...options });
+        const handle = await receipt.turn;
+        await collectMessages(handle.events());
+        return { prompt: prompts.at(-1) ?? "", turnId: handle.id };
+      };
+      const guardian = { kind: "guardian", userId: "seat" };
+      const tao = { kind: "community", account: { platform: "discord", id: "tao" } };
+      // A turn whose tier is not kept: its continuation is limited.
+      expect(
+        (await turn({ tierSource: { continues: "unknown" }, actor: guardian })).prompt,
+      ).toContain('<turn_tier tier="event"/>');
+      const community = await turn({ actor: tao });
+      const team = await turn({ actor: guardian });
+      // Each continuation reads the turn it names, whatever ran after it.
+      expect(
+        (await turn({ tierSource: { continues: community.turnId }, actor: guardian })).prompt,
+      ).toContain('<turn_tier tier="community"/>');
+      // The record outlives the open session.
+      await manager.find(key)?.close("idle");
+      expect(
+        (await turn({ tierSource: { continues: team.turnId }, actor: guardian })).prompt,
+      ).not.toContain("<turn_tier");
+      // An outside event's input is limited; Rome's own is not.
+      expect((await turn({ tierSource: "event" })).prompt).toContain('<turn_tier tier="event"/>');
+      expect((await turn({})).prompt).not.toContain("<turn_tier");
+      await manager.shutdown();
+    });
+
     describe("a Claude turn a now input follows", () => {
       // A Claude stop ends with the adapter's own result, which marks the turn
       // stopped; a turn the model finished first ends with its real result.
@@ -3858,6 +4006,23 @@ describe("AgentRunner", () => {
         } finally {
           found.definition = original;
         }
+      });
+
+      it("keeps ChatGPT's apps and Codex's image reader from a chat on a connection", async () => {
+        const provider = new MockModelProvider(replies(1));
+        const runner = renewingRunner(provider);
+        await collectMessages(
+          runner.run({
+            agentName: "test-renewing",
+            prompt: "Hello",
+            channelThreadKey: "discord_app:900",
+            threadContext: { channel: "discord_app", threadId: "900", threadType: "group" },
+          }),
+        );
+        expect(provider.sessions.at(-1)!.config).toMatchObject({
+          chatgptApps: false,
+          imageReader: false,
+        });
       });
 
       it("keeps ChatGPT's apps from an appOnly agent", async () => {

@@ -77,6 +77,7 @@ import {
   type ErrorNotification,
   type DynamicToolCallParams,
   type DynamicToolCallResponse,
+  type TurnStartParams,
 } from "./app-server-protocol.js";
 import { buildTurnInput } from "./turn-input.js";
 import {
@@ -185,6 +186,7 @@ const IMAGEGEN_SKILL_ONLY = {
 export function codexToolOverrides(
   builtinTools: readonly string[] | undefined,
   chatgptApps?: false,
+  imageReader?: false,
 ): Required<Pick<ThreadConfigurationOverrides, "sandbox" | "config">> {
   const declared = new Set(builtinTools);
   const keeps = (names: readonly string[]) => names.some((name) => declared.has(name));
@@ -192,6 +194,7 @@ export function codexToolOverrides(
   for (const [key, off, keptBy] of CODEX_TOOL_SWITCHES) {
     if (!keeps(keptBy)) config[key] = off;
   }
+  if (imageReader === false) config["features.view_image"] = false;
   if (chatgptApps === false) {
     config["features.apps"] = false;
     // Native search can open pasted links, but the read-only sandbox defaults
@@ -205,11 +208,42 @@ export function codexToolOverrides(
   return { sandbox: writes ? "danger-full-access" : "read-only", config };
 }
 
+/**
+ * The approval policy and sandbox one turn starts with. A turn with limited
+ * tools (docs/design/access.md) runs `untrusted` in a read-only sandbox with
+ * no network. Codex then asks before every command it runs, even `pwd`, since
+ * it runs each through a login shell, and Rome declines every ask. Codex keeps
+ * a turn's choice for the turns after it, even across a reopened session on a
+ * loaded thread, so every turn names its own, as it names its model.
+ */
+export function turnToolOverrides(
+  limited: boolean,
+  builtinTools: readonly string[] | undefined,
+  chatgptApps?: false,
+): Required<Pick<TurnStartParams, "approvalPolicy" | "sandboxPolicy">> {
+  if (limited) {
+    return {
+      approvalPolicy: "untrusted",
+      sandboxPolicy: { type: "readOnly", networkAccess: false },
+    };
+  }
+  const { sandbox } = codexToolOverrides(builtinTools, chatgptApps);
+  return {
+    approvalPolicy: "never",
+    sandboxPolicy:
+      sandbox === "danger-full-access" ? { type: "dangerFullAccess" } : { type: "readOnly" },
+  };
+}
+
 function buildThreadConfigurationOverrides(
   params: ModelSessionParams,
   model: string,
 ): ThreadConfigurationOverrides {
-  const tools = codexToolOverrides(params.config.builtinTools, params.config.chatgptApps);
+  const tools = codexToolOverrides(
+    params.config.builtinTools,
+    params.config.chatgptApps,
+    params.config.imageReader,
+  );
   const config: Record<string, unknown> = {
     model_reasoning_summary: "detailed",
     hide_agent_reasoning: false,
@@ -1147,6 +1181,7 @@ export class CodexAppServerProvider implements ModelProvider {
       imageTraceCtx,
       imageTracker,
       romeTools,
+      ...(params.builtinGate ? { builtinGate: params.builtinGate } : {}),
       isClosed: () => closed,
     };
 
@@ -1243,6 +1278,21 @@ export class CodexAppServerProvider implements ModelProvider {
         // under the current login, and surfaces as a transient failure to retry.
         if (logins.size > 1) throw new LoginChangedError();
         const [expectedLogin] = logins;
+        // A borrowed fork's turn runs with the fork's own gate.
+        const limited = runtime.builtinGate?.limited() === true;
+        // Rome cannot check a call to another MCP server Codex mounts, and
+        // the thread keeps it whatever the turn's tier, so a turn with
+        // limited tools does not run beside one.
+        if (limited && Object.keys(params.config.externalMcpServers ?? {}).length > 0) {
+          throw new Error(
+            "Refused: this chat's agent has outside tools mounted, which a turn a community account or an outside event started may not use.",
+          );
+        }
+        const toolOverrides = turnToolOverrides(
+          limited,
+          params.config.builtinTools,
+          params.config.chatgptApps,
+        );
         const started = (await this.appServerManager.requestForThread(
           tid,
           Method.turnStart,
@@ -1256,6 +1306,7 @@ export class CodexAppServerProvider implements ModelProvider {
             effort,
             ...(params.config.outputSchema ? { outputSchema: params.config.outputSchema } : {}),
             ...(inputs[0]?.inputId ? { clientUserMessageId: inputs[0].inputId } : {}),
+            ...toolOverrides,
           },
           { expectedLogin },
         )) as { turn?: { id?: string } } | undefined;

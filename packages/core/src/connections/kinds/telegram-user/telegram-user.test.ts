@@ -222,9 +222,10 @@ describe("TelegramUserAdapter", () => {
       expect(attachments[0]?.mimeType).toBe("application/pdf");
       expect(attachments[0]?.fileName).toBe("a.pdf");
       expect(attachments[0]?.localPath).toContain(sandboxHome);
-      // safePathSegment drops the leading "-" from the chat id.
-      expect(attachments[0]?.localPath).toContain(
-        join("channel-attachments", "telegram_user", "100555", "7"),
+      // The chat's folder names it uniquely: the leading "-" the path drops
+      // leaves a hash of the id, so "100555" gets a folder of its own.
+      expect(attachments[0]?.localPath).toMatch(
+        new RegExp(`${join("channel-attachments", "telegram_user", "100555~[0-9a-f]{12}", "7")}`),
       );
       await expect(readFile(attachments[0]!.localPath!)).resolves.toEqual(body);
     });

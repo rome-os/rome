@@ -1,3 +1,4 @@
+import { REASONING_EFFORT_VALUES } from "@rome/api-types/models";
 import { escapeMarkdownText } from "./markdown-text";
 import type { TraceEventDto } from "@rome/api-types/trace-segments";
 import type { ApprovalRecord, PendingUpload, ReasoningEffort } from "./chat-types";
@@ -130,7 +131,7 @@ export function sameApproval(a: ApprovalRecord | null, b: ApprovalRecord): boole
 }
 
 export function isReasoningEffort(value: unknown): value is ReasoningEffort {
-  return value === "low" || value === "high" || value === "xhigh";
+  return REASONING_EFFORT_VALUES.some((effort) => effort === value);
 }
 
 export function getProjectDisplayName(projectName: string): string {

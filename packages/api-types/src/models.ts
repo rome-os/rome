@@ -1,4 +1,13 @@
 // Fixed execution identities shared by clients and core. Display names never route requests.
+
+// The efforts a turn can ask for, as the app SDK defines them, so the dashboard
+// offers and accepts the same list core runs.
+export {
+  DEFAULT_REASONING_EFFORT,
+  REASONING_EFFORT_VALUES,
+  type ReasoningEffort,
+} from "@rome-os/app-runtime";
+
 export const MODEL_CATALOG = [
   {
     id: "anthropic/claude-opus-4-8[1m]",

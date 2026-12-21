@@ -56,7 +56,7 @@ import type { AppKeysRepository } from "../apps/repositories/app-keys.js";
 import type { AppKeyInjector } from "../apps/app-keys/injector.js";
 import type { SentinelLogRepository } from "../db/repositories/sentinel-log.js";
 import type { ActionExecutionsRepository } from "../apps/repositories/action-executions.js";
-import type { SessionRepository } from "../agent/index.js";
+import type { SessionRepository, TurnTierRecords } from "../agent/index.js";
 import type { Sessions } from "../agent/index.js";
 import type { AgentTurnStreamRegistry } from "../core/agent-turn-stream-registry.js";
 import type { Action } from "@rome-os/app-runtime";
@@ -262,6 +262,12 @@ export interface ApiDeps {
   defaultProviders?: DefaultProviders;
   /** What a chat shows when its provider cannot run, and the actions on it. */
   providerFailures?: ProviderFailures;
+  /**
+   * The tier each turn ran at (docs/design/access.md). A send or a backend
+   * turn the resolver refused before its turn started records its tier here
+   * under the id its card names, so a retry runs at that tier.
+   */
+  turnTiers?: TurnTierRecords;
   /**
    * How many chats follow the default, for the default-change dialog; which
    * conversations are held on a provider; and a chat's "Back to default".

@@ -8,7 +8,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { REASONING_EFFORT_OPTIONS } from "@/lib/chat-constants";
+import {
+  DEFAULT_REASONING_EFFORT,
+  REASONING_EFFORT_LABEL_KEYS,
+  REASONING_EFFORT_OPTIONS,
+} from "@/lib/chat-constants";
 import type { ReasoningEffort } from "@/lib/chat-types";
 
 export interface ReasoningEffortMenuProps {
@@ -28,8 +32,9 @@ export function ReasoningEffortMenu({
 }: ReasoningEffortMenuProps) {
   const { t } = useTranslation("chat");
 
-  const selected =
-    REASONING_EFFORT_OPTIONS.find((option) => option.id === value) ?? REASONING_EFFORT_OPTIONS[1];
+  // A value this build does not know shows as the default effort.
+  const selectedLabelKey =
+    REASONING_EFFORT_LABEL_KEYS[value] ?? REASONING_EFFORT_LABEL_KEYS[DEFAULT_REASONING_EFFORT];
 
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
@@ -43,7 +48,7 @@ export function ReasoningEffortMenu({
           aria-label={t("reasoningEffort.label")}
           title={t("reasoningEffort.label")}
         >
-          <span>{t(selected.labelKey)}</span>
+          <span>{t(selectedLabelKey)}</span>
           <ChevronDown data-icon="inline-end" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>

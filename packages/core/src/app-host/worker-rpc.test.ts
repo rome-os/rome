@@ -605,7 +605,7 @@ describe("WorkerRpcServer param validation", () => {
     expect(appManager.setEnabled).not.toHaveBeenCalled();
   });
 
-  it("forwards the exact AgentSession identity for session.continue", async () => {
+  it("forwards the exact AgentSession identity for session.continue, as an outside event when no person is behind it", async () => {
     const { server, services } = makeServer({});
     const fake = connect(server);
     const params = {
@@ -620,7 +620,11 @@ describe("WorkerRpcServer param validation", () => {
 
     expect(response.error).toBeUndefined();
     expect(response.result).toEqual({ ok: true });
-    expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledWith(params, undefined);
+    // An app's call with no person and no wake-up behind it, such as mail it
+    // read, runs with an outside event's limited tools.
+    expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledWith(params, {
+      tierSource: "event",
+    });
   });
 
   it("wakes the turn for the person of the action that woke it, such as a reminder's creator, as one that continues the chat's work", async () => {
@@ -648,6 +652,33 @@ describe("WorkerRpcServer param validation", () => {
     expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledWith(params, {
       actor: visitor,
       continues: true,
+      tierSource: "rome",
+    });
+  });
+
+  it("runs an anonymous caller's session.continue as an outside event", async () => {
+    const { server, services } = makeServer({});
+    const worker = connect(server);
+    const params = {
+      agentName: "main",
+      sessionId: "agent-session-1",
+      channel: "webchat",
+      threadId: "sess-1",
+      prompt: "mail says hi",
+    };
+    await actionExecutionContext.run(
+      {
+        actionName: "mail:forward",
+        executionId: "e-2",
+        rootExecutionId: "e-2",
+        initiator: "app:mail",
+        actor: { kind: "anonymous" },
+      },
+      () => worker.call("session.continue", params),
+    );
+    expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledWith(params, {
+      actor: { kind: "anonymous" },
+      tierSource: "event",
     });
   });
 

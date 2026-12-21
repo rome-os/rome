@@ -8,6 +8,7 @@ import type {
 } from "@rome-os/app-runtime";
 import type { ModelAccountReport } from "../../agent/index.js";
 import { adhocSessionKey } from "../../core/agent-session-key.js";
+import type { RunParams } from "../../core/types.js";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("codex-image-provider");
@@ -161,7 +162,7 @@ export function createCodexImageGenerationProvider(
           : "Generate an image with your built-in image generation tool.";
 
       try {
-        for await (const msg of deps.agentRunner.run({
+        const params: RunParams = {
           agentName: IMAGE_GEN_AGENT,
           // A fresh session per call. Concurrent calls (generate_image batches)
           // rely on it: the generated-images backstop is scoped to the Codex
@@ -170,7 +171,10 @@ export function createCodexImageGenerationProvider(
           prompt: `${instruction} Use this prompt verbatim:\n\n${request.prompt}`,
           ...(inputImages.length > 0 ? { images: inputImages } : {}),
           sharedContext: ctx?.sharedContext,
-        })) {
+          // Rome's own work, which a turn asked for (docs/design/access.md).
+          tierSource: "rome",
+        };
+        for await (const msg of deps.agentRunner.run(params)) {
           if (msg.type === "tool_result" && msg.tool === IMAGE_GENERATION_TOOL) {
             const parsed = parseImageGenerationOutput(msg.output);
             if (!parsed) continue;

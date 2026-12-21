@@ -789,6 +789,8 @@ export function ToolWorkspace({
           onValueChange={selectTool}
           activationMode="automatic"
           className="min-h-0 min-w-0 flex-1 gap-0 bg-background"
+          // Collapsed, the pane stays mounted: inert, its tabs take no keys.
+          inert={!open}
           style={{ display: open ? undefined : "none" }}
         >
           {inTitlebar ? (

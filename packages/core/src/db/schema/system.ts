@@ -102,6 +102,18 @@ export const sessionTurnCheckpoints = sqliteTable(
 );
 
 /**
+ * The tier each turn ran at, written once when it starts. A retry, a
+ * reminder or a recovery reads the record of the turn it carries on
+ * (docs/design/access.md).
+ */
+export const turnTiers = sqliteTable("turn_tiers", {
+  turnId: text("turn_id").primaryKey(),
+  sessionId: text("session_id").notNull(),
+  tier: text("tier").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+});
+
+/**
  * The persons an earlier build kept, each with how close they were to the
  * guardian. Nothing writes it. The startup step in
  * `access/application/backfill-members.ts` reads which row is the guardian, to

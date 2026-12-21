@@ -338,6 +338,7 @@ export class AgentRunner {
         initiatedBy: params.initiatedBy ?? "user",
         ...(params.pushLevel ? { pushLevel: params.pushLevel } : {}),
         ...(params.actor ? { actor: params.actor } : {}),
+        ...(params.tierSource ? { tierSource: params.tierSource } : {}),
         ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
         ...(opening ? { opening } : {}),
         ...(params.askedByGuardian ? { askedByGuardian: true as const } : {}),
@@ -465,6 +466,7 @@ export class AgentRunner {
         threadContext: params.threadContext,
         continuityKey: params.persistThreadKey,
         ...(params.actor ? { actor: params.actor } : {}),
+        ...(params.tierSource ? { tierSource: params.tierSource } : {}),
       })) {
         if (!forkTurnId && message.type === "turn_start") {
           forkTurnId = message.turnId;

@@ -120,6 +120,7 @@ export async function createBorrowedExactForkSession(
     imageTraceCtx,
     imageTracker,
     romeTools,
+    ...(args.openParams.builtinGate ? { builtinGate: args.openParams.builtinGate } : {}),
     isClosed: () => closed,
     // Revert happens before the result/error event, so consumers can never
     // observe success while the source conversation still contains the turn.
