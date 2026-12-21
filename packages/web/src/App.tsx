@@ -13,7 +13,7 @@ import { RomeShellLayout } from "./shell/RomeShellLayout";
 import { useHostNavigation } from "./hooks/use-host-navigation";
 import { useAppRemixResume } from "./hooks/use-app-remix-resume";
 import { useCloudLoginReturn } from "./hooks/use-cloud-login-return";
-import { useNativeAiToolsChanges } from "./hooks/use-ai-tools-status";
+import { useAiToolsAccountChanges } from "./hooks/use-ai-tools-status";
 import { useGuardianLanguageSync } from "./hooks/use-guardian-language-sync";
 import { useInvalidateSettings } from "./hooks/use-settings";
 import { useSettingsBackdrop } from "./hooks/use-settings-backdrop";
@@ -92,7 +92,7 @@ export default function App({ pendingChatDrafts }: { pendingChatDrafts?: Promise
   // One root-level bridge turns SDK `navigateRome`/`startChat` events into
   // react-router navigations for every surface (shell, full-mode apps, auth).
   useHostNavigation();
-  useNativeAiToolsChanges();
+  useAiToolsAccountChanges();
   const { backdrop, hideBackdrop, settingsOpen, close: closeSettings } = useSettingsBackdrop();
   // Native Chat can rename the agent while this document prepares.
   const refreshSettingsOnReveal = useRef(prerendering);

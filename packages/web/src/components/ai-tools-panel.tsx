@@ -73,7 +73,6 @@ import {
 } from "@/hooks/use-default-provider";
 import { FetchJsonError, type FetchJsonOptions, fetchJson } from "@/lib/fetch-json";
 import {
-  useInvalidateAiToolsStatus,
   usePatchAiToolsStatus,
   useReadAiToolsStatus,
   useStartAiToolsStatusRefresh,
@@ -893,7 +892,6 @@ export function AiToolsPanel({
   }, []);
 
   const readAiToolsStatus = useReadAiToolsStatus();
-  const invalidateAiToolsStatus = useInvalidateAiToolsStatus();
   const patchAiToolsStatus = usePatchAiToolsStatus();
   const startStatusRefresh = useStartAiToolsStatusRefresh();
   const statusRequest = useRef(0);
@@ -940,9 +938,8 @@ export function AiToolsPanel({
   );
 
   function refreshAfterAccountChange() {
-    invalidateAiToolsStatus();
-    void invalidateDefaultProvider({ cancelInFlight: true });
-    return fetchStatus({ reportFailure: true, refreshDefault: false });
+    window.dispatchEvent(new Event("rome:ai-tools-changed"));
+    return readAiToolsStatus({ fresh: false }).catch(() => {});
   }
 
   useEffect(() => {
@@ -957,7 +954,8 @@ export function AiToolsPanel({
   }, [fetchStatus, fetchRomeCredits, fetchesRomeCredits]);
 
   useEffect(() => {
-    const refresh = () => void fetchStatus({ reportFailure: true });
+    const refresh = () =>
+      void fetchStatus({ shared: true, reportFailure: true, refreshDefault: false });
     window.addEventListener("rome:ai-tools-changed", refresh);
     return () => window.removeEventListener("rome:ai-tools-changed", refresh);
   }, [fetchStatus]);

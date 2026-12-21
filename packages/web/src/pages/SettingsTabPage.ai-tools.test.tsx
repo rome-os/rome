@@ -15,11 +15,11 @@ import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import i18n from "@/i18n";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
-import { readAiToolsStatus, useNativeAiToolsChanges } from "@/hooks/use-ai-tools-status";
+import { readAiToolsStatus, useAiToolsAccountChanges } from "@/hooks/use-ai-tools-status";
 import { prepareSettingsPrerender } from "@/lib/settings-prerender";
 
-function NativeAccountChanges() {
-  useNativeAiToolsChanges();
+function AiToolsAccountChanges() {
+  useAiToolsAccountChanges();
   return null;
 }
 
@@ -28,7 +28,7 @@ function render(ui: ReactElement) {
   return {
     ...renderView(
       <QueryClientProvider client={client}>
-        <NativeAccountChanges />
+        <AiToolsAccountChanges />
         {ui}
       </QueryClientProvider>,
     ),
@@ -1098,6 +1098,96 @@ describe("AI Tools refresh", () => {
     fireEvent.click(screen.getByRole("link", { name: "General" }));
     expect(await readAiToolsStatus(client, { fresh: false })).toEqual(signedOut);
     expect(screen.queryByText("Connected")).toBeNull();
+  });
+
+  it("updates the remounted General panel when a web logout finishes", async () => {
+    const logout = Promise.withResolvers<Response>();
+    const remountRead = Promise.withResolvers<Response>();
+    const postLogoutRead = Promise.withResolvers<Response>();
+    const connected = { claude: { loggedIn: false }, codex: { loggedIn: true } };
+    const signedOut = { claude: { loggedIn: false }, codex: { loggedIn: false } };
+    let statusReads = 0;
+    let loggedOut = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/codex/logout") return logout.promise;
+      if (url === "/api/ai-tools/status") {
+        statusReads += 1;
+        if (loggedOut) return postLogoutRead.promise;
+        return statusReads === 1 ? ok(connected) : remountRead.promise;
+      }
+      return ok({ defaultProvider: null });
+    });
+    const { client } = renderGeneralWithConnections();
+    await screen.findByText("Connected");
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Log out of ChatGPT?" }));
+    const confirm = dialog.getByRole("button", { name: "Log out" });
+    await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(confirm);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    client.setQueryData(["ai-tools-status"], connected, { updatedAt: Date.now() - 6000 });
+    fireEvent.click(screen.getByRole("link", { name: "Connections" }));
+    fireEvent.click(screen.getByRole("link", { name: "General" }));
+    await waitFor(() => expect(statusReads).toBe(2));
+
+    loggedOut = true;
+    await act(async () => logout.resolve(ok({})));
+    await waitFor(() => expect(statusReads).toBe(3));
+    await act(async () => {
+      postLogoutRead.resolve(ok(signedOut));
+      remountRead.resolve(ok(connected));
+    });
+    expect(await readAiToolsStatus(client, { fresh: false })).toEqual(signedOut);
+    expect(screen.queryByText("Connected")).toBeNull();
+    expect(screen.getAllByText("Not connected")).toHaveLength(2);
+  });
+
+  it("waits for a new default-provider decision after a web logout even if status fails", async () => {
+    const currentDecision = Promise.withResolvers<Response>();
+    const before = {
+      provider: "anthropic",
+      signedIn: { anthropic: true, openai: true, rome_credits: false },
+      followingChats: 1,
+    };
+    const after = { ...before, signedIn: { ...before.signedIn, openai: false } };
+    let loggedOut = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      switch (String(input)) {
+        case "/api/ai-tools/default":
+          return loggedOut ? currentDecision.promise : ok({ defaultProvider: before });
+        case "/api/ai-tools/status":
+          return loggedOut
+            ? new Response(null, { status: 503 })
+            : ok({
+                claude: { loggedIn: true },
+                codex: { loggedIn: true },
+                anthropicCompatible: null,
+              });
+        case "/api/ai-tools/codex/logout":
+          loggedOut = true;
+          return ok({});
+        default:
+          return ok({});
+      }
+    });
+    render(<AiToolsPanel />);
+    await screen.findByText("Default");
+    const [, logOutOfChatGPT] = screen.getAllByRole("button", { name: "Log out" });
+    fireEvent.click(logOutOfChatGPT);
+    const chatgpt = within(screen.getByRole("dialog", { name: "Log out of ChatGPT?" }));
+    const confirmChatGPT = chatgpt.getByRole("button", { name: "Log out" });
+    await waitFor(() => expect(confirmChatGPT.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(confirmChatGPT);
+    await screen.findByRole("alert");
+
+    const [logOutOfClaude] = screen.getAllByRole("button", { name: "Log out" });
+    fireEvent.click(logOutOfClaude);
+    const claude = within(screen.getByRole("dialog", { name: "Log out of Claude?" }));
+    const confirmClaude = claude.getByRole("button", { name: "Log out" });
+    expect(confirmClaude.hasAttribute("disabled")).toBe(true);
+    await act(async () => currentDecision.resolve(ok({ defaultProvider: after })));
+    await waitFor(() => expect(confirmClaude.hasAttribute("disabled")).toBe(false));
   });
 
   it("shows a usage probe failure instead of an old percentage and recovers on refresh", async () => {

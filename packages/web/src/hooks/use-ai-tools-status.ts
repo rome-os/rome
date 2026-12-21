@@ -61,29 +61,22 @@ export async function readAiToolsStatus<T = AiToolsStatusResponse>(
   }
 }
 
-export function useInvalidateAiToolsStatus() {
+export function useAiToolsAccountChanges() {
   const queryClient = useQueryClient();
-  return useCallback(() => {
-    supersedeStatusReads(queryClient);
-    void queryClient.invalidateQueries({
-      queryKey: AI_TOOLS_STATUS_QUERY_KEY,
-      refetchType: "none",
-    });
-  }, [queryClient]);
-}
-
-export function useNativeAiToolsChanges() {
-  const invalidateStatus = useInvalidateAiToolsStatus();
   const invalidateDefaultProvider = useInvalidateDefaultProvider();
   useEffect(() => {
     const invalidate = () => {
-      invalidateStatus();
+      supersedeStatusReads(queryClient);
+      void queryClient.invalidateQueries({
+        queryKey: AI_TOOLS_STATUS_QUERY_KEY,
+        refetchType: "none",
+      });
       void invalidateDefaultProvider({ cancelInFlight: true });
     };
-    // Invalidate before a mounted General panel handles the same event.
+    // Invalidate the shared caches before mounted panels read them again.
     window.addEventListener("rome:ai-tools-changed", invalidate, true);
     return () => window.removeEventListener("rome:ai-tools-changed", invalidate, true);
-  }, [invalidateDefaultProvider, invalidateStatus]);
+  }, [invalidateDefaultProvider, queryClient]);
 }
 
 /** `readAiToolsStatus` bound to the dashboard's query client. */
