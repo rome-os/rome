@@ -2693,6 +2693,7 @@ describe("Concierge tools", () => {
         const daily = await startOf(s, {
           title: "Daily flights",
           brief: "Find flights",
+          depth: "standard",
           schedule: { at, report: "every_run" },
         });
         expect(daily.alreadyStarted).toBeUndefined();
@@ -2701,6 +2702,7 @@ describe("Concierge tools", () => {
       const again = await startOf(s, {
         title: "Daily flights",
         brief: "Find flights",
+        depth: "standard",
         schedule: { report: "every_run", at: "08:00" },
       });
       expect(again.alreadyStarted).toBeDefined();
@@ -11716,6 +11718,24 @@ describe("scheduled tasks", () => {
     expect(s.send).not.toHaveBeenCalled();
     const invalid = await s.tool("chat_update", { chatId: started.chatId, depth: "huge" });
     expect(invalid.isError).toBe(true);
+    // A task no one chose a model for, as a suggested schedule started before
+    // depths, takes the depth's model as Rome's.
+    s.sessions.set(started.chatId, {
+      ...s.sessions.get(started.chatId),
+      largeModelSelection: null,
+      largeModelSelectionBy: null,
+    });
+    await s.tool("chat_update", { chatId: started.chatId, depth: "quick" });
+    expect(update).toHaveBeenLastCalledWith(started.chatId, "anthropic/claude-sonnet-5-5", "auto");
+    // One its owner picked stays.
+    s.sessions.set(started.chatId, {
+      ...s.sessions.get(started.chatId),
+      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      largeModelSelectionBy: "owner",
+    });
+    const calls = update.mock.calls.length;
+    await s.tool("chat_update", { chatId: started.chatId, depth: "quick" });
+    expect(update.mock.calls).toHaveLength(calls);
   });
 
   it("leaves a scheduled task's start message where it is when a chat_send relays a guardian message", async () => {

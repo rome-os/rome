@@ -130,6 +130,7 @@ import { OWNERS_BY_ROLE, type ConciergeOwners, type OwnerProfile } from "./owner
 import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import { guardianNow } from "./alerts.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
+import { isCoreMainAgentId } from "../apps/artifact-id.js";
 
 const log = createLogger("concierge");
 
@@ -1002,6 +1003,15 @@ export class ConciergeService {
       if (keptOn) await this.deps.chatProviders?.release(chatId).catch(() => undefined);
       throw error;
     }
+    log.info("concierge.task_depth", {
+      chatId: input.conciergeChatId,
+      taskChatId: chatId,
+      via: "suggestion",
+      depth: input.depth,
+      asked: input.depth,
+      model: picked.model ?? null,
+      effort: picked.effort,
+    });
     return chatId;
   }
 
@@ -2108,21 +2118,23 @@ export class ConciergeService {
     if (!chat) throw new Error(`No chat ${chatId}`);
     const { stored, romeBy, on } = this.depthTarget(chat);
     const picked = await this.taskDepth(depth, on);
-    const moved = stored && romeBy && picked.model && picked.model !== stored ? picked.model : null;
-    if (moved && romeBy) {
-      await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, moved, romeBy);
+    // A task on main that no one chose a model for, such as a suggested
+    // schedule started before depths, takes the depth's model as Rome's.
+    const unchosen =
+      !chat.largeModelSelection &&
+      !chat.largeModelSelectionBy &&
+      isCoreMainAgentId(chat.agentName ?? "main");
+    const by = romeBy ?? (unchosen ? (on ? "kept" : "auto") : null);
+    const moved = (stored ? romeBy : unchosen) && picked.model !== stored ? picked.model : null;
+    if (moved && by) {
+      await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, moved, by);
     }
     await this.deps.webchatRepo.updateSessionReasoningEffort(chatId, picked.effort);
     const undo = async () => {
       const now = await this.deps.webchatRepo.getSession(chatId);
       if (!now) return;
-      if (
-        moved &&
-        romeBy &&
-        now.largeModelSelection === moved &&
-        now.largeModelSelectionBy === romeBy
-      ) {
-        await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, stored, romeBy);
+      if (moved && by && now.largeModelSelection === moved && now.largeModelSelectionBy === by) {
+        await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, stored, by);
       }
       if (now.reasoningEffort === picked.effort) {
         await this.deps.webchatRepo.updateSessionReasoningEffort(
@@ -2132,7 +2144,7 @@ export class ConciergeService {
       }
     };
     return {
-      model: stored && romeBy ? (picked.model ?? stored) : stored,
+      model: moved ?? stored,
       effort: picked.effort,
       undo,
     };

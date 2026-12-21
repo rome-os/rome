@@ -24,7 +24,7 @@ export interface DepthEvent {
   /** The Concierge chat that started or moved the task. */
   concierge: string;
   task: string;
-  via: "chat_start" | "chat_send" | "chat_update";
+  via: "chat_start" | "suggestion" | "chat_send" | "chat_update";
   depth: Depth;
   effort: string | null;
 }
@@ -107,12 +107,17 @@ export interface DepthStats {
   unattributed: number;
 }
 
+/** A task's first line starts it: a `chat_start`, or a schedule a connection suggested. */
+const isStart = (via: DepthEvent["via"] | undefined) =>
+  via === "chat_start" || via === "suggestion";
+const VIAS = ["chat_start", "suggestion", "chat_send", "chat_update"] as const;
+const isVia = (via: unknown): via is DepthEvent["via"] => VIAS.some((v) => v === via);
+
 /** Reads one JSON row of the depth query; null for a task started with no depth, such as one on another agent. */
 export function depthEventOf(row: Record<string, unknown>): DepthEvent | null {
   const depth = row.depth;
   const via = row.via;
-  if (!isDepth(depth) || (via !== "chat_start" && via !== "chat_send" && via !== "chat_update"))
-    return null;
+  if (!isDepth(depth) || !isVia(via)) return null;
   const effort = typeof row.effort === "string" && row.effort !== "null" ? row.effort : "";
   return {
     at: Number(row.at),
@@ -215,7 +220,7 @@ export function redonePairs(
 
 /**
  * The stats of the tasks the events started. A task counts from its
- * `chat_start` line, so one started before the window, or before depths
+ * start line, a `chat_start` or a suggested schedule's, so one started before the window, or before depths
  * were logged, is left out; its turns still decide who owns a shared trace.
  * A task with a turn on a trace whose threadless turns no one task owns has
  * no cost and no known calls: its totals would be short.
@@ -232,7 +237,7 @@ export function depthStats(
     list.push(event);
     byTaskEvents.set(event.task, list);
   }
-  const started = [...byTaskEvents.entries()].filter(([, list]) => list[0]?.via === "chat_start");
+  const started = [...byTaskEvents.entries()].filter(([, list]) => isStart(list[0]?.via));
   // Every task the lines name owns its turns, so a trace one of them shares
   // with a task started earlier counts as shared.
   const named = [...byTaskEvents.keys()];
