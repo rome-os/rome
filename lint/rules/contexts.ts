@@ -15,6 +15,7 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
     "agent",
     "apps",
     "chats",
+    "composio",
     "concierge",
     "connections",
     "favors",
@@ -26,6 +27,7 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   ],
   apps: ["access", "instance"],
   chats: ["access", "agent", "apps", "connections", "identity", "participation"],
+  composio: ["apps", "instance"],
   concierge: ["access", "agent", "apps", "chats", "connections", "instance", "routines", "webchat"],
   connections: ["apps", "desktops", "instance"],
   desktops: ["access", "instance"],
@@ -64,6 +66,10 @@ const REASONS: Record<string, string> = {
     "A favor request never names a chat or an account, so no file in favors/ imports chats/.",
   "favors-never-imports-connections":
     "A favor request never names a connection, so no file in favors/ imports connections/.",
+  "composio-never-imports-connections":
+    "Composio keeps its connections on Rome Cloud's gateway, apart from Connections, and the API layer lists both, so no file in composio/ imports connections/. Tracked in rome-os/rome#3802.",
+  "connections-never-imports-composio":
+    "Connections never knows Composio exists: the API layer lists Composio's services beside Rome's own kinds, so no file in connections/ imports composio/. Tracked in rome-os/rome#3802.",
   "connections-never-imports-chats":
     "A connection only translates what the platform says into its own Message. Chats records it and decides who said it, so no file in connections/ imports chats/.",
   "connections-never-imports-participation":
@@ -184,13 +190,13 @@ export const contextEntryRules: ImportRule[] = [
   {
     name: "effect-stays-in-connections",
     description:
-      "Only Connections uses Effect, and only behind connections/index.ts, so no file outside connections/ imports effect or an @effect/ package, and neither does the Composio source in connections/composio/, which is not part of the core. Tracked in rome-os/rome#3802.",
+      "Only Connections uses Effect, and only behind connections/index.ts, so no file outside connections/ imports effect or an @effect/ package, Composio's in composio/ included. Tracked in rome-os/rome#3802.",
     rejects: (imp) =>
       imp.kind === "package" &&
       (imp.specifier === "effect" ||
         imp.specifier.startsWith("effect/") ||
         imp.specifier.startsWith("@effect/")) &&
-      (!imp.from.startsWith("connections/") || imp.from.startsWith("connections/composio/")),
+      !imp.from.startsWith("connections/"),
   },
   {
     name: "channel-message-built-in-one-place",

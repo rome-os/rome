@@ -318,8 +318,9 @@ import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
-import { ComposioConnections } from "./connections/composio/index.js";
-import { composioGateway } from "./connections/composio/gateway.js";
+import { ComposioConnections } from "./composio/index.js";
+import { composioGateway } from "./composio/gateway.js";
+import { composioSource } from "./api/routes/composio-connections.js";
 import { NOTION_WRITE_ACTION, registerNotionActions } from "./connections/notion/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
@@ -397,7 +398,7 @@ import { mailWorkerCalls } from "./app-host/mail-calls.js";
 import { githubAppWorkerCalls } from "./app-host/github-app-calls.js";
 import { notionWorkerCalls } from "./app-host/notion-calls.js";
 import { composioWorkerCalls } from "./app-host/composio-calls.js";
-import { registerComposioAction } from "./connections/composio/actions.js";
+import { registerComposioAction } from "./composio/actions.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
 import { EventCatalog } from "./event-catalog.js";
 import {
@@ -3508,7 +3509,7 @@ async function main() {
       setupManager,
       githubAppInstall: readGithubAppInstall,
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
-      composio: composioConnections,
+      connectionSources: [composioSource(composioConnections)],
     };
     // Each feature serves both of its interfaces from one value: leaving one
     // out of this list leaves it out of Rome.

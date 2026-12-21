@@ -3,7 +3,7 @@
 // instance's Rome Cloud token, and the gateway acts as this instance's own
 // Composio user.
 
-import { cloudBearer } from "../../instance/instance-identity.js";
+import { cloudBearer } from "../instance/instance-identity.js";
 
 /** A call the gateway refused or could not make: its status and error code. */
 export class ComposioGatewayError extends Error {

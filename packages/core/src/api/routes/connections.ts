@@ -10,12 +10,11 @@
 // the connect setup, a later account of a connection kind included.
 
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
-import { composioKindEntries, kindEntries } from "./connection-kinds.js";
+import { kindEntries } from "./connection-kinds.js";
 import { withAbout } from "@rome/api-types/connection-about";
 import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { readerLanguage } from "../reader-language.js";
-import { disconnectComposioConnection, readComposioAccounts } from "./composio-connections.js";
-import { isComposioId } from "../../connections/composio/index.js";
+import { sourceOwning } from "../connection-source.js";
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import {
@@ -531,13 +530,15 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (accountId !== undefined && platform === undefined) {
       return c.json({ error: "Name the platform an account id is on." }, 400);
     }
-    // Composio answers over the network, so its read runs alongside the local one.
-    const composioRead = platform === undefined ? readComposioAccounts(deps) : null;
+    // Other sources answer over the network, so they are read alongside the local list.
+    const otherKinds =
+      platform === undefined
+        ? Promise.all((deps.connectionSources ?? []).map((source) => source.kinds()))
+        : null;
     const connections = await listConnectionViews(deps, { platform, accountId });
     c.header("Cache-Control", "no-store");
-    if (!composioRead) return c.json({ connections });
+    if (!otherKinds) return c.json({ connections });
     const registry = requireConnectionRegistry(deps);
-    const composio = await composioRead;
     // Which kinds the list shows is decided here, not in the dashboard or
     // the iOS app, which draw `kinds` as given (docs/design/connections.md).
     const kinds = [
@@ -546,7 +547,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
         offers: (kind) => offersKind(registry, kind),
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
       }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
-      ...(composio ? composioKindEntries(composio) : []),
+      ...(await otherKinds).flat(),
     ];
     // What each kind does is written here, in the reader's language, so no
     // client keeps its own copy of the words.
@@ -582,7 +583,8 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
       return c.json({ error: "Cross-site requests are not allowed." }, 403);
     }
     const id = c.req.param("id");
-    if (isComposioId(id)) return disconnectComposioConnection(c, deps, id);
+    const source = sourceOwning(deps.connectionSources, id);
+    if (source) return source.disconnect(c, id);
     const outcome = await disconnectConnection(
       requireConnectionRegistry(deps),
       deps.setupManager,
