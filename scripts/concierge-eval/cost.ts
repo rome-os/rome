@@ -1,6 +1,6 @@
-// What one owner request cost: the model turns of the Concierge chat and of
+// What one baseline play cost: the model turns of the Concierge chat and of
 // the task chats it started, read from rome-obs, by token kind and in dollars
-// at Rome's own rates. docs/concierge-eval.md#cost-per-request
+// at Rome's own rates. docs/concierge-eval.md#cost-per-play
 
 import { calculateImpliedCostUsd } from "../../packages/core/src/agent/infrastructure/model/provider-accounting.js";
 
@@ -17,6 +17,10 @@ export interface CostRow {
   output: number;
   /** The model calls the turn made; 0 when the provider did not say. */
   calls: number;
+  /** The turn's own dollar estimate, which the provider priced request by request; 0 when absent. */
+  costUsd: number;
+  /** The Rome turn the span belongs to. */
+  turn: string;
 }
 
 export interface Tokens {
@@ -56,12 +60,16 @@ export function providerOf(model: string): string | null {
   return null;
 }
 
-/** Dollars of each token kind of one model turn, or null when Rome has no rates for its model. */
-export function turnUsd(row: Pick<CostRow, "model" | keyof Tokens>): Tokens | null {
+/**
+ * Dollars of each token kind of one model turn, or null when Rome has no
+ * rates for its model. A turn's tokens add up all its model requests, so they
+ * cannot tell which request crossed a long-context threshold: the kinds are
+ * priced at base rates, and when the span carries the turn's own estimate,
+ * which the provider priced request by request, they are scaled to sum to it.
+ */
+export function turnUsd(row: Pick<CostRow, "model" | "costUsd" | keyof Tokens>): Tokens | null {
   const provider = providerOf(row.model);
   if (!provider) return null;
-  // The whole prompt decides OpenAI's long-context rates.
-  const rawUsage = { input_tokens: row.input + row.cacheRead + row.cacheWrite };
   const usd = zero();
   for (const kind of KINDS) {
     const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
@@ -72,9 +80,13 @@ export function turnUsd(row: Pick<CostRow, "model" | keyof Tokens>): Tokens | nu
       output: "outputTokens",
     } as const;
     usage[field[kind]] = row[kind];
-    const cost = calculateImpliedCostUsd(provider, row.model, usage, rawUsage);
+    const cost = calculateImpliedCostUsd(provider, row.model, usage);
     if (cost === undefined) return null;
     usd[kind] = cost;
+  }
+  const base = KINDS.reduce((n, kind) => n + usd[kind], 0);
+  if (row.costUsd > 0 && base > 0) {
+    for (const kind of KINDS) usd[kind] *= row.costUsd / base;
   }
   return usd;
 }
@@ -100,15 +112,23 @@ function side(rows: CostRow[]): CostSide {
 }
 
 /**
- * The request's cost. `concierge` is the Concierge chat, `tasks` the task
- * chats it started. A model turn counts for the chat it names; a turn that
- * names none, such as a subagent's, counts for the chat whose trace it ran in.
+ * The play's cost. `concierge` is the Concierge chat, `tasks` the task chats
+ * it started, `skipTurns` the Rome turns to leave out, such as the setup
+ * messages that preload a chat. A model turn counts for the chat it names; a
+ * turn that names none, such as a subagent's, counts for the chat whose
+ * trace it ran in.
  */
-export function requestCost(rows: CostRow[], concierge: string, tasks: string[]): RequestCost {
+export function requestCost(
+  rows: CostRow[],
+  concierge: string,
+  tasks: string[],
+  skipTurns: string[] = [],
+): RequestCost {
   const conciergeKey = `webchat:${concierge}`;
   const taskKeys = new Set(tasks.map((id) => `webchat:${id}`));
   const taskTraces = new Set(rows.filter((r) => taskKeys.has(r.thread)).map((r) => r.trace));
-  const turns = rows.filter((r) => r.name === "model.turn");
+  const skip = new Set(skipTurns);
+  const turns = rows.filter((r) => r.name === "model.turn" && !skip.has(r.turn));
   const isTask = (r: CostRow) =>
     taskKeys.has(r.thread) || (r.thread !== conciergeKey && taskTraces.has(r.trace));
   return {
@@ -134,7 +154,9 @@ SELECT TraceId AS trace, SpanName AS name,
   SpanAttributes['channel.thread_key'] AS thread, SpanAttributes['model.id'] AS model,
   ${num("input_tokens")} AS input, ${num("cache_read_input_tokens")} AS cacheRead,
   ${num("cache_creation_input_tokens")} AS cacheWrite, ${num("output_tokens")} AS output,
-  ${num("num_turns")} AS calls
+  ${num("num_turns")} AS calls,
+  toFloat64OrZero(SpanAttributes['estimated_cost_usd']) AS costUsd,
+  SpanAttributes['turn.id'] AS turn
 FROM default.otel_traces
 WHERE TraceId IN (SELECT TraceId FROM traces)
   AND (SpanName = 'model.turn' OR SpanName LIKE 'agent:%')
@@ -169,6 +191,8 @@ export async function readCostRows(
         cacheWrite: Number(row.cacheWrite),
         output: Number(row.output),
         calls: Number(row.calls),
+        costUsd: Number(row.costUsd),
+        turn: String(row.turn ?? ""),
       };
     });
 }

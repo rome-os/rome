@@ -254,7 +254,7 @@ async function playScenario(
     [chat.id, ...taskIds],
     startedAtIso,
   )
-    .then((rows) => requestCost(rows, chat.id, taskIds))
+    .then((rows) => requestCost(rows, chat.id, taskIds, setupTurnIds))
     .catch((error: unknown) => {
       log(`cost failed: ${error instanceof Error ? error.message : String(error)}`);
       return null;

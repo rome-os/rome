@@ -146,20 +146,14 @@ function overview(runs: ScenarioRun[]): string[] {
     "Long-context first say p50/p95 s",
     "Send→task result p50/p95 s",
   ];
-  // Runs of a changed scenario never pool: each configuration gets a row per
-  // scenario version, labelled when there is more than one.
-  const version = (r: ScenarioRun) => r.version ?? 1;
-  const versions = [...new Set(runs.map(version))].sort((a, b) => a - b);
-  const groups = [...new Set(runs.map((r) => `${r.config}\u0000${version(r)}`))].sort();
+  const versions = [...new Set(runs.map((r) => r.version ?? 1))].sort((a, b) => a - b);
   const judged = (rs: ScenarioRun[]) => {
     const scores = rs.flatMap((r) => (r.verdict ? [r.verdict.score] : []));
     return scores.length ? `${fixed(mean(scores), 2)} (${scores.length})` : "–";
   };
   const notesOf = (rs: ScenarioRun[], prefix: string) =>
     rs.reduce((n, r) => n + r.notes.filter((note) => note.startsWith(prefix)).length, 0);
-  const rows = groups.map((group) => {
-    const [config, v] = group.split("\u0000") as [string, string];
-    const rs = runs.filter((r) => r.config === config && String(version(r)) === v);
+  const rows = configGroups(runs).map(({ label, runs: rs }) => {
     const passed = rs.filter((r) => r.notes.every(isRuleNote)).length;
     // A play that handed work to a task is no inline answer, whatever its row.
     const inline = guardianTurns(
@@ -170,7 +164,7 @@ function overview(runs: ScenarioRun[]): string[] {
     const long = guardianTurns(rs.filter((r) => r.row === "long-context"));
     const tasks = rs.filter((r) => r.resultMs !== null);
     return `| ${[
-      versions.length > 1 ? `${config} (v${v})` : config,
+      label,
       String(rs.length),
       `${passed}/${rs.length}`,
       String(notesOf(rs, "rule:")),
@@ -362,7 +356,11 @@ function taskPathTable(runs: ScenarioRun[]): string[] {
   ];
 }
 
-/** The configurations of `runs`, each with its runs, a row for each scenario version. */
+/**
+ * The configurations of `runs`, each with its runs. Runs of a changed
+ * scenario never pool: a configuration gets a group per scenario version,
+ * labelled when there is more than one.
+ */
 function configGroups(runs: ScenarioRun[]): { label: string; runs: ScenarioRun[] }[] {
   const version = (r: ScenarioRun) => r.version ?? 1;
   const versions = new Set(runs.map(version));
@@ -434,10 +432,10 @@ function relayWaits(runs: ScenarioRun[]): string[] {
 }
 
 /**
- * Per request, one row per configuration: what the Concierge's own turns and
+ * Per play, one row per configuration: what the Concierge's own turns and
  * its task chats cost, the Concierge's model calls, the waits a delegated
  * request adds, and how many turns started cold. Then each configuration's
- * tokens and dollars by kind. docs/concierge-eval.md#cost-per-request
+ * tokens and dollars by kind. docs/concierge-eval.md#cost-per-play
  */
 export function costOverview(runs: ScenarioRun[]): string[] {
   const costed = runs.filter((r) => r.cost);
@@ -445,11 +443,11 @@ export function costOverview(runs: ScenarioRun[]): string[] {
   const head = [
     "Config",
     "Plays",
-    "Concierge $/req",
-    "Task $/req",
-    "Total $/req",
+    "Concierge $/play",
+    "Task $/play",
+    "Total $/play",
     "Concierge share",
-    "Concierge calls/req",
+    "Concierge calls/play",
     "Calls/owner turn",
     "Calls/relay turn",
     "Send→task works p50/p95 s",
@@ -476,9 +474,9 @@ export function costOverview(runs: ScenarioRun[]): string[] {
     ].join(" | ")} |`;
   });
   const out = [
-    "## Cost per request",
+    "## Cost per play",
     "",
-    "Each play is one owner request. Dollars are Rome's estimate at its own rates (provider-accounting.ts). Concierge counts the Concierge chat's own model turns, Task the task chats it started, subagents included. Calls per turn count the timed turns' model calls. The waits are over the plays that started a task: from the send until the task chat's turn starts, from the task's end until the Concierge's relay turn starts, and from that start until the relay's first message. Cold turns opened their session.",
+    "A play is one scenario: most send one owner message, some several. The setup messages that preload a chat are left out. Dollars are each turn's own estimate, split by token kind at Rome's rates (provider-accounting.ts). Concierge counts the Concierge chat's own model turns, Task the task chats it started, subagents included. Calls per turn count the timed turns' model calls. The waits are over the plays that started a task: from the send until the task chat's turn starts, from the task's end until the Concierge's relay turn starts, and from that start until the relay's first message. Cold turns opened their session.",
     "",
     `| ${head.join(" | ")} |`,
     `|${head.map(() => "---").join("|")}|`,
@@ -505,7 +503,7 @@ function sideTable(label: string, runs: ScenarioRun[]): string[] {
   const row = (title: string, values: (number | null)[], format: (n: number | null) => string) =>
     `| ${title} | ${values.map(format).join(" | ")} |`;
   return [
-    `${label}, mean per request over ${runs.length} plays:`,
+    `${label}, mean per play over ${runs.length} plays:`,
     "",
     "| | Concierge | Task chats | Total |",
     "|---|---|---|---|",

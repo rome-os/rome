@@ -12,6 +12,8 @@ const turn = (over: Partial<CostRow>): CostRow => ({
   cacheWrite: 0,
   output: 0,
   calls: 1,
+  costUsd: 0,
+  turn: "",
   ...over,
 });
 
@@ -25,6 +27,18 @@ describe("turnUsd", () => {
     expect(usd?.cacheRead).toBeCloseTo(0.5);
     expect(usd?.cacheWrite).toBeCloseTo(6.25);
     expect(usd?.output).toBeCloseTo(25);
+  });
+
+  it("splits the turn's own estimate by kind, so no summed turn reads as long-context", () => {
+    // Two GPT requests of 200k each: neither is long-context, though the turn's
+    // tokens add up to 400k. The provider priced them request by request.
+    const row = turn({ model: "gpt-6.3-astra", input: 400_000, output: 2_000, costUsd: 3.28 });
+    const usd = turnUsd(row);
+    // Base rates: $8 input, $40 output per million.
+    expect(usd?.input).toBeCloseTo(3.2);
+    expect(usd?.output).toBeCloseTo(0.08);
+    // Without the estimate the kinds stay at base rates, never long-context ones.
+    expect(turnUsd({ ...row, costUsd: 0 })?.input).toBeCloseTo(3.2);
   });
 
   it("has no price for a model without rates", () => {
@@ -58,6 +72,17 @@ describe("requestCost", () => {
       (cost.concierge.usd?.total ?? 0) + (cost.task.usd?.total ?? 0),
     );
     expect(cost.models).toEqual(["claude-haiku-4-5", "claude-opus-5-5"]);
+  });
+
+  it("leaves out the turns it is told to skip, such as a chat's setup messages", () => {
+    const cost = requestCost(
+      [turn({ turn: "setup", input: 45_000 }), turn({ turn: "ask", input: 10 })],
+      "c",
+      [],
+      ["setup"],
+    );
+    expect(cost.concierge.tokens.input).toBe(10);
+    expect(cost.concierge.turns).toBe(1);
   });
 
   it("prices no side that ran on a model without rates", () => {
@@ -143,7 +168,7 @@ describe("costOverview", () => {
 
   it("gives each configuration its cost per request, its calls and its waits", () => {
     const md = costOverview([play("before", 2), play("after", 1)]).join("\n");
-    expect(md).toContain("## Cost per request");
+    expect(md).toContain("## Cost per play");
     // $2 Concierge + $1 task, so two thirds of the request.
     expect(md).toContain("| before | 1 | $2.0000 | $1.0000 | $3.0000 | 67% | 2.0 |");
     expect(md).toContain("| after | 1 | $1.0000 | $1.0000 | $2.0000 | 50% | 2.0 |");
