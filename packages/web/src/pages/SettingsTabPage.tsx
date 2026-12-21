@@ -16,6 +16,7 @@ import { Link, Navigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   CLAUDE_OPUS_SELECTION,
+  CLAUDE_SONNET_SELECTION,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_CATALOG,
@@ -997,7 +998,7 @@ const TIER_MODEL_MAPPING_FIELDS: Array<{
   { provider: "openai", tier: "medium", placeholder: modelIdOf(CODEX_MEDIUM_SELECTIONS[0]) },
   { provider: "openai", tier: "small", placeholder: "gpt-6-luna" },
   { provider: "anthropic", tier: "large", placeholder: modelIdOf(CLAUDE_OPUS_SELECTION) },
-  { provider: "anthropic", tier: "medium", placeholder: "claude-sonnet-5-5" },
+  { provider: "anthropic", tier: "medium", placeholder: modelIdOf(CLAUDE_SONNET_SELECTION) },
   { provider: "anthropic", tier: "small", placeholder: "claude-haiku-5-5" },
 ];
 

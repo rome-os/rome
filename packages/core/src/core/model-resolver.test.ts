@@ -394,7 +394,7 @@ describe("ModelResolver", () => {
     await expect(
       r.resolve({ kind: "tier", tier: "medium", providerId: "anthropic" }),
     ).resolves.toMatchObject({
-      model: "claude-sonnet-5-5",
+      model: "claude-sonnet-5-6",
     });
   });
 

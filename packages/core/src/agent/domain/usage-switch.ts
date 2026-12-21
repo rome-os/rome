@@ -5,6 +5,7 @@
 
 import {
   CLAUDE_OPUS_SELECTIONS,
+  CLAUDE_SONNET_SELECTIONS,
   CODEX_LUNA_MODEL,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
@@ -69,11 +70,18 @@ export function sameProviderTarget(
     return null;
   if (from === "anthropic") {
     let candidates: readonly ModelSelectionId[];
-    if (/sonnet/.test(model)) candidates = CLAUDE_OPUS_SELECTIONS;
-    else if (/opus/.test(model) && !accountAllowsModel(source.account, model)) {
-      // A refusal rules out one version. A capacity limit moves off Opus.
-      candidates = [...CLAUDE_OPUS_SELECTIONS, "anthropic/claude-sonnet-5-5"];
-    } else if (/opus|fable|haiku/.test(model)) candidates = ["anthropic/claude-sonnet-5-5"];
+    // A refusal rules out one version, so a newer or older one of the same
+    // model comes first. A limit moves to the other model. Fable has a weekly
+    // limit of its own, so Opus has room left.
+    const refused = !accountAllowsModel(source.account, model);
+    const opusFirst = [...CLAUDE_OPUS_SELECTIONS, ...CLAUDE_SONNET_SELECTIONS];
+    if (/sonnet/.test(model))
+      candidates = refused
+        ? [...CLAUDE_SONNET_SELECTIONS, ...CLAUDE_OPUS_SELECTIONS]
+        : CLAUDE_OPUS_SELECTIONS;
+    else if (/opus/.test(model)) candidates = refused ? opusFirst : CLAUDE_SONNET_SELECTIONS;
+    else if (/fable/.test(model)) candidates = opusFirst;
+    else if (/haiku/.test(model)) candidates = CLAUDE_SONNET_SELECTIONS;
     else return null;
     const selectionId = candidates.find((id) =>
       accountAllowsModel(source.account, MODEL_SELECTIONS[id].model),

@@ -6,6 +6,7 @@
 
 import {
   CLAUDE_OPUS_SELECTIONS,
+  CLAUDE_SONNET_SELECTIONS,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   MODEL_SELECTIONS,
@@ -39,7 +40,7 @@ export interface TaskDepthRule {
  */
 export const TASK_DEPTH_RULES: Record<TaskDepthProvider, Record<TaskDepth, TaskDepthRule>> = {
   anthropic: {
-    quick: { models: ["anthropic/claude-sonnet-5-5"], effort: "medium" },
+    quick: { models: CLAUDE_SONNET_SELECTIONS, effort: "medium" },
     standard: { models: CLAUDE_OPUS_SELECTIONS, effort: "medium" },
     deep: { models: CLAUDE_OPUS_SELECTIONS, effort: "high" },
   },
@@ -96,7 +97,7 @@ export function readTaskDepthOverrides(value: unknown): TaskDepthOverrides {
  * The model and effort of `depth` on `provider`: the guardian's own when set,
  * else Rome's, its model the first on its list that `allows`, or the list's
  * last when it allows none. Without `allows`, the list's first.
- * On readback, a Claude task keeps the Opus version Rome stored for its depth.
+ * On readback, a Claude task keeps the Opus or Sonnet version Rome stored for its depth.
  */
 export function selectionOfDepth(
   provider: TaskDepthProvider,

@@ -1675,7 +1675,7 @@ export async function buildConciergeTools(
             type: "string",
             enum: TASK_MODELS,
             description:
-              "An exact model ID, such as anthropic/claude-sonnet-5-5, only when the guardian names the model: the task stays on it. Otherwise leave it out: the depth picks the model. With another agent and no depth, the task runs as that agent is set up.",
+              "An exact model ID, such as anthropic/claude-sonnet-5-6, only when the guardian names the model: the task stays on it. Otherwise leave it out: the depth picks the model. With another agent and no depth, the task runs as that agent is set up.",
           },
           effort: {
             type: "string",

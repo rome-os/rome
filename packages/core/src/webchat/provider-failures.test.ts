@@ -1117,7 +1117,12 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     await h.fail("chat", { ...quota, provider: "openai", message: "ChatGPT usage limit reached" });
     const [card] = await h.failures.cards();
     reports.anthropic = reportOf("available", {
-      modelsDenied: ["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5"],
+      modelsDenied: [
+        "claude-opus-5-6",
+        "claude-opus-5-5",
+        "claude-sonnet-5-6",
+        "claude-sonnet-5-5",
+      ],
     });
     const change = { kind: "provider", provider: "anthropic" } as const;
     expect(await h.failures.switchCard(card!.messageId, change)).toBe("refreshed");
