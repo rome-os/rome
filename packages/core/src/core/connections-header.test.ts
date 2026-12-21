@@ -22,6 +22,16 @@ describe("the connections header", () => {
     );
   });
 
+  it("lists Rome's own connection and a connector toolkit of one kind apart", () => {
+    const own = { kind: "notion", label: "Notion", state: "working" as const };
+    const both = connectionsBlock([own, { ...own, connector: true }]);
+    expect(both).toContain(
+      "- notion · Notion · working\n- notion · Notion · working · via connector",
+    );
+    // Disconnecting the toolkit changes the header, so a thread reads it again.
+    expect(connectionsBlock([own])).not.toBe(both);
+  });
+
   it("is one empty tag when nothing is connected", () => {
     expect(connectionsBlock([])).toBe("<connections/>");
   });

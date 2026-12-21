@@ -13,7 +13,19 @@ interface StoredRow {
 
 interface StoredPart {
   type?: unknown;
-  render?: { builtin?: unknown; componentId?: unknown; props?: unknown };
+  appId?: unknown;
+  render?: { builtin?: unknown; componentId?: unknown; props?: unknown; bind?: unknown };
+}
+
+/**
+ * The toolkit the Connector's own connect card (`connector:connector_connect`)
+ * connects, read from the path its card binds, or null for any other card.
+ */
+function connectorToolkit(part: StoredPart): string | null {
+  if (part.appId !== "connector") return null;
+  const card = (part.render?.bind as Record<string, unknown> | undefined)?.["/card"];
+  const match = typeof card === "string" ? /^connect-card\/([\w.-]+)$/.exec(card) : null;
+  return match ? match[1] : null;
 }
 
 function parts(content: string): StoredPart[] {
@@ -55,7 +67,16 @@ export function openQuestion(rows: StoredRow[]): OpenQuestion | null {
   for (const row of rows) {
     if (row.role !== "assistant" || !row.id) continue;
     for (const part of parts(row.content)) {
-      if (part.type !== "pending_interaction" || part.render?.builtin !== true) continue;
+      if (part.type !== "pending_interaction") continue;
+      const toolkit = connectorToolkit(part);
+      if (toolkit) {
+        return {
+          messageId: row.id,
+          line: `Connect ${toolkit} (connector toolkit)`,
+          kind: "connect",
+        };
+      }
+      if (part.render?.builtin !== true) continue;
       if (part.render.componentId === CONNECT_CARD_ID) {
         const line = connectLine(part.render.props);
         if (line) return { messageId: row.id, line, kind: "connect" };

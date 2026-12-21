@@ -763,6 +763,8 @@ export function startConciergeFollowing(
     retired: RetiredSource[];
   };
   let sourcesCache: SourcesRead | null = null;
+  /** The services of the last read every provider answered, which a turn's header lists. */
+  let lastGoodServices: ProviderService[] | null = null;
   /** Every provider's services and watch sections, the first provider winning a shared service. */
   const readProviders = async (fresh = false, waitForWorker = false) => {
     if (!fresh && sourcesCache && now() - sourcesCache.at < SOURCES_TTL_MS) return sourcesCache;
@@ -806,14 +808,11 @@ export function startConciergeFollowing(
     }
     learnMailTopics(watch);
     const previous = sourcesCache;
-    // A provider that could not answer, such as while the action workers are
-    // busy, keeps the services it gave last, so a turn's header does not read
-    // its toolkits as not connected until the next read.
-    if (failed && previous) {
-      for (const service of previous.services) {
-        if (!services.some((s) => s.service === service.service)) services.push(service);
-      }
-    }
+    // Only a read every provider answered is what the header lists: one that
+    // could not answer, such as while the action workers are busy, would read
+    // its toolkits as not connected. A read itself, which a connect checks,
+    // answers only what this read found.
+    if (!failed) lastGoodServices = services;
     sourcesCache = { at: now(), services, watch, retired };
     void tellIfFollowsChanged(previous, sourcesCache).catch((error: unknown) =>
       log.warn("follow change check failed", { error: messageOf(error) }),
@@ -2184,9 +2183,7 @@ export function startConciergeFollowing(
       // less often than a read of the sources does: the paths where a
       // service gets connected read them fresh themselves.
       refreshSourcesIfStale(HEADER_SOURCES_TTL_MS);
-      return sourcesCache
-        ? sourcesCache.services.filter((service) => service.state !== null)
-        : null;
+      return lastGoodServices ? lastGoodServices.filter((service) => service.state !== null) : null;
     },
 
     async followsIn(chatId, owner) {

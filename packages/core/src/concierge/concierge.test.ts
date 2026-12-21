@@ -5817,6 +5817,33 @@ describe("Concierge events", () => {
     expect(prompt).toContain("card id=ask-1: Which airport? (options: LIS | OPO) · Anything else?");
   });
 
+  it("tells the Concierge of the Connector's own connect card, as it tells of Rome's", async () => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    // As connector:connector_connect's card is stored: the app's own card, described as data.
+    s.messages.get(chatId)?.push({
+      id: "connect-2",
+      role: "assistant",
+      content: JSON.stringify([
+        {
+          type: "pending_interaction",
+          appId: "connector",
+          render: {
+            kind: "inline",
+            ui: { components: [] },
+            bind: { "/card": "connect-card/linear" },
+          },
+        },
+      ]),
+    });
+    s.fakeTimers();
+    await finishTask(s, chatId);
+    await rs.advanceTimersByTimeAsync(2_000);
+    const prompt = s.backendTurns[0].prompt;
+    expect(prompt).toContain('changes="turn_end:completed connect by=concierge"');
+    expect(prompt).toContain("card id=connect-2: Connect linear (connector toolkit)");
+  });
+
   it("tells the Concierge of a connect card at once, by the id card_forward takes", async () => {
     const s = setup();
     const { chatId } = await startTask(s);

@@ -27,6 +27,7 @@ const ANSWER_TOOLS = new Set([
   "say",
   "card_forward",
   "connect_card",
+  "connect_service",
   "show_card",
   "toolsearch",
 ]);

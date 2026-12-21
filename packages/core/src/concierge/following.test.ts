@@ -550,8 +550,12 @@ describe("following_list", () => {
         ?.map((each) => each.service);
     expect(services()).toEqual(["gmail", "notion"]);
     sourcesFail.on = true;
-    await s.following().list();
+    const failed = await s.following().list();
     expect(services()).toEqual(["gmail", "notion"]);
+    // A read that failed confirms no toolkit, which a connect relies on.
+    expect(
+      failed.connectors.filter((entry) => entry.origin === "composio" && entry.state === "working"),
+    ).toEqual([]);
   });
 
   it("returns every source with status, offer and follows, and the rules, in one structure", async () => {
