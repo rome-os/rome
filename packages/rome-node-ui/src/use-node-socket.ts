@@ -363,31 +363,38 @@ export function useActions(
 
 /** One action by id, for a link that names an action outside the loaded pages. */
 export function useAction(socket: NodeSocket, id: number | null, peer?: string) {
-  const [row, setRow] = useState<NodeActionRow | null>(null);
+  const [answer, setAnswer] = useState<{ key: string; row: NodeActionRow | null } | null>(null);
   const { generation, request, onAction } = socket;
+  const key = JSON.stringify([generation, id, peer]);
   useEffect(() => {
-    setRow(null);
     if (id === null || generation === 0) return;
     let live = true;
     request("log.query", { kind: "actions", before: id + 1, limit: 1, ...(peer ? { peer } : {}) })
       .then((value) => {
         const parsed = actionsResultSchema.safeParse(value);
         const found = parsed.success ? parsed.data.rows[0] : undefined;
-        if (live && found?.id === id) setRow(found);
+        return found?.id === id ? found : null;
       })
-      .catch(() => {});
+      .catch(() => null)
+      .then((row) => {
+        if (!live) return;
+        setAnswer((current) => (row === null && current?.key === key ? current : { key, row }));
+      });
     return () => {
       live = false;
     };
-  }, [id, peer, generation, request]);
+  }, [id, peer, generation, key, request]);
   useEffect(
     () =>
       onAction((_phase, next) => {
-        if (next.id === id) setRow(next);
+        if (next.id === id && (!peer || next.peer?.toLowerCase() === peer.toLowerCase())) {
+          setAnswer({ key, row: next });
+        }
       }),
-    [onAction, id],
+    [onAction, id, key, peer],
   );
-  return row;
+  const current = answer?.key === key ? answer : null;
+  return { row: current?.row ?? null, settled: current !== null };
 }
 
 export interface StatsState {

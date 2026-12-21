@@ -16,6 +16,7 @@ import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.WorkingFolder
 import cc.romeos.mobile.settings.AiModelStore
+import cc.romeos.mobile.settings.SettingsWebSupport
 import cc.romeos.mobile.settings.ChatGptLogin
 import cc.romeos.mobile.settings.ClaudeLogin
 import cc.romeos.mobile.settings.ServiceConnections
@@ -450,6 +451,7 @@ class Workspace(
 
     /** The AI accounts and default model, for Settings' AI Tools row and page. */
     val aiModel = AiModelStore(api, scope)
+    internal val webSettingsSupport = SettingsWebSupport(api.session.origin, scope)
 
     /** The Rome's accounts and services, for Settings' Connections and the pages it opens. */
     val connections = ServiceConnections(api, scope, InstanceApi.originOf(api.originUrl))

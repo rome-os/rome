@@ -38,5 +38,13 @@ class SettingsWebRoutesTest {
         assertFalse(SettingsWeb.matchesReadyRoute(target, canonical, null, ""))
     }
 
+    @Test fun hiddenSettingsOnlyAllowsTheDashboardFontEndpoints() {
+        assertTrue(SettingsWeb.isDashboardFont("https://fonts.googleapis.com/css2?family=Funnel+Sans".toHttpUrl()))
+        assertTrue(SettingsWeb.isDashboardFont("https://fonts.gstatic.com/s/funnelsans/v2/font.woff2".toHttpUrl()))
+        assertFalse(SettingsWeb.isDashboardFont("https://fonts.googleapis.com.example/css2".toHttpUrl()))
+        assertFalse(SettingsWeb.isDashboardFont("https://fonts.googleapis.com/another-path".toHttpUrl()))
+        assertFalse(SettingsWeb.isDashboardFont("http://fonts.googleapis.com/css2".toHttpUrl()))
+    }
+
     private fun route(url: String) = SettingsWeb.settingsUrl(url, origin)?.toString()
 }

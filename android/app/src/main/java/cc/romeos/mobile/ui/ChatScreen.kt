@@ -114,14 +114,16 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val settingsWeb = remember(workspace, context) {
-        SettingsWeb(context, workspace.api.session, scope, { workspace.aiModel.accountRevision }, workspace::coverWithWebSettings)
+        SettingsWeb(context, workspace.api.session, workspace.webSettingsSupport, scope, { workspace.aiModel.accountRevision }, workspace::coverWithWebSettings)
     }
     val phase by app.phase.collectAsStateWithLifecycle()
     val update by app.romeUpdate.status.collectAsStateWithLifecycle()
     val sessionOpen by workspace.api.session.isOpen.collectAsStateWithLifecycle()
     val account by workspace.account.collectAsStateWithLifecycle()
-    val canOpenWebSettings = sessionOpen && account?.guardian == true
-    val canPrepareSettings = canOpenWebSettings && (phase as? Phase.Ready)?.workspace === workspace && !update.blocking
+    val supportsWebSettings by workspace.webSettingsSupport.supported.collectAsStateWithLifecycle()
+    val canUseInstance = sessionOpen && account?.guardian == true
+    val canOpenWebSettings = canUseInstance && supportsWebSettings
+    val canPrepareSettings = canUseInstance && (phase as? Phase.Ready)?.workspace === workspace && !update.blocking
     DisposableEffect(settingsWeb) { onDispose { settingsWeb.dispose() } }
     LifecycleStartEffect(settingsWeb, canPrepareSettings) {
         val preparation = if (canPrepareSettings) scope.launch {

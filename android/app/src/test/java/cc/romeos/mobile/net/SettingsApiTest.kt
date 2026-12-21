@@ -1,5 +1,7 @@
 package cc.romeos.mobile.net
 
+import cc.romeos.mobile.chat.FailureAction
+import cc.romeos.mobile.settings.AiModelStore
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -84,5 +86,19 @@ class SettingsApiTest {
         assertEquals(2.5, api().romeCredits()?.availableDollars)
         server.enqueue(ok("""{"credits":null}"""))
         assertNull(api().romeCredits())
+    }
+
+    @Test fun aFailureCardInvalidatesThePreparedAccountOnlyWhenItChangesTheDefault() = runTest {
+        val api = api()
+        val model = AiModelStore(api, backgroundScope)
+        server.enqueue(ok("""{"ok":true}"""))
+        api.switchProviderFailure("m1", FailureAction.SwitchTo("openai").switchBody!!)
+        assertEquals(0, model.accountRevision)
+        server.enqueue(ok("""{"ok":true,"refreshed":true}"""))
+        api.switchProviderFailure("m2", FailureAction.UseCredits.switchBody!!)
+        assertEquals(0, model.accountRevision)
+        server.enqueue(ok("""{"ok":true}"""))
+        api.switchProviderFailure("m3", FailureAction.SwitchAndMakeDefault("openai").switchBody!!)
+        assertEquals(1, model.accountRevision)
     }
 }

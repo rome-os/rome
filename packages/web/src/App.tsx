@@ -13,6 +13,7 @@ import { RomeShellLayout } from "./shell/RomeShellLayout";
 import { useHostNavigation } from "./hooks/use-host-navigation";
 import { useAppRemixResume } from "./hooks/use-app-remix-resume";
 import { useCloudLoginReturn } from "./hooks/use-cloud-login-return";
+import { useGuardianLanguageSync } from "./hooks/use-guardian-language-sync";
 import { useSettingsBackdrop } from "./hooks/use-settings-backdrop";
 import { useSettingsPrerender } from "./lib/settings-prerender";
 import FreePage, { HomeRedirect, MainChatRedirect } from "./pages/free/FreePage";
@@ -59,6 +60,11 @@ const DeviceActivityPage = lazy(() => import("./pages/DeviceActivityPage"));
 const DevIndexPage = import.meta.env.DEV
   ? lazy(() => import("./pages/dev/DevIndexPage"))
   : () => null;
+
+function SettingsLanguageSync() {
+  useGuardianLanguageSync();
+  return null;
+}
 
 export default function App() {
   const auth = useAuthStateSnapshot();
@@ -210,6 +216,7 @@ export default function App() {
         </Routes>
         {settingsOpen ? (
           <AuthGate>
+            {hideBackdrop && !prerendering && <SettingsLanguageSync />}
             <SettingsDialog onClose={closeSettings}>
               <Suspense fallback={null}>
                 <Routes>

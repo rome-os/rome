@@ -7,6 +7,7 @@ import cc.romeos.mobile.settings.LanguageSync
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +124,8 @@ class InstanceApi(
     private val language: () -> String = { LanguageSync.code(Locale.getDefault().language) },
 ) : UpgradeBackend {
     val originUrl: HttpUrl = session.origin.toHttpUrl()
+    private val failureDefaultChanges = AtomicInteger()
+    internal val failureDefaultRevision: Int get() = failureDefaultChanges.get()
 
     /** Every request to the Rome, the live socket's too, waits for a held session to open. */
     val http: OkHttpClient = client.newBuilder().addInterceptor(session.gate).build()
@@ -460,9 +463,12 @@ class InstanceApi(
      * A provider failure card's switch (`change` as the web sends it): the chat moves and the
      * stopped turn runs again. True when the option no longer worked and the server wrote a fresh card.
      */
-    suspend fun switchProviderFailure(messageId: String, change: JsonObject): Boolean =
-        ((RomeJson.parseToJsonElement(call("/ai-tools/provider-failures/${seg(messageId)}/switch", "POST", change)) as? JsonObject)
+    suspend fun switchProviderFailure(messageId: String, change: JsonObject): Boolean {
+        val refreshed = ((RomeJson.parseToJsonElement(call("/ai-tools/provider-failures/${seg(messageId)}/switch", "POST", change)) as? JsonObject)
             ?.get("refreshed") as? JsonPrimitive)?.contentOrNull == "true"
+        if (!refreshed && change["makeDefault"] == JsonPrimitive(true)) failureDefaultChanges.incrementAndGet()
+        return refreshed
+    }
 
     /** A provider failure card's Retry or Continue: the stopped turn runs again where it ran. */
     suspend fun continueProviderFailure(messageId: String) {

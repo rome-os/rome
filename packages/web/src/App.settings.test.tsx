@@ -1,9 +1,11 @@
 // @rstest-environment jsdom
 import { afterEach, expect, it, rs } from "@rstest/core";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { type ReactNode, useEffect } from "react";
 import { MemoryRouter, Outlet, useLocation } from "react-router-dom";
 import { markSessionRead } from "@/lib/chat-api";
+import i18n, { clearExplicitAppLanguage, selectAppLanguage } from "@/i18n";
 import { prepareSettingsPrerender } from "@/lib/settings-prerender";
 import App from "./App";
 
@@ -35,13 +37,20 @@ rs.mock("./pages/SettingsDialog", () => ({
 }));
 rs.mock("./pages/SettingsTabPage", () => ({
   default: function SettingsSection() {
-    return <output aria-label="Settings section">{useLocation().pathname}</output>;
+    return (
+      <>
+        <output aria-label="Settings section">{useLocation().pathname}</output>
+        <button type="button" onClick={() => selectAppLanguage("zh-CN")}>
+          Select Chinese
+        </button>
+      </>
+    );
   },
 }));
 
 const originalLocation = window.location.href;
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   window.dispatchEvent(new Event("rome:settings-open"));
   window.history.replaceState(null, "", originalLocation);
@@ -49,27 +58,42 @@ afterEach(() => {
   delete document.documentElement.dataset.romeSettingsPrerenderRouting;
   rs.restoreAllMocks();
   rs.unstubAllGlobals();
+  clearExplicitAppLanguage();
+  await i18n.changeLanguage("en");
 });
 
 function openPhoneSettings(url: string) {
   rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeiOS/1");
   window.history.replaceState(null, "", url);
   prepareSettingsPrerender();
-  const fetch = rs.fn().mockImplementation(() => Promise.resolve(Response.json({})));
+  let settings = { guardianLanguage: "en", guardianLanguageSource: "explicit" };
+  const fetch = rs.fn((url: string, init?: RequestInit) => {
+    if (url === "/api/settings") {
+      if (init?.method === "PUT") settings = { ...settings, ...JSON.parse(String(init.body)) };
+      return Promise.resolve(Response.json(settings));
+    }
+    return Promise.resolve(Response.json({}));
+  });
   rs.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <MemoryRouter initialEntries={[window.location.pathname + window.location.search]}>
-      <App />
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[window.location.pathname + window.location.search]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
-  return fetch;
+  return { fetch, client };
 }
 
 it("leaves the main Chat unread until standalone phone Settings closes", async () => {
-  const fetch = openPhoneSettings("/settings/general");
+  const { fetch } = openPhoneSettings("/settings/general");
   const close = await screen.findByRole("button", { name: "Close Settings" });
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalledWith(
+    "/api/chat/sessions/concierge/read",
+    expect.objectContaining({ method: "POST" }),
+  );
   fireEvent.click(close);
   expect(await screen.findByLabelText("Main Chat")).toBeTruthy();
   expect(fetch).toHaveBeenCalledWith(
@@ -79,7 +103,7 @@ it("leaves the main Chat unread until standalone phone Settings closes", async (
 });
 
 it("keeps the prepared native route's sidebar flag through a redirect and closes to Chat", async () => {
-  const fetch = openPhoneSettings("/settings/general?romePrerender=1");
+  const { fetch } = openPhoneSettings("/settings/general?romePrerender=1");
   await screen.findByLabelText("Settings section");
   await act(async () => {
     window.dispatchEvent(
@@ -95,7 +119,32 @@ it("keeps the prepared native route's sidebar flag through a redirect and closes
   expect(screen.getByLabelText("Settings section").textContent).toBe("/settings/advanced");
   act(() => window.dispatchEvent(new Event("rome:settings-open")));
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalledWith(
+    "/api/chat/sessions/concierge/read",
+    expect.objectContaining({ method: "POST" }),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));
   expect((await screen.findByLabelText("Main Chat")).textContent).toBe("?hideSidebar=1");
+});
+
+it("saves the selected language once prepared Settings is visible", async () => {
+  const { fetch, client } = openPhoneSettings("/settings/general?romePrerender=1");
+  const select = await screen.findByRole("button", { name: "Select Chinese" });
+  expect(fetch).not.toHaveBeenCalledWith(
+    "/api/settings",
+    expect.objectContaining({ method: "PUT" }),
+  );
+  act(() => window.dispatchEvent(new Event("rome:settings-open")));
+  await waitFor(() => expect(client.getQueryState(["settings"])?.status).toBe("success"));
+  fireEvent.click(select);
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ guardianLanguage: "zh-CN", guardianLanguageSource: "explicit" }),
+      }),
+    ),
+  );
+  expect(screen.queryByLabelText("Main Chat")).toBeNull();
 });

@@ -2,12 +2,17 @@ package cc.romeos.mobile.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -43,26 +48,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import cc.romeos.mobile.BuildConfig
 import cc.romeos.mobile.R
-import cc.romeos.mobile.net.Http
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.settings.SettingsWebSupport
 import java.io.ByteArrayInputStream
-import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -70,6 +70,7 @@ import org.json.JSONObject
 internal class SettingsWeb(
     private val context: Context,
     private val session: InstanceSession,
+    private val support: SettingsWebSupport,
     private val scope: CoroutineScope,
     private val aiAccountRevision: () -> Int,
     private val onCoverChanged: (Boolean) -> Unit,
@@ -79,12 +80,14 @@ internal class SettingsWeb(
     private enum class Phase { Warming, Prepared, Routing, Presented, Direct }
 
     private val origin = session.origin.toHttpUrl()
+    private val main = Handler(Looper.getMainLooper())
     private val home = origin.newBuilder().encodedPath("/settings/general").build()
+    private val preloadUrl = home.newBuilder().addQueryParameter("romePrerender", "1").build()
     private var phase by mutableStateOf<Phase?>(null)
-    private var attempted = false
     private var generation = 0
     private var disposed = false
     private var view: WebView? = null
+    private var popup: WebView? = null
     private var backgroundHost: FrameLayout? = null
     private var sheetHost: FrameLayout? = null
     private var opening: Opening? = null
@@ -123,27 +126,18 @@ internal class SettingsWeb(
     }
 
     suspend fun prepare() {
-        if (disposed || attempted || backgroundHost?.isAttachedToWindow != true || !session.isOpen.value ||
+        if (disposed || backgroundHost?.isAttachedToWindow != true || !session.isOpen.value ||
             session.token.isEmpty() || session.cookieName != InstanceSession.GUARDIAN_COOKIE) return
-        attempted = true
         val stamp = generation
-        val capability = origin.newBuilder().encodedPath("/native-settings-prerender.txt").build()
-        val supported = withContext(Dispatchers.IO) {
-            try {
-                capabilityClient.newCall(Request.Builder().url(capability).header("Cache-Control", "no-cache").build())
-                    .execute().use { it.isSuccessful && it.peekBody(128).string().trim() == "rome-settings-prerender-v1" }
-            } catch (_: IOException) {
-                false
-            }
-        }
-        if (!supported || generation != stamp || disposed || backgroundHost?.isAttachedToWindow != true) return
+        if (!support.check() || generation != stamp || disposed || backgroundHost?.isAttachedToWindow != true) return
         val token = session.token.takeIf(String::isNotEmpty) ?: return
+        if (!support.claimPreparation()) return
         val web = makeView(Phase.Warming) ?: return
         preparedToken = token
         preparedAccountRevision = aiAccountRevision()
         startedAt = SystemClock.elapsedRealtime()
         Log.i(TAG, "preparing General")
-        load(web, home.newBuilder().addQueryParameter("romePrerender", "1").build(), token)
+        load(web, preloadUrl, token)
         waitFor(home, web, Phase.Warming)
         expiration = scope.launch {
             delay(LIFETIME_MS)
@@ -155,10 +149,11 @@ internal class SettingsWeb(
 
     /** The caller keeps routing other links as it did before. */
     fun open(raw: String): Boolean {
-        if (disposed || !session.isOpen.value || session.token.isEmpty() || session.cookieName != InstanceSession.GUARDIAN_COOKIE) return false
+        if (disposed || !support.supported.value || !session.isOpen.value || session.token.isEmpty() ||
+            session.cookieName != InstanceSession.GUARDIAN_COOKIE) return false
         val requested = settingsUrl(raw, origin) ?: return false
         if (shown?.url == requested) return true
-        attempted = true
+        support.claimPreparation()
         generation++
         expiration?.cancel()
         val web = view
@@ -183,7 +178,10 @@ internal class SettingsWeb(
         return true
     }
 
-    fun close() { shown = null }
+    fun close() {
+        shown = null
+        dropPopup()
+    }
 
     fun didClose(closed: Opening) {
         if (opening !== closed || shown != null) return
@@ -234,9 +232,11 @@ internal class SettingsWeb(
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
+            setSupportMultipleWindows(true)
             userAgentString = "$userAgentString RomeAndroid/${BuildConfig.VERSION_NAME}"
         }
         web.webViewClient = Client()
+        web.webChromeClient = PopupClient()
         view = web
         this.phase = phase
         readOnlyView = if (phase == Phase.Warming) web else null
@@ -252,7 +252,10 @@ internal class SettingsWeb(
         host.addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun setInteractive(web: WebView, interactive: Boolean) {
+        // Touches can fall through a blank part of Chat to the attached preparation host.
+        web.setOnTouchListener(if (interactive) null else View.OnTouchListener { _, _ -> true })
         web.isFocusableInTouchMode = interactive
         web.isFocusable = interactive
         web.descendantFocusability = if (interactive) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -261,6 +264,7 @@ internal class SettingsWeb(
     }
 
     private fun dropView(rendererExited: Boolean = false) {
+        dropPopup()
         readiness?.cancel()
         expiration?.cancel()
         val web = view
@@ -437,12 +441,77 @@ internal class SettingsWeb(
 
     private fun sameOrigin(url: HttpUrl) = url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
 
+    private fun rejectHiddenNavigation(web: WebView) {
+        main.post { if (readOnlyView === web) invalidate(web) }
+    }
+
+    private fun dropPopup() {
+        val window = popup ?: return
+        popup = null
+        main.post { window.destroy() }
+    }
+
+    private fun openPopupDestination(window: WebView, raw: String) {
+        if (window !== popup) return
+        val url = raw.toHttpUrlOrNull() ?: return
+        dropPopup()
+        if (url.username.isEmpty() && url.password.isEmpty()) openInTab(context, url.toString())
+    }
+
+    private inner class PopupClient : WebChromeClient() {
+        override fun onCreateWindow(web: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+            if (web !== view || readOnlyView === web || !isUserGesture) return false
+            val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+            val window = try { WebView(context) } catch (error: RuntimeException) {
+                Log.w(TAG, "Could not reserve a platform page", error)
+                return false
+            }
+            dropPopup()
+            popup = window
+            window.settings.allowFileAccess = false
+            window.settings.allowContentAccess = false
+            window.webChromeClient = this
+            window.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(window: WebView, request: WebResourceRequest): Boolean {
+                    if (!request.isForMainFrame) return true
+                    val raw = request.url.toString()
+                    if (raw == "about:blank") return false
+                    openPopupDestination(window, raw)
+                    return true
+                }
+
+                override fun onPageStarted(window: WebView, url: String, favicon: Bitmap?) {
+                    openPopupDestination(window, url)
+                }
+
+                override fun shouldInterceptRequest(window: WebView, request: WebResourceRequest): WebResourceResponse =
+                    forbidden()
+
+                override fun onRenderProcessGone(window: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    if (window === popup) dropPopup()
+                    return true
+                }
+            }
+            transport.webView = window
+            resultMsg.sendToTarget()
+            return true
+        }
+
+        override fun onCloseWindow(window: WebView) {
+            if (window === popup) dropPopup()
+        }
+    }
+
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return false
             if (web !== view) return true
             val url = request.url.toString().toHttpUrlOrNull()
-            if (readOnlyView === web) return phase != Phase.Warming || url == null || !sameOrigin(url) || url.encodedPath != home.encodedPath
+            if (readOnlyView === web) {
+                if (phase == Phase.Warming && url == preloadUrl && request.method == "GET") return false
+                rejectHiddenNavigation(web)
+                return true
+            }
             if (url != null && sameOrigin(url)) return false
             if (url != null) openInTab(context, url.toString())
             return true
@@ -451,8 +520,12 @@ internal class SettingsWeb(
         override fun shouldInterceptRequest(web: WebView, request: WebResourceRequest): WebResourceResponse? {
             if (readOnlyView !== web) return null
             val url = request.url.toString().toHttpUrlOrNull()
-            if ((request.method == "GET" || request.method == "HEAD") && url != null && sameOrigin(url)) return null
-            return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(byteArrayOf()))
+            if (request.isForMainFrame) {
+                if (request.method == "GET" && url == preloadUrl) return null
+                rejectHiddenNavigation(web)
+            } else if ((request.method == "GET" || request.method == "HEAD") &&
+                url != null && (sameOrigin(url) || isDashboardFont(url))) return null
+            return forbidden()
         }
 
         override fun onPageFinished(web: WebView, url: String) {
@@ -495,7 +568,14 @@ internal class SettingsWeb(
         private const val TAG = "SettingsWeb"
         private const val LIFETIME_MS = 60_000L
         private const val READY_TIMEOUT_MS = 12_000L
-        private val capabilityClient by lazy { Http.client.newBuilder().followRedirects(false).callTimeout(3, TimeUnit.SECONDS).build() }
+        private fun forbidden() =
+            WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(byteArrayOf()))
+
+        /** The Dashboard's two font endpoints. Other third-party requests wait for the visible page. */
+        internal fun isDashboardFont(url: HttpUrl): Boolean =
+            url.isHttps && url.port == 443 && url.username.isEmpty() && url.password.isEmpty() &&
+                ((url.host == "fonts.googleapis.com" && url.encodedPath == "/css2") ||
+                    (url.host == "fonts.gstatic.com" && url.encodedPath.startsWith("/s/")))
 
         /** The Dashboard keeps the navigation ID through its canonical redirects. */
         internal fun matchesReadyRoute(expected: String, actual: String, navigationId: String?, readyId: String): Boolean =

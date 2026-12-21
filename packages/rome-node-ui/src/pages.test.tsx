@@ -663,6 +663,43 @@ describe("NodeDeviceActivity", () => {
     expect(await screen.findByRole("dialog")).toBeTruthy();
     expect(screen.getByTestId("activity-ready")).toBeTruthy();
   });
+
+  it("waits for the socket and its first list response on a device link", async () => {
+    serve([row(7)]);
+    const reply = FakeSocket.reply;
+    let answerList: (() => void) | undefined;
+    FakeSocket.reply = (socket, request) => {
+      if (request.method === "log.query") answerList = () => reply(socket, request);
+      else reply(socket, request);
+    };
+    render(
+      <NodeDeviceActivity
+        url="ws://rome.test/ws/node"
+        device={devices[0]!}
+        readyMarker={<span hidden data-testid="activity-ready" />}
+      />,
+    );
+    expect(screen.queryByTestId("activity-ready")).toBeNull();
+    await waitFor(() => expect(answerList).toBeDefined());
+    expect(screen.queryByTestId("activity-ready")).toBeNull();
+    act(() => answerList?.());
+    expect(await screen.findByTestId("activity-ready")).toBeTruthy();
+    expect(screen.getByText("git status")).toBeTruthy();
+  });
+
+  it("shows the settled activity when a selected command is unavailable", async () => {
+    serve([]);
+    render(
+      <NodeDeviceActivity
+        url="ws://rome.test/ws/node"
+        device={devices[0]!}
+        selected={42}
+        readyMarker={<span hidden data-testid="activity-ready" />}
+      />,
+    );
+    expect(await screen.findByTestId("activity-ready")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });
 
 describe("device menu", () => {

@@ -27,4 +27,12 @@ import Testing
         #expect(!SettingsWebPage.matchesReadyRoute(expected: target, actual: canonical, navigationID: "request", readyID: "old-request"))
         #expect(!SettingsWebPage.matchesReadyRoute(expected: target, actual: canonical, navigationID: nil, readyID: ""))
     }
+
+    @Test func aReloadAfterBootstrapStripsTheFlagCannotLoadWhileHidden() {
+        let origin = URL(string: "https://rome.test")!
+        let general = origin.appending(path: "settings/general")
+        let preload = general.appending(queryItems: [URLQueryItem(name: "romePrerender", value: "1")])
+        #expect(SettingsWebPage.allowsPreload(URLRequest(url: preload), origin: origin))
+        #expect(!SettingsWebPage.allowsPreload(URLRequest(url: general), origin: origin))
+    }
 }

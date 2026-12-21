@@ -86,7 +86,7 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         preparedAccountRevision = session.aiModel.accountRevision
         startedAt = .now
         let home = InstancePages.settings(origin: session.origin)
-        let url = home.appending(queryItems: [URLQueryItem(name: "romePrerender", value: "1")])
+        let url = Self.preloadURL(origin: session.origin)
         let view = makeWeb(in: session, phase: .warming)
         Self.log.notice("preparing General")
         load(url, on: view, session: session, cookie: cookie)
@@ -383,9 +383,11 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard self.web === webView, let url = action.request.url, let session, session.backend.account.isCurrent else { return .cancel }
         if waitingForPresentation {
-            return action.targetFrame?.isMainFrame == true && phase == .warming &&
-                Self.contains(url, origin: session.origin) && url.path == "/settings/general" &&
-                action.request.httpMethod == "GET" ? .allow : .cancel
+            guard action.targetFrame?.isMainFrame == true else { return .cancel }
+            if phase == .warming, action.navigationType != .reload,
+               Self.allowsPreload(action.request, origin: session.origin) { return .allow }
+            invalidate(webView)
+            return .cancel
         }
         if AppLinks.staysInApp(url, origin: session.origin) || action.targetFrame?.isMainFrame == false { return .allow }
         await UIApplication.shared.open(url)
@@ -424,6 +426,14 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         invalidate(webView, rendererExited: true)
+    }
+
+    private static func preloadURL(origin: URL) -> URL {
+        InstancePages.settings(origin: origin).appending(queryItems: [URLQueryItem(name: "romePrerender", value: "1")])
+    }
+
+    static func allowsPreload(_ request: URLRequest, origin: URL) -> Bool {
+        request.httpMethod == "GET" && request.url == preloadURL(origin: origin)
     }
 
     private static func path(in url: URL) -> String {

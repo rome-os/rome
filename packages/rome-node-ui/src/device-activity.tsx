@@ -190,8 +190,13 @@ export function NodeDeviceActivity({
     selectedId !== null && !list.rows.some((row) => row.id === selectedId) ? selectedId : null,
     device.id,
   );
-  const selectedRow = list.rows.find((row) => row.id === selectedId) ?? fetched;
-  const ready = selectedId === null ? !list.loading : selectedRow?.id === selectedId;
+  const selectedRow = list.rows.find((row) => row.id === selectedId) ?? fetched.row;
+  const ready =
+    socket.link !== "connecting" &&
+    (socket.link !== "open" ||
+      (selectedId === null
+        ? !list.loading
+        : selectedRow?.id === selectedId || (fetched.settled && !list.loading)));
   const activity = (
     <NodeActivityView
       device={device}
