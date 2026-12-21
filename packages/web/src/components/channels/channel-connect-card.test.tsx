@@ -66,6 +66,7 @@ const AWAITING_INPUT = {
   reattached: false,
   state: {
     status: "awaiting-input",
+    step: 1,
     form: {
       instructions: "Paste the bot token from the Discord Developer Portal.",
       fields: [{ name: "token", label: "Discord bot token", secret: true }],

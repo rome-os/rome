@@ -23,6 +23,26 @@ describe("transcriptOf", () => {
     expect(unanswered).toEqual(["OWNER: thanks!"]);
   });
 
+  it("names the service each connect card after an owner message connects", () => {
+    const card = (id: string, part: Record<string, unknown>): ChatMessage => ({
+      id,
+      role: "assistant",
+      content: JSON.stringify([part]),
+      createdAt: "",
+    });
+    const t = transcriptOf([
+      message("user", "list my PRs"),
+      card("c1", { type: "connect_card", service: "github_app", label: "GitHub" }),
+      message("user", "and my issues"),
+      card("c2", {
+        type: "pending_interaction",
+        render: { builtin: true, componentId: "connect-card", props: { kind: "linear" } },
+      }),
+    ]);
+    expect(t.connectsAfter).toEqual([["github_app"], ["linear"]]);
+    expect(t.lines).toContain("ASSISTANT showed a card that connects GitHub");
+  });
+
   it("keeps the Concierge's text after each owner message", () => {
     const t = transcriptOf([
       message("user", "hi"),

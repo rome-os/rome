@@ -91,6 +91,7 @@ The log line adds the time until the model turn started (session acquire, open a
 - `long-context` first pastes four long parts of a diary, about 45,000 tokens in all, then times a few simple turns, which is the tail of the latency spread. The pasted messages are setup: their turns stay out of the timings, and the judge sees only their first lines.
 - The `cards` row ([`baseline-scenarios-cards.ts`](../scripts/concierge-eval/baseline-scenarios-cards.ts)) asks for an itinerary, a comparison and a few key numbers, in English and in Chinese. Each should get one [agent card](domains/chats.md#agent-card), answered in the owner's turn.
 - The `checks` row ([`baseline-scenarios-checks.ts`](../scripts/concierge-eval/baseline-scenarios-checks.ts)) asks about blood glucose after a meal, where the Concierge should name a time and check it itself ([Checks](#checks)).
+- `connect-github` and `zh-connect-linear` ([`baseline-scenarios-connect.ts`](../scripts/concierge-eval/baseline-scenarios-connect.ts)) ask for a task that needs a service the stack has not connected. Each should get the connect card in the owner's turn, and no task. Their measures count the turn's tool calls, actions and model calls: the cost of checking before a task.
 
 ```bash
 pnpm concierge:baseline --config opus-low --model claude-opus-5-5 --effort low --runs 3
@@ -107,7 +108,7 @@ Results go to `.concierge-eval/baseline/<config>/run-N.json`, with the machine's
 
 ### Checks
 
-The `checks` row tests the [Concierge’s rule for what remains to do later](architecture/concierge.md). Use a disposable dev stack with no personal data or delivery channels. Only `--only` selects these scenarios. Run them one at a time. Each writes four synthetic hourly glucose readings through `POST /api/personal-data/ingest`. The meal and the buckets use the owner’s time zone from `/api/settings`, or UTC if unset.
+The `checks` row tests the [Concierge’s rule for what remains to do later](architecture/concierge.md). Use a disposable dev stack with no personal data or delivery channels. Select these scenarios with `--only`. Run them one at a time, separately from other rows. Each writes four synthetic hourly glucose readings through `POST /api/personal-data/ingest`. The meal and the buckets use the owner’s time zone from `/api/settings`, or UTC if unset.
 
 | Scenario | The owner | Checked |
 |---|---|---|
@@ -120,11 +121,25 @@ The judge reads the first reply with the local date and time of check creation. 
 
 Multiple times, ranges, unclear replies and missing judge results (including `--no-judge`) need review. The report lists them separately and never counts them as passes. The run JSON keeps the replies, schedule and extracted values for review. `--rejudge` repeats the extraction without replaying the scenario. The wording score is separate.
 
-After a scenario the driver stops unfinished tasks in its new chat and cancels remaining checks. At wake-up it waits for the scheduled run to succeed before counting 20 seconds of quiet. If the wake times out or work remains after cleanup, the driver stops the batch. It saves completed scenarios in a separate partial file that the report ignores. Reset the disposable stack before trying again. The two wake-up scenarios are slow: each waits for the time the Concierge chose, up to three hours, so they play only when `--only` names them. Play them one at a time, the default, since both push readings into the same store:
+After each check scenario the driver stops unfinished tasks in its new chat and cancels remaining checks. At wake-up it waits for the scheduled run to succeed before counting 20 seconds of quiet. A forced stop may queue a report, and a failed wake may retry. Either stops the batch, as does a timeout or incomplete cleanup. The driver saves the failed scenario’s name and reason with the completed plays in a partial file outside the report. Reset the disposable stack before trying again. Other rows keep their usual timeout scoring.
+
+The two wake-up scenarios are slow: each waits for the time the Concierge chose, up to three hours, so they play only when `--only` names them. Play them one at a time, the default, since both push readings into the same store:
 
 ```bash
 pnpm concierge:baseline --config opus-low --model claude-opus-5-5 --effort low --only zh-self-check-wake,zh-self-check-stale
 ```
+
+### Cost per play
+
+A play is one scenario: most send one owner message, some several. After a play ends, the baseline reads from rome-obs the `model.turn` spans of the scenario's chat and of every task chat it started, leaving out the turns of setup messages. A turn counts for the chat it names. A turn that names no chat, such as a subagent's, counts for the task chat whose trace it ran in. The report's "Cost per play" section gives, for each configuration:
+
+- the mean tokens and dollars per play by kind (input, cache read, cache write, output), for the Concierge's own turns, for its task chats, and for both. A turn's dollars are its own estimate, which the provider priced request by request, split by kind at the base rates in [`provider-accounting.ts`](../packages/core/src/agent/infrastructure/model/provider-accounting.ts). A play with a turn Rome has no rates for counts in the tokens, not in the dollars. A play whose turns rome-obs does not hold has no cost at all, rather than a zero one.
+- the Concierge's share of the play's cost, and its model calls per play.
+- the mean model calls per timed owner turn and per timed relay turn.
+- over the plays that started a task: the time from the send until the task chat's turn starts, from the task's end until the Concierge's relay turn starts, and from that start until the relay's first message.
+- the share of timed turns that opened their session (`cold`).
+
+Each scenario's table adds the cost of every run. Compare configurations that played the same scenarios: a mean over other scenarios measures other work.
 
 ### Rules
 

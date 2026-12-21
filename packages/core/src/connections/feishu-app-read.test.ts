@@ -1,10 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
-import { ActionEngine } from "../apps/actions/engine.js";
-import { ActionRegistryImpl } from "../apps/actions/registry.js";
-import { createActionEngineRepos, createTestDb } from "../test/db.js";
+import { createTestDb } from "../test/db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
-import { AppConnectionAccessRepository } from "./app-connection-access.js";
 import { AppConnectionBroker } from "./app-connections.js";
 import { feishu, type FeishuDescriptorDeps } from "./kinds/feishu/index.js";
 const operation = "feishu.document.read";
@@ -29,11 +26,7 @@ function harness(request?: FeishuDescriptorDeps["request"]) {
   if (!full) throw new Error("Expected Feishu descriptor");
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
   registry.register({ ...full, capabilities: { actor: full.capabilities.actor } });
-  const access = new AppConnectionAccessRepository(db);
-  const actions = new ActionRegistryImpl();
-  const engine = new ActionEngine(actions, createActionEngineRepos(db), { processRole: "worker" });
-  const broker = new AppConnectionBroker(registry, access, engine);
-  broker.registerActions(actions);
+  const broker = new AppConnectionBroker(registry);
   const connect = async (bot: string, another = false) => {
     const connection = another
       ? await registry.connectAnother("feishu", bot)
@@ -53,10 +46,8 @@ function harness(request?: FeishuDescriptorDeps["request"]) {
 
   return {
     db,
-    actions,
     close,
     registry,
-    access,
     broker,
     calls,
     connect,
@@ -129,7 +120,7 @@ describe("Feishu document access through the App gateway", () => {
   });
 });
 
-it("runs a Feishu write without approval, once per requestId", async () => {
+it("runs a Feishu write without approval", async () => {
   const providerCalls: string[] = [];
   const h = harness(async (_, endpoint) => {
     providerCalls.push(endpoint.url);
@@ -146,7 +137,6 @@ it("runs a Feishu write without approval, once per requestId", async () => {
     };
     const app = h.broker.forApp("notes");
     expect(await app.invoke(request)).toMatchObject({ status: "ok" });
-    expect(await app.invoke(request)).toMatchObject({ status: "duplicate", outcome: "succeeded" });
     expect(providerCalls).toEqual(["/open-apis/docx/v1/documents/Doc1/blocks/Doc1/children"]);
   } finally {
     await h.registry.stopAll();

@@ -54,6 +54,7 @@
       "unavailable": "This question or approval can no longer be shown",
       "answered": "Answered",
       "answeredWith": "Answered: {{answer}}",
+      "connected": "Connected",
       "dismissed": "Dismissed",
       "approved": "Approved",
       "rejected": "Rejected",

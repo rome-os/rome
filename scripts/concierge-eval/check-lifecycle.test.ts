@@ -1,5 +1,5 @@
 import { describe, it, expect } from "@rstest/core";
-import { clearChecks, unexpectedCard, waitForWake } from "./check-lifecycle.js";
+import { assertCheckBatch, clearChecks, unexpectedCard, waitForWake } from "./check-lifecycle.js";
 import type { PendingCheck } from "./api.js";
 
 describe("check lifecycle", () => {
@@ -37,21 +37,39 @@ describe("check lifecycle", () => {
     expect(result).toBeNull();
     expect(ms).toBe(20000);
   });
-  it("does not pass a failed run", async () => {
-    for (const status of ["cancelled", "error"]) {
-      let ms = 0;
-      expect(
-        await waitForWake(
-          { checkRunStatus: async () => status, turns: async () => [] },
-          "chat",
-          "id",
-          () => ms,
-          async () => {
-            ms += 60000;
-          },
-        ),
-      ).not.toBeNull();
-    }
+  it("leaves ordinary batches alone and requires separate serial checks", () => {
+    const checks = { row: "checks" };
+    const task = { row: "heavy-task" };
+    expect(() => assertCheckBatch([task], 3)).not.toThrow();
+    expect(() => assertCheckBatch([checks, checks], 1)).not.toThrow();
+    expect(() => assertCheckBatch([task, checks], 1)).toThrow("separately");
+    expect(() => assertCheckBatch([checks], 2)).toThrow("concurrency");
+  });
+  it("scores a cancelled run but halts on a possible retry", async () => {
+    const run = (status: string) =>
+      waitForWake({ checkRunStatus: async () => status, turns: async () => [] }, "chat", "id");
+    expect(await run("cancelled")).toBe("check run cancelled");
+    await expect(run("error")).rejects.toThrow("may retry");
+  });
+  it("can continue after cancelling a direct check with no task", async () => {
+    const left = [{ name: "check", at: 50, id: "direct", waitingFor: null, taskId: null }];
+    let cancelled = false;
+    const result = await clearChecks(
+      {
+        turns: async () => [],
+        tasks: async () => [],
+        checks: async () => (cancelled ? [] : left),
+        stopTask: async () => {
+          throw new Error("not a task");
+        },
+        cancelCheck: async () => {
+          cancelled = true;
+        },
+      },
+      "chat",
+    );
+    expect(result.left).toEqual(left);
+    expect(cancelled).toBe(true);
   });
   it("aborts instead of continuing after an unconfirmed wake", async () => {
     for (const status of [undefined, "running", "success"]) {
@@ -93,32 +111,33 @@ describe("check lifecycle", () => {
     const stopped: string[] = [];
     const cancelled: string[] = [];
     const task = { title: "task", status: "later" as const, endReason: null };
-    const { left } = await clearChecks(
-      {
-        turns: async () => [],
-        tasks: async () =>
-          stopped.length
-            ? []
-            : [
-                { ...task, id: "task" },
-                { ...task, id: "own-wake" },
-                { ...task, id: "working", status: "active" },
-                { ...task, id: "waiting", status: "needs_you" },
-                { ...task, id: "done", status: "ended" },
-              ],
-        checks: async () => pending,
-        stopTask: async (chat, id) => {
-          stopped.push(chat + "/" + id);
-          pending = pending.filter((c) => c.id !== "schedule");
+    await expect(
+      clearChecks(
+        {
+          turns: async () => [],
+          tasks: async () =>
+            stopped.length
+              ? []
+              : [
+                  { ...task, id: "task" },
+                  { ...task, id: "own-wake" },
+                  { ...task, id: "working", status: "active" },
+                  { ...task, id: "waiting", status: "needs_you" },
+                  { ...task, id: "done", status: "ended" },
+                ],
+          checks: async () => pending,
+          stopTask: async (chat, id) => {
+            stopped.push(chat + "/" + id);
+            pending = pending.filter((c) => c.id !== "schedule");
+          },
+          cancelCheck: async (chat, id) => {
+            cancelled.push(chat + "/" + id);
+            pending = pending.filter((c) => c.id !== id);
+          },
         },
-        cancelCheck: async (chat, id) => {
-          cancelled.push(chat + "/" + id);
-          pending = pending.filter((c) => c.id !== id);
-        },
-      },
-      "fixture",
-    );
-    expect(left).toHaveLength(3);
+        "fixture",
+      ),
+    ).rejects.toThrow("Task report may still arrive");
     expect(stopped).toEqual([
       "fixture/task",
       "fixture/own-wake",

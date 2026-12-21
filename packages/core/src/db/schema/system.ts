@@ -1501,33 +1501,6 @@ export const executionJournal = sqliteTable(
   ],
 );
 
-export const appConnectionInvocations = sqliteTable(
-  "app_connection_invocations",
-  {
-    id: text("id").primaryKey(),
-    appId: text("app_id").notNull(),
-    connectionId: text("connection_id").notNull(),
-    identity: text("identity").notNull(),
-    operation: text("operation").notNull(),
-    requestIdHash: text("request_id_hash"),
-    inputHash: text("input_hash").notNull(),
-    input: text("input", { mode: "json" }),
-    sideEffects: text("side_effects", { enum: ["read-only", "write"] }).notNull(),
-    status: text("status", {
-      enum: ["ready", "running", "succeeded", "failed", "outcome_unknown"],
-    }).notNull(),
-    errorCode: text("error_code"),
-    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
-  },
-  (table) => [
-    uniqueIndex("uq_app_connection_invocation_request")
-      .on(table.appId, table.requestIdHash)
-      .where(sql`${table.requestIdHash} IS NOT NULL`),
-    index("idx_app_connection_invocation_retention").on(table.updatedAt),
-  ],
-);
-
 // One row per minted Connection. A connection kind may hold several. Its one
 // grant lives in `connection_grants` below, keyed by custody (the connectionId).
 
@@ -1608,7 +1581,7 @@ export const connectionGrants = sqliteTable(
     // The connection that holds the grant. A connection holds exactly one.
     // Vocabulary: docs/design/connections.md.
     custody: text("custody").primaryKey(),
-    state: text("state").notNull(), // unauthorized | authorized | degraded
+    state: text("state").notNull(), // unauthorized | authorized | degraded | disconnecting
     credential: text("credential", { mode: "json" }), // PersistedCredential | null
     profile: text("profile", { mode: "json" }), // ProfileRecord | null — non-secret grant outcome
     grantedAt: integer("granted_at", { mode: "timestamp" }),
@@ -1620,6 +1593,11 @@ export const connectionGrants = sqliteTable(
     // the platform's own id for the account. Null when the profile names none.
     platform: text("platform"),
     accountId: text("account_id"),
+    // What the grant's capabilities keep for themselves while they run, such
+    // as WhatsApp's session keys. Only they write it, and only while the
+    // grant they were built on is the one held (`grant_epoch`); a new grant
+    // starts without it. The grant's own writes leave it as it is.
+    privateState: text("private_state", { mode: "json" }), // SecretRecord | null
   },
   (table) => [
     // At most one connection reaches an account at a time, across every kind of

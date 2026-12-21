@@ -12,7 +12,7 @@ import { GITHUB_APP_WATCH_ACTION } from "../../watch/adapters/github/app-watch.j
 import { readGithubOAuthToken } from "../../api/github-proxy.js";
 import { resolveInstanceWebhookUrl } from "../../api/github-webhook.js";
 import { resolveRelayDepositUrl } from "../../api/relay-webhook.js";
-import { romeManagedConnectHint } from "../../shared.js";
+import { romeManagedNotConnected } from "../../shared.js";
 import { withGithubHookLock } from "../github-hook-lock.js";
 import {
   createGithubHookClient,
@@ -80,7 +80,10 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
       }
       const token = await readGithubOAuthToken();
       if (!token) {
-        return { status: "error", error: romeManagedConnectHint("github") };
+        return {
+          status: "error",
+          error: romeManagedNotConnected("github", "github_not_connected"),
+        };
       }
 
       const relayDepositUrl = await resolveRelayDepositUrl(deps.appContext.repositories.settings);

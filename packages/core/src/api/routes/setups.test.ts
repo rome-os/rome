@@ -29,7 +29,7 @@ rs.mock("../../connections/oauth/provider-token-files.js", () => ({
 }));
 
 import { SetupManager } from "../../connections/setup/manager.js";
-import type { SetupFn } from "../../connections/setup/types.js";
+import type { SetupFn, SetupState } from "../../connections/setup/types.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { makePasteTalk } from "../../connections/test-fixtures.js";
@@ -235,6 +235,45 @@ describe("POST /setups/:cid/input", () => {
     expect(conn).toBeDefined();
     const grant = await registry.grantOf(conn.id);
     expect(grant?.state).toBe("authorized");
+  });
+
+  it("409s an answer to a form that was asked again since, and changes nothing", async () => {
+    const { app, registry } = harness();
+    const { json } = await start(app);
+    const shown = json.state as SetupState;
+    if (shown.status !== "awaiting-input") throw new Error("expected a form");
+    const { step } = shown;
+    const answer = (token: string) =>
+      app.request(`/setups/${json.cid}/input`, {
+        method: "POST",
+        headers: SAME_ORIGIN,
+        body: JSON.stringify({ answers: { token }, step }),
+      });
+    expect((await answer("bad")).status).toBe(200);
+    const late = await answer("good");
+    expect(late.status).toBe(409);
+    expect(await late.json()).toMatchObject({
+      accepted: false,
+      state: { status: "awaiting-input", step: step + 1 },
+    });
+    expect(registry.find("fake-telegram")).toHaveLength(0);
+  });
+
+  it("400s a step that is not a whole number, and leaves the form as it was", async () => {
+    const { app } = harness();
+    const { json } = await start(app);
+    for (const step of ["1", null, 1.5]) {
+      const res = await app.request(`/setups/${json.cid}/input`, {
+        method: "POST",
+        headers: SAME_ORIGIN,
+        body: JSON.stringify({ answers: { token: "bad" }, step }),
+      });
+      expect(res.status).toBe(400);
+    }
+    const now = await app.request(`/setups/${json.cid}`);
+    expect(await now.json()).toMatchObject({
+      state: { status: "awaiting-input", step: 1 },
+    });
   });
 
   it("409s a late input once the setup is done", async () => {
@@ -597,7 +636,7 @@ describe("a dashboard tab loaded before the grant rename", () => {
   });
 });
 
-describe("another account", () => {
+describe("a new connection of a kind that holds several", () => {
   function severalAccountsHarness() {
     const harnessed = harness();
     const descriptor = harnessed.registry.getDescriptor("fake-telegram");
@@ -611,7 +650,7 @@ describe("another account", () => {
     await submitInput(app, first.json.cid, "good");
     const [existing] = registry.find("fake-telegram");
 
-    const added = await start(app, "fake-telegram", { another: true });
+    const added = await start(app, "fake-telegram");
     expect(added.json.reattached).toBe(false);
     expect(added.json.cid).not.toBe(first.json.cid);
     expect(registry.find("fake-telegram")).toHaveLength(1);
@@ -630,7 +669,7 @@ describe("another account", () => {
     const first = await start(app);
     await submitInput(app, first.json.cid, "good");
 
-    const added = await start(app, "fake-telegram", { another: true });
+    const added = await start(app, "fake-telegram");
     await app.request(`/setups/${added.json.cid}/cancel`, {
       method: "POST",
       headers: SAME_ORIGIN,
@@ -646,16 +685,9 @@ describe("another account", () => {
     const descriptor = registry.getDescriptor("fake-telegram");
     if (descriptor) descriptor.deprecated = true;
 
-    const { res } = await start(app, "fake-telegram", { another: true });
+    const { res } = await start(app, "fake-telegram");
     expect(res.status).toBe(409);
     expect(registry.find("fake-telegram")).toHaveLength(1);
-  });
-
-  it("refuses another account of a service that does not offer several", async () => {
-    const { app, registry } = harness();
-    const { res } = await start(app, "fake-telegram", { another: true });
-    expect(res.status).toBe(400);
-    expect(registry.find("fake-telegram")).toEqual([]);
   });
 });
 
@@ -1018,11 +1050,17 @@ describe("POST /connections/:idOrKind/start", () => {
     expect(registry.find("fake-telegram")).toHaveLength(2);
   });
 
-  it("refuses a second account for a kind that allows one", async () => {
+  it("refuses a new connection of a kind that holds one while it holds one", async () => {
     const { app } = harness();
     const first = await start(app);
     await submitInput(app, first.json.cid, "good");
-    expect((await startAt(app, "fake-telegram")).res.status).toBe(400);
+    const { res, json } = await startAt(app, "fake-telegram");
+    expect(res.status).toBe(409);
+    expect(json).toEqual({
+      error: expect.stringMatching(
+        /already has a .* connection\. Fix it, or disconnect it first\./,
+      ),
+    });
   });
 
   it("reconnects the account an id names", async () => {

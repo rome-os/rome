@@ -3,7 +3,7 @@ import { deviceKinds, deviceKindState } from "../connections/connect-card.js";
 import { createLiveRoutes } from "../connections/device/live-route.js";
 import { DeviceConnectionsRepository } from "../connections/device/repository.js";
 import { createTestDb } from "../test/db.js";
-import { connectServiceTools } from "./connect-service-tool.js";
+import { connectServiceTools, deviceConnect } from "./connect-service-tool.js";
 
 describe("connect_service", () => {
   // Where Rome Cloud is set up, as on a provisioned instance.
@@ -22,8 +22,9 @@ describe("connect_service", () => {
   it("ends the turn on the connect card where cards show", async () => {
     const { tool, result } = await call("card", { kind: "github" });
     expect(tool?.endsTurn).toBe(true);
-    // A model thread started before the rename may still call it so.
-    expect(tool?.formerNames).toEqual(["connect_account"]);
+    // A model thread started before the rename may still call it so, the
+    // Concierge's `connect_card` included.
+    expect(tool?.formerNames).toEqual(["connect_account", "connect_card"]);
     expect(JSON.parse(result.content[0]!.text)).toMatchObject({
       pendingInteraction: true,
       render: { componentId: "connect-card", props: { kind: "github_app" }, builtin: true },
@@ -47,10 +48,10 @@ describe("connect_service", () => {
       hasSpeaker: true,
       devices: [{ kind: "apple_health", label: "Apple Health" }],
     });
-    const kinds = (tool!.inputSchema as { properties: { kind: { enum: string[] } } }).properties
-      .kind.enum;
-    expect(kinds).toContain("apple_health");
-    expect(kinds).toContain("github");
+    const kinds = (tool!.inputSchema as { properties: { kind: { description: string } } })
+      .properties.kind.description;
+    expect(kinds).toContain('"apple_health" is Apple Health');
+    expect(kinds).toContain('"github" (GitHub)');
     const result = await tool!.handler({ kind: "apple_health" });
     expect(JSON.parse(result.content[0]!.text)).toMatchObject({
       render: { props: { kind: "apple_health", label: "Apple Health", device: true } },
@@ -58,11 +59,10 @@ describe("connect_service", () => {
   });
 
   it("says what each device kind is, and that no card brings a device online", async () => {
-    for (const devicesOnly of [false, true]) {
+    {
       const [tool] = connectServiceTools({
         widgets: "card",
         hasSpeaker: true,
-        devicesOnly,
         devices: [
           {
             kind: "device",
@@ -92,7 +92,8 @@ describe("connect_service", () => {
     const [tool] = connectServiceTools({ widgets: "card", hasSpeaker: true });
     const kind = (tool!.inputSchema as { properties: { kind: { description: string } } }).properties
       .kind.description;
-    expect(kind).toBe("The kind of connection to connect.");
+    expect(kind).toContain("The kind of connection to connect:");
+    expect(kind).not.toContain("Device kinds");
     expect(tool!.description).not.toContain("device kind");
   });
 
@@ -101,7 +102,6 @@ describe("connect_service", () => {
     const [tool] = connectServiceTools({
       widgets: "card",
       hasSpeaker: true,
-      devicesOnly: true,
       devices: [{ kind: "apple_health", label: "Apple Health" }],
       deviceState: () => ({ state, device: "iPhone" }),
     });
@@ -147,7 +147,6 @@ describe("connect_service", () => {
         connectServiceTools({
           widgets: "card",
           hasSpeaker: true,
-          devicesOnly: true,
           devices: deviceKinds(devices.list()),
           deviceState: (kind) =>
             deviceKindState(routes.forKind(kind, { askingDeviceId }), { askingDeviceId }),
@@ -165,5 +164,41 @@ describe("connect_service", () => {
     } finally {
       testDb.close();
     }
+  });
+
+  it("takes a kind by the name Settings shows, in any case", async () => {
+    const { result } = await call("card", { kind: "GitHub" });
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      render: { props: { kind: "github_app" } },
+    });
+  });
+
+  it("answers that a kind Rome connects itself already works, with no card", async () => {
+    const states: Record<string, "working" | "broken" | null> = { github_app: "working" };
+    const [tool] = connectServiceTools({
+      widgets: "card",
+      hasSpeaker: true,
+      kindState: (kind) => states[kind] ?? null,
+    });
+    const working = await tool!.handler({ kind: "github" });
+    expect(working.content[0]!.text).toBe("GitHub is already connected. Go ahead; no card shown.");
+    // A broken one gets the card that connects it again.
+    states.github_app = "broken";
+    const broken = await tool!.handler({ kind: "github" });
+    expect(JSON.parse(broken.content[0]!.text)).toMatchObject({ pendingInteraction: true });
+  });
+
+  it("hands a device kind's card to a session whose own tool connects the rest", async () => {
+    const connect = deviceConnect(
+      { devices: [{ kind: "apple_health", label: "Apple Health" }] },
+      true,
+    );
+    expect(await connect("github")).toBeNull();
+    // A name, which a connector toolkit may share, is the session's own tool's.
+    expect(await connect("Apple Health")).toBeNull();
+    const shown = await connect("apple_health");
+    expect(JSON.parse(shown!.content[0]!.text)).toMatchObject({
+      render: { props: { kind: "apple_health", device: true } },
+    });
   });
 });

@@ -339,6 +339,17 @@ describe("the Concierge agent", () => {
       expect(check).toContain(text);
   });
 
+  it("tells a task's answer as the task found it, without looking its facts up again", () => {
+    expect(line("- Check it against what the guardian asked")).toContain(
+      "the task did the research, so never look its facts up again, and never put figures of your own in place of its own",
+    );
+    // The live-fact check still covers memory, the conversation and their premises, not a result.
+    const live = line("- Check what a tool can tell you");
+    expect(live).toContain("before you state as fact what they were unsure of or you doubt");
+    expect(live).toContain("a task's answer you are about to tell does not (see Results)");
+    expect(live).not.toContain("relay as fact");
+  });
+
   it("speaks to the guardian as you", () => {
     expect(line("- Speak to the guardian as")).toContain(
       'never of them by name or as "the guardian"',
@@ -481,7 +492,7 @@ describe("the Concierge agent", () => {
   it("forwards a task's question card or approval itself, and never decides one", () => {
     const asks = line("- A task asks the guardian itself");
     for (const text of [
-      "with a question card (`turn_end:completed question`) or an approval (`approval`)",
+      "with a question card (`turn_end:completed question`), a card that connects a service (`turn_end:completed connect`, and the task goes on by itself once it is connected) or an approval (`approval`)",
       "Unless you answer the question yourself (next rule), send its `card id=` with `card_forward` and nothing else",
       "even when the same batch brings an answer that asks for it",
       "it is the same card, answered or decided here or in the task chat",
@@ -609,7 +620,7 @@ describe("the Concierge agent", () => {
   it("uses the follow settings card after the Concierge connect card succeeds", () => {
     const following = section("# Connectors and following");
     for (const text of [
-      "show `connect_card` with the `service`",
+      "call `connect_service` with its kind or name",
       '`<service_connected service="…"/>` arrives',
       "ask with ONE `ask_question` card built from the service's watch catalog",
       "Never save a follow before their answer",
@@ -619,11 +630,30 @@ describe("the Concierge agent", () => {
       expect(following).toContain(text);
   });
 
+  it("reads what is connected from the header, not the following list, before a task", () => {
+    const following = section("# Connectors and following");
+    for (const text of [
+      "The `<connections>` header lists each one Rome holds a connection to",
+      "A service it does not list is not connected",
+      "what a call answers counts over it",
+      "`core:concierge_following_list` is for following",
+      "Before a task that needs an outside service, check the header, not the list",
+    ])
+      expect(following).toContain(text);
+    expect(following).not.toContain("connect_card");
+  });
+
+  it("forwards a task's connect card as it forwards a question", () => {
+    expect(prompt).toContain(
+      "a card that connects a service (`turn_end:completed connect`, and the task goes on by itself once it is connected)",
+    );
+  });
+
   it("sends a repository GitHub cannot find to the GitHub App's repository picker, without retrying", () => {
     const following = section("# Connectors and following");
     for (const text of [
       "When GitHub answers a repository as not found",
-      "the list shows `github_app` (GitHub (by repository)) `working`",
+      "the header shows `github_app` `working`",
       "Rome's GitHub App is most likely not installed on that repository: don't retry",
       '[Settings → Connections → GitHub](/settings/connections/github) → "Pick repositories on GitHub"',
     ])

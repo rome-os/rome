@@ -111,6 +111,8 @@ export const MAIL_TOPICS_SETTING_KEY = "mailCollectionTopics";
 const CONSUMER = "core:concierge";
 /** Sources change with connections, so their list is reused for at most this long. */
 const SOURCES_TTL_MS = 30_000;
+/** How old the sources a turn's `<connections>` header lists may be before it starts a read. */
+const HEADER_SOURCES_TTL_MS = 10 * 60_000;
 
 type ActionOutcome = { status: string; data?: unknown; error?: string };
 
@@ -416,6 +418,13 @@ export interface ConciergeFollowing {
    * chat that is archived or gone counts as its owner's main chat's.
    */
   followsIn?(chatId: string, owner: ConciergeOwner): Promise<TaskListFollowItem[]>;
+  /**
+   * The services providers connect themselves (the connector's Composio
+   * toolkits) that are connected, working or broken, from the sources read
+   * last, without waiting for them; null before the first read ends. A read
+   * older than ten minutes starts another in the background.
+   */
+  connectedServices?(): ProviderService[] | null;
   /**
    * Calls `listener` whenever a follow or the rules are written, or a read of
    * the sources changes a follow's label or state. Returns the unsubscribe.
@@ -754,12 +763,15 @@ export function startConciergeFollowing(
     retired: RetiredSource[];
   };
   let sourcesCache: SourcesRead | null = null;
+  /** The services of the last read every provider answered, which a turn's header lists. */
+  let lastGoodServices: ProviderService[] | null = null;
   /** Every provider's services and watch sections, the first provider winning a shared service. */
   const readProviders = async (fresh = false, waitForWorker = false) => {
     if (!fresh && sourcesCache && now() - sourcesCache.at < SOURCES_TTL_MS) return sourcesCache;
     const services: ProviderService[] = [];
     const watch: WatchSource[] = [];
     const retired: RetiredSource[] = [];
+    let failed = false;
     for (const provider of deps.providers()) {
       // Only a caller outside any action may wait for a worker, as the mail collector is.
       const options = waitForWorker ? { whenWorkersBusy: "queue" as const } : undefined;
@@ -768,6 +780,7 @@ export function startConciergeFollowing(
         error: messageOf(error),
       }));
       if (outcome.status !== "ok") {
+        failed = true;
         log.warn("watch provider unavailable", {
           appId: provider.appId,
           error: (outcome as ActionOutcome).error,
@@ -795,6 +808,11 @@ export function startConciergeFollowing(
     }
     learnMailTopics(watch);
     const previous = sourcesCache;
+    // Only a read every provider answered is what the header lists: one that
+    // could not answer, such as while the action workers are busy, would read
+    // its toolkits as not connected. A read itself, which a connect checks,
+    // answers only what this read found.
+    if (!failed) lastGoodServices = services;
     sourcesCache = { at: now(), services, watch, retired };
     void tellIfFollowsChanged(previous, sourcesCache).catch((error: unknown) =>
       log.warn("follow change check failed", { error: messageOf(error) }),
@@ -834,8 +852,8 @@ export function startConciergeFollowing(
   };
   /** The sources read again in the background while their read is stale, one read at a time. */
   let refreshing: Promise<unknown> | null = null;
-  const refreshSourcesIfStale = () => {
-    if (refreshing || (sourcesCache && now() - sourcesCache.at < SOURCES_TTL_MS)) return;
+  const refreshSourcesIfStale = (maxAgeMs = SOURCES_TTL_MS) => {
+    if (refreshing || (sourcesCache && now() - sourcesCache.at < maxAgeMs)) return;
     refreshing = readProviders(true)
       .catch((error: unknown) => log.warn("watch sources not read", { error: messageOf(error) }))
       .finally(() => {
@@ -2160,6 +2178,14 @@ export function startConciergeFollowing(
   };
   const following: ConciergeFollowing = {
     ...unserialized,
+    connectedServices() {
+      // Every turn's header reads this, so it asks the providers again far
+      // less often than a read of the sources does: the paths where a
+      // service gets connected read them fresh themselves.
+      refreshSourcesIfStale(HEADER_SOURCES_TTL_MS);
+      return lastGoodServices ? lastGoodServices.filter((service) => service.state !== null) : null;
+    },
+
     async followsIn(chatId, owner) {
       // The panel answers at once from the sources read last: asking the
       // providers costs a round trip to each service. When that read is

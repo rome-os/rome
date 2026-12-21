@@ -73,6 +73,7 @@ describe("SetupRenderer standard renderers", () => {
     renderState(
       {
         status: "awaiting-input",
+        step: 1,
         form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
       },
       { onSubmit },
@@ -88,6 +89,7 @@ describe("SetupRenderer standard renderers", () => {
     renderState(
       {
         status: "awaiting-input",
+        step: 1,
         form: { fields: [{ name: "region", label: "Region", options: ["us", "eu"] }] },
       },
       { onSubmit },
@@ -106,6 +108,7 @@ describe("SetupRenderer standard renderers", () => {
     renderState(
       {
         status: "awaiting-input",
+        step: 1,
         form: {
           fields: [
             { name: "region", label: "Region", options: ["us", "eu"], value: "eu" },
@@ -125,9 +128,47 @@ describe("SetupRenderer standard renderers", () => {
     expect(onSubmit).toHaveBeenCalledWith({ region: "eu", plan: "paid" });
   });
 
+  it("awaiting-input starts each form it is asked with its own answers, also one asking the same fields", async () => {
+    const user = userEvent.setup();
+    const onSubmit = rs.fn();
+    const credentials: SetupState = {
+      status: "awaiting-input",
+      step: 1,
+      form: { fields: [{ name: "phone", label: "Phone", secret: false }] },
+    };
+    const code: SetupState = {
+      status: "awaiting-input",
+      step: 4,
+      form: { fields: [{ name: "phone", label: "Code", secret: false }] },
+    };
+    const props = { busy: false, error: null, onSubmit, onCancel: rs.fn(), onRetry: rs.fn() };
+    const { rerender } = render(
+      <MemoryRouter>
+        <SetupRenderer {...props} state={credentials} />
+      </MemoryRouter>,
+    );
+    await user.type(screen.getByLabelText("Phone"), "+100");
+    rerender(
+      <MemoryRouter>
+        <SetupRenderer {...props} state={{ ...credentials, step: 3, error: "Try again." }} />
+      </MemoryRouter>,
+    );
+    expect((screen.getByLabelText("Phone") as HTMLInputElement).value).toBe("");
+
+    rerender(
+      <MemoryRouter>
+        <SetupRenderer {...props} state={code} />
+      </MemoryRouter>,
+    );
+    await user.type(screen.getByLabelText("Code"), "42");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(onSubmit).toHaveBeenCalledWith({ phone: "42" });
+  });
+
   it("awaiting-input renders the form's setup guide — numbered steps and links", () => {
     renderState({
       status: "awaiting-input",
+      step: 1,
       form: {
         instructions: "Create a Telegram bot with @BotFather, then paste its token below.",
         steps: [{ text: "Open Telegram and chat with @BotFather." }, { text: "Send /newbot." }],
@@ -144,6 +185,7 @@ describe("SetupRenderer standard renderers", () => {
   it("awaiting-input renders a trailing note below the fields", () => {
     renderState({
       status: "awaiting-input",
+      step: 1,
       form: {
         fields: [{ name: "token", label: "Bot token", secret: true }],
         note: 'Common issue — "View Channels" permission.',
@@ -155,6 +197,7 @@ describe("SetupRenderer standard renderers", () => {
   it("awaiting-input surfaces a re-prompt validation error", () => {
     renderState({
       status: "awaiting-input",
+      step: 1,
       form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
       error: "That token was rejected.",
     });
@@ -274,6 +317,7 @@ describe("setup form option labels and i18n", () => {
     renderState(
       {
         status: "awaiting-input",
+        step: 1,
         form: {
           fields: [
             {
@@ -308,6 +352,7 @@ describe("setup form option labels and i18n", () => {
     renderState(
       {
         status: "awaiting-input",
+        step: 1,
         form: {
           id: "feishu.mode",
           fields: [

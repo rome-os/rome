@@ -129,7 +129,7 @@ function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}
   const desc = makeTelegramUserDescriptor(deps);
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "telegram-user-test",
-    persist: async () => {},
+    privateState: { load: async () => null, save: async () => {} },
     registerMailboxReader: () => () => {},
     registerIngress: () => () => {},
   });
@@ -173,11 +173,8 @@ describe("telegram_user material round-trip", () => {
 });
 
 describe("telegram_user descriptor shape", () => {
-  it("session scheme: grant is setup-driven (throws), renew answers fix", async () => {
+  it("session scheme: renew answers fix", async () => {
     const scheme = makeTelegramUserDescriptor().auth;
-    await expect(scheme.obtain({ prompt: async () => ({}) })).rejects.toThrow(
-      "grant driven by the connection setup",
-    );
     expect(await scheme.renew({ material: {} as SecretRecord, expiresAt: "never" })).toBe(
       "needs-fix",
     );
@@ -211,7 +208,7 @@ describe("telegram_user inbound delivery", () => {
     const desc = makeTelegramUserDescriptor();
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "telegram-user-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });

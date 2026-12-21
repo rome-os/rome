@@ -135,7 +135,7 @@ describe("the Concierge's rules for what cannot be followed", () => {
   it("says the limit first, telling apart not connected, connected but not followable, and unsupported", () => {
     const rules = section();
     expect(rules).toContain("first say in one bubble that it cannot, and why");
-    expect(rules).toContain("not connected: name it and show `connect_card`");
+    expect(rules).toContain("not connected: name it and call `connect_service`");
     expect(rules).toContain(
       "connected but nothing to follow: say whether you can still act through it",
     );

@@ -6,12 +6,36 @@ import cc.romeos.mobile.net.ConciergeChat
 
 /**
  * The drawer's topic chats, as iOS `TopicChatsStore` groups them: the list in the order Rome
- * sends it (pinned chats first), split into the current chats and Older.
+ * sends it (pinned chats first), split into the current chats, Channels and Older.
  */
 object TopicList {
-    /** The current chats and Older, in the list's order. [held] stays out of Older while it is open. */
-    fun groups(chats: List<ConciergeChat>, held: String? = null): Pair<List<ConciergeChat>, List<ConciergeChat>> =
-        chats.partition { it.id == held || !it.older }
+    /** The drawer's groups of topic chats, each in the list's order. */
+    data class Groups(
+        val current: List<ConciergeChat>,
+        /** Chats on connections, as the instance marks them `channels`. */
+        val channels: List<ConciergeChat>,
+        val older: List<ConciergeChat>,
+    )
+
+    /**
+     * The current chats, Channels and Older, in the list's order. The open chat stays in its
+     * group: [held] is one kept out of Channels and Older, [heldChannel] one kept in Channels once
+     * it is older.
+     */
+    fun groups(chats: List<ConciergeChat>, held: String? = null, heldChannel: String? = null): Groups {
+        val current = mutableListOf<ConciergeChat>()
+        val channels = mutableListOf<ConciergeChat>()
+        val older = mutableListOf<ConciergeChat>()
+        for (chat in chats) {
+            when {
+                chat.id == held -> current += chat
+                chat.channels || (chat.id == heldChannel && chat.older) -> channels += chat
+                chat.older -> older += chat
+                else -> current += chat
+            }
+        }
+        return Groups(current, channels, older)
+    }
 
     /** A folded list keeps only the open chat, so it stays reachable. */
     fun foldedRows(chats: List<ConciergeChat>, openId: String?): List<ConciergeChat> = chats.filter { it.id == openId }
@@ -24,7 +48,7 @@ object TopicList {
     fun repinned(chats: List<ConciergeChat>, id: String, pinned: Boolean, at: String): List<ConciergeChat> {
         val (main, topics) = chats.partition { it.main }
         val chat = topics.firstOrNull { it.id == id } ?: return chats
-        val moved = chat.copy(pinnedAt = if (pinned) at else null, older = false)
+        val moved = chat.copy(pinnedAt = if (pinned) at else null, older = false, channels = false)
         val rest = topics.filter { it.id != id }
         val place = if (pinned) 0 else rest.indexOfFirst { it.pinnedAt == null }.let { if (it < 0) rest.size else it }
         return main + rest.subList(0, place) + moved + rest.subList(place, rest.size)
@@ -42,14 +66,18 @@ object TopicList {
 }
 
 /**
- * Whether the drawer folds the topic chats away, and whether Older and Archived are open,
- * kept on this phone per Rome, as on iOS (`TopicChatsFold`). The list starts open, Older and
- * Archived closed.
+ * Whether the drawer folds the topic chats away, and whether Channels, Older and Archived are
+ * open, kept on this phone per Rome, as on iOS (`TopicChatsFold`). The list starts open, the
+ * groups closed.
  */
 class TopicFold(private val prefs: SharedPreferences, private val host: String) {
     var folded: Boolean
         get() = prefs.getBoolean(FOLDED + host, false)
         set(value) = put(FOLDED + host, value)
+
+    var channelsOpen: Boolean
+        get() = prefs.getBoolean(CHANNELS + host, false)
+        set(value) = put(CHANNELS + host, value)
 
     var olderOpen: Boolean
         get() = prefs.getBoolean(OLDER + host, false)
@@ -66,6 +94,7 @@ class TopicFold(private val prefs: SharedPreferences, private val host: String) 
     companion object {
         private const val FILE = "drawer"
         private const val FOLDED = "topicChatsFolded."
+        private const val CHANNELS = "channelChatsExpanded."
         private const val OLDER = "olderTopicChatsExpanded."
         private const val ARCHIVED = "archivedTopicChatsExpanded."
 

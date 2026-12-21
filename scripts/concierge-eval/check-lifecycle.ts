@@ -2,6 +2,13 @@ import { type Api, type ChatMessage, partsOf } from "./api.js";
 import { asks } from "./compare-relay.js";
 import { sleep } from "./stack.js";
 
+export function assertCheckBatch(scenarios: readonly { row: string }[], concurrency: number) {
+  if (!scenarios.some((s) => s.row === "checks")) return;
+  if (scenarios.some((s) => s.row !== "checks"))
+    throw new Error("Run checks separately from other scenarios");
+  if (concurrency !== 1) throw new Error("checks share one data store; run with --concurrency 1");
+}
+
 export function unexpectedCard(message: ChatMessage) {
   return asks(message) || partsOf(message).some((p) => p.type === "connect_card");
 }
@@ -20,7 +27,9 @@ export async function waitForWake(
   while (now() < until) {
     if (!finished) {
       const status = await api.checkRunStatus(checkId);
-      if (status === "error" || status === "cancelled") return "check run " + status;
+      // An error can schedule a retry that the run history does not show.
+      if (status === "error") throw new Error("Check may retry: " + checkId);
+      if (status === "cancelled") return "check run cancelled";
       finished = status === "success";
     }
     if (finished) {
@@ -60,5 +69,8 @@ export async function clearChecks(
     (await api.turns(chatId)).length
   )
     throw new Error("work still active in " + chatId);
+  // A stop can queue a report after the chat already looks idle.
+  if (toStop.length || left.some((c) => c.taskId !== null))
+    throw new Error("Task report may still arrive in " + chatId);
   return { left, tasks };
 }

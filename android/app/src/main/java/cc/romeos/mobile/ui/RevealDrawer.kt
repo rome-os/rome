@@ -62,29 +62,6 @@ internal fun RevealDrawer(
         derivedStateOf { state.targetValue == Open || state.settledValue == Open || state.offset > 0f }
     }
     val close: () -> Unit = { scope.launch { state.closeMenu() } }
-    PredictiveBackHandler(enabled = visible) { progress ->
-        try {
-            // A resize can restart the drag. The gesture's flow can only be collected once.
-            coroutineScope {
-                val events = progress.produceIn(this).receiveAsFlow()
-                val start = state.progress(Closed, Open)
-                var remaining = start
-                state.anchoredDrag { anchors ->
-                    val width = anchors.positionOf(Open)
-                    dragTo(width * remaining)
-                    events.collect { event ->
-                        remaining = start * (1f - event.progress)
-                        dragTo(width * remaining)
-                    }
-                }
-            }
-        } catch (_: CancellationException) {
-            scope.launch { state.openMenu() }
-            return@PredictiveBackHandler
-        }
-        close()
-    }
-
     val fling = AnchoredDraggableDefaults.flingBehavior(state, animationSpec = tween(210, easing = slide))
     BoxWithConstraints(
         Modifier.fillMaxSize().clipToBounds()
@@ -134,6 +111,29 @@ internal fun RevealDrawer(
                     ),
                 )
             }
+        }
+        // Register after the page so Back dismisses the drawer before popping Search.
+        PredictiveBackHandler(enabled = visible) { progress ->
+            try {
+                // A resize can restart the drag. The gesture's flow can only be collected once.
+                coroutineScope {
+                    val events = progress.produceIn(this).receiveAsFlow()
+                    val start = state.progress(Closed, Open)
+                    var remaining = start
+                    state.anchoredDrag { anchors ->
+                        val width = anchors.positionOf(Open)
+                        dragTo(width * remaining)
+                        events.collect { event ->
+                            remaining = start * (1f - event.progress)
+                            dragTo(width * remaining)
+                        }
+                    }
+                }
+            } catch (_: CancellationException) {
+                scope.launch { state.openMenu() }
+                return@PredictiveBackHandler
+            }
+            close()
         }
     }
 }

@@ -14,6 +14,7 @@ const CONFIG_ENV_KEYS = [
   "SQLITE_ENCRYPTION_KEY",
   "POSTGRES_CONNECTION_STRING",
   "ROME_ACTION_MAX_WORKERS",
+  "ROME_AUTO_COMPACT_WINDOW",
   "ROME_HOST_EXECUTION_SOCKET",
   "ROME_HOST_EXECUTION_ENABLED",
   "ROME_ENABLE_CDP_AUTOMATION",
@@ -157,6 +158,23 @@ describe("loadConfig()", () => {
 
     rs.stubEnv("ROME_ACTION_MAX_WORKERS", "5");
     expect(loadConfig().actionWorkerMaxProcesses).toBe(5);
+  });
+
+  it("compacts at 400K tokens unless ROME_AUTO_COMPACT_WINDOW says otherwise", () => {
+    expect(loadConfig().autoCompactWindowTokens).toBe(400_000);
+
+    rs.stubEnv("ROME_AUTO_COMPACT_WINDOW", "250000");
+    expect(loadConfig().autoCompactWindowTokens).toBe(250_000);
+  });
+
+  it.each([
+    "99999",
+    "1000001",
+    "400k",
+    "0",
+  ])("rejects a ROME_AUTO_COMPACT_WINDOW outside what Claude Code accepts: %s", (value) => {
+    rs.stubEnv("ROME_AUTO_COMPACT_WINDOW", value);
+    expect(() => loadConfig()).toThrow("Invalid configuration");
   });
 
   it("accepts custom SQLITE_PATH", () => {

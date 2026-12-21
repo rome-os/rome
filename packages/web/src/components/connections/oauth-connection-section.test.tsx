@@ -692,6 +692,7 @@ describe("OAuthConnectionSection", () => {
             reattached: false,
             state: {
               status: "awaiting-input",
+              step: 1,
               form: {
                 instructions: "Enter the store your own Shopify app connects to.",
                 instructionsNeeded: true,
@@ -727,6 +728,7 @@ describe("OAuthConnectionSection", () => {
     rs.stubGlobal("open", open);
     const asksForStore = {
       status: "awaiting-input",
+      step: 1,
       form: { fields: [{ name: "shop", label: "Store address", secret: false }] },
     };
     const handOff = { status: "awaiting-redirect", url: "https://broker/authorize?state=shop" };
@@ -758,6 +760,7 @@ describe("OAuthConnectionSection", () => {
     );
     const asksForStore = {
       status: "awaiting-input",
+      step: 1,
       form: { fields: [{ name: "shop", label: "Store address", secret: false }] },
     };
     const handOff = { status: "awaiting-redirect", url: "https://broker/authorize?state=shop" };

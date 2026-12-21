@@ -156,15 +156,6 @@ const validCred = (material: Partial<EmailInboxMaterial> = {}) => ({
 });
 
 describe("email descriptor shape", () => {
-  it("obtain() is setup-driven — throws, never prompts headlessly", async () => {
-    const desc = makeEmailDescriptor(makeDeps(makeProvider()));
-    await expect(
-      desc.auth.obtain({
-        prompt: () => Promise.reject(new Error("should not be called")),
-      }),
-    ).rejects.toThrow("grant driven by the connect setup");
-  });
-
   it("renew() always answers fix", async () => {
     const desc = makeEmailDescriptor(makeDeps(makeProvider()));
     await expect(desc.auth.renew(validCred())).resolves.toBe("needs-fix");
@@ -187,7 +178,7 @@ function buildTalker(
   let ingress: ((input: unknown) => Promise<unknown>) | undefined;
   const talker = desc.capabilities.talker!.build(validCred(material), {
     connectionId: "email-test",
-    persist: async () => {},
+    privateState: { load: async () => null, save: async () => {} },
     registerMailboxReader: () => () => {},
     registerIngress: (handler) => {
       ingress = handler;
@@ -277,7 +268,7 @@ describe("email Talker fault mapping", () => {
     let ingress: ((input: unknown) => Promise<unknown>) | undefined;
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "email-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: (handler) => {
         ingress = handler;
@@ -331,7 +322,7 @@ function buildDeliveringTalker(provider: MailProvider): {
   let ingress: ((input: unknown) => Promise<unknown>) | undefined;
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "email-test",
-    persist: async () => {},
+    privateState: { load: async () => null, save: async () => {} },
     registerMailboxReader: () => () => {},
     registerIngress: (handler) => {
       ingress = handler;

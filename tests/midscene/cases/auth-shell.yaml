@@ -10,8 +10,8 @@ cases:
           Click the visible "Account" button at the bottom of the application sidebar once, then
           stop.
       - aiAssert: >-
-          The account menu identifies the signed-in user as "Rome Demo" with the "Guardian" role
-          and offers Settings, Feedback, and Log out actions.
+          The account menu identifies the signed-in user as "Rome Demo" with email
+          "demo@example.com" and offers Settings, Feedback, Switch account, and Log out.
   - name: AUTH-02 Login validation and failed submission preserve the form
     tags:
       - auth

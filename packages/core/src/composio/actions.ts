@@ -5,8 +5,8 @@
 // each call to main (app-host/composio-calls.ts).
 
 import { z } from "zod";
-import { actionExecutionContext } from "../../apps/actions/context.js";
-import type { ActionRegistry, ActionResult } from "../../apps/actions/types.js";
+import { actionExecutionContext } from "../apps/actions/context.js";
+import type { ActionRegistry, ActionResult } from "../apps/actions/types.js";
 import { ComposioGatewayError } from "./gateway.js";
 import {
   type ComposioConnections,

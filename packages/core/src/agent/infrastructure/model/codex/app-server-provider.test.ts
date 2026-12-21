@@ -815,14 +815,56 @@ describe("CodexAppServerProvider", () => {
     expect(closeMock).toHaveBeenCalledTimes(1);
   });
 
-  it("reports a compaction of the thread partway through a turn", async () => {
+  it("reports a compaction partway through a turn with the context before and after it", async () => {
     requestMock.mockImplementation(async (method: string) => {
       if (method === "thread/start") return { thread: { id: "thread-compact" } };
       if (method === "turn/start") {
         const n = captured.onNotification!;
         const at = { threadId: "thread-compact", turnId: "turn-compact" };
         n("turn/started", { threadId: "thread-compact", turn: { id: "turn-compact" } });
+        n("thread/tokenUsage/updated", {
+          ...at,
+          tokenUsage: usage({ inputTokens: 380_000 }, { totalTokens: 1_000 }),
+        });
         n("item/started", { item: { type: "contextCompaction", id: "compact-1" }, ...at });
+        // Codex's own estimate after compacting repeats the total: no request made it.
+        n("thread/tokenUsage/updated", {
+          ...at,
+          tokenUsage: usage({ inputTokens: 0, totalTokens: 19_968 }, { totalTokens: 1_000 }),
+        });
+        n("item/completed", { item: { type: "contextCompaction", id: "compact-1" }, ...at });
+        n("thread/tokenUsage/updated", {
+          ...at,
+          tokenUsage: usage({ inputTokens: 42_000 }, { totalTokens: 2_000 }),
+        });
+        n("turn/completed", {
+          threadId: "thread-compact",
+          turn: { id: "turn-compact", status: "completed" },
+        });
+      }
+      return {};
+    });
+    const provider = new CodexAppServerProvider();
+    const session = await provider.openSession(buildParams());
+    const collected = collectUntilTerminal(session);
+    await session.sendUserInput({ text: "go on" });
+    const messages = await collected;
+    await session.close();
+
+    expect(messages.filter((message) => message.type === "model_context_compacted")).toEqual([
+      { type: "model_context_compacted", beforeTokens: 380_000, afterTokens: 42_000 },
+    ]);
+    expect(messages.at(-1)).toMatchObject({ type: "result" });
+  });
+
+  it("reports a compaction no model request followed before the turn's result", async () => {
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/start") return { thread: { id: "thread-compact" } };
+      if (method === "turn/start") {
+        const n = captured.onNotification!;
+        const at = { threadId: "thread-compact", turnId: "turn-compact" };
+        n("turn/started", { threadId: "thread-compact", turn: { id: "turn-compact" } });
+        n("thread/tokenUsage/updated", { ...at, tokenUsage: usage({ inputTokens: 380_000 }) });
         n("item/completed", { item: { type: "contextCompaction", id: "compact-1" }, ...at });
         n("turn/completed", {
           threadId: "thread-compact",
@@ -836,11 +878,25 @@ describe("CodexAppServerProvider", () => {
     const collected = collectUntilTerminal(session);
     await session.sendUserInput({ text: "go on" });
     const messages = await collected;
-
-    expect(messages.filter((message) => message.type === "model_context_compacted")).toHaveLength(
-      1,
-    );
     await session.close();
+
+    expect(messages.slice(-2)).toEqual([
+      { type: "model_context_compacted", beforeTokens: 380_000 },
+      expect.objectContaining({ type: "result" }),
+    ]);
+  });
+
+  it("compacts a thread at the limit Rome sets, and leaves Codex's own when it sets none", async () => {
+    await new CodexAppServerProvider({ autoCompactTokenLimit: 400_000 }).openSession(buildParams());
+    expect(threadRequest("thread/start")!.config).toMatchObject({
+      model_auto_compact_token_limit: 400_000,
+    });
+
+    requestMock.mockClear();
+    await new CodexAppServerProvider().openSession(buildParams());
+    expect(threadRequest("thread/start")!.config).not.toHaveProperty(
+      "model_auto_compact_token_limit",
+    );
   });
 
   it.each([
@@ -2798,6 +2854,7 @@ describe("CodexAppServerProvider", () => {
           cacheWriteTokens: 5,
           outputTokens: 10,
         },
+        numTurns: 1,
       },
     });
 
@@ -2812,6 +2869,8 @@ describe("CodexAppServerProvider", () => {
           cacheWriteTokens: 20_000,
           outputTokens: 2_000,
         },
+        // Two model requests; the repeated snapshots are none.
+        numTurns: 2,
       },
     });
     expect(

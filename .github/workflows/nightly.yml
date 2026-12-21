@@ -5,7 +5,7 @@ on:
     - cron: "0 6 * * *" # 6am UTC daily
 
 jobs:
-  api-tests:
+  workspace-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -21,11 +21,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ripgrep
           rg --version
-      - run: pnpm test:ci
+      - run: pnpm --filter @rome/discord-cli test
+      - run: pnpm test:web
+      - run: pnpm --filter @rome-os/ui test
 
   coverage:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v5
@@ -39,11 +41,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ripgrep
           rg --version
-      - run: pnpm test:coverage
+      - run: pnpm --filter @rome/core test:ci
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: coverage-report
-          path: coverage/
+          path: packages/core/coverage/
+          if-no-files-found: error
 
   docker-closure:
     runs-on: ubuntu-latest

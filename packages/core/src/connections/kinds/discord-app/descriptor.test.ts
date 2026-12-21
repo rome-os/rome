@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it, rs } from "@rstest/core";
 import { CredentialRejected } from "../../errors.js";
 import type { MailboxDelivery, MailboxRead, RuntimeKit, Talker } from "../../types.js";
@@ -181,8 +182,11 @@ describe("Rome's Discord bot connection", () => {
     let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;
     const kit = {
       connectionId: "conn-1",
-      persist: async (material: unknown) => {
-        persisted.push(material);
+      privateState: {
+        load: async () => null,
+        save: async (state: unknown) => {
+          persisted.push(state);
+        },
       },
       registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
         reader = read;
@@ -223,10 +227,72 @@ describe("Rome's Discord bot connection", () => {
     expect(reader).toBeUndefined();
   });
 
+  it("checks the first request with the key it kept, without waiting for the Worker", async () => {
+    let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;
+    const kit = {
+      connectionId: "conn-1",
+      privateState: {
+        load: async () => ({ depositKey: "key-2", botId: "1", botUsername: "Rome" }),
+        save: async () => {},
+      },
+      registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
+        reader = read;
+        return () => {};
+      },
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({ connect: () => new Promise<never>(() => {}) }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    talker.start(
+      () => Promise.resolve(),
+      () => {},
+    );
+    const body = new TextEncoder().encode("{}");
+    const signature = createHmac("sha256", "key-2").update(body).digest("hex");
+    if (!reader) throw new Error("no mailbox reader");
+    // Signed with the kept key, so read: the body itself is no deposit.
+    expect(await reader({ body, headers: { "x-rome-discord-signature": signature } })).toBe(
+      "rejected",
+    );
+    await talker.stop();
+  });
+
+  it("asks nothing of the Worker once it stopped, also when stopped right after starting", async () => {
+    const connect = rs.fn(async () => ({ botId: "1", botUsername: "Rome", depositKey: "key-1" }));
+    const bindings = rs.fn(async () => ({ servers: [], users: [] }));
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({ connect, bindings }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      {
+        connectionId: "conn-1",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      } as unknown as RuntimeKit,
+    ) as Talker;
+    talker.start(
+      () => Promise.resolve(),
+      () => {},
+    );
+    await talker.stop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(connect).not.toHaveBeenCalled();
+    expect(bindings).not.toHaveBeenCalled();
+  });
+
   it("needs adding to a server while it is bound nowhere, and works once it is in one", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -284,7 +350,7 @@ describe("Rome's Discord bot connection", () => {
   it("names the servers it is in as Discord shows them, else as the Worker stored them", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -327,7 +393,7 @@ describe("Rome's Discord bot connection", () => {
   it("still names its servers when Discord cannot say", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -364,7 +430,7 @@ describe("Rome's Discord bot connection", () => {
   it("settles its status without waiting for Discord to name the servers", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -402,7 +468,7 @@ describe("Rome's Discord bot connection", () => {
   it("keeps a name Discord gave while the next lookup is pending", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -447,7 +513,7 @@ describe("Rome's Discord bot connection", () => {
   it("is being checked until the Worker first says where it is bound", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -479,7 +545,7 @@ describe("Rome's Discord bot connection", () => {
   it("never faults the grant from a status read the Worker refuses", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;

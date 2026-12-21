@@ -5,6 +5,7 @@ import { collectBriefCalendar } from "./concierge/brief-calendar.js";
 import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
 import { continueInterruptedTurns } from "./webchat/restart-continuation.js";
 import { STICKY_HEADERS } from "./core/sticky-headers.js";
+import { readConnectionsHeader, registryServices } from "./core/connections-header.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
 import { conciergeOpenTasks } from "./concierge/open-tasks.js";
 import {
@@ -221,7 +222,6 @@ import { AppKeyInjector } from "./apps/app-keys/injector.js";
 import { PoliciesRepository } from "./db/repositories/policies.js";
 import { ActionExecutionsRepository } from "./apps/repositories/action-executions.js";
 import { ExecutionJournalRepository } from "./apps/repositories/execution-journal.js";
-import { AppConnectionAccessRepository } from "./connections/app-connection-access.js";
 import { WebhookInvocationsRepository } from "./apps/repositories/webhook-invocations.js";
 import {
   readAnswerShape,
@@ -318,8 +318,9 @@ import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
-import { ComposioConnections } from "./connections/composio/index.js";
-import { composioGateway } from "./connections/composio/gateway.js";
+import { ComposioConnections } from "./composio/index.js";
+import { composioGateway } from "./composio/gateway.js";
+import { composioSource } from "./api/routes/composio-connections.js";
 import { NOTION_WRITE_ACTION, registerNotionActions } from "./connections/notion/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
@@ -357,7 +358,7 @@ import {
   watchProvidersOf,
 } from "./concierge/following.js";
 import { ConnectionSuggestions } from "./concierge/suggestions.js";
-import { ConnectOrigins } from "./connections/connect-origins.js";
+import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
 import {
   type GrantAccount,
   ConnectionRegistry,
@@ -397,7 +398,7 @@ import { mailWorkerCalls } from "./app-host/mail-calls.js";
 import { githubAppWorkerCalls } from "./app-host/github-app-calls.js";
 import { notionWorkerCalls } from "./app-host/notion-calls.js";
 import { composioWorkerCalls } from "./app-host/composio-calls.js";
-import { registerComposioAction } from "./connections/composio/actions.js";
+import { registerComposioAction } from "./composio/actions.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
 import { EventCatalog } from "./event-catalog.js";
 import {
@@ -524,11 +525,7 @@ import {
   settingsKindOf,
 } from "./chat-settings/index.js";
 import { recordGrantAccounts } from "./connections/grant-accounts.js";
-import {
-  APP_CONNECTION_RETENTION_MS,
-  AppConnectionBroker,
-  retireConnectionApprovals,
-} from "./connections/app-connections.js";
+import { AppConnectionBroker, retireConnectionApprovals } from "./connections/app-connections.js";
 import { removeUnconnectedAccounts } from "./connections/unconnected-accounts.js";
 import { createAppDbMigrationSubscriber } from "./apps/db-migration-subscriber.js";
 import { createAppOgImageSubscriber } from "./apps/og/subscriber.js";
@@ -765,7 +762,6 @@ async function main() {
   const actionExecutionsRepo = new ActionExecutionsRepository(db);
   const usageOutboxRepo = new UsageOutboxRepository(db);
   const executionJournalRepo = new ExecutionJournalRepository(db);
-  const appConnectionAccessRepo = new AppConnectionAccessRepository(db);
   const webhookInvocationsRepo = new WebhookInvocationsRepository(db);
   // Made here so the Concierge can tell whether a visitor is still served; it
   // is loaded from the members further down, after their backfill.
@@ -805,11 +801,13 @@ async function main() {
   const announceConnected = (
     connectionKind: string,
     connectionId: string,
-    profile: ProfileRecord | undefined,
-    account: GrantAccount | undefined,
+    event: { profile?: ProfileRecord; account?: GrantAccount; origin?: ConnectOrigin },
     reconnected = false,
   ) => {
-    const origin = connectOrigins.take(connectionKind);
+    const { profile, account } = event;
+    // A setup's grant carries where it started; a connect through Rome
+    // Cloud's own pages left it here.
+    const origin = event.origin ?? connectOrigins.take(connectionKind);
     setImmediate(() => {
       const descriptor = connectionRegistry.getDescriptor(connectionKind);
       if (!connectionSuggestions || !descriptor) return;
@@ -855,7 +853,7 @@ async function main() {
         case "connected": {
           const record = event.connection;
           if (event.granted) {
-            announceConnected(record.connectionKind, record.id, event.profile, event.account);
+            announceConnected(record.connectionKind, record.id, event);
           }
           if (!talks(record.connectionKind)) return;
           const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
@@ -875,13 +873,7 @@ async function main() {
         }
         case "fixed":
           // A reconnect offers nothing again, but the chat it started from hears of it.
-          announceConnected(
-            connection.connectionKind,
-            connection.id,
-            event.profile,
-            event.account,
-            true,
-          );
+          announceConnected(connection.connectionKind, connection.id, event, true);
           if (!talks(connection.connectionKind) || !event.account) return;
           channelRecords.ensureAccount(tx, connection, event.account, new Date());
           connectedAccounts.add(
@@ -1236,46 +1228,19 @@ async function main() {
       onApprovalCreated: (approval) => sendApprovalCard(approvalCardChannels, approval),
     },
   );
-  const appConnections = new AppConnectionBroker(
-    connectionRegistry,
-    appConnectionAccessRepo,
-    actionEngine,
-    {
-      isAppActive: (appId) => {
-        const view = appCatalog.get(appId);
-        return isResolvedApp(view) && view.enabled;
-      },
+  const appConnections = new AppConnectionBroker(connectionRegistry, {
+    isAppActive: (appId) => {
+      const view = appCatalog.get(appId);
+      return isResolvedApp(view) && view.enabled;
     },
-  );
-  appConnections.registerActions(actionRegistry);
+  });
   const appConnectionCleanupLog = createLogger("app-connection-cleanup");
-  const recoveredAppConnectionInvocations =
-    await appConnectionAccessRepo.recoverInterruptedInvocations();
   const retiredAppConnectionApprovals = await retireConnectionApprovals(approvalsRepo);
   if (retiredAppConnectionApprovals > 0) {
     appConnectionCleanupLog.warn("old App connection write approvals turned down", {
       approvals: retiredAppConnectionApprovals,
     });
   }
-  if (recoveredAppConnectionInvocations > 0) {
-    appConnectionCleanupLog.warn("interrupted App connection invocations recovered", {
-      invocations: recoveredAppConnectionInvocations,
-    });
-  }
-  const runAppConnectionCleanup = async () => {
-    try {
-      const result = await appConnectionAccessRepo.pruneExpiredData(
-        new Date(Date.now() - APP_CONNECTION_RETENTION_MS),
-      );
-      appConnectionCleanupLog.info("App connection cleanup completed", result);
-    } catch (err) {
-      appConnectionCleanupLog.error("App connection cleanup failed", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  };
-  await runAppConnectionCleanup();
-  const appConnectionCleanupInterval = setInterval(runAppConnectionCleanup, 6 * 60 * 60 * 1000);
   // The "openai" provider runs over the codex app-server JSON-RPC surface
   // (agentMessage `phase` → turnPhase + streaming deltas).
   const codexAppServerManager = new CodexAppServerManager();
@@ -1336,11 +1301,16 @@ async function main() {
   codexLoginChoice.onCreditsChanged(() => {
     void defaultProviders.reconcile().catch(() => undefined);
   });
-  const anthropicProvider = new AnthropicProvider({ settingsRepo, account: claudeAccount });
+  const anthropicProvider = new AnthropicProvider({
+    settingsRepo,
+    account: claudeAccount,
+    autoCompactWindowTokens: config.autoCompactWindowTokens,
+  });
   const codexProvider = new CodexAppServerProvider({
     appServerManager: codexAppServerManager,
     account: codexAccountService,
     warmup: false,
+    autoCompactTokenLimit: config.autoCompactWindowTokens,
     loginKind: () => codexLoginKind(codexAccountService.login(), modelAccounts.read().openai),
   });
   const modelResolver = createModelResolver({
@@ -1819,12 +1789,43 @@ async function main() {
         deviceState: (kind, turn) => deviceKindState(deviceLiveRoutes.forKind(kind, turn), turn),
         connected: (kind) =>
           connectionRegistry.find(kind).some((connection) => connection.state() !== null),
+        kindState: (kind) => {
+          const states = connectionRegistry.find(kind).map((connection) => connection.state());
+          if (states.includes("working")) return "working";
+          return states.includes("broken") ? "broken" : null;
+        },
       }),
       // A session an approval waits to resume mid-turn stays until it ends.
       heldMidTurn: (sessionId) => approvalsRepo.holdsSession(sessionId),
       // A thread reads which chat it is in, whom it serves and the open
       // workspace again only when they change.
       stickyHeaders: STICKY_HEADERS,
+      // The Concierge and the main agent open each turn with the services
+      // Rome is connected to, read from Rome's own records and the
+      // connector's toolkits as last read: a hint for planning, read again by
+      // the thread only when it changes.
+      turnHeaders: async ({ agentName }) =>
+        agentName === CONCIERGE_AGENT_ID ||
+        agentName === "concierge" ||
+        isCoreMainAgentId(agentName)
+          ? readConnectionsHeader({
+              connections: () => registryServices(connectionRegistry),
+              connectorServices: () => {
+                const services = concierge.hasFollowing
+                  ? concierge.following.connectedServices?.()
+                  : undefined;
+                if (services === undefined) return [];
+                return (
+                  services?.map((service) => ({
+                    kind: service.service,
+                    label: service.label,
+                    state: service.state ?? "broken",
+                    connector: true,
+                  })) ?? null
+                );
+              },
+            })
+          : null,
       // A renewal whose agent asks for it starts from a handoff (Concierge chats).
       handoffs: createRenewalHandoffs({
         timeoutMs: config.sessionHandoffTimeoutSeconds * 1_000,
@@ -3508,7 +3509,7 @@ async function main() {
       setupManager,
       githubAppInstall: readGithubAppInstall,
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
-      composio: composioConnections,
+      connectionSources: [composioSource(composioConnections)],
     };
     // Each feature serves both of its interfaces from one value: leaving one
     // out of this list leaves it out of Rome.
@@ -3820,6 +3821,8 @@ async function main() {
     shuttingDown = true;
     const shutdownLog = createLogger("shutdown");
     shutdownLog.info("shutting down", { signal });
+    // A connect still running ends now, so none grants while the rest drains.
+    const setupsStopped = setupManager.stop();
     // Stop accepting webhooks before Events stops dispatching to listeners.
     const relayStopped = relayDrainer.stop().then(
       () => shutdownLog.info("relay drainer stopped"),
@@ -3847,7 +3850,7 @@ async function main() {
 
     // Mail handlers still need the connection registry and action workers.
     // Stop inbound chats before closing the model providers they can call.
-    await Promise.all([eventsStopped, relayStopped]);
+    await Promise.all([eventsStopped, relayStopped, setupsStopped]);
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");
@@ -3888,9 +3891,6 @@ async function main() {
 
     clearInterval(journalCleanupInterval);
     shutdownLog.info("journal cleanup timer stopped");
-
-    clearInterval(appConnectionCleanupInterval);
-    shutdownLog.info("App connection cleanup timer stopped");
 
     favorDispatchRunner.stop();
     shutdownLog.info("favor dispatch runner stopped");

@@ -22,7 +22,6 @@ import {
 } from "@rome/api-types/discord-broker";
 import { CredentialRejected } from "../../connections/errors.js";
 import { DISCORD_APP_KIND } from "../../connections/kinds/discord-app/descriptor.js";
-import { anotherAccountKey } from "../../connections/index.js";
 import type { Connection } from "../../connections/types.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 
@@ -278,12 +277,7 @@ function hasActiveDiscordSetup(
 ): boolean {
   const manager = deps.setupManager;
   if (!manager) return false;
-  if (
-    includeNewAccount &&
-    DISCORD_KINDS.some(
-      (kind) => manager.activeFor(kind, "bot") || manager.activeFor(anotherAccountKey(kind), "bot"),
-    )
-  ) {
+  if (includeNewAccount && DISCORD_KINDS.some((kind) => manager.activeFor(kind, "bot"))) {
     return true;
   }
   return bots.some((connection) => Boolean(manager.activeFor(connection.id, "bot")));

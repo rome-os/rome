@@ -2,7 +2,7 @@
 // tools run its task chats (a task is its task chat) and read its other
 // Concierge chats, `topic_start` starts a topic chat and `topic_update`
 // changes its settings, `react` puts an emoji on a guardian message,
-// `connect_card` shows a card that connects a service,
+// `connect_service` shows a card that connects a service,
 // `show_card` shows a card the Concierge composes itself, and `card_forward`
 // passes on a task chat's card as it is.
 
@@ -33,11 +33,20 @@ import {
 } from "../chats/agent-card.js";
 import { askingDeviceOf } from "../connections/device/live-route.js";
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
+import { KIND_ALIASES } from "../connections/connect-card.js";
 import { connectCardLabel, githubConnectKind } from "../connections/oauth/oauth-providers.js";
+import {
+  CONNECT_SERVICE_FORMER_NAMES,
+  CONNECT_SERVICE_TOOL,
+  kindDescription,
+  NOT_A_DEVICE,
+} from "../core/connect-service-tool.js";
+
 import type { SendLanding, SendResult } from "../chats/send.js";
 import type { ConciergeTaskWithChat } from "../db/repositories/concierge-tasks.js";
 import {
   CONVERSATION_TITLE_MAX_LENGTH,
+  clipConversationTitle,
   conversationTitleLength,
 } from "../core/conversation-title.js";
 import {
@@ -188,7 +197,7 @@ function requireString(args: Record<string, unknown>, field: string): string {
 
 /**
  * A chat name from `field`, refused when longer than a chat name may be, so
- * chat_start and chat_update hold the same rule as every other rename.
+ * chat_update holds the same rule as every other rename.
  */
 function requireChatName(args: Record<string, unknown>, field: string): string {
   const name = requireString(args, field);
@@ -201,9 +210,14 @@ function requireChatName(args: Record<string, unknown>, field: string): string {
   return name;
 }
 
-/** Like {@link requireChatName}, but undefined when left out. */
-function optionalChatName(args: Record<string, unknown>, field: string): string | undefined {
-  return optionalString(args, field) === undefined ? undefined : requireChatName(args, field);
+/**
+ * The spoken name from `field`, or undefined when left out or longer than a
+ * chat name may be. A cut phrase reads badly aloud mid-sentence, and without
+ * one Rome names the task by its title.
+ */
+function optionalSpokenName(args: Record<string, unknown>, field: string): string | undefined {
+  const name = optionalString(args, field);
+  return name && conversationTitleLength(name) <= CONVERSATION_TITLE_MAX_LENGTH ? name : undefined;
 }
 
 function optionalString(args: Record<string, unknown>, field: string): string | undefined {
@@ -1288,7 +1302,9 @@ export async function buildConciergeTools(
     if (holder?.triggerKind !== TASK_CHAT_TRIGGER_KIND) return null;
     const asked = openQuestion([{ id, role: "assistant", content: message.content }]);
     const toolUseId = toolUseOf(message.content);
-    return asked && toolUseId ? { chatId: message.chatId, toolUseId, line: asked.line } : null;
+    return asked && toolUseId
+      ? { chatId: message.chatId, toolUseId, line: asked.line, kind: asked.kind }
+      : null;
   };
 
   // The approval `id` of a task chat: its chat, whether it still waits, and
@@ -1406,7 +1422,7 @@ export async function buildConciergeTools(
     {
       name: "brief_configure",
       description:
-        "Change this owner's unified daily briefs (one routine with morning/evening occurrences) when they ask. Briefs are off until the owner turns them on; turning them on creates the routine. Off pauses the actual routine, not memory. No change affects Health or a task they scheduled.",
+        "Change this owner's unified daily briefs (one routine with morning/evening occurrences) when they ask. The guardian starts with briefs on unless a prior schedule says otherwise. Other owners opt in unless they have a migrated schedule. A paused schedule alone tells you neither who paused it nor whether it was ever on. Off pauses the actual routine, not memory. No change affects Health or a task they scheduled.",
       inputSchema: {
         type: "object",
 
@@ -1614,11 +1630,11 @@ export async function buildConciergeTools(
         properties: {
           title: {
             type: "string",
-            description: `A short name for the chat, which is the task's name: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters. A longer one is refused before anything starts.`,
+            description: `A short name for the chat, which is the task's name: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters. A longer one is cut short.`,
           },
           spokenName: {
             type: "string",
-            description: `How you would say the task aloud to the guardian, in their language: a short spoken phrase of what they asked you to do, such as "查语音第二句不念的事" or "find a hotel in Hawaii". When its result comes during a voice call, Rome asks with it, as in "你让我查语音第二句不念的事，有结果了，要听吗？", instead of reading out the title. Always give it. At most ${CONVERSATION_TITLE_MAX_LENGTH} characters.`,
+            description: `How you would say the task aloud to the guardian, in their language: a short spoken phrase of what they asked you to do, such as "查语音第二句不念的事" or "find a hotel in Hawaii". When its result comes during a voice call, Rome asks with it, as in "你让我查语音第二句不念的事，有结果了，要听吗？", instead of reading out the title. Always give it. At most ${CONVERSATION_TITLE_MAX_LENGTH} characters: a longer one is left out.`,
           },
           brief: {
             type: "string",
@@ -1691,8 +1707,11 @@ export async function buildConciergeTools(
           let started = false;
           try {
             // Checked before anything starts, so a refusal leaves nothing behind.
-            const title = requireChatName(args, "title");
-            const spokenName = optionalChatName(args, "spokenName");
+            // Cut to fit instead of refused: a refused start loses the whole
+            // task when the model does not retry with a shorter title.
+            const requestedTitle = requireString(args, "title");
+            const title = clipConversationTitle(requestedTitle);
+            const spokenName = optionalSpokenName(args, "spokenName");
             const brief = requireString(args, "brief");
             const requestedSkill = optionalString(args, "skill");
             const skill = requestedSkill
@@ -1728,7 +1747,9 @@ export async function buildConciergeTools(
             const { chatId: conciergeChatId, turnId } = currentTurn();
             // A retry may rename the task: a start counts as failed before by
             // its title or its brief.
-            const startKeys = [title, `brief:${brief}`];
+            // The title as given, not as cut, so two long titles that cut alike
+            // stay two starts.
+            const startKeys = [requestedTitle, `brief:${brief}`];
             const failedBefore = startKeys
               .map((key) => service.failedStart(conciergeChatId, turnId, key))
               .find((id) => id !== null);
@@ -2557,7 +2578,7 @@ export async function buildConciergeTools(
       name: "card_forward",
       description:
         "Send the guardian one card a task chat showed, as it is, by its id: Rome copies the card, so you pass no content. The id is the `id` of a `card id=…` line in a task event, or the `cardId` of a message chat_read shows. Where this chat cannot show cards, the card's plain-text line goes instead. " +
-        "A task's question card or approval goes as the card itself: the guardian answers or decides it here or in the task chat, and both show the one outcome. Only the guardian's tap on the card decides an approval, and a vault approval still asks for their PIN there; you never decide one. An approval already decided, or one this chat cannot show as a card, is refused and nothing is sent. " +
+        "A task's question card, connect card or approval goes as the card itself: the guardian answers, connects or decides it here or in the task chat, and both show the one outcome. Only the guardian's tap on the card decides an approval, and a vault approval still asks for their PIN there; you never decide one. An approval already decided, or one this chat cannot show as a card, is refused and nothing is sent. " +
         "To send several cards, call it once for each: every card is a message of its own. Any card of a task chat started from this Concierge chat can go, from any turn. " +
         "An id that names no such card is refused and nothing is sent: then tell the result yourself with say, replying to the task's start message. " +
         "The message replies to the task's start message, or to the message replyTo names, and leaves the task's start where it is, so several cards all reply to the same one.",
@@ -2580,6 +2601,12 @@ export async function buildConciergeTools(
             const question = await questionCardIn(cardId);
             if (question) {
               const chat = await cardTaskHere(cardId, question.chatId);
+              // A connect card connects only where it is pressed.
+              if (question.kind === "connect" && context.widgets !== "card") {
+                throw new Error(
+                  "This chat cannot show cards, so the connect card stays in its task chat. Nothing was sent. Ask them, in one short line with the task's link, to connect it in Settings → Connections, and once they say it is, tell the task with chat_send to go on.",
+                );
+              }
               const waitedOn = {
                 kind: "question" as const,
                 id: question.toolUseId,
@@ -2633,32 +2660,60 @@ export async function buildConciergeTools(
         }),
     },
     {
-      name: "connect_card",
+      name: CONNECT_SERVICE_TOOL,
+      formerNames: CONNECT_SERVICE_FORMER_NAMES,
+      endsTurn: context.widgets === "card",
       description:
-        "Show the guardian a card that connects a service that is not connected yet, so they do not have to find Settings. " +
-        "`service` is the name `core:concierge_following_list` gives it. A service that already works shows no card and the answer says so. " +
-        "When the guardian connects it, a `<service_connected/>` input arrives in this chat.",
+        "Show the guardian a card that connects a service, or a capability of one of their devices, so they do not have to find Settings. " +
+        "`kind` names the service as the `<connections>` header, a `connection_required` answer or `core:concierge_following_list` gives it: its kind, such as `google`, its name, such as Gmail, or a connector toolkit's slug. " +
+        "A service that already works shows no card and the answer says so. " +
+        "When the guardian connects it, a `<service_connected/>` input arrives in this chat. " +
+        NOT_A_DEVICE,
       inputSchema: {
         type: "object",
-        required: ["service"],
-        properties: { service: { type: "string" } },
+        required: ["kind"],
+        properties: {
+          kind: {
+            type: "string",
+            description: kindDescription(
+              context.connectDeviceKinds ?? [],
+              ", or a connector toolkit's slug, such as linear",
+            ),
+          },
+        },
       },
-      handler: (input) =>
-        runTool("connect_card", input, async (args) => {
+      handler: async (input) => {
+        // A device kind's card is the one every agent shows: it waits on the guardian.
+        const kind = (input as { kind?: unknown; service?: unknown } | undefined)?.kind;
+        if (typeof kind === "string" && context.connectDevice) {
+          const device = await context.connectDevice(kind);
+          if (device) return device;
+        }
+        return runTool(CONNECT_SERVICE_TOOL, input, async (args) => {
           assertPublication();
-          const wanted = requireString(args, "service");
+          // A thread that called `connect_card` before passed `service`.
+          const wanted = (optionalString(args, "kind") ?? requireString(args, "service")).trim();
           const { chatId, turnId } = currentTurn();
-          const { connectors } = await service.following.list(await ownerHere());
+          const owner = await ownerHere();
+          const lower = wanted.toLowerCase();
+          // Read fresh, as Settings does: a toolkit connected or disconnected
+          // elsewhere since the header was read gets the right answer. It
+          // costs a read of the providers only when a card is asked for.
+          const { connectors } = await service.following.list(owner);
           // An agent may name a service as the guardian reads it: "slack" for
           // the entry labelled Slack, whose service is slack_app. Only a label
-          // one service carries names it.
-          const named = connectors.filter(
-            (entry) => entry.label.toLowerCase() === wanted.toLowerCase(),
-          );
+          // one service carries names it. A connector toolkit names Rome's own
+          // Gmail and Outlook by their mail.
+          const named = connectors.filter((entry) => entry.label.toLowerCase() === lower);
           // Where Rome's own connection and a Composio toolkit share a name
           // (Notion), the one not yet working is the one to connect, Rome's own
           // first: following Notion still needs the toolkit once Rome's works.
-          const byService = connectors.filter((entry) => entry.service === wanted);
+          const byService = connectors.filter(
+            (entry) =>
+              entry.service === wanted ||
+              entry.service === lower ||
+              entry.service === KIND_ALIASES[lower],
+          );
           const asked =
             byService.find((entry) => entry.origin === "connection" && entry.state !== "working") ??
             byService.find((entry) => entry.state !== "working") ??
@@ -2711,7 +2766,8 @@ export async function buildConciergeTools(
           });
           said(chatId, turnId, `Connect ${label}`);
           return { sent: "Shown; the guardian sees the card.", messageId: id };
-        }),
+        });
+      },
     },
     {
       name: SHOW_CARD_TOOL,

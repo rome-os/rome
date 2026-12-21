@@ -149,6 +149,10 @@ class Workspace(
     /** The Agent page of the Concierge chat on screen, on this tab; null while closed. */
     val agentPage: StateFlow<AgentTab?> = _agentPage.asStateFlow()
 
+    private val _search = MutableStateFlow<MessageSearch?>(null)
+    /** The drawer's Search page, over the chat on screen; null while closed. Each opening starts with an empty field, as on iOS. */
+    val search: StateFlow<MessageSearch?> = _search.asStateFlow()
+
     private val _agentTab = MutableStateFlow(AgentTab.Tasks)
     /** The Agent page's tab, kept after the page closes, so the page draws it while it slides away. */
     val agentTab: StateFlow<AgentTab> = _agentTab.asStateFlow()
@@ -200,7 +204,8 @@ class Workspace(
                 // its button's dot, or named a topic chat.
                 is LiveEvent.Running -> {
                     readSessions()
-                    if (!event.running && event.sessionId != _current.value?.sessionId && _chats.value.any { it.id == event.sessionId }) refreshChats()
+                    val hidden = _search.value != null || event.sessionId != _current.value?.sessionId
+                    if (!event.running && hidden && _chats.value.any { it.id == event.sessionId }) refreshChats()
                 }
                 is LiveEvent.AgentName -> {
                     _agentName.value = event.name
@@ -290,6 +295,7 @@ class Workspace(
     fun open(chatId: String) {
         if (_current.value?.sessionId == chatId) {
             closeAgentPage()
+            closeSearch()
             closeTask()
             return
         }
@@ -305,6 +311,7 @@ class Workspace(
         val failed = current?.blank == true && current.state.value.startFailure != null
         if (current?.blank == true && !failed) {
             closeAgentPage()
+            closeSearch()
             closeTask()
             return
         }
@@ -333,7 +340,11 @@ class Workspace(
         keepLaunch()
         val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
         // If the blank page is gone, no bubble can offer Retry. A failed send must return to the draft.
-        if (_current.value === blank && !closed) show(store, empty = true) else store.stop()
+        when {
+            _current.value !== blank || closed -> store.stop()
+            _search.value != null -> replaceCurrent(store, empty = true)
+            else -> show(store, empty = true)
+        }
         return store
     }
 
@@ -357,8 +368,9 @@ class Workspace(
             _current,
             _task,
             _agentPage,
-        ) { seeing, current, task, agentPage ->
-            if (!seeing) null else task ?: current.takeIf { agentPage == null }
+            _search,
+        ) { seeing, current, task, agentPage, search ->
+            if (!seeing) null else task ?: current.takeIf { agentPage == null && search == null }
         }
 
     /** Whether `store` is the chat the guardian sees, as it changes. */
@@ -366,7 +378,13 @@ class Workspace(
 
     private fun show(store: ChatStore, empty: Boolean = false) {
         closeAgentPage()
+        closeSearch()
         closeTask()
+        replaceCurrent(store, empty)
+    }
+
+    // A first send can finish under Search or its task without dismissing either.
+    private fun replaceCurrent(store: ChatStore, empty: Boolean) {
         _current.value?.stop()
         _current.value = store.also { it.start(empty, visibility(it)) }
         // A blank page has no tasks yet.
@@ -376,9 +394,34 @@ class Workspace(
         _taskLinks.value = if (store.blank) null else TaskLinkStore(store.sessionId, api, live, scope).also { it.start() }
     }
 
+    /** Opens the Search page over the chat on screen. */
+    fun openSearch() {
+        if (_current.value == null) return
+        closeAgentPage()
+        closeTask()
+        if (_search.value == null) _search.value = MessageSearch(scope) { api.search(it) }
+    }
+
+    fun closeSearch() {
+        _search.value?.stop()
+        _search.value = null
+    }
+
+    /** Search can be older than the drawer. Only the chat's identity determines where it opens. */
+    fun openSearchHit(session: ChatSession) {
+        when (session.chatKind(_chats.value.firstOrNull { it.main }?.id)) {
+            "main", "topic" -> {
+                _current.value?.takeIf { it.sessionId == session.id }?.closeThread()
+                open(session.id)
+            }
+            else -> openTask(session.id)
+        }
+    }
+
     /** Opens the Agent page of the Concierge chat on screen, on `tab`. */
     fun openAgentPage(tab: AgentTab) {
         val current = _current.value ?: return
+        closeSearch()
         val chatId = current.sessionId
         // Starting Outputs below already reads it on the first opening.
         if (tab == AgentTab.Tasks || _agentPage.value != null) refreshAgentTab(tab)
@@ -539,9 +582,13 @@ class Workspace(
         refreshAgentTab(_agentPage.value)
     }
 
-    /** Back from the screen on top of the stack ([Screen.stack]): a task chat, else the Agent page. */
+    /** Back from the screen on top of the stack ([Screen.stack]): a task chat, else the Search page, else the Agent page. */
     fun back() {
-        if (_task.value != null) closeTask() else closeAgentPage()
+        when {
+            _task.value != null -> closeTask()
+            _search.value != null -> closeSearch()
+            else -> closeAgentPage()
+        }
     }
 
     /**
@@ -664,6 +711,7 @@ class Workspace(
         connections.stop()
         _current.value?.stop()
         _task.value?.stop()
+        _search.value?.stop()
         _tasks.value?.stop()
         _taskLinks.value?.stop()
         _outputs.value?.stop()

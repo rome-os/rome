@@ -118,9 +118,7 @@ export interface ChannelConnectCardProps {
   slot: ConnectionSlot;
   role: "primary" | "secondary";
   onRefresh: () => void | Promise<void>;
-  /** Connect a new account of the service rather than the slot's own. */
-  another?: boolean;
-  /** Cancel the setup when the card goes away. Defaults to `another`. */
+  /** Cancel the setup when the card goes away. */
   cancelOnLeave?: boolean;
   /** Fired after a setup connects, in place of the refresh, with the
    *  connection it connected when core reports it. */
@@ -140,7 +138,6 @@ export function ChannelConnectCard({
   slot,
   role,
   onRefresh,
-  another = false,
   cancelOnLeave,
   onConnected,
 }: ChannelConnectCardProps) {
@@ -159,8 +156,8 @@ export function ChannelConnectCard({
   }, [healthy]);
 
   // The setup starts where core starts it: at the account to fix it, or at
-  // the kind to connect one, which is another account once the kind has one.
-  const target = (another ? null : slot.connectionId) ?? config.service;
+  // the kind to connect a new one.
+  const target = slot.connectionId ?? config.service;
   const connect = (again: boolean, prominent: boolean) => (
     <TileConnect
       service={config.service}
@@ -170,7 +167,7 @@ export function ChannelConnectCard({
       label={again ? undefined : config.connectLabelKey && t(config.connectLabelKey)}
       prominent={prominent}
       resume={slot.activeSetupCid ?? undefined}
-      cancelOnLeave={cancelOnLeave ?? another}
+      cancelOnLeave={cancelOnLeave}
       onConnected={
         onConnected &&
         ((connectionId) => {

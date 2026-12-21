@@ -24,8 +24,7 @@
 // near-degenerate setup — the guardian's Connect click confirms, the
 // coroutine provisions the `<slug>@romeos.cc` inbox via
 // `MailProvider.provision()` (get-or-create) inside `ctx.step`, and the
-// terminal grant is the single ledger write. No credential ever touches the
-// settings table, so `obtain()` here throws (see cross-stage notes). The first
+// terminal grant is the single ledger write. The first
 // Rome Cloud sign-in, and the first boot of an older seat that never had email,
 // make the same write without the click (`autoConnectEmail`).
 
@@ -35,7 +34,7 @@ import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
 import { z } from "zod";
 import type { SetupFn } from "../../setup/types.js";
-import { CredentialRejected, Disconnected } from "../../errors.js";
+import { CredentialRejected, Disconnected, GrantNotWanted } from "../../errors.js";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -117,15 +116,12 @@ export interface EmailDescriptorDeps {
 /**
  * The `inbox` grant scheme. Grant is setup-driven: the generic
  * setup surface pumps `makeEmailSetup` and performs the terminal
- * grant — so the scheme's `obtain()` throws; `renew()` always answers
+ * grant; `renew()` always answers
  * "needs-fix" (a refused/rotated secret needs fresh provisioning, not a
  * headless renewal).
  */
 function emailInboxScheme(): AuthScheme {
   return {
-    async obtain(): Promise<Credential> {
-      throw new Error("grant driven by the connect setup");
-    },
     async renew(): Promise<Credential | "needs-fix"> {
       return "needs-fix";
     },
@@ -140,18 +136,21 @@ export interface EmailSetupSettings {
 }
 
 /** Write the pure-config settings row `{ enabled: true }` for a freshly
- *  provisioned inbox and return its terminal grant. Call it BEFORE the
- *  grant is committed: the epoch build that commit triggers starts the
- *  adapter, which reads this row. `guardianEmail` survives (amendment 2), and
- *  stale pre-4c credential fields are stripped so the row never carries a
- *  credential. */
-async function emailGrant(
-  settings: EmailSetupSettings,
-  inbox: EmailInboxMaterial,
-): Promise<{ credential: Credential; profile: EmailGrantProfile }> {
+ *  provisioned inbox. Call it BEFORE the grant is committed: the epoch build
+ *  that commit triggers starts the adapter, which reads this row.
+ *  `guardianEmail` survives (amendment 2), and stale pre-4c credential fields
+ *  are stripped so the row never carries a credential. */
+async function enableEmail(settings: EmailSetupSettings): Promise<void> {
   const existing = (await settings.get<Record<string, unknown>>(EMAIL_SETTINGS_KEY)) ?? {};
   const { address: _address, inboundSecret: _inboundSecret, ...config } = existing;
   await settings.set(EMAIL_SETTINGS_KEY, { ...config, enabled: true });
+}
+
+/** The terminal grant of a provisioned inbox. */
+function inboxGrant(inbox: EmailInboxMaterial): {
+  credential: Credential;
+  profile: EmailGrantProfile;
+} {
   return {
     credential: {
       material: { address: inbox.address, inboundSecret: inbox.inboundSecret },
@@ -188,7 +187,8 @@ export function makeEmailSetup(deps: {
       progress: true,
     });
     const inbox = await ctx.step("provision", () => deps.provision());
-    const { credential, profile } = await emailGrant(deps.settings, inbox);
+    await enableEmail(deps.settings);
+    const { credential, profile } = inboxGrant(inbox);
     return {
       credential,
       profile,
@@ -204,13 +204,13 @@ export function makeEmailSetup(deps: {
  *  `ConnectionRegistry` satisfies it structurally. */
 export interface EmailAutoConnectRegistry {
   find(connectionKind: string): readonly unknown[];
-  withGrantSection<T>(connectionKind: string, grant: string, fn: () => Promise<T>): Promise<T>;
   giveGrant(
     connectionKind: string,
     connectionId: string | undefined,
     grant: string,
     credential: Credential,
     profile: ProfileRecord | undefined,
+    opts: { wanted: () => Promise<boolean> },
   ): Promise<unknown>;
 }
 
@@ -237,15 +237,23 @@ export async function autoConnectEmail(deps: {
     (await deps.settings.get(EMAIL_SETTINGS_KEY)) !== null;
   if (await hasHadEmail()) return false;
   const inbox = await deps.provision();
-  return deps.registry.withGrantSection("email", "inbox", async () => {
-    // The provision ran outside the section, so the guardian can have
-    // connected, and even removed, email meanwhile. Re-check under the section
-    // the setup commits in.
-    if (await hasHadEmail()) return false;
-    const { credential, profile } = await emailGrant(deps.settings, inbox);
-    await deps.registry.giveGrant("email", undefined, "inbox", credential, profile);
-    return true;
-  });
+  const { credential, profile } = inboxGrant(inbox);
+  try {
+    // The provision ran outside the grant's turn, so the guardian can have
+    // connected, and even removed, email meanwhile: checked again in the turn
+    // the setup's grant runs in, which writes the settings row only then.
+    await deps.registry.giveGrant("email", undefined, "inbox", credential, profile, {
+      wanted: async () => {
+        if (await hasHadEmail()) return false;
+        await enableEmail(deps.settings);
+        return true;
+      },
+    });
+  } catch (err) {
+    if (err instanceof GrantNotWanted) return false;
+    throw err;
+  }
+  return true;
 }
 
 /**

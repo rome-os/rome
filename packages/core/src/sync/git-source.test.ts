@@ -473,7 +473,8 @@ describe("githubCommitterIdentity", () => {
         degraded_at integer,
         degraded_reason text,
         platform text,
-        account_id text
+        account_id text,
+        private_state text
       );
     `);
     const db = drizzle(sqlite) as unknown as DrizzleDb;

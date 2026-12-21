@@ -1,12 +1,16 @@
 package cc.romeos.mobile.agent
 
+import cc.romeos.mobile.net.ApiException
+import cc.romeos.mobile.net.ChatOutput
 import cc.romeos.mobile.net.InstanceApi
+import cc.romeos.mobile.net.OutputShare
 import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.TaskGroup
 import cc.romeos.mobile.net.TaskRow
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -216,7 +220,18 @@ class OutputsStore(
     private val live: LiveEvents,
     private val scope: CoroutineScope,
 ) {
-    data class State(val outputs: List<cc.romeos.mobile.net.ChatOutput> = emptyList(), val indexing: Boolean = false, val loaded: Boolean = false, val failed: Boolean = false)
+    data class State(
+        val outputs: List<ChatOutput> = emptyList(),
+        val indexing: Boolean = false,
+        val loaded: Boolean = false,
+        val failed: Boolean = false,
+        /**
+         * The outputs whose share request runs. One runs at a time: until it ends, every row's
+         * Share, Update and Stop sharing wait, and only Copy share link stays, so a later share
+         * never races an earlier one to the clipboard.
+         */
+        val sharing: Set<String> = emptySet(),
+    )
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -246,13 +261,78 @@ class OutputsStore(
         _state.update { it.copy(failed = false) }
         try {
             val reply = api.outputs(chatId)
-            _state.value = State(reply.outputs, reply.indexing, loaded = true)
+            _state.update { it.copy(outputs = reply.outputs, indexing = reply.indexing, loaded = true, failed = false) }
             return true
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             _state.update { it.copy(failed = true) }
             return false
         }
+    }
+
+    /**
+     * Makes the file's link, or with `update` gives its link a copy of the file as it is now,
+     * then reads the list again; answers the link, absolute, or null when it failed. A file
+     * that got a link since the list was read answers that link as it is, as the web does. The
+     * row shows the link at once, so a read that fails keeps it. It runs in the store's scope,
+     * so it ends and the row follows even when the screen that asked has gone.
+     */
+    fun share(output: ChatOutput, update: Boolean): Deferred<String?> {
+        _state.update { it.copy(sharing = it.sharing + output.id) }
+        return scope.async { shareNow(output, update) }
+    }
+
+    private suspend fun shareNow(output: ChatOutput, update: Boolean): String? {
+        try {
+            val result = try {
+                api.shareOutput(chatId, output.id, update)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                null
+            }
+            if (result != null) patch(output.id) { it.copy(share = OutputShare(result.id, result.url, stale = false)) }
+            read().await()
+            return result?.let { url(it.url) }
+        } finally {
+            _state.update { it.copy(sharing = it.sharing - output.id) }
+        }
+    }
+
+    /**
+     * Revokes the file's link, then reads the list again. A link the instance no longer knows was
+     * revoked already. It runs in the store's scope, as `share` does.
+     */
+    fun stopSharing(output: ChatOutput): Deferred<Boolean> {
+        val link = output.share ?: return CompletableDeferred(false)
+        _state.update { it.copy(sharing = it.sharing + output.id) }
+        return scope.async { stopSharingNow(output, link) }
+    }
+
+    private suspend fun stopSharingNow(output: ChatOutput, link: OutputShare): Boolean {
+        try {
+            val stopped = try {
+                api.revokeShare(link.id)
+                true
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                e is ApiException && e.status == 404
+            }
+            // The rows drop the link at once, so a read that fails keeps it gone.
+            if (stopped) {
+                _state.update { state -> state.copy(outputs = state.outputs.map { if (it.share?.id == link.id) it.copy(share = null) else it }) }
+            }
+            read().await()
+            return stopped
+        } finally {
+            _state.update { it.copy(sharing = it.sharing - output.id) }
+        }
+    }
+
+    /** A link's `url` on the instance, made absolute against its origin. */
+    fun url(path: String): String = if ("://" in path) path else InstanceApi.originOf(api.originUrl) + path
+
+    private fun patch(id: String, change: (ChatOutput) -> ChatOutput) {
+        _state.update { state -> state.copy(outputs = state.outputs.map { if (it.id == id) change(it) else it }) }
     }
 }
 

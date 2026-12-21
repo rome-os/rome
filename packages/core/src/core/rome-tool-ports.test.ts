@@ -333,21 +333,22 @@ describe("romeToolPorts defer for a task chat", () => {
 });
 
 describe("romeToolPorts sessionTools", () => {
-  it("serves no connect_service where the session's own tools show a connect card", async () => {
-    const connectCard = {
-      name: "connect_card",
+  it("serves no second connect_service where the session's own tools carry one", async () => {
+    const own = {
+      name: "connect_service",
       description: "",
       inputSchema: {},
       handler: async () => ({ content: [] }),
     };
-    const { sessionTools } = ports(rs.fn(async () => [connectCard]));
+    const { sessionTools } = ports(rs.fn(async () => [own]));
     const tools = await sessionTools.forTurn(turn(), true);
     expect(tools.map((tool) => tool.name)).toEqual([
-      "connect_card",
+      "connect_service",
       "propose_routine",
       "share_location",
       "show_card",
     ]);
+    expect(tools.find((tool) => tool.name === "connect_service")).toBe(own);
   });
 
   it("serves no second show_card where the session's own tools show an agent card", async () => {
@@ -362,31 +363,18 @@ describe("romeToolPorts sessionTools", () => {
     expect(tools.filter((tool) => tool.name === "show_card")).toEqual([ownCard]);
   });
 
-  it("serves connect_service for device kinds alone beside the session's own connect card", async () => {
-    const connectCard = {
-      name: "connect_card",
-      description: "",
-      inputSchema: {},
-      handler: async () => ({ content: [] }),
-    };
-    const { sessionTools } = ports(
-      rs.fn(async () => [connectCard]),
-      undefined,
-      () => [{ kind: "apple_health", label: "Apple Health" }],
-    );
-    const tools = await sessionTools.forTurn(turn(), true);
-    expect(tools.map((tool) => tool.name)).toEqual([
-      "connect_card",
-      "propose_routine",
-      "connect_service",
-      "share_location",
-      "show_card",
+  it("hands the session's own connect_service the device kinds' card", async () => {
+    const provider = rs.fn(async (_context: SessionToolContext) => []);
+    const { sessionTools } = ports(provider, undefined, () => [
+      { kind: "apple_health", label: "Apple Health" },
     ]);
-    const connect = tools.find((tool) => tool.name === "connect_service")!;
-    const schema = connect.inputSchema as { properties: { kind: { enum: string[] } } };
-    expect(schema.properties.kind.enum).toEqual(["apple_health"]);
-    const refused = await connect.handler({ kind: "github" });
-    expect(refused.isError).toBe(true);
+    await sessionTools.forTurn(turn(), true);
+    const connectDevice = provider.mock.calls[0]![0].connectDevice!;
+    expect(await connectDevice("github")).toBeNull();
+    const shown = await connectDevice("apple_health");
+    expect(JSON.parse(shown!.content[0]!.text as string)).toMatchObject({
+      render: { props: { kind: "apple_health", device: true } },
+    });
   });
 
   it("serves the tools Rome adds, then propose_routine and connect_service, to a turn with a speaker", async () => {

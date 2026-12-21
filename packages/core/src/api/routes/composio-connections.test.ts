@@ -4,18 +4,18 @@
 
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { ComposioConnections } from "../../connections/composio/index.js";
+import { ComposioConnections } from "../../composio/index.js";
 import {
   type ComposioGateway,
   ComposioGatewayError,
   RomeCloudUnlinkedError,
-} from "../../connections/composio/gateway.js";
+} from "../../composio/gateway.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { makePasteTalk } from "../../connections/test-fixtures.js";
 import { createTestDb } from "../../test/helpers.js";
 import type { ApiDeps } from "../deps.js";
-import { readComposioAccounts } from "./composio-connections.js";
+import { composioSource } from "./composio-connections.js";
 import { connectionsRoutes } from "./connections.js";
 import { setupsRoutes } from "./setups.js";
 
@@ -40,7 +40,11 @@ function makeApp(answer: Answer) {
       return (await answer(method, path, body)) as T;
     },
   };
-  const deps = { db, connectionRegistry: registry, composio: new ComposioConnections(gateway) };
+  const deps: Partial<ApiDeps> = {
+    db,
+    connectionRegistry: registry,
+    connectionSources: [composioSource(new ComposioConnections(gateway))],
+  };
   const app = new Hono()
     .route("/", connectionsRoutes(deps as ApiDeps))
     .route("/", setupsRoutes(deps as ApiDeps));
@@ -119,6 +123,6 @@ describe("Composio services on the Connections routes", () => {
 
   it("goes on without Composio when the gateway does not answer within the deadline", async () => {
     const composio = new ComposioConnections({ call: () => new Promise(() => {}) });
-    expect(await readComposioAccounts({ composio } as ApiDeps, 10)).toBeNull();
+    expect(await composioSource(composio, 10).kinds()).toEqual([]);
   });
 });
