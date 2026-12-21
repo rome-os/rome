@@ -372,6 +372,29 @@ describe("who an input turn acts for", () => {
     expect((await c.turn).id).toBe("turn-2");
   });
 
+  it("sends no input that was cancelled while the turn named whom it acts for", async () => {
+    const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
+    let named!: () => void;
+    const queue = new AgentInputQueue(
+      () => fakeHandle("turn-1"),
+      () => ({ steerUserInput: steer }),
+      rs.fn(),
+      () =>
+        new Promise<void>((resolve) => {
+          named = resolve;
+        }),
+    );
+    const a = queue.submit({ inputId: "a", prompt: "a" }, { actor: guardian });
+    await queue.beforeSend(a.turnId);
+    queue.ready(a.turnId);
+    queue.submit({ inputId: "c", prompt: "c" }, { actor: visitor });
+    await tick();
+    queue.close();
+    named();
+    await tick();
+    expect(steer).not.toHaveBeenCalled();
+  });
+
   it("marks a running turn mixed when another person's input is steered into it", async () => {
     const s = actorSetup();
     const a = s.submit("a", guardian);

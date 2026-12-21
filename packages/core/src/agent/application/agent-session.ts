@@ -4329,7 +4329,6 @@ class AgentSessionImpl implements AgentSession {
     return receipt;
   }
 
-  /** Starts a turn behind the running one: an `after` input's, or the input queue's. */
   /**
    * Tells `turnActs` who `sink`'s turn acts for. A failure rejects: the turn
    * must not run as whoever the last turn acted for.
@@ -4352,6 +4351,7 @@ class AgentSessionImpl implements AgentSession {
     }
   }
 
+  /** Starts a turn behind the running one: an `after` input's, or the input queue's. */
   private startTurn(input: AgentTurnInput, options?: SendTurnOptions): AgentTurnHandle {
     if (this.status === "closed") {
       throw new Error(`AgentSession ${this.sessionId} is closed`);

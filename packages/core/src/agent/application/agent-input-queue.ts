@@ -315,21 +315,22 @@ export class AgentInputQueue {
       try {
         // Persist the dispatch boundary before a provider can observe input.
         await this.update(entry, "submitted");
+        // The turn names whom it now acts for before the input reaches the
+        // model; when it cannot, the input waits for a turn of its own.
+        const named = mixing ? await mixing : true;
+        if (mixing && entry.state === "cancelled") return;
+        if (!named && this.active === active) {
+          active.turn = defer(active.turn);
+          this.queued.unshift(entry);
+          await this.update(entry, "queued");
+          return;
+        }
         if (this.active !== active || active.turn.sealed) {
           if (entry.state !== "cancelled") {
             this.queued.unshift(entry);
             await this.update(entry, "queued");
             this.startNext();
           }
-          return;
-        }
-        // The turn names whom it now acts for before the input reaches the
-        // model; when it cannot, the input waits for a turn of its own.
-        if (mixing && !(await mixing)) {
-          active.turn = defer(active.turn);
-          this.queued.unshift(entry);
-          await this.update(entry, "queued");
-          if (this.active !== active && !this.active && !this.closed) this.startNext();
           return;
         }
         const result = await provider.steerUserInput!({
