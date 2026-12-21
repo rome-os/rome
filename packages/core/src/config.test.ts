@@ -177,6 +177,16 @@ describe("loadConfig()", () => {
     expect(() => loadConfig()).toThrow("Invalid configuration");
   });
 
+  it("compacts Codex below 272K tokens unless ROME_CODEX_AUTO_COMPACT_WINDOW says otherwise", () => {
+    expect(loadConfig().codexAutoCompactWindowTokens).toBe(250_000);
+
+    rs.stubEnv("ROME_CODEX_AUTO_COMPACT_WINDOW", "200000");
+    expect(loadConfig().codexAutoCompactWindowTokens).toBe(200_000);
+
+    rs.stubEnv("ROME_CODEX_AUTO_COMPACT_WINDOW", "272001");
+    expect(() => loadConfig()).toThrow("Invalid configuration");
+  });
+
   it("accepts custom SQLITE_PATH", () => {
     rs.stubEnv("SQLITE_PATH", "/tmp/test.db");
 

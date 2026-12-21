@@ -57,6 +57,10 @@ const configSchema = z.object({
   // 35K above the hard limit above, or the provider compacts a Concierge
   // session before Rome renews it.
   autoCompactWindowTokens: z.coerce.number().int().min(100_000).max(1_000_000).default(400_000),
+  // Codex compacts at the lower of this and the window above. Past 272K of
+  // input, OpenAI bills a whole request at its long-context rate, about
+  // twice the price, so a Codex thread compacts below it.
+  codexAutoCompactWindowTokens: z.coerce.number().int().min(100_000).max(272_000).default(250_000),
 
   // System upgrade — how long the consent countdown runs before proceeding on
   // silence. Fits inside the reserved 3:00–3:30am nightly window.
@@ -262,6 +266,9 @@ function envToRawConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
   }
   if (env.ROME_AUTO_COMPACT_WINDOW) {
     raw.autoCompactWindowTokens = env.ROME_AUTO_COMPACT_WINDOW;
+  }
+  if (env.ROME_CODEX_AUTO_COMPACT_WINDOW) {
+    raw.codexAutoCompactWindowTokens = env.ROME_CODEX_AUTO_COMPACT_WINDOW;
   }
   if (env.ROME_ACTION_MAX_WORKERS) {
     raw.actionWorkerMaxProcesses = env.ROME_ACTION_MAX_WORKERS;
