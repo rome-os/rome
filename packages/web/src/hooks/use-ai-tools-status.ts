@@ -71,6 +71,11 @@ export function useReadAiToolsStatus() {
   );
 }
 
+export function useAiToolsStatusRevision() {
+  const queryClient = useQueryClient();
+  return useCallback(() => statusRevisions.get(queryClient), [queryClient]);
+}
+
 /** Puts a status read another way (the Refresh button's POST) into the cache. */
 export function usePatchAiToolsStatus() {
   const queryClient = useQueryClient();

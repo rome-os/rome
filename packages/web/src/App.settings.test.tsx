@@ -283,7 +283,10 @@ function startedAccountSetup() {
   });
 }
 
-async function startAddAccount(start: Response | Promise<Response>, poll?: () => Response) {
+async function startAddAccount(
+  start: Response | Promise<Response>,
+  { poll, cancelResponse }: { poll?: () => Response; cancelResponse?: Promise<Response> } = {},
+) {
   const cancel = rs.fn();
   const platformPage = rs.spyOn(window, "open").mockReturnValue({} as Window);
   const { fetch } = openPhoneSettings("/settings/general?romePrerender=1", {
@@ -299,7 +302,7 @@ async function startAddAccount(start: Response | Promise<Response>, poll?: () =>
       if (url === "/api/setups/new-account") return poll?.();
       if (url === "/api/setups/new-account/cancel") {
         cancel(screen.getByLabelText("Dashboard location").textContent);
-        return Response.json({ state: { status: "cancelled" } });
+        return cancelResponse ?? Response.json({ state: { status: "cancelled" } });
       }
     },
   });
@@ -342,9 +345,11 @@ it.each(["web", "host"])("cancels a waiting add-account setup on %s dismissal", 
 
 it("cancels the active add-account setup after a transient poll fails", async () => {
   const polled = Promise.withResolvers<void>();
-  const { fetch, platformPage } = await startAddAccount(startedAccountSetup(), () => {
-    polled.resolve();
-    return new Response(null, { status: 503 });
+  const { fetch, platformPage } = await startAddAccount(startedAccountSetup(), {
+    poll() {
+      polled.resolve();
+      return new Response(null, { status: 503 });
+    },
   });
   await waitFor(() => expect(platformPage).toHaveBeenCalledWith(platformUrl, "_blank"));
   await act(async () => polled.promise);
@@ -355,6 +360,25 @@ it("cancels the active add-account setup after a transient poll fails", async ()
     "/api/setups/new-account/cancel",
     expect.objectContaining({ method: "POST", keepalive: true }),
   );
+});
+
+it("keeps an explicit add-account cancellation alive through native dismissal", async () => {
+  const pending = Promise.withResolvers<Response>();
+  const { cancel, fetch } = await startAddAccount(startedAccountSetup(), {
+    cancelResponse: pending.promise,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  act(() => window.dispatchEvent(new Event("rome:host-close-settings")));
+
+  expect(screen.getByLabelText("Dashboard location").textContent).toBe(
+    `${feishuRoute}#rome-close-settings`,
+  );
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/setups/new-account/cancel",
+    expect.objectContaining({ method: "POST", keepalive: true }),
+  );
+  await act(async () => pending.resolve(Response.json({ state: { status: "cancelled" } })));
 });
 
 it.each([

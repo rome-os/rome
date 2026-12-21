@@ -15,11 +15,25 @@ import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import i18n from "@/i18n";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
+import { readAiToolsStatus, useNativeAiToolsChanges } from "@/hooks/use-ai-tools-status";
 import { prepareSettingsPrerender } from "@/lib/settings-prerender";
+
+function NativeAccountChanges() {
+  useNativeAiToolsChanges();
+  return null;
+}
 
 function render(ui: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return renderView(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return {
+    ...renderView(
+      <QueryClientProvider client={client}>
+        <NativeAccountChanges />
+        {ui}
+      </QueryClientProvider>,
+    ),
+    client,
+  };
 }
 
 beforeAll(async () => {
@@ -104,6 +118,58 @@ describe("AI Tools refresh", () => {
     }
     expect(screen.queryByText("Connected")).toBeNull();
     expect(statusReads).toBe(failed ? 3 : 2);
+  });
+
+  it.each([
+    false,
+    true,
+  ])("discards a manual refresh that answers after native logout with General unmounted=%s", async (leaves) => {
+    preparePhoneSettings();
+    const connected = {
+      claude: { loggedIn: false },
+      codex: { loggedIn: true, authMode: "chatgpt" },
+    };
+    const signedOut = { claude: { loggedIn: false }, codex: { loggedIn: false } };
+    const refresh = Promise.withResolvers<Response>();
+    let loggedIn = true;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) === "/api/ai-tools/refresh") return refresh.promise;
+      if (String(input) === "/api/ai-tools/status") return ok(loggedIn ? connected : signedOut);
+      return ok({});
+    });
+    const { client } = render(
+      <MemoryRouter initialEntries={["/settings/general"]}>
+        <Routes>
+          <Route
+            path="/settings/general"
+            element={
+              <>
+                <AiToolsPanel />
+                <Link to="/settings/connections">Connections</Link>
+              </>
+            }
+          />
+          <Route
+            path="/settings/connections"
+            element={<Link to="/settings/general">General</Link>}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Connected");
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(screen.getByRole("button", { name: "Refreshing…" })).toBeTruthy();
+    if (leaves) fireEvent.click(screen.getByRole("link", { name: "Connections" }));
+
+    loggedIn = false;
+    act(() => window.dispatchEvent(new Event("rome:ai-tools-changed")));
+    if (!leaves) await waitFor(() => expect(screen.queryByText("Connected")).toBeNull());
+    await act(async () => refresh.resolve(ok(connected)));
+    if (leaves) fireEvent.click(screen.getByRole("link", { name: "General" }));
+
+    expect(await readAiToolsStatus(client, { fresh: false })).toEqual(signedOut);
+    expect(screen.queryByText("Connected")).toBeNull();
   });
 
   it.each([

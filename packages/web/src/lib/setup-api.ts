@@ -281,15 +281,12 @@ export async function submitSetupReturn(params: {
 }
 
 /** Cancel a setup; returns its terminal state, or null when unknown. */
-export async function cancelSetup(
-  cid: string,
-  { keepalive }: { keepalive?: boolean } = {},
-): Promise<SetupState | null> {
+export async function cancelSetup(cid: string): Promise<SetupState | null> {
   const res = await fetch(`/api/setups/${encodeURIComponent(cid)}/cancel`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: "{}",
-    keepalive,
+    keepalive: true,
   });
   if (!res.ok) return null;
   const payload = (await res.json()) as { state: SetupState };

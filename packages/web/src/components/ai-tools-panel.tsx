@@ -72,7 +72,11 @@ import {
   useInvalidateDefaultProvider,
 } from "@/hooks/use-default-provider";
 import { fetchJson } from "@/lib/fetch-json";
-import { usePatchAiToolsStatus, useReadAiToolsStatus } from "@/hooks/use-ai-tools-status";
+import {
+  useAiToolsStatusRevision,
+  usePatchAiToolsStatus,
+  useReadAiToolsStatus,
+} from "@/hooks/use-ai-tools-status";
 import { useSettingsPrerender } from "@/lib/settings-prerender";
 import { Textarea } from "@/components/ui/textarea";
 import { getApiErrorMessage } from "@/lib/api-error";
@@ -873,6 +877,7 @@ export function AiToolsPanel({
 
   const readAiToolsStatus = useReadAiToolsStatus();
   const patchAiToolsStatus = usePatchAiToolsStatus();
+  const statusRevision = useAiToolsStatusRevision();
   const statusRequest = useRef(0);
 
   // `shared` takes a read made a moment ago, such as the chat card's probe
@@ -1083,6 +1088,9 @@ export function AiToolsPanel({
   }
 
   async function handleRefresh() {
+    const request = ++statusRequest.current;
+    const revision = statusRevision();
+    const isCurrent = () => request === statusRequest.current && revision === statusRevision();
     setRefreshPending(true);
     setRefreshError(null);
     if (fetchesRomeCredits) void fetchRomeCredits().catch(() => {});
@@ -1093,12 +1101,17 @@ export function AiToolsPanel({
         codex: AIToolStatus;
         error?: string;
       };
+      if (!isCurrent()) return;
       if (!res.ok) throw new Error(data.error || t("aiTools.refreshFailed"));
       setToolStatus({ claude: data.claude, codex: data.codex });
+      setStatusLoaded(true);
+      setStatusRefreshFailed(false);
       patchAiToolsStatus({ claude: data.claude, codex: data.codex });
     } catch (error) {
-      setRefreshError(error instanceof Error ? error.message : t("aiTools.refreshFailed"));
+      if (isCurrent())
+        setRefreshError(error instanceof Error ? error.message : t("aiTools.refreshFailed"));
     } finally {
+      if (request === statusRequest.current) setLoadingStatus(false);
       setRefreshPending(false);
     }
   }

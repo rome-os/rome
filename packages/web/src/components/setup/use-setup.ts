@@ -44,7 +44,7 @@ export interface UseSetupOptions {
 const POLL_MS = 2000;
 
 function cancelAbandonedSetup(cid: string) {
-  void cancelSetup(cid, { keepalive: true }).catch(() => {});
+  void cancelSetup(cid).catch(() => {});
 }
 
 export interface SetupRunner {
