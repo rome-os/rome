@@ -1594,6 +1594,10 @@ class ConnectionImpl implements Connection {
     }
   }
 
+  /** The material a capability rotated last; an earlier rotation's save
+   *  that has not landed yet ends without writing. */
+  private latestRotation: SecretRecord | null = null;
+
   /** The kit a capability built on the credential `ticket` gets. persist
    *  saves rotated material as a turn of the group's mailbox, and tries a
    *  failed save again until it lands. While Rome stops it waits at most
@@ -1604,11 +1608,16 @@ class ConnectionImpl implements Connection {
       connectionId: this.id,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
-      persist: (material: SecretRecord) =>
-        this.registry.besideGroup(
+      persist: (material: SecretRecord) => {
+        this.latestRotation = material;
+        return this.registry.besideGroup(
           this.connectionKind,
           saveUntilLanded(
-            () => this.registry.inGroup(this.connectionKind, () => this.rotate(ticket, material)),
+            () =>
+              this.registry.inGroup(this.connectionKind, async () => {
+                // A later rotation supersedes this one, and saves itself.
+                if (this.latestRotation === material) await this.rotate(ticket, material);
+              }),
             this.registry.getBackoff(),
             (error) =>
               this.log.warn("rotated material was not saved; trying again", {
@@ -1616,7 +1625,8 @@ class ConnectionImpl implements Connection {
                 error: errMsg(error),
               }),
           ),
-        ),
+        );
+      },
     };
   }
 

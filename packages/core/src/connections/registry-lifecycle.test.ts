@@ -1398,15 +1398,14 @@ describe("disconnect takes back access at the platform", () => {
 });
 
 describe("rotated material", () => {
-  /** A ledger that refuses `failures()` saves of the rotated token, then
-   *  saves it. */
-  function ledgerFailingRotation(failures: () => number) {
+  /** A ledger that refuses `failures()` saves of `token`, then saves it. */
+  function ledgerFailingRotation(failures: () => number, token = "rotated-token") {
     const { db, close } = createTestDb();
     let refused = 0;
     class FailingLedger extends DrizzleConnectionsRepository {
       override save(...args: Parameters<DrizzleConnectionsRepository["save"]>) {
         const material = args[1].grant.credential?.material;
-        const rotated = material?.kind === "inline" && material.record.token === "rotated-token";
+        const rotated = material?.kind === "inline" && material.record.token === token;
         if (rotated && refused < failures()) {
           refused++;
           throw new Error("LEDGER_WRITE_FAILED");
@@ -1453,6 +1452,31 @@ describe("rotated material", () => {
         record: { token: "rotated-token" },
       });
       expect(conn.auth.grants().bot).toBe("authorized");
+    } finally {
+      close();
+    }
+  });
+
+  it("never lets an earlier rotation's retried save overwrite a later one", async () => {
+    const { ledger, close } = ledgerFailingRotation(() => 1, "older-token");
+    try {
+      const fx = talkWithKit();
+      const registry = new ConnectionRegistry({
+        repository: ledger,
+        backoff: { baseMs: 1, maxMs: 1 },
+      });
+      registry.register(fx.descriptor);
+      const conn = await registry.connect("fake-telegram");
+      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+
+      const older = fx.kit().persist({ token: "older-token" });
+      const newer = fx.kit().persist({ token: "newer-token" });
+      await Promise.all([older, newer]);
+
+      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+        kind: "inline",
+        record: { token: "newer-token" },
+      });
     } finally {
       close();
     }
