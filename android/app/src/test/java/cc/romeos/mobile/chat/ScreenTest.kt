@@ -30,6 +30,14 @@ class ScreenTest {
         assertEquals(listOf(Screen.Chat(chat), Screen.Agent, Screen.Task(task)), Screen.stack(chat, agentPage = true, task = task))
     }
 
+    @Test fun theSearchPageOverTheChatAndATaskChatOverIt() {
+        val chat = store("c1")
+        val task = store("t1", concierge = false)
+        val search = MessageSearch(scope) { emptyList() }
+        assertEquals(listOf(Screen.Chat(chat), Screen.Search(search)), Screen.stack(chat, agentPage = false, task = null, search = search))
+        assertEquals(listOf(Screen.Chat(chat), Screen.Search(search), Screen.Task(task)), Screen.stack(chat, agentPage = false, task = task, search = search))
+    }
+
     @Test fun aScreenIsItsOwnStore() {
         // Opening the same chat again is a new screen: it starts with fresh state.
         assertNotEquals(Screen.Task(store("t1", concierge = false)), Screen.Task(store("t1", concierge = false)))

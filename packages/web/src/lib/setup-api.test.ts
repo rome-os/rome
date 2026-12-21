@@ -27,7 +27,7 @@ describe("startSetup", () => {
   it("POSTs to the per-grant setup route and returns the start payload", async () => {
     const body = {
       cid: "c1",
-      state: { status: "awaiting-input", form: { fields: [] } },
+      state: { status: "awaiting-input", form: { fields: [] }, step: 1 },
       reattached: false,
     };
     const fetchMock = stubFetch(() => new Response(JSON.stringify(body), { status: 200 }));
@@ -81,15 +81,24 @@ describe("submitSetupInput", () => {
   it("POSTs answers and returns the outcome", async () => {
     const outcome = { accepted: true, state: { status: "done", grant: {} } };
     const fetchMock = stubFetch(() => new Response(JSON.stringify(outcome), { status: 200 }));
-    const result = await submitSetupInput("c1", { token: "abc" });
+    const result = await submitSetupInput("c1", { token: "abc" }, 2);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/setups/c1/input",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ answers: { token: "abc" } }),
+        body: JSON.stringify({ answers: { token: "abc" }, step: 2 }),
       }),
     );
     expect(result).toEqual({ ok: true, outcome });
+  });
+
+  it("reads a refused request other than a late answer as an error", async () => {
+    stubFetch(
+      () =>
+        new Response(JSON.stringify({ error: "step must be a whole number." }), { status: 400 }),
+    );
+    const result = await submitSetupInput("c1", {}, 1);
+    expect(result).toEqual({ ok: false, error: "step must be a whole number." });
   });
 
   it("surfaces a 409 late delivery as ok:true with accepted:false (caller re-polls)", async () => {
@@ -99,13 +108,13 @@ describe("submitSetupInput", () => {
       state: { status: "done", grant: {} },
     };
     stubFetch(() => new Response(JSON.stringify(outcome), { status: 409 }));
-    const result = await submitSetupInput("c1", {});
+    const result = await submitSetupInput("c1", {}, 1);
     expect(result).toEqual({ ok: true, outcome });
   });
 
   it("treats a 404 as a hard error (setup gone)", async () => {
     stubFetch(() => new Response("{}", { status: 404 }));
-    const result = await submitSetupInput("gone", {});
+    const result = await submitSetupInput("gone", {}, 1);
     expect(result.ok).toBe(false);
   });
 });
@@ -139,7 +148,7 @@ describe("isTerminalSetup", () => {
     [{ status: "done", grant: {} }, true],
     [{ status: "failed", reason: "x" }, true],
     [{ status: "cancelled" }, true],
-    [{ status: "awaiting-input", form: { fields: [] } }, false],
+    [{ status: "awaiting-input", form: { fields: [] }, step: 1 }, false],
     [{ status: "presenting", view: {} }, false],
   ] as Array<[SetupState, boolean]>)("%o → %s", (state, expected) => {
     expect(isTerminalSetup(state)).toBe(expected);

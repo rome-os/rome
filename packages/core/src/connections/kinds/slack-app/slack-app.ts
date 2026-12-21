@@ -12,7 +12,9 @@
 // to a mention goes in a thread under it.
 
 import type { ChannelMessage, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
+import { Cache, Effect, Exit, Fiber, Option } from "effect";
 import { createLogger } from "../../../logger.js";
+import { makeFiberRuntime } from "../../actor/fibers.js";
 import { InboundDedup } from "../../inbound/inbound-dedup.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
 import type { MailboxRead, TalkHistoryRead } from "../../types.js";
@@ -49,6 +51,7 @@ import type { Message } from "../../message.js";
 import { type PrivateMessageOptions, PrivateMessageRefused } from "../../types.js";
 
 const log = createLogger("slack-app");
+const runtime = makeFiberRuntime();
 
 const SLACK_MESSAGE_ID = /^\d+\.\d+(?::\d+\.\d+)?$/;
 /** Slack's names for the emoji the Concierge reacts with (CONCIERGE_REACTIONS). */
@@ -163,9 +166,6 @@ export interface SlackAppAdapterConfig {
    *  its own request a minute, apart from conversations.history. Defaults to
    *  `readGate` when one is given, else to Slack's allowance. */
   repliesGate?: SlackReadGate;
-  /** The clock Slack's answers about accounts are kept by. Defaults to
-   *  `Date.now`. */
-  now?: () => number;
 }
 
 /** What a read of a channel says when the workspace was connected before
@@ -255,10 +255,16 @@ const NOTHING: MailboxRead = { messages: [] };
 
 export class SlackAppAdapter {
   private readonly dedup = new InboundDedup(5_000);
-  private readonly userNames = new Map<string, { member: SlackMember; until: number }>();
-  /** The lookups Slack has not answered yet, so a second ask for the same
-   *  account waits on the first instead of asking Slack again. */
-  private readonly pendingNames = new Map<string, Promise<SlackMember>>();
+  /** Slack's answers about accounts. A second ask for an account Slack has
+   *  not answered yet waits on the first. An answer without the member's
+   *  workspace is not kept, so a message held for want of it asks again. */
+  private readonly names = runtime.runSync(
+    Cache.makeWith((userId: string) => Effect.promise(() => this.askSlackForName(userId)), {
+      capacity: USER_NAME_CACHE_SIZE,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && exit.value.teamId?.startsWith("T") ? USER_NAME_TTL_MS : 0,
+    }),
+  );
   /** The workspace each author was heard under, so a read names them as
    *  they were heard. */
   private readonly heardWorkspaces = new Map<string, string>();
@@ -579,15 +585,9 @@ export class SlackAppAdapter {
     };
   }
 
-  /** One page of a chat's history, taking its turn at the read gate. History
-   *  and a thread's replies each name their own kind of call, so a page
-   *  ending at a thread's root never takes the thread's answer. */
+  /** One page of a chat's history, taking its turn at the read gate. */
   private historyPage: FetchHistoryPage = (channelId, bounds) =>
-    this.readGate.run(
-      `history:${channelId}:${bounds.latest ?? ""}`,
-      () => this.fetchPage(channelId, bounds.latest),
-      this.abort.signal,
-    );
+    this.readGate.run(() => this.fetchPage(channelId, bounds.latest), this.abort.signal);
 
   private async fetchPage(channelId: string, latest: string | undefined) {
     const page = await this.config.api.conversationHistory(
@@ -668,7 +668,6 @@ export class SlackAppAdapter {
   ): Promise<ChannelMessage[]> {
     const oldest = read.newerThan;
     const page = await this.repliesGate.run(
-      `replies:${channelId}:${threadTs}:${oldest ?? ""}`,
       () =>
         this.config.api.conversationReplies(
           this.config.teamId,
@@ -733,23 +732,21 @@ export class SlackAppAdapter {
 
   /** The names of `authors`, each looked up once and all together. A page is
    *  answered without the names Slack has not given within
-   *  {@link NAME_WAIT_MS}, so a slow lookup never holds up a read. */
-  private async namesOf(authors: readonly string[]): Promise<Map<string, SlackMember>> {
-    const unique = [...new Set(authors)];
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), NAME_WAIT_MS);
-    });
-    try {
-      const named = await Promise.all(
-        unique.map(
-          async (id) => [id, (await Promise.race([this.lookUpName(id), late])) ?? {}] as const,
+   *  {@link NAME_WAIT_MS}, so a slow lookup never holds up a read. Each
+   *  lookup runs apart from the read, so a read that stops waiting leaves it
+   *  running and its late answer is still kept. */
+  private namesOf(authors: readonly string[]): Promise<Map<string, SlackMember>> {
+    const named = Effect.forEach(
+      new Set(authors),
+      (id) =>
+        Effect.forkDetach(Cache.get(this.names, id)).pipe(
+          Effect.flatMap(Fiber.join),
+          Effect.timeoutOption(NAME_WAIT_MS),
+          Effect.map((name) => [id, Option.getOrElse(name, () => ({}))] as const),
         ),
-      );
-      return new Map(named);
-    } finally {
-      clearTimeout(timer);
-    }
+      { concurrency: "unbounded" },
+    );
+    return runtime.runPromise(Effect.map(named, (pairs) => new Map(pairs)));
   }
 
   /** What is known of `user` for a read: the workspace they were heard
@@ -773,34 +770,14 @@ export class SlackAppAdapter {
     this.heardWorkspaces.set(user, workspace);
   }
 
-  private now(): number {
-    return this.config.now?.() ?? Date.now();
-  }
-
   /** A member's name, best effort: a failed lookup leaves the message unnamed. */
   private lookUpName(userId: string): Promise<SlackMember> {
-    const cached = this.userNames.get(userId);
-    if (cached && cached.until > this.now()) return Promise.resolve(cached.member);
-    if (cached) this.userNames.delete(userId);
-    const pending = this.pendingNames.get(userId);
-    if (pending) return pending;
-    const lookup = this.askSlackForName(userId).finally(() => this.pendingNames.delete(userId));
-    this.pendingNames.set(userId, lookup);
-    return lookup;
+    return runtime.runPromise(Cache.get(this.names, userId));
   }
 
   private async askSlackForName(userId: string): Promise<SlackMember> {
     try {
-      const name = await this.config.api.userName(this.config.teamId, userId, this.abort.signal);
-      // An answer without the member's workspace is not kept, so a message
-      // held for want of it asks again.
-      if (!name.teamId?.startsWith("T")) return name;
-      if (this.userNames.size >= USER_NAME_CACHE_SIZE) {
-        const oldest = this.userNames.keys().next().value;
-        if (oldest !== undefined) this.userNames.delete(oldest);
-      }
-      this.userNames.set(userId, { member: name, until: this.now() + USER_NAME_TTL_MS });
-      return name;
+      return await this.config.api.userName(this.config.teamId, userId, this.abort.signal);
     } catch (error) {
       if (isSlackCredentialError(error)) {
         this.config.onFault?.({ kind: "credential", cause: error });

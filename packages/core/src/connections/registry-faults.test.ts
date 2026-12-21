@@ -120,7 +120,7 @@ describe("registry faults", () => {
 
   // Scenario 5 — a degraded grant relocks every capability
   describe("scenario 5: a degraded grant relocks every capability", () => {
-    it("a rejection on act degrades the one grant and relocks talk and watch with it", async () => {
+    it("a rejection on act degrades the one grant and relocks talk with it", async () => {
       const ledger = makeLedger();
       const heard: string[] = [];
       const registry = new ConnectionRegistry({
@@ -134,9 +134,8 @@ describe("registry faults", () => {
 
       expect(conn.act).not.toBeNull();
       expect(conn.isUnlocked("chat")).toBe(true);
-      expect(conn.isUnlocked("watch")).toBe(true);
 
-      // Trigger CredentialRejected from act.invoke → tokenPaste fixes → degrade.
+      // Trigger CredentialRejected from act.invoke → a pasted grant fixes → degrade.
       const act = conn.act as Act;
       const actor = fx.actorFactory.instances.at(-1);
       if (!actor) throw new Error("actor not built");
@@ -148,11 +147,9 @@ describe("registry faults", () => {
       expect(heard).toEqual(["connected", "fixed", "broken"]);
       expect(conn.act).toBeNull();
       expect(conn.isUnlocked("chat")).toBe(false);
-      expect(conn.isUnlocked("watch")).toBe(false);
       expect(conn.status()).toEqual({
         chat: { state: "needs-auth", missingGrants: ["bot"] },
         act: { state: "needs-auth", missingGrants: ["bot"] },
-        watch: { state: "needs-auth", missingGrants: ["bot"] },
       });
       const talker = fx.talkerFactory.instances.at(-1);
       if (!talker) throw new Error("talker not built");
@@ -728,51 +725,55 @@ describe("registry faults", () => {
       expect(sleep.durations).toEqual([100, 100]);
     });
 
-    // Regression: write-through custody must survive a bare backoff rebuild.
-    // kit.persist replaces the live credential in place without an epoch
-    // rebuild; a subsequent Disconnected rebuild must reconstruct the instance
-    // with the POST-persist material, not the material frozen at build time.
-    it("Disconnected rebuild after kit.persist uses the persisted (rotated) material", async () => {
+    it("rebuilds no dropped connection once Rome stops", async () => {
       const ledger = makeLedger();
-      const sleep = makeRecordingSleep();
+      let wake = () => {};
       const registry = new ConnectionRegistry({
         repository: ledger,
-        sleep: sleep.fn,
+        sleep: () =>
+          new Promise<void>((resolve) => {
+            wake = resolve;
+          }),
         backoff: { baseMs: 1, maxMs: 1 },
       });
-
-      // Capture the kit handed to build() so we can drive kit.persist directly.
-      let capturedKit: import("./types.js").RuntimeKit | null = null;
-      const fx = makePasteTalk();
-      const originalBuild = fx.descriptor.capabilities.talker!.build;
-      fx.descriptor.capabilities.talker = {
-        ...fx.descriptor.capabilities.talker!,
-        build(cred, kit) {
-          capturedKit = kit;
-          return originalBuild(cred, kit);
+      // A connection whose transport takes its time to stop, stopped first.
+      let drained = () => {};
+      const slow = makePasteTalk();
+      const slowDescriptor = { ...slow.descriptor, connectionKind: "fake-slow" };
+      const build = slow.descriptor.capabilities.talker!.build;
+      slowDescriptor.capabilities = {
+        talker: {
+          ...slow.descriptor.capabilities.talker!,
+          build(cred, kit) {
+            const talker = build(cred, kit);
+            return {
+              ...talker,
+              stop: () =>
+                new Promise<void>((resolve) => {
+                  drained = resolve;
+                }),
+            };
+          },
         },
       };
+      registry.register(slowDescriptor);
+      const first = await registry.connect("fake-slow");
+      await registry.giveGrant(first.connectionKind, first.id, "bot", slow.validCredential());
+      const fx = makePasteTalk();
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
-      expect(capturedKit).not.toBeNull();
-
-      const instance0 = fx.talkerFactory.instances.at(-1);
-      if (!instance0) throw new Error("instance0 not built");
-
-      // Write-through custody: rotate the material in place. No rebuild yet.
-      await capturedKit!.persist({ token: "rotated-token" });
-      expect(fx.talkerFactory.instances.length).toBe(1); // no rebuild on persist
-
-      // Now a Disconnected fault forces a backoff rebuild.
-      instance0.state.fault?.(new Disconnected());
+      fx.talkerFactory.instances[0]!.state.fault?.(new Disconnected());
       await flush();
 
-      const instance1 = fx.talkerFactory.instances.at(-1);
-      if (!instance1) throw new Error("instance1 not built");
-      expect(instance1).not.toBe(instance0);
-      // The rebuilt instance must see the ROTATED material, not "fake-bot-token".
-      expect(instance1.state.starts[0]?.cred.material).toEqual({ token: "rotated-token" });
+      // The dropped connection's wait ends while Rome stops the first one.
+      const stopping = registry.stopAll();
+      wake();
+      await flush();
+      drained();
+      await stopping;
+
+      expect(fx.talkerFactory.instances).toHaveLength(1);
     });
   });
 
@@ -845,9 +846,6 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       connectionKind: "fake-session-svc",
       grant: "session",
       auth: {
-        async obtain(): Promise<Credential> {
-          throw new Error("route-driven");
-        },
         async renew(): Promise<Credential | "needs-fix"> {
           renewStarted = true;
           await renewGate;
@@ -940,9 +938,6 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       connectionKind: "fake-session-svc",
       grant: "session",
       auth: {
-        async obtain(): Promise<Credential> {
-          throw new Error("route-driven");
-        },
         renew,
       },
       capabilities: {

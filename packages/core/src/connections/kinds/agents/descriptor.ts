@@ -177,9 +177,6 @@ export function makeAgentsSetup(client: AgentMessagingClient): SetupFn {
 
 function agentsScheme(client: AgentMessagingClient): AuthScheme {
   return {
-    async obtain(): Promise<Credential> {
-      throw new Error("grant driven by the connect setup");
-    },
     // The instance token is the real credential and Cloud renews nothing here.
     // A token Cloud still refuses needs the guardian, so renewal only confirms
     // it works; returning it unchanged would rebuild a talker that faults again.

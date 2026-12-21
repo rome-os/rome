@@ -14,6 +14,7 @@ import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { ConciergeBriefRuntime } from "./brief-runtime.js";
 import { HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { ConciergeBriefSchedules, BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
+import { parseFollowRules } from "./following.js";
 import { collectBriefSources, type BriefSourceDeps } from "./brief-sources.js";
 import { localBriefContext } from "./brief-time.js";
 import type { BriefCandidate, BriefContext, BriefSlot } from "./brief.js";
@@ -54,7 +55,14 @@ export async function prepareConciergeBriefs(
   const newInstance = !(await deps.settings.get("system.lastBootedVersion")) && chats.length === 0;
   // Everyone else, admins included, gets a routine when they turn briefs on.
   // Owners of legacy digests are found by prepare itself.
-  const migration = await schedules.prepare([{ owner: "guardian", existing: !newInstance }]);
+  const migratedDigest = Boolean(await deps.settings.get("conciergeBriefMigrationIntro:guardian"));
+  // A past question can be the only record of a pause. It is not a request to resume.
+  const askedAboutPause = Boolean(await deps.settings.get("conciergeBriefPauseAsked:guardian"));
+  const { digestTimes } = parseFollowRules(await deps.settings.get("conciergeFollowing"));
+  const migration = await schedules.prepare(
+    [{ owner: "guardian", existing: migratedDigest || askedAboutPause }],
+    digestTimes,
+  );
   if (!migration.mailLifecycleSeeded) {
     if (!newInstance) {
       const existingOwners = new Set<string>(["guardian"]);

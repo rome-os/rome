@@ -36,6 +36,16 @@ export class DuplicateKindConnectionsError extends Error {
   }
 }
 
+/** `ConnectionRegistry.giveGrant` grants nothing because its caller's
+ *  `wanted` check, read in the grant's turn, said the grant is no longer
+ *  wanted: a cancelled setup, or an inbox Rome already connected. */
+export class GrantNotWanted extends Error {
+  constructor() {
+    super("The grant is no longer wanted.");
+    this.name = "GrantNotWanted";
+  }
+}
+
 /**
  * `ConnectionRegistry.giveGrant` refuses a grant whose account another
  * Connection of the connection kind already holds, because two Connections of one bot

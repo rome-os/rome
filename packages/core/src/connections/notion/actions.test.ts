@@ -3,6 +3,7 @@ import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { withForwardedApprovalId } from "../approved-send.js";
 import { CredentialRejected } from "../errors.js";
 import type { ConnectionRegistry } from "../registry.js";
+import { parseConnectionRequired } from "../connection-required.js";
 import { NOTION_CALL_ACTION, NOTION_WRITE_ACTION, registerNotionActions } from "./actions.js";
 import { NotionPrecheckFailed } from "./api.js";
 
@@ -70,14 +71,19 @@ describe("Notion actions", () => {
       status: "error",
       error: expect.stringMatching(/^notion_not_connected: /),
     });
-    expect(
-      await call(harness([{ id: "broken", state: () => "broken", act: null }]).actions, {
-        path: "/v1/search",
-        method: "POST",
-      }),
-    ).toMatchObject({
+    const broken = await call(
+      harness([{ id: "broken", state: () => "broken", act: null }]).actions,
+      { path: "/v1/search", method: "POST" },
+    );
+    expect(broken).toMatchObject({
       status: "error",
       error: expect.stringMatching(/^notion_connection_broken: /),
+    });
+    expect(parseConnectionRequired((broken as { error?: string }).error)).toEqual({
+      kind: "notion",
+      service: "Notion",
+      state: "broken",
+      connect: "settings",
     });
     const two = [
       { id: "a", state: () => "working", act: { invoke: rs.fn() } },

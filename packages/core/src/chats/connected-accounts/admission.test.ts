@@ -5,7 +5,7 @@ import { legacyMessage } from "../../connections/test-fixtures.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
-import { tokenPaste } from "../../connections/schemes.js";
+import { pasted } from "../../connections/schemes.js";
 import type { ConnectionDescriptor, Talker } from "../../connections/types.js";
 import { AdmissionTimedOut, OrderedAdmission } from "./admission.js";
 import { connectionPorts } from "./connection-ports.js";
@@ -28,7 +28,7 @@ describe("a channel's Connection across epochs", () => {
     const descriptor: ConnectionDescriptor = {
       connectionKind: "discord",
       grant: "bot",
-      auth: tokenPaste({ label: "token", validate: async () => {} }),
+      auth: pasted(),
       capabilities: {
         talker: {
           build(): Talker {
@@ -143,7 +143,7 @@ describe("a channel's Connection across epochs", () => {
     registry.register({
       connectionKind: "telegram",
       grant: "bot",
-      auth: tokenPaste({ label: "token", validate: async () => {} }),
+      auth: pasted(),
       capabilities: {
         talker: {
           build: (): Talker => ({

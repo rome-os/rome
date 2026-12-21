@@ -282,7 +282,6 @@ export function buildApp(
             registry: requireConnectionRegistry(deps),
             manager: requireSetupManager(deps),
             offered: kindOffered,
-            ...(deps.connectOrigins ? { origins: deps.connectOrigins } : {}),
           },
           {
             ...request,

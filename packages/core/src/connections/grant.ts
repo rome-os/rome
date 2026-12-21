@@ -7,17 +7,14 @@
 //  3. A grant records outcomes only: no step or flow state, no scheme-specific
 //     fields.
 //  4. A grant has no guardian-facing identity of its own. Giving a grant mints
-//     a new epoch; renewal and kit.persist retain that epoch.
+//     a new epoch; renewal retains that epoch. The capabilities' own state
+//     belongs to the epoch.
 
 import type { GrantState, ProfileRecord, SecretRecord } from "./types.js";
 
-/**
- * The persisted form of a `Credential`. Inline custody stores the secret record
- * verbatim; external custody (`{ kind: "external" }`) stores no secret — the
- * live material comes from the scheme's `resolveExternal` resolver at rehydration.
- */
+/** The persisted form of a `Credential`: the secret record, verbatim. */
 export interface PersistedCredential {
-  material: { kind: "inline"; record: SecretRecord } | { kind: "external" };
+  material: { kind: "inline"; record: SecretRecord };
   expiresAt: Date | "never";
 }
 
@@ -28,9 +25,14 @@ export interface GrantAccount {
   accountId: string;
 }
 
+/** A grant's state as the store keeps it: the API's states, plus
+ *  "disconnecting", which a restart resumes and the API shows as
+ *  "unauthorized". */
+export type StoredGrantState = GrantState | "disconnecting";
+
 export interface GrantRecord {
   custody: string; // connectionId
-  state: GrantState;
+  state: StoredGrantState;
   credential?: PersistedCredential; // present ⇔ state !== "unauthorized"
   /** The non-secret half of the grant outcome, written in the
    *  SAME update as `credential` — never through a separate setter. Absent until

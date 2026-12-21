@@ -5,6 +5,7 @@ import { executeActionTool } from "../test/tool-calls.js";
 import {
   CONVERSATION_TITLE_INPUT_MAX_LENGTH,
   CONVERSATION_TITLE_OUTPUT_SCHEMA,
+  clipConversationTitle,
   conversationTitleLength,
   createConversationTitleGenerator,
   normalizeConversationTitle,
@@ -119,6 +120,16 @@ describe("conversation title generation", () => {
     const family = "👨‍👩‍👧";
     expect(normalizeConversationTitle(family.repeat(60))).toBe(`${family.repeat(49)}…`);
     expect(conversationTitleLength(normalizeConversationTitle(family.repeat(60)) ?? "")).toBe(50);
+  });
+
+  it("cuts a long title on the last space near the cut, and mid-word only without one", () => {
+    expect(clipConversationTitle("Plan a launch")).toBe("Plan a launch");
+    expect(
+      clipConversationTitle("Research the best heat pump installers near Somerville Massachusetts"),
+    ).toBe("Research the best heat pump installers near…");
+    // A space too far back from the cut would throw away most of the title.
+    expect(clipConversationTitle(`Fix ${"x".repeat(60)}`)).toBe(`Fix ${"x".repeat(45)}…`);
+    expect(clipConversationTitle("查".repeat(60))).toBe(`${"查".repeat(49)}…`);
   });
 
   it("provides a readable first-message fallback when title generation fails", () => {

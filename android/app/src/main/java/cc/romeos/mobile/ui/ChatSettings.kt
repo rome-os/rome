@@ -121,7 +121,8 @@ private fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession,
                             if (main) {
                                 // The main Chat keeps its name: shown, never changed.
                                 FormText(stringResource(R.string.chat), muted = true)
-                            } else if (request.appMain) {
+                            } else if (session.keepsName(state)) {
+                                // An app's main chat and a chat on a connection keep their names.
                                 FormText(name, muted = true)
                             } else {
                                 FormField(

@@ -12,6 +12,7 @@ import {
   type NotionResponse,
   type NotionWriteInput,
 } from "./api.js";
+import { connectionRequiredError } from "../connection-required.js";
 
 export const NOTION_CALL_ACTION = "core:notion_call";
 export const NOTION_WRITE_ACTION = "core:notion_write";
@@ -80,7 +81,7 @@ export function registerNotionActions(
     config: {
       name: NOTION_CALL_ACTION,
       type: "system",
-      description: `Call the Notion API through the Rome-managed Notion connection: read pages, databases, blocks, comments and users, and make ordinary edits to pages the guardian shared. ${ALLOWED_SUMMARY} Moving a page or block to the trash (DELETE, or archived/in_trash in a PATCH), erasing page content, and posting comments are refused here with notion_approval_required: use core:notion_write, which needs the guardian's approval. Other Notion endpoints are refused. Replies include connectionId for core:notion_write. notion_not_connected means no Rome-managed Notion connection: Notion is then the Composio Notion connection. notion_connection_broken means the guardian must reconnect Notion in Settings → Connections; never switch to Composio for it.`,
+      description: `Call the Notion API through the Rome-managed Notion connection: read pages, databases, blocks, comments and users, and make ordinary edits to pages the guardian shared. ${ALLOWED_SUMMARY} Moving a page or block to the trash (DELETE, or archived/in_trash in a PATCH), erasing page content, and posting comments are refused here with notion_approval_required: use core:notion_write, which needs the guardian's approval. Other Notion endpoints are refused. Replies include connectionId for core:notion_write. notion_not_connected means no Rome-managed Notion connection: Notion is then the Composio Notion connection. notion_connection_broken carries connection_required: the guardian must reconnect Notion in Settings → Connections; never switch to Composio for it.`,
       complexity: "simple",
       speed: "moderate",
       reliability: "high",
@@ -118,8 +119,12 @@ export function registerNotionActions(
       if (!found[0].act)
         return {
           status: "error",
-          error:
-            "notion_connection_broken: The Notion connection is unavailable. Reconnect Notion in Settings → Connections.",
+          error: connectionRequiredError("notion_connection_broken", {
+            kind: "notion",
+            service: "Notion",
+            state: "broken",
+            connect: "settings",
+          }),
         };
       const parsed = notionCallSchema.safeParse({ method: "GET", ...args });
       const check = parsed.success ? checkNotionCall(parsed.data) : null;
@@ -196,8 +201,11 @@ export function registerNotionActions(
       if (!connection.act)
         return {
           status: "error",
-          error:
-            "notion_connection_broken: The approved Notion connection is unavailable. Reconnect Notion in Settings → Connections. Nothing was changed.",
+          error: connectionRequiredError(
+            "notion_connection_broken",
+            { kind: "notion", service: "Notion", state: "broken", connect: "settings" },
+            "Nothing was changed.",
+          ),
         };
       const approved = approvedSendId();
       if (

@@ -410,7 +410,7 @@ export function makeOAuthProviderDescriptor(
   provider: OAuthProvider,
   setupDeps?: OAuthProviderSetupDeps,
 ): ConnectionDescriptor {
-  const scheme = romeCloudOAuth({ provider, refresh: setupDeps?.refresh });
+  const scheme = romeCloudOAuth({ refresh: setupDeps?.refresh });
   const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
   if (setupDeps) scheme.setup = makeOAuthProviderSetup(provider, setupDeps);
   return {

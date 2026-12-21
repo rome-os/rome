@@ -1275,6 +1275,20 @@
       "when": 1797826311548,
       "tag": "0182_drop_said_system_prompts",
       "breakpoints": true
+    },
+    {
+      "idx": 183,
+      "version": "6",
+      "when": 1797850503431,
+      "tag": "0183_capability_private_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 184,
+      "version": "6",
+      "when": 1797865686718,
+      "tag": "0184_drop_app_connection_invocations",
+      "breakpoints": true
     }
   ]
 }

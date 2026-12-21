@@ -7,24 +7,37 @@ cases:
       - app.open:
           path: /projects
       - aiAct: >-
-          In the project tree, create a new file named "e2e-check.md" inside the "default"
-          project. Type exactly "E2E token: ${fileToken}" as its content and save the file.
-          Finish when the editor shows the file as saved.
+          In the Projects tree, use the New (+) menu to create a top-level folder named
+          "e2e-check". Leave sync off.
+      - aiAssert: >-
+          The project tree lists the folder "e2e-check".
+      - aiAct: >-
+          Hover over the "e2e-check" folder and choose "New file" from its actions menu.
+          Name it "e2e-check.md" and create the file. Open it if needed.
+      - aiAssert: >-
+          The open file is "e2e-check.md" in "projects/e2e-check".
+      - aiAct: >-
+          Choose "Edit" from the file viewer's actions menu. Wait for the editor to load,
+          enter exactly "E2E token: ${fileToken}" and click Save. Leave the file open.
       - aiAssert: >-
           The file "e2e-check.md" is open, its content reads "E2E token: ${fileToken}", and no
           "Failed to save" message is visible.
       - backend.expectProjectFile:
-          path: projects/default/e2e-check.md
+          path: projects/e2e-check/e2e-check.md
           contains: ${fileToken}
       - aiAct: >-
-          Reload the page with the browser. Then open "e2e-check.md" in the "default" project
+          Reload the page with the browser. Then open "e2e-check.md" in the "e2e-check" folder
           again. Finish when its content is visible.
       - aiAssert: >-
           The open file "e2e-check.md" still reads "E2E token: ${fileToken}".
       - aiAct: >-
-          Open Chat from the sidebar and start a new chat. In the message composer, type
-          "Read the file projects/default/e2e-check.md and reply with only the token it
-          contains." and send it.
+          From the "e2e-check" folder's actions menu in the project tree, choose "Start chat
+          here". Stop when the new chat composer is visible.
+      - aiAssert: >-
+          The empty composer shows "e2e-check" as a working folder.
+      - aiAct: >-
+          Send this message in the composer: "Read e2e-check.md in the e2e-check working folder and
+          reply with only the token it contains."
       - aiWaitFor:
           prompt: >-
             Rome's reply has finished (no stop button or typing indicator) and the reply text

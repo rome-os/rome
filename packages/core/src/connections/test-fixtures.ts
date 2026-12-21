@@ -2,11 +2,9 @@
 // test agents (registry, ledger, rehydration) can import from this one file.
 //
 // Fake descriptors mirror the canonical connection kinds. Each holds one grant:
-//   pasteTalk       — telegram-like: one tokenPaste grant → Talker
-//   botAll          — discord-like: one tokenPaste grant → talker+watcher+actor
+//   pasteTalk       — telegram-like: one pasted grant → Talker
+//   botAll          — discord-like: one pasted grant → talker+actor
 //   renewableAct    — github-like: one renewable grant → Actor (N renewals, then fix)
-//   gatedWatch      — github-like: one grant → Watcher with subscriptionGated:true
-//   externalCustody — Composio-like: scheme with resolveExternal; no secrets in ledger
 //
 // All factories produce plain objects — no singletons, safe to call per test.
 
@@ -26,11 +24,9 @@ import type {
   ProfileRecord,
   SecretRecord,
   Talker,
-  Watcher,
-  WatchEvent,
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
-import { tokenPaste } from "./schemes.js";
+import { pasted } from "./schemes.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository } from "./repository.js";
 
@@ -179,46 +175,7 @@ export function makeFakeActor(cred: Credential): FakeActor {
   return actor;
 }
 
-// Fake Watcher
-
-export interface FakeWatcherState {
-  /** The `emit` callback passed to start(). Null until start() is called. */
-  emit: ((event: WatchEvent) => void) | null;
-  /** The `fault` callback passed to start(). Null until start() is called. */
-  fault: ((err: CredentialRejected | Disconnected) => void) | null;
-  /** Every start() call recorded with the credential. */
-  starts: Array<{ cred: Credential }>;
-  stopCount: number;
-}
-
-export interface FakeWatcher extends Watcher {
-  readonly state: FakeWatcherState;
-}
-
-export function makeFakeWatcher(cred: Credential): FakeWatcher {
-  const state: FakeWatcherState = {
-    emit: null,
-    fault: null,
-    starts: [],
-    stopCount: 0,
-  };
-
-  const watcher: FakeWatcher = {
-    state,
-    start(emit, fault) {
-      state.emit = emit;
-      state.fault = fault;
-      state.starts.push({ cred });
-    },
-    stop() {
-      state.stopCount++;
-    },
-  };
-
-  return watcher;
-}
-
-// FakeTalkerFactory / FakeActorFactory / FakeWatcherFactory
+// FakeTalkerFactory / FakeActorFactory
 
 // Factories that remember every instance built so tests can reach into them.
 // Each factory.instances[n] is the nth fake created (in build() call order).
@@ -257,46 +214,22 @@ export function makeFakeActorFactory(): FakeActorFactory {
   };
 }
 
-export interface FakeWatcherFactory {
-  readonly instances: FakeWatcher[];
-  build(cred: Credential): FakeWatcher;
-}
-
-export function makeFakeWatcherFactory(): FakeWatcherFactory {
-  const instances: FakeWatcher[] = [];
-  return {
-    instances,
-    build(cred) {
-      const w = makeFakeWatcher(cred);
-      instances.push(w);
-      return w;
-    },
-  };
-}
-
 // Fake renewable AuthScheme
 
 /**
  * A headless AuthScheme that:
- * - `obtain()`: immediately returns a credential without interaction.
  * - renew(): returns fresh credentials `successCount` times (decrements each
  *   call), then returns "needs-fix" forever. Pass Infinity to always renew.
- * - resolveExternal: optional, enables external-custody tests.
  */
 export interface FakeRenewableScheme extends AuthScheme {
   /** Number of remaining successful renewals (starts at the configured value). */
   renewsRemaining: number;
-  /** Materials handed out by `obtain()` and each successful renew(). */
+  /** Materials handed out by each successful renew(). */
   readonly materialHistory: SecretRecord[];
 }
 
-export function makeFakeRenewableScheme(opts?: {
-  successCount?: number;
-  initialMaterial?: SecretRecord;
-  resolveExternal?: () => Promise<SecretRecord>;
-}): FakeRenewableScheme {
+export function makeFakeRenewableScheme(opts?: { successCount?: number }): FakeRenewableScheme {
   let successCount = opts?.successCount ?? Number.POSITIVE_INFINITY;
-  const initialMaterial: SecretRecord = opts?.initialMaterial ?? { token: "initial-token" };
   const materialHistory: SecretRecord[] = [];
 
   const scheme: FakeRenewableScheme = {
@@ -308,18 +241,6 @@ export function makeFakeRenewableScheme(opts?: {
       successCount = n;
     },
 
-    async obtain(_interact): Promise<Credential> {
-      const material: SecretRecord = { token: `granted-${materialHistory.length}` };
-      if (materialHistory.length === 0) {
-        // The first `obtain()` returns the configured initial material.
-        Object.assign(material, initialMaterial);
-        materialHistory.push(material);
-      } else {
-        materialHistory.push(material);
-      }
-      return { material, expiresAt: "never" };
-    },
-
     async renew(_cred): Promise<Credential | "needs-fix"> {
       if (successCount <= 0) return "needs-fix";
       successCount--;
@@ -327,14 +248,12 @@ export function makeFakeRenewableScheme(opts?: {
       materialHistory.push(material);
       return { material, expiresAt: "never" };
     },
-
-    ...(opts?.resolveExternal ? { resolveExternal: opts.resolveExternal } : {}),
   };
 
   return scheme;
 }
 
-// Helpers for building a Connections message / WatchEvent in tests
+// Helpers for building a Connections message in tests
 
 export function makeInboundMessage(overrides?: Partial<connections.Message>): connections.Message {
   const attachments: Attachment[] = [];
@@ -416,23 +335,14 @@ export function legacyMessage(
   };
 }
 
-export function makeWatchEvent(overrides?: Partial<WatchEvent>): WatchEvent {
-  return {
-    eventId: "event-1",
-    eventType: "push",
-    payload: {},
-    ...overrides,
-  };
-}
-
 // Descriptor: pasteTalk (telegram-like)
 //
-// One tokenPaste grant "bot" → Talker. validate is a no-op (always valid).
+// One pasted grant "bot" → Talker.
 
 export interface PasteTalkFixture {
   descriptor: ConnectionDescriptor;
   talkerFactory: FakeTalkerFactory;
-  /** Call this inside an `obtain()` call to supply a valid token. */
+  /** A valid credential for the "bot" grant. */
   validCredential: () => Credential;
 }
 
@@ -445,12 +355,7 @@ export function makePasteTalk(opts?: FakeTalkerOptions): PasteTalkFixture {
     accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
     link: "own_account",
     grant: "bot",
-    auth: tokenPaste({
-      label: "Fake bot token",
-      validate: async (_token: string) => {
-        // Always valid in tests.
-      },
-    }),
+    auth: pasted(),
     capabilities: {
       talker: {
         build(cred) {
@@ -470,29 +375,22 @@ export function makePasteTalk(opts?: FakeTalkerOptions): PasteTalkFixture {
 
 // Descriptor: botAll (discord-like)
 //
-// One tokenPaste grant "bot" → talker + watcher + actor.
+// One pasted grant "bot" → talker + actor.
 
 export interface BotAllFixture {
   descriptor: ConnectionDescriptor;
   talkerFactory: FakeTalkerFactory;
-  watcherFactory: FakeWatcherFactory;
   actorFactory: FakeActorFactory;
-  botScheme: AuthScheme; // tokenPaste — renew is always "needs-fix"
+  botScheme: AuthScheme; // pasted — renew is always "needs-fix"
   /** Valid credential for the "bot" grant. */
   botCredential: () => Credential;
 }
 
 export function makeBotAll(): BotAllFixture {
   const talkerFactory = makeFakeTalkerFactory();
-  const watcherFactory = makeFakeWatcherFactory();
   const actorFactory = makeFakeActorFactory();
 
-  const botScheme = tokenPaste({
-    label: "Fake Discord bot token",
-    validate: async (_token: string) => {
-      // Always valid in tests.
-    },
-  });
+  const botScheme = pasted();
 
   const descriptor: ConnectionDescriptor = {
     connectionKind: "fake-discord",
@@ -502,11 +400,6 @@ export function makeBotAll(): BotAllFixture {
       talker: {
         build(cred) {
           return talkerFactory.build(cred);
-        },
-      },
-      watcher: {
-        build(cred) {
-          return watcherFactory.build(cred);
         },
       },
       actor: {
@@ -522,7 +415,7 @@ export function makeBotAll(): BotAllFixture {
     expiresAt: "never",
   });
 
-  return { descriptor, talkerFactory, watcherFactory, actorFactory, botScheme, botCredential };
+  return { descriptor, talkerFactory, actorFactory, botScheme, botCredential };
 }
 
 // Descriptor: renewableAct (github-like)
@@ -542,7 +435,6 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
   const actorFactory = makeFakeActorFactory();
   const userScheme = makeFakeRenewableScheme({
     successCount: opts?.successCount ?? 1,
-    initialMaterial: { token: "initial-user-token" },
   });
 
   const descriptor: ConnectionDescriptor = {
@@ -564,122 +456,6 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
   });
 
   return { descriptor, actorFactory, userScheme, userCredential };
-}
-
-// Descriptor: gatedWatch (github-like)
-//
-// One tokenPaste grant "user" → a Watcher with subscriptionGated:true. Once the
-// grant is held it stays "needs-subscription" until
-// registry.setWatchSubscribed(id, true).
-
-export interface GatedWatchFixture {
-  descriptor: ConnectionDescriptor;
-  watcherFactory: FakeWatcherFactory;
-  /** Valid credential for the "user" grant. */
-  userCredential: () => Credential;
-}
-
-export function makeGatedWatch(): GatedWatchFixture {
-  const watcherFactory = makeFakeWatcherFactory();
-
-  const descriptor: ConnectionDescriptor = {
-    connectionKind: "fake-github-watch",
-    grant: "user",
-    auth: tokenPaste({ label: "Fake GitHub token", validate: async () => {} }),
-    capabilities: {
-      watcher: {
-        subscriptionGated: true,
-        build(cred) {
-          return watcherFactory.build(cred);
-        },
-      },
-    },
-  };
-
-  const userCredential = (): Credential => ({
-    material: { token: "fake-github-token" },
-    expiresAt: "never",
-  });
-
-  return { descriptor, watcherFactory, userCredential };
-}
-
-// Descriptor: externalCustody (Composio-like)
-//
-// A scheme with resolveExternal: the ledger must persist { kind: "external" }
-// (no secret material) and the registry re-wraps the material at rehydration
-// by calling resolveExternal instead of granting again.
-//
-// The fixture exposes the resolver spy so tests can verify it was called and
-// what material it produced.
-
-export interface ExternalCustodyFixture {
-  descriptor: ConnectionDescriptor;
-  actorFactory: FakeActorFactory;
-  scheme: FakeRenewableScheme;
-  /** The external material returned by resolveExternal on every call. */
-  externalMaterial: SecretRecord;
-  /** Number of times resolveExternal has been called. */
-  resolveExternalCallCount: () => number;
-  /** Valid credential for the "account" grant (already external-form). */
-  externalCredential: () => Credential;
-}
-
-export function makeExternalCustody(): ExternalCustodyFixture {
-  const actorFactory = makeFakeActorFactory();
-  const externalMaterial: SecretRecord = { apiKey: "composio-api-key" };
-  let resolveCount = 0;
-
-  const resolveExternal = async (): Promise<SecretRecord> => {
-    resolveCount++;
-    return { ...externalMaterial };
-  };
-
-  // `obtain()` returns a credential whose material is a function (external resolver).
-  // The ledger must persist this as { kind: "external" }.
-  const scheme = makeFakeRenewableScheme({
-    successCount: 0, // cannot renew — always "needs-fix"
-    resolveExternal,
-  });
-
-  // Override `obtain()` so it returns a function-valued material.
-  const originalObtain = scheme.obtain.bind(scheme);
-  scheme.obtain = async (_interact) => {
-    // Ignore the base implementation; return a resolver-backed credential.
-    void originalObtain; // silence unused-var lint
-    return {
-      material: resolveExternal,
-      expiresAt: "never",
-    };
-  };
-
-  const descriptor: ConnectionDescriptor = {
-    connectionKind: "fake-composio",
-    grant: "account",
-    auth: scheme,
-    capabilities: {
-      actor: {
-        build(cred) {
-          return actorFactory.build(cred);
-        },
-      },
-    },
-  };
-
-  // An "external" form credential as the registry would restore it at rehydration.
-  const externalCredential = (): Credential => ({
-    material: resolveExternal,
-    expiresAt: "never",
-  });
-
-  return {
-    descriptor,
-    actorFactory,
-    scheme,
-    externalMaterial,
-    resolveExternalCallCount: () => resolveCount,
-    externalCredential,
-  };
 }
 
 // Descriptor: custodyGrant (github/slack-like OAuth provider)
@@ -729,7 +505,6 @@ export function makeCustodyGrant(opts?: { successCount?: number }): CustodyGrant
   const custody = makeCustodyRecorder();
   const userScheme = makeFakeRenewableScheme({
     successCount: opts?.successCount ?? 0,
-    initialMaterial: { accessToken: "initial-user-token" },
   });
 
   const descriptor: ConnectionDescriptor = {

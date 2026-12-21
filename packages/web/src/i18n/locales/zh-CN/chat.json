@@ -54,6 +54,7 @@
       "unavailable": "这个问题或审批已无法显示",
       "answered": "已回答",
       "answeredWith": "已回答：{{answer}}",
+      "connected": "已连接",
       "dismissed": "已忽略",
       "approved": "已批准",
       "rejected": "已拒绝",

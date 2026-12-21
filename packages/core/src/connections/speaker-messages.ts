@@ -2,8 +2,6 @@
 // is where such an id becomes the key of the message Rome holds for it where one
 // of Rome's speakers stands, and where a message a speaker sent goes back to the
 // platform's id for the app. Contract: docs/architecture/channels.md#chat-adapters.
-//
-// Nothing calls this yet: the Chats switch moves the SDK's message ids onto it.
 
 import type { SaidMessage } from "../chats/storage/message.js";
 import type { MessageRepository } from "../chats/storage/message-repository.js";

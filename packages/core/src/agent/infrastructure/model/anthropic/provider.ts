@@ -189,6 +189,12 @@ interface AnthropicProviderOptions {
   env?: NodeJS.ProcessEnv;
   /** The account this provider runs under, told of each turn the provider refuses. */
   account?: LearnsRefusedTurns;
+  /**
+   * Claude Code's auto-compact window, in tokens: the CLI compacts a thread
+   * about 33K below it, whatever the model's own window. Absent, the CLI picks
+   * one for the model, which is the whole window for a 1M model.
+   */
+  autoCompactWindowTokens?: number;
 }
 
 /** Persist the revoked-credential marker before exposing the failed terminal. */
@@ -542,6 +548,11 @@ export class AnthropicProvider implements ModelProvider {
       ...(compatibleProviderEnv ?? {}),
       ...(timezone ? { TZ: timezone } : {}),
       ...CLAUDE_AGENT_SDK_ENV,
+      // Above any inherited value and any settings file: the CLI reads this
+      // variable before either.
+      ...(this.options.autoCompactWindowTokens !== undefined
+        ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(this.options.autoCompactWindowTokens) }
+        : {}),
     };
     if (compatibleProviderEnv) {
       if (!("ANTHROPIC_API_KEY" in compatibleProviderEnv)) {
@@ -810,7 +821,13 @@ export class AnthropicProvider implements ModelProvider {
           if (sdkTurnOwner === "sdk" && turnFrame && !romeReplay) continue;
           if (message.type === "system" && message.subtype === "compact_boundary") {
             // The SDK compacted the thread: what it read before may be gone.
-            yield { type: "model_context_compacted" };
+            const beforeTokens = readPositiveNumber(message.compact_metadata?.pre_tokens);
+            const afterTokens = readPositiveNumber(message.compact_metadata?.post_tokens);
+            yield {
+              type: "model_context_compacted",
+              ...(beforeTokens !== undefined ? { beforeTokens } : {}),
+              ...(afterTokens !== undefined ? { afterTokens } : {}),
+            };
             continue;
           }
           if (isPartialAssistantMessage(message)) {

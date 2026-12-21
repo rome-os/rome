@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Browser } from "playwright";
 import { installBrowserNetworkGuard } from "./browser-network-guard.js";
+import { waitForShell } from "./wait-for-shell.js";
 
 export async function checkBrowserBoundary(browser: Browser, baseUrl: string) {
   let externalRequests = 0;
@@ -19,7 +20,7 @@ export async function checkBrowserBoundary(browser: Browser, baseUrl: string) {
   await new Promise<void>((resolve) => external.listen(0, "127.0.0.1", resolve));
   const port = (external.address() as AddressInfo).port;
   try {
-    const context = await browser.newContext();
+    const context = await browser.newContext({ locale: "en-US" });
     try {
       const page = await context.newPage();
       await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
@@ -33,7 +34,7 @@ export async function checkBrowserBoundary(browser: Browser, baseUrl: string) {
       // A controlling worker passes requests through until the page's MSW
       // client activates it. The mock entry renders the app only after
       // worker.start() resolves, so the sidebar marks MSW as ready.
-      await page.locator('a[href="/chat"]').first().waitFor({ timeout: 60_000 });
+      await waitForShell(page);
       const mockedApi = await page.evaluate(async () => {
         const session = await fetch("/api/chat/sessions", { method: "POST" });
         const login = await fetch("/api/auth/login", { method: "POST" });

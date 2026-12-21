@@ -116,7 +116,7 @@ describe("brief schedule migration", () => {
     expect(await s.routines.findByKey(briefRoutineKey("guardian", "morning"))).toBeNull();
     expect(managedBriefOwners(s.values.get(BRIEF_SETTINGS_KEY)).owners.has("guardian")).toBe(false);
   });
-  it("keeps unknown legacy off but gives positively new accounts two default briefs", async () => {
+  it("keeps conservative plans paused but enables both times for a default-on plan", async () => {
     const old = setup();
     await old.schedules.prepare([{ owner: "guardian", existing: true }]);
     await old.schedules.apply();
@@ -138,6 +138,7 @@ describe("brief schedule migration", () => {
     await s.schedules.prepare([{ owner: "guardian", existing: false }]);
     await s.schedules.apply();
     await s.schedules.configure("guardian", false);
+    expect((await s.schedules.state())?.owners.guardian).toMatchObject({ pausedByOwner: true });
     await s.schedules.apply();
     expect((await s.routines.findByKey(briefRoutineKey("guardian", "morning")))?.enabled).toBe(
       false,
@@ -146,6 +147,7 @@ describe("brief schedule migration", () => {
       false,
     );
     await s.schedules.configure("guardian", true, ["09:00", "19:00"]);
+    expect((await s.schedules.state())?.owners.guardian).toMatchObject({ pausedByOwner: false });
     expect(
       (await s.routines.findByKey(briefRoutineKey("guardian", "evening")))?.trigger,
     ).toMatchObject({ localTime: "09:00", rrule: "FREQ=DAILY;BYHOUR=9,19" });

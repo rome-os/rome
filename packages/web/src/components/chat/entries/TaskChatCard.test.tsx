@@ -264,7 +264,9 @@ beforeEach(async () => {
       return Response.json(
         postStatus === 400
           ? { error: "No open suspension" }
-          : { turnId: "task-turn", streamId: "task-stream", answered: true },
+          : postStatus === 409
+            ? { error: "GitHub isn't connected yet. Finish authorizing, then try again." }
+            : { turnId: "task-turn", streamId: "task-stream", answered: true },
         { status: postStatus },
       );
     }
@@ -477,6 +479,52 @@ describe("TaskChatCard shown as one card or the other", () => {
     const card = await screen.findByRole("button", { name: "Open the task chat to answer" });
     // It is what the "Needs you" jump lands on.
     expect(card.closest("[data-chat-task-waiting]")).toBeTruthy();
+  });
+
+  it("shows a task's connect card to connect here, its events going to the task's own card", async () => {
+    messages = [
+      message("ask", [
+        {
+          type: "pending_interaction",
+          toolUseId: "item_1",
+          appId: "core",
+          render: {
+            kind: "inline",
+            builtin: true,
+            componentId: "connect-card",
+            props: { kind: "github_app" },
+            // As core describes the card (connections/connect-card.ts).
+            ui: {
+              components: [
+                { id: "root", component: "Column", children: ["title", "check"] },
+                { id: "title", component: "Text", text: "Connect GitHub", variant: "h4" },
+                {
+                  id: "check",
+                  component: "Button",
+                  child: "check-label",
+                  action: { event: { name: "check", context: { kind: "github_app" } } },
+                },
+                { id: "check-label", component: "Text", text: "I've authorized" },
+              ],
+            },
+          },
+        },
+      ]),
+    ];
+    show(true, "ask");
+    const user = userEvent.setup();
+    const check = await screen.findByRole("button", { name: "I've authorized" });
+    // It is what the "Needs you" jump lands on, as a question is.
+    expect(check.closest("[data-chat-task-open]")).toBeTruthy();
+    // Pressed before authorizing ends: the card says why and stays for the next press.
+    postStatus = 409;
+    await user.click(check);
+    expect(await screen.findByText(/isn't connected yet/)).toBeTruthy();
+    expect(posts()[0][0]).toBe("/api/chat/widgets/ask/events");
+    expect(JSON.parse(String(posts()[0][1]?.body))).toMatchObject({ name: "check" });
+    postStatus = 202;
+    await user.click(screen.getByRole("button", { name: "I've authorized" }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
   });
 
   it("folds an expired question read-only, saying it expired", async () => {

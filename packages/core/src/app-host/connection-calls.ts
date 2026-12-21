@@ -7,7 +7,6 @@ import { parseWorkerCallParams } from "../lib/worker-call-params.js";
 import type {
   AppConnectionBrokerPort,
   AppConnectionBrokerResult,
-  AppConnectionInvocationContext,
 } from "../connections/app-connections.js";
 import type { EmailInboundResult } from "../connections/kinds/email/email-control.js";
 import type { ConnectionRegistry } from "../connections/index.js";
@@ -39,7 +38,6 @@ const EmailIngestInboundParams = z.object({
 /** The action behind a worker's call, as the worker boundary captured it. */
 export interface WorkerCaller {
   callerActionName?: string;
-  callerActionContext?: AppConnectionInvocationContext;
 }
 
 export interface ConnectionWorkerCallsDeps {
@@ -118,7 +116,7 @@ export function connectionWorkerCalls(
       if (!appId) return accessDenied;
       const parsed = parseAppConnectionParams("connections.app.invoke", InvokeParams, params);
       if (!parsed.ok) return parsed;
-      return await deps.appConnections.invoke(appId, parsed.value, caller?.callerActionContext);
+      return await deps.appConnections.invoke(appId, parsed.value);
     },
     "channels.email.ingestInbound": async (params): Promise<EmailInboundResult> => {
       const { rawBody, signature } = parseWorkerCallParams(

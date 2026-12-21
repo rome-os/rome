@@ -276,6 +276,9 @@ describe("connector_github_subscribe action", () => {
     expect(result.status).toBe("error");
     if (result.status !== "error") throw new Error(`got ${result.status}`);
     expect(result.error).toContain('connect_service tool with {"kind":"github"}');
+    expect(result.error).toMatch(
+      /^github_not_connected: connection_required \{"kind":"github","service":"github","state":"not_connected","connect":"connect_service"\}/,
+    );
     expect(result.error).not.toMatch(/can.t be connected from here/);
   });
 

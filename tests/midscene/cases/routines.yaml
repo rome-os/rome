@@ -21,5 +21,10 @@ cases:
           Search for "Archive old notes" using the "Filter routines..." field and finish when the
           routine list is filtered.
       - aiAssert: >-
-          The filtered list shows the "Archive old notes" on-demand routine and hides unrelated
-          routines such as "Morning brief".
+          The search field contains "Archive old notes" and the list says "1 paused routine
+          hidden" with a "Show" button.
+      - aiAct: >-
+          Click "Show" next to the hidden routine count once. Keep the search text intact.
+      - aiAssert: >-
+          Under "On demand", "Archive old notes" is marked "Paused" and its Run now button
+          is disabled. No unrelated routine such as "Morning brief" is listed.

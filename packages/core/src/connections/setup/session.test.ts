@@ -35,6 +35,7 @@ describe("SetupSession", () => {
     expect(session.state).toEqual({
       status: "awaiting-input",
       form: { fields: [{ name: "token", label: "Token", secret: true }] },
+      step: 1,
     });
   });
 
@@ -78,6 +79,7 @@ describe("SetupSession", () => {
       status: "awaiting-input",
       form: { fields: [{ name: "token", label: "Token", secret: true }] },
       error: "That token was rejected.",
+      step: 2,
     });
 
     const second = await session.provideInput({ token: "good" });
@@ -142,7 +144,8 @@ describe("SetupSession", () => {
     const neverResolves = deferred<void>();
     const fn: SetupFn = async (interact, ctx) => {
       await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-      await ctx.step("guardian-link", (signal) => {
+      // Takes its signal through a rest parameter, so the step has length 0.
+      await ctx.step("guardian-link", (...[signal]) => {
         stepSignal = signal;
         return neverResolves.promise; // ignores the signal on purpose
       });
@@ -158,6 +161,38 @@ describe("SetupSession", () => {
     expect(commit).not.toHaveBeenCalled();
     // The step's fn received a real signal that is now aborted (defense-in-depth).
     expect(stepSignal?.aborted).toBe(true);
+  });
+
+  it("aborts the setup's signal on a cancel that lands while its commit runs", async () => {
+    let setupSignal: AbortSignal | undefined;
+    const committing = deferred<void>();
+    const commitStarted = deferred<void>();
+    const fn: SetupFn = async (_interact, ctx) => {
+      setupSignal = ctx.signal;
+      return { credential: CRED };
+    };
+    const session = new SetupSession({
+      fn,
+      commit: async () => {
+        commitStarted.resolve();
+        await committing.promise;
+      },
+    });
+    await commitStarted.promise;
+    await session.cancel();
+    expect(session.state).toEqual({ status: "cancelled" });
+    expect(setupSignal?.aborted).toBe(true);
+  });
+
+  it("fails the setup with a step's own error when its fn throws before it returns", async () => {
+    const fn: SetupFn = async (_interact, ctx) => {
+      await ctx.step("webhook", () => {
+        throw new Error("bad URL");
+      });
+      return { credential: CRED };
+    };
+    const session = new SetupSession({ fn, commit: async () => {} });
+    await rs.waitFor(() => expect(session.state).toEqual({ status: "failed", reason: "bad URL" }));
   });
 
   it("cancels a coroutine suspended at prompt, running no commit", async () => {

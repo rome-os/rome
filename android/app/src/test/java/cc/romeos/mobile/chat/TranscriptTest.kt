@@ -200,6 +200,24 @@ class TranscriptTest {
         assertEquals(1, rows(listOf(automated), concierge = false).size)
     }
 
+    @Test fun platformSpeakersAreNamedOncePerRun() {
+        fun said(id: String, account: String, name: String) =
+            msg(id, "user", text(id), sender = MessageSender(kind = "participant", name = name, accountId = account), reaction = "👍")
+        val out = rows(
+            listOf(
+                said("p1", "discord:1", "Ann"),
+                said("p2", "discord:1", "Ann"),
+                msg("a1", "assistant", text("ok")),
+                said("p3", "discord:1", "Ann"),
+                said("p4", "discord:2", "Bo"),
+                msg("u1", "user", text("mine")),
+            ),
+        ).filterIsInstance<Row.UserText>()
+        assertEquals(listOf("Ann", null, null, "Bo", null), out.map { it.sender })
+        // The platform's own reactions show there, not as the Concierge's mark.
+        assertTrue(out.all { it.mark == null })
+    }
+
     @Test fun pendingSendsGoLastUntilStored() {
         val pending = listOf(PendingSend("p1", "on its way"), PendingSend("p2", "lost", state = SendState.Failed))
         val out = rows(listOf(msg("p1", "user", text("on its way"))), pending)

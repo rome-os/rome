@@ -159,7 +159,7 @@ describe("telegram descriptor shape", () => {
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "telegram-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
@@ -231,7 +231,7 @@ describe("telegram inbound delivery", () => {
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "telegram-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
@@ -305,7 +305,7 @@ function buildTalker(factory: FaultBotFactory): {
   const desc = makeTelegramDescriptor({ createBot: factory.createBot });
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "telegram-test",
-    persist: async () => {},
+    privateState: { load: async () => null, save: async () => {} },
     registerMailboxReader: () => () => {},
     registerIngress: () => () => {},
   });
@@ -388,7 +388,7 @@ describe("telegram Talker fault mapping", () => {
 });
 
 describe("telegram send-401 drives renew-once-then-degrade", () => {
-  it("relocks talk after a send() 401 (tokenPaste renew answers fix)", async () => {
+  it("relocks talk after a send() 401 (a pasted grant's renew answers fix)", async () => {
     const factory = new FaultBotFactory(/* skipInit */ true);
     factory.sendMessage = () => ({ ok: false, error_code: 401, description: "Unauthorized" });
     const registry = setup(factory);
@@ -397,13 +397,13 @@ describe("telegram send-401 drives renew-once-then-degrade", () => {
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     // The send() 401 surfaces to the caller as CredentialRejected AND triggers
-    // the async grant flow: tokenPaste.renew() → "needs-fix" → degrade "bot".
+    // the async grant flow: pasted().renew() → "needs-fix" → degrade "bot".
     await expect(sendThrough(conn, "999" as ChatId, { text: "hi" })).rejects.toBeInstanceOf(
       CredentialRejected,
     );
     await flush();
 
-    // Talk relocked; bot grant degraded (tokenPaste cannot renew headlessly).
+    // Talk relocked; bot grant degraded (a pasted grant cannot renew).
     expect(conn.isUnlocked("chat")).toBe(false);
     expect(conn.status().chat).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
     expect(conn.auth.grants().bot).toBe("degraded");

@@ -183,15 +183,13 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // The Notion actions (connections/notion). Only main holds the Notion credential.
   "core:notion_call",
   "core:notion_write",
-  // Composio through Rome Cloud's gateway (connections/composio). Only main
+  // Composio through Rome Cloud's gateway (composio/). Only main
   // holds the gateway's credential.
   "core:composio",
   // The device actions (connections/device/actions.ts). The node client that
   // calls a device lives in main.
   "core:device_describe",
   "core:device_run",
-  "core:app_connection_read",
-  "core:app_connection_write",
   // What the Concierge follows (concierge/following.ts). The event action
   // queues an event; its delivery timer starts the Concierge's turn outside
   // the action's context. `follow` subscribes at the source through connector

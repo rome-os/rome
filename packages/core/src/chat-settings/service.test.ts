@@ -5,7 +5,7 @@ import type { TalkDirectory } from "../connections/types.js";
 import { createTestDb, kindChannelOf, testChatsWiring, type TestDb } from "../test/helpers.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import { ConnectionRegistry } from "../connections/registry.js";
-import { tokenPaste } from "../connections/schemes.js";
+import { pasted } from "../connections/schemes.js";
 import type { Channels } from "../chats/connected-accounts/connected-account.js";
 import { connectionPorts } from "../chats/connected-accounts/connection-ports.js";
 import type { ConnectionDescriptor, Talker } from "../connections/types.js";
@@ -42,7 +42,7 @@ function directoryDescriptor(
     connectionKind: service,
     grant: "bot",
     chatRules: CHAT_RULES[service],
-    auth: tokenPaste({ label: "token", validate: async () => {} }),
+    auth: pasted(),
     capabilities: {
       talker: {
         build(_cred, kit): Talker {

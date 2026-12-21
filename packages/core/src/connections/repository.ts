@@ -2,7 +2,7 @@
 
 import type { DrizzleTx, SqliteExec } from "../db/index.js";
 import type { GrantAccount, GrantRecord, GrantValue } from "./grant.js";
-import type { ConnectionId } from "./types.js";
+import type { ConnectionId, SecretRecord } from "./types.js";
 
 /** What a connection is apart from its grant. */
 export interface ConnectionRecord {
@@ -47,6 +47,14 @@ export interface ConnectionsRepository {
   /** Keep `connection` as it is given, replacing its grant whole. A
    *  connection's record never changes once kept. */
   save(exec: SqliteExec, connection: StoredConnection): void;
+  /** What the capabilities of grant `grantEpoch` on connection `id` keep for
+   *  themselves, or null when they kept nothing or that grant is no longer
+   *  held. */
+  privateStateOf(id: ConnectionId, grantEpoch: string | null): Promise<SecretRecord | null>;
+  /** Keep `state` for the capabilities of grant `grantEpoch` on connection
+   *  `id`. Does nothing once that grant is no longer held, so a capability
+   *  stopping late never writes over the next grant's. */
+  savePrivateState(id: ConnectionId, grantEpoch: string | null, state: SecretRecord): Promise<void>;
   /** Remove connection `id` and its grant. */
   remove(exec: SqliteExec, id: ConnectionId): void;
   /** Replace connection `id` with `next` of the one kept, read and saved in

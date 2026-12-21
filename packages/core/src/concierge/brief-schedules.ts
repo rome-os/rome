@@ -17,13 +17,29 @@ export const briefRoutineKey = (owner: string, _oldSlot?: "morning" | "evening")
   `${prefix(owner)}daily`;
 const DEFAULT_TIMES = ["09:00", "18:00"];
 
+function canResumeBriefTimes(times: readonly string[]): boolean {
+  return times.filter((time) => time < "12:00").length === 1 && times.length <= 2;
+}
+
 type RoutineRow = NonNullable<Awaited<ReturnType<RoutinesRepository["findById"]>>>;
+function briefRoutineTimes(row: Pick<RoutineRow, "trigger">): string[] | null {
+  const trigger = row.trigger as ScheduleTrigger;
+  try {
+    return trigger.type === "schedule" && !trigger.date && trigger.rrule
+      ? dailyClockTimes(trigger.rrule, trigger.localTime)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 type OldRoutine = { id: string; key: string; enabled: boolean; trigger: unknown };
 interface OwnerMigration {
   phase: "planned" | "active" | "legacy";
   times: string[];
   enabled: boolean;
   ownerZone: string;
+  pausedByOwner?: boolean;
   pinned?: boolean;
   trigger?: ScheduleTrigger;
   old: OldRoutine[];
@@ -69,8 +85,12 @@ export class ConciergeBriefSchedules {
     return value?.version === 2 ? value : null;
   }
   private async ownerOf(row: RoutineRow): Promise<string | null> {
-    if (row.createdBy) return sessionOwnerKey(row.createdBy as SessionActor);
-    if (row.chatId) return this.deps.ownerOfChat(row.chatId);
+    const creator = sessionOwnerKey(row.createdBy as SessionActor);
+    if (creator) return creator;
+    if (row.chatId) {
+      const owner = await this.deps.ownerOfChat(row.chatId);
+      if (owner) return owner;
+    }
     return /^concierge-digest:\d{2}:\d{2}$/.test(row.key ?? "") ? "guardian" : null;
   }
   private async plan(
@@ -123,6 +143,7 @@ export class ConciergeBriefSchedules {
   }
   async prepare(
     owners: readonly { owner: string; existing: boolean }[],
+    guardianDigestTimes: string[] = DEFAULT_TIMES,
   ): Promise<BriefScheduleState> {
     return this.serial(async () => {
       let state = await this.state();
@@ -172,8 +193,25 @@ export class ConciergeBriefSchedules {
       const known = new Map(owners.map((item) => [item.owner, item.existing]));
       for (const owner of grouped.keys()) if (!known.has(owner)) known.set(owner, true);
       for (const [owner, existing] of known) {
-        if (!state.owners[owner])
-          state.owners[owner] = await this.plan(owner, existing, grouped.get(owner) ?? []);
+        if (state.owners[owner]) continue;
+        const plan = await this.plan(owner, existing, grouped.get(owner) ?? []);
+        // A surviving routine is evidence of a schedule even if its settings are missing.
+        const live = rows.find((row) => row.key === briefRoutineKey(owner));
+        if (!plan.old.length && live?.actionName === BRIEF_ACTION) {
+          plan.phase = "active";
+          plan.enabled = live.enabled ?? true;
+          plan.times = briefRoutineTimes(live) ?? plan.times;
+          plan.trigger = live.trigger as ScheduleTrigger;
+        } else if (
+          owner === "guardian" &&
+          !plan.old.length &&
+          guardianDigestTimes.join() !== DEFAULT_TIMES.join()
+        ) {
+          // Removing the last follow deletes its digest routines but keeps the chosen times.
+          plan.times = guardianDigestTimes;
+          plan.enabled = false;
+        }
+        state.owners[owner] = plan;
       }
       await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
       return state;
@@ -191,20 +229,16 @@ export class ConciergeBriefSchedules {
   ): Promise<boolean> {
     let removedAll = true;
     for (const [owner, migration] of Object.entries(state.owners)) {
-      if (owner === "guardian" || migration.phase !== "active" || migration.old.length) continue;
+      if (
+        owner === "guardian" ||
+        migration.phase !== "active" ||
+        migration.old.length ||
+        migration.pausedByOwner
+      )
+        continue;
       const row = rows.find((item) => item.key === briefRoutineKey(owner));
       if (!row || row.actionName !== BRIEF_ACTION || row.enabled) continue;
-      const trigger = row.trigger as ScheduleTrigger;
-      let times: string[] | null = null;
-      try {
-        times =
-          trigger.type === "schedule" && !trigger.date && trigger.rrule
-            ? dailyClockTimes(trigger.rrule, trigger.localTime)
-            : null;
-      } catch {
-        times = null;
-      }
-      if (times?.join() !== DEFAULT_TIMES.join()) continue;
+      if (briefRoutineTimes(row)?.join() !== DEFAULT_TIMES.join()) continue;
       // Deleting a routine deletes its run history, which turning on would not bring back.
       if ((await this.deps.routineRuns.findByRoutineId(row.id, { limit: 1 })).length) continue;
       await this.deps.engine.deactivate(row.id);
@@ -276,16 +310,12 @@ export class ConciergeBriefSchedules {
   ): Promise<{ enabled: boolean; times: string[] }> {
     if (times) {
       dailyRuleForTimes(times);
-      if (
-        !times.some((time) => time < "12:00") ||
-        times.length > 2 ||
-        new Set(times.map((time) => time < "12:00")).size !== times.length
-      )
+      if (!canResumeBriefTimes(times))
         throw new Error(
           "A morning occurrence is required; choose at most one morning and one evening time",
         );
     }
-    // Briefs stay off, with no routine, until their owner turns them on.
+    // A pause or time change alone must not create a missing routine.
     if (
       enabled !== true &&
       (await this.state())?.owners[owner]?.phase !== "legacy" &&
@@ -309,6 +339,7 @@ export class ConciergeBriefSchedules {
           await this.deps.routines.update(old.id, { enabled: false });
           old.enabled = false;
         }
+        migration.pausedByOwner = true;
         await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
         return { enabled: false, times: [] };
       }
@@ -324,8 +355,8 @@ export class ConciergeBriefSchedules {
       const trigger = row.trigger as ScheduleTrigger;
       const nextEnabled = enabled ?? row.enabled ?? false;
       const nextTimes = times ?? dailyClockTimes(trigger.rrule!, trigger.localTime)!;
-      if (nextEnabled && !nextTimes.some((time) => time < "12:00"))
-        throw new Error("An enabled brief schedule requires a morning occurrence");
+      if (nextEnabled && !canResumeBriefTimes(nextTimes))
+        throw new Error("Choose one morning occurrence and at most one evening occurrence");
       await this.deps.engine.deactivate(row.id);
       await this.deps.routines.update(row.id, {
         enabled: nextEnabled,
@@ -335,6 +366,7 @@ export class ConciergeBriefSchedules {
       if (updated.enabled) await this.deps.engine.activate(toRoutine(updated));
       migration.times = nextTimes;
       migration.enabled = nextEnabled;
+      if (enabled !== undefined) migration.pausedByOwner = !enabled;
       await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
       return {
         enabled: nextEnabled,

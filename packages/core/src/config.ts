@@ -51,6 +51,12 @@ const configSchema = z.object({
   // is written waits for the renewal; under it, the retired session answers.
   // Read as at least the limit above.
   sessionHandoffHardContextTokens: z.coerce.number().int().min(50_000).default(180_000),
+  // The context, in tokens, a model session compacts its thread at, whatever
+  // the model's window (docs/concepts/sessions.md#context-compaction). Claude Code
+  // reads it as its auto-compact window and accepts 100K to 1M. Keep it about
+  // 35K above the hard limit above, or the provider compacts a Concierge
+  // session before Rome renews it.
+  autoCompactWindowTokens: z.coerce.number().int().min(100_000).max(1_000_000).default(400_000),
 
   // System upgrade — how long the consent countdown runs before proceeding on
   // silence. Fits inside the reserved 3:00–3:30am nightly window.
@@ -253,6 +259,9 @@ function envToRawConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
   }
   if (env.SESSION_HANDOFF_HARD_CONTEXT_TOKENS) {
     raw.sessionHandoffHardContextTokens = env.SESSION_HANDOFF_HARD_CONTEXT_TOKENS;
+  }
+  if (env.ROME_AUTO_COMPACT_WINDOW) {
+    raw.autoCompactWindowTokens = env.ROME_AUTO_COMPACT_WINDOW;
   }
   if (env.ROME_ACTION_MAX_WORKERS) {
     raw.actionWorkerMaxProcesses = env.ROME_ACTION_MAX_WORKERS;

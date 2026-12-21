@@ -2886,6 +2886,11 @@ export class ConciergeService {
     this.attachedFollowing = following;
   }
 
+  /** Whether {@link following} is running. */
+  get hasFollowing(): boolean {
+    return this.attachedFollowing !== null;
+  }
+
   get following(): ConciergeFollowing {
     if (!this.attachedFollowing) throw new Error("Following is not running");
     return this.attachedFollowing;
