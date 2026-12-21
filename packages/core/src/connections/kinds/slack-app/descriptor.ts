@@ -244,6 +244,16 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
   };
 }
 
+/** Runs a call to Slack; a token Slack refused reads as a refused credential. */
+async function slackCall<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (isSlackCredentialError(error)) throw new CredentialRejected({ grant: "bot", cause: error });
+    throw error;
+  }
+}
+
 /** Give access through the setup only. Without the guardian the grant cannot
  *  be renewed: a workspace the Worker let go needs the same sign-in again. */
 function slackAppScheme(): AuthScheme {
@@ -444,11 +454,8 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
           let reactionsRefused = false;
           const reacting = async (react: () => Promise<void>) => {
             try {
-              await react();
+              await slackCall(react);
             } catch (error) {
-              if (isSlackCredentialError(error)) {
-                throw new CredentialRejected({ grant: "bot", cause: error });
-              }
               if (error instanceof SlackApiError && REACTIONS_REFUSED.has(error.code)) {
                 if (!reactionsRefused) {
                   log.warn(
@@ -494,42 +501,16 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               releaseMailbox = null;
               adapter.stop();
             },
-            async send(chatId, message) {
-              try {
-                return await adapter.send(chatId, message);
-              } catch (error) {
-                if (isSlackCredentialError(error)) {
-                  throw new CredentialRejected({ grant: "bot", cause: error });
-                }
-                throw error;
-              }
-            },
+            send: (chatId, message) => slackCall(() => adapter.send(chatId, message)),
             history: {
-              async read(chatId, read) {
-                try {
-                  return await adapter.readHistory(chatId, read);
-                } catch (error) {
-                  if (isSlackCredentialError(error)) {
-                    throw new CredentialRejected({ grant: "bot", cause: error });
-                  }
-                  throw error;
-                }
-              },
+              read: (chatId, read) => slackCall(() => adapter.readHistory(chatId, read)),
             },
             // The channels the app is a member of, by name, for chat settings
             // and for an agent that names a channel.
             directory: {
               async listConversations(input) {
                 const query = input.query?.replace(/^#/, "").toLocaleLowerCase();
-                let channels: Awaited<ReturnType<typeof adapter.channels>>;
-                try {
-                  channels = await adapter.channels();
-                } catch (error) {
-                  if (isSlackCredentialError(error)) {
-                    throw new CredentialRejected({ grant: "bot", cause: error });
-                  }
-                  throw error;
-                }
+                const channels = await slackCall(() => adapter.channels());
                 const page = directoryPage(
                   channels.filter(
                     (channel) => !query || channel.name.toLocaleLowerCase().includes(query),
@@ -553,29 +534,12 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               return reactionsRefused ? undefined : reactions;
             },
             directMessaging: {
-              async chatFor(senderId) {
-                try {
-                  return await adapter.directConversationFor(senderId);
-                } catch (error) {
-                  if (isSlackCredentialError(error)) {
-                    throw new CredentialRejected({ grant: "bot", cause: error });
-                  }
-                  throw error;
-                }
-              },
+              chatFor: (senderId) => slackCall(() => adapter.directConversationFor(senderId)),
             },
             // Slack's own "Only visible to you" message, in the chat it answers.
             privateMessaging: {
-              async sendOnlyTo(chatId, accountId, text, options) {
-                try {
-                  await adapter.sendOnlyTo(chatId, accountId, text, options);
-                } catch (error) {
-                  if (isSlackCredentialError(error)) {
-                    throw new CredentialRejected({ grant: "bot", cause: error });
-                  }
-                  throw error;
-                }
-              },
+              sendOnlyTo: (chatId, accountId, text, options) =>
+                slackCall(() => adapter.sendOnlyTo(chatId, accountId, text, options)),
             },
           };
         },
