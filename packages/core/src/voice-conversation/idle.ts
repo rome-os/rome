@@ -40,7 +40,8 @@ export const TIME_LEFT = {
 } satisfies Record<ReplyLanguage, string>;
 
 // Answers to "are you still there?" that say only that, with English matched
-// with its spaces taken out. Anything else is a turn of its own.
+// with its spaces taken out. Anything else is a turn of its own, as is a plain
+// "好的" or "OK", which more likely agrees to something Rome asked before.
 const HERE = [
   "我还在",
   "我在听",
@@ -59,8 +60,6 @@ const HERE = [
   "对",
   "嗯嗯",
   "嗯",
-  "好的",
-  "好",
   "imstillhere",
   "iamstillhere",
   "imhere",
@@ -75,9 +74,6 @@ const HERE = [
   "uhhuh",
   "hmm",
   "hm",
-  "okay",
-  "ok",
-  "sure",
   "iam",
   "im",
 ];

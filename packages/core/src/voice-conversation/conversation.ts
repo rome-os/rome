@@ -726,10 +726,14 @@ export function createConversation(deps: ConversationDeps): Conversation {
     leaveSaying(FAREWELL[language], language);
   };
 
+  // The guardian is muted: no microphone audio has come for a while.
+  const muted = () => now() - audioAt >= MUTED_AFTER_MS;
+
   // Rome has nothing to do: no reply is worked on or plays, no tone plays, and
-  // no turn of the guardian's is under way or awaits its verdict.
+  // no turn of the guardian's is under way or awaits its verdict. A turn left
+  // unfinished as they muted never ends, so it does not count.
   const romeQuiet = () =>
-    !begun &&
+    (!begun || muted()) &&
     deciding === null &&
     queue.length === 0 &&
     (reply === null || reply.ended) &&
@@ -747,7 +751,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
       // Rome's last audio or tone still plays: look again once it has, as
       // nothing else may, such as after a reply that said nothing.
       const playing = Math.max(playsUntil, toneUntil) - now();
-      if (playing > 0) stopIdle = schedule(playing, update);
+      // A turn under way, once no audio comes, is left unfinished by a mute.
+      const unfinished = begun ? audioAt + MUTED_AFTER_MS - now() : 0;
+      const next = Math.max(playing, unfinished);
+      if (next > 0) stopIdle = schedule(next, update);
       return;
     }
     const at = now();
@@ -756,16 +763,16 @@ export function createConversation(deps: ConversationDeps): Conversation {
       quietFrom = at;
     }
     // Muted, the guardian cannot answer: Rome does not ask, and hangs up later.
-    const muted = at - audioAt >= MUTED_AFTER_MS;
-    const due = muted
+    const silent = muted();
+    const due = silent
       ? Math.max(quietFrom, audioAt) + MUTED_HANG_UP_MS
       : quietFrom + (stillThere ? ANSWER_WITHIN_MS : ASK_AFTER_MS);
     if (at < due) {
       stopIdle = schedule(due - at, watchIdle);
       return;
     }
-    if (muted || stillThere) {
-      log.info("no one spoke on the call: hanging up", { muted });
+    if (silent || stillThere) {
+      log.info("no one spoke on the call: hanging up", { muted: silent });
       leftFor = "idle";
       const language = callLanguage();
       leaveSaying(IDLE_FAREWELL[language], language);
@@ -1041,6 +1048,11 @@ export function createConversation(deps: ConversationDeps): Conversation {
       pending = newPending;
       deps.message({ type: "heard", settled, pending });
       const words = `${settled}${pending}`;
+      // Recognition took back all it had heard: the turn ends with nothing said.
+      if (begun && !words.trim()) {
+        conversation.endpoint();
+        return;
+      }
       if (words.trim()) lastHeardAt = now();
       if (!begun && words.trim()) {
         begun = true;
@@ -1113,6 +1125,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       if (stillThere && !asked && isStillHere(text)) {
         log.info("guardian is still there");
         stillThere = false;
+        lastLanguage = languageOf(text);
         busy = true;
         deps.message({ type: "heard", settled: "", pending: "" });
         update();

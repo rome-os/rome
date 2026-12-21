@@ -20,6 +20,7 @@ import {
   ANSWER_WITHIN_MS,
   ASK_AFTER_MS,
   IDLE_FAREWELL,
+  MUTED_AFTER_MS,
   MUTED_HANG_UP_MS,
   STILL_THERE,
   TIME_LEFT,
@@ -1054,6 +1055,41 @@ describe("a call no one speaks on", () => {
     expect(t.ends()).toBe(0);
     listening(t, ASK_AFTER_MS - ANSWER_WITHIN_MS - 1000);
     expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
+  });
+
+  it("waits anew in the language of a short answer", async () => {
+    const t = setup();
+    await answered(t, "What's on tomorrow?", "A meeting at ten.");
+    listening(t, ASK_AFTER_MS);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.en);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000);
+    t.conversation.heard("我在", "");
+    t.conversation.endpoint();
+    listening(t, ASK_AFTER_MS);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
+  });
+
+  it("counts the quiet once recognition takes back all it heard", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    t.conversation.heard("", "wor");
+    t.conversation.heard("", "");
+    listening(t, ASK_AFTER_MS);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
+    expect(t.sent).toEqual(["明天几点开会？"]);
+  });
+
+  it("hangs up a call muted with a turn left unfinished", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    t.conversation.heard("", "帮我");
+    // Muted: no audio comes, and recognition never ends the turn.
+    t.clock.advance(MUTED_AFTER_MS + MUTED_HANG_UP_MS);
+    expect(t.said.at(-1)?.text).toBe(IDLE_FAREWELL.zh);
+    t.clock.advance(FAREWELL_LIMIT_MS);
+    expect(t.endReasons).toEqual(["idle"]);
+    expect(t.sent).toEqual(["明天几点开会？"]);
   });
 
   it("sends an answer that says more as a turn", async () => {

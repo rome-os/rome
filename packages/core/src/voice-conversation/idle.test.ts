@@ -30,6 +30,10 @@ describe("isStillHere", () => {
       "Are you there?",
       "我在想明天的会",
       "here we go",
+      // Agreeing, more likely to something Rome asked before.
+      "好的",
+      "OK",
+      "sure",
       "在在在在在在在在在在在在在在在在在在在在在",
     ]) {
       expect(isStillHere(said), said).toBe(false);

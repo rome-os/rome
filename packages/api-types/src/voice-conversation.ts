@@ -140,7 +140,11 @@ export const voiceConversationServerMessageSchema = z.discriminatedUnion("type",
   z.object({ type: z.literal("caption"), text: z.string() }),
   z.object({ type: z.literal("clear") }),
   z.object({ type: z.literal("alive") }),
-  z.object({ type: z.literal("ended"), reason: voiceConversationEndReasonSchema.optional() }),
+  z.object({
+    type: z.literal("ended"),
+    // A reason this client does not know ends the conversation as for none.
+    reason: voiceConversationEndReasonSchema.optional().catch(undefined),
+  }),
   z.object({ type: z.literal("error"), reason: voiceConversationStopReasonSchema }),
 ]);
 export type VoiceConversationServerMessage = z.infer<typeof voiceConversationServerMessageSchema>;
