@@ -29,7 +29,6 @@ import {
   reachesAnotherAccount,
   renewedGrant,
   sameAccount,
-  toPersisted,
 } from "./connection.js";
 import type { ConnectionEventHandler } from "./events.js";
 import type { ConnectionRecord, ConnectionsRepository } from "./repository.js";
@@ -63,7 +62,6 @@ import type {
   OperationResult,
   ProfileRecord,
   RuntimeKit,
-  SecretRecord,
   StreamFault,
   Talker,
   Watch,
@@ -148,9 +146,12 @@ function fromPersisted(persisted: PersistedCredential, scheme: AuthScheme): Cred
  *  Disconnected backoff rebuild can swap the instance while callers keep the
  *  same handle; a relock (grant change) discards the whole epoch. */
 interface Epoch {
-  /** The ticket of the credential it was built on: its rejections and
-   *  rotations carry it. */
+  /** The ticket of the credential it was built on: its rejections carry it. */
   readonly token: number;
+  /** The credential it was built on, which a backoff rebuild uses again. */
+  readonly credential: Credential;
+  /** The kit it was built with, which a backoff rebuild gets again. */
+  readonly kit: RuntimeKit;
   /** The current built instance (swapped by backoff rebuild). */
   instance: Talker | Actor | Watcher;
   /** True once the epoch has been torn down; wrapper calls then throw. */
@@ -395,11 +396,11 @@ export class ConnectionRegistry {
   /** Stop every live capability instance across every connection WITHOUT
    *  deleting connections or touching grant state — the graceful-shutdown
    *  counterpart to the adapter `stop()` loop. Commands are refused from the
-   *  start and no capability starts again; events still run, so a capability
-   *  whose `stop()` saves its last rotated material gets it saved. Each
-   *  Talker/Watcher `stop()` is AWAITED, so a transport that drains
-   *  asynchronously (grammy's `bot.stop()`) completes before the process moves
-   *  on. Then the mailboxes stop, and work running beside them is dropped: a
+   *  start and no capability starts again, nor is one rebuilt after a dropped
+   *  connection; events still run. Each Talker/Watcher `stop()` is AWAITED,
+   *  so a transport that drains asynchronously (grammy's `bot.stop()`) and a
+   *  capability's last save of its own state complete before the process
+   *  moves on. Then the mailboxes stop, and work running beside them is dropped: a
    *  renewal's answer that comes later is as if none came. The store is
    *  untouched, so the next boot's `load()` rehydrates. */
   async stopAll(): Promise<void> {
@@ -688,7 +689,9 @@ export class ConnectionRegistry {
     if (minting) this.connections.set(id, target);
     let reply: Reply;
     try {
-      reply = await target.grant(credential, () => this.store.transaction(write));
+      reply = await target.grant(credential, grantValue.grantEpoch ?? null, () =>
+        this.store.transaction(write),
+      );
     } catch (err) {
       if (minting) this.connections.delete(id);
       throw err;
@@ -895,6 +898,8 @@ class ConnectionImpl implements Connection {
   private machine: MachineState = { phase: "unauthorized" };
   /** The credential in use, while the grant is working or renewing. */
   private cred: Credential | undefined;
+  /** The grant held, which the capabilities' own state belongs to. */
+  private grantEpoch: string | null = null;
   /** Those waiting for the disconnect running to be deleted. */
   private ending: Waiters<DisconnectOutcome> | undefined;
   /** How many times the disconnect running has started. */
@@ -976,6 +981,7 @@ class ConnectionImpl implements Connection {
       // An expired credential loads as it is: load reads only the store, and
       // the renewal pass that starts at boot renews it.
       this.cred = fromPersisted(rec.credential, this.descriptor.auth);
+      this.grantEpoch = rec.grantEpoch ?? null;
       this.machine = { phase: "working", credential: this.registry.issueTicket() };
     } else if (rec.state === "unauthorized") {
       this.machine = { phase: "unauthorized" };
@@ -1061,14 +1067,16 @@ class ConnectionImpl implements Connection {
     return renewing;
   }
 
-  /** In a turn: grant `credential`, saved by `save`. */
-  async grant(credential: Credential, save: () => void): Promise<Reply> {
+  /** In a turn: grant `credential` as the grant `grantEpoch`, saved by
+   *  `save`. */
+  async grant(credential: Credential, grantEpoch: string | null, save: () => void): Promise<Reply> {
     const { reply } = await this.handle(
       { type: "grant" },
       {
         "save-credential": () => {
           save();
           this.cred = credential;
+          this.grantEpoch = grantEpoch;
         },
       },
     );
@@ -1165,21 +1173,6 @@ class ConnectionImpl implements Connection {
             (tx) => this.registry.raise(tx, { kind: "broken", connection, reason }),
           );
           this.log.warn("grant degraded", { connectionId: this.id, reason });
-        },
-      },
-    );
-  }
-
-  /** In a turn: a capability built on the credential `ticket` rotated its
-   *  material. Saved in place: no capability is rebuilt. */
-  private async rotate(ticket: number, material: SecretRecord): Promise<void> {
-    await this.handle(
-      { type: "rotated", ticket },
-      {
-        "save-material": async () => {
-          const next: Credential = { material, expiresAt: this.cred?.expiresAt ?? "never" };
-          await this.replaceGrant((current) => ({ ...current, credential: toPersisted(next) }));
-          this.cred = next;
         },
       },
     );
@@ -1408,12 +1401,14 @@ class ConnectionImpl implements Connection {
       });
       return;
     }
-    const kit = this.makeKit(ticket);
+    const kit = this.makeKit(this.grantEpoch);
     const capDef = this.descriptor.capabilities[slot.kind];
     if (!capDef) return;
     const instance = capDef.build(cred, kit);
     const epoch: Epoch = {
       token: ticket,
+      credential: cred,
+      kit,
       instance,
       dead: false,
       backoffGen: 0,
@@ -1621,8 +1616,7 @@ class ConnectionImpl implements Connection {
 
   /** Re-evaluate every capability. Locked→unlocked builds a fresh epoch
    *  (fires onUnlocked); unlocked→locked tears down; still-unlocked rebuilds
-   *  on the new credential (stop then build, fires). A rotation does not
-   *  come here: it never rebuilds. */
+   *  on the new credential (stop then build, fires). */
   private reconcile(): void {
     if (!this.registry.capabilitiesMayActivate()) return;
     for (const slot of this.slots.values()) {
@@ -1639,15 +1633,18 @@ class ConnectionImpl implements Connection {
     }
   }
 
-  /** The kit a capability built on the credential `ticket` gets. persist
-   *  saves rotated material as a turn of the group's mailbox. */
-  private makeKit(ticket: number): RuntimeKit {
+  /** The kit a capability built on the grant `grantEpoch` gets. Its own
+   *  state is written by it alone, outside the mailbox: the grant never
+   *  changes with it. */
+  private makeKit(grantEpoch: string | null): RuntimeKit {
     return {
       connectionId: this.id,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
-      persist: (material: SecretRecord) =>
-        this.registry.inGroup(this.connectionKind, () => this.rotate(ticket, material)),
+      privateState: {
+        load: () => this.store.privateStateOf(this.id, grantEpoch),
+        save: (state) => this.store.savePrivateState(this.id, grantEpoch, state),
+      },
     };
   }
 
@@ -1739,11 +1736,10 @@ class ConnectionImpl implements Connection {
   }
 
   /** Disconnected: never touches grant state. Backoff, then rebuild the SAME
-   *  epoch's instance with the grant's CURRENT live credentials (so a
-   *  kit.persist that happened mid-run is reflected), swapping the
+   *  epoch's instance on the credential it was built on, swapping the
    *  current-instance slot so the public wrapper survives. No onUnlocked
    *  re-fire. Backoff resets on the next successful build+start after a full
-   *  wait. */
+   *  wait. Once Rome stops, nothing is rebuilt. */
   private async handleDisconnected(slot: CapabilitySlot, _err: Disconnected): Promise<void> {
     const epoch = slot.epoch;
     if (!epoch || epoch.dead) return;
@@ -1760,25 +1756,11 @@ class ConnectionImpl implements Connection {
     this.stopInstance(slot, epoch);
     await this.registry.doSleep(waitMs);
     if (epoch.dead || epoch.backoffGen !== gen) return; // superseded/relocked
+    if (this.registry.isStopping()) return;
     try {
       const capDef = this.descriptor.capabilities[slot.kind];
       if (!capDef) return;
-      const kit = this.makeKit(epoch.token);
-      // Read the CURRENT live credential, not the frozen epoch's: kit.persist
-      // replaces it in place (no epoch rebuild), so a backoff rebuild must
-      // pick up the post-persist material — otherwise write-through custody
-      // (Baileys key rotation) is defeated on the next reconnect.
-      const cred = this.cred;
-      if (!cred) {
-        // The grant went away under us (relock raced the wait) — abandon this
-        // rebuild; the relock already tore the epoch down.
-        this.log.warn("Disconnected rebuild missing live credential; abandoning", {
-          connectionId: this.id,
-          capability: slot.cap,
-        });
-        return;
-      }
-      const instance = capDef.build(cred, kit);
+      const instance = capDef.build(epoch.credential, epoch.kit);
       epoch.instance = instance;
       this.startInstance(slot, epoch);
     } catch (err) {

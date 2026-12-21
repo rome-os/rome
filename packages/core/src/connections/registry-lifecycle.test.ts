@@ -3,7 +3,7 @@
 // Covers:
 //   Scenario 11 — Subscription gating (both directions)
 //   Scenario 12 — Rehydration on DrizzleConnectionsRepository
-//   Scenario 13 — kit.persist write-through
+//   Scenario 13 — a capability's own state
 //   Extra: remove(id) stops instances and cascades the connection's grants
 //   Extra: externalCustody — ledger row kind "external", no secret, build
 //          receives resolver-produced material; also after rehydration.
@@ -24,7 +24,7 @@ import {
   makeRecordingSleep,
 } from "./test-fixtures.js";
 import type { ConnectionsRepository } from "./repository.js";
-import type { Credential } from "./types.js";
+import type { Credential, RuntimeKit } from "./types.js";
 
 // Ledger factory — a fresh drizzle-backed ledger per test
 
@@ -299,140 +299,143 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
   });
 });
 
-// Scenario 13 — kit.persist write-through
+// Scenario 13 — a capability's own state
 
-describe("Scenario 13 — kit.persist write-through", () => {
-  it("kit.persist updates ledger in place without stop/build or onUnlocked", async () => {
+/** A fake chat kind whose every capability build hands its kit to `kits`. */
+function keepingKits() {
+  const kits: RuntimeKit[] = [];
+  const fx = makePasteTalk();
+  const build = fx.descriptor.capabilities.talker!.build.bind(fx.descriptor.capabilities.talker!);
+  fx.descriptor.capabilities.talker = {
+    ...fx.descriptor.capabilities.talker!,
+    build(cred, kit) {
+      kits.push(kit);
+      return build(cred, kit);
+    },
+  };
+  return { ...fx, kits };
+}
+
+describe("Scenario 13 — a capability's own state", () => {
+  it("keeps it beside the grant, which it neither changes nor restarts", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, talkerFactory, validCredential } = makePasteTalk();
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
+      const { descriptor, talkerFactory, validCredential, kits } = keepingKits();
+      const registry = new ConnectionRegistry({ repository: ledger });
       registry.register(descriptor);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+      const granted = await ledger.grantOf(conn.id);
 
+      await kits[0]!.privateState.save({ session: "moved-on" });
+
+      expect(await kits[0]!.privateState.load()).toEqual({ session: "moved-on" });
+      expect(await ledger.grantOf(conn.id)).toEqual(granted);
       expect(talkerFactory.instances).toHaveLength(1);
-      const talker = talkerFactory.instances[0];
-      const initialStopCount = talker.state.stopCount;
-      const initialBuilds = talkerFactory.instances.length;
-
-      const unlockCount: number[] = [];
-      registry.onUnlocked("chat", () => unlockCount.push(1));
-      // The above handler fires immediately for the already-unlocked connection
-      const initialUnlockCount = unlockCount.length;
-
-      // The talker's kit.persist is called through start() — we need to
-      // extract kit from the build call. The easiest way: kit is passed to
-      // build() in the descriptor. We can test this via the talker's start
-      // capture. But kit is not exposed directly.
-      //
-      // Alternative approach: use the registry's grant to get a
-      // connection, then check that the talker built from the descriptor
-      // has access to kit. The kit is passed to build(). We need to capture it.
-      //
-      // The cleanest approach: capture kit inside build() using a custom descriptor.
-      let capturedKit: import("./types.js").RuntimeKit | null = null;
-      const { descriptor: desc2, talkerFactory: tf2, validCredential: vc2 } = makePasteTalk();
-      const originalBuild = desc2.capabilities.talker!.build.bind(desc2.capabilities.talker!);
-      desc2.capabilities.talker = {
-        ...desc2.capabilities.talker!,
-        build(cred, kit) {
-          capturedKit = kit;
-          return originalBuild(cred, kit);
-        },
-      };
-      // Need a fresh service name since "fake-telegram" is already registered
-      const desc2patched = { ...desc2, connectionKind: "fake-telegram-persist" };
-
-      const registry2 = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
-      });
-      registry2.register(desc2patched);
-      const conn2 = await registry2.connect("fake-telegram-persist");
-      await registry2.giveGrant(conn2.connectionKind, conn2.id, "bot", vc2());
-      expect(tf2.instances).toHaveLength(1);
-      expect(capturedKit).not.toBeNull();
-
-      const stopsBeforePersist = tf2.instances[0].state.stopCount;
-      const buildsBeforePersist = tf2.instances.length;
-      const unlocksBefore: number[] = [];
-      registry2.onUnlocked("chat", () => unlocksBefore.push(1));
-      const unlockCountBefore = unlocksBefore.length;
-
-      await capturedKit!.persist({ token: "new-persisted-token" });
-
-      // No stop/rebuild happened
-      expect(tf2.instances[0].state.stopCount).toBe(stopsBeforePersist);
-      expect(tf2.instances.length).toBe(buildsBeforePersist);
-      // No additional onUnlocked fires
-      expect(unlocksBefore.length).toBe(unlockCountBefore);
-
-      // Ledger was updated: the grant's credential has the new material
-      const grantRow = await ledger.grantOf(conn2.id);
-      expect(grantRow).not.toBeNull();
-      expect(grantRow!.credential).not.toBeNull();
-      expect(grantRow!.credential!.material).toEqual({
-        kind: "inline",
-        record: { token: "new-persisted-token" },
-      });
-
-      // Suppress unused vars
-      void talker;
-      void initialStopCount;
-      void initialBuilds;
-      void initialUnlockCount;
-      void unlockCount;
+      expect(talkerFactory.instances[0]!.state.stopCount).toBe(0);
     } finally {
       close();
     }
   });
 
-  it("next build after kit.persist sees new material", async () => {
+  it("is there again after a restart", async () => {
     const { ledger, close } = makeLedger();
     try {
-      let capturedKit: import("./types.js").RuntimeKit | null = null;
-      const { descriptor, talkerFactory, validCredential } = makePasteTalk();
-      const originalBuild = descriptor.capabilities.talker!.build.bind(
-        descriptor.capabilities.talker!,
-      );
-      descriptor.capabilities.talker = {
-        ...descriptor.capabilities.talker!,
+      const first = keepingKits();
+      const registryA = new ConnectionRegistry({ repository: ledger });
+      registryA.register(first.descriptor);
+      const conn = await registryA.connect("fake-telegram");
+      await registryA.giveGrant(conn.connectionKind, conn.id, "bot", first.validCredential());
+      await first.kits[0]!.privateState.save({ session: "moved-on" });
+      await registryA.stopAll();
+
+      const second = keepingKits();
+      const registryB = new ConnectionRegistry({ repository: ledger });
+      registryB.register(second.descriptor);
+      await registryB.load();
+
+      expect(await second.kits[0]!.privateState.load()).toEqual({ session: "moved-on" });
+    } finally {
+      close();
+    }
+  });
+
+  it("keeps it through a renewal of the same grant", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const kits: RuntimeKit[] = [];
+      const { descriptor } = makeRenewableAct({ successCount: 1 });
+      const build = descriptor.capabilities.actor!.build.bind(descriptor.capabilities.actor!);
+      descriptor.capabilities.actor = {
+        ...descriptor.capabilities.actor!,
         build(cred, kit) {
-          capturedKit = kit;
-          return originalBuild(cred, kit);
+          kits.push(kit);
+          return build(cred, kit);
         },
       };
-
-      const registry = new ConnectionRegistry({
-        repository: ledger,
-        backoff: { baseMs: 1, maxMs: 1 },
+      const registry = new ConnectionRegistry({ repository: ledger });
+      registry.register(descriptor);
+      const conn = await registry.connect(descriptor.connectionKind);
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { token: "expiring" },
+        expiresAt: new Date(Date.now() + 1_000),
       });
+      await kits[0]!.privateState.save({ session: "moved-on" });
+
+      await registry.renewExpiring(60_000);
+
+      expect(kits).toHaveLength(2);
+      expect(await kits[1]!.privateState.load()).toEqual({ session: "moved-on" });
+    } finally {
+      close();
+    }
+  });
+
+  it("starts a new grant without it, whatever the last grant's capability saves late", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { descriptor, validCredential, kits } = keepingKits();
+      const registry = new ConnectionRegistry({ repository: ledger });
       registry.register(descriptor);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
-      expect(capturedKit).not.toBeNull();
+      const [old] = kits;
+      await old!.privateState.save({ session: "old" });
 
-      // Persist new material
-      const newMaterial = { token: "persisted-bot-token" };
-      await capturedKit!.persist(newMaterial);
-
-      // A new grant triggers a fresh build
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
-        material: { token: "re-imported-token" },
+        material: { token: "paired-again" },
         expiresAt: "never",
       });
+      const fresh = kits.at(-1)!;
+      expect(fresh).not.toBe(old);
+      expect(await fresh.privateState.load()).toBeNull();
 
-      // The latest build should have been called again
-      expect(talkerFactory.instances).toHaveLength(2);
-      const secondInstance = talkerFactory.instances[1];
-      // The second build received the fixed credentials (from grant),
-      // not the persisted ones — persist only updates in-memory for next build
-      // but re-importing overrides it. This confirms rebuild DID happen.
-      expect(secondInstance.state.starts).toHaveLength(1);
+      // The old capability's last save lands before and after the new one's.
+      await old!.privateState.save({ session: "old, stopping" });
+      expect(await fresh.privateState.load()).toBeNull();
+      await fresh.privateState.save({ session: "new" });
+      await old!.privateState.save({ session: "old, later still" });
+      expect(await fresh.privateState.load()).toEqual({ session: "new" });
+    } finally {
+      close();
+    }
+  });
+
+  it("goes with its connection, and a late save brings none back", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { descriptor, validCredential, kits } = keepingKits();
+      const registry = new ConnectionRegistry({ repository: ledger });
+      registry.register(descriptor);
+      const conn = await registry.connect("fake-telegram");
+      await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+      await kits[0]!.privateState.save({ session: "moved-on" });
+
+      await registry.remove(conn.id);
+      await kits[0]!.privateState.save({ session: "late" });
+
+      expect(await kits[0]!.privateState.load()).toBeNull();
+      expect(await ledger.get(conn.id)).toBeNull();
     } finally {
       close();
     }

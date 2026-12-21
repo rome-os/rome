@@ -129,7 +129,7 @@ function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}
   const desc = makeTelegramUserDescriptor(deps);
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "telegram-user-test",
-    persist: async () => {},
+    privateState: { load: async () => null, save: async () => {} },
     registerMailboxReader: () => () => {},
     registerIngress: () => () => {},
   });
@@ -211,7 +211,7 @@ describe("telegram_user inbound delivery", () => {
     const desc = makeTelegramUserDescriptor();
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "telegram-user-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });

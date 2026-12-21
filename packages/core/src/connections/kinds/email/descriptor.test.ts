@@ -187,7 +187,7 @@ function buildTalker(
   let ingress: ((input: unknown) => Promise<unknown>) | undefined;
   const talker = desc.capabilities.talker!.build(validCred(material), {
     connectionId: "email-test",
-    persist: async () => {},
+    privateState: { load: async () => null, save: async () => {} },
     registerMailboxReader: () => () => {},
     registerIngress: (handler) => {
       ingress = handler;
@@ -277,7 +277,7 @@ describe("email Talker fault mapping", () => {
     let ingress: ((input: unknown) => Promise<unknown>) | undefined;
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "email-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: (handler) => {
         ingress = handler;
@@ -331,7 +331,7 @@ function buildDeliveringTalker(provider: MailProvider): {
   let ingress: ((input: unknown) => Promise<unknown>) | undefined;
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "email-test",
-    persist: async () => {},
+    privateState: { load: async () => null, save: async () => {} },
     registerMailboxReader: () => () => {},
     registerIngress: (handler) => {
       ingress = handler;

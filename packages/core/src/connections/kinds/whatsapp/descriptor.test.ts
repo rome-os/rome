@@ -1,6 +1,6 @@
 // The WhatsApp descriptor. The transport (WhatsAppAdapter)
 // is injected as a fake through `deps.createAdapter`, so these tests exercise
-// the descriptor's wiring — kit.persist write-through, fault mapping, deps
+// the descriptor's wiring — write-through to the capability's own state, fault mapping, deps
 // threading — without a real Baileys socket.
 
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
@@ -96,9 +96,12 @@ function makeDeps(fake: FakeWhatsAppAdapter) {
   return { deps, sync };
 }
 
-const runtimeKit = (persist: RuntimeKit["persist"] = async () => {}): RuntimeKit => ({
+const runtimeKit = (
+  persist: RuntimeKit["privateState"]["save"] = async () => {},
+  kept: SecretRecord | null = null,
+): RuntimeKit => ({
   connectionId: "whatsapp-test",
-  persist,
+  privateState: { load: async () => kept, save: persist },
   registerMailboxReader: () => () => {},
   registerIngress: () => () => {},
 });
@@ -156,7 +159,28 @@ describe("whatsapp descriptor shape", () => {
   });
 });
 
-describe("whatsapp descriptor — kit.persist write-through", () => {
+describe("whatsapp descriptor — the session as the capability's own state", () => {
+  it("starts from the session it kept, not the one it was paired with", async () => {
+    const kept = createWhatsAppAuthState(null, async () => {});
+    await kept.state.keys.set({ session: { "u@s.whatsapp.net": new Uint8Array([7]) } });
+    await kept.flush();
+    const fake = new FakeWhatsAppAdapter();
+    const { deps } = makeDeps(fake);
+    const talker = createWhatsAppDescriptor(deps).capabilities.talker!.build(
+      sessionCred(),
+      runtimeKit(async () => {}, kept.serialize()),
+    );
+    talker.start(
+      () => {},
+      () => {},
+    );
+
+    const { state } = await fake.authProvider();
+    const found = await state.keys.get("session", ["u@s.whatsapp.net"]);
+    expect(found["u@s.whatsapp.net"]).toBeTruthy();
+    await talker.stop();
+  });
+
   it("persists the session material when the adapter's auth state mutates", async () => {
     const fake = new FakeWhatsAppAdapter();
     const { deps } = makeDeps(fake);

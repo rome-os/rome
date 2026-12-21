@@ -1,5 +1,4 @@
-// The custom Baileys auth state (in-memory record + kit.persist
-// write-through). Baileys' BufferJSON / initAuthCreds / proto are pure JS (no
+// The custom Baileys auth state (in-memory record + write-through). Baileys' BufferJSON / initAuthCreds / proto are pure JS (no
 // native deps), so this runs on the host.
 
 import { BufferJSON, initAuthCreds } from "@whiskeysockets/baileys";

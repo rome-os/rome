@@ -288,7 +288,7 @@ describe("feishu inbound delivery", () => {
     const channel = new FakeLarkChannel();
     const talker = makeDescriptor(channel).capabilities.talker!.build(validCred(), {
       connectionId: "feishu-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
@@ -339,7 +339,7 @@ describe("feishu inbound delivery", () => {
 function buildTalker(channel: FakeLarkChannel): { talker: Talker; faults: StreamFault[] } {
   const talker = makeDescriptor(channel).capabilities.talker!.build(validCred(), {
     connectionId: "feishu-test",
-    persist: async () => {},
+    privateState: { load: async () => null, save: async () => {} },
     registerMailboxReader: () => () => {},
     registerIngress: () => () => {},
   });
