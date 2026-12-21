@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import type { ProfileRecord, SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
 import { GITHUB_PROVIDERS, type OAuthProvider } from "./oauth-providers.js";
+import { readGithubAccessTokenFile } from "./provider-token-files.js";
 
 const log = createLogger("github-shell-integration");
 
@@ -120,12 +121,18 @@ async function tryConfigurePersistentGithubCliAuth(accessToken: string): Promise
   }
 }
 
+/** The token gh is logged in with, or "" when none or gh is missing. */
+async function githubCliToken(): Promise<string> {
+  const held = await runCli("gh", ["auth", "token", "--hostname", "github.com"]).catch(() => "");
+  return held.trim();
+}
+
 /** Logs gh out of another token before logging in, so gh holds at most one
  *  account: a failed login leaves no account the token file no longer holds,
  *  and a plain `gh auth logout` never has two accounts to choose from. */
 async function retireOtherGithubCliAuth(accessToken: string): Promise<void> {
-  const held = await runCli("gh", ["auth", "token", "--hostname", "github.com"]).catch(() => "");
-  if (held.trim() && held.trim() !== accessToken) await tryClearPersistentGithubCliAuth();
+  const held = await githubCliToken();
+  if (held && held !== accessToken) await tryClearPersistentGithubCliAuth();
 }
 
 async function tryConfigureGitIdentity(profile: ProfileRecord): Promise<void> {
@@ -179,6 +186,8 @@ export async function syncGithubShellIntegrationForProvider(
   await tryConfigureGitIdentity(profile);
 }
 
+/** Logs gh out only of the token Rome keeps in GitHub's token file, so a gh
+ *  login someone made themselves survives. Runs before that file is removed. */
 export async function clearGithubShellIntegrationForProvider(
   provider: OAuthProvider,
 ): Promise<void> {
@@ -186,5 +195,7 @@ export async function clearGithubShellIntegrationForProvider(
     return;
   }
 
+  const kept = await readGithubAccessTokenFile().catch(() => null);
+  if (!kept || (await githubCliToken()) !== kept) return;
   await tryClearPersistentGithubCliAuth();
 }

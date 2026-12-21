@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 const childProcess = rs.hoisted(() => ({
@@ -236,15 +239,40 @@ describe("github shell integration", () => {
     expect(childProcess.spawn.mock.calls.some(([, args]) => args[1] === "logout")).toBe(false);
   });
 
-  it.each(["github", "github_app"] as const)("logs gh out on %s disconnect", async (provider) => {
-    await clearGithubShellIntegrationForProvider(provider);
+  describe("on disconnect", () => {
+    let dir: string;
+    const originalTokenFile = process.env.ROME_GITHUB_TOKEN_FILE;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "gh-shell-"));
+      process.env.ROME_GITHUB_TOKEN_FILE = join(dir, "github-oauth-token");
+    });
+    afterEach(() => {
+      rmSync(dir, { recursive: true, force: true });
+      if (originalTokenFile === undefined) delete process.env.ROME_GITHUB_TOKEN_FILE;
+      else process.env.ROME_GITHUB_TOKEN_FILE = originalTokenFile;
+    });
 
-    expect(childProcess.spawn).toHaveBeenCalledWith(
-      "gh",
-      ["auth", "logout", "--hostname", "github.com"],
-      expect.objectContaining({
-        env: expect.objectContaining({ GH_PROMPT_DISABLED: "1" }),
-      }),
-    );
+    it("leaves alone a gh login Rome did not make", async () => {
+      mockGhSuccess(undefined, "gho_own");
+
+      await clearGithubShellIntegrationForProvider("github");
+
+      expect(childProcess.spawn.mock.calls.some(([, args]) => args[1] === "logout")).toBe(false);
+    });
+
+    it.each(["github", "github_app"] as const)("logs gh out on %s disconnect", async (provider) => {
+      writeFileSync(process.env.ROME_GITHUB_TOKEN_FILE as string, "gho_a\n");
+      mockGhSuccess(undefined, "gho_a");
+
+      await clearGithubShellIntegrationForProvider(provider);
+
+      expect(childProcess.spawn).toHaveBeenCalledWith(
+        "gh",
+        ["auth", "logout", "--hostname", "github.com"],
+        expect.objectContaining({
+          env: expect.objectContaining({ GH_PROMPT_DISABLED: "1" }),
+        }),
+      );
+    });
   });
 });
