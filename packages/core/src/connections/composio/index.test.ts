@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
-import { COMPOSIO_ACTION, registerComposioAction } from "./actions.js";
+import { actionExecutionContext } from "../../apps/actions/context.js";
+import { COMPOSIO_ACTION, registerComposioAction, registerComposioActionProxy } from "./actions.js";
 import { type ComposioGateway, ComposioGatewayError, RomeCloudUnlinkedError } from "./gateway.js";
 import { COMPOSIO_SERVICES, ComposioConnections, composioServiceOf } from "./index.js";
 import type { Action } from "../../apps/actions/types.js";
@@ -151,6 +152,52 @@ describe("core:composio", () => {
         ],
       },
     });
+  });
+
+  // Rules such as refusing Composio's Notion tools while Rome's own Notion is
+  // connected live in the Connector, so no other caller may reach Composio here.
+  it("serves the Connector app only", async () => {
+    const { run, calls } = action();
+    const as = (callerAppId: string | undefined) =>
+      actionExecutionContext.run(
+        { executionId: "e", rootExecutionId: "e", initiator: "agent", callerAppId },
+        () => run({ op: "accounts" }),
+      );
+    expect(await as(undefined)).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("Connector app only"),
+    });
+    expect(await as("other-app")).toMatchObject({ status: "error" });
+    expect(calls).toEqual([]);
+    expect(await as("connector")).toMatchObject({ status: "ok" });
+    // Main handling a worker's call runs in no action; the worker checked it.
+    expect(await run({ op: "accounts" })).toMatchObject({ status: "ok" });
+  });
+
+  it("hands a worker's call to main only when the Connector app makes it", async () => {
+    const forwarded: Record<string, unknown>[] = [];
+    let proxy: Action | undefined;
+    registerComposioActionProxy(
+      {
+        register: (a) => {
+          proxy = a;
+        },
+      },
+      async (args) => {
+        forwarded.push(args);
+        return { status: "ok", data: {} };
+      },
+    );
+    const as = (callerAppId: string | undefined) =>
+      actionExecutionContext.run(
+        { executionId: "e", rootExecutionId: "e", initiator: "agent", callerAppId },
+        () => proxy!.execute({ op: "accounts" }),
+      );
+    expect(await as(undefined)).toMatchObject({ status: "error" });
+    expect(await proxy!.execute({ op: "accounts" })).toMatchObject({ status: "error" });
+    expect(forwarded).toEqual([]);
+    expect(await as("connector")).toMatchObject({ status: "ok" });
+    expect(forwarded).toEqual([{ op: "accounts" }]);
   });
 
   it("gives the mailbox before it arms a trigger", async () => {

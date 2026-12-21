@@ -5,6 +5,7 @@
 // each call to main (app-host/composio-calls.ts).
 
 import { z } from "zod";
+import { actionExecutionContext } from "../../apps/actions/context.js";
 import type { ActionRegistry, ActionResult } from "../../apps/actions/types.js";
 import { ComposioGatewayError } from "./gateway.js";
 import {
@@ -16,6 +17,26 @@ import {
 } from "./index.js";
 
 export const COMPOSIO_ACTION = "core:composio";
+
+/** The app this action serves. It enforces the rules for each service, such as
+ *  refusing Composio's Notion tools while Rome's own Notion is connected, so an
+ *  agent or another app calling this action directly would skip them. */
+const CONNECTOR_APP = "connector";
+
+const NOT_FOR_CALLER: ActionResult = {
+  status: "error",
+  error:
+    "composio_failed: core:composio serves the Connector app only. Use the connector's actions.",
+};
+
+/** Whether the running action was called by the Connector app. With
+ *  `unscoped`, code that runs in no action at all also passes: main handling
+ *  a worker's call, which the worker checked. */
+function calledByConnector(unscoped: boolean): boolean {
+  const store = actionExecutionContext.getStore();
+  if (!store) return unscoped;
+  return store.callerAppId === CONNECTOR_APP;
+}
 
 const toolkit = z.string().regex(/^[a-z0-9_-]{1,64}$/);
 const slug = z.string().regex(/^[A-Za-z0-9_.-]{1,200}$/);
@@ -69,7 +90,7 @@ const CONFIG = {
   name: COMPOSIO_ACTION,
   type: "system",
   description:
-    "The Connector app's calls to Composio through Rome Cloud's Composio gateway, naming each service by its toolkit. Errors start with composio_not_connected, composio_ambiguous, composio_unavailable, composio_not_found, composio_rate_limited or composio_failed. Agents use the connector's actions instead.",
+    "The Connector app's calls to Composio through Rome Cloud's Composio gateway, naming each service by its toolkit. Only the Connector app may call it; agents use the connector's actions. Errors start with composio_not_connected, composio_ambiguous, composio_unavailable, composio_not_found, composio_rate_limited or composio_failed.",
   complexity: "simple",
   speed: "moderate",
   reliability: "high",
@@ -182,6 +203,7 @@ export function registerComposioAction(
     config: CONFIG,
     inputSchema: z.toJSONSchema(composioSchema),
     async execute(args) {
+      if (!calledByConnector(true)) return NOT_FOR_CALLER;
       const parsed = composioSchema.safeParse(args);
       if (!parsed.success)
         return { status: "error", error: `composio_failed: ${parsed.error.message}` };
@@ -202,6 +224,7 @@ export function registerComposioActionProxy(
   actions.register({
     config: CONFIG,
     inputSchema: z.toJSONSchema(composioSchema),
-    execute: (args) => forward(args as Record<string, unknown>),
+    execute: async (args) =>
+      calledByConnector(false) ? forward(args as Record<string, unknown>) : NOT_FOR_CALLER,
   });
 }
