@@ -407,11 +407,18 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               adapter.setDepositKey(depositKey);
             }
           };
+          // Whether Rome Cloud has said which key it signs with since start.
+          let keyConfirmed = false;
           const refresh = async () => {
             const depositUrl = await deps.depositUrl();
-            if (!depositUrl) return;
+            // With no mailbox address, Rome Cloud deposits nothing.
+            if (!depositUrl) {
+              keyConfirmed = true;
+              return;
+            }
             try {
               const connected = await deps.cloud.connect(depositUrl);
+              keyConfirmed = true;
               if (!holds(connected.workspaces)) {
                 routeFault(
                   new SlackApiError(
@@ -485,21 +492,19 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               faultSink = fault;
               adapter.start();
               // A frame is checked with the kept key once it is loaded. Until
-              // Rome Cloud has answered, a frame signed with another key may
-              // be signed with the one it is about to give, so it stays in the
-              // mailbox to come again.
-              let keyKnown = false;
+              // Rome Cloud has said which key it signs with, a frame signed
+              // with another key may be signed with that one, so it stays in
+              // the mailbox to come again, also after a start that could not
+              // reach Rome Cloud.
               const cached = useCached();
               unregister = kit.registerMailboxReader(async (request) => {
                 await cached;
                 const read = await adapter.read(request);
-                return read === "not_mine" && !keyKnown ? "not_yet" : read;
+                return read === "not_mine" && !keyConfirmed ? "not_yet" : read;
               });
               // Last, so the first frame the mailbox delivers finds the ingress.
               releaseMailbox = deps.claimMailbox?.() ?? null;
-              void cached.then(refresh).finally(() => {
-                keyKnown = true;
-              });
+              void cached.then(refresh);
             },
             stop() {
               unregister?.();

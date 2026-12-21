@@ -255,8 +255,10 @@ describe("Rome's Discord bot connection", () => {
     );
     const body = new TextEncoder().encode("{}");
     const signature = createHmac("sha256", "key-2").update(body).digest("hex");
-    expect(await reader?.({ body, headers: { "x-rome-discord-signature": signature } })).not.toBe(
-      "not_mine",
+    if (!reader) throw new Error("no mailbox reader");
+    // Signed with the kept key, so read: the body itself is no deposit.
+    expect(await reader({ body, headers: { "x-rome-discord-signature": signature } })).toBe(
+      "rejected",
     );
     await talker.stop();
   });

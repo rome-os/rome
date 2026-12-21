@@ -254,11 +254,18 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               .catch(() => null);
             if (cached) use(cached);
           };
+          // Whether the Worker has said which key it signs with since start.
+          let keyConfirmed = false;
           const refresh = async () => {
             const depositUrl = await deps.depositUrl();
-            if (!depositUrl) return;
+            // With no mailbox address, the Worker deposits nothing.
+            if (!depositUrl) {
+              keyConfirmed = true;
+              return;
+            }
             try {
               const connected = await deps.cloud.connect(depositUrl);
+              keyConfirmed = true;
               const next: DiscordAppMaterial = {
                 depositKey: connected.depositKey,
                 botId: connected.botId,
@@ -329,10 +336,10 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             start(_deliver, onFault): void {
               fault = onFault;
               // A frame is checked with the kept key once it is loaded. Until
-              // the Worker has answered, a frame signed with another key may
-              // be signed with the one it is about to give, so it stays in the
-              // mailbox to come again.
-              let keyKnown = false;
+              // the Worker has said which key it signs with, a frame signed
+              // with another key may be signed with that one, so it stays in
+              // the mailbox to come again, also after a start that could not
+              // reach the Worker.
               const cached = useCached();
               unregister = kit.registerMailboxReader(async (request) => {
                 await cached;
@@ -340,14 +347,9 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
                   request.body ?? new Uint8Array(0),
                   headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
                 );
-                return read === "not_mine" && !keyKnown ? "not_yet" : read;
+                return read === "not_mine" && !keyConfirmed ? "not_yet" : read;
               });
-              void cached
-                .then(refresh)
-                .finally(() => {
-                  keyKnown = true;
-                })
-                .then(readBindings);
+              void cached.then(refresh).then(readBindings);
               rereading = setInterval(() => void readBindings(), SERVERS_REREAD_MS);
               rereading.unref?.();
             },

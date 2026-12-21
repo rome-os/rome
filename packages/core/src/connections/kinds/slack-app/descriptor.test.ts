@@ -441,7 +441,7 @@ describe("the Slack app talker", () => {
     expect(k.persisted).toEqual([]);
   });
 
-  it("checks deposits with the newest key it kept while the Worker is unreachable", async () => {
+  it("checks deposits with the newest key it kept while the Worker is unreachable, and keeps the others", async () => {
     const c = cloud({
       connect: rs.fn(async () => {
         throw new SlackAppRefused("http_503", "unavailable", 503);
@@ -464,8 +464,10 @@ describe("the Slack app talker", () => {
       headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, key) },
       body,
     });
-    expect(await k.reader()?.(signed("key-1"))).toBe("not_mine");
-    expect(await k.reader()?.(signed("key-2"))).not.toBe("not_mine");
+    // Rome Cloud never said which key it signs with, so a deposit signed
+    // with another key stays in the mailbox.
+    expect(await k.reader()?.(signed("key-1"))).toBe("not_yet");
+    expect(await k.reader()?.(signed("key-2"))).toMatchObject({ messages: [] });
     await talker?.stop();
   });
 
@@ -483,11 +485,13 @@ describe("the Slack app talker", () => {
     const body = new TextEncoder().encode(
       JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev4", event: {} }),
     );
-    const read = await k.reader()?.({
+    const reader = k.reader();
+    if (!reader) throw new Error("no mailbox reader");
+    const read = await reader({
       headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-2") },
       body,
     });
-    expect(read).not.toBe("not_mine");
+    expect(read).toMatchObject({ messages: [] });
     await talker?.stop();
   });
 
