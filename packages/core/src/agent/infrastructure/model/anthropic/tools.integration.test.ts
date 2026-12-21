@@ -74,7 +74,10 @@ describe("bundled Claude Code", () => {
     try {
       for await (const message of q) {
         if (message.type !== "system" || message.subtype !== "init") continue;
-        expect(message.model).toBe(model);
+        // Claude Code drops the `[1m]` context suffix from the model it
+        // reports when the model's own window is already 1M.
+        const withoutSuffix = (id: string) => id.replace(/\[1m\]$/, "");
+        expect(withoutSuffix(message.model)).toBe(withoutSuffix(model));
         const missing = [...builtinTools, ...romeTools].filter(
           (tool) => !message.tools.includes(tool),
         );
