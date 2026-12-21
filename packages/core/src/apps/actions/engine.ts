@@ -348,18 +348,33 @@ interface ActionEngineOptions {
   mainActions?: ReadonlySet<string>;
 }
 
-/** The arguments as an execution record keeps them, without the values a root run omits. */
+/** The arguments as an execution record keeps them, without the action's
+ * secrets or the values a root run omits. */
 export function recordedArgs(
+  action: Action,
   args: Record<string, unknown>,
   context: ActionRunContext | undefined,
   isRoot: boolean,
 ): Record<string, unknown> {
   const omit = isRoot ? context?.omitFromRecord : undefined;
-  if (!omit?.length) return args;
-  const out = { ...args };
+  const out = withoutSecrets(action, args);
+  if (!omit?.length) return out;
   for (const key of omit) {
     if (!(key in out)) continue;
     out[key] = { omitted: true, bytes: JSON.stringify(out[key] ?? null)?.length ?? 0 };
+  }
+  return out;
+}
+
+/** The arguments with each of the action's `secretArgs` replaced by a marker,
+ * as every record and journal row keeps them. */
+export function withoutSecrets(
+  action: Action,
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  const out = { ...args };
+  for (const key of action.config.secretArgs ?? []) {
+    if (key in out) out[key] = { secret: true };
   }
   return out;
 }
@@ -791,13 +806,7 @@ export class ActionEngine {
         action.config.name,
         buildRomeSpanAttrs(context),
         async (span) => {
-          const ref = await this.recordPendingApproval(
-            action.config.name,
-            args,
-            replayStore,
-            context,
-            card,
-          );
+          const ref = await this.recordPendingApproval(action, args, replayStore, context, card);
           if (span) {
             span.setAttribute("rome.action.approval_required", true);
             span.addEvent("approval_required", { "action.name": action.config.name });
@@ -815,7 +824,7 @@ export class ActionEngine {
         actionName: action.config.name,
         actionType: action.config.type,
         status: "pending_approval",
-        args: recordedArgs(args, context, true),
+        args: recordedArgs(action, args, context, true),
         initiator,
         actor,
         parentId,
@@ -959,7 +968,7 @@ export class ActionEngine {
           sequence: store.nextSequence++,
           actionName: action.config.name,
           argsHash,
-          args,
+          args: withoutSecrets(action, args),
           result: null,
           status: "diverged",
           expectedActionName: expected.actionName,
@@ -1057,7 +1066,7 @@ export class ActionEngine {
     }
     if (approval.asks) {
       const pending = await this.recordPendingApproval(
-        action.config.name,
+        action,
         args,
         store,
         context,
@@ -1146,7 +1155,7 @@ export class ActionEngine {
         sequence: store.nextSequence++,
         actionName: action.config.name,
         argsHash: hashArgs(args),
-        args,
+        args: withoutSecrets(action, args),
         result,
         status: "completed",
       });
@@ -1170,7 +1179,7 @@ export class ActionEngine {
       rootExecutionId,
       actionName: name,
       actionType: action.config.type,
-      args: recordedArgs(args, invocation.context, isRoot),
+      args: recordedArgs(action, args, invocation.context, isRoot),
       initiator,
       actor,
       parentId,
@@ -1205,7 +1214,7 @@ export class ActionEngine {
           actionName: name,
           actionType: action.config.type,
           status,
-          args: recordedArgs(args, invocation.context, isRoot),
+          args: recordedArgs(action, args, invocation.context, isRoot),
           initiator,
           actor,
           parentId,
@@ -1218,7 +1227,7 @@ export class ActionEngine {
           actionName: name,
           actionType: action.config.type,
           status,
-          args: recordedArgs(args, invocation.context, isRoot),
+          args: recordedArgs(action, args, invocation.context, isRoot),
           error: result.status === "error" ? result.error : undefined,
           initiator,
           actor,
@@ -1261,7 +1270,7 @@ export class ActionEngine {
             actionName: name,
             actionType: action.config.type,
             status: "error",
-            args: recordedArgs(args, invocation.context, isRoot),
+            args: recordedArgs(action, args, invocation.context, isRoot),
             error: failureMessage,
             initiator,
             actor,
@@ -2279,13 +2288,14 @@ export class ActionEngine {
   }
 
   private async recordPendingApproval(
-    actionName: string,
+    action: Action,
     args: Record<string, unknown>,
     store: ReplayStore,
     context: ActionRunContext | undefined,
     approval: CallApproval & { asks: true },
     entry?: JournalEntry,
   ): Promise<PendingApproval> {
+    const actionName = action.config.name;
     let seq: number;
     if (entry) {
       entry.result = null;
@@ -2298,7 +2308,7 @@ export class ActionEngine {
         sequence: seq,
         actionName,
         argsHash: hashArgs(args),
-        args,
+        args: withoutSecrets(action, args),
         result: null,
         status: "pending_approval",
       });

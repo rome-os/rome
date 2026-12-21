@@ -144,6 +144,10 @@ export interface ActionConfig {
   cancellable?: boolean;
   webhook?: boolean;
   favorRequirement?: FavorRequirementConfig;
+  /** Top-level argument names whose values are secrets, such as a signing
+   * key. The action gets them; the execution history and the replay journal
+   * keep only `{ secret: true }` in their place. */
+  secretArgs?: readonly string[];
 }
 
 export interface FavorRequirementConfig {

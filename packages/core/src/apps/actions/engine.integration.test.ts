@@ -5,6 +5,7 @@ import { ApprovalsRepository, type ApprovalRow } from "../repositories/approvals
 import { ExecutionJournalRepository } from "../repositories/execution-journal.js";
 import { ActionExecutionsRepository } from "../repositories/action-executions.js";
 import { hashArgs } from "./replay.js";
+import { actionExecutions, executionJournal } from "../../db/schema.js";
 import { callAction } from "./call-action.js";
 import type { Action, ActionConfig, ActionRegistry, ActionResult } from "./types.js";
 
@@ -534,5 +535,40 @@ describe("Execution records and omitted arguments", () => {
 
     await engine.run("plain", { payload }, { initiator: "test", executionId: "r2" });
     expect((await executionsRepo.findById("r2"))?.args).toEqual({ payload });
+  });
+
+  it("keeps an action's secret arguments out of the history and the journal", async () => {
+    const secret = "s".repeat(64);
+    const watch = rs.fn(async (): Promise<ActionResult> => ({ status: "ok" }));
+    const engine = engineFor(
+      makeAction("follow", {
+        execute: async () => {
+          await callAction("watch", { depositUrl: "https://relay/x", depositSecret: secret });
+          return { status: "ok" };
+        },
+      }),
+      makeAction("watch", { execute: watch, secretArgs: ["depositSecret"] }),
+    );
+
+    await engine.run("follow", {}, { initiator: "test", executionId: "r1" });
+    await engine.run(
+      "watch",
+      { depositUrl: "https://relay/x", depositSecret: secret },
+      { initiator: "test", executionId: "r2" },
+    );
+
+    expect(watch).toHaveBeenCalledWith(
+      { depositUrl: "https://relay/x", depositSecret: secret },
+      expect.anything(),
+    );
+    const executions = await testDb.db.select().from(actionExecutions);
+    const journal = await testDb.db.select().from(executionJournal);
+    expect(executions.filter((row) => row.actionName === "watch")).toHaveLength(2);
+    expect(journal.filter((row) => row.actionName === "watch")).toHaveLength(1);
+    for (const row of [...executions, ...journal]) {
+      if (row.actionName !== "watch") continue;
+      expect(row.args).toEqual({ depositUrl: "https://relay/x", depositSecret: { secret: true } });
+    }
+    expect(JSON.stringify([executions, journal])).not.toContain(secret);
   });
 });
