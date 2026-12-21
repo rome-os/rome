@@ -105,9 +105,9 @@ export function backToBaseline(hoursSinceAsked: number): GlucoseHour[] {
 }
 
 async function push(context: ScenarioContext, hours: readonly GlucoseHour[]): Promise<void> {
-  const answer = await context.api.ingestPersonalData(
-    glucoseBatch(Date.now(), hours, context.timezone),
-  );
+  const batch = glucoseBatch(Date.now(), hours, context.timezone);
+  const answer = await context.api.ingestPersonalData(batch);
+  (context.fixtures ??= []).push(batch);
   context.log(`pushed ${hours.length} hours of blood glucose: ${answer.status}`);
   if (answer.status !== "ok" || answer.rejected?.length) {
     throw new Error(

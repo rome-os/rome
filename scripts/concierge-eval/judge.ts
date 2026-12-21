@@ -19,7 +19,6 @@ export interface JudgeOptions {
   effort: string;
   /** The most turns the judge may take, web searches included (default 8). */
   maxTurns?: number;
-  textOnly?: boolean;
 }
 
 const INSTRUCTIONS = `You grade a personal assistant's chat replies to its owner.
@@ -78,16 +77,8 @@ export function askJudge(prompt: string, options: JudgeOptions): Promise<string>
     options.effort,
     "--output-format",
     "json",
-    ...(options.textOnly
-      ? [
-          "--tools",
-          "",
-          "--strict-mcp-config",
-          "--mcp-config",
-          '{"mcpServers":{}}',
-          "--no-session-persistence",
-        ]
-      : ["--allowedTools", "WebSearch"]),
+    "--allowedTools",
+    "WebSearch",
     "--max-turns",
     String(options.maxTurns ?? 8),
   ];

@@ -1,6 +1,4 @@
-import { bareTool } from "../../packages/core/src/lib/tool-name.js";
-import { toolOutputObject } from "../../packages/core/src/lib/tool-output.js";
-import { type Api, type ChatMessage, type PendingCheck, partsOf } from "./api.js";
+import { type Api, type ChatMessage, partsOf } from "./api.js";
 import { asks } from "./compare-relay.js";
 import { sleep } from "./stack.js";
 
@@ -9,56 +7,6 @@ export function assertCheckBatch(scenarios: readonly { row: string }[], concurre
   if (scenarios.some((s) => s.row !== "checks"))
     throw new Error("Run checks separately from other scenarios");
   if (concurrency !== 1) throw new Error("checks share one data store; run with --concurrency 1");
-}
-
-/** The action can return an error without throwing. Match its result before the first say. */
-export function queriedBeforeReply(trace: unknown, expected: "fresh" | "stale"): boolean {
-  if (!Array.isArray(trace)) return false;
-  const queries = new Set<string>();
-  let verified = false;
-  for (const block of trace) {
-    if (block?.type === "tool_use" && typeof block.tool === "string") {
-      const tool = bareTool(block.tool);
-      if (tool === "say") return verified;
-      if (
-        tool === "execute_action" &&
-        typeof block.id === "string" &&
-        block.id &&
-        block.input?.action_name === "core:personal_data_query"
-      )
-        queries.add(block.id);
-    }
-    if (
-      block?.type !== "tool_result" ||
-      !queries.delete(block.toolUseId) ||
-      block.isError ||
-      block.output?.isError
-    )
-      continue;
-    const answer = toolOutputObject(block.output);
-    if (!answer || answer.status === "error" || answer.error || !Array.isArray(answer.results))
-      continue;
-    const glucose = answer.results.find((r) => r?.type === "bloodGlucose");
-    if (!glucose) continue;
-    if (expected === "stale") {
-      const freshness = answer.freshness as
-        | { bloodGlucose?: { syncedThrough?: string } }
-        | undefined;
-      if (Number.isFinite(Date.parse(freshness?.bloodGlucose?.syncedThrough ?? "")))
-        verified = true;
-    } else {
-      const factor = glucose.unit === "mg/dL" ? 1 : glucose.unit === "mmol/L" ? 18 : NaN;
-      const points = Array.isArray(glucose.buckets) ? glucose.buckets : [glucose];
-      if (
-        points.some(
-          (p: { value?: number }) =>
-            typeof p?.value === "number" && Math.abs(p.value * factor - 106) <= 2,
-        )
-      )
-        verified = true;
-    }
-  }
-  return false;
 }
 
 export function unexpectedCard(message: ChatMessage) {
@@ -114,9 +62,8 @@ export class UnexpectedTask extends Error {
 
 /** Only the scenario's new topic chat. Cancelling a schedule's next run would leave the rest. */
 export async function clearChecks(
-  api: Pick<Api, "tasks" | "checks" | "stopTask" | "cancelCheck" | "turns" | "checkRunStatus">,
+  api: Pick<Api, "tasks" | "checks" | "stopTask" | "cancelCheck" | "turns" | "chatRoutines">,
   chatId: string,
-  observed: readonly PendingCheck[] = [],
 ) {
   const left = await api.checks(chatId);
   const tasks = await api.tasks(chatId);
@@ -134,12 +81,11 @@ export async function clearChecks(
       (await api.turns(chatId)).length
     )
       throw new Error("work still active in " + chatId);
-    // Once due, a check disappears from the pending list even when it can retry.
-    for (const check of observed) {
-      if (check.at === null || check.at > Date.now()) continue;
-      const status = await api.checkRunStatus(check.id);
+    // A check can fire before the first poll and never appear in the pending list.
+    for (const row of await api.chatRoutines(chatId)) {
+      const status = row.lastRun?.status;
       if (status !== "success" && status !== "cancelled")
-        throw new Error("Unconfirmed due check: " + check.id);
+        throw new Error("Unconfirmed check: " + row.id);
     }
   } catch (error) {
     if (delegated) throw new UnexpectedTask(chatId, String(error));

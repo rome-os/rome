@@ -76,6 +76,7 @@ export interface ScenarioContext {
   /** When the scenario's chat was made, epoch ms. */
   startedAt: number;
   timezone: string;
+  fixtures?: unknown[];
   log: (line: string) => void;
 }
 

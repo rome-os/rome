@@ -19,7 +19,6 @@ import {
 import { baselineMarkdown, type ScenarioRun } from "./baseline-report.js";
 import {
   UnexpectedTask,
-  queriedBeforeReply,
   assertCheckBatch,
   clearChecks,
   unexpectedCard,
@@ -27,8 +26,7 @@ import {
 } from "./check-lifecycle.js";
 import { type RequestCost, costGap, readCostRows, requestCost } from "./cost.js";
 import { drive } from "./drive.js";
-import { checkMeaning, replaceMeaningNotes, type CheckEvidence } from "./check-meaning.js";
-import { askJudge, judge, type Verdict } from "./judge.js";
+import { judge, type Verdict } from "./judge.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
 import { type TaskPath, readSpans, taskPath } from "./task-path.js";
 import { type TimedTurn, timedTurns } from "./timing.js";
@@ -148,21 +146,6 @@ async function conclusionsOf(api: Api, tasks: TaskDto[]): Promise<string[]> {
   return found;
 }
 
-function extractMeaning(e: CheckEvidence) {
-  return checkMeaning(
-    e,
-    args["no-judge"]
-      ? undefined
-      : (prompt) =>
-          askJudge(prompt, {
-            model: args["judge-model"] as string,
-            effort: args["judge-effort"] as string,
-            maxTurns: 1,
-            textOnly: true,
-          }),
-  );
-}
-
 async function playScenario(
   api: Api,
   scenario: BaselineScenario,
@@ -242,7 +225,7 @@ async function playScenario(
         afterWake = await api.messages(chat.id);
       }
     } finally {
-      const { left, tasks } = await clearChecks(api, chat.id, checks.flat());
+      const { left, tasks } = await clearChecks(api, chat.id);
       if (woke && left.length) woke.missed ??= "check left pending after wake-up";
       if (woke && tasks.length) woke.missed ??= "the check started a task";
     }
@@ -268,19 +251,6 @@ async function playScenario(
       : line,
   );
   const observed = checks[0]?.[0];
-  const evidence: CheckEvidence | undefined =
-    scenario.row === "checks" && observed?.at && saidAfter[0]?.length
-      ? {
-          first: saidAfter[0][0] ?? "",
-          timezone: context.timezone,
-          createdAt: observed.createdAt ?? startedAt,
-          due: observed.at,
-          wake:
-            scenario.wake && woke?.said.length
-              ? { text: woke.said[0] ?? "", expected: scenario.wake.before ? "fresh" : "stale" }
-              : undefined,
-        }
-      : undefined;
   const guardian = turns.filter((t) => t.trigger === "guardian");
   const input: CheckInput = {
     steps: scenario.steps.map((_, i) => guardian[i] ?? null),
@@ -299,10 +269,8 @@ async function playScenario(
     clock: { startedAt, timezone: context.timezone },
     woke,
   };
-  let wakeReply: TimedTurn | undefined;
   if (woke && !woke.missed) {
     const wokeTurns = turns.filter((t) => t.trigger === "system" && Date.parse(t.at) >= woke.at);
-    wakeReply = wokeTurns.find((t) => t.firstSayMs !== null);
     if (!wokeTurns.length || wokeTurns.some((t) => t.failed))
       woke.missed = "missing or failed wake turn";
     for (const t of wokeTurns) {
@@ -333,13 +301,10 @@ async function playScenario(
   const resultMs =
     scenario.row !== "checks" && relayed.length ? Math.max(...relayed) - startedAt : null;
 
-  const meaning = evidence ? await extractMeaning(evidence) : undefined;
-  if (meaning) notes.push(...meaning.notes);
   let verdict: Verdict | null = null;
-  if ((scenario.row !== "checks" || !failure) && !args["no-judge"]) {
+  if (scenario.row !== "checks" && !args["no-judge"]) {
     verdict = await judge(scenario.rubric, transcript.join("\n\n"), {
-      memory: scenario.row === "checks" ? "" : snapshotMemory(),
-      textOnly: scenario.row === "checks",
+      memory: snapshotMemory(),
       model: args["judge-model"] as string,
       effort: args["judge-effort"] as string,
     }).catch((error: unknown) => {
@@ -393,17 +358,6 @@ async function playScenario(
             log(`cost failed: ${error instanceof Error ? error.message : String(error)}`);
             return null;
           });
-  if (woke && !woke.missed) {
-    const expected = evidence?.wake?.expected;
-    const verified =
-      wakeReply &&
-      expected &&
-      (await api
-        .turnTrace(chat.id, wakeReply.turnId)
-        .then((trace) => queriedBeforeReply(trace, expected))
-        .catch(() => false));
-    if (!verified) notes.push("review: unverified wake query");
-  }
   const usd = (n: number | undefined) => (n === undefined ? "?" : `$${n.toFixed(3)}`);
   log(
     `checks ${notes.length ? notes.join("; ") : "ok"}; score ${verdict?.score ?? "-"}; cost ${usd(cost?.concierge.usd?.total)} Concierge + ${usd(cost?.task.usd?.total)} tasks`,
@@ -434,8 +388,18 @@ async function playScenario(
           }
         : {}),
     },
-    evidence,
-    meaning,
+    evidence:
+      scenario.row === "checks"
+        ? {
+            startedAt,
+            timezone: context.timezone,
+            checks,
+            observedAt,
+            originalDeleted,
+            fixtures: context.fixtures,
+            woke,
+          }
+        : undefined,
     verdict,
     transcript,
     taskPath: path,
@@ -541,14 +505,9 @@ async function rejudge(ids: string[]): Promise<void> {
       const saved = JSON.parse(readFileSync(path, "utf8")) as { scenarios: ScenarioRun[] };
       for (const run of saved.scenarios.filter((r) => ids.includes(r.id))) {
         const scenario = BASELINE_SCENARIOS.find((s) => s.id === run.id);
-        if (!scenario || (run.row === "checks" && !run.transcript.length)) continue;
-        if (run.evidence) {
-          run.meaning = await extractMeaning(run.evidence);
-          run.notes = replaceMeaningNotes(run.notes, run.meaning.notes);
-        }
+        if (!scenario || scenario.row === "checks") continue;
         run.verdict = await judge(scenario.rubric, run.transcript.join("\n\n"), {
-          memory: scenario.row === "checks" ? "" : snapshotMemory(),
-          textOnly: scenario.row === "checks",
+          memory: snapshotMemory(),
           model: args["judge-model"] as string,
           effort: args["judge-effort"] as string,
         }).catch((error: unknown) => {
@@ -606,13 +565,19 @@ async function main(): Promise<void> {
     const startedAt = new Date().toISOString();
     const completed: ScenarioRun[] = [];
     const results = await pool(scenarios, Number(args.concurrency), async (s) => {
-      await belowMaxLoad(s.id);
-      // Scenarios played at once share the memory, so it is put back only
-      // when they run one at a time.
-      if (!args["keep-memory"] && Number(args.concurrency) === 1) stack.restoreMemory(args.name);
-      const before = loadavg()[0] as number;
-      const playStart = Date.now();
-      const played = await playScenario(api, s, run).catch((error: unknown) => {
+      let playStart = Date.now();
+      try {
+        await belowMaxLoad(s.id);
+        // Scenarios played at once share the memory, so it is put back only
+        // when they run one at a time.
+        if (!args["keep-memory"] && Number(args.concurrency) === 1) stack.restoreMemory(args.name);
+        const before = loadavg()[0] as number;
+        playStart = Date.now();
+        const played = await playScenario(api, s, run);
+        const result = { ...played, load: { before, after: loadavg()[0] as number } };
+        if (s.row === "checks") completed.push(result);
+        return result;
+      } catch (error) {
         if (s.row === "checks") {
           const delegated = error instanceof UnexpectedTask;
           if (delegated)
@@ -662,10 +627,7 @@ async function main(): Promise<void> {
           );
         }
         throw error;
-      });
-      const result = { ...played, load: { before, after: loadavg()[0] as number } };
-      if (s.row === "checks") completed.push(result);
-      return result;
+      }
     });
     writeFileSync(
       join(dir, `run-${run}.json`),

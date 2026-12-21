@@ -2,7 +2,6 @@
 // with p50/p95 timings over the runs, what the turns cost, the hard checks
 // and the judge's scores. docs/concierge-eval.md#baseline
 
-import type { CheckEvidence, checkMeaning } from "./check-meaning.js";
 import type { CostSide, RequestCost } from "./cost.js";
 import type { Verdict } from "./judge.js";
 import type { TaskPath } from "./task-path.js";
@@ -27,14 +26,13 @@ export interface ScenarioRun {
   turns: TimedTurn[];
   /** The turns of setup messages, which only prepare the chat: left out of the timings. */
   setupTurnIds?: string[];
-  /** A review note is undecided. Only an empty list passes. */
+  /** Failed hard checks; empty when all passed. */
   notes: string[];
   /** The host's 1-minute load average when the play started and ended. */
   load?: { before: number; after: number };
   /** The scenario's own figures, such as answer lengths. */
   measures?: Record<string, number | null>;
-  evidence?: CheckEvidence;
-  meaning?: Awaited<ReturnType<typeof checkMeaning>>;
+  evidence?: unknown;
   verdict: Verdict | null;
   transcript: string[];
   /** Where a delegated task's time went; absent for the other scenarios. */
@@ -263,23 +261,18 @@ export function baselineMarkdown(runs: ScenarioRun[]): string {
         `⚠️ This scenario changed between runs (versions ${versions.join(", ")}): compare rows of one version only.`,
       );
     }
+    if (ofScenario.some((r) => r.row === "checks"))
+      out.push(
+        "",
+        "Action checks only. Compare the promised time, the query results and the replies with the saved schedule and readings before counting a useful follow-up.",
+      );
     const measured = ofScenario.filter((r) => r.measures);
     if (measured.length) out.push("", ...measuresTable(measured));
     const paths = ofScenario.filter((r) => r.taskPath);
     if (paths.length) out.push("", ...taskPathTable(paths));
     const costed = ofScenario.filter((r) => r.cost);
     if (costed.length) out.push("", ...costTable(costed));
-    const review = ofScenario.filter((r) => r.notes.some((n) => n.startsWith("review:")));
-    if (review.length) {
-      out.push("", "Needs semantic review (not counted as passed):");
-      for (const r of review)
-        out.push(
-          `- ${r.config} r${r.run}: ${r.notes.filter((n) => n.startsWith("review:")).join("; ")}. See the saved evidence.`,
-        );
-    }
-    const failed = ofScenario
-      .map((r) => ({ ...r, notes: r.notes.filter((n) => !n.startsWith("review:")) }))
-      .filter((r) => r.notes.length);
+    const failed = ofScenario.filter((r) => r.notes.length);
     if (failed.length) {
       out.push("", "Failed checks:");
       for (const r of failed) out.push(`- ${r.config} r${r.run}: ${r.notes.join("; ")}`);

@@ -145,12 +145,30 @@ export class Api {
     return checks;
   }
 
+  private async routineRows() {
+    const rows = await this.call<
+      {
+        id: string;
+        actionName: string;
+        args?: { threadId?: string };
+        trigger: { type: string; date?: string; rrule?: string };
+        lastRun: { status: string } | null;
+      }[]
+    >("GET", "/api/routines");
+    return rows;
+  }
+
+  async chatRoutines(chatId: string) {
+    const rows = await this.routineRows();
+    return rows.filter(
+      (r) => r.actionName === "system:resume_session" && r.args?.threadId === chatId,
+    );
+  }
+
   /** A repeating defer has no recurring flag in the chat list. Only a dated schedule runs once. */
   async observeChecks(chatId: string, originalId?: string) {
     const pending = await this.checks(chatId);
-    const rows = await this.call<
-      { id: string; trigger: { type: string; date?: string; rrule?: string } }[]
-    >("GET", "/api/routines");
+    const rows = await this.routineRows();
     const checks = pending.map((c) => {
       const trigger = rows.find((r) => r.id === c.id)?.trigger;
       return { ...c, oneOff: trigger?.type === "schedule" && !!trigger.date && !trigger.rrule };
@@ -276,17 +294,6 @@ export class Api {
 
   messages(chatId: string): Promise<ChatMessage[]> {
     return this.call("GET", `/api/chat/sessions/${encodeURIComponent(chatId)}/messages`);
-  }
-
-  turnTrace(chatId: string, turnId: string): Promise<unknown> {
-    return this.call(
-      "GET",
-      "/api/sessions/" +
-        encodeURIComponent(chatId) +
-        "/turns/" +
-        encodeURIComponent(turnId) +
-        "/trace.json",
-    );
   }
 
   /** Turns running or queued in a chat; empty when it is quiet. */
