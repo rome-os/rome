@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
@@ -49,7 +57,7 @@ describe("each chat's git identity", () => {
       join(home, ".gitconfig"),
       "[user]\n\tname = Jessie\n\temail = jessie@example.test\n[init]\n\tdefaultBranch = main\n",
     );
-    identities = new ChatGitIdentities(join(home, "rome", "git-identity"));
+    identities = new ChatGitIdentities(join(home, "rome", "git-identity"), {});
     identities.prepare();
     repo = join(home, "repo");
     execFileSync("git", ["init", "-q", repo], { env: { PATH: process.env.PATH, HOME: home } });
@@ -114,6 +122,40 @@ describe("each chat's git identity", () => {
     expect(git(fork, ["config", "--get", "alias.st"])).toBe("status");
     // The source's own turns still name their person.
     expect(commit(source, "From the source").author).toContain("octocat");
+  });
+
+  it("gives the guardian's fork of a member's chat the guardian's identity, whatever the source names later", () => {
+    const source = identities.configFor("webchat:chat-1");
+    identities.write(source, OCTOCAT);
+    const fork = identities.forkConfig(source, "fork-2", { kind: "guardian" });
+    expect(commit(fork, "One").author).toBe("Jessie <jessie@example.test>");
+    identities.write(source, { kind: "rome", why: "several_people" });
+    expect(commit(fork, "Two").author).toBe("Jessie <jessie@example.test>");
+  });
+
+  it("reads the user's own config where git finds it: XDG, or an inherited GIT_CONFIG_GLOBAL", () => {
+    const xdg = join(home, "xdg");
+    mkdirSync(join(xdg, "git"), { recursive: true });
+    writeFileSync(join(xdg, "git", "config"), "[alias]\n\tco = checkout\n");
+    const viaXdg = new ChatGitIdentities(join(home, "rome", "x"), { XDG_CONFIG_HOME: xdg });
+    expect(git(viaXdg.configFor("webchat:chat-1"), ["config", "--get", "alias.co"])).toBe(
+      "checkout",
+    );
+    const own = join(home, "own.gitconfig");
+    writeFileSync(own, "[user]\n\tname = Own\n\temail = own@example.test\n");
+    const viaOwn = new ChatGitIdentities(join(home, "rome", "o"), { GIT_CONFIG_GLOBAL: own });
+    expect(commit(viaOwn.configFor("webchat:chat-1"), "Mine").author).toBe(
+      "Own <own@example.test>",
+    );
+  });
+
+  it("never includes a chat's own config, as when Rome was started from a chat's shell", () => {
+    const root = join(home, "rome", "s");
+    const first = new ChatGitIdentities(root, {}).configFor("webchat:chat-1");
+    const again = new ChatGitIdentities(root, { GIT_CONFIG_GLOBAL: first });
+    const config = again.configFor("webchat:chat-2");
+    expect(readFileSync(config, "utf8")).not.toContain(first);
+    expect(commit(config, "Fine").author).toBe("Jessie <jessie@example.test>");
   });
 
   it("writes only into a chat config it made", () => {

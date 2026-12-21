@@ -46,22 +46,10 @@ export interface SessionOpeningDeps {
    *  its own connection kind, which holds only where no connection kind has a second channel. */
   connectionKindOfChannel?: ConnectionKindOfChannel;
   /** The global git config of the chat with this continuity key, which Rome
-   *  rewrites for each turn's author. Absent, the tools read the user's own. */
+   *  rewrites for each turn's author. It never throws: a config it could not
+   *  make yet is made, or fails the turn, when the turn names its author.
+   *  Absent, the tools read the user's own. */
   gitConfigFor?: (continuityKey: string) => string;
-}
-
-/** The chat's global git config, or undefined when Rome could not make one:
- *  the chat then reads the user's own, as before Rome named authors. */
-function gitConfigOf(deps: SessionOpeningDeps, continuityKey: string): string | undefined {
-  if (!deps.gitConfigFor) return undefined;
-  try {
-    return deps.gitConfigFor(continuityKey);
-  } catch (error) {
-    log.warn("could not make a chat's git config", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return undefined;
-  }
 }
 
 /** What an opener states for the session it opens under `continuityKey`. */
@@ -88,7 +76,7 @@ export function sessionOpeningFor(deps: SessionOpeningDeps): SessionOpeningFor {
         openingChannel,
       });
     }
-    const gitConfig = gitConfigOf(deps, continuityKey);
+    const gitConfig = deps.gitConfigFor?.(continuityKey);
     return {
       drawsCards:
         !!openingChannel && surfaceOf(deps.channelSurface, openingChannel).interactiveCards,

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "@rstest/core";
@@ -39,13 +39,13 @@ describe("an exact fork's tools' environment", () => {
 
   it("names the person the fork acts for, never the source's", async () => {
     const credit = wired();
-    const source = credit.gitConfigFor!("webchat:chat-1");
-    await credit.turnActs!({
+    const source = credit.gitConfigFor("webchat:chat-1");
+    await credit.turnActs({
       toolEnv: { GIT_CONFIG_GLOBAL: source },
       actor: { kind: "visitor", accountId: "alice" },
       severalPeople: false,
     });
-    const env = await credit.forkToolEnv!({
+    const env = await credit.forkToolEnv({
       toolEnv: { ROME_CHANNEL: "webchat", GIT_CONFIG_GLOBAL: source },
       forkSessionId: "fork-1",
       actor: { kind: "visitor", accountId: "bob" },
@@ -59,21 +59,37 @@ describe("an exact fork's tools' environment", () => {
 
   it("writes a chat's author file only when its author changes", async () => {
     const credit = wired();
-    const config = credit.gitConfigFor!("webchat:chat-2");
+    const config = credit.gitConfigFor("webchat:chat-2");
     const author = join(config, "..", "author");
     const turn = { toolEnv: { GIT_CONFIG_GLOBAL: config }, severalPeople: false };
-    await credit.turnActs!({ ...turn, actor: { kind: "visitor", accountId: "alice" } });
+    await credit.turnActs({ ...turn, actor: { kind: "visitor", accountId: "alice" } });
     const old = new Date("2026-01-01T00:00:00Z");
     utimesSync(author, old, old);
-    await credit.turnActs!({ ...turn, actor: { kind: "visitor", accountId: "alice" } });
+    await credit.turnActs({ ...turn, actor: { kind: "visitor", accountId: "alice" } });
     expect(statSync(author).mtime.getTime()).toBe(old.getTime());
-    await credit.turnActs!({ ...turn, actor: { kind: "visitor", accountId: "bob" } });
+    await credit.turnActs({ ...turn, actor: { kind: "visitor", accountId: "bob" } });
     expect(readFileSync(author, "utf8")).toContain("bob");
+  });
+
+  it("fails the turn, never falls back to the guardian, when a chat's config cannot be made", async () => {
+    const credit = wired();
+    // A file where the chats' folder would go: nothing can be made under it.
+    rmSync(join(root, "chats"), { recursive: true });
+    writeFileSync(join(root, "chats"), "");
+    const config = credit.gitConfigFor("webchat:chat-3");
+    expect(config.startsWith(join(root, "chats"))).toBe(true);
+    await expect(
+      credit.turnActs({
+        toolEnv: { GIT_CONFIG_GLOBAL: config },
+        actor: { kind: "visitor", accountId: "alice" },
+        severalPeople: false,
+      }),
+    ).rejects.toThrow();
   });
 
   it("leaves an environment with no chat config of Rome's as it is", async () => {
     const credit = wired();
-    const env = await credit.forkToolEnv!({
+    const env = await credit.forkToolEnv({
       toolEnv: { GIT_CONFIG_GLOBAL: "/home/x/.gitconfig" },
       forkSessionId: "fork-1",
     });

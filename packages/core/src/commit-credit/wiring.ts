@@ -40,13 +40,12 @@ export interface CommitCreditDeps {
 }
 
 export interface CommitCredit {
-  /** Each chat's global git config. Absent when Rome could not write its
-   *  folder: the chats then read the user's own config, as before. */
-  gitConfigFor?: (continuityKey: string) => string;
-  turnActs?: (event: TurnActsEvent) => Promise<void>;
+  /** Each chat's global git config. */
+  gitConfigFor: (continuityKey: string) => string;
+  turnActs: (event: TurnActsEvent) => Promise<void>;
   /** An exact fork's tools' environment: its own git config, naming who the
    *  fork acts for, in place of its source's. */
-  forkToolEnv?: (input: {
+  forkToolEnv: (input: {
     toolEnv: Readonly<Record<string, string | undefined>>;
     forkSessionId: string;
     actor?: TurnActor;
@@ -57,13 +56,13 @@ export interface CommitCredit {
 
 export function commitCredit(deps: CommitCreditDeps): CommitCredit {
   const identities = new ChatGitIdentities(deps.root);
-  let ready = false;
   try {
     identities.prepare();
     identities.prune(IDLE_CHAT_GIT_MS);
-    ready = true;
   } catch (error) {
-    log.warn("could not make the chats' git config folder; commits keep this Rome's own identity", {
+    // Each chat tries again, and a turn whose author cannot be written fails:
+    // a member's commit never falls back to the guardian's identity.
+    log.warn("could not make the chats' git config folder", {
       error: error instanceof Error ? error.message : String(error),
     });
   }
@@ -90,21 +89,28 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
   );
 
   return {
-    ...(ready
-      ? {
-          gitConfigFor: (continuityKey: string) => identities.configFor(continuityKey),
-          turnActs: write,
-          forkToolEnv: async ({ toolEnv, forkSessionId, actor }) => {
-            const source = toolEnv.GIT_CONFIG_GLOBAL;
-            if (!source || !identities.owns(source)) return { ...toolEnv };
-            const author = await authorOf(actor, false).catch(
-              (): CommitAuthor => ({ kind: "rome", why: "no_person" }),
-            );
-            const config = identities.forkConfig(source, forkSessionId, author);
-            return { ...toolEnv, GIT_CONFIG_GLOBAL: config };
-          },
-        }
-      : {}),
+    // A config that cannot be made yet is still the chat's: the turn's
+    // own write makes it, or fails the turn.
+    gitConfigFor: (continuityKey: string) => {
+      try {
+        return identities.configFor(continuityKey);
+      } catch (error) {
+        log.warn("could not make a chat's git config yet", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return identities.configPath(continuityKey);
+      }
+    },
+    turnActs: write,
+    forkToolEnv: async ({ toolEnv, forkSessionId, actor }) => {
+      const source = toolEnv.GIT_CONFIG_GLOBAL;
+      if (!source || !identities.owns(source)) return { ...toolEnv };
+      const author = await authorOf(actor, false).catch(
+        (): CommitAuthor => ({ kind: "rome", why: "no_person" }),
+      );
+      const config = identities.forkConfig(source, forkSessionId, author);
+      return { ...toolEnv, GIT_CONFIG_GLOBAL: config };
+    },
     routes: teamGitHubRoutes({
       cloud: deps.cloud,
       accounts: deps.accounts,
@@ -114,7 +120,7 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
       origin: deps.origin,
     }),
     async tools(context) {
-      if (!ready || !(await deps.hasMembers().catch(() => false))) return [];
+      if (!(await deps.hasMembers().catch(() => false))) return [];
       return commitCreditTools({
         authorOf: async () =>
           named.get(identities.configPath(context.channelThreadKey)) ??

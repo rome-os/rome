@@ -1727,7 +1727,7 @@ async function main() {
   const openingFor = sessionOpeningFor({
     channelSurface,
     connectionKindOfChannel,
-    ...(commitCreditWired.gitConfigFor ? { gitConfigFor: commitCreditWired.gitConfigFor } : {}),
+    gitConfigFor: commitCreditWired.gitConfigFor,
   });
   const turnTiers = drizzleTurnTiers(db);
   const agentSessionManager = createSessions(
@@ -1778,8 +1778,8 @@ async function main() {
       subagentSessions: (manager, parentLink, inherited) =>
         subagentSessions(manager, parentLink, webchatRepo, inherited),
       turnMiddleware,
-      ...(commitCreditWired.turnActs ? { turnActs: commitCreditWired.turnActs } : {}),
-      ...(commitCreditWired.forkToolEnv ? { forkToolEnv: commitCreditWired.forkToolEnv } : {}),
+      turnActs: commitCreditWired.turnActs,
+      forkToolEnv: commitCreditWired.forkToolEnv,
       sessionSettings: new ChatSessionSettings({
         webchatRepo,
         follow: (saved) =>

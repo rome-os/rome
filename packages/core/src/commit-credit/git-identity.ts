@@ -11,6 +11,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
@@ -71,15 +72,27 @@ export function authorFileText(author: CommitAuthor): string {
   return `${lines.join("\n")}\n`;
 }
 
+/**
+ * The user's own global git config, as git finds it for Rome's process: the
+ * file `GIT_CONFIG_GLOBAL` names, else the XDG one and `~/.gitconfig`, which
+ * git reads in that order.
+ */
+export function userGlobalConfigs(env: NodeJS.ProcessEnv): string[] {
+  if (env.GIT_CONFIG_GLOBAL) return [env.GIT_CONFIG_GLOBAL];
+  const xdg = env.XDG_CONFIG_HOME
+    ? join(env.XDG_CONFIG_HOME, "git", "config")
+    : "~/.config/git/config";
+  return [xdg, "~/.gitconfig"];
+}
+
 /** The chat's global config's text: the user's own config, then Rome's author file. */
-function sessionConfigText(authorFile: string): string {
+function sessionConfigText(authorFile: string, userConfigs: readonly string[]): string {
   return [
     "# The global git config of one Rome chat. `git config --global` writes here,",
     "# and what it writes stays. The last include is Rome's: who this turn's",
     "# commits name.",
     "[include]",
-    "\tpath = ~/.config/git/config",
-    "\tpath = ~/.gitconfig",
+    ...userConfigs.map((path) => `\tpath = ${quoted(path)}`),
     `\tpath = ${quoted(authorFile)}`,
     "",
   ].join("\n");
@@ -101,9 +114,16 @@ const CONFIG_FILE = "config";
  */
 export class ChatGitIdentities {
   private readonly chatsDir: string;
+  private readonly userConfigs: readonly string[];
 
-  constructor(root: string) {
+  constructor(root: string, env: NodeJS.ProcessEnv = process.env) {
     this.chatsDir = join(root, "chats");
+    // A Rome started from one of its own chats' shells inherits that chat's
+    // config, which must not include itself.
+    const inherited = env.GIT_CONFIG_GLOBAL;
+    this.userConfigs = userGlobalConfigs(
+      inherited && this.owns(inherited) ? { ...env, GIT_CONFIG_GLOBAL: undefined } : env,
+    );
   }
 
   /** Makes the folder the chats' configs go in, once at boot. */
@@ -123,15 +143,16 @@ export class ChatGitIdentities {
     if (!existsSync(config) || !existsSync(author)) {
       mkdirSync(dir, { recursive: true });
       if (!existsSync(author)) writeWhole(author, authorFileText({ kind: "guardian" }));
-      if (!existsSync(config)) writeWhole(config, sessionConfigText(author));
+      if (!existsSync(config)) writeWhole(config, sessionConfigText(author, this.userConfigs));
     }
     return config;
   }
 
   /**
    * The global config of exact fork `forkSessionId` of the chat whose config
-   * is `source`: the source's, with what the source's shell wrote, then the
-   * fork's own author file, which names `author`.
+   * is `source`: a copy of the source's, with what its shell wrote, whose
+   * last include is the fork's own author file, which names `author`. Never
+   * the source's author file, which names whoever the source's turns act for.
    */
   forkConfig(source: string, forkSessionId: string, author: CommitAuthor): string {
     const config = this.configPath(`fork:${forkSessionId}`);
@@ -139,16 +160,19 @@ export class ChatGitIdentities {
     mkdirSync(dir, { recursive: true });
     const authorFile = join(dir, AUTHOR_FILE);
     writeWhole(authorFile, authorFileText(author));
+    const sourceAuthor = `\tpath = ${quoted(join(dirname(resolve(source)), AUTHOR_FILE))}`;
+    const forkAuthor = `\tpath = ${quoted(authorFile)}`;
+    let text: string;
+    try {
+      text = readFileSync(source, "utf8");
+    } catch {
+      text = "";
+    }
     writeWhole(
       config,
-      [
-        "# The global git config of a fork of a Rome chat: its source's, then the",
-        "# fork's own author file.",
-        "[include]",
-        `\tpath = ${quoted(resolve(source))}`,
-        `\tpath = ${quoted(authorFile)}`,
-        "",
-      ].join("\n"),
+      text.includes(sourceAuthor)
+        ? text.replace(sourceAuthor, () => forkAuthor)
+        : sessionConfigText(authorFile, this.userConfigs),
     );
     return config;
   }
@@ -178,7 +202,9 @@ export class ChatGitIdentities {
     const dir = dirname(resolve(config));
     mkdirSync(dir, { recursive: true });
     writeWhole(join(dir, AUTHOR_FILE), authorFileText(author));
-    if (!existsSync(config)) writeWhole(config, sessionConfigText(join(dir, AUTHOR_FILE)));
+    if (!existsSync(config)) {
+      writeWhole(config, sessionConfigText(join(dir, AUTHOR_FILE), this.userConfigs));
+    }
   }
 
   /** Removes the folders of chats whose author file no turn wrote for `maxAgeMs`. */

@@ -53,7 +53,7 @@ describe("sessionOpeningFor", () => {
     });
   });
 
-  it("gives each conversation's tools its own git config, and none when Rome made none", async () => {
+  it("gives each conversation's tools its own git config", async () => {
     const withGit = sessionOpeningFor({
       channelSurface: surfaces,
       gitConfigFor: (key) => `/rome/git/${key}/config`,
@@ -62,12 +62,5 @@ describe("sessionOpeningFor", () => {
       ROME_CHANNEL: "webchat",
       GIT_CONFIG_GLOBAL: "/rome/git/webchat:chat-1/config",
     });
-    const failing = sessionOpeningFor({
-      channelSurface: surfaces,
-      gitConfigFor: () => {
-        throw new Error("read-only disk");
-      },
-    });
-    expect((await failing("webchat:chat-1")).toolEnv).toEqual({ ROME_CHANNEL: "webchat" });
   });
 });
