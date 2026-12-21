@@ -306,6 +306,12 @@ export class ConnectionRegistry {
     }
   }
 
+  /** Whether Rome is stopping: commands are refused, and a turn starts no
+   *  new work. */
+  isStopping(): boolean {
+    return this.stopping;
+  }
+
   capabilitiesMayActivate(): boolean {
     return !this.capabilityActivationPaused;
   }
@@ -969,10 +975,13 @@ class ConnectionImpl implements Connection {
   }
 
   /** Runs `actions` in order. An action that throws is logged: the state it
-   *  follows is saved, and boot brings its capabilities up again. */
+   *  follows is saved, and boot brings its capabilities up again. While Rome
+   *  stops, only stopping runs: work started then would outlive the mailbox,
+   *  and the next boot starts what the saved state needs. */
   private run(actions: readonly Action[]): Promise<void> | undefined {
     let renewing: Promise<void> | undefined;
     for (const action of actions) {
+      if (this.registry.isStopping() && action.type !== "stop-capabilities") continue;
       try {
         if (action.type === "start-capabilities") this.reconcile();
         else if (action.type === "activate-capabilities") this.activateAvailableCapabilities();
@@ -1097,14 +1106,24 @@ class ConnectionImpl implements Connection {
   }
 
   /** In a turn: a capability built on the credential `ticket` rotated its
-   *  material. Saved in place: no capability is rebuilt. */
+   *  material. Saved in place: no running capability is rebuilt. */
   private async rotate(ticket: number, material: SecretRecord): Promise<void> {
     await this.handle(
       { type: "rotated", ticket },
       {
         "save-material": async () => {
-          const next: Credential = { material, expiresAt: this.cred?.expiresAt ?? "never" };
-          await this.replaceGrant((current) => ({ ...current, credential: toPersisted(next) }));
+          let next: Credential | undefined;
+          // A broken grant holds no live credential: its expiry is the stored one.
+          await this.replaceGrant((current) => {
+            const expiresAt = this.cred?.expiresAt ?? current.credential?.expiresAt ?? "never";
+            next = { material, expiresAt };
+            return {
+              ...current,
+              state: "authorized",
+              degraded: undefined,
+              credential: toPersisted(next),
+            };
+          });
           this.cred = next;
         },
       },

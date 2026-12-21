@@ -36,14 +36,16 @@ It decides what a connection does when a guardian grants or disconnects it, when
   | tick, due | drop | → renewing (new R), renew beside the mailbox | drop | drop | drop |
   | rejected (current C) | drop | → renewing (new R), renew | drop | drop | drop |
   | renewal answer: renewed (current R) | drop | drop | save → working (new C), restart capabilities; save fails → working (old C) | drop | drop |
-  | renewal answer: refused (current R) | drop | drop | save broken → broken, stop capabilities; save fails → working (old C) | drop | drop |
+  | renewal answer: refused (current R) | drop | drop | save broken → broken (same C), stop capabilities; save fails → working (old C) | drop | drop |
   | renewal answer: unavailable (current R) | drop | drop | → working (old C) | drop | drop |
-  | rotated (current C) | drop | save material, stay | save material → working (same C) | drop | drop |
+  | rotated (current C) | drop | save material, stay | save material → working (same C) | save material → working (same C), start capabilities | drop |
   | disconnect done (current D) | drop | drop | drop | drop | delete; delete fails → rerun disconnect operation (same D) |
 
   Whether a grant reaches another account is read from the kind's profile before the message reaches the machine, so `registry-account-guard.test.ts` checks that row.
 
-  Rotation ends a running renewal because that renewal's answer would overwrite the new material; it keeps the credential's ticket because the capability that rotated keeps running on it. A renewal tries again after 1, 2 and 4 s while the platform cannot answer, and counts as unavailable after that or after 30 s. Any other refusal, including one before the credential expires, breaks the connection.
+  While Rome stops, a message is still decided and written, but its cell starts nothing: no renewal, capability or disconnect operation. The next boot starts what the saved state needs.
+
+  Rotation ends a running renewal because that renewal's answer would overwrite the new material; in broken it undoes a break that a renewal racing the rotation caused, since the platform holds the rotated material; it keeps the credential's ticket because the capability that rotated keeps running on it. A renewal tries again after 1, 2 and 4 s while the platform cannot answer, and counts as unavailable after that or after 30 s. Any other refusal, including one before the credential expires, breaks the connection.
 
 - **Memory is never newer than the store, and the store never newer than the platform.** A write that fails means nothing happened.
 - **Any request to a platform may get no answer.** A connection never waits for one to decide what to do next.

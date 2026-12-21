@@ -14,7 +14,7 @@ const STATES: Record<Phase, MachineState> = {
   unauthorized: { phase: "unauthorized" },
   working: { phase: "working", credential: 1 },
   renewing: { phase: "renewing", credential: 1, renewal: 2 },
-  broken: { phase: "broken" },
+  broken: { phase: "broken", credential: 1 },
   disconnecting: { phase: "disconnecting", disconnect: 3 },
 };
 
@@ -150,7 +150,7 @@ const TABLE: Row[] = [
       working: dropped("working"),
       renewing: {
         write: "save-broken",
-        next: { phase: "broken" },
+        next: { phase: "broken", credential: 1 },
         onWriteFailed: noAnswer,
         actions: [{ type: "stop-capabilities" }],
         reply: "done",
@@ -188,7 +188,12 @@ const TABLE: Row[] = [
       unauthorized: dropped("unauthorized"),
       working: { write: "save-material", next: noAnswer, actions: [], reply: "done" },
       renewing: { write: "save-material", next: noAnswer, actions: [], reply: "done" },
-      broken: dropped("broken"),
+      broken: {
+        write: "save-material",
+        next: noAnswer,
+        actions: [{ type: "start-capabilities" }],
+        reply: "done",
+      },
       disconnecting: dropped("disconnecting"),
     },
   ],

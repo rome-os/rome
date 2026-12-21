@@ -11,7 +11,7 @@ import { DrizzleConnectionsRepository } from "./repository-db.js";
 import type { ConnectionsRepository } from "./repository.js";
 import { ConnectionRegistry } from "./registry.js";
 import { makePasteTalk } from "./test-fixtures.js";
-import type { Credential, GrantCustody } from "./types.js";
+import type { Credential, GrantCustody, RuntimeKit } from "./types.js";
 
 // A macrotask flush: lets the queued mutation bodies (which run on microtasks
 // off the promise chain) reach their first awaited ledger write before we act.
@@ -178,5 +178,90 @@ describe("work beside the mailbox: a renewal holds up no turn", () => {
     answer({ material: { token: "later" }, expiresAt: "never" });
     await flush();
     await expect(ledger.grantOf(conn.id)).resolves.toBeNull();
+  });
+});
+
+describe("stopping: Rome finishes what runs and starts nothing", () => {
+  it("starts no renewal for a timed check handled while capabilities drain", async () => {
+    const fx = makePasteTalk();
+    let drained!: () => void;
+    const draining = new Promise<void>((resolve) => {
+      drained = resolve;
+    });
+    let asked = 0;
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({
+      ...fx.descriptor,
+      auth: {
+        ...fx.descriptor.auth,
+        renew: async () => {
+          asked += 1;
+          return { material: { token: "renewed" }, expiresAt: "never" };
+        },
+      },
+      capabilities: {
+        talker: {
+          build: (cred) => ({ ...fx.talkerFactory.build(cred), stop: () => draining }),
+        },
+      },
+    });
+    const conn = await registry.connect("fake-telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+      material: { token: "expiring" },
+      expiresAt: new Date(Date.now() + 1_000),
+    });
+
+    const stopped = registry.stopAll();
+    await flush();
+    await registry.renewExpiring(60_000);
+    drained();
+    await stopped;
+
+    expect(asked).toBe(0);
+  });
+});
+
+describe("rotation: the platform holds the material a capability rotated", () => {
+  it("brings back a grant a racing renewal broke, with the rotated material", async () => {
+    const fx = makePasteTalk();
+    let kit: RuntimeKit | undefined;
+    const ledger = makeLedger();
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...fx.descriptor,
+      auth: {
+        ...fx.descriptor.auth,
+        renew: async () => {
+          throw new Error("invalid_grant");
+        },
+      },
+      capabilities: {
+        talker: {
+          build: (cred, k) => {
+            kit = k;
+            return fx.talkerFactory.build(cred);
+          },
+        },
+      },
+    });
+    const conn = await registry.connect("fake-telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+      material: { token: "old" },
+      expiresAt: new Date(Date.now() + 1_000),
+    });
+    await registry.renewExpiring(60_000);
+    expect(conn.auth.grants().bot).toBe("degraded");
+
+    await kit!.persist({ token: "rotated" });
+
+    expect(conn.auth.grants().bot).toBe("authorized");
+    expect(fx.talkerFactory.instances).toHaveLength(2);
+    expect(fx.talkerFactory.instances.at(-1)?.state.starts[0]?.cred.material).toEqual({
+      token: "rotated",
+    });
+    expect(await ledger.grantOf(conn.id)).toMatchObject({
+      state: "authorized",
+      credential: { material: { kind: "inline", record: { token: "rotated" } } },
+    });
   });
 });
