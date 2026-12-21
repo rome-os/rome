@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { AccountLink } from "@rome/api-types/account-agents";
-import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import {
@@ -30,11 +29,9 @@ import {
   listedAccountCard,
   listsAccounts,
   type ConnectionView,
-  composioCard,
 } from "@/lib/connection-cards";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
 import { type Account, type ApiConnection, type Kind } from "@/lib/connections-api";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 
 /** A kind's mark, as core names its icon. */
 export function KindBadge({ kind, className }: { kind: Kind; className?: string }) {
@@ -232,7 +229,6 @@ function AccountRow({
 export function KindDetailPane({
   view,
   connections,
-  composio,
   backLabel,
   notice,
   onClose,
@@ -243,7 +239,6 @@ export function KindDetailPane({
 }: {
   view: ConnectionView;
   connections: readonly ApiConnection[];
-  composio: ComposioCliStatus | null;
   backLabel: string;
   /** Shown above the detail, such as the Shopify store to finish connecting. */
   notice?: ReactNode;
@@ -283,7 +278,6 @@ export function KindDetailPane({
           key={card.route}
           card={card}
           addStart={account ? null : addStart}
-          composio={composio}
           onRefresh={onRefresh}
           onFlash={onFlash}
           onOpenAccount={onOpenAccount}
@@ -298,42 +292,6 @@ export function KindDetailPane({
           onOpenAccount={onOpenAccount}
         />
       )}
-    </DetailPane>
-  );
-}
-
-/** Composio's own detail: its sign-in, which every Composio service rides on. */
-export function ComposioDetailPane({
-  composio,
-  backLabel,
-  onClose,
-  onRefresh,
-  onFlash,
-}: {
-  composio: ComposioCliStatus | null;
-  backLabel: string;
-  onClose: () => void;
-  onRefresh: () => void;
-  onFlash: (message: string) => void;
-}) {
-  return (
-    <DetailPane
-      label="Composio"
-      backLabel={backLabel}
-      onClose={onClose}
-      mark={<ConnectionBrandBadge connection="composio" />}
-      status={
-        <StatusIndicator
-          status={connectionStatus(composio?.loggedIn ? { state: "working" } : null)}
-        />
-      }
-    >
-      <ConnectionDetailBody
-        card={composioCard(composio)}
-        composio={composio}
-        onRefresh={onRefresh}
-        onFlash={onFlash}
-      />
     </DetailPane>
   );
 }

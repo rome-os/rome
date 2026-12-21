@@ -12,12 +12,17 @@ const calendar = { toolkit: "googlecalendar", label: "Google Calendar" };
 let close = () => {};
 afterEach(() => close());
 
-function env() {
+function env(
+  accounts: () => unknown = () => ({
+    ready: true,
+    accounts: [{ toolkit: "googlecalendar", status: "ACTIVE" }],
+  }),
+) {
   const opened = connectorDb();
   close = opened.close;
   const mailboxes: Record<string, unknown>[] = [];
   const runAction = fakeCoreComposio({
-    accounts: () => ({ ready: true, accounts: [{ toolkit: "googlecalendar", status: "ACTIVE" }] }),
+    accounts,
     // The calendar trigger is armed already.
     triggers: () => ({
       triggers: [
@@ -59,6 +64,17 @@ describe("arming Composio triggers", () => {
         depositSecret: await ensureComposioDepositSecret({ db }),
       },
     ]);
+  });
+
+  it("says why the accounts could not be read, not that none is connected", async () => {
+    const { watch } = env(() => ({
+      ready: false,
+      reason: "This Rome is not linked to Rome Cloud.",
+    }));
+    expect(await watch.composio.ensureTriggers(calendar, [CALENDAR_STARTING_SOON], true)).toEqual({
+      ok: false,
+      error: "This Rome is not linked to Rome Cloud.",
+    });
   });
 
   it("changes nothing on a check", async () => {

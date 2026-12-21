@@ -55,11 +55,12 @@ describe("connector_event_ensure action", () => {
       eventName: "provider:event:googlecalendar.googlecalendar_event_starting_soon_trigger",
       filter: [],
     });
-    // Core answers this deps' Composio call with an error, so no account is
-    // found and no trigger is armed.
+    // Core answers this deps' Composio call with an error, so no trigger is
+    // armed, and the result says what core said rather than that no account
+    // is connected.
     expect(result).toEqual({
       status: "error",
-      error: expect.stringMatching(/^No .*Calendar account is connected\.$/),
+      error: "github_app_not_connected: GitHub is not connected by repository.",
     });
   });
 

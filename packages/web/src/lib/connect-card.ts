@@ -13,7 +13,6 @@ import type { PlatformPage } from "@/lib/external-page";
 export const CONNECT_POLL_INTERVAL_MS = 2500;
 /** About two minutes for the guardian to finish in the tab that opened. */
 export const CONNECT_POLL_ATTEMPTS = 48;
-const LOGIN_ATTEMPT_MS = CONNECT_POLL_INTERVAL_MS * CONNECT_POLL_ATTEMPTS;
 
 /** Where a connect entry that needs the guardian's own page sends them. */
 export const SETTINGS_CONNECTIONS_PATH = "/settings/connections";
@@ -59,43 +58,10 @@ async function call(
 }
 
 /** The link a start call answers: the connector app says `authorizationUrl`, the entry's contract `redirectUrl`. */
-const linkOf = (body: Record<string, unknown>) =>
-  webUrl(body.authorizationUrl ?? body.redirectUrl ?? body.loginUrl);
+const linkOf = (body: Record<string, unknown>) => webUrl(body.authorizationUrl ?? body.redirectUrl);
 
 const errorOf = (body: Record<string, unknown>, fallback: string) =>
   typeof body.message === "string" && body.message ? body.message : fallback;
-
-/**
- * Signs the guardian in to the service's broker when the entry says it needs
- * that first. The sign-in answers a link and a key; the key's completion call
- * waits for the guardian to finish in the tab, so it is asked again while it
- * says they have not.
- */
-async function signIn(
-  login: { method: string; path: string },
-  tab: PlatformPage | null,
-  signal: AbortSignal,
-): Promise<void> {
-  const start = apiPath(login.path);
-  if (!start) throw new Error("This sign-in cannot start here");
-  const started = await call(login.method, start);
-  const url = linkOf(started.body);
-  if (!started.ok || !url) throw new Error(errorOf(started.body, "Sign-in did not start"));
-  tab?.go(url);
-  const cliKey = started.body.cliKey;
-  if (typeof cliKey !== "string") return;
-  const complete = start.replace(/\/start$/, "/complete");
-  const deadline = Date.now() + LOGIN_ATTEMPT_MS;
-  while (!signal.aborted && Date.now() < deadline) {
-    const done = await call("POST", complete, { cliKey });
-    if (done.ok) return;
-    if (done.body.error !== "login_not_authorized") {
-      throw new Error(errorOf(done.body, "Sign-in failed"));
-    }
-    await sleep(1000);
-  }
-  throw new Error("Sign-in timed out");
-}
 
 export type StartResult = { kind: "waiting" } | { kind: "connected" };
 
@@ -108,11 +74,9 @@ export type StartResult = { kind: "waiting" } | { kind: "connected" };
 export async function startConnect(
   connect: ConciergeConnectEntry,
   tab: PlatformPage | null,
-  signal: AbortSignal,
 ): Promise<StartResult> {
   switch (connect.kind) {
     case "composio": {
-      if (connect.needsLogin) await signIn(connect.login, tab, signal);
       const path = apiPath(connect.path);
       if (!path) throw new Error("This connection cannot start here");
       const started = await call(connect.method, path, connect.body);

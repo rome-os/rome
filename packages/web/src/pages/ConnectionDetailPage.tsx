@@ -6,22 +6,17 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSettingsBack } from "@/hooks/use-settings-back";
-import { ComposioDetailPane, KindDetailPane } from "@/components/connections/kind-detail";
+import { KindDetailPane } from "@/components/connections/kind-detail";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
-import {
-  connectionsRefreshInterval,
-  fetchComposioStatus,
-  fetchConnectionsView,
-} from "@/lib/connections-api";
+import { connectionsRefreshInterval, fetchConnectionsView } from "@/lib/connections-api";
 import { useActiveLocale } from "@/hooks/use-active-locale";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 import { Measure, Page, Section } from "@rome-os/ui/page";
 
 /**
  * A kind's Connection detail page (`/settings/connections/:serviceId`), or one
  * account's, where its kind lists several.
  *
- * Self-loads `GET /api/connections` (plus the Composio account status), and
+ * Self-loads `GET /api/connections`, and
  * resolves `:serviceId` as a kind, or an account by its id
  * (`resolveRoute`). An older route (a channel id, or GitHub's whole-account
  * way) redirects to the kind that holds it, and an unmatched one back to the
@@ -34,9 +29,6 @@ const BACK_TO_LIST = "/settings/connections";
 const SHOPIFY_SHOP_DOMAIN = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 
 const CONNECTIONS_QUERY_KEY = ["connection-detail", "connections"] as const;
-/** Composio's own detail, beside the kinds' routes. */
-const COMPOSIO_ROUTE = "composio";
-const COMPOSIO_QUERY_KEY = ["connection-detail", "composio"] as const;
 
 // Each read names the language the dashboard shows, which core writes each
 // kind's `about` in, so switching it reads them again.
@@ -50,14 +42,6 @@ function useConnections(language: string) {
   });
 }
 
-function useComposioStatus(language: string) {
-  return useQuery<ComposioCliStatus | null>({
-    queryKey: [...COMPOSIO_QUERY_KEY, language],
-    queryFn: () => fetchComposioStatus(language),
-    placeholderData: (previous) => previous,
-  });
-}
-
 export default function ConnectionDetailPage() {
   const { serviceId } = useParams<{ serviceId: string }>();
   const [searchParams] = useSearchParams();
@@ -65,9 +49,8 @@ export default function ConnectionDetailPage() {
 
   const language = useActiveLocale();
   const connectionsQuery = useConnections(language);
-  const composioQuery = useComposioStatus(language);
 
-  const loading = connectionsQuery.isLoading || composioQuery.isLoading;
+  const loading = connectionsQuery.isLoading;
   const backToList = () => navigate(BACK_TO_LIST);
   // Registered here as well as by the pane, which is absent while loading or
   // after a failed load, so Escape steps back in those states too.
@@ -75,7 +58,6 @@ export default function ConnectionDetailPage() {
 
   const refresh = () => {
     void connectionsQuery.refetch();
-    void composioQuery.refetch();
   };
   const flash = (message: string) => toast(message);
   // A freshly added account has no card until the list refetches; navigating
@@ -122,27 +104,12 @@ export default function ConnectionDetailPage() {
     );
   }
 
-  const composio = composioQuery.data ?? null;
   const kinds = connectionsQuery.data?.kinds ?? [];
   const connections = connectionsQuery.data?.connections ?? [];
   // The guardian's own Telegram account had this route when it showed on the
   // Telegram bot's card.
   const requested = serviceId === "telegram-user" ? "telegram_user" : serviceId;
   const view = requested ? resolveRoute(kinds, connections, requested) : null;
-
-  if (serviceId === COMPOSIO_ROUTE) {
-    return (
-      <Page>
-        <ComposioDetailPane
-          composio={composio}
-          backLabel="Connections"
-          onClose={backToList}
-          onRefresh={refresh}
-          onFlash={flash}
-        />
-      </Page>
-    );
-  }
 
   // Unknown / unmatched route — back to the list.
   if (!view) {
@@ -173,7 +140,6 @@ export default function ConnectionDetailPage() {
         key={route}
         view={view}
         connections={connections}
-        composio={composio}
         backLabel="Connections"
         notice={
           shopToConnect ? (

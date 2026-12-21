@@ -96,12 +96,12 @@ def connect(service, label, icon, entry):
     return {"type": "connect_card", "service": service, "label": label, "icon": icon, "connect": entry}
 
 
-composio = {"kind": "composio", "method": "POST", "path": "/api/apps/connector/connect", "body": {"provider": "gmail"}, "needsLogin": False, "login": {"method": "POST", "path": "/api/apps/connector/login/start"}}
+composio = {"kind": "composio", "method": "POST", "path": "/api/apps/connector/connect", "body": {"provider": "gmail"}}
 once("connect", [
     connect("github", "GitHub", "brand:github", {"kind": "rome_oauth", "url": "https://romeos.cc/connect/github", "available": True, "unavailableReason": None}),
     connect("slack", "Slack", "brand:slack", {"kind": "rome_oauth", "url": None, "available": False, "unavailableReason": "Rome Cloud cannot connect Slack yet"}),
     connect("gmail", "Gmail", "glyph:gmail", composio),
-    connect("notion", "Notion", "glyph:notion", {**composio, "needsLogin": True}),
+    connect("notion", "Notion", "glyph:notion", composio),
     connect("stripe", "Stripe", "glyph:stripe", {"kind": "dashboard"}),
 ])
 

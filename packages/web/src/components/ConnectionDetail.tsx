@@ -1,9 +1,7 @@
 import { AvailableToAddLabel, SoleSlotScope } from "@/components/connection-slot-card";
 import { OAuthConnectionSection } from "@/components/connections/oauth-connection-section";
-import { ComposioConnectionSection } from "@/components/connections/composio-connection-section";
 import { AccountControls } from "@/components/connections/account-controls";
 import { isConnectedCard, type ConnectionCard, type ConnectionSlot } from "@/lib/connection-cards";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
 import { ChatRulesSection } from "@/components/connections/chat-rules-section";
 import { Section, SectionHeader, SectionHeading } from "@rome-os/ui/page";
@@ -31,7 +29,6 @@ import { useTranslation } from "react-i18next";
 export function ConnectionDetailBody({
   card,
   addStart = null,
-  composio,
   onRefresh,
   onFlash,
   onOpenAccount,
@@ -39,8 +36,7 @@ export function ConnectionDetailBody({
   card: ConnectionCard;
   /** Where core says to connect another account of the kind, or null. */
   addStart?: string | null;
-  composio: ComposioCliStatus | null;
-  /** Re-fetch `/api/connections` (and the Composio status where shown). */
+  /** Re-fetch `/api/connections`. */
   onRefresh: () => void;
   onFlash: (message: string) => void;
   /** Open another account's card by its connection id, after "Add another
@@ -73,7 +69,6 @@ export function ConnectionDetailBody({
               card={card}
               slot={slot}
               role={role}
-              composio={composio}
               onRefresh={onRefresh}
               onFlash={onFlash}
               onOpenAccount={onOpenAccount}
@@ -221,7 +216,6 @@ function SlotEntry({
   card,
   slot,
   role,
-  composio,
   onRefresh,
   onFlash,
   onOpenAccount,
@@ -229,7 +223,6 @@ function SlotEntry({
   card: ConnectionCard;
   slot: ConnectionSlot;
   role: "primary" | "secondary";
-  composio: ComposioCliStatus | null;
   onRefresh: () => void;
   onFlash: (message: string) => void;
   onOpenAccount?: (connectionId: string) => void | Promise<void>;
@@ -258,26 +251,12 @@ function SlotEntry({
     );
   }
 
-  if (card.kind === "oauth") {
-    return (
-      <OAuthConnectionSection
-        card={card}
-        slot={slot}
-        role={role}
-        onRefresh={onRefresh}
-        onFlash={onFlash}
-      />
-    );
-  }
-
-  // The only remaining kind is composio (channel services + oauth are all
-  // handled above).
+  if (card.kind !== "oauth") return null;
   return (
-    <ComposioConnectionSection
+    <OAuthConnectionSection
       card={card}
       slot={slot}
       role={role}
-      composio={composio}
       onRefresh={onRefresh}
       onFlash={onFlash}
     />

@@ -156,6 +156,3 @@ eventSources:
     ensureAction: connector_event_ensure
   - events: "provider:event:stripe.stripe_charge_succeeded"
     ensureAction: connector_event_ensure
-
-skills:
-  - skills/composio-cli

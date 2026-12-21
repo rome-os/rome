@@ -628,7 +628,7 @@ describe("TileConnect", () => {
     expect(screen.getByRole("button", { name: "Connect composio:notion" })).toBeTruthy();
   });
 
-  describe("a start with no setup behind it, as Composio's sign-in", () => {
+  describe("a start with no setup behind it, as a Composio service's authorize page", () => {
     function handOff() {
       rs.spyOn(globalThis, "fetch").mockImplementation(
         async () =>

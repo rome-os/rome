@@ -139,11 +139,7 @@ export function ConnectCard({
         connectedNow();
         return;
       }
-      const started = await startConnect(
-        fresh.connect ?? { kind: "dashboard" },
-        tab,
-        controller.signal,
-      );
+      const started = await startConnect(fresh.connect ?? { kind: "dashboard" }, tab);
       const connected =
         started.kind === "connected" || (await waitForService(service, controller.signal, origin));
       if (controller.signal.aborted) return;

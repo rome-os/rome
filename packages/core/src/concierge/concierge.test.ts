@@ -7990,8 +7990,6 @@ describe("Concierge connect_card", () => {
     method: "POST",
     path: "/api/apps/connector/connectors",
     body: { provider: "mail" },
-    needsLogin: true,
-    login: { method: "POST", path: "/api/apps/connector/login/start" },
   } as const;
 
   /** A list of services as the following list reads them. */

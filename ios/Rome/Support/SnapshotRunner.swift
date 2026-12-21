@@ -653,7 +653,7 @@ enum SnapshotRunner {
             await capture("14-search", style: styleName, in: directory, wait: 1.2) { model.debugCommand = .section(.search) }
             await capture("24-topic-chat", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .section(.topic("topic-trip")) }
             // Connect cards in each state, and a question with defaults and descriptions.
-            TranscriptStore.previewPhases = ["notion": .connecting, "linear": .failed(String(localized: "Sign-in timed out"))]
+            TranscriptStore.previewPhases = ["notion": .connecting, "linear": .failed(String(localized: "Connection did not start"))]
             await capture("43-connect-cards", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-mail")) }
             TranscriptStore.previewPhases = [:]
             // A device connection's card: connected, then one still to connect.

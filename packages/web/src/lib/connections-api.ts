@@ -11,7 +11,6 @@ import type { ChatSettingField, ChatSettings } from "@rome/api-types/chat-settin
 import type { ConnectionAccountFields } from "@rome/api-types/connected-accounts";
 import { fetchJson } from "@/lib/fetch-json";
 import { getActiveLocale } from "@/i18n";
-import type { ComposioCliStatus } from "@/lib/provider-types";
 
 /** Runtime health can change without a grant ceremony (for example, a long-poll
  * transport entering or leaving a cooldown), so active connection surfaces
@@ -216,30 +215,6 @@ export async function fetchConnectionsView(
     headers: readerLanguageHeaders(language),
     fallback: "Failed to load connections.",
   });
-}
-
-/** The Composio account's status, with what the account lets the agent do
- *  (`about`) in `language`; null when core reports none. */
-export async function fetchComposioStatus(
-  language: string = getActiveLocale(),
-): Promise<ComposioCliStatus | null> {
-  const payload = await fetchJson<{
-    composio?: ComposioCliStatus | null;
-    about?: ComposioCliStatus["about"];
-  }>("/api/integrations/composio/status", {
-    headers: readerLanguageHeaders(language),
-    fallback: "Failed to load Composio status.",
-  });
-  return composioStatusOf(payload);
-}
-
-/** The status the Composio status route answers, with its `about` on it. */
-export function composioStatusOf(payload: {
-  composio?: ComposioCliStatus | null;
-  about?: ComposioCliStatus["about"];
-}): ComposioCliStatus | null {
-  if (!payload.composio) return null;
-  return payload.about ? { ...payload.composio, about: payload.about } : payload.composio;
 }
 
 export async function fetchConnections(): Promise<ApiConnection[]> {

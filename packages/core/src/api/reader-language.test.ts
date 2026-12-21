@@ -2,7 +2,6 @@ import { describe, expect, it } from "@rstest/core";
 import {
   accountAbout,
   aboutLanguageFromHeader,
-  composioAbout,
   kindAbout,
   withAbout,
 } from "@rome/api-types/connection-about";
@@ -55,7 +54,6 @@ describe("connection about", () => {
     expect(kindAbout("google", "zh-TW")?.note).toContain("Rome 不會修改");
     expect(kindAbout("composio:notion", "en")).toBeUndefined();
     expect(kindAbout("constructor", "en")).toBeUndefined();
-    expect(composioAbout("zh-CN").lines).toEqual(["通过你在 Composio 上连接的第三方应用执行操作"]);
   });
 
   it("names a bot's account once it has a name", () => {

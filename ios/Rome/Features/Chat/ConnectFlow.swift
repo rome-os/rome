@@ -85,7 +85,6 @@ protocol ConnectBrowser: AnyObject {
 enum ConnectTiming {
     static let interval: Duration = .milliseconds(2500)
     static let attempts = 48
-    static let signInPoll: Duration = .seconds(1)
 }
 
 /// Runs one connect, from a card's tap to Connected or a reason.
@@ -179,11 +178,7 @@ struct ConnectRunner {
             }
             browser.open(link)
             return (false, false)
-        case .composio(let method, let path, let body, let needsLogin, let login):
-            if needsLogin {
-                guard let login else { throw Failure.reason(String(localized: "This sign-in cannot start here")) }
-                try await signIn(method: login.method, path: login.path)
-            }
+        case .composio(let method, let path, let body):
             guard let apiPath = Self.apiPath(path) else {
                 throw Failure.reason(String(localized: "This connection cannot start here"))
             }
@@ -198,32 +193,6 @@ struct ConnectRunner {
             if let origin { openDashboard(origin.appending(path: String(Self.settingsConnectionsPath.dropFirst()))) }
             return (false, false)
         }
-    }
-
-    /// Signs in to the service's broker first. The sign-in answers a link and a
-    /// key; the completion call waits for the guardian to finish, so it is asked
-    /// again while it says they have not.
-    private func signIn(method: String, path: String) async throws {
-        guard let start = Self.apiPath(path) else { throw Failure.reason(String(localized: "This sign-in cannot start here")) }
-        let started = try await backend.connectCall(method: method, apiPath: start, body: nil)
-        guard started.ok, let link = Self.linkOf(started.body, origin: origin) else {
-            throw Failure.reason(Self.errorOf(started.body, fallback: String(localized: "Sign-in did not start")))
-        }
-        browser.open(link)
-        guard let cliKey = started.body["cliKey"]?.string else { return }
-        let complete = start.hasSuffix("/start") ? String(start.dropLast("/start".count)) + "/complete" : start
-        // As long as the whole wait for the service, as on the web.
-        let rounds = Int((Double(attempts) * interval.seconds) / max(ConnectTiming.signInPoll.seconds, 0.001))
-        for _ in 0..<max(rounds, 1) {
-            if Task.isCancelled { throw CancellationError() }
-            let done = try await backend.connectCall(method: "POST", apiPath: complete, body: .object(["cliKey": .string(cliKey)]))
-            if done.ok { return }
-            guard done.body["error"]?.string == "login_not_authorized" else {
-                throw Failure.reason(Self.errorOf(done.body, fallback: String(localized: "Sign-in failed")))
-            }
-            await sleep(ConnectTiming.signInPoll)
-        }
-        throw Failure.reason(String(localized: "Sign-in timed out"))
     }
 
     private func tell(_ chatId: String?, _ service: String) async {
@@ -262,7 +231,7 @@ struct ConnectRunner {
 
     /// The link a start call answers: the connector app says `authorizationUrl`, the entry's contract `redirectUrl`.
     nonisolated static func linkOf(_ body: JSONValue, origin: URL?) -> URL? {
-        let raw = body["authorizationUrl"]?.string ?? body["redirectUrl"]?.string ?? body["loginUrl"]?.string
+        let raw = body["authorizationUrl"]?.string ?? body["redirectUrl"]?.string
         return webURL(raw, origin: origin)
     }
 

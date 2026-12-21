@@ -151,7 +151,7 @@ export function TileConnect({
 
   const platformPage = state ? pageOf(state) : null;
   const opened = useRef<string | null>(null);
-  // A start with no setup behind it (a Composio sign-in, Shopify's install
+  // A start with no setup behind it (a Composio service's authorize page, Shopify's install
   // page) has nothing to follow once its page opens.
   const [handedOff, setHandedOff] = useState(false);
   const followable = setup.cid !== null;
