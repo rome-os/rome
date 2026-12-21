@@ -58,6 +58,8 @@ export interface TaskChange {
   replyTo?: string;
   /** A line for the payload with what the database does not hold: the question, the approval, the guardian's words. */
   detail?: string;
+  /** The turn filled its context: told only with that turn's own answer. */
+  compacted?: { turnId: string; count: number };
 }
 
 /** A row waiting for a flush, as the payload builder sees it. */

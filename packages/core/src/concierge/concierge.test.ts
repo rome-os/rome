@@ -646,6 +646,8 @@ function setup(
     startedAt?: string;
     /** A newer input cut the turn short and took its work on. */
     handedOn?: boolean;
+    /** How many times the provider compacted the turn's context. */
+    contextCompactions?: number;
     /** Where the turn ran, when not the dashboard chat `chatId`. */
     threadContext?: { channel: string; threadId: string };
   }) => {
@@ -653,6 +655,7 @@ function setup(
     for (const listener of listeners) {
       listener({
         ...(event.handedOn ? { handedOn: true } : {}),
+        ...(event.contextCompactions ? { contextCompactions: event.contextCompactions } : {}),
         type: "agent-turn-finished",
         version: 1,
         turn: {
@@ -2982,6 +2985,34 @@ describe("Concierge tools", () => {
     const efforts = effort.mock.calls.length;
     await s.tool("chat_send", { chatId: "task-1", text: "Thanks" });
     expect(effort.mock.calls).toHaveLength(efforts);
+  });
+
+  it("reads a task's depth back from the model and effort it stores", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const stored = async (
+      largeModelSelection: string | null,
+      largeModelSelectionBy: string | null,
+      reasoningEffort: string | null,
+    ) => {
+      s.sessions.set("task-9", {
+        id: "task-9",
+        largeModelSelection,
+        largeModelSelectionBy,
+        reasoningEffort,
+      });
+      return s.service.taskDepthOf("task-9");
+    };
+    expect(await stored("anthropic/claude-sonnet-5-5", "auto", "medium")).toBe("quick");
+    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", "medium")).toBe("standard");
+    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", "high")).toBe("deep");
+    // An effort no depth runs at, such as one its owner picked in the chat.
+    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", "low")).toBeNull();
+    // A model its owner picked: only the effort tells, and medium is two depths.
+    expect(await stored("anthropic/claude-haiku-5-5", "owner", "high")).toBe("deep");
+    expect(await stored("anthropic/claude-haiku-5-5", "owner", "medium")).toBeNull();
+    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", null)).toBeNull();
+    expect(await s.service.taskDepthOf("no-such-chat")).toBeNull();
   });
 
   it("chat_send keeps a model stored before Rome recorded who picked it", async () => {
@@ -6032,6 +6063,54 @@ describe("Concierge events", () => {
     s.service.turnSettled(CONCIERGE_CHAT);
     await rs.advanceTimersByTimeAsync(MIN_FLUSH_SPACING_MS);
     expect(s.backendTurns).toHaveLength(2);
+  });
+
+  it("tells the Concierge a result's depth, and that its turn filled its context", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const { chatId } = await startTask(s);
+    s.sessions.set(chatId, {
+      ...s.sessions.get(chatId),
+      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      largeModelSelectionBy: "auto",
+      reasoningEffort: "medium",
+    });
+    const answer = (turnId: string, text: string) =>
+      s.messages.get(chatId)?.push({
+        role: "assistant",
+        content: JSON.stringify([{ type: "text", content: text }]),
+        turnId,
+      });
+    answer("task-turn-1", "3 options");
+    s.fakeTimers();
+    s.onBackendTurn(() => "completed");
+    await s.finish({
+      turnId: "task-turn-1",
+      agentName: "core:main",
+      chatId,
+      text: "x",
+      contextCompactions: 2,
+    });
+    await rs.advanceTimersByTimeAsync(2_000);
+    expect(s.backendTurns[0].prompt).toContain('depth="standard"');
+    expect(s.backendTurns[0].prompt).toContain("context: compacted 2 time(s)");
+    // An earlier turn's compaction told in the same batch as a later clean
+    // answer is not that answer's.
+    await s.finish({
+      turnId: "task-turn-2",
+      agentName: "core:main",
+      chatId,
+      text: "y",
+      contextCompactions: 1,
+    });
+    answer("task-turn-3", "4 options");
+    await s.finish({ turnId: "task-turn-3", agentName: "core:main", chatId, text: "z" });
+    s.service.turnSettled(CONCIERGE_CHAT);
+    await rs.advanceTimersByTimeAsync(MIN_FLUSH_SPACING_MS + 2_000);
+    const later = s.backendTurns.at(-1)?.prompt ?? "";
+    expect(s.backendTurns.length).toBeGreaterThan(1);
+    expect(later).toContain("4 options");
+    expect(later).not.toContain("context: compacted");
   });
 
   it("tells the Concierge of a failed or stopped turn at once, a failed one with its cause", async () => {
