@@ -14,7 +14,7 @@ import {
   watchProvidersOf,
   type WatchSource,
 } from "./following.js";
-import type { ConnectionView } from "../api/routes/connections.js";
+import type { ConnectionView } from "../api/connection-views.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService, DigestTaskNotes } from "./service.js";

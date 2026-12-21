@@ -367,9 +367,9 @@ import {
   SetupManager,
 } from "./connections/index.js";
 import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
-import { listConnectionViews } from "./api/routes/connections.js";
+import { listConnectionViews } from "./api/connection-views.js";
 import { communities } from "./api/routes/trusted-installations.js";
-import { requestRomeCloudAccount } from "./api/routes/setups.js";
+import { requestRomeCloudAccount } from "./api/setup-wire.js";
 import { guardianPerson, ownBrowserPerson } from "./access/session-person.js";
 import { discordAccounts } from "./chats/connected-accounts/discord-accounts.js";
 import { slackAccounts } from "./chats/connected-accounts/slack-accounts.js";

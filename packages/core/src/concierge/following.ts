@@ -27,7 +27,7 @@ import {
   type ConciergeFollowRules,
 } from "@rome/api-types/concierge";
 import type { TaskListFollowItem } from "@rome/api-types/task-list";
-import type { ConnectionView } from "../api/routes/connections.js";
+import type { ConnectionView } from "../api/connection-views.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { Action } from "../apps/actions/types.js";
 import type { AgentRunnerInterface } from "../core/types.js";

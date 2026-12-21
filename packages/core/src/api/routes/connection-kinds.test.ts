@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import type { ConnectionStatus } from "../../connections/status.js";
 import { composioKindEntries, kindEntries } from "./connection-kinds.js";
-import type { ConnectionView } from "./connections.js";
+import type { ConnectionView } from "../connection-views.js";
 
 function view(
   connectionKind: string,

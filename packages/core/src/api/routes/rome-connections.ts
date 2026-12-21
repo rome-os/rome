@@ -11,8 +11,8 @@ import type { ConnectionSource } from "../connection-source.js";
 import type { ApiDeps } from "../deps.js";
 import { requireConnectionRegistry, requireSetupManager } from "../helpers.js";
 import { kindOffered } from "../kinds-on-trial.js";
-import { type ConnectionView, listConnectionViews, offersKind } from "./connections.js";
-import { originOf, requestRomeCloudAccount, wireState } from "./setups.js";
+import { type ConnectionView, listConnectionViews, offersKind } from "../connection-views.js";
+import { originOf, requestRomeCloudAccount, wireState } from "../setup-wire.js";
 
 export interface RomeSource extends ConnectionSource {
   /** Every connection and offerable placeholder in detail, read once per source. */

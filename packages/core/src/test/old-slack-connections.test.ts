@@ -13,7 +13,7 @@ import { join } from "node:path";
 import type { ChatId } from "@rome-os/app-runtime";
 import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { listConnectionViews } from "../api/routes/connections.js";
+import { listConnectionViews } from "../api/connection-views.js";
 import { createChannelsService } from "../app-host/accounts-service.js";
 import { romeAccounts } from "../chats/connected-accounts/rome-accounts.js";
 import { recordGrantAccounts } from "../connections/grant-accounts.js";

@@ -42,7 +42,8 @@ import { SHOPIFY_INSTALL_URL } from "../../connections/oauth/oauth-providers.js"
 import type { Credential, ProfileRecord } from "../../connections/types.js";
 import { createTestDb } from "../../test/db.js";
 import type { ApiDeps } from "../deps.js";
-import { requestRomeCloudAccount, setupsRoutes } from "./setups.js";
+import { setupsRoutes } from "./setups.js";
+import { requestRomeCloudAccount } from "../setup-wire.js";
 import { ApprovalsRepository } from "../../apps/repositories/approvals.js";
 import { connectionsRoutes } from "./connections.js";
 
