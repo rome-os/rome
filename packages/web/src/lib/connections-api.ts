@@ -10,12 +10,14 @@ import type { ChatSettingField, ChatSettings } from "@rome/api-types/chat-settin
 
 import type { ConnectionAccountFields } from "@rome/api-types/connected-accounts";
 import { fetchJson } from "@/lib/fetch-json";
+import { inPhoneAppWebView } from "@/lib/settings-prerender";
 import { getActiveLocale } from "@/i18n";
 
 /** Runtime health can change without a grant ceremony (for example, a long-poll
  * transport entering or leaving a cooldown), so active connection surfaces
  * refresh this feed periodically. */
 export const CONNECTIONS_REFRESH_INTERVAL_MS = 30_000;
+const NATIVE_SETTINGS_READ_TIMEOUT_MS = 30_000;
 
 /** How soon the feed is read again while core is still checking an account
  *  with its platform (`checking`), as right after Rome's GitHub App connects:
@@ -210,11 +212,21 @@ export function readerLanguageHeaders(language: string = getActiveLocale()): Hea
 
 export async function fetchConnectionsView(
   language: string = getActiveLocale(),
+  signal?: AbortSignal,
 ): Promise<ConnectionsView> {
   return fetchJson<ConnectionsView>("/api/connections", {
     headers: readerLanguageHeaders(language),
     fallback: "Failed to load connections.",
+    signal,
   });
+}
+
+/** Let a stalled Settings read reach its Retry control without reloading the WebView. */
+export function fetchSettingsConnectionsView(language: string): Promise<ConnectionsView> {
+  const signal = inPhoneAppWebView(navigator.userAgent)
+    ? AbortSignal.timeout?.(NATIVE_SETTINGS_READ_TIMEOUT_MS)
+    : undefined;
+  return fetchConnectionsView(language, signal);
 }
 
 export async function fetchConnections(): Promise<ApiConnection[]> {

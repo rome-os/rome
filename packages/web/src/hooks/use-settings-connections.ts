@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   connectionsRefreshInterval,
-  fetchConnectionsView,
+  fetchSettingsConnectionsView,
   type ConnectionsView,
 } from "@/lib/connections-api";
 import { useActiveLocale } from "@/hooks/use-active-locale";
@@ -30,7 +30,7 @@ export function useSettingsConnections(enabled: boolean) {
     queryKey,
     queryFn: async (): Promise<ConnectionsView> => {
       try {
-        return await fetchConnectionsView(language);
+        return await fetchSettingsConnectionsView(language);
       } catch (err) {
         console.error("Failed to load connections data", err);
         throw err;

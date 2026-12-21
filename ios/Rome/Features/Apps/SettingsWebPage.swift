@@ -228,13 +228,13 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         let view = makeWeb(in: session, phase: .direct)
         Self.log.notice("loading Settings mode=\(self.openMode, privacy: .public)")
         load(url, on: view, session: session, cookie: cookie)
-        scheduleDeadline(for: view, phase: .direct)
     }
 
     private func load(_ url: URL, on view: WKWebView, session: Session, cookie: HTTPCookie) {
         let request = AppWebView.request(url: url, language: session.language)
         view.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak self, weak view] in
-            guard let self, let view, self.web === view, session.cookie?.value == cookie.value else { return }
+            guard let self, let view, self.web === view else { return }
+            guard session.cookie?.value == cookie.value else { self.invalidate(view); return }
             view.load(request)
         }
     }
@@ -265,7 +265,8 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             ready.dataset.romeSettingsNavigationId ?? ''] : null;
         })()
         """
-        if expected != .direct { scheduleDeadline(for: view, phase: expected) }
+        let pendingPresentation = expected == .warming || expected == .routing
+        if pendingPresentation { scheduleDeadline(for: view, phase: expected) }
         readiness = Task { [weak self, weak view] in
             let end = ContinuousClock.now.advanced(by: Self.readyTimeout)
             if let navigationID {
@@ -288,13 +289,13 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             while !Task.isCancelled, ContinuousClock.now < end {
                 guard let self, let view, self.web === view, self.phase == expected else { return }
-                if expected != .direct && session.cookie?.value != self.preparedCookie?.value {
+                if pendingPresentation && session.cookie?.value != self.preparedCookie?.value {
                     self.invalidate(view)
                     return
                 }
                 if view.window != nil, !view.bounds.isEmpty,
                    let result = (try? await view.evaluateJavaScript(script)) as? [String], result.count == 4,
-                   (expected == .direct || result[2] == "waiting"),
+                   (!pendingPresentation || result[2] == "waiting"),
                    Self.matchesReadyRoute(expected: path, actual: result[0], navigationID: navigationID, readyID: result[3]) {
                     if expected == .routing, result[1] != self.document { self.invalidate(view); return }
                     let snapshot = WKSnapshotConfiguration()
@@ -393,7 +394,6 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard web === webView, phase == .direct else { return }
-        deadline?.cancel()
         progress = 1
         if let url = webView.url { wait(for: url, on: webView, phase: .direct) }
     }

@@ -95,7 +95,6 @@ internal class SettingsWeb(
     private var recovered = false
     private var wroteCookie = false
     private var readiness: Job? = null
-    private var deadline: Job? = null
     private var expiration: Job? = null
     @Volatile private var readOnlyView: WebView? = null
 
@@ -253,7 +252,6 @@ internal class SettingsWeb(
 
     private fun dropView(rendererExited: Boolean = false) {
         readiness?.cancel()
-        deadline?.cancel()
         expiration?.cancel()
         val web = view
         view = null
@@ -285,10 +283,6 @@ internal class SettingsWeb(
         }
         Log.i(TAG, "loading Settings mode=$mode")
         load(web, url, session.token)
-        deadline = scope.launch {
-            delay(READY_TIMEOUT_MS)
-            invalidate(web)
-        }
     }
 
     private fun cookie(token: String, suffix: String = ""): String {
@@ -367,7 +361,7 @@ internal class SettingsWeb(
             }
             if (view !== web || phase != expected) return@launch
             if (rendered == null) {
-                if (expected != Phase.Direct) invalidate(web)
+                if (expected == Phase.Warming || expected == Phase.Routing) invalidate(web)
                 return@launch
             }
             document = rendered
@@ -449,7 +443,6 @@ internal class SettingsWeb(
 
         override fun onPageFinished(web: WebView, url: String) {
             if (view !== web || phase != Phase.Direct) return
-            deadline?.cancel()
             loading = false
             canGoBack = web.canGoBack()
             settingsUrl(url, origin)?.let { waitFor(it, web, Phase.Direct) }

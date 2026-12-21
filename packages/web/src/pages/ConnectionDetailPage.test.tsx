@@ -1,7 +1,7 @@
 // @rstest-environment jsdom
 import { KIND_LABELS } from "@/test/kind-labels";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import i18n from "@/i18n";
@@ -236,6 +236,28 @@ it("resolves the native GitHub request to the GitHub App and keeps the query", a
       .querySelector("[data-rome-settings-ready]")
       ?.getAttribute("data-rome-settings-navigation-id"),
   ).toBe("native-request");
+});
+
+it("offers Retry in the native Settings page after a stalled connection read", async () => {
+  const timeout = new AbortController();
+  rs.spyOn(navigator, "userAgent", "get").mockReturnValue("WebView RomeAndroid/1");
+  rs.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+  const requested = Promise.withResolvers<AbortSignal | null | undefined>();
+  rs.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    if (input !== "/api/connections") return Promise.resolve(Response.json({}));
+    requested.resolve(init?.signal);
+    return new Promise((_, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    });
+  });
+
+  renderDetail("github_app");
+  expect(await requested.promise).toBe(timeout.signal);
+  act(() => timeout.abort(new DOMException("The request timed out", "TimeoutError")));
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(
+    document.querySelector('[data-rome-settings-ready="/settings/connections/github_app"]'),
+  ).not.toBeNull();
 });
 
 it("opens an own Discord bot at its own route", async () => {

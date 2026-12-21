@@ -9,7 +9,7 @@ import { SettingsContentReady, SettingsRedirect } from "@/components/settings-co
 import { useSettingsBack } from "@/hooks/use-settings-back";
 import { KindDetailPane } from "@/components/connections/kind-detail";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
-import { connectionsRefreshInterval, fetchConnectionsView } from "@/lib/connections-api";
+import { connectionsRefreshInterval, fetchSettingsConnectionsView } from "@/lib/connections-api";
 import { useActiveLocale } from "@/hooks/use-active-locale";
 import { Measure, Page, Section } from "@rome-os/ui/page";
 
@@ -37,7 +37,7 @@ function useConnections(language: string) {
   const [refreshInterval] = useState(() => connectionsRefreshInterval());
   return useQuery({
     queryKey: [...CONNECTIONS_QUERY_KEY, language],
-    queryFn: () => fetchConnectionsView(language),
+    queryFn: () => fetchSettingsConnectionsView(language),
     placeholderData: (previous) => previous,
     refetchInterval: (query) => refreshInterval(query.state.data?.kinds),
   });
