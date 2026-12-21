@@ -609,7 +609,8 @@
     "noMatches": "No matching models.",
     "options": {
       "auto": "Auto",
-      "autoFollowsDefault": "Auto (default provider)"
+      "autoFollowsDefault": "Auto (default provider)",
+      "autoRuns": "Auto ({{model}})"
     }
   },
   "reasoningEffort": {
@@ -985,7 +986,7 @@
   "chatHeader": {
     "menu": "Chat menu",
     "project": "Project · {{name}}",
-    "lastModel": "Last answered by {{model}}"
+    "nextModel": "Answers next on {{model}}"
   },
   "taskLink": {
     "status": {

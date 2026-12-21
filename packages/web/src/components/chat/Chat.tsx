@@ -741,8 +741,8 @@ export function Chat({
   const {
     loading: sessionLoading,
     sessionName,
-    model,
     largeModelSelection: storedModelSelection,
+    nextModel,
     isForkChat,
     pinnedAgentMention: identityAgentMention,
     archivedAt,
@@ -762,6 +762,10 @@ export function Chat({
   // The open chat's model pick, shown as soon as the guardian makes it. It is
   // stored on the chat and the next turn runs on it.
   const [pickedModel, setPickedModel] = useState<{ sessionId: string; value: string } | null>(null);
+  // What Auto names: the model the next turn runs, only while the chat
+  // follows the default. A chat held on a provider shows Auto with no model of
+  // its own, and picking Auto lets it go, so it names none.
+  const autoNextModel = pinnedModel ? null : nextModel;
   const chatModelValue =
     (pickedModel && pickedModel.sessionId === mainSessionId ? pickedModel.value : null) ??
     storedModelSelection ??
@@ -2750,8 +2754,11 @@ export function Chat({
   // The composer is memoized so a streaming turn does not render it, which only
   // holds while what it is handed keeps its identity.
   const composerModelSelection = useMemo(
-    () => (chatModelPickable ? { value: chatModelValue, onChange: pickChatModel } : undefined),
-    [chatModelPickable, chatModelValue, pickChatModel],
+    () =>
+      chatModelPickable
+        ? { value: chatModelValue, onChange: pickChatModel, nextModel: autoNextModel }
+        : undefined,
+    [chatModelPickable, chatModelValue, pickChatModel, autoNextModel],
   );
   const stopComposerTurn = useCallback(() => void stopMessage(), [stopMessage]);
   useChatTabStatus(
@@ -3138,13 +3145,14 @@ export function Chat({
       ];
   const headerMenu: HeaderMenu = {
     sections: [opens, actions],
-    caption: model ? (
+    // The model the chat's next turn runs, as the model menu's Auto names it.
+    caption: nextModel ? (
       <span
         className="flex min-w-0 items-center gap-2"
-        title={t("chatHeader.lastModel", { model })}
+        title={t("chatHeader.nextModel", { model: modelDisplayName(nextModel) })}
       >
         <Cpu aria-hidden />
-        <span className="truncate">{modelDisplayName(model)}</span>
+        <span className="truncate">{modelDisplayName(nextModel)}</span>
       </span>
     ) : undefined,
   };
@@ -3662,7 +3670,11 @@ export function Chat({
                         chatName={isMainChat ? null : sessionName?.trim() || null}
                         modelSelection={
                           chatModelPickable
-                            ? { value: chatModelValue, onChange: pickChatModel }
+                            ? {
+                                value: chatModelValue,
+                                onChange: pickChatModel,
+                                nextModel: autoNextModel,
+                              }
                             : undefined
                         }
                       />

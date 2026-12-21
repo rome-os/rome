@@ -2,6 +2,7 @@ import type { AgentNameEvents } from "../app-host/agent-name-action.js";
 import type { ConnectOrigins } from "../connections/connect-origins.js";
 import type { ConnectionSuggestions } from "../concierge/suggestions.js";
 import type { ChatProviders } from "../webchat/chat-providers.js";
+import type { NextModel } from "../webchat/next-model.js";
 import type { VoiceInputSource } from "../voice-input/index.js";
 import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
@@ -260,6 +261,8 @@ export interface ApiDeps {
   claudeAccount: ModelAccount & ClaudeLogins;
   /** The default provider. Absent, AI Tools offers no default. */
   defaultProviders?: DefaultProviders;
+  /** The model a chat's next turn runs, and a new chat's. Absent, the model menu names none. */
+  nextModel?: NextModel;
   /** What a chat shows when its provider cannot run, and the actions on it. */
   providerFailures?: ProviderFailures;
   /**

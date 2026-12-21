@@ -5,7 +5,7 @@
 
 import type { ModelAccounts } from "./model-accounts.js";
 import type { AgentLog } from "../domain/agent-log.js";
-import type { AccountedProviderId } from "../domain/model-account-report.js";
+import type { AccountedProviderId, ModelAccountReports } from "../domain/model-account-report.js";
 import type { CodexLogins } from "../domain/model-login.js";
 import type { DefaultProviders } from "./default-providers.js";
 import type { ModelProvider, ProviderId } from "../domain/model-port.js";
@@ -100,6 +100,18 @@ export interface ModelResolver {
   resolve(request: ModelResolutionRequest): Promise<ModelResolution>;
 }
 
+/** What an ask resolves to now, for the model menu to name. */
+export interface ModelPreview {
+  /**
+   * The provider and model `request` runs on now, as `resolve` decides it,
+   * or null when none can. It only reads: no limit check starts and no
+   * account is read again.
+   */
+  preview(
+    request: ModelResolutionRequest,
+  ): Promise<{ providerId: ProviderId; model: string } | null>;
+}
+
 export interface CreateModelResolverOptions {
   accounts: Pick<ModelAccounts, "read"> & { refresh(provider?: ProviderId): Promise<unknown> };
   providers: ModelProvider[];
@@ -175,7 +187,9 @@ function refreshScope(failure: ModelResolutionFailure): AccountedProviderId | un
  */
 export const LIMIT_CHECK_MAX_MS = 30 * 60 * 1000;
 
-export function createModelResolver(options: CreateModelResolverOptions): ModelResolver {
+export function createModelResolver(
+  options: CreateModelResolverOptions,
+): ModelResolver & ModelPreview {
   const providers = new Map(options.providers.map((provider) => [provider.id, provider]));
   // One check of an unconfirmed usage limit per provider at a time: the turn
   // checking it, until it ends or the hold runs out.
@@ -218,6 +232,16 @@ export function createModelResolver(options: CreateModelResolverOptions): ModelR
     return provider;
   };
 
+  const factsOf = (reports: ModelAccountReports, tierModels?: TierModels) => ({
+    providers: [...providers.keys()],
+    reports,
+    logins: { openai: options.codexLogins?.login() },
+    tierModels,
+    // Before any default is set, as on the first boot after an upgrade
+    // before the accounts are read, the old order decides.
+    defaultProvider: options.defaults?.current() ?? undefined,
+  });
+
   const decide = (ask: ModelResolutionRequest, tierModels?: TierModels): ModelResolution => {
     const reports = options.accounts.read();
     // A check is over once the account no longer holds the limit, as when the
@@ -227,15 +251,7 @@ export function createModelResolver(options: CreateModelResolverOptions): ModelR
       clearTimeout(timer);
       checking.delete(providerId);
     }
-    const outcome = resolveModel(ask, {
-      providers: [...providers.keys()],
-      reports,
-      logins: { openai: options.codexLogins?.login() },
-      tierModels,
-      // Before any default is set, as on the first boot after an upgrade
-      // before the accounts are read, the old order decides.
-      defaultProvider: options.defaults?.current() ?? undefined,
-    });
+    const outcome = resolveModel(ask, factsOf(reports, tierModels));
     if (!outcome.ok) {
       refreshAfterFailure(refreshScope(outcome.failure));
       throw resolutionError(outcome.failure);
@@ -266,6 +282,13 @@ export function createModelResolver(options: CreateModelResolverOptions): ModelR
       await options.defaults?.ready();
       if (request.providerId) known(request.providerId);
       return decide(request, tierModels);
+    },
+    async preview(request) {
+      const tierModels =
+        request.kind === "tier" ? ((await options.tierModels?.read()) ?? {}) : undefined;
+      await options.defaults?.ready();
+      const outcome = resolveModel(request, factsOf(options.accounts.read(), tierModels));
+      return outcome.ok ? { providerId: outcome.providerId, model: outcome.model } : null;
     },
   };
 }

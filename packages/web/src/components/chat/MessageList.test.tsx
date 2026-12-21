@@ -1,5 +1,6 @@
 // @rstest-environment jsdom
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 // RomeLogo (the avatar fallback) renders an SVG mask that jsdom can't construct;
@@ -787,29 +788,32 @@ describe("a turn that failed, read back after a reload", () => {
       isStreaming: false,
     });
     render(
-      <MemoryRouter>
-        <ThemeProvider>
-          <MessageList
-            rows={rows}
-            live={{
-              isStreaming: false,
-              runningTurnId: null,
-              snapshot: null,
-              textStore: EMPTY_LIVE_TEXT,
-              identity: IDENTITY,
-            }}
-            contentRef={() => {}}
-            onOpenLiveTrace={() => {}}
-            onOpenStoredTrace={() => {}}
-            actions={{
-              onApprovalResolved: () => {},
-              onSubmitAppComponent: () => {},
-              onDismissAppComponent: () => {},
-              interactionResults: new Map(),
-            }}
-          />
-        </ThemeProvider>
-      </MemoryRouter>,
+      // A provider card reads the default provider, as it does in the app.
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ThemeProvider>
+            <MessageList
+              rows={rows}
+              live={{
+                isStreaming: false,
+                runningTurnId: null,
+                snapshot: null,
+                textStore: EMPTY_LIVE_TEXT,
+                identity: IDENTITY,
+              }}
+              contentRef={() => {}}
+              onOpenLiveTrace={() => {}}
+              onOpenStoredTrace={() => {}}
+              actions={{
+                onApprovalResolved: () => {},
+                onSubmitAppComponent: () => {},
+                onDismissAppComponent: () => {},
+                interactionResults: new Map(),
+              }}
+            />
+          </ThemeProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
   };
 

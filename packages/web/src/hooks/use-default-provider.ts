@@ -3,6 +3,7 @@ import { emitSessionsChanged } from "@/lib/session-events";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DefaultModelProvider, ProviderFailureReason } from "@rome/api-types/chat";
 import { fetchJson } from "@/lib/fetch-json";
+import { modelDisplayName } from "@rome/api-types/models";
 
 export type { DefaultModelProvider };
 
@@ -19,6 +20,8 @@ export interface DefaultProviderState {
   followingChats?: number;
   /** Rome credits could run chats once no AI account is logged in. */
   romeCreditsUsable?: boolean;
+  /** The model a new chat on Auto runs now, or null when Rome cannot name it. */
+  autoModel?: string | null;
 }
 
 /** One provider that stopped working while unattended chats waited on it. */
@@ -138,6 +141,31 @@ export function useProviderOutages() {
         })
       ).outages,
   });
+}
+
+/**
+ * The name of the model a chat on Auto runs, as core names it. `chat` is an
+ * open chat's pick and the model its next turn runs: that model while the
+ * chat is on Auto, none while it runs a model of its own, since Auto would
+ * change what runs. Without `chat`, a draft names the model a new chat runs,
+ * and none for a draft on another agent, whose tier Rome does not preview.
+ * Null when Rome cannot name it.
+ */
+export function useAutoModelName(
+  chat: { value: string; nextModel?: string | null } | undefined,
+  draftOnAgent = false,
+): string | null {
+  const { data } = useDefaultProvider();
+  const model = chat
+    ? chat.value === "auto"
+      ? chat.nextModel === undefined
+        ? data?.autoModel
+        : chat.nextModel
+      : null
+    : draftOnAgent
+      ? null
+      : data?.autoModel;
+  return model ? modelDisplayName(model) : null;
 }
 
 /** Signed-in providers, or null while the answer is unknown. */

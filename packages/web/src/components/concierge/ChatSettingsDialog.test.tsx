@@ -24,6 +24,7 @@ rs.mock("@/lib/chat-api", () => ({
 
 rs.mock("@/hooks/use-default-provider", () => ({
   useSignedInProviders: () => null,
+  useAutoModelName: () => null,
 }));
 
 rs.mock("@/hooks/use-chat-locations", () => ({

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, it, expect, rs } from "@rstest/core";
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { aiToolsRoutes } from "./ai-tools.js";
+import { createNextModel } from "../../webchat/next-model.js";
 import { createTestDb, buildTestDeps, type TestDb } from "../../test/helpers.js";
 import { ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING } from "../../agent/index.js";
 import { settings } from "../../db/schema.js";
@@ -331,6 +332,58 @@ describe("AI tools status API", () => {
         process.env.ROME_CODEX_BIN = originalCodexBin;
       }
       await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("default provider API", () => {
+  it("names the model a chat on Auto runs, except on an Anthropic-compatible provider", async () => {
+    const testDb = createTestDb();
+    try {
+      const deps = await buildTestDeps(testDb.db);
+      deps.defaultProviders = {
+        ready: async () => {},
+        current: () => "anthropic",
+        note: () => undefined,
+        signedIn: () => ({ anthropic: true, openai: false, rome_credits: false }),
+      } as unknown as NonNullable<typeof deps.defaultProviders>;
+      const preview = rs.fn(async () => ({
+        providerId: "anthropic" as const,
+        model: "claude-opus-5-5[1m]",
+      }));
+      deps.nextModel = createNextModel({
+        preview,
+        claudeCompatible: async () => Boolean(await deps.claudeAccount.storedCredential()),
+        agent: () => undefined,
+        storedModel: () => null,
+        sessionPin: async () => undefined,
+        onRomeCredits: () => false,
+        heldProvider: () => undefined,
+      });
+      const app = new Hono().route("/", aiToolsRoutes(deps));
+      const read = async () =>
+        (
+          (await (await app.request("/ai-tools/default")).json()) as {
+            defaultProvider: { autoModel: string | null };
+          }
+        ).defaultProvider.autoModel;
+
+      expect(await read()).toBe("claude-opus-5-5[1m]");
+      expect(preview).toHaveBeenCalledWith({ kind: "tier", tier: "large" });
+
+      // DeepSeek runs its own model for Claude's, so Auto names the provider instead.
+      await testDb.db.insert(settings).values({
+        key: ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING,
+        value: {
+          provider: "deepseek",
+          apiKey: "deepseek-key",
+          updatedAt: "2026-04-26T00:00:00.000Z",
+        },
+        updatedAt: new Date("2026-04-26T00:00:00.000Z"),
+      });
+      expect(await read()).toBeNull();
+    } finally {
+      testDb.close();
     }
   });
 });

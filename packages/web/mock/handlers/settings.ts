@@ -279,6 +279,12 @@ const defaultProviderState = (): DefaultProviderState => {
     ...(defaultNote ? { note: defaultNote } : {}),
     followingChats: 4,
     romeCreditsUsable,
+    autoModel:
+      defaultProvider === "anthropic"
+        ? "claude-opus-5-5[1m]"
+        : defaultProvider === null
+          ? null
+          : "gpt-6.3-astra",
   };
 };
 

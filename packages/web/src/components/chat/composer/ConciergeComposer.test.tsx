@@ -10,6 +10,9 @@ import { ConciergeComposer, type ConciergeComposerProps } from "./ConciergeCompo
 import { ReplyDraftHarness } from "../reply/reply-draft-harness";
 import type { DraftComment, ReplyTarget } from "../reply/reply-draft";
 
+/** The model `/api/ai-tools/default` says a new chat on Auto runs. */
+let autoModel: string | null = null;
+
 beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
@@ -17,6 +20,7 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
+  autoModel = null;
 });
 
 function renderComposer(
@@ -48,6 +52,14 @@ function renderComposer(
         "/api/settings": () =>
           Response.json({
             webchatReasoningEffort: "low",
+          }),
+        "/api/ai-tools/default": () =>
+          Response.json({
+            defaultProvider: {
+              provider: "anthropic",
+              signedIn: { anthropic: true, openai: true, rome_credits: false },
+              autoModel,
+            },
           }),
         ...extraRoutes,
       })[new URL(String(input), "http://rome.test").pathname]?.() ??
@@ -286,6 +298,31 @@ describe("ConciergeComposer", () => {
       ),
     );
     expect(screen.queryByRole("menuitem", { name: /Show all/ })).toBeNull();
+  });
+
+  it.each([
+    // Not read yet: a new chat's model.
+    ["auto", undefined, "Auto (Opus 5.5)"],
+    // The chat's next turn runs Sonnet, as core says.
+    ["auto", "claude-sonnet-5-5", "Auto (Sonnet 5.5)"],
+    // Core cannot name it.
+    ["auto", null, "Auto (default provider)"],
+    // The owner picked Luna: Auto would change what runs, so it names none.
+    ["openai/gpt-6-luna", "gpt-6-luna", "Auto (default provider)"],
+  ])("names the model Auto runs: picked %s, next %s", async (value, nextModel, row) => {
+    autoModel = "claude-opus-5-5[1m]";
+    renderComposer({
+      modelSelection: { value, onChange: rs.fn(), nextModel },
+    });
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    screen.getByRole("button", { name: "Add files or change the model" }).focus();
+    await userEvent.keyboard("{Enter}");
+    const model = await screen.findByRole("menuitem", { name: /Model/ });
+    model.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await waitFor(async () =>
+      expect((await screen.findAllByRole("menuitemradio"))[0].textContent).toBe(row),
+    );
   });
 
   it("holds only file upload when the chat cannot change its model", async () => {

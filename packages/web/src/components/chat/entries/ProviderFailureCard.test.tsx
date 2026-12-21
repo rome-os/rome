@@ -90,6 +90,7 @@ describe("formatUntil", () => {
 describe("ProviderFailureCard", () => {
   it("waits out a usage limit and switches this chat only, unless also made default", async () => {
     const calls = mockApi();
+    const invalidate = rs.spyOn(QueryClient.prototype, "invalidateQueries");
     const settled = rs.fn();
     const until = new Date(Date.now() + 2 * 60 * 60_000).toISOString();
     renderCard({ until, continues: true }, settled);
@@ -146,6 +147,8 @@ describe("ProviderFailureCard", () => {
     );
     expect(await screen.findByText("Switched to Claude, continued")).toBeTruthy();
     expect(settled).toHaveBeenCalled();
+    // The new default is read again, so every Auto row names its model.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["ai-tools", "default"] });
   });
 
   it("names the model a switch runs the chat on, when the card says", async () => {

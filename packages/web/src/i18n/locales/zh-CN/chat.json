@@ -609,7 +609,8 @@
     "noMatches": "没有匹配的模型。",
     "options": {
       "auto": "自动",
-      "autoFollowsDefault": "自动（默认提供方）"
+      "autoFollowsDefault": "自动（默认提供方）",
+      "autoRuns": "自动（{{model}}）"
     }
   },
   "reasoningEffort": {
@@ -985,7 +986,7 @@
   "chatHeader": {
     "menu": "聊天菜单",
     "project": "项目 · {{name}}",
-    "lastModel": "上次回答：{{model}}"
+    "nextModel": "下次回答：{{model}}"
   },
   "taskLink": {
     "status": {

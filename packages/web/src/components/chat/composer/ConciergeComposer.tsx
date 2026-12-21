@@ -27,7 +27,7 @@ import type {
   ChatComposerSnapshot,
 } from "@/components/chat/ChatComposer";
 import { useSettings } from "@/hooks/use-settings";
-import { useSignedInProviders } from "@/hooks/use-default-provider";
+import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import {
   COMMON_LARGE_MODEL_IDS,
@@ -37,7 +37,7 @@ import {
   LARGE_MODEL_OPTIONS,
   runnableLargeModelOptions,
 } from "@/lib/chat-constants";
-import { modelOptionLabel } from "@/lib/model-options";
+import { autoRowLabel, modelOptionLabel } from "@/lib/model-options";
 import { isReasoningEffort } from "@/lib/chat-helpers";
 import { randomUUID } from "@/lib/random-uuid";
 import type { ChatErrorNotice, PendingUpload } from "@/lib/chat-types";
@@ -103,8 +103,15 @@ export interface ConciergeComposerProps {
    * shell's line shows it.
    */
   voiceControlsHidden?: boolean;
-  /** The chat's own model pick. Unset hides the model row. */
-  modelSelection?: { value: string; onChange: (next: string) => void };
+  /**
+   * The chat's own model pick, and the model its next turn runs, which Auto
+   * names. Unset hides the model row.
+   */
+  modelSelection?: {
+    value: string;
+    onChange: (next: string) => void;
+    nextModel?: string | null;
+  };
   /**
    * A box for plain text only, as a visitor chat's: no `+` menu, files, `/`
    * skills or voice conversation. Dictation stays, where the person may use it.
@@ -426,6 +433,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     // own pick first, every model after "show all".
     // Only models a signed-in provider can run, plus the chat's own pick.
     const signedInProviders = useSignedInProviders();
+    const autoModelName = useAutoModelName(modelSelection);
     const modelOptions = (value: string) => runnableLargeModelOptions(signedInProviders, value);
     const modelRows = (value: string) => {
       return showAllModels
@@ -549,7 +557,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                             {modelRows(modelSelection.value).map((option) => (
                               <DropdownMenuRadioItem key={option.id} value={option.id}>
                                 {option.id === DEFAULT_LARGE_MODEL_SELECTION
-                                  ? t("modelSelector.options.autoFollowsDefault")
+                                  ? autoRowLabel(t, autoModelName)
                                   : modelOptionLabel(option, t("modelSelector.options.auto"))}
                               </DropdownMenuRadioItem>
                             ))}

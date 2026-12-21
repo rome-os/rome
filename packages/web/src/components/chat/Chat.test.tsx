@@ -1280,18 +1280,20 @@ describe("Chat agent identity", () => {
     expect(screen.getByRole("button", { name: "chat.expandTools" })).toBeTruthy();
   });
 
-  it("names the model that answered last at the foot of the header's menu", async () => {
+  it("names the model the chat's next turn runs at the foot of the header's menu", async () => {
     const user = userEvent.setup();
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "A conversation",
-      model: "gpt-5.5",
+      // The last turn ran Sonnet; the next runs Opus, as the model menu's Auto names it.
+      model: "claude-sonnet-5-5",
+      nextModel: "claude-opus-5-5[1m]",
       pinnedAgentMention: null,
       archivedAt: null,
     });
     renderChat(<Chat sessionId="session-1" />);
     await user.click(screen.getByRole("button", { name: "navbar.more" }));
     const caption = document.querySelector("[data-chat-header-menu-caption]");
-    expect(caption?.textContent).toBeTruthy();
+    expect(caption?.textContent).toBe("Opus 5.5");
     // An ordinary chat: Outputs, then what is done to the chat; no Tasks button.
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.outputs",
@@ -1303,11 +1305,12 @@ describe("Chat agent identity", () => {
     expect(screen.queryByRole("button", { name: "concierge.menu.tasks" })).toBeNull();
   });
 
-  it("shows no model in the menu before the chat's first turn", async () => {
+  it("shows no model in the menu when Rome cannot name the next one", async () => {
     const user = userEvent.setup();
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "A conversation",
-      model: null,
+      model: "claude-sonnet-5-5",
+      nextModel: null,
       pinnedAgentMention: null,
       archivedAt: null,
     });
