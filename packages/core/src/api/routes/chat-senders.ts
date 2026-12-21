@@ -9,7 +9,7 @@ import { guardianAuth } from "../../db/schema.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import type { SessionActor } from "../../access/session-actor.js";
 import type { ApiDeps } from "../deps.js";
-import { memberContext, ROME_CLOUD_EMAIL_PLATFORM } from "../../access/application/members.js";
+import { memberContext } from "../../access/application/members.js";
 import { AccountProfilesRepository } from "../../db/repositories/account-profiles.js";
 import type { ConnectionSpeaker } from "../../webchat/repository.js";
 import { appIdToPathSegment } from "../../apps/packaging/app-id.js";
@@ -95,7 +95,8 @@ async function guardianSender(
  * connection (docs/domains/chats.md#chat-on-a-connection): a participant, by
  * their account there. An account of the guardian's or a member's says so in
  * `team`, and reads with the name and picture Rome holds for that person.
- * Anyone else reads with the platform's account profile.
+ * Anyone else reads with the platform's account profile, else the name the
+ * message showed.
  */
 export async function resolveConnectionSenders(
   deps: Pick<ApiDeps, "db" | "settingsRepo">,
@@ -105,60 +106,81 @@ export async function resolveConnectionSenders(
   if (speakers.size === 0) return senders;
   const keyOf = (speaker: ConnectionSpeaker) =>
     JSON.stringify([speaker.platform, speaker.accountId]);
-  const accounts = new Map<string, ConnectionSpeaker>();
-  for (const speaker of speakers.values()) accounts.set(keyOf(speaker), speaker);
-  const list = [...accounts.values()].map((speaker) => ({
-    platform: speaker.platform,
-    id: speaker.accountId,
-  }));
+  // A channel that knew no name for a sender recorded the account's id.
+  const shownOf = (speaker: ConnectionSpeaker) =>
+    speaker.name && speaker.name !== speaker.accountId ? speaker.name : null;
+  const accounts = new Map<string, { platform: string; id: string }>();
+  // A name any of the account's messages showed, for one that showed none.
+  const shownByAccount = new Map<string, string>();
+  for (const speaker of speakers.values()) {
+    const key = keyOf(speaker);
+    accounts.set(key, { platform: speaker.platform, id: speaker.accountId });
+    const shown = shownOf(speaker);
+    if (shown && !shownByAccount.has(key)) shownByAccount.set(key, shown);
+  }
   // Only the profile cache, which an address book's copy fills too: a chat
   // on a connection reads itself every 15 seconds.
-  const profiles = await new AccountProfilesRepository(deps.db).profilesOf(list);
+  const profiles = await new AccountProfilesRepository(deps.db).profilesOf([...accounts.values()]);
   const members = memberContext(deps.db);
-  const visitors = new VisitorProfilesRepository(deps.db);
   let guardian: Extract<ChatMessageSender, { kind: "guardian" }> | null = null;
-  const byAccount = new Map<string, ChatMessageSender>();
+  // Who each account is, once per account: what the profile says, and the
+  // team's own name and picture for the guardian's or a member's.
+  const byAccount = new Map<
+    string,
+    {
+      displayName: string | null;
+      handle: string | null;
+      avatarUrl: string | null;
+      team?: { kind: "guardian" | "member"; name: string | null };
+    }
+  >();
   let i = 0;
-  for (const [key, speaker] of accounts) {
+  for (const [key, account] of accounts) {
     const profile = profiles[i];
-    // A name the platform holds, else the one the message showed.
-    const platformName = profile?.displayName ?? speaker.name ?? profile?.handle ?? null;
-    const platformAvatar = profile?.avatarUrl ?? null;
     i += 1;
-    const said = { kind: "participant", accountId: speaker.accountId } as const;
+    const known = {
+      displayName: profile?.displayName ?? null,
+      handle: profile?.handle ?? null,
+      avatarUrl: profile?.avatarUrl ?? null,
+    };
     const person = await members.identity.personOf({
-      platform: speaker.platform,
-      accountId: speaker.accountId,
+      platform: account.platform,
+      accountId: account.id,
     });
     const role = person ? await members.access.roleOf(person.id) : null;
     if (person && role === "guardian") {
       guardian ??= await guardianSender(deps);
       byAccount.set(key, {
-        ...said,
-        name: guardian.name ?? platformName,
-        avatarUrl: guardian.avatarUrl ?? person.avatarUrl ?? platformAvatar,
-        team: "guardian",
+        ...known,
+        avatarUrl: guardian.avatarUrl ?? person.avatarUrl ?? known.avatarUrl,
+        team: { kind: "guardian", name: guardian.name },
       });
     } else if (person && role) {
-      // The member's dashboard picture, when they signed in there.
-      const email = (await members.identity.accountsOf(person.id)).find(
-        (account) => account.platform === ROME_CLOUD_EMAIL_PLATFORM,
-      )?.accountId;
-      const accountId = email ? await visitors.accountIdOf(email) : null;
-      const signedIn = accountId ? (await visitors.getMany([accountId])).get(accountId) : undefined;
+      // A member's Rome Cloud picture is on the person from their sign-in.
       byAccount.set(key, {
-        ...said,
-        name: person.name ?? platformName ?? email ?? null,
-        avatarUrl: signedIn?.avatarUrl ?? person.avatarUrl ?? platformAvatar,
-        team: "member",
+        ...known,
+        avatarUrl: person.avatarUrl ?? known.avatarUrl,
+        team: { kind: "member", name: person.name },
       });
     } else {
-      byAccount.set(key, { ...said, name: platformName, avatarUrl: platformAvatar });
+      byAccount.set(key, known);
     }
   }
   for (const [messageId, speaker] of speakers) {
-    const sender = byAccount.get(keyOf(speaker));
-    if (sender) senders.set(messageId, sender);
+    const key = keyOf(speaker);
+    const who = byAccount.get(key);
+    if (!who) continue;
+    // A name the platform holds, else the one this message or another of the
+    // account's showed, else its handle.
+    const platformName =
+      who.displayName ?? shownOf(speaker) ?? shownByAccount.get(key) ?? who.handle;
+    senders.set(messageId, {
+      kind: "participant",
+      accountId: speaker.accountId,
+      name: who.team?.name ?? platformName,
+      avatarUrl: who.avatarUrl,
+      ...(who.team ? { team: who.team.kind } : {}),
+    });
   }
   return senders;
 }

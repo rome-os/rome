@@ -8,9 +8,9 @@ import {
   guardianSeatCreated,
   inviteMember,
   memberContext,
+  memberSignedIn,
   ROME_CLOUD_EMAIL_PLATFORM,
 } from "../../access/application/members.js";
-import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import { AccountProfilesRepository } from "../../db/repositories/account-profiles.js";
 import { resolveChatSenders, resolveConnectionSenders, whoWrote } from "./chat-senders.js";
 import { resolveReply } from "./webchat-reply.js";
@@ -169,7 +169,7 @@ describe("resolveConnectionSenders", () => {
     await ctx.identity.addAccount(guardian.id, { platform: "discord", accountId: "g-1" });
     const member = await inviteMember(ctx, "eric@example.com");
     await ctx.identity.addAccount(member.id, { platform: "discord", accountId: "m-1" });
-    await new VisitorProfilesRepository(testDb.db).record("cloud-eric", {
+    await memberSignedIn(ctx, {
       email: "eric@example.com",
       avatarUrl: "https://cloud.example/eric.png",
     });
@@ -230,5 +230,35 @@ describe("resolveConnectionSenders", () => {
       name: "Bo",
       avatarUrl: null,
     });
+  });
+  it("names each message by the account's profile, else a name any of its messages showed, whatever their order", async () => {
+    const deps = { db: testDb.db, settingsRepo: { get: async () => null } } as never;
+    const said = (name: string | null) => ({ platform: "slack", accountId: "T1/U1", name });
+    for (const order of [
+      [
+        ["1", said("Ben")],
+        ["2", said("T1/U1")],
+      ],
+      [
+        ["2", said("T1/U1")],
+        ["1", said("Ben")],
+      ],
+    ] as const) {
+      const senders = await resolveConnectionSenders(
+        deps,
+        new Map(order.map(([id, speaker]) => [id, speaker])),
+      );
+      expect([senders.get("1")?.name, senders.get("2")?.name]).toEqual(["Ben", "Ben"]);
+    }
+    // No name anywhere: the handle, never the raw id.
+    await new AccountProfilesRepository(testDb.db).fromMessage(
+      { platform: "slack", id: "T1/U2" },
+      { displayName: null, handle: "bo", avatarUrl: null },
+    );
+    const senders = await resolveConnectionSenders(
+      deps,
+      new Map([["3", { platform: "slack", accountId: "T1/U2", name: "T1/U2" }]]),
+    );
+    expect(senders.get("3")?.name).toBe("bo");
   });
 });
