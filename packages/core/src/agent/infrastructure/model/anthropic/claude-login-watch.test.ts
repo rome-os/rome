@@ -46,6 +46,13 @@ describe("claude login watcher, when the code prompt shows with no link read", (
     expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-token");
   });
 
+  it("masks a token-like path segment and reports the link above the prompt", () => {
+    const { watcher } = collect();
+    watcher.push("See https://docs.example.com/terms\r\r\n");
+    watcher.push("https://claude.ai/s/AbCdEfGh0123456789xyz\r\r\n\r\r\nPaste code here\r\n");
+    expect(warn.mock.calls[0][1]).toEqual({ host: "claude.ai", path: "/s/…" });
+  });
+
   it("warns with no link when the output shows none", () => {
     const { watcher } = collect();
     watcher.push("Paste code here if prompted\r\n");

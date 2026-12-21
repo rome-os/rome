@@ -196,17 +196,21 @@ function extractAuthUrl(raw: string, text: string): string | null {
   return extractOscAuthUrl(raw) ?? extractPlainAuthUrl(text);
 }
 
-const ANY_OSC_URL = /\x1b\]8;[^\x07\x1b;]*;(https?:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/;
-const ANY_PLAIN_URL = /https?:\/\/\S+/;
+const ANY_OSC_URL = /\x1b\]8;[^\x07\x1b;]*;(https?:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/g;
+const ANY_PLAIN_URL = /https?:\/\/\S+/g;
+// A path segment this long may be a token, as in a short link's opaque id.
+const TOKEN_LIKE_SEGMENT = /[^/]{16,}/g;
 
-// Host and path of the first link in the output, for a log line. The query
-// holds the sign-in token, so it never leaves this function.
+// Host and path of the last link in the output, the one printed above the
+// code prompt, for a log line. The query and any token-like path segment
+// never leave this function.
 function linkShape(raw: string, text: string): { host: string; path: string } | null {
-  const candidate = raw.match(ANY_OSC_URL)?.[1] ?? text.match(ANY_PLAIN_URL)?.[0];
+  const candidate =
+    [...raw.matchAll(ANY_OSC_URL)].at(-1)?.[1] ?? [...text.matchAll(ANY_PLAIN_URL)].at(-1)?.[0];
   if (!candidate) return null;
   try {
     const url = new URL(candidate);
-    return { host: url.host, path: url.pathname };
+    return { host: url.host, path: url.pathname.replace(TOKEN_LIKE_SEGMENT, "…") };
   } catch {
     return null;
   }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
 import * as pty from "node-pty";
 import { TERMINAL_COMMAND_PRESETS } from "../../../../terminal-server.js";
-import { createClaudeLoginWatcher, stripAnsi } from "./claude-login-watch.js";
+import { createClaudeLoginWatcher } from "./claude-login-watch.js";
 
 const LINK_DEADLINE_MS = 45_000;
 
@@ -47,7 +47,6 @@ describe.skipIf(process.env.ROME_CLAUDE_LOGIN_TEST !== "1")("bundled Claude Code
         CLAUDE_CONFIG_DIR: join(home, ".claude"),
       },
     });
-    let output = "";
     const read = {} as { resolve(url: string): void; reject(error: Error): void };
     const readUrl = new Promise<string>((resolve, reject) =>
       Object.assign(read, { resolve, reject }),
@@ -58,21 +57,16 @@ describe.skipIf(process.env.ROME_CLAUDE_LOGIN_TEST !== "1")("bundled Claude Code
       },
       (data) => terminal.write(data),
     );
-    terminal.onData((data) => {
-      output += data;
-      watcher.push(data);
-    });
+    terminal.onData((data) => watcher.push(data));
     terminal.onExit(({ exitCode }) => read.reject(new Error(`claude exited with ${exitCode}`)));
     const deadline = setTimeout(
       () => read.reject(new Error(`no sign-in link read in ${LINK_DEADLINE_MS / 1000} s`)),
       LINK_DEADLINE_MS,
     );
     try {
-      const url = await readUrl.catch((error: Error) => {
-        // The query is a sign-in request, so the tail shows the screen without it.
-        const screen = stripAnsi(output).replace(/\?\S*/g, "?…").slice(-2_000);
-        throw new Error(`${error.message}. Terminal tail:\n${screen}`);
-      });
+      // No terminal transcript: a link Rome cannot read may wrap its token
+      // across rows. The watcher's warning logs the link's host and path.
+      const url = await readUrl;
       expect(new URL(url).protocol).toBe("https:");
     } finally {
       clearTimeout(deadline);
