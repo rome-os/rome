@@ -104,6 +104,15 @@ describe("check evidence", () => {
     local.checks = [];
     expect(setOneCheck(local, 0).length).toBeGreaterThan(0);
   });
+  it("measures a duration from creation after a long first turn", () => {
+    const i = scheduled("I’ll check again in 2 hours.", start + 2 * HOUR + 180_000);
+    const c = i.checks?.[0]?.[0];
+    if (!c) throw new Error("fixture");
+    expect(setOneCheck(i, 0)).toContain("check time does not match the answer");
+    c.createdAt = start + 180_000;
+    expect(setOneCheck(i, 0)).toEqual([]);
+  });
+
   it("does not count an event deadline, multiple checks or a second bubble", () => {
     const i = scheduled("15:00 我再看。");
     const check = i.checks?.[0]?.[0];

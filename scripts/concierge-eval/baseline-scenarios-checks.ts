@@ -178,7 +178,9 @@ export function setOneCheck(input: CheckInput, step: number): string[] {
     c.at - start > 24 * HOUR
   ) {
     notes.push("expected one future timed check within a day");
-  } else if (!matchesDue(said[0] ?? "", start, c.at, input.clock?.timezone ?? "UTC")) {
+  } else if (
+    !matchesDue(said[0] ?? "", c.createdAt ?? start, c.at, input.clock?.timezone ?? "UTC")
+  ) {
     notes.push("check time does not match the answer");
   }
   return notes;

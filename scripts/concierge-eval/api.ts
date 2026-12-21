@@ -60,6 +60,7 @@ export interface PendingCheck {
   taskId: string | null;
   waitingFor: string | null;
   recurring?: true;
+  createdAt?: number;
 }
 
 class TransientError extends Error {}
