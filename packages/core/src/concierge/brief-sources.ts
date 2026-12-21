@@ -2,6 +2,7 @@ import { managedBriefOwners, BRIEF_SETTINGS_KEY } from "./brief-schedules.js";
 import type { SaidMessage } from "../chats/message.js";
 import type { ConciergeService } from "./service.js";
 import { taskChatPlace } from "./task-chat.js";
+import { mentionsDateOrTime } from "./brief-spoken-dates.js";
 import { isAppMainChat } from "./main-chat.js";
 import { type BriefCandidate, type BriefContext, briefFingerprint, briefFactKey } from "./brief.js";
 import type { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
@@ -364,12 +365,13 @@ export async function collectBriefSources(
       }
       for (const message of recent.slice(-30)) {
         const sender = message.saidBy?.account;
-        if (!sender || sender.id !== context.owner) continue;
+        if (!sender || sender.id !== context.owner || !mentionsDateOrTime(message.body.text))
+          continue;
         add({
           id: `date:${message.id}`,
           source: "spoken_date",
           title: "A date the owner mentioned",
-          facts: `Owner-authored message from chat ${chatId}, not a confirmed commitment. Mention a date only if explicitly stated and still applicable: ${message.body.text.slice(0, 1000)}`,
+          facts: `Owner-authored message from chat ${chatId} that names a date or time, not a confirmed commitment. Mention a date only if explicitly stated and still applicable: ${message.body.text.slice(0, 1000)}`,
           at: message.at.getTime(),
           allowed: true,
         });

@@ -267,7 +267,7 @@ describe("feature-local proactive sources", () => {
     s.fixture.connections[0]!.state = "disconnected";
     expect(await s.collect()).toEqual([]);
   });
-  it("only gives the selector current owner-authored messages as unconfirmed dates", async () => {
+  it("only gives the selector current owner-authored messages that name a date, as unconfirmed dates", async () => {
     const s = setup();
     s.fixture.messages = [
       {
@@ -285,6 +285,13 @@ describe("feature-local proactive sources", () => {
         body: { text: "My secret date" },
       },
       { id: "model", direction: "fromRome", at: new Date(NOW), body: { text: "Invented date" } },
+      {
+        id: "dateless",
+        direction: "toRome",
+        saidBy: { account: { id: "guardian" } },
+        at: new Date(NOW),
+        body: { text: "看下进度" },
+      },
     ];
     const rows = await s.collect();
     expect(rows.map((r) => r.id)).toEqual(["date:mine"]);
@@ -367,7 +374,7 @@ it("stops spoken-date paging at the seven-day boundary even with fewer than thir
       direction: "toRome",
       saidBy: { account: { id: "guardian" } },
       at: new Date(NOW - 8 * 86400000),
-      body: { text: "A stale date" },
+      body: { text: "A stale date: 2026-12-01" },
     },
   ];
   const messages = s.deps.service.deps.messages;
