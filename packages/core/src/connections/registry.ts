@@ -951,6 +951,24 @@ class ConnectionImpl implements Connection {
     const cred = this.liveCreds.get(grant);
     if (this.grantState.get(grant) !== "authorized" || !cred || cred.expiresAt === "never") return;
     if (cred.expiresAt.getTime() > this.registry.now().getTime() + withinMs) return;
+    // One renewal at a time per grant: a renewal a rejection started answers
+    // this pass too, and one started now answers a rejection that comes
+    // while it runs.
+    if (this.renewalsInFlight.has(grant)) return;
+    const renewal = this.renewExpiringNow(grant, scheme, cred);
+    this.renewalsInFlight.set(grant, renewal);
+    try {
+      await renewal;
+    } finally {
+      if (this.renewalsInFlight.get(grant) === renewal) this.renewalsInFlight.delete(grant);
+    }
+  }
+
+  private async renewExpiringNow(
+    grant: GrantName,
+    scheme: AuthScheme,
+    cred: Credential,
+  ): Promise<void> {
     const stillCurrent = () => this.liveCreds.get(grant) === cred;
 
     let renewed: Credential | "needs-fix";

@@ -346,6 +346,48 @@ describe("registry faults", () => {
       }
       expect(fx.actorFactory.instances).toHaveLength(4);
     });
+
+    it("skips a timed pass while a rejection's renewal runs, so its answer stands", async () => {
+      const ledger = makeLedger();
+      const registry = new ConnectionRegistry({ repository: ledger });
+      const fx = makeRenewableAct();
+      const answers: Array<(answer: Credential | Error) => void> = [];
+      const renew = async (): Promise<Credential> =>
+        new Promise((resolve, reject) => {
+          answers.push((answer) => (answer instanceof Error ? reject(answer) : resolve(answer)));
+        });
+      registry.register({ ...fx.descriptor, auth: { ...fx.descriptor.auth, renew } });
+      const conn = await registry.connect("fake-github");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { token: "old" },
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+
+      const actor = fx.actorFactory.instances.at(-1);
+      if (!actor) throw new Error("actor not built");
+      actor.state.nextInvokeError = new CredentialRejected({ grant: "user" });
+      await expect((conn.act as Act).invoke({ operation: "a" })).rejects.toBeInstanceOf(
+        CredentialRejected,
+      );
+      await flush();
+      expect(answers).toHaveLength(1);
+
+      // The timer's pass would ask with the same token; the platform would
+      // refuse it, since the first renewal spends it.
+      const timed = registry.renewExpiring(10 * 60_000);
+      await flush();
+      for (const answer of answers.slice(1)) answer(new Error("invalid_grant"));
+      answers[0]!({ material: { token: "new" }, expiresAt: new Date(Date.now() + 3_600_000) });
+      await timed;
+      await flush();
+
+      expect(answers).toHaveLength(1);
+      expect(conn.auth.grants().user).toBe("authorized");
+      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+        kind: "inline",
+        record: { token: "new" },
+      });
+    });
   });
 
   // Scenario 8 — epoch handle death + fresh talker
