@@ -16,6 +16,12 @@ data class Picture(
     val onFill: Boolean = false,
     /** Only a local send supplies the original. Never derive a file to share from message text. */
     val picked: OutgoingFile? = null,
+    /**
+     * Set for a file that can change at its address, such as an output: the viewer reads its
+     * bytes anew for each opening, never from what an earlier one kept, and keeps them for
+     * this opening only.
+     */
+    val session: String? = null,
 )
 
 /** How a `pictures` fence lays its pictures out: two columns of 4:3 tiles, or rows with a 3:4 picture beside its text. */
@@ -209,6 +215,25 @@ object Pictures {
         val moves = type == "image/gif" || type == "image/webp"
         return !moves && (size ?: 0) > ORIGINAL_MAX_BYTES
     }
+
+    /**
+     * Whether the picture viewer can draw a picture of `type`, else of `name`'s extension, on
+     * Android `sdk`: AVIF from Android 12, the other kinds Rome previews on every version the
+     * app runs on. One it cannot draw opens as any other file does.
+     */
+    fun drawable(type: String?, name: String, sdk: Int): Boolean {
+        val kind = type?.takeIf { it.startsWith("image/") }
+            ?: DRAWN_EXTENSIONS[name.substringAfterLast('.', "").lowercase()]
+            ?: return false
+        return kind in DRAWN || (kind == "image/avif" && sdk >= 31)
+    }
+
+    private val DRAWN = setOf("image/jpeg", "image/jpg", "image/png", "image/apng", "image/gif", "image/webp", "image/bmp", "image/heic", "image/heif")
+    private val DRAWN_EXTENSIONS = mapOf(
+        "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png", "apng" to "image/apng",
+        "gif" to "image/gif", "webp" to "image/webp", "bmp" to "image/bmp",
+        "heic" to "image/heic", "heif" to "image/heif", "avif" to "image/avif",
+    )
 
     /** `bytes` in MB, to one decimal place. */
     fun megabytes(bytes: Long): String = String.format(java.util.Locale.ROOT, "%.1f", bytes / (1024.0 * 1024.0))

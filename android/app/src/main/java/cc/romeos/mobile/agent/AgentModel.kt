@@ -130,25 +130,31 @@ object Outputs {
         return LinkedFile(link, output.name, mimeType = output.mimeType, fileKind = output.fileKind)
     }
 
-    /** A picture the picture viewer shows; an SVG, or one that moved or went, is not one. */
-    fun isPicture(output: ChatOutput): Boolean = linkedFile(output)?.opening == FileOpening.Picture
+    /**
+     * A picture the picture viewer shows on Android `sdk`; an SVG, one that moved or went, or
+     * one this phone cannot draw is not one, and opens as any other file does.
+     */
+    fun isPicture(output: ChatOutput, sdk: Int): Boolean =
+        linkedFile(output)?.let { it.opening == FileOpening.Picture && Pictures.drawable(it.mime, it.name, sdk) } == true
 
     /**
      * The picture viewer's pages for `output`: the pictures of `rows`, the list as it shows
      * them (its order, its filter), and the page of `output`; null when `output` is not one
      * of them. Each page loads its own original and shows its row's thumbnail meanwhile:
      * the viewer does not yet ask for the smaller copy the instance makes of an output's picture.
+     * A written file can change at its address, so each opening reads it anew (`Picture.session`).
      */
-    fun gallery(output: ChatOutput, rows: List<ChatOutput>, origin: String?): Pair<List<Picture>, Int>? {
-        val pictures = rows.filter(::isPicture)
+    fun gallery(output: ChatOutput, rows: List<ChatOutput>, origin: String?, sdk: Int): Pair<List<Picture>, Int>? {
+        val pictures = rows.filter { isPicture(it, sdk) }
         val start = pictures.indexOfFirst { it.id == output.id }
         if (start < 0) return null
+        val session = java.util.UUID.randomUUID().toString()
         // A picture always has its file: `isPicture` says so.
         return pictures.mapNotNull { picture ->
             val link = picture.contentUrl ?: return@mapNotNull null
             val thumb = origin?.let { base -> picture.thumbnailUrl?.let { thumbnailAddress(base, it) } }
                 ?: Pictures.address(link, origin, null)
-            Picture(link, thumb, picture.name)
+            Picture(link, thumb, picture.name, session = session)
         } to start
     }
 }

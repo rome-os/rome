@@ -1,5 +1,6 @@
 package cc.romeos.mobile.ui
 
+import android.os.Build
 import android.text.format.DateUtils
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -564,7 +565,8 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
     val openViewer = LocalPictureViewer.current
     // A picture opens among the pictures the list shows, so a swipe sideways shows the next.
     val open: (ChatOutput, List<ChatOutput>) -> Unit = open@{ output, rows ->
-        Outputs.gallery(output, rows, cc.romeos.mobile.ImageAuth.session?.origin)?.let { (pictures, start) ->
+        Outputs.gallery(output, rows, cc.romeos.mobile.ImageAuth.session?.origin, Build.VERSION.SDK_INT)?.let { (pictures, start) ->
+            links?.cancel()
             openViewer(pictures, start)
             return@open
         }

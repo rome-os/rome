@@ -59,6 +59,19 @@ class PicturesTest {
         assertFalse(Pictures.makesCopies("$origin$asset", null))
     }
 
+    /** What the viewer draws: by the type, else by the name; AVIF from Android 12. */
+    @Test fun theViewerDrawsWhatThePhoneDecodes() {
+        assertTrue(Pictures.drawable("image/jpeg", "a.jpg", 28))
+        assertTrue(Pictures.drawable(null, "a.HEIC", 28))
+        assertTrue(Pictures.drawable("application/octet-stream", "a.bmp", 28))
+        assertTrue(Pictures.drawable("image/avif", "a.avif", 31))
+        assertFalse(Pictures.drawable("image/avif", "a.avif", 30))
+        assertFalse(Pictures.drawable(null, "a.avif", 30))
+        assertFalse(Pictures.drawable("image/tiff", "a.tiff", 36))
+        assertFalse(Pictures.drawable("image/svg+xml", "a.svg", 36))
+        assertFalse(Pictures.drawable(null, "notes", 36))
+    }
+
     @Test fun theInstancesOwnPictures() {
         assertTrue(Pictures.isInstance("$origin$asset", origin))
         assertFalse(Pictures.isInstance("https://me.romeos.cc.evil.example/a.png", origin))

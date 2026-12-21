@@ -12,6 +12,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -120,17 +122,31 @@ class AgentModelTest {
             out("e", "map.png", "image/png"),
             out("f", "kitchen.webp", "image/webp", thumb = false),
         )
-        val (pictures, start) = Outputs.gallery(rows[4], rows, origin)!!
+        val (pictures, start) = Outputs.gallery(rows[4], rows, origin, 34)!!
         assertEquals(1, start)
         assertEquals(listOf("hotel.jpg", "map.png", "kitchen.webp"), pictures.map { it.name })
         assertEquals("/api/chat/sessions/c1/outputs/b/content", pictures[0].link)
         // The row's thumbnail shows while the original loads; without one, the original itself.
         assertEquals("$origin/api/chat/sessions/c1/outputs/b/thumbnail?w=${Outputs.THUMB_WIDTH}", pictures[0].thumb)
         assertEquals("$origin/api/chat/sessions/c1/outputs/f/content", pictures[2].thumb)
-        assertNull(Outputs.gallery(rows[0], rows, origin))
-        assertNull(Outputs.gallery(rows[2], rows, origin))
-        assertNull(Outputs.gallery(rows[3], rows, origin))
+        assertNull(Outputs.gallery(rows[0], rows, origin, 34))
+        assertNull(Outputs.gallery(rows[2], rows, origin, 34))
+        assertNull(Outputs.gallery(rows[3], rows, origin, 34))
         // A picture alone is a gallery of one.
-        assertEquals(1, Outputs.gallery(rows[1], listOf(rows[1]), origin)?.first?.size)
+        assertEquals(1, Outputs.gallery(rows[1], listOf(rows[1]), origin, 34)?.first?.size)
+        // Each opening reads its pages anew: one session for all its pages, a new one for the next.
+        val session = pictures.map { it.session }.distinct().single()
+        assertNotNull(session)
+        assertNotEquals(session, Outputs.gallery(rows[4], rows, origin, 34)!!.first[0].session)
+    }
+
+    /** A picture this phone cannot draw is no page: it opens as any other file, with Open in another app. */
+    @Test fun aPictureThePhoneCannotDrawIsNoPage() {
+        val avif = ChatOutput("a", name = "scene.avif", mimeType = "image/avif", fileKind = "image", contentUrl = "/api/chat/sessions/c1/outputs/a/content")
+        val png = ChatOutput("p", name = "map.png", mimeType = "image/png", fileKind = "image", contentUrl = "/api/chat/sessions/c1/outputs/p/content")
+        assertTrue(Outputs.isPicture(avif, 31))
+        assertFalse(Outputs.isPicture(avif, 30))
+        assertNull(Outputs.gallery(avif, listOf(avif, png), "https://r.example", 30))
+        assertEquals(listOf("map.png"), Outputs.gallery(png, listOf(avif, png), "https://r.example", 30)?.first?.map { it.name })
     }
 }
