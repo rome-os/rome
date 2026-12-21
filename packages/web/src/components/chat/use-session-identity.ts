@@ -6,6 +6,7 @@ import { artifactOwnerId } from "@/lib/artifact-name";
 import { prettyAgentName } from "@/lib/agent-name";
 import { usePresentationMode } from "@/lib/presentation-mode";
 import { useSessionsChanged } from "@/lib/session-events";
+import { MODEL_CATALOG } from "@rome/api-types/models";
 
 export interface SessionIdentity {
   /**
@@ -18,7 +19,7 @@ export interface SessionIdentity {
   model: string | null;
   /** The model picked for this chat, or null when it follows its pin. */
   largeModelSelection: string | null;
-  /** The model Rome stored for the chat while it follows the default, which Auto runs. */
+  /** The model Auto runs while the chat follows the default, as `followedSelectionOf` reads it. */
   followedSelection: string | null;
   /** A fork chat promoted to a chat: it still runs on its branch. */
   isForkChat: boolean;
@@ -70,11 +71,14 @@ export function shownSelection(session: ChatSession | null | undefined): string 
 }
 
 /**
- * The model Rome stored for a chat that follows the default, which Auto runs
- * there, or null. docs/domains/agents.md#model-selection
+ * The model Auto runs in a chat that follows the default, or null: the
+ * session's pin, the model its last turn ran, else the model Rome stored for
+ * the chat. docs/concepts/sessions.md#model-pin
  */
 export function followedSelectionOf(session: ChatSession | null | undefined): string | null {
-  return session?.followsDefault === true ? (session.largeModelSelection ?? null) : null;
+  if (session?.followsDefault !== true) return null;
+  const pinned = MODEL_CATALOG.find((entry) => entry.modelId === session.model)?.id;
+  return pinned ?? session.largeModelSelection ?? null;
 }
 
 /** The pin a session reports, or null while it follows the default. */

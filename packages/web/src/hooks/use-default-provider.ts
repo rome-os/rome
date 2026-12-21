@@ -144,23 +144,22 @@ export function useProviderOutages() {
 }
 
 /**
- * The name of the model a chat on Auto runs: the one Rome stored for the
- * chat, such as a task chat's strength, while it is on the provider the
- * default runs now; else the one the default runs. Null when Rome cannot
- * name the default's model.
+ * The name of the model a chat on Auto runs: the chat's own, such as its pin
+ * or a task chat's strength, while it is on the default provider; else the
+ * one a new chat runs on the default. Null when Rome cannot name the
+ * default's model.
  *
- * Known limit: right after the default moves to another provider, a chat
- * with a stored model names the default's model until its next turn picks
- * the replacement.
+ * Known limits: right after the default moves to another provider, such a
+ * chat names the default's model until its next turn picks the replacement;
+ * on Rome credits every chat names the model a new chat runs.
  */
 export function useAutoModelName(followedSelection?: string | null): string | null {
   const { data } = useDefaultProvider();
   const autoModel = data?.autoModel;
   if (!autoModel) return null;
-  const stored = canonicalModelSelection(followedSelection);
-  const storedEntry = stored ? MODEL_CATALOG.find((entry) => entry.id === stored) : undefined;
-  const autoEntry = MODEL_CATALOG.find((entry) => entry.modelId === autoModel);
-  if (storedEntry && storedEntry.providerId === autoEntry?.providerId) return storedEntry.name;
+  const own = canonicalModelSelection(followedSelection);
+  const ownEntry = own ? MODEL_CATALOG.find((entry) => entry.id === own) : undefined;
+  if (ownEntry && ownEntry.providerId === data.provider) return ownEntry.name;
   return modelDisplayName(autoModel);
 }
 

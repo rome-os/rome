@@ -10,7 +10,8 @@ import { ConciergeComposer, type ConciergeComposerProps } from "./ConciergeCompo
 import { ReplyDraftHarness } from "../reply/reply-draft-harness";
 import type { DraftComment, ReplyTarget } from "../reply/reply-draft";
 
-/** The model `/api/ai-tools/default` says a chat on Auto runs. */
+/** The default provider and the model `/api/ai-tools/default` says a new chat on Auto runs. */
+let defaultProvider = "anthropic";
 let autoModel: string | null = null;
 
 beforeAll(async () => {
@@ -20,6 +21,7 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
+  defaultProvider = "anthropic";
   autoModel = null;
 });
 
@@ -56,7 +58,7 @@ function renderComposer(
         "/api/ai-tools/default": () =>
           Response.json({
             defaultProvider: {
-              provider: "anthropic",
+              provider: defaultProvider,
               signedIn: { anthropic: true, openai: true, rome_credits: false },
               autoModel,
             },
@@ -301,13 +303,18 @@ describe("ConciergeComposer", () => {
   });
 
   it.each([
-    ["claude-opus-5-5[1m]", null, "Auto (Opus 5.5)"],
-    ["claude-opus-5-5[1m]", "anthropic/claude-sonnet-5-5", "Auto (Sonnet 5.5)"],
-    // The default moved to another provider: the stored model no longer runs.
-    ["gpt-6.3-astra", "anthropic/claude-sonnet-5-5", "Auto (GPT-6.3 Astra)"],
+    ["anthropic", "claude-opus-5-5[1m]", null, "Auto (Opus 5.5)"],
+    ["anthropic", "claude-opus-5-5[1m]", "anthropic/claude-sonnet-5-5", "Auto (Sonnet 5.5)"],
+    // The default moved to another provider: the chat's own model no longer runs.
+    ["openai", "gpt-6.3-astra", "anthropic/claude-sonnet-5-5", "Auto (GPT-6.3 Astra)"],
     // Rome cannot name the default's model, so it names no stored one either.
-    [null, "anthropic/claude-sonnet-5-5", "Auto (default provider)"],
-  ])("names the model Auto runs: default %s, stored %s", async (preview, followed, row) => {
+    ["anthropic", null, "anthropic/claude-sonnet-5-5", "Auto (default provider)"],
+    // A custom tier model: the chat's own model on the same provider still runs.
+    ["openai", "custom-codex", "openai/gpt-6-luna", "Auto (GPT-6 Luna)"],
+    // Rome credits may not serve the chat's own model.
+    ["rome_credits", "gpt-6.2-sol", "openai/gpt-6.3-astra", "Auto (GPT-6.2 Sol)"],
+  ])("names the model Auto runs: default %s %s, the chat's own %s", async (provider, preview, followed, row) => {
+    defaultProvider = provider;
     autoModel = preview;
     renderComposer({
       modelSelection: { value: "auto", onChange: rs.fn(), followedSelection: followed },

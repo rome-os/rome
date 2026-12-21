@@ -222,6 +222,33 @@ describe("the model the selector shows", () => {
     expect(result.current.pinnedModel).toBeNull();
   });
 
+  it("leaves Auto naming the pin, else what Rome stored", async () => {
+    rs.mocked(getSession).mockResolvedValue({
+      ...session,
+      largeModelSelection: null,
+      followsDefault: true,
+      pinnedModel: null,
+      model: "claude-sonnet-5-5",
+    });
+    rs.mocked(listChatAgents).mockResolvedValue(groups);
+    const { result } = renderHook(() => useSessionIdentity("s1"));
+    // Auto picked after a turn on Sonnet: the pin keeps the chat on Sonnet.
+    await waitFor(() =>
+      expect(result.current.followedSelection).toBe("anthropic/claude-sonnet-5-5"),
+    );
+    // Back to default forgets the pin: Auto runs what Rome stored.
+    act(() =>
+      result.current.applySession({
+        ...session,
+        largeModelSelection: "anthropic/claude-haiku-5-5",
+        followsDefault: true,
+        pinnedModel: null,
+        model: null,
+      }),
+    );
+    expect(result.current.followedSelection).toBe("anthropic/claude-haiku-5-5");
+  });
+
   it("is what was stored when an older server does not say", async () => {
     rs.mocked(getSession).mockResolvedValue({ ...session, largeModelSelection: "claude-haiku" });
     rs.mocked(listChatAgents).mockResolvedValue(groups);
