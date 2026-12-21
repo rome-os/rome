@@ -70,7 +70,8 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   const generationRef = useRef(0);
   // The generation the current cid belongs to.
   const cidGenerationRef = useRef(0);
-  // Whether this card started the current setup, rather than joined it.
+  // Whether this card started the current setup, rather than joined it
+  // (by Continue, or a start the server answered with a running one).
   const ownRef = useRef(false);
 
   const settle = useCallback((next: SetupState) => {
@@ -100,8 +101,10 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         const result = await startSetupAt(startAt, { force, chatId });
         if (unmountedRef.current) {
           // The card that asked went away first, so nothing could finish this
-          // new account's setup.
-          if (cancelOnLeave && result.ok && result.start.cid) void cancelSetup(result.start.cid);
+          // new account's setup. One it rejoined is another page's.
+          if (cancelOnLeave && result.ok && result.start.cid && !result.start.reattached) {
+            void cancelSetup(result.start.cid);
+          }
           return;
         }
         if (generation !== generationRef.current) return;
@@ -114,7 +117,8 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         }
         doneFiredRef.current = false;
         cidGenerationRef.current = generation;
-        ownRef.current = true;
+        // A start the server joined to a running setup is another page's.
+        ownRef.current = !result.start.reattached;
         setCid(result.start.cid ?? null);
         settle(result.start.state);
       })();

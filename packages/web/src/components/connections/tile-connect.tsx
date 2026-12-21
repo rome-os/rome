@@ -79,7 +79,8 @@ function TileConnectAt({
   chatId?: string;
   onRefresh: () => void;
   onFlash: (message: string) => void;
-  /** Told whether the tile shows a setup running that it did not start. */
+  /** Told when the tile finds a setup running that it did not start, and
+   *  when that setup ends other than connected. */
   onRunning?: (running: boolean) => void;
 }) {
   const { t } = useTranslation("settings");
@@ -130,21 +131,22 @@ function TileConnectAt({
     else onRefresh();
   };
 
+  const onRunningRef = useRef(onRunning);
+  onRunningRef.current = onRunning;
   useEffect(() => {
     let current = true;
     lookup.current = readRunningSetup(start).then((found) =>
       found && !isTerminalSetup(found.state) ? found.cid : null,
     );
     void lookup.current.then((cid) => {
-      if (current && !acted.current && cid) setRunning(cid);
+      if (!current || acted.current || !cid) return;
+      setRunning(cid);
+      onRunningRef.current?.(true);
     });
     return () => {
       current = false;
     };
   }, [start]);
-  const onRunningRef = useRef(onRunning);
-  onRunningRef.current = onRunning;
-  useEffect(() => onRunningRef.current?.(running !== null), [running]);
   // Another page's setup connected: the page reads its list again, and
   // goes nowhere the guardian did not click.
   const onRefreshRef = useRef(onRefresh);
@@ -159,6 +161,7 @@ function TileConnectAt({
         if (!current || next === undefined || (next && !isTerminalSetup(next))) return;
         setRunning(null);
         if (next?.status === "done") onRefreshRef.current();
+        else onRunningRef.current?.(false);
       });
     }, RUNNING_POLL_MS);
     return () => {
@@ -302,6 +305,7 @@ function TileConnectAt({
   const cancel = async () => {
     acted.current = true;
     const target = cid ?? running;
+    if (running) onRunningRef.current?.(false);
     setRunning(null);
     close();
     if (!target) return;

@@ -807,6 +807,30 @@ describe("OAuthConnectionSection", () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
+  it("stays when the sign-in it found running ends elsewhere and another browser connects later", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    let gone = false;
+    const state = { status: "awaiting-redirect", url: "https://broker/authorize?state=app" };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      gone ? Response.json({ error: "Unknown setup." }, { status: 404 }) : Response.json({ state }),
+    );
+    running.cid = "setup-parked";
+    const { rerender } = renderSection(githubAppCard("unauthorized", null));
+    await screen.findByRole("button", { name: "Continue in GitHub" });
+
+    // Cancelled in the tab that started it.
+    gone = true;
+    await screen.findByRole("button", { name: /^Connect GitHub/ }, { timeout: 4000 });
+    rerender(sectionFor(githubAppCard("authorized", 0)));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("stays when another browser connects the account while the desktop card is open", async () => {
     inDesktopShell();
     const open = rs.fn();

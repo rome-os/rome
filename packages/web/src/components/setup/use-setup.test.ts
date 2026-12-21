@@ -161,7 +161,7 @@ describe("useSetup stale-state handling", () => {
     );
   });
 
-  it("cancels a new account's setup it re-attached to when the card goes away", async () => {
+  it("leaves running a new account's setup the server rejoined, when the card goes away", async () => {
     const started = JSON.stringify({
       cid: "cid-other",
       reattached: true,
@@ -175,7 +175,8 @@ describe("useSetup stale-state handling", () => {
 
     unmount();
 
-    expect(fetchMock).toHaveBeenCalledWith(
+    // Another page started it, and may still be finishing it.
+    expect(fetchMock).not.toHaveBeenCalledWith(
       "/api/setups/cid-other/cancel",
       expect.objectContaining({ method: "POST" }),
     );
