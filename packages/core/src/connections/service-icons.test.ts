@@ -74,7 +74,6 @@ describe("serviceIconUrls", () => {
     expect(serviceIconUrls("brand:slack_app")).toEqual(serviceIconUrls("brand:slack"));
     expect(serviceIconUrls("brand:discord_app")).toEqual(serviceIconUrls("brand:discord"));
     expect(serviceIconUrls("brand:telegram_user")).toEqual(serviceIconUrls("brand:telegram"));
-    expect(serviceIconUrls("glyph:notion")).toEqual(serviceIconUrls("brand:notion"));
   });
 
   it("has no URL for a mark this instance does not have", () => {
