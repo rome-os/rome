@@ -605,7 +605,8 @@
     "noMatches": "沒有符合條件的模型。",
     "options": {
       "auto": "自動",
-      "autoFollowsDefault": "自動（預設供應商）"
+      "autoFollowsDefault": "自動（預設供應商）",
+      "autoRuns": "自動（{{model}}）"
     }
   },
   "reasoningEffort": {

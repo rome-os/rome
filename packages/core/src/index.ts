@@ -3443,6 +3443,7 @@ async function main() {
       codexAccountService,
       claudeAccount,
       defaultProviders,
+      autoModel: modelResolver,
       providerFailures,
       turnTiers,
       chatProviders,

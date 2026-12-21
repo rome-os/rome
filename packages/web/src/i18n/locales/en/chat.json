@@ -605,7 +605,8 @@
     "noMatches": "No matching models.",
     "options": {
       "auto": "Auto",
-      "autoFollowsDefault": "Auto (default provider)"
+      "autoFollowsDefault": "Auto (default provider)",
+      "autoRuns": "Auto ({{model}})"
     }
   },
   "reasoningEffort": {

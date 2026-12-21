@@ -65,6 +65,7 @@ import type {
   ClaudeLogins,
   CodexLogins,
   DefaultProviders,
+  AutoModelPreview,
   ModelAccount,
   ModelAccounts,
 } from "../agent/index.js";
@@ -260,6 +261,8 @@ export interface ApiDeps {
   claudeAccount: ModelAccount & ClaudeLogins;
   /** The default provider. Absent, AI Tools offers no default. */
   defaultProviders?: DefaultProviders;
+  /** The model a chat on Auto runs now. Absent, the model menu names none. */
+  autoModel?: AutoModelPreview;
   /** What a chat shows when its provider cannot run, and the actions on it. */
   providerFailures?: ProviderFailures;
   /**

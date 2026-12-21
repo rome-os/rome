@@ -743,6 +743,7 @@ export function Chat({
     sessionName,
     model,
     largeModelSelection: storedModelSelection,
+    followedSelection,
     isForkChat,
     pinnedAgentMention: identityAgentMention,
     archivedAt,
@@ -2750,8 +2751,11 @@ export function Chat({
   // The composer is memoized so a streaming turn does not render it, which only
   // holds while what it is handed keeps its identity.
   const composerModelSelection = useMemo(
-    () => (chatModelPickable ? { value: chatModelValue, onChange: pickChatModel } : undefined),
-    [chatModelPickable, chatModelValue, pickChatModel],
+    () =>
+      chatModelPickable
+        ? { value: chatModelValue, onChange: pickChatModel, followedSelection }
+        : undefined,
+    [chatModelPickable, chatModelValue, pickChatModel, followedSelection],
   );
   const stopComposerTurn = useCallback(() => void stopMessage(), [stopMessage]);
   useChatTabStatus(
@@ -3662,7 +3666,7 @@ export function Chat({
                         chatName={isMainChat ? null : sessionName?.trim() || null}
                         modelSelection={
                           chatModelPickable
-                            ? { value: chatModelValue, onChange: pickChatModel }
+                            ? { value: chatModelValue, onChange: pickChatModel, followedSelection }
                             : undefined
                         }
                       />

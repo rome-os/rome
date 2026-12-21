@@ -114,6 +114,13 @@ describe("ModelSelectorMenu", () => {
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it("names the model Auto runs in its row, and the default provider when it has no name", () => {
+    const { rerender } = render(<ModelSelectorMenu {...baseProps()} autoModelName="Opus 5.5" />);
+    expect(optionNames()[0]).toBe("Auto (Opus 5.5)");
+    rerender(<ModelSelectorMenu {...baseProps()} autoModelName={null} />);
+    expect(optionNames()[0]).toBe("Auto (default provider)");
+  });
+
   it("marks the current selection with a check and leaves other rows unmarked", () => {
     render(<ModelSelectorMenu {...baseProps()} value="auto" />);
 

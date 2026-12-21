@@ -3,6 +3,7 @@ import { emitSessionsChanged } from "@/lib/session-events";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DefaultModelProvider, ProviderFailureReason } from "@rome/api-types/chat";
 import { fetchJson } from "@/lib/fetch-json";
+import { canonicalModelSelection, MODEL_CATALOG, modelDisplayName } from "@rome/api-types/models";
 
 export type { DefaultModelProvider };
 
@@ -19,6 +20,8 @@ export interface DefaultProviderState {
   followingChats?: number;
   /** Rome credits could run chats once no AI account is logged in. */
   romeCreditsUsable?: boolean;
+  /** The model a new chat on Auto runs now, or null when Rome cannot name it. */
+  autoModel?: string | null;
 }
 
 /** One provider that stopped working while unattended chats waited on it. */
@@ -138,6 +141,18 @@ export function useProviderOutages() {
         })
       ).outages,
   });
+}
+
+/**
+ * The name of the model a chat on Auto runs: the one Rome stored for the
+ * chat, such as a task chat's strength, else the one the default runs now.
+ * Null when Rome cannot name it.
+ */
+export function useAutoModelName(followedSelection?: string | null): string | null {
+  const { data } = useDefaultProvider();
+  const stored = canonicalModelSelection(followedSelection);
+  if (stored) return MODEL_CATALOG.find((entry) => entry.id === stored)?.name ?? null;
+  return data?.autoModel ? modelDisplayName(data.autoModel) : null;
 }
 
 /** Signed-in providers, or null while the answer is unknown. */

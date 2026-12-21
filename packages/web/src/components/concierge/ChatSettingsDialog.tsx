@@ -36,8 +36,8 @@ import {
   updateSessionModel,
 } from "@/lib/chat-api";
 import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu";
-import { shownSelection } from "@/components/chat/use-session-identity";
-import { useSignedInProviders } from "@/hooks/use-default-provider";
+import { followedSelectionOf, shownSelection } from "@/components/chat/use-session-identity";
+import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
 import { deviceFolderName } from "@/lib/device-folder";
 import { emitSessionsChanged } from "@/lib/session-events";
 
@@ -142,6 +142,8 @@ export function ChatSettingsDialog({
   const modelReadRef = useRef<string | null>(null);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const signedIn = useSignedInProviders();
+  const [followedSelection, setFollowedSelection] = useState<string | null>(null);
+  const autoModelName = useAutoModelName(followedSelection);
   const readRef = useRef<Read>({ name: "", folders: [], notes: "" });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -164,6 +166,7 @@ export function ChatSettingsDialog({
     setPickerOpen(false);
     setRemoved([]);
     setModel(null);
+    setFollowedSelection(null);
     getSession(chatId)
       .then((session) => {
         if (cancelled) return;
@@ -172,6 +175,7 @@ export function ChatSettingsDialog({
         const picked = shownSelection(session) ?? DEFAULT_LARGE_MODEL_SELECTION;
         modelReadRef.current = picked;
         setModel(picked);
+        setFollowedSelection(followedSelectionOf(session));
       })
       .catch(() => {});
     getChatSettings(chatId)
@@ -384,6 +388,7 @@ export function ChatSettingsDialog({
                   onChange={setModel}
                   disabled={!loaded || !canEdit}
                   signedIn={signedIn}
+                  autoModelName={autoModelName}
                 />
               </div>
             )}
