@@ -305,7 +305,8 @@ export class SetupSession {
     // The step's failure comes back as a value: a fiber set keeps its first
     // failed fiber's error for as long as the set lives.
     const settled = Effect.promise((signal) =>
-      fn(signal).then(
+      // A `fn` that throws before it returns a promise fails the step too.
+      new Promise<T>((resolve) => resolve(fn(signal))).then(
         (value) => ({ ok: true as const, value }),
         (error: unknown) => ({ ok: false as const, error }),
       ),

@@ -184,6 +184,17 @@ describe("SetupSession", () => {
     expect(setupSignal?.aborted).toBe(true);
   });
 
+  it("fails the setup with a step's own error when its fn throws before it returns", async () => {
+    const fn: SetupFn = async (_interact, ctx) => {
+      await ctx.step("webhook", () => {
+        throw new Error("bad URL");
+      });
+      return { credential: CRED };
+    };
+    const session = new SetupSession({ fn, commit: async () => {} });
+    await rs.waitFor(() => expect(session.state).toEqual({ status: "failed", reason: "bad URL" }));
+  });
+
   it("cancels a coroutine suspended at prompt, running no commit", async () => {
     const commit = rs.fn(async () => {});
     const fn: SetupFn = async (interact) => {
