@@ -378,7 +378,11 @@ describe("createModelAccounts reading at the end of a usage limit", () => {
     denied = ["claude-fable-5-1[1m]"];
     claude.changed(available);
     expect(accounts.read().anthropic?.account.modelsDenied).toEqual(["claude-fable-5-1[1m]"]);
-    claude.release(available);
+    claude.release({ ...available, account: { loggedIn: true, modelsDenied: denied } });
+    await settle();
+    // The login changed: the account knows of no refusal before its next report says so.
+    denied = undefined;
+    expect(accounts.read().anthropic?.account.modelsDenied).toBeUndefined();
     accounts.close();
   });
 });
