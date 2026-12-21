@@ -38,6 +38,21 @@ describe("the voice input row in Settings", () => {
     expect(screen.queryByText("Voice input", { exact: true })).toBeNull();
   });
 
+  it.each([
+    ["WebView RomeAndroid/1 RomeSettings/1", false],
+    ["WebView RomeiOS/1 RomeSettings/1", true],
+    ["WebView RomeAndroid/1", true],
+  ])("shows the browser microphone picker for %s only when supported", async (userAgent, showPicker) => {
+    rs.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgent);
+    const text = await rowText({
+      available: true,
+      place: null,
+      placeUnknown: "rome-cloud-unreachable",
+    });
+    expect(text).toContain("Rome Cloud can't be reached right now");
+    expect(text.includes("Microphone")).toBe(showPicker);
+  });
+
   it("says Rome Cloud cannot be reached rather than naming a provider", async () => {
     const text = await rowText({
       available: true,

@@ -404,6 +404,9 @@ describe("AI Tools refresh", () => {
       if (url === "/api/ai-tools/refresh") {
         return refresh.promise;
       }
+      if (url === "/api/ai-tools/anthropic-compatible-credentials") {
+        return new Response(JSON.stringify({ error: "Could not remove the key" }), { status: 503 });
+      }
       return ok({ defaultProvider: null });
     });
     render(<AiToolsPanel />);
@@ -423,6 +426,14 @@ describe("AI Tools refresh", () => {
     );
     await screen.findByRole("button", { name: "Refresh" });
     if (lateList) await act(async () => warmProvider.resolve(warmList()));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const removeDialog = within(await screen.findByRole("dialog", { name: /^Remove .* API key/ }));
+    const confirmRemove = removeDialog.getByRole("button", { name: "Remove" });
+    await waitFor(() => expect(confirmRemove.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(confirmRemove);
+    expect((await removeDialog.findByRole("alert")).textContent).toBe("Could not remove the key");
+    expect(screen.queryByRole("dialog", { name: "Other API providers" })).toBeNull();
+    fireEvent.click(removeDialog.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     await waitFor(() => expect(providerReads).toBe(2));
     const selector = screen.getByRole("combobox", { name: "Provider" });
@@ -438,6 +449,63 @@ describe("AI Tools refresh", () => {
     const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
     expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({ env: afterEnv });
     expect(selector.hasAttribute("disabled")).toBe(false);
+  });
+
+  it.each([
+    "provider details",
+    "manual refresh",
+  ])("allows retry after %s stalls", async (action) => {
+    const configured = { provider: "minimax", providerName: "MiniMax", hasApiKey: true };
+    const status = {
+      claude: { loggedIn: true, authMethod: "stored-compatible" },
+      codex: { loggedIn: false },
+    };
+    const stall = (signal?: AbortSignal | null) =>
+      new Promise<Response>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    let providerReads = 0;
+    let refreshes = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") return ok({ ...status, anthropicCompatible: configured });
+      if (url === "/api/ai-tools/anthropic-compatible-providers") {
+        if (++providerReads === 2 && action === "provider details") return stall(init?.signal);
+        return ok({ providers: [{ id: "minimax", name: "MiniMax", kind: "preset" }], configured });
+      }
+      if (url === "/api/ai-tools/refresh") {
+        if (++refreshes === 1 && action === "manual refresh") return stall(init?.signal);
+        return ok({ ...status, claude: { ...status.claude, anthropicCompatible: configured } });
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    const change = await screen.findByRole("button", { name: "Change" });
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(
+      action === "provider details" ? change : screen.getByRole("button", { name: "Refresh" }),
+    );
+    await act(async () => rs.advanceTimersByTimeAsync(30_100));
+    rs.useRealTimers();
+
+    if (action === "provider details") {
+      const dialog = within(screen.getByRole("dialog", { name: "Other API providers" }));
+      await userEvent.click(await dialog.findByRole("button", { name: "Retry" }));
+      await waitFor(() =>
+        expect(dialog.getByRole("combobox", { name: "Provider" }).hasAttribute("disabled")).toBe(
+          false,
+        ),
+      );
+      expect(providerReads).toBe(3);
+    } else {
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "Could not refresh AI tools. Please try again.",
+      );
+      expect(change.hasAttribute("disabled")).toBe(false);
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh" })));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(refreshes).toBe(2);
+    }
   });
 
   it("waits for the logout decision after opening a prepared connection and returning to General", async () => {

@@ -71,7 +71,7 @@ import {
   useDismissDefaultProviderNote,
   useInvalidateDefaultProvider,
 } from "@/hooks/use-default-provider";
-import { FetchJsonError, fetchJson } from "@/lib/fetch-json";
+import { FetchJsonError, type FetchJsonOptions, fetchJson } from "@/lib/fetch-json";
 import {
   usePatchAiToolsStatus,
   useReadAiToolsStatus,
@@ -100,6 +100,15 @@ const CodexDeviceLoginModal = lazy(() =>
 // ── Section: AI Tools ──────────────────────────────────
 
 const AI_TOOL_ACTION_BUTTON_CLASS = "rounded-8 bg-surface-elevated hover:bg-surface-hover";
+const AI_TOOLS_EDIT_TIMEOUT_MS = 30_000;
+
+function fetchAiToolsWithDeadline<T>(url: string, options: Omit<FetchJsonOptions, "signal">) {
+  const controller = new AbortController();
+  const deadline = window.setTimeout(() => controller.abort(), AI_TOOLS_EDIT_TIMEOUT_MS);
+  return fetchJson<T>(url, { ...options, signal: controller.signal }).finally(() =>
+    window.clearTimeout(deadline),
+  );
+}
 
 export interface AIToolStatus {
   loggedIn?: boolean;
@@ -803,6 +812,9 @@ export function AiToolsPanel({
   const [logoutPending, setLogoutPending] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [removeAnthropicProviderOpen, setRemoveAnthropicProviderOpen] = useState(false);
+  const [removeAnthropicProviderError, setRemoveAnthropicProviderError] = useState<string | null>(
+    null,
+  );
   // The logout dialog's "Move existing chats too", checked each time a dialog opens.
   const [logoutMovesExisting, setLogoutMovesExisting] = useState(true);
   useEffect(() => {
@@ -869,7 +881,7 @@ export function AiToolsPanel({
     const summaryAtStart = latestProviderSummary.current;
     setProviderListStatus("loading");
     try {
-      const data = await fetchJson<{
+      const data = await fetchAiToolsWithDeadline<{
         providers?: AnthropicCompatibleProviderSummary[];
         configured?: AnthropicCompatibleConfiguredSummary | null;
       }>("/api/ai-tools/anthropic-compatible-providers", {
@@ -1125,7 +1137,7 @@ export function AiToolsPanel({
     setRefreshError(null);
     if (fetchesRomeCredits) void fetchRomeCredits().catch(() => {});
     try {
-      const data = await fetchJson<{
+      const data = await fetchAiToolsWithDeadline<{
         claude: AIToolStatus & {
           anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
         };
@@ -1248,7 +1260,7 @@ export function AiToolsPanel({
 
   async function clearAnthropicProviderCredentials() {
     setSavingAnthropicProvider(true);
-    setAnthropicProviderMessage("");
+    setRemoveAnthropicProviderError(null);
     try {
       const res = await fetch("/api/ai-tools/anthropic-compatible-credentials", {
         method: "DELETE",
@@ -1265,11 +1277,9 @@ export function AiToolsPanel({
       emitSessionsChanged();
       await fetchStatus();
     } catch (error) {
-      setAnthropicProviderMessage(
+      setRemoveAnthropicProviderError(
         error instanceof Error ? error.message : t("aiTools.otherProviders.removeFailedFallback"),
       );
-      setRemoveAnthropicProviderOpen(false);
-      setAnthropicProviderDialogOpen(true);
     } finally {
       setSavingAnthropicProvider(false);
     }
@@ -1478,7 +1488,10 @@ export function AiToolsPanel({
                   </Button>
                   <Button
                     variant="ghost"
-                    onClick={() => setRemoveAnthropicProviderOpen(true)}
+                    onClick={() => {
+                      setRemoveAnthropicProviderError(null);
+                      setRemoveAnthropicProviderOpen(true);
+                    }}
                     disabled={savingAnthropicProvider}
                     className={destructiveGhost}
                   >
@@ -1970,6 +1983,11 @@ export function AiToolsPanel({
             onConfirm={() => void clearAnthropicProviderCredentials()}
             onCancel={() => setRemoveAnthropicProviderOpen(false)}
           >
+            {removeAnthropicProviderError && (
+              <p role="alert" className="text-ui text-destructive">
+                {removeAnthropicProviderError}
+              </p>
+            )}
             {moveCheckbox(removeOutcome, savingAnthropicProvider || waitingForDefault)}
             <DefaultProviderReadError decision={defaultDecision} />
           </RomeConfirmDialog>

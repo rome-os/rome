@@ -46,6 +46,8 @@ export function VoiceInputRow({ info, failed }: { info?: VoiceInputInfo; failed:
   }
   if (!info?.available) return null;
   const problem = describeProblem(info, t);
+  // Android's Settings WebView denies web microphone requests.
+  const androidSettings = /\bRomeAndroid\/\S+\s+RomeSettings\/1\b/.test(navigator.userAgent);
   return (
     <>
       {problem && (
@@ -56,7 +58,7 @@ export function VoiceInputRow({ info, failed }: { info?: VoiceInputInfo; failed:
           </FormRowHeading>
         </FormRow>
       )}
-      <MicrophoneRow />
+      {!androidSettings && <MicrophoneRow />}
     </>
   );
 }
