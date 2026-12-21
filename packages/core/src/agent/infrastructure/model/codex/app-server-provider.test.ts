@@ -2798,6 +2798,7 @@ describe("CodexAppServerProvider", () => {
           cacheWriteTokens: 5,
           outputTokens: 10,
         },
+        numTurns: 1,
       },
     });
 
@@ -2812,6 +2813,8 @@ describe("CodexAppServerProvider", () => {
           cacheWriteTokens: 20_000,
           outputTokens: 2_000,
         },
+        // Two model requests; the repeated snapshots are none.
+        numTurns: 2,
       },
     });
     expect(

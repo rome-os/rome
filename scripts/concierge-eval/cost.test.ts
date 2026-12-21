@@ -1,0 +1,157 @@
+import { describe, expect, it } from "@rstest/core";
+import { type ScenarioRun, costOverview } from "./baseline-report.js";
+import { type CostRow, costSql, providerOf, requestCost, turnUsd } from "./cost.js";
+
+const turn = (over: Partial<CostRow>): CostRow => ({
+  trace: "t1",
+  name: "model.turn",
+  thread: "webchat:c",
+  model: "claude-opus-5-5",
+  input: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  output: 0,
+  calls: 1,
+  ...over,
+});
+
+describe("turnUsd", () => {
+  it("prices each token kind at Rome's rates", () => {
+    // Opus 5.5: $5 input, $25 output, cache read 0.1x, cache write 1.25x per million.
+    const usd = turnUsd(
+      turn({ input: 1_000_000, cacheRead: 1_000_000, cacheWrite: 1_000_000, output: 1_000_000 }),
+    );
+    expect(usd?.input).toBeCloseTo(5);
+    expect(usd?.cacheRead).toBeCloseTo(0.5);
+    expect(usd?.cacheWrite).toBeCloseTo(6.25);
+    expect(usd?.output).toBeCloseTo(25);
+  });
+
+  it("has no price for a model without rates", () => {
+    expect(turnUsd(turn({ model: "llama-3" }))).toBeNull();
+    expect(providerOf("gpt-6.3-astra")).toBe("openai");
+  });
+});
+
+describe("requestCost", () => {
+  it("splits the Concierge's turns from its tasks', a subagent's with its task", () => {
+    const cost = requestCost(
+      [
+        turn({ input: 10, output: 5, calls: 2 }),
+        turn({ trace: "t2", thread: "webchat:c", input: 20, calls: 3 }),
+        { ...turn({ trace: "t3", thread: "webchat:task" }), name: "agent:main" },
+        turn({ trace: "t3", thread: "webchat:task", cacheRead: 100, calls: 0 }),
+        // A subagent names no chat: it counts for the task whose trace it ran in.
+        turn({ trace: "t3", thread: "", model: "claude-haiku-4-5", output: 7 }),
+      ],
+      "c",
+      ["task"],
+    );
+    expect(cost.concierge.tokens).toEqual({ input: 30, cacheRead: 0, cacheWrite: 0, output: 5 });
+    expect(cost.concierge.turns).toBe(2);
+    expect(cost.concierge.calls).toBe(5);
+    expect(cost.task.tokens).toEqual({ input: 0, cacheRead: 100, cacheWrite: 0, output: 7 });
+    // A turn whose provider gave no count is one call.
+    expect(cost.task.calls).toBe(2);
+    expect(cost.total.turns).toBe(4);
+    expect(cost.total.usd?.total).toBeCloseTo(
+      (cost.concierge.usd?.total ?? 0) + (cost.task.usd?.total ?? 0),
+    );
+    expect(cost.models).toEqual(["claude-haiku-4-5", "claude-opus-5-5"]);
+  });
+
+  it("prices no side that ran on a model without rates", () => {
+    const cost = requestCost([turn({ model: "llama-3", input: 1 })], "c", []);
+    expect(cost.concierge.usd).toBeNull();
+    expect(cost.task.usd?.total).toBe(0);
+  });
+});
+
+describe("costSql", () => {
+  it("reads the chats' model turns and the agent spans that place them", () => {
+    const sql = costSql(["c'1", "t"], "2026-12-21T06:00:00.000Z");
+    expect(sql).toContain("'webchat:c1','webchat:t'");
+    expect(sql).toContain("toDateTime64('2026-12-21 06:00:00.000', 3)");
+    expect(sql).toContain("SpanName = 'model.turn' OR SpanName LIKE 'agent:%'");
+  });
+});
+
+describe("costOverview", () => {
+  const play = (config: string, conciergeUsdInput: number): ScenarioRun => ({
+    id: "task-simple",
+    row: "simple-task",
+    config,
+    model: "openai/gpt-6.3-astra",
+    effort: "low",
+    run: 1,
+    chatId: "c",
+    seconds: 60,
+    resultMs: 50_000,
+    // The relay turn, whose first message the waits time.
+    turns: [
+      {
+        chatId: "c",
+        turnId: "relay",
+        trigger: "system",
+        model: null,
+        effort: "medium",
+        session: "warm",
+        startMs: null,
+        workingMs: null,
+        reactedMs: null,
+        firstSayMs: 9000,
+        ackMs: 9000,
+        durationMs: 10_000,
+        modelCalls: 2,
+        toolCalls: 1,
+        tools: { say: 1 },
+        contextTokens: null,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 0,
+        failed: false,
+        at: "",
+      },
+    ],
+    notes: [],
+    verdict: null,
+    transcript: [],
+    taskPath: {
+      toChatStartMs: 6000,
+      taskStartGapMs: 1000,
+      taskOpenMs: null,
+      taskTurnsMs: null,
+      taskTurns: 1,
+      taskModel: null,
+      subagentCalls: [],
+      readCalls: 0,
+      tools: {},
+      relayWaitMs: 2300,
+      // A saved path that read the owner turn's message as the relay's.
+      relayFirstSayMs: -5000,
+    },
+    cost: requestCost(
+      [
+        turn({ input: conciergeUsdInput * 200_000, calls: 2 }),
+        turn({ trace: "t2", thread: "webchat:task", input: 200_000 }),
+      ],
+      "c",
+      ["task"],
+    ),
+  });
+
+  it("gives each configuration its cost per request, its calls and its waits", () => {
+    const md = costOverview([play("before", 2), play("after", 1)]).join("\n");
+    expect(md).toContain("## Cost per request");
+    // $2 Concierge + $1 task, so two thirds of the request.
+    expect(md).toContain("| before | 1 | $2.0000 | $1.0000 | $3.0000 | 67% | 2.0 |");
+    expect(md).toContain("| after | 1 | $1.0000 | $1.0000 | $2.0000 | 50% | 2.0 |");
+    expect(md).toContain("| 2.00 | 7.0 / 7.0 | 2.3 / 2.3 | 9.0 / 9.0 | 0% (0/1) |");
+    expect(md).toContain("| Input tok | 400k | 200k | 600k |");
+  });
+
+  it("is empty when no run read its cost", () => {
+    expect(costOverview([{ ...play("x", 1), cost: undefined }])).toEqual([]);
+  });
+});

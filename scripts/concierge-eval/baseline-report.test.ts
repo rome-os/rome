@@ -149,6 +149,28 @@ describe("taskPath", () => {
   });
 });
 
+describe("taskPath relay", () => {
+  it("times the relay's own message when it shares the owner turn's trace", () => {
+    const rows = [
+      span({ name: "agent:core:concierge", thread: "webchat:con", start: 0, ms: 2_000 }),
+      span({ thread: "webchat:con", tool: "chat_start", start: 500, ms: 100 }),
+      span({ thread: "webchat:con", tool: "say", start: 1_000, ms: 50 }),
+      span({
+        name: "agent:core:main",
+        agent: "core:main",
+        thread: "webchat:task",
+        start: 700,
+        ms: 10_000,
+      }),
+      span({ name: "agent:core:concierge", thread: "webchat:con", start: 12_000, ms: 5_000 }),
+      span({ thread: "webchat:con", tool: "say", start: 15_000, ms: 100 }),
+    ];
+    const path = taskPath(rows, "con", "task", 0);
+    expect(path.relayWaitMs).toBe(1_300);
+    expect(path.relayFirstSayMs).toBe(3_100);
+  });
+});
+
 describe("taskPath subagent calls", () => {
   it("gives each of two overlapping calls its own child and model", () => {
     const explore = subagentToolName("assistant:explore");

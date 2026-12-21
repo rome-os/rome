@@ -2,6 +2,7 @@
 // with p50/p95 timings over the runs, what the turns cost, the hard checks
 // and the judge's scores. docs/concierge-eval.md#baseline
 
+import type { CostSide, RequestCost } from "./cost.js";
 import type { Verdict } from "./judge.js";
 import type { TaskPath } from "./task-path.js";
 import { type TimedTurn, secs, spread } from "./timing.js";
@@ -35,6 +36,8 @@ export interface ScenarioRun {
   transcript: string[];
   /** Where a delegated task's time went; absent for the other scenarios. */
   taskPath?: TaskPath | null;
+  /** What the request cost, the Concierge's turns apart from its tasks'; absent on runs saved before it was read. */
+  cost?: RequestCost | null;
 }
 
 const mean = (values: number[]) =>
@@ -234,6 +237,7 @@ export function baselineMarkdown(runs: ScenarioRun[]): string {
     "Guardian turns only, unless the column names a relay, and without the setup messages that preload a chat. Times from the owner's send. Runs are scenario plays; p95 over few runs is the max.",
     "",
     ...overview(runs),
+    ...costOverview(runs),
     ...ruleNotes(runs),
     ...cardUse(runs),
   ];
@@ -266,6 +270,8 @@ export function baselineMarkdown(runs: ScenarioRun[]): string {
     if (measured.length) out.push("", ...measuresTable(measured));
     const paths = ofScenario.filter((r) => r.taskPath);
     if (paths.length) out.push("", ...taskPathTable(paths));
+    const costed = ofScenario.filter((r) => r.cost);
+    if (costed.length) out.push("", ...costTable(costed));
     const failed = ofScenario.filter((r) => r.notes.length);
     if (failed.length) {
       out.push("", "Failed checks:");
@@ -354,4 +360,217 @@ function taskPathTable(runs: ScenarioRun[]): string[] {
     `|${head.map(() => "---").join("|")}|`,
     ...rows,
   ];
+}
+
+/** The configurations of `runs`, each with its runs, a row for each scenario version. */
+function configGroups(runs: ScenarioRun[]): { label: string; runs: ScenarioRun[] }[] {
+  const version = (r: ScenarioRun) => r.version ?? 1;
+  const versions = new Set(runs.map(version));
+  const groups = [...new Set(runs.map((r) => `${r.config}\u0000${version(r)}`))].sort();
+  return groups.map((group) => {
+    const [config, v] = group.split("\u0000") as [string, string];
+    return {
+      label: versions.size > 1 ? `${config} (v${v})` : config,
+      runs: runs.filter((r) => r.config === config && String(version(r)) === v),
+    };
+  });
+}
+
+const usd = (n: number | null) => (n === null ? "–" : `$${n.toFixed(4)}`);
+
+/** Tokens in thousands, with a decimal below ten thousand. */
+const tok = (n: number | null) =>
+  n === null ? "–" : n < 10_000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`;
+
+/** The mean of `pick` over the runs that have it. */
+const meanOf = (runs: ScenarioRun[], pick: (cost: RequestCost) => number | null | undefined) =>
+  mean(
+    runs.flatMap((r) => {
+      const value = r.cost ? pick(r.cost) : null;
+      return typeof value === "number" ? [value] : [];
+    }),
+  );
+
+/** The mean model calls per timed Concierge turn of `trigger`, setup turns left out. */
+function callsPerTurn(runs: ScenarioRun[], trigger: "guardian" | "system"): number | null {
+  return mean(
+    runs.flatMap((r) =>
+      r.turns
+        .filter((t) => t.trigger === trigger && !r.setupTurnIds?.includes(t.turnId))
+        .flatMap((t) => (t.modelCalls === null ? [] : [t.modelCalls])),
+    ),
+  );
+}
+
+/** Timed Concierge turns that opened their session, of all timed turns, setup turns left out. */
+function coldShare(runs: ScenarioRun[]): string {
+  const timed = runs.flatMap((r) => r.turns.filter((t) => !r.setupTurnIds?.includes(t.turnId)));
+  if (!timed.length) return "–";
+  const cold = timed.filter((t) => t.session === "cold").length;
+  return `${Math.round((100 * cold) / timed.length)}% (${cold}/${timed.length})`;
+}
+
+/** The three waits of a delegated request: until the task works, until the relay starts, until it speaks. */
+function relayWaits(runs: ScenarioRun[]): string[] {
+  const paths = runs.flatMap((r) => (r.taskPath ? [r.taskPath] : []));
+  if (!paths.length) return ["–", "–", "–"];
+  return [
+    p(
+      paths.map((t) =>
+        t.toChatStartMs === null || t.taskStartGapMs === null
+          ? null
+          : t.toChatStartMs + t.taskStartGapMs,
+      ),
+    ),
+    p(paths.map((t) => t.relayWaitMs)),
+    // The relay turns' own timing: saved task paths may have read the owner
+    // turn's message as the relay's.
+    p(
+      runs.flatMap((r) =>
+        r.taskPath ? r.turns.filter((t) => t.trigger === "system").map((t) => t.firstSayMs) : [],
+      ),
+    ),
+  ];
+}
+
+/**
+ * Per request, one row per configuration: what the Concierge's own turns and
+ * its task chats cost, the Concierge's model calls, the waits a delegated
+ * request adds, and how many turns started cold. Then each configuration's
+ * tokens and dollars by kind. docs/concierge-eval.md#cost-per-request
+ */
+export function costOverview(runs: ScenarioRun[]): string[] {
+  const costed = runs.filter((r) => r.cost);
+  if (!costed.length) return [];
+  const head = [
+    "Config",
+    "Plays",
+    "Concierge $/req",
+    "Task $/req",
+    "Total $/req",
+    "Concierge share",
+    "Concierge calls/req",
+    "Calls/owner turn",
+    "Calls/relay turn",
+    "Send→task works p50/p95 s",
+    "Task end→relay p50/p95 s",
+    "Relay→first say p50/p95 s",
+    "Cold turns",
+  ];
+  const groups = configGroups(costed);
+  const rows = groups.map(({ label, runs: rs }) => {
+    const concierge = meanOf(rs, (c) => c.concierge.usd?.total);
+    const total = meanOf(rs, (c) => c.total.usd?.total);
+    return `| ${[
+      label,
+      String(rs.length),
+      usd(concierge),
+      usd(meanOf(rs, (c) => c.task.usd?.total)),
+      usd(total),
+      concierge !== null && total ? `${Math.round((100 * concierge) / total)}%` : "–",
+      fixed(meanOf(rs, (c) => c.concierge.calls)),
+      fixed(callsPerTurn(rs, "guardian"), 2),
+      fixed(callsPerTurn(rs, "system"), 2),
+      ...relayWaits(rs),
+      coldShare(rs),
+    ].join(" | ")} |`;
+  });
+  const out = [
+    "## Cost per request",
+    "",
+    "Each play is one owner request. Dollars are Rome's estimate at its own rates (provider-accounting.ts). Concierge counts the Concierge chat's own model turns, Task the task chats it started, subagents included. Calls per turn count the timed turns' model calls. The waits are over the plays that started a task: from the send until the task chat's turn starts, from the task's end until the Concierge's relay turn starts, and from that start until the relay's first message. Cold turns opened their session.",
+    "",
+    `| ${head.join(" | ")} |`,
+    `|${head.map(() => "---").join("|")}|`,
+    ...rows,
+    "",
+  ];
+  for (const { label, runs: rs } of groups) {
+    out.push(...sideTable(label, rs), "");
+  }
+  return out;
+}
+
+/** One configuration's mean tokens and dollars per request by kind, for the Concierge, its tasks and both. */
+function sideTable(label: string, runs: ScenarioRun[]): string[] {
+  const sides = ["concierge", "task", "total"] as const;
+  const kinds = [
+    ["input", "Input"],
+    ["cacheRead", "Cache read"],
+    ["cacheWrite", "Cache write"],
+    ["output", "Output"],
+  ] as const;
+  const cell = (pick: (side: CostSide) => number | null | undefined) =>
+    sides.map((name) => meanOf(runs, (c) => pick(c[name])));
+  const row = (title: string, values: (number | null)[], format: (n: number | null) => string) =>
+    `| ${title} | ${values.map(format).join(" | ")} |`;
+  return [
+    `${label}, mean per request over ${runs.length} plays:`,
+    "",
+    "| | Concierge | Task chats | Total |",
+    "|---|---|---|---|",
+    ...kinds.map(([kind, title]) =>
+      row(
+        `${title} tok`,
+        cell((s) => s.tokens[kind]),
+        tok,
+      ),
+    ),
+    ...kinds.map(([kind, title]) =>
+      row(
+        `${title} $`,
+        cell((s) => s.usd?.[kind]),
+        usd,
+      ),
+    ),
+    row(
+      "Total $",
+      cell((s) => s.usd?.total),
+      usd,
+    ),
+    row(
+      "Model turns",
+      cell((s) => s.turns),
+      (n) => fixed(n),
+    ),
+    row(
+      "Model calls",
+      cell((s) => s.calls),
+      (n) => fixed(n),
+    ),
+  ];
+}
+
+/** Each run's cost, for one scenario. */
+function costTable(runs: ScenarioRun[]): string[] {
+  const head = [
+    "Config",
+    "Run",
+    "Concierge $",
+    "Task $",
+    "Total $",
+    "Concierge in / cache read / cache write / out",
+    "Task in / cache read / cache write / out",
+    "Concierge turns / calls",
+    "Models",
+  ];
+  const toks = (side: CostSide) =>
+    [side.tokens.input, side.tokens.cacheRead, side.tokens.cacheWrite, side.tokens.output]
+      .map(tok)
+      .join(" / ");
+  const rows = runs.map((r) => {
+    const c = r.cost as RequestCost;
+    return `| ${[
+      r.config,
+      String(r.run),
+      usd(c.concierge.usd?.total ?? null),
+      usd(c.task.usd?.total ?? null),
+      usd(c.total.usd?.total ?? null),
+      toks(c.concierge),
+      toks(c.task),
+      `${c.concierge.turns} / ${c.concierge.calls}`,
+      c.models.join(", "),
+    ].join(" | ")} |`;
+  });
+  return ["Cost:", "", `| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`, ...rows];
 }

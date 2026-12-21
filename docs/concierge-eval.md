@@ -104,6 +104,18 @@ Each scenario reads its timed turns from the stack's log and checks what they di
 
 Results go to `.concierge-eval/baseline/<config>/run-N.json`, with the machine's load average before and after each run. `--report` writes `.concierge-eval/baseline/report.md`. It opens with one row for each configuration over every scenario: checks passed, rule regressions, Chinese style and drift notes, the judge's mean in English and in Chinese, and the first say of inline, long-context and task turns. Then it lists each rule note, how many runs showed a card where the scenario expects one, where it expects none and where either is fine, and gives a table for each scenario, with a row for each configuration, giving p50 and p95 of each timing, the mean model calls, tool calls and cache tokens, how many runs passed their checks, and the judge's mean score.
 
+### Cost per request
+
+Each play is one owner request. After it ends, the baseline reads from rome-obs the `model.turn` spans of the scenario's chat and of every task chat it started. A turn counts for the chat it names. A turn that names no chat, such as a subagent's, counts for the task chat whose trace it ran in. The report's "Cost per request" section gives, for each configuration:
+
+- the mean tokens and dollars per request by kind (input, cache read, cache write, output), for the Concierge's own turns, for its task chats, and for both. Dollars are Rome's estimate at the rates in [`provider-accounting.ts`](../packages/core/src/agent/infrastructure/model/provider-accounting.ts).
+- the Concierge's share of the request's cost, and its model calls per request.
+- the mean model calls per timed owner turn and per timed relay turn.
+- over the plays that started a task: the time from the send until the task chat's turn starts, from the task's end until the Concierge's relay turn starts, and from that start until the relay's first message.
+- the share of timed turns that opened their session (`cold`).
+
+Each scenario's table adds the cost of every run. Compare configurations that played the same scenarios: a mean over other scenarios measures other work.
+
 ### Rules
 
 [`baseline-rules.ts`](../scripts/concierge-eval/baseline-rules.ts) checks the rules the Concierge keeps in every chat, so a prompt change that breaks one shows up as a regression:

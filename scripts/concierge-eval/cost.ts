@@ -1,0 +1,174 @@
+// What one owner request cost: the model turns of the Concierge chat and of
+// the task chats it started, read from rome-obs, by token kind and in dollars
+// at Rome's own rates. docs/concierge-eval.md#cost-per-request
+
+import { calculateImpliedCostUsd } from "../../packages/core/src/agent/infrastructure/model/provider-accounting.js";
+
+/** One `model.turn` span, or an agent span that tells which chat a trace belongs to. */
+export interface CostRow {
+  trace: string;
+  name: string;
+  /** The chat the span names, `webchat:<id>`; empty on spans that name none, such as a subagent's. */
+  thread: string;
+  model: string;
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  /** The model calls the turn made; 0 when the provider did not say. */
+  calls: number;
+}
+
+export interface Tokens {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
+/** One side of a request: the Concierge's own turns, the task chats', or both. */
+export interface CostSide {
+  tokens: Tokens;
+  /** Dollars by token kind; null when a model the side ran on has no rates. */
+  usd: (Tokens & { total: number }) | null;
+  /** Model turns. */
+  turns: number;
+  /** Model calls, counting a turn whose provider gave no count as one. */
+  calls: number;
+}
+
+export interface RequestCost {
+  concierge: CostSide;
+  task: CostSide;
+  total: CostSide;
+  /** The models that ran here, so a run that failed over to another provider shows. */
+  models: string[];
+}
+
+const KINDS = ["input", "cacheRead", "cacheWrite", "output"] as const;
+
+const zero = (): Tokens => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
+
+/** The provider a span's model id belongs to, for its rates. */
+export function providerOf(model: string): string | null {
+  if (/^claude-/i.test(model)) return "anthropic";
+  if (/^(gpt-|o\d|codex)/i.test(model)) return "openai";
+  return null;
+}
+
+/** Dollars of each token kind of one model turn, or null when Rome has no rates for its model. */
+export function turnUsd(row: Pick<CostRow, "model" | keyof Tokens>): Tokens | null {
+  const provider = providerOf(row.model);
+  if (!provider) return null;
+  // The whole prompt decides OpenAI's long-context rates.
+  const rawUsage = { input_tokens: row.input + row.cacheRead + row.cacheWrite };
+  const usd = zero();
+  for (const kind of KINDS) {
+    const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    const field = {
+      input: "inputTokens",
+      cacheRead: "cacheReadTokens",
+      cacheWrite: "cacheWriteTokens",
+      output: "outputTokens",
+    } as const;
+    usage[field[kind]] = row[kind];
+    const cost = calculateImpliedCostUsd(provider, row.model, usage, rawUsage);
+    if (cost === undefined) return null;
+    usd[kind] = cost;
+  }
+  return usd;
+}
+
+function side(rows: CostRow[]): CostSide {
+  const tokens = zero();
+  let usd: (Tokens & { total: number }) | null = { ...zero(), total: 0 };
+  for (const row of rows) {
+    for (const kind of KINDS) tokens[kind] += row[kind];
+    const cost = turnUsd(row);
+    if (!cost) usd = null;
+    else if (usd) {
+      for (const kind of KINDS) usd[kind] += cost[kind];
+      usd.total += KINDS.reduce((n, kind) => n + cost[kind], 0);
+    }
+  }
+  return {
+    tokens,
+    usd,
+    turns: rows.length,
+    calls: rows.reduce((n, row) => n + Math.max(1, row.calls), 0),
+  };
+}
+
+/**
+ * The request's cost. `concierge` is the Concierge chat, `tasks` the task
+ * chats it started. A model turn counts for the chat it names; a turn that
+ * names none, such as a subagent's, counts for the chat whose trace it ran in.
+ */
+export function requestCost(rows: CostRow[], concierge: string, tasks: string[]): RequestCost {
+  const conciergeKey = `webchat:${concierge}`;
+  const taskKeys = new Set(tasks.map((id) => `webchat:${id}`));
+  const taskTraces = new Set(rows.filter((r) => taskKeys.has(r.thread)).map((r) => r.trace));
+  const turns = rows.filter((r) => r.name === "model.turn");
+  const isTask = (r: CostRow) =>
+    taskKeys.has(r.thread) || (r.thread !== conciergeKey && taskTraces.has(r.trace));
+  return {
+    concierge: side(turns.filter((r) => !isTask(r))),
+    task: side(turns.filter(isTask)),
+    total: side(turns),
+    models: [...new Set(turns.map((r) => r.model).filter(Boolean))].sort(),
+  };
+}
+
+/** The SQL that reads the model turns of the chats, and the agent spans that place them, for rome-obs ClickHouse. */
+export function costSql(chatIds: string[], sinceIso: string): string {
+  const keys = chatIds.map((id) => `'webchat:${id.replace(/'/g, "")}'`).join(",");
+  const since = sinceIso.replace(/'/g, "").replace("T", " ").replace("Z", "");
+  const num = (attr: string) => `toUInt64OrZero(SpanAttributes['${attr}'])`;
+  return `
+WITH traces AS (
+  SELECT DISTINCT TraceId FROM default.otel_traces
+  WHERE Timestamp >= toDateTime64('${since}', 3) - INTERVAL 1 MINUTE
+    AND SpanAttributes['channel.thread_key'] IN (${keys})
+)
+SELECT TraceId AS trace, SpanName AS name,
+  SpanAttributes['channel.thread_key'] AS thread, SpanAttributes['model.id'] AS model,
+  ${num("input_tokens")} AS input, ${num("cache_read_input_tokens")} AS cacheRead,
+  ${num("cache_creation_input_tokens")} AS cacheWrite, ${num("output_tokens")} AS output,
+  ${num("num_turns")} AS calls
+FROM default.otel_traces
+WHERE TraceId IN (SELECT TraceId FROM traces)
+  AND (SpanName = 'model.turn' OR SpanName LIKE 'agent:%')
+FORMAT JSONEachRow`;
+}
+
+/** Reads the cost rows of the chats from rome-obs. */
+export async function readCostRows(
+  obsUrl: string,
+  chatIds: string[],
+  sinceIso: string,
+): Promise<CostRow[]> {
+  const res = await fetch(`${obsUrl.replace(/\/$/, "")}/`, {
+    method: "POST",
+    headers: { authorization: `Basic ${Buffer.from("default:").toString("base64")}` },
+    body: costSql(chatIds, sinceIso),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`rome-obs answered ${res.status}: ${text.slice(0, 200)}`);
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const row = JSON.parse(line) as Record<string, unknown>;
+      return {
+        trace: String(row.trace),
+        name: String(row.name),
+        thread: String(row.thread ?? ""),
+        model: String(row.model ?? ""),
+        input: Number(row.input),
+        cacheRead: Number(row.cacheRead),
+        cacheWrite: Number(row.cacheWrite),
+        output: Number(row.output),
+        calls: Number(row.calls),
+      };
+    });
+}
