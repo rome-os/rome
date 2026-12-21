@@ -34,6 +34,11 @@ describe("mentionsDateOrTime", () => {
     "下午三點半",
     "三天後再看",
     "see you tmr",
+    "八点开会",
+    "三點見",
+    "两点前发给我",
+    "十二点吃饭",
+    "一点钟出发",
   ])("keeps %s", (text) => {
     expect(mentionsDateOrTime(text)).toBe(true);
   });
@@ -48,6 +53,9 @@ describe("mentionsDateOrTime", () => {
     "May I ask a question?",
     "upgrade to Opus 4.5",
     "rome#3816 merged",
+    "review 2 decisions",
+    "check 3 separate PRs",
+    "差一点就好了",
   ])("drops %s", (text) => {
     expect(mentionsDateOrTime(text)).toBe(false);
   });

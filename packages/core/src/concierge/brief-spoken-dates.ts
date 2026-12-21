@@ -6,7 +6,7 @@ const EN = [
   /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thu|thurs?|fri|sat|sun)\b/,
   /\b(january|february|march|april|june|july|august|september|october|november|december)\b/,
   /\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)\.?\s+\d{1,2}(st|nd|rd|th)?\b/,
-  /\b\d{1,2}(st|nd|rd|th)?\s+(of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)/,
+  /\b\d{1,2}(st|nd|rd|th)?\s+(of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)\b/,
   /\b(next|this|last|coming)\s+(week|month|year|quarter)\b/,
   /\bend\s+of\s+(the\s+)?(day|week|month|year|quarter)\b/,
   /\b(\d+|an?|one|two|three|four|five|six|seven|few|couple\s+of)\s+(minute|hour|day|week|month|year)s?\b/,
@@ -23,7 +23,8 @@ const ZH = [
   /[上下这這本][个個]?([周週]|星期|[礼禮]拜|月)|[今明去]年/,
   /\d{1,4}\s*[年月号號日]/,
   /[一二三四五六七八九十]{1,3}[月号號]/,
-  /\d{1,2}\s*[点點]|[一二三四五六七八九十两兩]{1,3}[点點][半钟鐘]/,
+  // 一点 alone usually means "a little", so a written one o'clock needs 半 or 钟.
+  /\d{1,2}\s*[点點]|(十[一二]?|[二三四五六七八九两兩])[点點]|[一二三四五六七八九十两兩]{1,3}[点點][半钟鐘]/,
   new RegExp(
     `${CN_NUM}+\\s*[个個]?(天|[周週]|星期|[礼禮]拜|月|年|小[时時]|[钟鐘]头|[钟鐘]頭|分[钟鐘])([后後]|[内內]|前|以[内內]|之[内內]|之[后後]|以[后後]|之前|以前)`,
   ),
