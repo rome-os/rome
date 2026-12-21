@@ -134,6 +134,8 @@ describe("the Concierge agent", () => {
     );
     expect(each).toContain("Rome marks their message as being worked on until the result");
     expect(each).not.toContain("send nothing");
+    // A separate question beside the work gets its own answer, not a squeeze into the link line.
+    expect(each).toContain("gets its own `say` before that line");
     const passOn = line("- The line that starts a task, or passes their message on to one");
     for (const text of [
       "is the task's link in one short, natural sentence",
