@@ -430,6 +430,17 @@ describe("File links", () => {
       expect(existsSync(getAssetsDir()) ? copies() : []).toHaveLength(0);
     });
 
+    it("refuses a file the asset store will not copy, alike on read and on share", async () => {
+      writeFileSync(join(projects, "demo", "credentials.json"), "{}");
+      expect(await state("projects/demo/credentials.json")).toMatchObject({
+        shareable: false,
+        reason: "sensitive",
+      });
+      const refused = await shareFileAt("projects/demo/credentials.json");
+      expect(refused.status).toBe(422);
+      expect(await refused.json()).toMatchObject({ reason: "sensitive" });
+    });
+
     it("shares nothing from a chat on a connection", async () => {
       testDb.db.run(
         sql`UPDATE rome_sessions SET type = 'channel', chat_platform = 'slack' WHERE id = 'chat-1'`,

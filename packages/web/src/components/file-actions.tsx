@@ -22,6 +22,11 @@ export type FileAction = {
   key: string;
   label: string;
   icon: ReactNode;
+  /**
+   * It acts on the file as saved, as a share link's copy does, so a host
+   * editing the file saves it first and runs it only once it saved.
+   */
+  needsSaved?: boolean;
 } & ({ onSelect: () => void } | { href: string; download?: string; newTab?: boolean });
 
 /** The entries of either menu, drawn by its own item. */

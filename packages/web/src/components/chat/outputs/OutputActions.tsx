@@ -44,6 +44,7 @@ export function fileShareActions<T extends ShareableFile>(
       ? [
           {
             key: "share",
+            needsSaved: true,
             label: t("outputs.share.action"),
             icon: <Share2 />,
             onSelect: () => share.share(output),
@@ -64,6 +65,7 @@ export function fileShareActions<T extends ShareableFile>(
   if (linkable && output.share.stale && output.shareable && !output.missing) {
     actions.push({
       key: "update-share-link",
+      needsSaved: true,
       label: t("outputs.share.updateAction"),
       icon: <RefreshCw />,
       onSelect: () => share.update(output),

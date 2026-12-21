@@ -54,8 +54,9 @@ export interface SharedFilePayload {
  * Why an output or a project file cannot be shared: its file is in memory, it
  * is a shown copy that does not name the file it copied, its file is gone or
  * may not be served, it is larger than the asset store takes, its chat is on
- * a connection, which is read only on the dashboard, or a project file's
- * links lead out of the projects folder.
+ * a connection, which is read only on the dashboard, a project file's links
+ * lead out of the projects folder, or a project file looks sensitive, such as
+ * a credentials file, which the asset store never copies.
  */
 export type OutputShareRefusal =
   | "memory"
@@ -63,7 +64,8 @@ export type OutputShareRefusal =
   | "missing"
   | "too_large"
   | "on_connection"
-  | "outside_projects";
+  | "outside_projects"
+  | "sensitive";
 
 /**
  * `POST /chat/sessions/:id/outputs/:outputId/share`. A file has one live link:

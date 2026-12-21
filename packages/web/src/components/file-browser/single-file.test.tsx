@@ -205,6 +205,42 @@ describe("FileBrowserPage singleFile", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
   });
 
+  it("saves an edited file before an entry that needs it saved, and runs it only once saved", async () => {
+    stubApi();
+    const shared = rs.fn();
+    let api: ReturnType<typeof useFileBrowserStoreApi> | null = null;
+    const useHostActions: HostFileActions = () => {
+      api = useFileBrowserStoreApi();
+      return {
+        actions: [{ key: "share", label: "Share", icon: null, needsSaved: true, onSelect: shared }],
+      };
+    };
+    renderBrowser(false, undefined, useHostActions);
+    const user = userEvent.setup();
+    const menu = await screen.findByRole("button", { name: "Actions for notes.md" });
+    if (!api) throw new Error("no store");
+    const store: NonNullable<typeof api> = api;
+    // Unsaved: Share saves the editor's text first, then runs.
+    store.setState((state) => ({ file: { ...state.file, content: "# Notes, edited" } }));
+    await user.click(menu);
+    await user.click(screen.getByRole("menuitem", { name: "Share" }));
+    await waitFor(() => expect(shared).toHaveBeenCalledTimes(1));
+    const puts = (
+      fetch as unknown as { mock: { calls: [RequestInfo | URL, RequestInit?][] } }
+    ).mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(JSON.parse(String(puts.at(-1)?.[1]?.body))).toMatchObject({
+      content: "# Notes, edited",
+    });
+    // A save that does not go through: Share does not run.
+    store.setState((state) => ({
+      file: { ...state.file, content: "# Notes, again", saveFile: async () => {} },
+    }));
+    await user.click(menu);
+    await user.click(screen.getByRole("menuitem", { name: "Share" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(shared).toHaveBeenCalledTimes(1);
+  });
+
   it("adds the host's entries to the file's menu before History, and reads them again on open", async () => {
     stubApi();
     const opened = rs.fn();

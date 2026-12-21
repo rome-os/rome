@@ -75,7 +75,11 @@ export function useProjectFileShare(
   const refresh = () => void queryClient.invalidateQueries({ queryKey });
   const share = useFileShare<ShareableFile & { path: string }>({
     post: (file, update) => shareProjectFile(chatId ?? "", file.path, update),
-    refresh,
+    // The chat's Outputs tab may list the same file under the same link.
+    refresh: () => {
+      refresh();
+      if (chatId) void queryClient.invalidateQueries({ queryKey: chatOutputsKey(chatId) });
+    },
   });
   const actions =
     enabled && path && state.data

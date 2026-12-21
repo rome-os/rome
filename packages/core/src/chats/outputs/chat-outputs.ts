@@ -315,6 +315,13 @@ export class ChatOutputs {
     }
     const refused = await this.projectCopyRefusal(real);
     if (refused) return { key, refused };
+    // What the asset store will not copy, such as a credentials file, is refused here
+    // too, so the menu never offers a Share that cannot succeed.
+    try {
+      await resolveShowablePath(real, this.deps.roots?.showable);
+    } catch {
+      return { key, refused: "sensitive" };
+    }
     try {
       const info = await stat(real);
       if (!info.isFile()) return { key, refused: "missing" };
