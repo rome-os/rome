@@ -248,9 +248,11 @@ const OAUTH_PROVIDER_REVIVERS: Record<OAuthProvider, (record: ProfileRecord) => 
  */
 function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   return {
+    // The token file comes first: its readers need not wait on gh, which can
+    // take seconds to log in.
     async sync(material, profile) {
-      await syncGithubShellIntegrationForProvider(provider, material, profile);
       await syncProviderTokenFile(provider, material, parseOAuthProviderProfile(provider, profile));
+      await syncGithubShellIntegrationForProvider(provider, material, profile);
     },
     async clear() {
       await clearGithubShellIntegrationForProvider(provider);
