@@ -87,9 +87,10 @@ export async function prepareConciergeBriefs(
   // Everyone else, admins included, gets a routine when they turn briefs on.
   // Owners of legacy digests are found by prepare itself.
   const migratedDigest = Boolean(await deps.settings.get("conciergeBriefMigrationIntro:guardian"));
+  const askedAboutPause = Boolean(await deps.settings.get("conciergeBriefPauseAsked:guardian"));
   const { digestTimes } = parseFollowRules(await deps.settings.get("conciergeFollowing"));
   const migration = await schedules.prepare(
-    [{ owner: "guardian", existing: migratedDigest }],
+    [{ owner: "guardian", existing: migratedDigest || askedAboutPause }],
     digestTimes,
   );
   if (!migration.mailLifecycleSeeded) {

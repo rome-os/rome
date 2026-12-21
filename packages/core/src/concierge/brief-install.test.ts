@@ -226,6 +226,17 @@ describe("proactive brief installation and exits", () => {
     expect(s.sayAsRome).toHaveBeenCalledTimes(1);
     expect(s.settings.get("conciergeBriefPauseAsked:guardian")).toBe(true);
   });
+  it("stays paused without asking again when only the question flag survives", async () => {
+    const s = await setup(true);
+    const key = briefRoutineKey("guardian");
+    const row = await s.routines.findByKey(key);
+    await s.routines.deleteIfNoActiveRuns(row!.id);
+    s.settings.delete("conciergeBriefs");
+    s.settings.set("conciergeBriefPauseAsked:guardian", true);
+    await s.restart();
+    expect(await s.routines.findByKey(key)).toMatchObject({ enabled: false });
+    expect(s.sayAsRome).not.toHaveBeenCalled();
+  });
   it("never opens an empty new-owner turn", async () => {
     const fresh = await setup();
     await fresh.fire();
