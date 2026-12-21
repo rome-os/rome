@@ -49,6 +49,7 @@ struct VaultPINCard: View {
                         .contentShape(Capsule())
                 }
                 .disabled(busy)
+                .accessibilityIdentifier("vault-reject")
                 Button(action: submit) {
                     Text("Allow for \(request.ttlMinutes) min")
                         .foregroundStyle(.white)
