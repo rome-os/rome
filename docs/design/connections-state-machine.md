@@ -43,6 +43,8 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
   Whether a grant reaches another account is read from the kind's profile before the message reaches the machine, so `registry-account-guard.test.ts` checks that row.
 
+  While Rome stops, a message is still decided and written, but its cell starts nothing: no renewal, capability or disconnect operation. The next boot starts what the saved state needs.
+
   Rotation ends a running renewal because that renewal's answer would overwrite the new material; it keeps the credential's ticket because the capability that rotated keeps running on it. A renewal tries again after 1, 2 and 4 s while the platform cannot answer, and counts as unavailable after that or after 30 s. Any other refusal, including one before the credential expires, breaks the connection.
 
 - **Memory is never newer than the store, and the store never newer than the platform.** A write that fails means nothing happened.
@@ -77,6 +79,8 @@ It decides what a connection does when a guardian grants or disconnects it, when
 ### Decided against
 
 1. **A lock per connection, per grant and per excluded pair of kinds.** Each guarded one path, and a change that crossed two took them in turn, which left the interleavings that review kept finding.
+
+2. **A rotation that brings a broken grant back.** A rotation changes material Rome keeps, such as WhatsApp's keys, and does not show that the platform accepts it: WhatsApp saves its last keys while it stops after an unlink. Every kind that rotates breaks only on a real rejection, so a rotation in broken is dropped.
 
 ### Accepted limits
 
