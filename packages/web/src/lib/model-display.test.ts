@@ -28,6 +28,7 @@ describe("modelDisplayName", () => {
 
 describe("reasoningEffortDisplayName", () => {
   it("names a known effort and passes an unknown one through", () => {
+    expect(reasoningEffortDisplayName("medium")).toBe("Medium");
     expect(reasoningEffortDisplayName("high")).toBe("High");
     expect(reasoningEffortDisplayName("xhigh")).toBe("Extra High");
     expect(reasoningEffortDisplayName("turbo")).toBe("turbo");

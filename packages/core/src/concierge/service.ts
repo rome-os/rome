@@ -21,7 +21,12 @@ import {
   type ConciergeChatSettings,
   type WorkingFolder,
 } from "@rome/api-types/concierge";
-import type { Account, AgentTurnFailure, BackendTurnParams } from "@rome-os/app-runtime";
+import type {
+  Account,
+  AgentTurnFailure,
+  BackendTurnParams,
+  ReasoningEffort,
+} from "@rome-os/app-runtime";
 import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
 import { DASHBOARD_PLATFORM } from "../webchat/dashboard-account.js";
@@ -355,7 +360,7 @@ export interface TaskChats {
       /** Who chose `model`: Rome ("auto", the default), which follows the default provider, or its owner. */
       modelBy?: "auto" | "owner";
       /** The effort its messages run at when they name none. */
-      reasoningEffort?: "low" | "high";
+      reasoningEffort?: ReasoningEffort;
       /** A folder on a device to work in, instead of a project. */
       deviceFolder?: { deviceId: string; path: string };
     },
@@ -605,7 +610,7 @@ export interface SystemTurnOptions {
   /** The tasks whose news the turn carries, as a task event's batch names them. */
   taskIds?: readonly string[];
   /** The turn's reasoning effort over the Concierge's own. Absent, the Concierge's. */
-  reasoningEffort?: "low" | "high";
+  reasoningEffort?: ReasoningEffort;
   /** Where the turn's tier comes from (docs/design/access.md): `event` when
    *  something from outside started it, such as a mail alert or a digest;
    *  `{ continues }` when it carries on a turn, such as a reminder or a

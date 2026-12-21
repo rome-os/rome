@@ -16,7 +16,12 @@ import type { AgentPlan } from "@rome/api-types/trace-segments";
 import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
 import { CONCIERGE_TASK_STATUSES } from "@rome/api-types/concierge-task-status";
 import { taskLink } from "@rome/api-types/task-link";
-import { MODEL_CATALOG, isModelSelectionId, type ModelSelectionId } from "@rome/api-types/models";
+import {
+  MODEL_CATALOG,
+  isModelSelectionId,
+  type ModelSelectionId,
+  type ReasoningEffort,
+} from "@rome/api-types/models";
 import { finiteOrNull, type TaskStatusView } from "./tasks.js";
 import type { SaidMessage } from "../chats/message.js";
 import {
@@ -226,6 +231,9 @@ const TASK_MODELS: readonly ("fast" | "strong" | ModelSelectionId)[] = [
   "strong",
   ...MODEL_CATALOG.map((entry) => entry.id),
 ];
+
+/** What `chat_start` takes as `effort`. */
+const TASK_EFFORTS = ["low", "medium", "high"] as const satisfies readonly ReasoningEffort[];
 
 /** A chat whose latest turn ended in an error, such as on a model it could not use, is failed. */
 function statusOf(
@@ -1632,7 +1640,7 @@ export async function buildConciergeTools(
           },
           effort: {
             type: "string",
-            enum: ["low", "high"],
+            enum: TASK_EFFORTS,
             description:
               "How hard the task thinks. low with fast work, high with strong work. Defaults to high.",
           },
@@ -1731,7 +1739,7 @@ export async function buildConciergeTools(
             }
             // The task chat is the owner's, private to them as their Concierge is.
             const requestedModel = optionalEnum(args, "model", TASK_MODELS);
-            const effort = optionalEnum(args, "effort", ["low", "high"] as const);
+            const effort = optionalEnum(args, "effort", TASK_EFFORTS);
             // A strength is Rome's choice and follows the default; an exact
             // model is the guardian's and stays. Left out, the effort is the
             // dashboard's.

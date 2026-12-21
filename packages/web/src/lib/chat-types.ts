@@ -256,4 +256,4 @@ export interface PendingUpload {
   file: File;
 }
 
-export type ReasoningEffort = "low" | "high" | "xhigh";
+export type { ReasoningEffort } from "@rome/api-types/models";

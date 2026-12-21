@@ -1285,6 +1285,44 @@ describe("composer model picker in an open chat", () => {
   });
 });
 
+describe("composer reasoning effort", () => {
+  it("offers Balanced, saves it as the default, and sends the message at medium", async () => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    const { fetchSpy } = renderComposer(
+      { onSend },
+      { settings: { webchatReasoningEffort: "high" } },
+    );
+
+    const trigger = await screen.findByRole("button", { name: "Reasoning effort" });
+    await waitFor(() => expect(trigger.textContent).toBe("Think"));
+    await user.click(trigger);
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Fast",
+      "Balanced",
+      "Think",
+      "Ultrathink",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Balanced" }));
+
+    expect(trigger.textContent).toBe("Balanced");
+    const saved = fetchSpy.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(JSON.parse(String(saved?.[1]?.body))).toEqual({ webchatReasoningEffort: "medium" });
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend.mock.calls[0][0].reasoningEffort).toBe("medium");
+  });
+
+  it("opens at a saved medium", async () => {
+    stubCoarsePointer(false);
+    renderComposer({}, { settings: { webchatReasoningEffort: "medium" } });
+    const trigger = await screen.findByRole("button", { name: "Reasoning effort" });
+    await waitFor(() => expect(trigger.textContent).toBe("Balanced"));
+  });
+});
+
 describe("composer reply", () => {
   const reply: ReplyTarget = { messageId: "a1", author: "agent", preview: "Fly to Lisbon." };
   let replyDraft: ReplyDraft | null = null;

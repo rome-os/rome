@@ -750,7 +750,7 @@ export interface TurnMiddlewareSession {
 }
 
 /** Provider-agnostic reasoning effort used by agent and turn configuration. */
-export const REASONING_EFFORT_VALUES = ["low", "high", "xhigh"] as const;
+export const REASONING_EFFORT_VALUES = ["low", "medium", "high", "xhigh"] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORT_VALUES)[number];
 export const DEFAULT_REASONING_EFFORT = "high" satisfies ReasoningEffort;
 

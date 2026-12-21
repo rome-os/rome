@@ -613,6 +613,7 @@
     "saveFailed": "保存推理强度失败。",
     "options": {
       "fast": "快速",
+      "balanced": "均衡",
       "think": "思考",
       "ultrathink": "深度思考"
     }

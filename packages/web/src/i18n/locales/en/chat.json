@@ -613,6 +613,7 @@
     "saveFailed": "Failed to save reasoning effort.",
     "options": {
       "fast": "Fast",
+      "balanced": "Balanced",
       "think": "Think",
       "ultrathink": "Ultrathink"
     }

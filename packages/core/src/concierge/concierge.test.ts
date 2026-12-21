@@ -2574,6 +2574,18 @@ describe("Concierge tools", () => {
     expect(alias.isError).toBe(true);
   });
 
+  it("chat_start takes medium effort, and not Ultrathink", async () => {
+    const s = setup();
+    await s.tool("chat_start", { title: "Sort", brief: "Sort it", effort: "medium" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ reasoningEffort: "medium" }),
+      "guardian",
+    );
+    const ultrathink = await s.tool("chat_start", { title: "X", brief: "X", effort: "xhigh" });
+    expect(ultrathink.isError).toBe(true);
+    expect(ultrathink.content[0].text).toContain("effort must be one of low, medium, high");
+  });
+
   it("chat_start runs a task on the exact model the guardian named, kept as theirs", async () => {
     const s = setup();
     s.service.deps.defaults = { current: () => "anthropic" };
