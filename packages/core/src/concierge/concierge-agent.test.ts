@@ -220,6 +220,10 @@ describe("the Concierge agent", () => {
     expect(prompt.match(/self-contained `note`/g)).toHaveLength(1);
     expect(prompt).not.toContain("to look again later, set a `defer` check");
     expect(prompt).not.toContain("never through `defer`");
+    const answer = line("- When your own answer names a time within a day");
+    expect(answer).toContain("that settles what they asked, and Rome can read the answer then");
+    expect(answer).toContain("once per question, and say so in passing in that answer");
+    expect(answer).not.toMatch(/\d{1,2}:\d{2}/);
     expect(line("- Stopping or archiving a task cancels its checks")).toContain(
       "Ignore a wake-up for an ended task",
     );
