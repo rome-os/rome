@@ -50,6 +50,76 @@ describe("ConnectionStore", () => {
     }
   });
 
+  it("clears the copies when they fail to be written, so none shows an older grant", async () => {
+    const db = createTestDb();
+    try {
+      const custody = makeCustodyRecorder();
+      const registry = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(db.db),
+      });
+      registry.register({ ...makePasteTalk().descriptor, custody });
+      const conn = await registry.giveGrant("fake-telegram", undefined, "bot", credential);
+      custody.nextSyncError = new Error("disk full");
+
+      await registry.giveGrant("fake-telegram", conn.id, "bot", {
+        material: { token: "t2" },
+        expiresAt: "never",
+      });
+
+      expect(custody.clears).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("writes no copies for a change they do not show", async () => {
+    const db = createTestDb();
+    try {
+      const custody = makeCustodyRecorder();
+      const registry = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(db.db),
+      });
+      registry.register({ ...makePasteTalk().descriptor, custody });
+      const conn = await registry.giveGrant("fake-telegram", undefined, "bot", credential);
+
+      await registry.getRepository().update(conn.id, (current) => ({
+        ...current,
+        grant: { ...current.grant, account: { platform: "fake-telegram", accountId: "1" } },
+      }));
+
+      expect(custody.syncs).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("forgets what a rolled-back transaction saw", async () => {
+    const db = createTestDb();
+    try {
+      const custody = makeCustodyRecorder();
+      const registry = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(db.db),
+      });
+      registry.register({ ...makePasteTalk().descriptor, custody });
+      const conn = await registry.giveGrant("fake-telegram", undefined, "bot", credential);
+      const store = registry.getRepository();
+      const kept = await store.get(conn.id);
+      if (!kept) throw new Error("not kept");
+
+      await expect(
+        store.commit((tx) => {
+          store.save(tx, { ...kept, grant: { state: "unauthorized" } });
+          throw new Error("rolled back");
+        }),
+      ).rejects.toThrow("rolled back");
+      await registry.remove(conn.id);
+
+      expect(custody.clears).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+
   it("clears the copies when a connected account is removed", async () => {
     const db = createTestDb();
     try {

@@ -23,9 +23,11 @@ import type { ConnectionId, GrantCustody } from "./types.js";
  * or the next boot, brings it in step again.
  */
 export class ConnectionStore implements ConnectionsRepository {
-  /** Kinds a transaction now running saved or removed, written into once it
-   *  commits. Transactions are synchronous, so it holds one at a time. */
+  /** What a transaction now running saved or removed: the kinds whose copies
+   *  follow once it commits, and what it saw of each connection, kept only if
+   *  it commits. Transactions are synchronous, so it holds one at a time. */
   private touched = new Set<string>();
+  private staged = new Map<ConnectionId, { kind: string; held: boolean } | null>();
   /** Each connection seen: its kind, and whether it holds a grant. Only a
    *  save or removal that gives or ends a held grant moves the copies. */
   private readonly seen = new Map<ConnectionId, { kind: string; held: boolean }>();
@@ -68,14 +70,16 @@ export class ConnectionStore implements ConnectionsRepository {
 
   save(exec: SqliteExec, connection: StoredConnection): void {
     this.repository.save(exec, connection);
-    const wasHeld = this.seen.get(connection.id)?.held ?? false;
-    if (this.see(connection) || wasHeld) this.touched.add(connection.connectionKind);
+    const held = isHeld(connection);
+    if (held || this.seenNow(connection.id)?.held) this.touched.add(connection.connectionKind);
+    this.staged.set(connection.id, { kind: connection.connectionKind, held });
   }
 
   remove(exec: SqliteExec, id: ConnectionId): void {
     this.repository.remove(exec, id);
-    const was = this.seen.get(id);
+    const was = this.seenNow(id);
     if (was?.held) this.touched.add(was.kind);
+    this.staged.set(id, null);
   }
 
   async update(
@@ -83,18 +87,22 @@ export class ConnectionStore implements ConnectionsRepository {
     next: (current: StoredConnection) => StoredConnection,
     inTx?: (tx: DrizzleTx) => void,
   ): Promise<void> {
-    let kind: string | undefined;
+    let saved: StoredConnection | undefined;
+    let copied = false;
     await this.repository.update(
       id,
       (current) => {
-        const saved = next(current);
-        kind = saved.connectionKind;
-        this.see(saved);
+        saved = next(current);
+        copied = sameCopies(current, saved);
         return saved;
       },
       inTx,
     );
-    if (kind !== undefined) await this.follow(new Set([kind]));
+    if (!saved) return;
+    this.see(saved);
+    // A change the copies do not show, such as the account a boot pass
+    // records, writes none.
+    if (!copied) await this.follow(new Set([saved.connectionKind]));
   }
 
   /** Writes every kind's copies from what is kept, as boot does once the
@@ -108,21 +116,29 @@ export class ConnectionStore implements ConnectionsRepository {
     await Promise.all(this.chains.values());
   }
 
-  /** Records `connection` as seen; answers whether it holds a grant. */
-  private see(connection: StoredConnection): boolean {
-    const held = connection.grant.state !== "unauthorized";
-    this.seen.set(connection.id, { kind: connection.connectionKind, held });
-    return held;
+  private see(connection: StoredConnection): void {
+    this.seen.set(connection.id, { kind: connection.connectionKind, held: isHeld(connection) });
+  }
+
+  /** What the store knows of `id`, counting the running transaction. */
+  private seenNow(id: ConnectionId) {
+    return this.staged.has(id) ? this.staged.get(id) : this.seen.get(id);
   }
 
   private run<T>(fn: (tx: DrizzleTx) => T): [T, Set<string>] {
-    const outer = this.touched;
+    const outer = { touched: this.touched, staged: this.staged };
     this.touched = new Set();
+    this.staged = new Map();
     try {
       const result = this.repository.transaction(fn);
+      for (const [id, seen] of this.staged) {
+        if (seen) this.seen.set(id, seen);
+        else this.seen.delete(id);
+      }
       return [result, this.touched];
     } finally {
-      this.touched = outer;
+      this.touched = outer.touched;
+      this.staged = outer.staged;
     }
   }
 
@@ -143,25 +159,44 @@ export class ConnectionStore implements ConnectionsRepository {
     ).then(() => {});
   }
 
+  /** Writes the copies the kinds in `sharing` share from what is kept, or
+   *  clears them. Copies that fail to be written are cleared, so they are
+   *  never left showing an older grant. The kinds that share copies clear the
+   *  same ones, so one clear does. */
   private async bringInStep(sharing: readonly string[]): Promise<void> {
+    const clearing = sharing.map((kind) => this.custodyOf(kind)).find(Boolean);
     try {
       const kept = (await this.repository.all()).filter((c) => sharing.includes(c.connectionKind));
       const holder = kept.find((c) => c.grant.state === "authorized" && c.grant.credential);
-      if (holder) {
-        const material = holder.grant.credential?.material;
-        if (material?.kind !== "inline") return;
+      const material = holder?.grant.credential?.material;
+      if (holder && material?.kind === "external") return;
+      if (holder && material?.kind === "inline") {
         await this.custodyOf(holder.connectionKind)?.sync(
           material.record,
           holder.grant.profile ?? {},
         );
         return;
       }
-      for (const kind of sharing) await this.custodyOf(kind)?.clear();
+      await clearing?.clear();
     } catch (err) {
-      this.log.warn("could not bring a credential's copies in step", {
+      this.log.warn("could not bring a credential's copies in step; clearing them", {
         connectionKinds: sharing.join(", "),
         error: err instanceof Error ? err.message : String(err),
       });
+      await clearing?.clear().catch(() => {});
     }
   }
+}
+
+function isHeld(connection: StoredConnection): boolean {
+  return connection.grant.state !== "unauthorized";
+}
+
+/** True when the copies read nothing that differs between `a` and `b`. */
+function sameCopies(a: StoredConnection, b: StoredConnection): boolean {
+  return (
+    a.grant.state === b.grant.state &&
+    JSON.stringify(a.grant.credential) === JSON.stringify(b.grant.credential) &&
+    JSON.stringify(a.grant.profile) === JSON.stringify(b.grant.profile)
+  );
 }
