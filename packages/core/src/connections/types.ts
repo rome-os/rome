@@ -538,8 +538,9 @@ export interface ConnectionDescriptor {
    *  the handle unless the kind says otherwise, as Feishu does, whose handle
    *  is its application id. */
   mentionedBy?: "handle" | "displayName";
-  /** Grant-state-driven custody of out-of-process artifacts (token files, shell
-   *  auth). Omitted by connection kinds with no such artifact — most descriptors. */
+  /** Copies of the credential outside the process (token files, shell auth),
+   *  which the connection store keeps in step with each committed save.
+   *  Omitted by connection kinds with no such copy — most descriptors. */
   custody?: GrantCustody;
   /**
    * Take back at the platform what the grant gave, when the guardian
