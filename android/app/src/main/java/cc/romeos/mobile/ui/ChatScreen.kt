@@ -250,6 +250,10 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                 modifier = Modifier.clipToBounds(),
                                 sharedTransitionScope = this,
                                 onBack = workspace::back,
+                                // Every screen names its own; nothing falls back to Navigation 3's cross-fade (ScreenMotion).
+                                transitionSpec = { ScreenMotion.none },
+                                popTransitionSpec = { ScreenMotion.none },
+                                predictivePopTransitionSpec = { ScreenMotion.none },
                                 entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
                                 entryProvider = entryProvider {
                                     entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
@@ -311,7 +315,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         val onGame: (String) -> Unit = { name -> app.openGame(StackGameLaunch(backTo = name)) }
                                         store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab, onGame) } } ?: AgentPage(workspace, tab, onGame)
                                     }
-                                    entry<Screen.Search>(metadata = ScreenMotion.page) { (open) ->
+                                    entry<Screen.Search>(metadata = ScreenMotion.drawerPage) { (open) ->
                                         SearchPage(
                                             search = open,
                                             drawerVisible = drawerVisible,
@@ -321,7 +325,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             onOpen = workspace::openSearchHit,
                                         )
                                     }
-                                    entry<Screen.Apps>(metadata = ScreenMotion.page) {
+                                    entry<Screen.Apps>(metadata = ScreenMotion.drawerPage) {
                                         AppsPage(
                                             workspace = workspace,
                                             onMenu = onMenu,

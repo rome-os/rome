@@ -20,6 +20,8 @@ Each download gets its own folder so opening a new revision leaves shared copies
 
 The guardian's drawer has an Apps row under Chat, as on iOS (`ui/AppsPage.kt`). It opens the apps the guardian made or installed as a home screen: rows of four icons, more on a wide window, with the apps last opened on this phone under Recent and "New app" at the end, whose ideas put a prompt in Chat's composer. With no apps yet, a short guide offers the same ideas. A long press opens the web's app menu (Upgrade, View details, Pin to sidebar, Disable or Enable, Uninstall), and the entries whose dialog only the dashboard has (Remix, Access, Publish) open the app's details page (`apps/AppActionsStore.kt`).
 
+The drawer's pages (Chat, the topic chats, Search and Apps) are peers: one takes another's place without moving, and the drawer's slide is the only motion, as on iOS. Back from Search or Apps returns to the chat (`ui/ScreenMotion.kt`).
+
 An app opens full screen in a web view (`ui/AppWebScreen.kt`). The web view holds only the open Rome's `rome_session` cookie, sets the dashboard's theme and language before the page runs, and ends its user agent with `RomeAndroid/<version>`. A link to another site opens in the browser. Back goes back in the page, then closes it. The header's chat button opens the app's main chat over the app, and Back returns to the app as it was. Text selected in an app offers Ask Rome first in its menu, which opens that chat with the selection quoted in the composer. A chat's link to an app, or to another page of the Rome (a routine, a chat on the dashboard), opens in the same view, as does Open on a card that only the web shows.
 
 ## Updating the Rome
