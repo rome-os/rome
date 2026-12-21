@@ -45,7 +45,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
   While Rome stops, a message is still decided and written, but its cell starts nothing: no renewal, capability or disconnect operation. The next boot starts what the saved state needs.
 
-  A disconnect operation tries up to three times, 1 and 2 s apart, each try waiting at most 10 s for the platform. A try that finds nothing left at the platform counts as done. When all three fail, the operation still ends, and the disconnect carries why the platform may still hold access.
+  A disconnect operation waits at most 5 s for the transports to stop, then tries up to three times, 1 and 2 s apart, each try waiting at most 6 s for the platform: 26 s in all, inside the 30 s the iOS and Android apps wait for a disconnect. A try that finds nothing left at the platform counts as done. When all three fail, the operation still ends, and the disconnect carries why the platform may still hold access.
 
   Rotation ends a running renewal because that renewal's answer would overwrite the new material; it keeps the credential's ticket because the capability that rotated keeps running on it. A renewal tries again after 1, 2 and 4 s while the platform cannot answer, and counts as unavailable after that or after 30 s. Any other refusal, including one before the credential expires, breaks the connection.
 

@@ -171,11 +171,13 @@ interface RegisteredDescriptor {
   readonly descriptor: ConnectionDescriptor;
 }
 
-/** How long a disconnect's operation waits for each of its two timed steps:
- *  the transports' drain, and the take-back at the platform. It runs beside
- *  the group's mailbox, so nothing else waits for it but the guardian who
- *  disconnects. */
-const TAKE_BACK_TIMEOUT_MS = 10 * 1000;
+/** How long a disconnect's operation waits for the transports' drain, and
+ *  for each try of the take-back at the platform. It runs beside the group's
+ *  mailbox, so nothing else waits for it but the guardian who disconnects,
+ *  whose request the iOS and Android apps give up on after 30 s: the drain,
+ *  three tries and the 1 and 2 s between them end within 26 s. */
+const DRAIN_TIMEOUT_MS = 5 * 1000;
+const TAKE_BACK_TIMEOUT_MS = 6 * 1000;
 
 /** What a guardian's disconnect answers: why the platform may still hold the
  *  access, when taking it back failed. */
@@ -1188,7 +1190,7 @@ class ConnectionImpl implements Connection {
   }
 
   /** The kind's disconnect operation: once its transports have drained (at
-   *  most {@link TAKE_BACK_TIMEOUT_MS}), it takes back at the platform what
+   *  most {@link DRAIN_TIMEOUT_MS}), it takes back at the platform what
    *  the grant gave, in a limited number of tries. What that covers past
    *  Rome, such as a token a renewal still running mints, is the kind's
    *  business: a gateway lets go of every token it gave this instance.
@@ -1196,7 +1198,7 @@ class ConnectionImpl implements Connection {
   private disconnectOperation(): Effect.Effect<string | null> {
     if (this.descriptor.onDisconnect === undefined) return Effect.succeed(null);
     const drained = Effect.promise(async () => {
-      if (!(await within(Promise.all([...this.retiring]), TAKE_BACK_TIMEOUT_MS))) {
+      if (!(await within(Promise.all([...this.retiring]), DRAIN_TIMEOUT_MS))) {
         this.log.warn("a transport did not stop in time; taking back access anyway", {
           connectionId: this.id,
         });
