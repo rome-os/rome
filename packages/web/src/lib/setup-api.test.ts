@@ -92,6 +92,15 @@ describe("submitSetupInput", () => {
     expect(result).toEqual({ ok: true, outcome });
   });
 
+  it("reads a refused request other than a late answer as an error", async () => {
+    stubFetch(
+      () =>
+        new Response(JSON.stringify({ error: "step must be a whole number." }), { status: 400 }),
+    );
+    const result = await submitSetupInput("c1", {}, 1);
+    expect(result).toEqual({ ok: false, error: "step must be a whole number." });
+  });
+
   it("surfaces a 409 late delivery as ok:true with accepted:false (caller re-polls)", async () => {
     const outcome = {
       accepted: false,

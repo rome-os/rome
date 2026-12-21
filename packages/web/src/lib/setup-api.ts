@@ -197,6 +197,10 @@ export async function submitSetupInput(
   if (res.status === 404) {
     return { ok: false, error: "This setup is no longer active." };
   }
+  if (!res.ok && res.status !== 409) {
+    const failed = (await res.json().catch(() => null)) as { error?: string } | null;
+    return { ok: false, error: failed?.error || "Failed to submit." };
+  }
   const payload = (await res.json().catch(() => null)) as SetupInputOutcome | null;
   if (!payload) return { ok: false, error: "Failed to submit." };
   return { ok: true, outcome: payload };
