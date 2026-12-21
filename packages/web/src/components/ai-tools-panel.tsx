@@ -824,7 +824,6 @@ export function AiToolsPanel({
   const [anthropicProviderMessage, setAnthropicProviderMessage] = useState("");
   const [loadingStatus, setLoadingStatus] = useState(true);
   const prerendering = useSettingsPrerender();
-  const wasPrepared = useRef(prerendering);
   const refreshDefaultOnReveal = useRef(prerendering);
   const retryStatusOnReveal = useRef(prerendering);
   const retryCreditsOnReveal = useRef(prerendering);
@@ -835,10 +834,9 @@ export function AiToolsPanel({
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [fetchedRomeCredits, setRomeCredits] = useState<RomeCreditsView | null>();
   const [creditsReadFinished, setCreditsReadFinished] = useState(false);
-  const defaultDecision = useDefaultProvider();
+  const defaultDecision = useDefaultProvider({ refreshOnMount: true });
   const defaultProvider = defaultDecision.data;
-  const waitingForDefault =
-    wasPrepared.current && (!defaultDecision.isSuccess || defaultDecision.fetchStatus !== "idle");
+  const waitingForDefault = !defaultDecision.isSuccess || defaultDecision.fetchStatus !== "idle";
   const invalidateDefaultProvider = useInvalidateDefaultProvider();
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
   const romeCredits = providedRomeCredits === undefined ? fetchedRomeCredits : providedRomeCredits;
@@ -866,9 +864,6 @@ export function AiToolsPanel({
       const providers = Array.isArray(data.providers) ? data.providers : [];
       setAnthropicProviders(providers);
       setConfiguredAnthropicProvider(data.configured ?? null);
-      setSelectedAnthropicProvider(
-        (current) => current || data.configured?.provider || providers[0]?.id || "",
-      );
       setProviderListStatus("ready");
     } catch {
       setProviderListStatus("failed");
@@ -970,20 +965,36 @@ export function AiToolsPanel({
     });
   }
 
-  function resetCustomEnvEditor(configured = configuredAnthropicProvider) {
-    const entries = configuredCustomEnvEntries(configured);
-    setAnthropicEnvEntries(entries);
-    setAnthropicEnvJson(serializeAnthropicEnvEntries(entries));
-    setAnthropicEnvEditorMode("json");
-    setAnthropicEnvError(null);
-  }
+  const resetCustomEnvEditor = useCallback(
+    (configured: AnthropicCompatibleConfiguredSummary | null) => {
+      const entries = configuredCustomEnvEntries(configured);
+      setAnthropicEnvEntries(entries);
+      setAnthropicEnvJson(serializeAnthropicEnvEntries(entries));
+      setAnthropicEnvEditorMode("json");
+      setAnthropicEnvError(null);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!anthropicProviderDialogOpen || selectedAnthropicProvider || providerListStatus !== "ready")
+      return;
+    const provider = configuredAnthropicProvider?.provider || anthropicProviders[0]?.id;
+    if (!provider) return;
+    setSelectedAnthropicProvider(provider);
+    resetCustomEnvEditor(configuredAnthropicProvider);
+  }, [
+    anthropicProviderDialogOpen,
+    anthropicProviders,
+    configuredAnthropicProvider,
+    providerListStatus,
+    resetCustomEnvEditor,
+    selectedAnthropicProvider,
+  ]);
 
   function openAnthropicProviderDialog() {
     setAnthropicProviderMessage("");
-    setSelectedAnthropicProvider(
-      configuredAnthropicProvider?.provider || anthropicProviders[0]?.id || "",
-    );
-    resetCustomEnvEditor();
+    setSelectedAnthropicProvider("");
     setAnthropicProviderDialogOpen(true);
     if (providerListStatus === "failed") void fetchAnthropicProviders();
   }
@@ -1839,7 +1850,7 @@ export function AiToolsPanel({
             onCancel={() => setLogoutProvider(null)}
           >
             {moveCheckbox(logoutOutcomeNow, logoutPending || waitingForDefault)}
-            {wasPrepared.current && <DefaultProviderReadError decision={defaultDecision} />}
+            <DefaultProviderReadError decision={defaultDecision} />
           </RomeConfirmDialog>
         )}
 
@@ -1865,7 +1876,7 @@ export function AiToolsPanel({
             onCancel={() => setRemoveAnthropicProviderOpen(false)}
           >
             {moveCheckbox(removeOutcome, savingAnthropicProvider || waitingForDefault)}
-            {wasPrepared.current && <DefaultProviderReadError decision={defaultDecision} />}
+            <DefaultProviderReadError decision={defaultDecision} />
           </RomeConfirmDialog>
         )}
       </PanelSection>

@@ -38,10 +38,11 @@ const DEFAULT_PROVIDER_QUERY_KEY = ["ai-tools", "default"] as const;
 const PROVIDER_OUTAGES_QUERY_KEY = ["ai-tools", "provider-outages"] as const;
 
 /** The default provider and signed-in providers; null where the instance has none. */
-export function useDefaultProvider() {
+export function useDefaultProvider({ refreshOnMount = false }: { refreshOnMount?: boolean } = {}) {
   return useQuery<DefaultProviderState | null>({
     queryKey: DEFAULT_PROVIDER_QUERY_KEY,
     staleTime: 30_000,
+    refetchOnMount: refreshOnMount ? "always" : true,
     queryFn: async ({ signal }) =>
       (
         await fetchJson<{ defaultProvider: DefaultProviderState | null }>("/api/ai-tools/default", {

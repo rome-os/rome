@@ -233,7 +233,7 @@ it.each(["direct", "prepared"])("hands a %s Settings close to the native sheet",
   );
 });
 
-it("cancels a waiting add-account setup before dismissing the native sheet", async () => {
+it.each(["web", "host"])("cancels a waiting add-account setup on %s dismissal", async (source) => {
   const route = "/settings/connections/feishu";
   const cancel = rs.fn();
   const platformUrl = "https://provider.example/connect";
@@ -272,7 +272,8 @@ it("cancels a waiting add-account setup before dismissing the native sheet", asy
   fireEvent.click(add);
   await waitFor(() => expect(platformPage).toHaveBeenCalledWith(platformUrl, "_blank"));
 
-  fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));
+  if (source === "web") fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));
+  else act(() => window.dispatchEvent(new Event("rome:host-close-settings")));
   expect(cancel.mock.calls).toEqual([[route]]);
   expect(fetch).toHaveBeenCalledWith(
     "/api/setups/new-account/cancel",

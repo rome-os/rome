@@ -105,6 +105,7 @@ internal class SettingsWeb(
     private var wroteCookie = false
     private var readiness: Job? = null
     private var expiration: Job? = null
+    private var dismissal: Job? = null
     @Volatile private var readOnlyView: WebView? = null
 
     var shown by mutableStateOf<Opening?>(null)
@@ -160,6 +161,8 @@ internal class SettingsWeb(
         support.claimPreparation()
         generation++
         expiration?.cancel()
+        dismissal?.cancel()
+        dismissal = null
         val web = view
         val reuse = web != null && (phase == Phase.Warming || phase == Phase.Prepared) &&
             preparationIsCurrent() && SystemClock.elapsedRealtime() - startedAt < LIFETIME_MS
@@ -182,7 +185,26 @@ internal class SettingsWeb(
         return true
     }
 
-    fun close() {
+    fun requestClose() {
+        val request = shown ?: return
+        if (dismissal?.isActive == true) return
+        val web = view
+        if (web == null || covering || !session.isOpen.value || web.url?.let { settingsUrl(it, origin) } == null) {
+            close()
+            return
+        }
+        canGoBack = false
+        setInteractive(web, false)
+        dismissal = scope.launch {
+            delay(DISMISS_TIMEOUT_MS)
+            if (shown === request) close()
+        }
+        web.evaluateJavascript("window.dispatchEvent(new Event('rome:host-close-settings'))", null)
+    }
+
+    private fun close() {
+        dismissal?.cancel()
+        dismissal = null
         shown = null
         dropPopup()
     }
@@ -216,6 +238,8 @@ internal class SettingsWeb(
     fun dispose() {
         disposed = true
         generation++
+        dismissal?.cancel()
+        dismissal = null
         dropView()
         if (opening != null) {
             opening = null
@@ -427,6 +451,11 @@ internal class SettingsWeb(
 
     private fun invalidate(web: WebView, rendererExited: Boolean = false) {
         if (view !== web) return
+        if (dismissal?.isActive == true) {
+            close()
+            dropView(rendererExited)
+            return
+        }
         val request = opening
         when {
             request == null -> dropView(rendererExited)
@@ -581,6 +610,7 @@ internal class SettingsWeb(
         private const val TAG = "SettingsWeb"
         private const val LIFETIME_MS = 60_000L
         private const val READY_TIMEOUT_MS = 12_000L
+        private const val DISMISS_TIMEOUT_MS = 500L
         private fun forbidden() =
             WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(byteArrayOf()))
 
@@ -657,7 +687,7 @@ internal fun SettingsWebHost(web: SettingsWeb, modifier: Modifier, foreground: B
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsWebSheet(web: SettingsWeb) {
-    FullScreenSheet(shown = web.shown, onDismiss = web::close) { opening ->
+    FullScreenSheet(shown = web.shown, onDismiss = web::requestClose) { opening ->
         DisposableEffect(opening) { onDispose { web.didClose(opening) } }
         BackHandler(enabled = web.canGoBack && web.shown != null, onBack = web::back)
         Scaffold(
@@ -665,7 +695,7 @@ internal fun SettingsWebSheet(web: SettingsWeb) {
                 TopAppBar(
                     title = { Text(stringResource(R.string.settings_web)) },
                     navigationIcon = {
-                        IconButton(onClick = web::close) { Icon(RomeIcons.Close, contentDescription = stringResource(R.string.close)) }
+                        IconButton(onClick = web::requestClose) { Icon(RomeIcons.Close, contentDescription = stringResource(R.string.close)) }
                     },
                 )
             },

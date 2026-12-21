@@ -21,6 +21,7 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private enum Phase { case warming, prepared, routing, presented, direct }
     private static let readyTimeout: Duration = .seconds(12)
     private static let lifetime: Duration = .seconds(60)
+    private static let dismissTimeout: Duration = .milliseconds(500)
     private static let log = Logger(subsystem: "cc.romeos.mobile", category: "SettingsWeb")
 
     private(set) var progress: Double = 0
@@ -117,6 +118,18 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func close(_ id: UUID) {
         if presentation == id { reset() }
+    }
+
+    func finishBeforeDismissal(_ id: UUID) async {
+        guard presentation == id, !closeRequested, !waitingForPresentation, let view = web,
+              let session, session.backend.account.isCurrent,
+              let url = view.url, Self.contains(url, origin: session.origin) else { return }
+        let deadline = ContinuousClock.now.advanced(by: Self.dismissTimeout)
+        view.evaluateJavaScript("window.dispatchEvent(new Event('rome:host-close-settings'))", completionHandler: nil)
+        while web === view, !closeRequested, ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(25)) }
+            catch { return }
+        }
     }
 
     func reload(_ id: UUID) {
@@ -514,6 +527,12 @@ final class SettingsWebPages {
 
     func close(_ id: UUID) {
         presentations.removeValue(forKey: id)?.close(id)
+    }
+
+    func dismiss(_ id: UUID) async {
+        guard let page = presentations[id] else { return }
+        await page.finishBeforeDismissal(id)
+        if presentations[id] === page { close(id) }
     }
 
     private func resetCapability() {

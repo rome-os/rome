@@ -20,7 +20,7 @@ import Testing
         #expect(current.supported)
     }
 
-    @Test func twoPresentationsOwnIndependentPages() {
+    @Test func twoPresentationsOwnIndependentPages() async {
         let pages = SettingsWebPages()
         let firstID = UUID()
         let secondID = UUID()
@@ -30,7 +30,7 @@ import Testing
         #expect(first === pages.preload)
         #expect(second !== first)
 
-        pages.close(secondID)
+        await pages.dismiss(secondID)
         #expect(pages.page(for: firstID) === first)
         #expect(pages.page(for: UUID()) !== first)
     }

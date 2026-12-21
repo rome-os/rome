@@ -12,6 +12,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import i18n from "@/i18n";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
 import { prepareSettingsPrerender } from "@/lib/settings-prerender";
@@ -106,6 +107,94 @@ describe("AI Tools refresh", () => {
     await userEvent.type(dialog.getByLabelText("API key"), "fixture-key");
     expect(dialog.getByRole("button", { name: "Save key" }).hasAttribute("disabled")).toBe(false);
     expect(providerReads).toBe(retry ? 3 : 2);
+  });
+
+  it("restores the saved custom environment when a prepared provider list recovers", async () => {
+    preparePhoneSettings();
+    const warmList = Promise.withResolvers<Response>();
+    let providerReads = 0;
+    const env = { ANTHROPIC_BASE_URL: "https://provider.example" };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") return ok({ claude: { loggedIn: false } });
+      if (url === "/api/ai-tools/default") return ok({ defaultProvider: null });
+      if (url !== "/api/ai-tools/anthropic-compatible-providers") return ok({});
+      if (++providerReads === 1) return warmList.promise;
+      return ok({
+        providers: [{ id: "custom", name: "Custom", kind: "custom" }],
+        configured: { provider: "custom", providerName: "Custom", hasApiKey: true, env },
+      });
+    });
+    render(<AiToolsPanel />);
+    const open = await screen.findByRole("button", { name: "API key" });
+    await act(async () => warmList.resolve(new Response(null, { status: 503 })));
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    await userEvent.click(open);
+
+    const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
+    await waitFor(() => expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({ env }));
+    expect(providerReads).toBe(2);
+  });
+
+  it("waits for the logout decision after opening a prepared connection and returning to General", async () => {
+    preparePhoneSettings();
+    const state = {
+      provider: "anthropic",
+      signedIn: { anthropic: true, openai: true, rome_credits: false },
+      followingChats: 0,
+    };
+    const newDecision = Promise.withResolvers<Response>();
+    let revealed = false;
+    const logouts: unknown[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        return ok({ claude: { loggedIn: true }, codex: { loggedIn: true } });
+      }
+      if (url === "/api/ai-tools/default")
+        return revealed ? newDecision.promise : ok({ defaultProvider: state });
+      if (url === "/api/ai-tools/claude/logout" && init?.method === "POST") {
+        logouts.push(JSON.parse(String(init.body)));
+      }
+      return ok({});
+    });
+    render(
+      <MemoryRouter initialEntries={["/settings/general"]}>
+        <Routes>
+          <Route
+            path="/settings/general"
+            element={
+              <>
+                <Link to="/settings/connections/github">Open connection</Link>
+                <AiToolsPanel />
+              </>
+            }
+          />
+          <Route
+            path="/settings/connections/github"
+            element={<Link to="/settings/general">Return to General</Link>}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Default");
+    await userEvent.click(screen.getByRole("link", { name: "Open connection" }));
+    expect(screen.queryByText("Default")).toBeNull();
+    revealed = true;
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    await userEvent.click(screen.getByRole("link", { name: "Return to General" }));
+
+    const [logout] = await screen.findAllByRole("button", { name: "Log out" });
+    await userEvent.click(logout);
+    const dialog = within(screen.getByRole("dialog", { name: "Log out of Claude?" }));
+    const confirm = dialog.getByRole("button", { name: "Log out" });
+    expect(confirm.hasAttribute("disabled")).toBe(true);
+    await act(async () =>
+      newDecision.resolve(ok({ defaultProvider: { ...state, followingChats: 1 } })),
+    );
+    await userEvent.click(await dialog.findByRole("checkbox", { name: "Move existing chats too" }));
+    await userEvent.click(confirm);
+    await waitFor(() => expect(logouts).toEqual([{ moveExisting: false }]));
   });
 
   it.each([
@@ -564,6 +653,7 @@ describe("AI Tools destructive actions", () => {
           json: async () => ({ error: "Claude logout was rejected." }),
         } as Response;
       }
+      if (url === "/api/ai-tools/default") return ok({ defaultProvider: null });
       return ok({});
     }) as typeof fetch);
 
@@ -620,6 +710,7 @@ describe("AI Tools destructive actions", () => {
         removed = true;
         return ok({});
       }
+      if (url === "/api/ai-tools/default") return ok({ defaultProvider: null });
       return ok({});
     }) as typeof fetch);
 
