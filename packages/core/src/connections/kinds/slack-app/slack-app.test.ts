@@ -917,6 +917,15 @@ describe("Slack app Web API", () => {
       bot: false,
       deleted: false,
     });
+    // Only a picture Slack hosts.
+    const pictured = "https://avatars.slack-edge.com/2026-01-01/ann_72.png";
+    expect(await member({ name: "ann", profile: { image_72: pictured } })).toEqual(
+      expect.objectContaining({ avatarUrl: pictured }),
+    );
+    expect(
+      (await member({ name: "ann", profile: { image_72: "https://evil.example/ann.png" } }))
+        .avatarUrl,
+    ).toBeUndefined();
     expect(await member({ name: "g", is_restricted: true, is_ultra_restricted: false })).toEqual(
       expect.objectContaining({ guest: true }),
     );

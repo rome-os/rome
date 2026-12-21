@@ -186,10 +186,6 @@ describe("resolveConnectionSenders", () => {
     const deps = {
       db: testDb.db,
       settingsRepo: { get: async (key: string) => (key === "guardianName" ? "Ray" : null) },
-      accountNames: {
-        displayNames: async (accounts: { id: string }[]) =>
-          accounts.map((account) => (account.id === "p-1" ? "Ana" : account.id)),
-      },
     } as never;
     const speaker = (accountId: string, name: string | null) => ({
       platform: "discord",
@@ -217,7 +213,7 @@ describe("resolveConnectionSenders", () => {
     expect(senders.get("2")).toEqual({
       kind: "participant",
       accountId: "m-1",
-      name: "eric_on_discord",
+      name: "Eric D",
       avatarUrl: "https://cloud.example/eric.png",
       team: "member",
     });

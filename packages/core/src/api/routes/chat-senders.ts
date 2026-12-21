@@ -98,7 +98,7 @@ async function guardianSender(
  * Anyone else reads with the platform's account profile.
  */
 export async function resolveConnectionSenders(
-  deps: Pick<ApiDeps, "db" | "settingsRepo" | "accountNames">,
+  deps: Pick<ApiDeps, "db" | "settingsRepo">,
   speakers: ReadonlyMap<string, ConnectionSpeaker>,
 ): Promise<Map<string, ChatMessageSender>> {
   const senders = new Map<string, ChatMessageSender>();
@@ -111,10 +111,9 @@ export async function resolveConnectionSenders(
     platform: speaker.platform,
     id: speaker.accountId,
   }));
-  const [profiles, names] = await Promise.all([
-    new AccountProfilesRepository(deps.db).profilesOf(list),
-    deps.accountNames.displayNames(list),
-  ]);
+  // Only the profile cache, which an address book's copy fills too: a chat
+  // on a connection reads itself every 15 seconds.
+  const profiles = await new AccountProfilesRepository(deps.db).profilesOf(list);
   const members = memberContext(deps.db);
   const visitors = new VisitorProfilesRepository(deps.db);
   let guardian: Extract<ChatMessageSender, { kind: "guardian" }> | null = null;
@@ -122,10 +121,8 @@ export async function resolveConnectionSenders(
   let i = 0;
   for (const [key, speaker] of accounts) {
     const profile = profiles[i];
-    // A name the platform holds, else the one the message showed. The last
-    // resort of a name lookup is the account's own id, which is no name.
-    const named = names[i] !== speaker.accountId ? names[i] : null;
-    const platformName = named ?? speaker.name ?? profile?.handle ?? null;
+    // A name the platform holds, else the one the message showed.
+    const platformName = profile?.displayName ?? speaker.name ?? profile?.handle ?? null;
     const platformAvatar = profile?.avatarUrl ?? null;
     i += 1;
     const said = { kind: "participant", accountId: speaker.accountId } as const;

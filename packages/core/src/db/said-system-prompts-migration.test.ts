@@ -15,7 +15,7 @@ function migrationSql(tag: string): string[] {
 }
 
 describe("the said system prompts migration", () => {
-  it("drops the system prompts said as the guardian in chats on connections, and nothing else", () => {
+  it("drops the system prompts said in chats on connections, as the guardian or copied by the legacy backfill before it, and nothing else", () => {
     const journal = JSON.parse(
       readFileSync(join(MIGRATIONS_DIR, "meta/_journal.json"), "utf8"),
     ) as { entries: { tag: string }[] };
@@ -37,10 +37,15 @@ describe("the said system prompts migration", () => {
     insert.run(1, "100", "ana", null, "Hi", 1);
     insert.run(1, "101", "bot", "core:concierge", "Hello", 2);
     insert.run(1, "transcript-message:channel:x:turn-2:user", "guardian", null, "<task_events>", 3);
+    // A reminder the legacy chats backfill copied before this migration: no
+    // sender, keyed by Rome's own id.
+    insert.run(1, "rome:transcript-message:channel:x:turn-3:user", null, null, "<reminder>", 4);
+    // A message the platform gave no id, from someone Rome could not name.
+    insert.run(1, "rome:in-7", null, null, "Hello?", 5);
     // The dashboard keeps the guardian's own lines.
-    insert.run(2, "transcript-message:fork:turn-1:user", "guardian", null, "Plan a trip", 4);
+    insert.run(2, "transcript-message:fork:turn-1:user", "guardian", null, "Plan a trip", 6);
     sqlite.exec(
-      "INSERT INTO agent_turn_messages (message_id, session_id, turn_id, role) VALUES (1, 'channel:x', 'turn-1', 'prompt'), (3, 'channel:x', 'turn-2', 'prompt')",
+      "INSERT INTO agent_turn_messages (message_id, session_id, turn_id, role) VALUES (1, 'channel:x', 'turn-1', 'prompt'), (3, 'channel:x', 'turn-2', 'prompt'), (4, 'channel:x', 'turn-3', 'prompt')",
     );
 
     for (const statement of migrationSql(TAG)) sqlite.exec(statement);
@@ -50,6 +55,7 @@ describe("the said system prompts migration", () => {
     ).toEqual([
       { chat: 1, key: "100" },
       { chat: 1, key: "101" },
+      { chat: 1, key: "rome:in-7" },
       { chat: 2, key: "transcript-message:fork:turn-1:user" },
     ]);
     expect(sqlite.prepare("SELECT message_id AS id FROM agent_turn_messages").all()).toEqual([

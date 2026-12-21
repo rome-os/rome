@@ -37,18 +37,8 @@ const GUARDIAN_BUBBLE_GAP = "mt-4";
 
 // The same bubble reparses nothing while the transcript re-renders around it;
 // a message's identity changes on every reload, so compare what it shows.
-// `own` is false for a message someone said on a chat on a connection's
-// platform: it reads as received, on the start side.
 const GuardianBubble = memo(
-  function GuardianBubble({
-    msg,
-    arrival,
-    own = true,
-  }: {
-    msg: ChatMessage;
-    arrival?: number;
-    own?: boolean;
-  }) {
+  function GuardianBubble({ msg, arrival }: { msg: ChatMessage; arrival?: number }) {
     const text = useMemo(() => userMessageText(msg.content), [msg.content]);
     const reaction = useReaction(msg);
     const status = useMessageStatus(msg);
@@ -56,7 +46,7 @@ const GuardianBubble = memo(
     // of the column, as the agent's is.
     return (
       <ConciergeBubble
-        side={own ? "end" : "start"}
+        side="end"
         copyText={text}
         createdAt={msg.createdAt}
         feedbackTurn={null}
@@ -81,7 +71,7 @@ const GuardianBubble = memo(
         <UserMessageBubble
           msg={msg}
           text={text}
-          own={own}
+          own
           badge={<ReactionBadge reaction={reaction} status={status} />}
         />
       </ConciergeBubble>
@@ -93,8 +83,7 @@ const GuardianBubble = memo(
     prev.msg.inputState === next.msg.inputState &&
     prev.msg.reaction === next.msg.reaction &&
     prev.msg.status === next.msg.status &&
-    prev.arrival === next.arrival &&
-    prev.own === next.own,
+    prev.arrival === next.arrival,
 );
 
 // Each `say` call is its own message, so each text part is its own bubble,
@@ -288,7 +277,6 @@ export const ConciergeGroup = memo(function ConciergeGroup({
               <GuardianBubble
                 key={entry.message.id}
                 msg={entry.message}
-                own={group.sender === "guardian"}
                 arrival={arrival(entry.message.id)["data-arrival"]}
               />
             ) : (

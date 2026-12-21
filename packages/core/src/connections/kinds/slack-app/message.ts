@@ -108,6 +108,14 @@ export function slackMessage(
   };
 }
 
+/** `value` when it is a picture Slack hosts, else null, so nothing else is
+ *  ever loaded from a Slack account's picture. */
+export function slackPicture(value: unknown): string | null {
+  return typeof value === "string" && /^https:\/\/[a-z0-9.-]+\.slack-edge\.com\//.test(value)
+    ? value
+    : null;
+}
+
 /** Whether Slack's answer says `member` is an account of the workspace
  *  `teamId`, as its home or as one of its Enterprise Grid org's, and not a
  *  guest, a bot or deleted. An answer that leaves out any mark says no. */
