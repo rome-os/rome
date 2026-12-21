@@ -16,6 +16,7 @@ import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import i18n from "@/i18n";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
 import { readAiToolsStatus, useAiToolsAccountChanges } from "@/hooks/use-ai-tools-status";
+import { useHostNavigation } from "@/hooks/use-host-navigation";
 import { prepareSettingsPrerender } from "@/lib/settings-prerender";
 
 rs.mock("@/components/terminal-modal", () => ({
@@ -28,6 +29,11 @@ rs.mock("@/components/terminal-modal", () => ({
 
 function AiToolsAccountChanges() {
   useAiToolsAccountChanges();
+  return null;
+}
+
+function HostNavigation() {
+  useHostNavigation();
   return null;
 }
 
@@ -47,6 +53,7 @@ function render(ui: ReactElement) {
 function renderGeneralWithConnections() {
   return render(
     <MemoryRouter initialEntries={["/settings/general"]}>
+      <HostNavigation />
       <Routes>
         <Route
           path="/settings/general"
@@ -115,6 +122,35 @@ describe("AI Tools refresh", () => {
     act(() => window.dispatchEvent(new Event("rome:settings-open")));
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(reads).toBe(warmStatus === "complete" ? 1 : 2);
+  });
+
+  it("retries unread startup status after opening a prepared Connections link", async () => {
+    preparePhoneSettings();
+    let reads = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) !== "/api/ai-tools/status") return ok({ defaultProvider: null });
+      return ok({
+        claude: { loggedIn: false },
+        codex: ++reads === 1 ? { quotaExhausted: false } : { loggedIn: true },
+        anthropicCompatible: null,
+      });
+    });
+    renderGeneralWithConnections();
+    await screen.findAllByText("Not connected");
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("rome:host-navigate", {
+          detail: { path: "/settings/connections", settingsNavigationId: "connections" },
+        }),
+      );
+    });
+    const general = screen.getByRole("link", { name: "General" });
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    expect(reads).toBe(1);
+
+    fireEvent.click(general);
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(reads).toBe(2);
   });
 
   it("keeps a manual refresh after a warm failure and updates the logout decision", async () => {

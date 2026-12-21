@@ -878,7 +878,9 @@ export function AiToolsPanel({
   const [statusRefreshFailed, setStatusRefreshFailed] = useState(false);
   const prerendering = useSettingsPrerender();
   const refreshDefaultOnReveal = useRef(prerendering);
-  const retryStatusOnReveal = useRef(prerendering);
+  const retryStatusOnReveal = useRef(
+    prerendering || document.documentElement.dataset.romeSettingsPrerender === "open",
+  );
   const retryCreditsOnReveal = useRef(prerendering);
   // The credits row waits for the first successful status only, since its
   // state depends on the ChatGPT login; a later re-read keeps it in place.
