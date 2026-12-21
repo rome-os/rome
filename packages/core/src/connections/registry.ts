@@ -3,7 +3,6 @@
 import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { Effect } from "effect";
 import type { DrizzleTx } from "../db/index.js";
-import { KeyedMutex } from "../lib/keyed-mutex.js";
 import { createLogger, type Logger } from "../logger.js";
 import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
@@ -39,6 +38,7 @@ import {
   CredentialRejected,
   Disconnected,
   DuplicateKindConnectionsError,
+  GrantNotWanted,
 } from "./errors.js";
 import { DeliveryRefused, RecordingStopped } from "./types.js";
 import type {
@@ -90,6 +90,12 @@ export interface GiveGrantOptions {
    *  so one that reaches another account grants nothing and leaves the
    *  connection as it is. */
   signIn?: boolean;
+  /** Read first in the grant's turn: when it answers false, nothing is
+   *  granted and the grant rejects with {@link GrantNotWanted}. A setup's
+   *  commit checks here that it was not cancelled. It runs inside the turn,
+   *  so it may read and write the database but must call no registry
+   *  command, which would wait for the turn it runs in. */
+  wanted?: () => boolean | Promise<boolean>;
 }
 
 export interface ConnectionRegistryDeps {
@@ -206,13 +212,6 @@ export class ConnectionRegistry {
     act: [],
     watch: [],
   };
-  /** Per-(connection kind, grant) critical-section chains for composite ROUTE ceremonies
-   *  — a mutex keyed by `${connectionKind}\u0000${grant}`.
-   *  See {@link withGrantSection}. This is the registry-owned home of the
-   *  serialization the two hand-rolled route mutexes (email, telegram-user) used
-   *  to own; keys are bounded by the registered connection kinds × their grants and
-   *  evicted when idle. */
-  private readonly sectionMutex = new KeyedMutex();
   /** One mailbox per connection group: a kind and the kinds it excludes.
    *  Every change to a connection is a turn of its group's mailbox
    *  (docs/design/connections-state-machine.md). */
@@ -408,23 +407,48 @@ export class ConnectionRegistry {
     await this.command(conn.connectionKind, async () => {
       const current = this.connections.get(id);
       if (!current) throw new Error(`unknown connection "${id}"`);
-      this.store.transaction((tx) => {
-        this.store.remove(tx, id);
-        this.raise(tx, {
-          kind: "disconnected",
-          connection: { id, connectionKind: current.connectionKind },
-        });
-        opts.inTx?.(tx);
-      });
-      current.end();
-      this.connections.delete(id);
+      this.removeInTurn(current, opts.inTx);
     });
     await this.store.settledFor(conn.connectionKind);
   }
 
+  /** Remove `id` when no grant connects it, as {@link remove} does, in one
+   *  turn with the check. Answers "kept" for a connection a grant still
+   *  connects, and "gone" once it is removed, now or by a disconnect that ran
+   *  first. */
+  async removeUnconnected(id: ConnectionId): Promise<"kept" | "gone"> {
+    const conn = this.connections.get(id);
+    if (!conn) return "gone";
+    const outcome = await this.command(conn.connectionKind, async () => {
+      const current = this.connections.get(id);
+      if (!current) return "gone";
+      if (!(await isUnconnectedAccount(this, current))) return "kept";
+      this.removeInTurn(current);
+      return "removed";
+    });
+    if (outcome === "kept") return outcome;
+    // Only a removal here changes the copies outside Rome.
+    if (outcome === "removed") await this.store.settledFor(conn.connectionKind);
+    return "gone";
+  }
+
+  /** In a turn: delete `current` with no disconnect operation. */
+  private removeInTurn(current: ConnectionImpl, inTx?: (tx: DrizzleTx) => void): void {
+    const { id } = current;
+    this.store.transaction((tx) => {
+      this.store.remove(tx, id);
+      this.raise(tx, {
+        kind: "disconnected",
+        connection: { id, connectionKind: current.connectionKind },
+      });
+      inTx?.(tx);
+    });
+    current.end();
+    this.connections.delete(id);
+  }
+
   /** End a connection, whatever its kind: it stops its capabilities and runs
-   *  the kind's disconnect operation, then is deleted. Runs in the grant's
-   *  section, so it never interleaves with a setup's terminal write. Answers
+   *  the kind's disconnect operation, then is deleted. Answers
    *  why the platform may still hold the access, when taking it back failed;
    *  the connection ends either way. A second disconnect while one runs waits
    *  for the same end. */
@@ -432,17 +456,14 @@ export class ConnectionRegistry {
     const conn = this.connections.get(id);
     if (!conn) throw new Error(`unknown connection "${id}"`);
     const { connectionKind } = conn;
-    const grant = conn.descriptor.grant;
-    // The section orders the disconnect against a setup's terminal write;
-    // the end is waited for outside it, so a second disconnect joins this one.
-    const { ended } = await this.withGrantSection(connectionKind, grant, () =>
-      this.command(connectionKind, async () => {
-        // A disconnect that ran while this one waited may have removed it.
-        const current = this.connections.get(id);
-        if (!current) return { ended: Promise.resolve({}) };
-        return current.requestDisconnect();
-      }),
-    );
+    // The end is waited for outside the turn, so a second disconnect joins
+    // this one.
+    const { ended } = await this.command(connectionKind, async () => {
+      // A disconnect that ran while this one waited may have removed it.
+      const current = this.connections.get(id);
+      if (!current) return { ended: Promise.resolve({}) };
+      return current.requestDisconnect();
+    });
     const outcome = await ended;
     await this.store.settledFor(connectionKind);
     return outcome;
@@ -525,6 +546,7 @@ export class ConnectionRegistry {
     profile: ProfileRecord | undefined,
     opts: GiveGrantOptions,
   ): Promise<Connection> {
+    if (opts.wanted && !(await opts.wanted())) throw new GrantNotWanted();
     const registered = this.descriptors.get(connectionKind);
     const label = (kind: string) => this.descriptors.get(kind)?.descriptor.label ?? kind;
     // A kind it excludes holds its grant until its disconnect is deleted.
@@ -688,34 +710,6 @@ export class ConnectionRegistry {
         }
       }),
     );
-  }
-
-  /** Run a composite lifecycle ceremony inside the registry-owned critical
-   *  section for `(connection kind, grant)`: it starts only once every previously
-   *  enqueued section on the SAME (connection kind, grant) has settled, so overlapping
-   *  route ceremonies queue (FIFO) instead of interleaving. This is the scoped
-   *  primitive channel routes wrap a multi-step sequence in — consume a pending
-   *  login attempt then grant; write a settings row, giveGrant,
-   *  and compensate on failure.
-   *
-   *  It is keyed by (connection kind, grant), not by connection id, on purpose: a connect
-   *  ceremony mints its connection *inside* the section (`find(connectionKind)[0] ??
-   *  connect()`), so there is no id to key on until the section has already run,
-   *  and two overlapping connects must serialize through the SAME chain to
-   *  converge on exactly one connection. Different grants of one connection kind — and
-   *  different connection kinds — hold independent chains and never serialize against
-   *  each other.
-   *
-   *  Composition is deadlock-free by construction: a registry grant mutation
-   *  invoked from inside the section (`grant`) is a turn of the group's
-   *  mailbox, which never waits on a section.
-   *
-   *  A ceremony that rejects neither poisons the next ceremony on the section
-   *  nor surfaces as an unhandled rejection (the keyed mutex releases either
-   *  way); the original result/rejection is returned to THIS caller unchanged. */
-  withGrantSection<T>(connectionKind: string, grant: GrantName, fn: () => Promise<T>): Promise<T> {
-    const key = `${connectionKind}\u0000${grant}`;
-    return this.sectionMutex.runExclusive(key, fn);
   }
 
   /** Register an unlock handler. Fires immediately for every already-unlocked

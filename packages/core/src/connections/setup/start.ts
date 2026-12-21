@@ -5,7 +5,6 @@
 import { createLogger } from "../../logger.js";
 import type { ConnectOrigins } from "../connect-origins.js";
 import type { ConnectionRegistry } from "../registry.js";
-import { isUnconnectedAccount } from "../unconnected-accounts.js";
 import { NoSetupError, type SetupManager, type SetupStart, type SetupTarget } from "./manager.js";
 
 const log = createLogger("setups");
@@ -84,12 +83,7 @@ export async function startConnectionSetup(
   // disconnected account offers no setup into it. Its card goes on the next
   // refresh, and the connection kind's own Connect starts the new account.
   if (target.connectionId) {
-    const leftover = await removeLeftoverAccount(
-      registry,
-      target.connectionKind,
-      target.connectionId,
-      grant,
-    );
+    const leftover = await removeLeftoverAccount(registry, target.connectionId);
     if (leftover === "gone") {
       return {
         status: "refused",
@@ -153,20 +147,12 @@ function resolveTarget(
  *  the boot pass. */
 async function removeLeftoverAccount(
   registry: ConnectionRegistry,
-  connectionKind: string,
   connectionId: string,
-  grant: string,
 ): Promise<"kept" | "gone" | "stuck"> {
-  return registry.withGrantSection(connectionKind, grant, async () => {
-    const conn = registry.all().find((held) => held.id === connectionId);
-    if (!conn) return "gone";
-    if (!(await isUnconnectedAccount(registry, conn))) return "kept";
-    try {
-      await registry.remove(connectionId);
-    } catch (error) {
-      log.warn("could not remove a disconnected account before its setup", { connectionId, error });
-      return "stuck";
-    }
-    return "gone";
-  });
+  try {
+    return await registry.removeUnconnected(connectionId);
+  } catch (error) {
+    log.warn("could not remove a disconnected account before its setup", { connectionId, error });
+    return "stuck";
+  }
 }

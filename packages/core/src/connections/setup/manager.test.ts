@@ -7,6 +7,7 @@
 
 import { describe, expect, it, rs } from "@rstest/core";
 import type { DrizzleTx } from "../../db/index.js";
+import { GrantNotWanted } from "../errors.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { SetupManager, NoSetupError, type SetupRegistry } from "./manager.js";
 import type { SetupFn } from "./types.js";
@@ -47,7 +48,11 @@ const mkConn = (id: string, service = "discord"): Connection =>
  *  inline. `seed` pre-populates existing connections (for addressed-connection
  *  tests). `mint` stands in for the placeholder mint so the tests can assert
  *  whether a connection was created. */
-function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
+function fakeRegistry(
+  setup: SetupFn | undefined,
+  seed: Connection[] = [],
+  turnStarts: () => Promise<void> = async () => {},
+) {
   const imports: Array<{
     id: string;
     grant: string;
@@ -74,8 +79,10 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
   } as unknown as ConnectionDescriptor;
   const registry: SetupRegistry = {
     getDescriptor: () => descriptor,
-    withGrantSection: (_s, _g, fn) => fn(),
     giveGrant: async (service, connectionId, grant, credential, profile, opts) => {
+      // The grant's turn reads `wanted` first, as the real one does.
+      await turnStarts();
+      if (opts?.wanted && !(await opts.wanted())) throw new GrantNotWanted();
       let conn = connectionId
         ? connected.find((c) => c.id === connectionId)
         : connected.find((c) => c.connectionKind === service);
@@ -219,18 +226,16 @@ describe("SetupManager", () => {
     expect(imports).toEqual([]);
   });
 
-  it("writes nothing when cancelled while the write waits for its section", async () => {
-    const { registry, imports, connect } = fakeRegistry(discordSetup);
+  it("writes nothing when cancelled while the grant waits for its turn", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     const entered = rs.fn();
-    registry.withGrantSection = async (_s, _g, fn) => {
+    const { registry, imports, connect } = fakeRegistry(discordSetup, undefined, async () => {
       entered();
       await gate;
-      return fn();
-    };
+    });
     const mgr = new SetupManager({ registry });
     const started = await mgr.start(PLACEHOLDER, "bot");
     const input = mgr.provideInput(started.cid, { token: "abc" })!;
@@ -287,6 +292,55 @@ describe("SetupManager", () => {
     // Exactly one non-terminal session across all three starts.
     const liveCount = cids.filter((cid) => mgr.state(cid)?.status !== "cancelled").length;
     expect(liveCount).toBe(1);
+  });
+
+  /** A setup whose redirect URL comes only once `opened` is released, as
+   *  an OAuth setup's does while it asks the broker for a link. */
+  function slowRedirectSetup() {
+    const opens: Array<() => void> = [];
+    let made = 0;
+    const setup: SetupFn = async (interact) => {
+      const n = ++made;
+      await new Promise<void>((resolve) => opens.push(resolve));
+      await interact.redirect(`https://broker.example/authorize?state=s${n}`);
+      return { credential: { material: { token: "t" }, expiresAt: "never" } };
+    };
+    /** Releases the link of the `i`th setup once that setup asks for it. */
+    const open = async (i: number) => {
+      await rs.waitFor(() => expect(opens[i]).toBeDefined());
+      opens[i]!();
+    };
+    return { setup, open };
+  }
+
+  it("never leaves a setup cancelled while it made its link waiting on that link", async () => {
+    const { setup, open } = slowRedirectSetup();
+    const { registry } = fakeRegistry(setup);
+    const mgr = new SetupManager({ registry });
+    const started = mgr.start(PLACEHOLDER, "bot");
+    await rs.waitFor(() => expect(mgr.activeFor("discord", "bot")).toBeTruthy());
+    const cid = mgr.activeFor("discord", "bot")!;
+    const cancelled = mgr.cancel(cid)!;
+    await open(0);
+    await started;
+    expect(await cancelled).toEqual({ status: "cancelled" });
+    expect(mgr.state(cid)).toEqual({ status: "cancelled" });
+  });
+
+  it("answers a start that joins a setup still making its link with that link", async () => {
+    const { setup, open } = slowRedirectSetup();
+    const { registry } = fakeRegistry(setup);
+    const mgr = new SetupManager({ registry });
+    const a = mgr.start(PLACEHOLDER, "bot");
+    const b = mgr.start(PLACEHOLDER, "bot");
+    await open(0);
+    const [first, second] = await Promise.all([a, b]);
+    expect(second.cid).toBe(first.cid);
+    expect(second.reattached).toBe(true);
+    expect(second.state).toEqual({
+      status: "awaiting-redirect",
+      url: "https://broker.example/authorize?state=s1",
+    });
   });
 
   it("throws NoSetupError when the grant declares no setup", async () => {

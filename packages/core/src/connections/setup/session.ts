@@ -186,6 +186,8 @@ export class SetupSession {
   }
 
   #suspend(kind: "input", form: SetupForm & { error?: string }): Promise<Record<string, string>> {
+    // A setup cancelled while it worked toward this form never shows it.
+    if (this.#abort.signal.aborted) return Promise.reject(new SetupAbortError());
     return new Promise<Record<string, string>>((resolve, reject) => {
       this.#pending = { kind, resolve, reject };
       const { error, ...rest } = form;
@@ -199,6 +201,8 @@ export class SetupSession {
   }
 
   #suspendRedirect(url: string): Promise<Record<string, string>> {
+    // A setup cancelled while it made this link never shows it.
+    if (this.#abort.signal.aborted) return Promise.reject(new SetupAbortError());
     return new Promise<Record<string, string>>((resolve, reject) => {
       this.#pending = { kind: "redirect", resolve, reject };
       this.#setState({ status: "awaiting-redirect", url });

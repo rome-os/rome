@@ -10,8 +10,8 @@
 // active setup, so the next start begins fresh.
 //
 // The manager owns the terminal write: when a coroutine returns its grant,
-// the manager hands it to `registry.giveGrant` inside the registry's per-(connection kind,
-// grant) critical section. `grant` resolves the ADDRESSED connection (never
+// the manager hands it to `registry.giveGrant`, a turn of the kind's mailbox
+// that first checks the setup was not cancelled. `grant` resolves the ADDRESSED connection (never
 // blindly `find()[0]`, which could clobber a different connection of the same
 // connection kind), mints the placeholder for the offerable flow, persists the
 // credential + profile, and runs the write a `ConnectParticipant` joins to an
@@ -32,7 +32,6 @@ import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from 
  *  `ConnectionRegistry` satisfies it structurally, and tests fake it directly. */
 export interface SetupRegistry {
   getDescriptor(connectionKind: string): ConnectionDescriptor | null;
-  withGrantSection<T>(connectionKind: string, grant: string, fn: () => Promise<T>): Promise<T>;
   /** The atomic terminal grant: resolve/mint the addressed connection,
    *  persist the credential + profile, and run `opts.inTx` (a joined write)
    *  in ONE transaction, then start the adapter. See `ConnectionRegistry.giveGrant`. */
@@ -141,8 +140,10 @@ export class SetupManager {
   /** Per-key serialization for start(): the whole lookup/cancel/create sequence
    *  runs to completion before the next start on the same key begins, so two
    *  concurrent `force` starts cannot both cancel the same session and then each
-   *  install a fresh one (which would leave two grantable sessions live).
-   *  Keyed by `${idOrKind} ${grant}`; entries evict when idle. */
+   *  install a fresh one (which would leave two grantable sessions live), and a
+   *  caller's own write after a start never lands after a later start's.
+   *  Keyed by `${idOrKind} ${grant}`; entries evict when idle. Goes once a
+   *  setup's start is a turn of the kind's mailbox (rome-os/rome#3802, S2). */
   readonly #startMutex = new KeyedMutex();
 
   constructor(deps: SetupManagerDeps) {
@@ -347,45 +348,42 @@ export class SetupManager {
    *  the addressed placeholder if needed, persists the credential + profile, and
    *  runs the participant's write — ALL in one transaction, so a failed joined
    *  write rolls the credential (and the mint) back with it rather than leaving a
-   *  credential authorized while the setup reports `failed`. Wrapped in the
-   *  per-(connection kind, grant) critical section so a competing setup or teardown
-   *  cannot interleave; the participant prepares from async reads BEFORE the
-   *  transaction, and its write runs as a synchronous participant inside it. */
+   *  credential authorized while the setup reports `failed`. The grant is a turn
+   *  of the kind's mailbox, and it first checks the setup was not cancelled, so
+   *  a cancel that lands before that turn leaves nothing behind. The
+   *  participant prepares from async reads BEFORE the turn, and its write runs
+   *  as a synchronous participant inside the transaction. */
   async #commit(
     target: SetupTarget,
     grant: string,
     given: SetupGrant,
     signal: AbortSignal,
   ): Promise<SetupCommitted> {
-    return this.#deps.registry.withGrantSection(target.connectionKind, grant, async () => {
-      // A cancel that landed while the write waited for the section wins, so
-      // an abandoned setup leaves nothing behind.
-      if (signal.aborted) throw new SetupAbortError();
-      const ownAccount = ownAccountOf(
-        this.#deps.registry.getDescriptor(target.connectionKind),
-        given,
-      );
-      const joined =
-        ownAccount && this.#deps.participant
-          ? await this.#deps.participant.prepare({
-              platform: platformOf(target.connectionKind),
-              accountId: ownAccount,
-            })
-          : undefined;
-      const opts = {
+    if (signal.aborted) throw new SetupAbortError();
+    const ownAccount = ownAccountOf(
+      this.#deps.registry.getDescriptor(target.connectionKind),
+      given,
+    );
+    const joined =
+      ownAccount && this.#deps.participant
+        ? await this.#deps.participant.prepare({
+            platform: platformOf(target.connectionKind),
+            accountId: ownAccount,
+          })
+        : undefined;
+    const connection = await this.#deps.registry.giveGrant(
+      target.connectionKind,
+      target.connectionId,
+      grant,
+      given.credential,
+      given.profile,
+      {
         ...(joined ? { inTx: joined } : {}),
         ...(target.another ? { another: true } : {}),
-      };
-      const connection = await this.#deps.registry.giveGrant(
-        target.connectionKind,
-        target.connectionId,
-        grant,
-        given.credential,
-        given.profile,
-        opts,
-      );
-      return { connectionId: connection.id };
-    });
+        wanted: () => !signal.aborted,
+      },
+    );
+    return { connectionId: connection.id };
   }
 }
 
