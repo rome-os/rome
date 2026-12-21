@@ -1406,14 +1406,19 @@ async function until(done: () => boolean): Promise<void> {
 }
 
 describe("rotated material", () => {
-  /** A ledger that refuses `failures()` saves of `token`, then saves it. */
+  /** A ledger that refuses `failures()` saves of `token`, then saves it.
+   *  With `token` empty it refuses any rotated material. */
   function ledgerFailingRotation(failures: () => number, token = "rotated-token") {
     const { db, close } = createTestDb();
     let refused = 0;
     class FailingLedger extends DrizzleConnectionsRepository {
       override save(...args: Parameters<DrizzleConnectionsRepository["save"]>) {
         const material = args[1].grant.credential?.material;
-        const rotated = material?.kind === "inline" && material.record.token === token;
+        const rotated =
+          material?.kind === "inline" &&
+          (token === ""
+            ? material.record.token !== "fake-bot-token"
+            : material.record.token === token);
         if (rotated && refused < failures()) {
           refused++;
           throw new Error("LEDGER_WRITE_FAILED");
@@ -1485,6 +1490,36 @@ describe("rotated material", () => {
       expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
         kind: "inline",
         record: { token: "newer-token" },
+      });
+    } finally {
+      close();
+    }
+  });
+
+  it("keeps one save per credential, of its latest material, while the store is down", async () => {
+    let down = true;
+    const { ledger, close, refused } = ledgerFailingRotation(() => (down ? Infinity : 0), "");
+    try {
+      const fx = talkWithKit();
+      const registry = new ConnectionRegistry({
+        repository: ledger,
+        backoff: { baseMs: 20, maxMs: 20 },
+      });
+      registry.register(fx.descriptor);
+      const conn = await registry.connect("fake-telegram");
+      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+
+      const saves = Array.from({ length: 50 }, (_, i) =>
+        fx.kit().persist({ token: `rotated-${i}` }),
+      );
+      await until(() => refused() >= 2);
+      down = false;
+      await Promise.all(saves);
+
+      expect(refused()).toBeLessThan(10);
+      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+        kind: "inline",
+        record: { token: "rotated-49" },
       });
     } finally {
       close();
