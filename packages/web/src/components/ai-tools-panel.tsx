@@ -73,6 +73,7 @@ import {
 } from "@/hooks/use-default-provider";
 import { FetchJsonError, type FetchJsonOptions, fetchJson } from "@/lib/fetch-json";
 import {
+  useInvalidateAiToolsStatus,
   usePatchAiToolsStatus,
   useReadAiToolsStatus,
   useStartAiToolsStatusRefresh,
@@ -910,6 +911,7 @@ export function AiToolsPanel({
   }, []);
 
   const readAiToolsStatus = useReadAiToolsStatus();
+  const invalidateAiToolsStatus = useInvalidateAiToolsStatus();
   const patchAiToolsStatus = usePatchAiToolsStatus();
   const startStatusRefresh = useStartAiToolsStatusRefresh();
   const statusRequest = useRef(0);
@@ -969,6 +971,11 @@ export function AiToolsPanel({
     },
     [applyConfiguredProviderSummary, invalidateDefaultProvider, readAiToolsStatus],
   );
+
+  function refreshAfterAccountChange() {
+    invalidateAiToolsStatus();
+    return fetchStatus({ reportFailure: true });
+  }
 
   useEffect(() => {
     fetchStatus({ shared: true }).catch(() => {
@@ -1193,7 +1200,7 @@ export function AiToolsPanel({
       setLogoutProvider(null);
       // A logout of the default may pin the open chats: they read themselves again.
       emitSessionsChanged();
-      await fetchStatus();
+      await refreshAfterAccountChange();
     } catch {
       setLogoutError(fallbackError);
     } finally {
@@ -1247,7 +1254,7 @@ export function AiToolsPanel({
       };
       setConfiguredAnthropicProvider(data.configured ?? null);
       setAnthropicApiKey("");
-      await fetchStatus();
+      await refreshAfterAccountChange();
       setAnthropicProviderDialogOpen(false);
     } catch (error) {
       setAnthropicProviderMessage(
@@ -1275,7 +1282,7 @@ export function AiToolsPanel({
       setConfiguredAnthropicProvider(null);
       setRemoveAnthropicProviderOpen(false);
       emitSessionsChanged();
-      await fetchStatus();
+      await refreshAfterAccountChange();
     } catch (error) {
       setRemoveAnthropicProviderError(
         error instanceof Error ? error.message : t("aiTools.otherProviders.removeFailedFallback"),
@@ -1923,7 +1930,7 @@ export function AiToolsPanel({
               }}
               onConnected={() => {
                 setChatgptModalOpen(false);
-                void fetchStatus();
+                void refreshAfterAccountChange();
               }}
             />
           </Suspense>
@@ -1939,7 +1946,7 @@ export function AiToolsPanel({
               }}
               onConnected={() => {
                 setDeviceLoginModalOpen(false);
-                void fetchStatus();
+                void refreshAfterAccountChange();
               }}
             />
           </Suspense>

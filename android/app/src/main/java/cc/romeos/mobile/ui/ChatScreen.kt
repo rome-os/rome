@@ -197,6 +197,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
     // The app's Settings, over everything while open; the workspace keeps their pages.
     val appSettings by workspace.settings.collectAsStateWithLifecycle()
+    val webSettingsShown by workspace.webSettingsShown.collectAsStateWithLifecycle()
     // A fold fixes the two panes. Keep the user's choice for when the window is flat again.
     var listShown by rememberSaveable { mutableStateOf(true) }
     val pinnedShown = fold != null || (wide && listShown && agentPage == null)
@@ -310,7 +311,8 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                 RomeUpdatedNotice(
                                                     updater = app.romeUpdate,
                                                     agentName = agentName,
-                                                    visible = task == null && agentPage == null && chatSettings == null && appSettings.isEmpty() && !drawerVisible && game == null,
+                                                    visible = task == null && agentPage == null && chatSettings == null &&
+                                                        appSettings.isEmpty() && !webSettingsShown && !drawerVisible && game == null,
                                                 )
                                             },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.

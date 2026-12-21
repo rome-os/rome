@@ -987,6 +987,46 @@ describe("AI Tools refresh", () => {
     expect(await readAiToolsStatus(client, { fresh: false })).toEqual(newer);
   });
 
+  it("keeps a web logout after an earlier manual Refresh and a return to General", async () => {
+    const refresh = Promise.withResolvers<Response>();
+    const logoutStatus = Promise.withResolvers<Response>();
+    const connected = { claude: { loggedIn: false }, codex: { loggedIn: true } };
+    const signedOut = { claude: { loggedIn: false }, codex: { loggedIn: false } };
+    let statusReads = 0;
+    let loggedOut = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        statusReads++;
+        return loggedOut ? logoutStatus.promise : ok(connected);
+      }
+      if (url === "/api/ai-tools/refresh") return refresh.promise;
+      if (url === "/api/ai-tools/codex/logout" && init?.method === "POST") loggedOut = true;
+      return ok({ defaultProvider: null });
+    });
+    const { client } = renderGeneralWithConnections();
+    await screen.findByText("Connected");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("link", { name: "Connections" }));
+    fireEvent.click(screen.getByRole("link", { name: "General" }));
+    await screen.findByText("Connected");
+
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Log out of ChatGPT?" }));
+    const confirm = dialog.getByRole("button", { name: "Log out" });
+    await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(statusReads).toBe(2));
+    await act(async () => refresh.resolve(ok(connected)));
+    await act(async () => logoutStatus.resolve(ok(signedOut)));
+    expect(screen.queryByText("Connected")).toBeNull();
+
+    fireEvent.click(screen.getByRole("link", { name: "Connections" }));
+    fireEvent.click(screen.getByRole("link", { name: "General" }));
+    expect(await readAiToolsStatus(client, { fresh: false })).toEqual(signedOut);
+    expect(screen.queryByText("Connected")).toBeNull();
+  });
+
   it("shows a usage probe failure instead of an old percentage and recovers on refresh", async () => {
     let refreshCount = 0;
     const snapshot = (usedPercent: number) => ({

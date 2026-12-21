@@ -351,7 +351,8 @@ class Workspace(
 
     /** Something covers the chats (the Rome's update page, the AI data consent page). */
     private val coveredBy = MutableStateFlow(covered)
-    private val webSettingsShown = MutableStateFlow(false)
+    private val _webSettingsShown = MutableStateFlow(false)
+    val webSettingsShown = _webSettingsShown.asStateFlow()
 
     /** The Rome's update page or the consent page covers the chats, or lifts. */
     fun cover(on: Boolean) {
@@ -359,7 +360,7 @@ class Workspace(
     }
 
     fun coverWithWebSettings(on: Boolean) {
-        webSettingsShown.value = on
+        _webSettingsShown.value = on
     }
 
     /**
