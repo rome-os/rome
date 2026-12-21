@@ -9,12 +9,16 @@ final class MemberAIToolsTests: XCTestCase {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
-        let open = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex
-            .first { $0.isHittable && $0.frame.width <= 60 } ?? app.buttons["Open navigation"].firstMatch
-        XCTAssertTrue(open.waitForExistence(timeout: 15), "the header has no navigation button")
-        open.tap()
         let settings = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "settings")).firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        if !(settings.waitForExistence(timeout: 3) && settings.isHittable) {
+            let open = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex
+                .first { $0.isHittable && $0.frame.width <= 60 } ?? app.buttons["Open navigation"].firstMatch
+            XCTAssertTrue(open.waitForExistence(timeout: 15), "the header has no navigation button")
+            open.tap()
+            XCTAssertTrue(settings.waitForExistence(timeout: 10))
+            let ready = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: settings)
+            wait(for: [ready], timeout: 15)
+        }
         settings.tap()
         let row = app.buttons["ai-model-row"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
