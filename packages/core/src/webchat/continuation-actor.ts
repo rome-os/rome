@@ -16,3 +16,12 @@ export async function continuationActor(
   const senders = repo.getTurnPromptSenders(turn);
   return senders.length === 1 ? actorOfOwner(db, senders[0]) : undefined;
 }
+
+/** Whether `turn` held more than one person's input, so its continuation's
+ *  commits name no one person (docs/adrs/commit-author-follows-who-asked.md). */
+export function continuationHasSeveralPeople(
+  repo: Pick<ChatsWebChatRepository, "getTurnPromptSenders">,
+  turn: Pick<InterruptedTurn, "sessionId" | "turnId">,
+): boolean {
+  return repo.getTurnPromptSenders(turn).length > 1;
+}

@@ -341,7 +341,7 @@ import {
 } from "./webchat/owner.js";
 import { actorOfOwner } from "./access/owner-actor.js";
 import { legacyRoutineActor } from "./routines/legacy-actor.js";
-import { continuationActor } from "./webchat/continuation-actor.js";
+import { continuationActor, continuationHasSeveralPeople } from "./webchat/continuation-actor.js";
 import { TaskChecks } from "./concierge/task-checks.js";
 import { registerTaskRunAction, TaskSchedules } from "./concierge/task-schedule.js";
 import { turnDownApprovals } from "./concierge/approval-expiry.js";
@@ -3757,12 +3757,15 @@ async function main() {
   // Each continuation acts for the person whose turn it continues.
   const continuationActorOf = (turn: { sessionId: string; turnId: string }) =>
     continuationActor(db, webchatRepo, turn);
+  const continuationSeveralPeople = (turn: { sessionId: string; turnId: string }) =>
+    continuationHasSeveralPeople(webchatRepo, turn);
   void continueInterruptedTurns(
     endedTurns,
     webchatRepo,
     backendTurnRunner,
     Date.now(),
     continuationActorOf,
+    continuationSeveralPeople,
   ).catch((error) => {
     log.warn("restart continuations failed", { error: String(error) });
   });
@@ -3773,6 +3776,7 @@ async function main() {
     repo: webchatRepo,
     runner: backendTurnRunner,
     actorOf: continuationActorOf,
+    severalPeopleOf: continuationSeveralPeople,
     // A Concierge turn a limit stopped shows its messages failed; run again,
     // they work again until the continuation ends. A provider card in the
     // chat settles once the continued turn succeeds.

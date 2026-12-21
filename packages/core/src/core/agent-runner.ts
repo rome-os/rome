@@ -338,6 +338,7 @@ export class AgentRunner {
         initiatedBy: params.initiatedBy ?? "user",
         ...(params.pushLevel ? { pushLevel: params.pushLevel } : {}),
         ...(params.actor ? { actor: params.actor } : {}),
+        ...(params.severalPeople ? { severalPeople: true as const } : {}),
         ...(params.tierSource ? { tierSource: params.tierSource } : {}),
         ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
         ...(opening ? { opening } : {}),

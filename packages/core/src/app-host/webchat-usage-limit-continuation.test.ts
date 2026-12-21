@@ -251,6 +251,21 @@ describe("usage-limit continuation", () => {
       expect(pushes).toEqual([{ body: "Done" }]);
     });
 
+    it("continues a turn of several people's input as one, whose commits name no one person", async () => {
+      await stopped();
+      claude.set(available);
+      const { agent, runner } = backend();
+      stop = startUsageLimitContinuation({
+        accounts,
+        repo,
+        runner,
+        actorOf: async () => undefined,
+        severalPeopleOf: () => true,
+      });
+      await clearAndSweep();
+      expect(agent.calls[0]).toMatchObject({ severalPeople: true });
+    });
+
     it("opens the stopped turn's messages again as its continuation runs, the ones handed on to it too", async () => {
       // The stop's end answered the guardian's message, and one a newer input handed on to it.
       const repo_ = new ConciergeTasksRepository(db.db);

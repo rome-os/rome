@@ -8,7 +8,7 @@ describe("an exact fork's tools' environment", () => {
   let root: string;
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  function wired() {
+  function wired(members = true) {
     root = mkdtempSync(join(tmpdir(), "rome-commit-credit-"));
     return commitCredit({
       root,
@@ -31,7 +31,7 @@ describe("an exact fork's tools' environment", () => {
       origin: () => null,
       personOfAccount: async (accountId) => accountId,
       nameOf: async () => null,
-      hasMembers: async () => true,
+      hasMembers: async () => members,
       member: async () => null,
       requester: async () => undefined,
     });
@@ -57,8 +57,8 @@ describe("an exact fork's tools' environment", () => {
     expect(readFileSync(join(source, "..", "author"), "utf8")).toContain("alice");
   });
 
-  it("shares the source's config with a fork for the person it names", async () => {
-    const credit = wired();
+  it("shares the source's config with a fork for the person it names on a Rome with no members", async () => {
+    const credit = wired(false);
     const source = credit.gitConfigFor("webchat:chat-4");
     await credit.turnActs({
       toolEnv: { GIT_CONFIG_GLOBAL: source },
@@ -75,6 +75,29 @@ describe("an exact fork's tools' environment", () => {
     const guardian = credit.gitConfigFor("webchat:chat-5");
     const own = { GIT_CONFIG_GLOBAL: guardian };
     expect(await credit.forkToolEnv({ toolEnv: own, forkSessionId: "fork-3" })).toEqual(own);
+  });
+
+  it("gives a fork its own config on a team, even for the person its source names", async () => {
+    const credit = wired();
+    const source = credit.gitConfigFor("webchat:chat-6");
+    await credit.turnActs({
+      toolEnv: { GIT_CONFIG_GLOBAL: source },
+      actor: { kind: "visitor", accountId: "alice" },
+      severalPeople: false,
+    });
+    const env = await credit.forkToolEnv({
+      toolEnv: { GIT_CONFIG_GLOBAL: source },
+      forkSessionId: "fork-4",
+      actor: { kind: "visitor", accountId: "alice" },
+    });
+    expect(env.GIT_CONFIG_GLOBAL).not.toBe(source);
+    // Bob's next turn in the source leaves the fork naming Alice.
+    await credit.turnActs({
+      toolEnv: { GIT_CONFIG_GLOBAL: source },
+      actor: { kind: "visitor", accountId: "bob" },
+      severalPeople: false,
+    });
+    expect(readFileSync(join(env.GIT_CONFIG_GLOBAL!, "..", "author"), "utf8")).toContain("alice");
   });
 
   it("rewrites an author file only when it names someone else, and marks it used", async () => {

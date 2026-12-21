@@ -43,8 +43,9 @@ export interface CommitCredit {
   /** Each chat's global git config. */
   gitConfigFor: (continuityKey: string) => string;
   turnActs: (event: TurnActsEvent) => Promise<void>;
-  /** An exact fork's tools' environment: the source's when its config names
-   *  whom the fork acts for, else the fork's own config, which names them. */
+  /** An exact fork's tools' environment: on a Rome with no members, the
+   *  source's when its config names whom the fork acts for; else the fork's
+   *  own config, which names them. */
   forkToolEnv: (input: {
     toolEnv: Readonly<Record<string, string | undefined>>;
     forkSessionId: string;
@@ -103,10 +104,12 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
       const author = await authorOf(actor, false).catch(
         (): CommitAuthor => ({ kind: "rome", why: "no_person" }),
       );
-      // A fork for whom its source names shares the source's config: Codex
-      // runs a fork on the source's cached thread only when their
-      // environments match, and nearly every fork is its source's person's.
-      if (identities.names(source, author)) return { ...toolEnv };
+      // On a Rome with no members, a fork for whom its source names shares
+      // the source's config: Codex runs a fork on the source's cached thread
+      // only when their environments match. With members, the source's next
+      // turn could act for someone else while the fork still runs.
+      if (identities.names(source, author) && !(await deps.hasMembers().catch(() => true)))
+        return { ...toolEnv };
       const config = identities.forkConfig(source, forkSessionId, author);
       return { ...toolEnv, GIT_CONFIG_GLOBAL: config };
     },

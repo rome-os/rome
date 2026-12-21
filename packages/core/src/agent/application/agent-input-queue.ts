@@ -218,13 +218,16 @@ export class AgentInputQueue {
     // A `continue` turn's prompt is the system's, no message of the chat: the
     // id the queue keys it by is not sent on as one.
     const { inputId: _queueKey, ...systemPrompt } = prompt;
+    // A continuation of a turn of several people's input is one too.
+    const severalPeople =
+      mixed || [first, ...joined].some((part) => part.options.severalPeople === true);
     const handle = this.startTurn(
       first.priority === "continue" && turn.prompted.length === 1 ? systemPrompt : prompt,
       {
         ...rest,
         ...(actor && { actor }),
         tier: turnTier,
-        ...(mixed && { severalPeople: true as const }),
+        ...(severalPeople && { severalPeople: true as const }),
         ...(askedByGuardian && { askedByGuardian: true as const }),
       },
     );

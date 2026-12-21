@@ -414,6 +414,17 @@ describe("who an input turn acts for", () => {
     expect(s.startedWith[1]).toMatchObject({ severalPeople: true });
   });
 
+  it("starts the continuation of a turn of several people's inputs as one too", async () => {
+    const s = actorSetup();
+    const resumed = s.queue.submit(
+      { inputId: "resumed", prompt: "carry on" },
+      { severalPeople: true },
+    );
+    await s.queue.beforeSend(resumed.turnId);
+    s.queue.ready(resumed.turnId);
+    expect(s.startedWith[0]).toMatchObject({ severalPeople: true });
+  });
+
   it("starts a turn that bundles a community account's input as acting for that account", async () => {
     const s = actorSetup();
     const community = (id: string, installationId: string) => ({
