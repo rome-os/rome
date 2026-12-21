@@ -980,10 +980,14 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  it("takes back the credential a renewal a fault started mints", async () => {
+  it("takes back without waiting for a renewal a rejection started, whose late answer changes nothing", async () => {
     const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCustodyGrant();
+    const { descriptor, custody, userCredential } = makeCustodyGrant();
     let finishRenewal: (cred: Credential) => void = () => {};
+    let renewing: () => void = () => {};
+    const renewalStarted = new Promise<void>((resolve) => {
+      renewing = resolve;
+    });
     let talker: ReturnType<typeof makeFakeTalker> | undefined;
     const taken: unknown[] = [];
     const registry = new ConnectionRegistry({
@@ -997,6 +1001,7 @@ describe("disconnect takes back access at the platform", () => {
         renew: () =>
           new Promise<Credential>((resolve) => {
             finishRenewal = resolve;
+            renewing();
           }),
       },
       capabilities: {
@@ -1015,65 +1020,19 @@ describe("disconnect takes back access at the platform", () => {
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
       talker?.state.fault?.(new CredentialRejected());
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await renewalStarted;
+      const syncsBefore = custody.syncs.length;
 
-      const ended = registry.disconnect(conn.id);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(taken).toEqual([]);
-      finishRenewal({ material: { accessToken: "renewed-token" }, expiresAt: "never" });
-
-      expect(await ended).toEqual({});
-      expect(taken).toEqual([{ accessToken: "renewed-token" }]);
-      expect(registry.find("fake-oauth-provider")).toHaveLength(0);
-    } finally {
-      close();
-    }
-  });
-
-  it("takes back what it holds when a renewal a fault started never answers", async () => {
-    const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCustodyGrant();
-    let talker: ReturnType<typeof makeFakeTalker> | undefined;
-    const taken: unknown[] = [];
-    const registry = new ConnectionRegistry({
-      repository: ledger,
-      backoff: { baseMs: 1, maxMs: 1 },
-    });
-    registry.register({
-      ...descriptor,
-      auth: { ...descriptor.auth, renew: () => new Promise<Credential>(() => {}) },
-      capabilities: {
-        talker: {
-          build(cred) {
-            talker = makeFakeTalker(cred);
-            return talker;
-          },
-        },
-      },
-      onDisconnect: async ({ material }) => {
-        taken.push(material);
-      },
-    });
-    try {
-      const conn = await registry.connect("fake-oauth-provider");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-      rs.useFakeTimers();
-      talker?.state.fault?.(new CredentialRejected());
-      await rs.advanceTimersByTimeAsync(0);
-
-      const ended = registry.disconnect(conn.id);
-      await rs.advanceTimersByTimeAsync(9_999);
-      expect(taken).toEqual([]);
-      await rs.advanceTimersByTimeAsync(1);
-      // The renewal may yet mint a token the take-back never saw.
-      expect(await ended).toEqual({
-        notTakenBack:
-          "a renewal of the token was still running, so a token it mints may still work",
-      });
+      // No timer advances: the disconnect ends while the renewal still runs.
+      expect(await registry.disconnect(conn.id)).toEqual({});
       expect(taken).toEqual([{ accessToken: "initial-user-token" }]);
+
+      finishRenewal({ material: { accessToken: "renewed-token" }, expiresAt: "never" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(registry.find("fake-oauth-provider")).toHaveLength(0);
+      expect(await ledger.grantOf(conn.id)).toBeNull();
+      expect(custody.syncs).toHaveLength(syncsBefore);
     } finally {
-      rs.useRealTimers();
       close();
     }
   });
