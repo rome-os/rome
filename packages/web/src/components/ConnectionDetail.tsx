@@ -129,11 +129,7 @@ function AdvancedConnection({
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const [open, setOpen] = useState(() =>
-    cards.some(
-      (card) => isConnectedCard(card) || card.slots.some((slot) => slot.activeSetupCid != null),
-    ),
-  );
+  const [open, setOpen] = useState(() => cards.some(isConnectedCard));
   const panelId = useId();
   const first = cards[0];
   if (!first) return null;

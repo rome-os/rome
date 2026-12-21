@@ -15,22 +15,6 @@ import {
 } from "@/lib/connections-api";
 import { stateOfGrants, statusOfState } from "@/test/connection-state";
 import { aboutOf } from "@/test/kinds";
-import * as setupApi from "@/lib/setup-api" with { rstest: "importActual" };
-
-// The setup a tile finds running when it mounts, read as the server polls
-// it: none, unless a test names one.
-const running = rs.hoisted(() => ({ cid: null as string | null }));
-rs.mock("@/lib/setup-api", () => ({
-  ...setupApi,
-  readRunningSetup: async () => {
-    const cid = running.cid;
-    const state = cid ? await setupApi.getSetupState(cid) : null;
-    return cid && state ? { cid, state } : null;
-  },
-}));
-afterEach(() => {
-  running.cid = null;
-});
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -73,9 +57,12 @@ function githubCard(
   {
     display = null,
     connect = { url: "https://example.com/oauth/github", available: true, unavailableReason: null },
+    listedSetup,
   }: {
     display?: GrantDisplay | null;
     connect?: ConnectHint | null;
+    /** A setup the connection list names as running for the account. */
+    listedSetup?: string;
   } = {},
 ): ConnectionCard {
   const connection: ApiConnection = {
@@ -97,7 +84,7 @@ function githubCard(
       watch: { state: "unsupported" },
     },
     connect,
-    setups: {},
+    setups: listedSetup ? { user: listedSetup } : {},
   };
   return accountCard(connection, "github", aboutOf("github"));
 }
@@ -428,22 +415,22 @@ describe("OAuthConnectionSection", () => {
   });
 
   /** The desktop shell's card watching its setup finish: the callback ran in
-   *  the system browser, so this card is the one that goes on. The card finds
-   *  the setup running when it mounts, and its next poll finds it done. */
-  function watchingCard(installations: number | null): ConnectionCard {
-    const card = githubAppCard("authorized", installations);
-    card.slots[0].activeSetupCid = "setup-github-app";
-    return card;
+   *  the system browser, so this card is the one that goes on. */
+  function watchedSetupFinishes() {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const requested = typeof input === "string" ? input : (input as Request).url;
+      const state = { status: "done", grant: { connectionId: "conn-github-app" } };
+      const body = requested.endsWith("/setup")
+        ? { cid: "setup-github-app", reattached: false, state }
+        : { state };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
   }
 
-  /** The desktop shell's card watching a setup the list names, which the list
-   *  then shows connected: the callback ran in the system browser. */
-  function watchedSetupFinishes(installations: number | null) {
-    rs.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({}));
-    const before = githubAppCard("unauthorized", null);
-    before.slots[0].activeSetupCid = "setup-github-app";
-    const view = renderSection(before);
-    view.rerender(sectionFor(watchingCard(installations)));
+  /** The card after the guardian's Reconnect, whose setup finishes. */
+  function reconnectWatched(installations: number | null) {
+    const view = renderSection(githubAppCard("authorized", installations));
+    fireEvent.click(screen.getByRole("button", { name: /^Reconnect GitHub/ }));
     return view;
   }
 
@@ -451,7 +438,8 @@ describe("OAuthConnectionSection", () => {
     inDesktopShell();
     const open = rs.fn();
     rs.stubGlobal("open", open);
-    watchedSetupFinishes(0);
+    watchedSetupFinishes();
+    reconnectWatched(0);
     await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
     expect(open).toHaveBeenCalledTimes(1);
   });
@@ -460,10 +448,15 @@ describe("OAuthConnectionSection", () => {
     inDesktopShell();
     const open = rs.fn();
     rs.stubGlobal("open", open);
-    const view = watchedSetupFinishes(null);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    watchedSetupFinishes();
+    const view = reconnectWatched(null);
+    await waitFor(() =>
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0),
+    );
     expect(open).not.toHaveBeenCalled();
-    view.rerender(sectionFor(watchingCard(0)));
+    view.rerender(sectionFor(githubAppCard("authorized", 0)));
     await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
   });
 
@@ -471,13 +464,20 @@ describe("OAuthConnectionSection", () => {
     inDesktopShell();
     const open = rs.fn();
     rs.stubGlobal("open", open);
+    watchedSetupFinishes();
     rs.useFakeTimers();
     try {
-      const view = watchedSetupFinishes(null);
+      const view = reconnectWatched(null);
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(0);
+      });
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0);
       await act(async () => {
         await rs.advanceTimersByTimeAsync(INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS);
       });
-      view.rerender(sectionFor(watchingCard(0)));
+      view.rerender(sectionFor(githubAppCard("authorized", 0)));
       expect(open).not.toHaveBeenCalled();
     } finally {
       rs.useRealTimers();
@@ -488,10 +488,16 @@ describe("OAuthConnectionSection", () => {
     inDesktopShell();
     const open = rs.fn();
     rs.stubGlobal("open", open);
-    const view = watchedSetupFinishes(1);
+    watchedSetupFinishes();
+    const view = reconnectWatched(1);
+    await waitFor(() =>
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0),
+    );
     // Installations known once means the step is settled: a later count of 0
     // (an uninstall on GitHub) never sends the guardian away.
-    view.rerender(sectionFor(watchingCard(0)));
+    view.rerender(sectionFor(githubAppCard("authorized", 0)));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(open).not.toHaveBeenCalled();
   });
@@ -499,7 +505,13 @@ describe("OAuthConnectionSection", () => {
   it("leaves the install step to the callback in a browser, even for a setup it watched finish", async () => {
     const assign = rs.fn();
     rs.stubGlobal("location", { ...window.location, assign });
-    watchedSetupFinishes(0);
+    watchedSetupFinishes();
+    reconnectWatched(0);
+    await waitFor(() =>
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0),
+    );
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(assign).not.toHaveBeenCalled();
   });
@@ -583,22 +595,22 @@ describe("OAuthConnectionSection", () => {
     await waitFor(() => expect(open).toHaveBeenCalledWith("https://broker/authorize?state=xyz"));
   });
 
-  it("offers a setup left at the broker behind Continue, and opens it on the click", async () => {
-    const open = rs.fn();
+  it("offers Connect beside a setup the list names, and the click goes to the server", async () => {
+    const open = rs.fn(() => ({ opener: window }));
     rs.stubGlobal("open", open);
-    parkedAtRedirect("https://broker/authorize?state=parked");
-    running.cid = "setup-parked";
-    renderSection(githubCard("unauthorized"));
+    const fetchMock = parkedAtRedirect("https://broker/authorize?state=parked");
+    renderSection(githubCard("unauthorized", { listedSetup: "setup-parked" }));
 
-    const resume = await screen.findByRole("button", { name: "Continue in GitHub" });
-    expect(open).not.toHaveBeenCalled();
-    fireEvent.click(resume);
+    // The page shows only what its own click started; the server answers a
+    // start from the same person with the setup already running.
+    fireEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
     await waitFor(() =>
       expect(open).toHaveBeenCalledWith("https://broker/authorize?state=parked", "_blank"),
     );
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/connections/conn-github/grants/user/setup");
   });
 
-  it("Reconnect starts the setup, opens the broker's page and waits in its place", async () => {
+  it("Reconnect force-starts the setup, opens the broker's page and waits in its place", async () => {
     const open = rs.fn(() => ({ opener: window }));
     rs.stubGlobal("open", open);
     const fetchMock = parkedAtRedirect("https://broker/authorize?state=reauth");
@@ -611,11 +623,12 @@ describe("OAuthConnectionSection", () => {
     await waitFor(() =>
       expect(open).toHaveBeenCalledWith("https://broker/authorize?state=reauth", "_blank"),
     );
-    // Not forced: a fix the guardian has running already is joined, not replaced.
+    // Force cancels and replaces any setup already running.
     const call = fetchMock.mock.calls.find(
       ([url]) => url === "/api/connections/conn-github/grants/user/setup",
     );
     expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({
+      force: true,
       returnOrigin: window.location.origin,
     });
     // Reconnect is not left there inviting a second hand-off.
@@ -708,6 +721,7 @@ describe("OAuthConnectionSection", () => {
       ([url]) => url === "/api/connections/conn-shopify/grants/store/setup",
     );
     expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({
+      force: true,
       returnOrigin: window.location.origin,
     });
   });
@@ -789,63 +803,6 @@ describe("OAuthConnectionSection", () => {
     await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
   });
 
-  it("goes on to the install page after a reload, when the sign-in it found running finishes, in the desktop shell", async () => {
-    inDesktopShell();
-    const open = rs.fn();
-    rs.stubGlobal("open", open);
-    parkedAtRedirect("https://broker/authorize?state=app");
-    running.cid = "setup-parked";
-    const { rerender } = renderSection(githubAppCard("unauthorized", null));
-    await screen.findByRole("button", { name: "Continue in GitHub" });
-
-    // The sign-in finished in the system browser; the list names no setup.
-    rerender(sectionFor(githubAppCard("authorized", 0)));
-
-    await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
-    expect(open).toHaveBeenCalledTimes(1);
-  });
-
-  it("goes on to the install page when a reconnect it found running finishes, in the desktop shell", async () => {
-    inDesktopShell();
-    const open = rs.fn();
-    rs.stubGlobal("open", open);
-    let state: unknown = { status: "awaiting-redirect", url: "https://broker/authorize?state=app" };
-    rs.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ state }));
-    running.cid = "setup-parked";
-    renderSection(githubAppCard("authorized", 0));
-    await screen.findByRole("button", { name: "Continue in GitHub" });
-
-    state = { status: "done", grant: {} };
-
-    await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL), {
-      timeout: 4000,
-    });
-  });
-
-  it("stays when the sign-in it found running ends elsewhere and another browser connects later", async () => {
-    inDesktopShell();
-    const open = rs.fn();
-    rs.stubGlobal("open", open);
-    let gone = false;
-    const state = { status: "awaiting-redirect", url: "https://broker/authorize?state=app" };
-    rs.spyOn(globalThis, "fetch").mockImplementation(async () =>
-      gone ? Response.json({ error: "Unknown setup." }, { status: 404 }) : Response.json({ state }),
-    );
-    running.cid = "setup-parked";
-    const { rerender } = renderSection(githubAppCard("unauthorized", null));
-    await screen.findByRole("button", { name: "Continue in GitHub" });
-
-    // Cancelled in the tab that started it.
-    gone = true;
-    await screen.findByRole("button", { name: /^Connect GitHub/ }, { timeout: 4000 });
-    rerender(sectionFor(githubAppCard("authorized", 0)));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-
-    expect(open).not.toHaveBeenCalled();
-  });
-
   it("stays when another browser connects the account while the desktop card is open", async () => {
     inDesktopShell();
     const open = rs.fn();
@@ -865,12 +822,8 @@ describe("OAuthConnectionSection", () => {
     );
     let starts = 0;
     let answerSecond: (() => void) | null = null;
-    const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const requested = typeof input === "string" ? input : (input as Request).url;
-      // No setup runs there when the card mounts.
-      if (requested.endsWith("/setup") && init?.method !== "POST") {
-        return new Response(JSON.stringify({ cid: null }), { status: 200 });
-      }
       if (requested.endsWith("/setup")) {
         starts += 1;
         if (starts === 2) await new Promise<void>((resolve) => (answerSecond = resolve));
@@ -904,7 +857,6 @@ describe("OAuthConnectionSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Reconnect GitHub" }));
     // While the second start is in flight there is no Cancel aimed at the first.
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    await waitFor(() => expect(answerSecond).not.toBeNull());
     await act(async () => answerSecond?.());
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() =>

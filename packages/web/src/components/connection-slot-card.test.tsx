@@ -26,7 +26,6 @@ const slot = (
   status: statusOfState(stateOfGrants({ [key]: state })),
   display: null,
   identity,
-  activeSetupCid: null,
   link: null,
 });
 

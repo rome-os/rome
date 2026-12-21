@@ -22,7 +22,6 @@ const notConnected: ConnectionCard = {
       status: null,
       display: null,
       identity: null,
-      activeSetupCid: null,
       link: "own_account",
       // What core says the kind does, as `GET /api/connections` answers it.
       about: kindAbout("discord", "en"),
@@ -74,18 +73,6 @@ const meta = {
       <ConnectionDetailBody {...args} />
     </DetailPane>
   ),
-  // No core runs here: the Connect button's read of an attempt running at its
-  // start path answers that none runs, without a request.
-  beforeEach: () => {
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
-      (init?.method ?? "GET") === "GET" && String(input).endsWith("/start")
-        ? Response.json({ cid: null })
-        : realFetch(input, init)) as typeof fetch;
-    return () => {
-      globalThis.fetch = realFetch;
-    };
-  },
   decorators: [
     (Story) => (
       <MemoryRouter>

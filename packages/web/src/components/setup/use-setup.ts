@@ -8,17 +8,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   cancelSetup,
-  readSetupState,
+  getSetupState,
   isTerminalSetup,
+  startSetup,
   startSetupAt,
   submitSetupInput,
   type SetupState,
 } from "@/lib/setup-api";
 
 export interface UseSetupOptions {
+  /** Connection id, or the bare service name for a never-connected service. */
+  idOrKind: string;
+  grant: string;
   /** Where core says to start this setup (a kind's `connect.start`, an
-   *  account's `reconnect.start`). */
-  startAt: string;
+   *  account's `reconnect.start`). Given, it is used in place of
+   *  `idOrKind` and `grant`. */
+  startAt?: string;
   /** The chat that asked for the account, told once it connects. */
   chatId?: string;
   /** Cancel the setup when the card unmounts. */
@@ -38,10 +43,6 @@ export interface SetupRunner {
   busy: boolean;
   error: string | null;
   start: (force?: boolean) => void;
-  /** Follow a setup already running at `startAt`, by its id, from what the
-   *  server says it is now. It is not this card's own, so leaving does not
-   *  cancel it. */
-  join: (cid: string) => void;
   submit: (answers: Record<string, string>) => void;
   cancel: () => void;
   /** Drop all local setup state (cid, state, busy, error). The card calls this
@@ -51,17 +52,13 @@ export interface SetupRunner {
 }
 
 export function useSetup(options: UseSetupOptions): SetupRunner {
-  const { startAt, chatId, onDone } = options;
+  const { idOrKind, grant, startAt, chatId, onDone } = options;
   const cancelOnLeave = options.cancelOnLeave ?? false;
   const [cid, setCid] = useState<string | null>(null);
   const [state, setState] = useState<SetupState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const doneFiredRef = useRef(false);
-  // The latest onDone, so a caller's new function each render keeps the
-  // runner's callbacks the same.
-  const onDoneRef = useRef(onDone);
-  onDoneRef.current = onDone;
   // Set once the card unmounts, so a start that answers afterwards is not
   // left running.
   const unmountedRef = useRef(false);
@@ -70,17 +67,17 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   const generationRef = useRef(0);
   // The generation the current cid belongs to.
   const cidGenerationRef = useRef(0);
-  // Whether this card started the current setup, rather than joined it
-  // (by Continue, or a start the server answered with a running one).
-  const ownRef = useRef(false);
 
-  const settle = useCallback((next: SetupState) => {
-    setState(next);
-    if (next.status === "done" && !doneFiredRef.current) {
-      doneFiredRef.current = true;
-      onDoneRef.current?.(next.grant?.connectionId ?? null);
-    }
-  }, []);
+  const settle = useCallback(
+    (next: SetupState) => {
+      setState(next);
+      if (next.status === "done" && !doneFiredRef.current) {
+        doneFiredRef.current = true;
+        onDone?.(next.grant?.connectionId ?? null);
+      }
+    },
+    [onDone],
+  );
 
   const reset = useCallback(() => {
     generationRef.current += 1;
@@ -98,13 +95,13 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       generationRef.current += 1;
       const generation = generationRef.current;
       void (async () => {
-        const result = await startSetupAt(startAt, { force, chatId });
+        const result = startAt
+          ? await startSetupAt(startAt, { force, chatId })
+          : await startSetup(idOrKind, grant, { force });
         if (unmountedRef.current) {
           // The card that asked went away first, so nothing could finish this
-          // new account's setup. One it rejoined is another page's.
-          if (cancelOnLeave && result.ok && result.start.cid && !result.start.reattached) {
-            void cancelSetup(result.start.cid);
-          }
+          // new account's setup.
+          if (cancelOnLeave && result.ok && result.start.cid) void cancelSetup(result.start.cid);
           return;
         }
         if (generation !== generationRef.current) return;
@@ -117,26 +114,12 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         }
         doneFiredRef.current = false;
         cidGenerationRef.current = generation;
-        // A start the server joined to a running setup is another page's.
-        ownRef.current = !result.start.reattached;
         setCid(result.start.cid ?? null);
         settle(result.start.state);
       })();
     },
-    [startAt, chatId, cancelOnLeave, settle],
+    [idOrKind, grant, startAt, chatId, cancelOnLeave, settle],
   );
-
-  const join = useCallback((joined: string) => {
-    generationRef.current += 1;
-    cidGenerationRef.current = generationRef.current;
-    ownRef.current = false;
-    doneFiredRef.current = false;
-    setBusy(false);
-    setError(null);
-    setState(null);
-    // No state yet: the poll below reads it at once.
-    setCid(joined);
-  }, []);
 
   const submit = useCallback(
     (answers: Record<string, string>) => {
@@ -173,34 +156,23 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
     })();
   }, [cid, settle]);
 
-  // Poll until the setup ends: it changes without this page too. A hand-off
-  // (`awaiting-redirect`) does so whenever the hand-off went to the system browser (the desktop shell): the
+  // Poll while the coroutine awaits an external event — the states that change
+  // without guardian input on this page. `awaiting-redirect` is one of them
+  // whenever the hand-off went to the system browser (the desktop shell): the
   // return leg resumes the coroutine in that other browser, so this window
   // learns the setup connected only by asking.
-  // A form is polled too: another tab may answer or cancel it. The same form
-  // read again is left alone, so what the guardian typed stays.
   useEffect(() => {
     if (!cid) return;
-    if (state && isTerminalSetup(state)) return;
+    if (state && state.status !== "presenting" && state.status !== "awaiting-redirect") return;
     let cancelled = false;
     const tick = async (): Promise<void> => {
-      const next = await readSetupState(cid);
-      // A restart or reset since this cid was taken up makes its answer stale,
-      // and a read the server could not answer says nothing.
-      if (cancelled || cidGenerationRef.current !== generationRef.current || next === undefined) {
-        return;
-      }
+      const next = await getSetupState(cid);
+      // A restart or reset since this cid was started makes its answer stale.
+      if (cancelled || cidGenerationRef.current !== generationRef.current) return;
       if (!next) {
         // The setup is gone (e.g. a server restart lost the in-memory session):
         // drop the stale state so the card can offer a fresh start.
         reset();
-        return;
-      }
-      if (
-        state?.status === "awaiting-input" &&
-        next.status === "awaiting-input" &&
-        next.step === state.step
-      ) {
         return;
       }
       settle(next);
@@ -227,11 +199,11 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   // caller asks for that. Otherwise a flow left
   // running (a QR code still on a phone) could connect an account after the
   // guardian navigated away. A start still in flight is cancelled when it
-  // answers. A setup the card joined is someone else's, and stays. A reload or
-  // a closed tab runs no cleanup, so its setup runs until it is joined or
-  // replaced.
+  // answers. That includes a setup this card re-attached to. A reload or a
+  // closed tab runs no cleanup, so its setup runs until the next Add re-attaches
+  // to it.
   const liveCidRef = useRef<string | null>(null);
-  liveCidRef.current = cid && !settled && ownRef.current ? cid : null;
+  liveCidRef.current = cid && !settled ? cid : null;
   useEffect(() => {
     if (!cancelOnLeave) return;
     return () => {
@@ -245,5 +217,5 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
     };
   }, []);
 
-  return { cid, state, busy, error, start, join, submit, cancel, reset };
+  return { cid, state, busy, error, start, submit, cancel, reset };
 }

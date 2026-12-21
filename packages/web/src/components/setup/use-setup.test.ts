@@ -8,32 +8,6 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useSetup } from "@/components/setup/use-setup";
-import type { SetupState } from "@/lib/setup-api";
-
-const START = "/api/connections/feishu/start";
-const PRESENTING: SetupState = { status: "presenting", view: { title: "x" } };
-
-/** Starts the hook's setup, which the server answers as `cid` at `state`;
- *  every other request goes to `rest`. */
-async function startAs(
-  result: { current: ReturnType<typeof useSetup> },
-  cid: string,
-  state: SetupState,
-  rest: (url: string) => Response,
-) {
-  const fetchMock = rs.spyOn(globalThis, "fetch");
-  fetchMock.mockImplementation(async (input, init) =>
-    String(input) === START && init?.method === "POST"
-      ? Response.json({ cid, state, reattached: false })
-      : rest(String(input)),
-  );
-  await act(async () => {
-    result.current.start();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(result.current.cid).toBe(cid);
-  return fetchMock;
-}
 
 afterEach(() => {
   rs.useRealTimers();
@@ -42,9 +16,16 @@ afterEach(() => {
 
 describe("useSetup stale-state handling", () => {
   it("reset() drops cid and state so a fresh Connect is possible", async () => {
-    const { result } = renderHook(() => useSetup({ startAt: START }));
-    await startAs(result, "cid-1", PRESENTING, () => Response.json({ state: PRESENTING }));
-    expect(result.current.state?.status).toBe("presenting");
+    rs.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({ cid: "cid-1", state: { status: "presenting", view: { title: "x" } } }),
+        { status: 200 },
+      ),
+    );
+    const { result } = renderHook(() => useSetup({ idOrKind: "discord", grant: "bot" }));
+    act(() => result.current.start());
+    await waitFor(() => expect(result.current.state?.status).toBe("presenting"));
+    expect(result.current.cid).toBe("cid-1");
 
     act(() => result.current.reset());
     expect(result.current.cid).toBeNull();
@@ -53,8 +34,16 @@ describe("useSetup stale-state handling", () => {
 
   it("clears itself when the polled setup has vanished (404)", async () => {
     rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const { result } = renderHook(() => useSetup({ startAt: START }));
-    await startAs(result, "gone", PRESENTING, () => new Response("{}", { status: 404 }));
+    const started = { cid: "gone", state: { status: "presenting", view: { title: "x" } } };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).endsWith("/setup")
+        ? new Response(JSON.stringify(started), { status: 200 })
+        : new Response("{}", { status: 404 }),
+    );
+    const { result } = renderHook(() => useSetup({ idOrKind: "discord", grant: "bot" }));
+    act(() => result.current.start());
+    await act(() => rs.advanceTimersByTimeAsync(0));
+    expect(result.current.cid).toBe("gone");
     // The next poll 404s → the hook resets so the card is not stuck.
     await act(() => rs.advanceTimersByTimeAsync(2000));
     expect(result.current.cid).toBeNull();
@@ -69,62 +58,41 @@ describe("useSetup stale-state handling", () => {
     // connections page's own refresh interval comes round.
     rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     let polls = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      polls += 1;
+      const state =
+        polls > 1
+          ? { status: "done" }
+          : { status: "awaiting-redirect", url: "https://broker/authorize?state=xyz" };
+      return new Response(JSON.stringify({ cid: "cid-parked", state }), { status: 200 });
+    });
     const onDone = rs.fn();
-    const { result } = renderHook(() => useSetup({ startAt: START, onDone }));
-    await startAs(
-      result,
-      "cid-parked",
-      { status: "awaiting-redirect", url: "https://broker/authorize?state=xyz" },
-      () => {
-        polls += 1;
-        return Response.json({ state: { status: "done" } });
-      },
-    );
+    const { result } = renderHook(() => useSetup({ idOrKind: "github", grant: "user", onDone }));
+    act(() => result.current.start());
+
+    // Faked setInterval also stalls waitFor's polling, so drive the clock directly.
+    await act(() => rs.advanceTimersByTimeAsync(0));
     expect(result.current.state?.status).toBe("awaiting-redirect");
     // Reaching `done` with no further input IS the proof: before this polled
     // `awaiting-redirect`, the hook settled on the parked state and stopped
     // asking, so the second answer could never arrive.
     await act(() => rs.advanceTimersByTimeAsync(2000));
     expect(result.current.state?.status).toBe("done");
-    expect(polls).toBeGreaterThan(0);
+    expect(polls).toBeGreaterThan(1);
     expect(onDone).toHaveBeenCalled();
-  });
-
-  it("follows a form another tab answers, and leaves the same form as it is", async () => {
-    rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const first = { status: "awaiting-input", form: { fields: [] }, step: 1 } as SetupState;
-    let polled: SetupState = { ...first };
-    const { result } = renderHook(() => useSetup({ startAt: START }));
-    await startAs(result, "cid-1", first, () => Response.json({ state: polled }));
-    const shown = result.current.state;
-
-    await act(() => rs.advanceTimersByTimeAsync(2000));
-    // The same form read again: what the guardian typed stays.
-    expect(result.current.state).toBe(shown);
-
-    polled = { status: "cancelled" };
-    await act(() => rs.advanceTimersByTimeAsync(2000));
-    expect(result.current.state?.status).toBe("cancelled");
-  });
-
-  it("keeps a form open through a read the server could not answer", async () => {
-    rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const form = { status: "awaiting-input", form: { fields: [] }, step: 1 } as SetupState;
-    const { result } = renderHook(() => useSetup({ startAt: START }));
-    await startAs(result, "cid-1", form, () => new Response("{}", { status: 502 }));
-
-    await act(() => rs.advanceTimersByTimeAsync(2000));
-
-    expect(result.current.cid).toBe("cid-1");
-    expect(result.current.state?.status).toBe("awaiting-input");
   });
 
   it("sends answers with the form they answer", async () => {
     const form = { status: "awaiting-input", form: { fields: [] }, step: 3 };
-    const { result } = renderHook(() => useSetup({ startAt: START }));
-    const fetchMock = await startAs(result, "cid-1", form as SetupState, () =>
-      Response.json({ accepted: true, state: { status: "cancelled" } }),
+    const fetchMock = rs.spyOn(globalThis, "fetch");
+    fetchMock.mockImplementation(async (input) =>
+      String(input).endsWith("/input")
+        ? new Response(JSON.stringify({ accepted: true, state: { status: "cancelled" } }))
+        : new Response(JSON.stringify({ cid: "cid-1", state: form }), { status: 200 }),
     );
+    const { result } = renderHook(() => useSetup({ idOrKind: "telegram", grant: "bot" }));
+    act(() => result.current.start());
+    await waitFor(() => expect(result.current.state?.status).toBe("awaiting-input"));
 
     act(() => result.current.submit({ token: "t" }));
 
@@ -143,7 +111,9 @@ describe("useSetup stale-state handling", () => {
     });
     const fetchMock = rs.spyOn(globalThis, "fetch");
     fetchMock.mockImplementation(async () => new Response(started, { status: 200 }));
-    const { result, unmount } = renderHook(() => useSetup({ startAt: START, cancelOnLeave: true }));
+    const { result, unmount } = renderHook(() =>
+      useSetup({ idOrKind: "feishu", grant: "bot", cancelOnLeave: true }),
+    );
     act(() => result.current.start());
     await waitFor(() => expect(result.current.cid).toBe("cid-new"));
 
@@ -156,10 +126,17 @@ describe("useSetup stale-state handling", () => {
   });
 
   it("leaves an existing connection's setup running when the card goes away", async () => {
-    const { result, unmount } = renderHook(() => useSetup({ startAt: START }));
-    const fetchMock = await startAs(result, "cid-1", PRESENTING, () =>
-      Response.json({ state: PRESENTING }),
-    );
+    const fetchMock = rs
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({ cid: "cid-1", state: { status: "presenting", view: { title: "x" } } }),
+          { status: 200 },
+        ),
+      );
+    const { result, unmount } = renderHook(() => useSetup({ idOrKind: "discord", grant: "bot" }));
+    act(() => result.current.start());
+    await waitFor(() => expect(result.current.state?.status).toBe("presenting"));
 
     unmount();
 
@@ -175,7 +152,9 @@ describe("useSetup stale-state handling", () => {
         answerStart = resolve;
       });
     });
-    const { result, unmount } = renderHook(() => useSetup({ startAt: START, cancelOnLeave: true }));
+    const { result, unmount } = renderHook(() =>
+      useSetup({ idOrKind: "feishu", grant: "bot", cancelOnLeave: true }),
+    );
     act(() => result.current.start());
 
     unmount();
@@ -190,7 +169,7 @@ describe("useSetup stale-state handling", () => {
     );
   });
 
-  it("leaves running a new account's setup the server rejoined, when the card goes away", async () => {
+  it("cancels a new account's setup it re-attached to when the card goes away", async () => {
     const started = JSON.stringify({
       cid: "cid-other",
       reattached: true,
@@ -198,14 +177,15 @@ describe("useSetup stale-state handling", () => {
     });
     const fetchMock = rs.spyOn(globalThis, "fetch");
     fetchMock.mockImplementation(async () => new Response(started, { status: 200 }));
-    const { result, unmount } = renderHook(() => useSetup({ startAt: START, cancelOnLeave: true }));
+    const { result, unmount } = renderHook(() =>
+      useSetup({ idOrKind: "feishu", grant: "bot", cancelOnLeave: true }),
+    );
     act(() => result.current.start());
     await waitFor(() => expect(result.current.cid).toBe("cid-other"));
 
     unmount();
 
-    // Another page started it, and may still be finishing it.
-    expect(fetchMock).not.toHaveBeenCalledWith(
+    expect(fetchMock).toHaveBeenCalledWith(
       "/api/setups/cid-other/cancel",
       expect.objectContaining({ method: "POST" }),
     );

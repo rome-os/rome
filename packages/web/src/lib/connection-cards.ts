@@ -4,7 +4,7 @@
  * `GET /api/connections` answers both what the list draws and what a detail
  * shows. `kinds` says each kind of connection, its accounts and their status,
  * and the list draws one tile per kind as core gives it. The detail of an
- * account still reads its connection from `connections` (its grants, setups,
+ * account still reads its connection from `connections` (its grants,
  * agent, chat rules, GitHub installations), which this module turns into a
  * `ConnectionCard` for the ceremony components. All it adds is presentation:
  * display order, and which ceremony draws a kind.
@@ -45,9 +45,6 @@ export interface ConnectionSlot {
   display: GrantDisplay | null;
   /** Folded display identity (displayName, else handle, else email). */
   identity: string | null;
-  /** The id of the live setup for this grant, if one is
-   *  in progress; the connect card re-attaches to it on reopen. Null otherwise. */
-  activeSetupCid: string | null;
   /** The kind of link an agent has to this slot's account, or null when its
    *  kind of connection takes none. */
   link: AccountLink | null;
@@ -167,7 +164,6 @@ function toSlots(connection: ApiConnection, about?: KindAbout): ConnectionSlot[]
       status: connection.status,
       display,
       identity: foldIdentity(display),
-      activeSetupCid: connection.setups[grant] ?? null,
       link: connection.link ?? null,
       account: connection.account ?? null,
       ...(connection.chatRules ? { chatRules: connection.chatRules } : {}),

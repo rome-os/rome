@@ -14,7 +14,6 @@ const telegramBot: ConnectionSlot = {
   status: null,
   display: null,
   identity: null,
-  activeSetupCid: null,
   link: "own_account",
   // What core says the kind does, as `GET /api/connections` answers it.
   about: kindAbout("telegram", "en"),
@@ -28,7 +27,6 @@ const telegramSession: ConnectionSlot = {
   status: null,
   display: null,
   identity: null,
-  activeSetupCid: null,
   link: "delegate",
   about: kindAbout("telegram_user", "en"),
 };

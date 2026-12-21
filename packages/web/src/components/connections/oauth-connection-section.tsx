@@ -96,11 +96,10 @@ export function OAuthConnectionSection({
   const [justConnected, setJustConnected] = useState(false);
   // The list can show the new account before the setup's last poll, which
   // swaps Connect for the connected card, so the card notices the change too.
-  // Only a connect this card started or showed counts, not one from another
-  // browser that a refresh happens to bring.
+  // Only a connect this card started counts, not one from another browser
+  // that a refresh happens to bring.
   const unconnected = useRef(slot.state === null);
   const watched = useRef(false);
-  if (slot.activeSetupCid) watched.current = true;
   useEffect(() => {
     if (unconnected.current && watched.current && slot.state === "working" && isElectronShell()) {
       setJustConnected(true);
@@ -152,16 +151,6 @@ export function OAuthConnectionSection({
         }}
         onRefresh={onRefresh}
         onFlash={onFlash}
-        // A sign-in found running that connects goes on as a click's would.
-        onConnectedElsewhere={() => {
-          if (isElectronShell()) setJustConnected(true);
-          onRefresh();
-        }}
-        // A sign-in running from before a reload is this card's to watch too,
-        // until it ends other than connected.
-        onRunning={(running) => {
-          watched.current = running;
-        }}
       />
     </span>
   );

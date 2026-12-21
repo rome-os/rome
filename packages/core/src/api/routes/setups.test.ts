@@ -107,30 +107,6 @@ async function start(app: Hono, id = "fake-telegram", body: object = {}) {
   };
 }
 
-describe("GET a start path", () => {
-  it("names the attempt running there, and none once it ended", async () => {
-    const { app } = harness();
-    const before = await app.request("/connections/fake-telegram/start");
-    expect(await before.json()).toEqual({ cid: null });
-
-    const { json } = await start(app);
-    for (const path of [
-      "/connections/fake-telegram/start",
-      "/connections/fake-telegram/grants/bot/setup",
-    ]) {
-      const running = await app.request(path);
-      expect(await running.json()).toMatchObject({
-        cid: json.cid,
-        state: { status: "awaiting-input" },
-      });
-    }
-
-    await app.request(`/setups/${json.cid}/cancel`, { method: "POST", headers: SAME_ORIGIN });
-    const after = await app.request("/connections/fake-telegram/start");
-    expect(await after.json()).toEqual({ cid: null });
-  });
-});
-
 describe("POST /connections/:id/grants/:name/setup", () => {
   it("starts a setup for a never-connected service (placeholder addressing)", async () => {
     const { app } = harness();
@@ -1123,24 +1099,6 @@ describe("POST /connections/:idOrKind/start", () => {
         throw new Error("Not redeemed in this test.");
       },
     };
-
-    it("names no attempt at Shopify's install start while its own-app setup runs", async () => {
-      process.env.PANTHEON_BASE_ORIGIN = "https://cloud.example";
-      const { app, registry } = harness();
-      registry.register(makeOAuthProviderDescriptor("shopify", brokered));
-      const own = await app.request("/connections/shopify/grants/store/setup", {
-        method: "POST",
-        headers: SAME_ORIGIN,
-        body: "{}",
-      });
-      const { cid } = (await own.json()) as { cid: string };
-      expect(cid).toBeTruthy();
-
-      const install = await app.request("/connections/shopify/start");
-      expect(await install.json()).toEqual({ cid: null });
-      const grant = await app.request("/connections/shopify/grants/store/setup");
-      expect(await grant.json()).toMatchObject({ cid });
-    });
 
     it("starts GitHub through the setup, which a client follows by its cid", async () => {
       const { app, registry } = harness();

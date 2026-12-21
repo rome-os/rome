@@ -73,7 +73,6 @@ const renderServers = () =>
         status: statusOfState("working"),
         identity: null,
         display: null,
-        activeSetupCid: null,
         link: null,
       }}
       intro={null}
@@ -229,7 +228,6 @@ describe("the switch on a Slack connection's page", () => {
       status: statusOfState(state),
       identity: "Rome (T2)",
       display: null,
-      activeSetupCid: null,
       link: null,
       account: { platform: "slack", id: accountId },
     };

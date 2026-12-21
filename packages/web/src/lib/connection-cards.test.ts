@@ -63,7 +63,6 @@ describe("accountCard", () => {
         grant: "bot",
         state: "working",
         identity: "rome#4417",
-        activeSetupCid: "cid-123",
       }),
     ]);
     expect(card.kind).toBe("channel");

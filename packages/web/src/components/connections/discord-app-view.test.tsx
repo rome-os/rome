@@ -55,7 +55,6 @@ const section = (disconnect = () => {}) =>
         status: statusOfState("working"),
         identity: null,
         display: null,
-        activeSetupCid: null,
         link: null,
       }}
       intro={<p>What it lets the agent do</p>}
@@ -82,7 +81,6 @@ function officialApp(state: ConnectionSlot["state"], identity: string | null) {
     status: statusOfState(state),
     identity,
     display: null,
-    activeSetupCid: null,
     link: null,
     about: { lines: ["Answer your @mentions in your servers"] },
   };
