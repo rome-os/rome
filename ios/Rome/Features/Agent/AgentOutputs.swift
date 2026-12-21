@@ -18,7 +18,10 @@ final class ChatOutputsStore {
     private(set) var loaded = false
     /// The last read failed.
     private(set) var loadFailed = false
-    /// The outputs whose share request runs: their share entries wait for it.
+    /// The outputs whose share request runs. One runs at a time: until it
+    /// ends, every row's Share, Update and Stop wait, and only Copy share
+    /// link stays, so a later share never races an earlier one to the
+    /// pasteboard.
     private(set) var sharing: Set<String> = []
 
     /// Goes up with every read: only the newest read's answer is kept, so a
@@ -551,7 +554,7 @@ struct AgentOutputsView: View {
                 last: place.last,
                 onOpen: { open(output, among: rows) },
                 onOpenChat: output.from.map { from in { onOpenChat(.init(id: from.chatId, name: from.name)) } },
-                sharing: store?.sharing.contains(output.id) ?? false,
+                sharing: !(store?.sharing.isEmpty ?? true),
                 onShare: { ask($0, about: output) }
             )
             .groupedRow(place)
@@ -612,8 +615,9 @@ struct AgentOutputsView: View {
     /// A share entry of a row's menu: Copy share link copies at once, the
     /// rest ask first.
     private func ask(_ action: OutputShareAction, about output: ChatOutput) {
-        guard let store, !store.sharing.contains(output.id) else { return }
+        guard let store else { return }
         guard action == .copyLink else {
+            guard store.sharing.isEmpty else { return }
             asking = OutputShareQuestion(action: action, output: output)
             return
         }
@@ -692,7 +696,7 @@ private struct OutputRow: View {
     let last: Bool
     let onOpen: () -> Void
     let onOpenChat: (() -> Void)?
-    /// Its share request runs: the share entries wait for it.
+    /// A share request of the list runs: every entry but Copy share link waits for it.
     let sharing: Bool
     let onShare: (OutputShareAction) -> Void
 
@@ -763,7 +767,7 @@ private struct OutputRow: View {
             } label: {
                 Label(action.label, systemImage: action.symbol)
             }
-            .disabled(sharing)
+            .disabled(sharing && action != .copyLink)
         }
         if let onOpenChat {
             if !output.shareActions.isEmpty { Divider() }
