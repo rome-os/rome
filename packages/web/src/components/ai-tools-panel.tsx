@@ -808,6 +808,9 @@ export function AiToolsPanel({
   const [anthropicProviders, setAnthropicProviders] = useState<
     AnthropicCompatibleProviderSummary[]
   >([]);
+  const [providerListStatus, setProviderListStatus] = useState<"loading" | "ready" | "failed">(
+    "loading",
+  );
   const [configuredAnthropicProvider, setConfiguredAnthropicProvider] =
     useState<AnthropicCompatibleConfiguredSummary | null>(null);
   const [selectedAnthropicProvider, setSelectedAnthropicProvider] = useState("");
@@ -849,17 +852,27 @@ export function AiToolsPanel({
   }, []);
 
   const fetchAnthropicProviders = useCallback(async () => {
-    const res = await fetch("/api/ai-tools/anthropic-compatible-providers");
-    const data = (await res.json()) as {
-      providers?: AnthropicCompatibleProviderSummary[];
-      configured?: AnthropicCompatibleConfiguredSummary | null;
-    };
-    const providers = Array.isArray(data.providers) ? data.providers : [];
-    setAnthropicProviders(providers);
-    setConfiguredAnthropicProvider(data.configured ?? null);
-    setSelectedAnthropicProvider(
-      (current) => current || data.configured?.provider || providers[0]?.id || "",
-    );
+    setProviderListStatus("loading");
+    try {
+      const res = await fetch("/api/ai-tools/anthropic-compatible-providers");
+      if (!res.ok) {
+        setProviderListStatus("failed");
+        return;
+      }
+      const data = (await res.json()) as {
+        providers?: AnthropicCompatibleProviderSummary[];
+        configured?: AnthropicCompatibleConfiguredSummary | null;
+      };
+      const providers = Array.isArray(data.providers) ? data.providers : [];
+      setAnthropicProviders(providers);
+      setConfiguredAnthropicProvider(data.configured ?? null);
+      setSelectedAnthropicProvider(
+        (current) => current || data.configured?.provider || providers[0]?.id || "",
+      );
+      setProviderListStatus("ready");
+    } catch {
+      setProviderListStatus("failed");
+    }
   }, []);
 
   const readAiToolsStatus = useReadAiToolsStatus();
@@ -909,9 +922,7 @@ export function AiToolsPanel({
     fetchStatus({ shared: true }).catch(() => {
       /* ignore */
     });
-    fetchAnthropicProviders().catch(() => {
-      /* ignore */
-    });
+    void fetchAnthropicProviders();
     if (fetchesRomeCredits) {
       fetchRomeCredits().catch(() => {
         /* ignore */
@@ -974,6 +985,7 @@ export function AiToolsPanel({
     );
     resetCustomEnvEditor();
     setAnthropicProviderDialogOpen(true);
+    if (providerListStatus === "failed") void fetchAnthropicProviders();
   }
 
   function closeAnthropicProviderDialog() {
@@ -1552,6 +1564,16 @@ export function AiToolsPanel({
           </DialogHeader>
           <DialogBody className="space-y-4">
             <DialogDescription>{t("aiTools.otherProviders.dialogDescription")}</DialogDescription>
+            {providerListStatus === "failed" && (
+              <div className="space-y-2">
+                <p role="alert" className="text-ui text-destructive">
+                  {t("page.loadFailedFallback")}
+                </p>
+                <Button type="button" size="sm" onClick={() => void fetchAnthropicProviders()}>
+                  {t("page.retry")}
+                </Button>
+              </div>
+            )}
             <div
               className={
                 selectedProvider?.kind === "custom"

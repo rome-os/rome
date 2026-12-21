@@ -67,6 +67,48 @@ describe("AI Tools refresh", () => {
   });
 
   it.each([
+    true,
+    false,
+  ])("recovers a failed prepared provider list with manual retry=%s", async (retry) => {
+    preparePhoneSettings();
+    let providerReads = 0;
+    const warmList = Promise.withResolvers<Response>();
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        return ok({ claude: { loggedIn: false }, codex: { loggedIn: false } });
+      }
+      if (url !== "/api/ai-tools/anthropic-compatible-providers") return ok({});
+      providerReads += 1;
+      if (providerReads === 1) return warmList.promise;
+      if (retry && providerReads === 2) return new Response(null, { status: 503 });
+      return ok({
+        providers: [
+          { id: "minimax", name: "MiniMax", kind: "preset", baseUrl: "https://provider.example" },
+        ],
+        configured: null,
+      });
+    });
+    render(<AiToolsPanel />);
+    const button = await screen.findByRole("button", { name: "API key" });
+    await act(async () =>
+      warmList.resolve(Response.json({ error: "Unavailable" }, { status: 503 })),
+    );
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    expect(providerReads).toBe(1);
+
+    await userEvent.click(button);
+    const dialog = within(await screen.findByRole("dialog", { name: "Other API providers" }));
+    if (retry) await userEvent.click(await dialog.findByRole("button", { name: "Retry" }));
+
+    expect(await dialog.findByText("MiniMax")).toBeTruthy();
+    expect(dialog.queryByRole("alert")).toBeNull();
+    await userEvent.type(dialog.getByLabelText("API key"), "fixture-key");
+    expect(dialog.getByRole("button", { name: "Save key" }).hasAttribute("disabled")).toBe(false);
+    expect(providerReads).toBe(retry ? 3 : 2);
+  });
+
+  it.each([
     "set default",
     "log out",
     "remove key",
