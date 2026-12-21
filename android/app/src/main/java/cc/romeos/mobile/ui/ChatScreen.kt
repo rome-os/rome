@@ -113,7 +113,9 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     val drawerNotices = remember(workspace) { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val settingsWeb = remember(workspace, context) { SettingsWeb(context, workspace.api.session, scope) }
+    val settingsWeb = remember(workspace, context) {
+        SettingsWeb(context, workspace.api.session, scope, { workspace.aiModel.accountRevision }, workspace::coverWithWebSettings)
+    }
     val phase by app.phase.collectAsStateWithLifecycle()
     val update by app.romeUpdate.status.collectAsStateWithLifecycle()
     val sessionOpen by workspace.api.session.isOpen.collectAsStateWithLifecycle()

@@ -60,7 +60,7 @@ struct AppWebScreen: View {
     /// Whether the page is still on its way, by the bar.
     private var settingsSession: SettingsWebPage.Session? {
         guard let origin, let pageURL, SettingsWebPage.contains(pageURL, origin: origin) else { return nil }
-        return SettingsWebPage.Session(backend: workspace.backend, origin: origin, appearance: model.appearance.current)
+        return SettingsWebPage.Session(backend: workspace.backend, origin: origin, appearance: model.appearance.current, aiModel: workspace.aiModel)
     }
 
     private var loadProgress: Double { settingsPage?.progress ?? progress }

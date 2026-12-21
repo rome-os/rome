@@ -339,10 +339,15 @@ class Workspace(
 
     /** Something covers the chats (the Rome's update page, the AI data consent page). */
     private val coveredBy = MutableStateFlow(covered)
+    private val webSettingsShown = MutableStateFlow(false)
 
     /** The Rome's update page or the consent page covers the chats, or lifts. */
     fun cover(on: Boolean) {
         coveredBy.value = on
+    }
+
+    fun coverWithWebSettings(on: Boolean) {
+        webSettingsShown.value = on
     }
 
     /**
@@ -353,7 +358,9 @@ class Workspace(
      */
     private val seen: Flow<ChatStore?> =
         combine(
-            combine(front, api.session.isOpen, coveredBy) { inFront, opened, covered -> inFront && opened && !covered },
+            combine(front, api.session.isOpen, coveredBy, webSettingsShown) { inFront, opened, covered, settings ->
+                inFront && opened && !covered && !settings
+            },
             _current,
             _task,
             _agentPage,

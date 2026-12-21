@@ -1,5 +1,5 @@
 import { Navigate, useLocation } from "react-router-dom";
-import { settingsNavigationId } from "@/lib/settings-prerender";
+import { settingsNavigation } from "@/lib/settings-prerender";
 
 /** A paint probe in the native host waits for the content of this route. */
 export function SettingsContentReady() {
@@ -8,13 +8,12 @@ export function SettingsContentReady() {
     <span
       hidden
       data-rome-settings-ready={`${pathname}${search}${hash}`}
-      data-rome-settings-navigation-id={settingsNavigationId(state)}
+      data-rome-settings-navigation-id={settingsNavigation(state)?.settingsNavigationId}
     />
   );
 }
 
 /** Carry the native request through an intentional settings redirect. */
 export function SettingsRedirect({ to }: { to: string }) {
-  const id = settingsNavigationId(useLocation().state);
-  return <Navigate to={to} state={id ? { settingsNavigationId: id } : undefined} replace />;
+  return <Navigate to={to} state={settingsNavigation(useLocation().state)} replace />;
 }

@@ -148,7 +148,7 @@ struct MainShell: View {
             guard canPrepareSettings, let origin = workspace.backend.origin else { return }
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
-            let session = SettingsWebPage.Session(backend: workspace.backend, origin: origin, appearance: model.appearance.current)
+            let session = SettingsWebPage.Session(backend: workspace.backend, origin: origin, appearance: model.appearance.current, aiModel: workspace.aiModel)
             await workspace.settingsWeb.preload.prepare(in: session)
         }
         .onChange(of: scenePhase) { _, phase in

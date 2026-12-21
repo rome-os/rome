@@ -10,6 +10,7 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         let backend: RomeBackend
         let origin: URL
         let appearance: Appearance
+        let aiModel: AIModelStore
         var language: String { LanguageSync.code(Bundle.main.preferredLocalizations.first) }
         var cookie: HTTPCookie? {
             guard backend.account.isCurrent else { return nil }
@@ -38,6 +39,7 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     @ObservationIgnored private var target: URL?
     @ObservationIgnored private var session: Session?
     @ObservationIgnored private var preparedCookie: HTTPCookie?
+    @ObservationIgnored private var preparedAccountRevision: Int?
     @ObservationIgnored private var document: String?
     @ObservationIgnored private var startedAt: ContinuousClock.Instant?
     @ObservationIgnored private var openedAt: ContinuousClock.Instant?
@@ -81,6 +83,7 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
               let cookie = session.cookie, cookie.name == InstanceSession.guardianCookie else { return }
         self.session = session
         preparedCookie = cookie
+        preparedAccountRevision = session.aiModel.accountRevision
         startedAt = .now
         let home = InstancePages.settings(origin: session.origin)
         let url = home.appending(queryItems: [URLQueryItem(name: "romePrerender", value: "1")])
@@ -107,7 +110,7 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let view = web, (phase == .warming || phase == .prepared),
            self.session?.backend === session.backend, self.session?.origin == session.origin,
            self.session?.appearance == session.appearance, self.session?.language == session.language,
-           let cookie = session.cookie, cookie.name == preparedCookie?.name, cookie.value == preparedCookie?.value,
+           preparationIsCurrent(in: session),
            let startedAt, startedAt.duration(to: .now) < Self.lifetime {
             openMode = phase == .prepared ? "prepared" : "loading"
             if sheetID == id { moveWeb(to: sheetHost) }
@@ -172,6 +175,7 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         phase = nil
         document = nil
         preparedCookie = nil
+        preparedAccountRevision = nil
     }
 
     private func makeWeb(in session: Session, phase: Phase) -> WKWebView {
@@ -239,8 +243,14 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    private func preparationIsCurrent(in session: Session) -> Bool {
+        guard let cookie = session.cookie else { return false }
+        return cookie.name == preparedCookie?.name && cookie.value == preparedCookie?.value &&
+            session.aiModel.accountRevision == preparedAccountRevision
+    }
+
     private func route(_ url: URL, from view: WKWebView) {
-        guard let session, session.cookie?.value == preparedCookie?.value else { invalidate(view); return }
+        guard let session, preparationIsCurrent(in: session) else { invalidate(view); return }
         if view.url == url {
             reveal(view)
         } else {
@@ -289,7 +299,7 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             while !Task.isCancelled, ContinuousClock.now < end {
                 guard let self, let view, self.web === view, self.phase == expected else { return }
-                if pendingPresentation && session.cookie?.value != self.preparedCookie?.value {
+                if pendingPresentation && !self.preparationIsCurrent(in: session) {
                     self.invalidate(view)
                     return
                 }
@@ -303,7 +313,13 @@ final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                     snapshot.afterScreenUpdates = true
                     if (try? await view.takeSnapshot(configuration: snapshot)) != nil {
                         guard !Task.isCancelled, self.web === view, self.phase == expected else { return }
-                        if (try? await view.evaluateJavaScript(script)) as? [String] == result {
+                        let confirmed = (try? await view.evaluateJavaScript(script)) as? [String]
+                        guard !Task.isCancelled, self.web === view, self.phase == expected else { return }
+                        if pendingPresentation && !self.preparationIsCurrent(in: session) {
+                            self.invalidate(view)
+                            return
+                        }
+                        if confirmed == result {
                             self.rendered(view, document: result[1], phase: expected)
                             return
                         }

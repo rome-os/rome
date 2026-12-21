@@ -54,6 +54,9 @@ class AiModelStore(private val api: InstanceApi, private val scope: CoroutineSco
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
+    /** Changes when a native account action can make a prepared Settings page stale. */
+    var accountRevision = 0
+        private set
 
     /** Reads it all again. */
     suspend fun refresh() {
@@ -71,6 +74,7 @@ class AiModelStore(private val api: InstanceApi, private val scope: CoroutineSco
         _state.update { it.copy(settingDefault = provider, setDefaultFailed = false) }
         scope.launch {
             val done = read { api.setDefaultProvider(provider, moveExisting) } != null
+            if (done) accountRevision++
             refresh()
             _state.update { it.copy(settingDefault = null, setDefaultFailed = !done) }
         }
@@ -81,6 +85,7 @@ class AiModelStore(private val api: InstanceApi, private val scope: CoroutineSco
         _state.update { it.copy(loggingOut = account, logoutFailed = null) }
         scope.launch {
             val done = read { api.logOutAi(account, moveExisting) } != null
+            if (done) accountRevision++
             refresh()
             _state.update { it.copy(loggingOut = null, logoutFailed = if (done) null else account) }
         }
@@ -88,6 +93,7 @@ class AiModelStore(private val api: InstanceApi, private val scope: CoroutineSco
 
     /** A login's own read: what it saw becomes what Settings shows. */
     fun update(read: AiToolsStatus) {
+        accountRevision++
         _state.update { state ->
             val status = state.status ?: return@update state.copy(status = read)
             state.copy(

@@ -71,6 +71,8 @@ internal class SettingsWeb(
     private val context: Context,
     private val session: InstanceSession,
     private val scope: CoroutineScope,
+    private val aiAccountRevision: () -> Int,
+    private val onCoverChanged: (Boolean) -> Unit,
 ) {
     class Opening(val url: HttpUrl)
 
@@ -87,6 +89,7 @@ internal class SettingsWeb(
     private var sheetHost: FrameLayout? = null
     private var opening: Opening? = null
     private var preparedToken: String? = null
+    private var preparedAccountRevision = 0
     private var document: String? = null
     private var currentUrl: HttpUrl? = null
     private var startedAt = 0L
@@ -137,6 +140,7 @@ internal class SettingsWeb(
         val token = session.token.takeIf(String::isNotEmpty) ?: return
         val web = makeView(Phase.Warming) ?: return
         preparedToken = token
+        preparedAccountRevision = aiAccountRevision()
         startedAt = SystemClock.elapsedRealtime()
         Log.i(TAG, "preparing General")
         load(web, home.newBuilder().addQueryParameter("romePrerender", "1").build(), token)
@@ -159,9 +163,10 @@ internal class SettingsWeb(
         expiration?.cancel()
         val web = view
         val reuse = web != null && (phase == Phase.Warming || phase == Phase.Prepared) &&
-            preparedToken == session.token && SystemClock.elapsedRealtime() - startedAt < LIFETIME_MS
+            preparationIsCurrent() && SystemClock.elapsedRealtime() - startedAt < LIFETIME_MS
         val request = Opening(requested)
         opening = request
+        onCoverChanged(true)
         shown = request
         openedAt = SystemClock.elapsedRealtime()
         loading = true
@@ -184,6 +189,7 @@ internal class SettingsWeb(
         if (opening !== closed || shown != null) return
         opening = null
         dropView()
+        onCoverChanged(false)
     }
 
     fun back() {
@@ -208,6 +214,10 @@ internal class SettingsWeb(
         disposed = true
         generation++
         dropView()
+        if (opening != null) {
+            opening = null
+            onCoverChanged(false)
+        }
         if (wroteCookie) {
             WebStorage.getInstance().deleteOrigin(origin.toString().trimEnd('/'))
         }
@@ -299,8 +309,11 @@ internal class SettingsWeb(
         }
     }
 
+    private fun preparationIsCurrent() =
+        preparedToken == session.token && preparedAccountRevision == aiAccountRevision()
+
     private fun route(url: HttpUrl, web: WebView) {
-        if (preparedToken != session.token) { invalidate(web); return }
+        if (!preparationIsCurrent()) { invalidate(web); return }
         if (web.url == url.toString()) {
             reveal(web)
         } else {
@@ -312,6 +325,7 @@ internal class SettingsWeb(
     private fun waitFor(url: HttpUrl, web: WebView, expected: Phase, navigationId: String? = null) {
         readiness?.cancel()
         val expectedPath = path(url)
+        val pendingPresentation = expected == Phase.Warming || expected == Phase.Routing
         val site = JSONObject.quote(origin.toString())
         val script = """
             (() => {
@@ -343,7 +357,7 @@ internal class SettingsWeb(
                 }
                 var found: String? = null
                 while (view === web && phase == expected && found == null) {
-                    if (readOnlyView === web && preparedToken != session.token) break
+                    if (pendingPresentation && !preparationIsCurrent()) break
                     if (web.isAttachedToWindow && web.width > 0 && web.height > 0) {
                         val probe = web.evaluate(script)
                         val result = probe?.let { runCatching { JSONArray(it) }.getOrNull() }
@@ -360,8 +374,8 @@ internal class SettingsWeb(
                 found
             }
             if (view !== web || phase != expected) return@launch
-            if (rendered == null) {
-                if (expected == Phase.Warming || expected == Phase.Routing) invalidate(web)
+            if (rendered == null || (pendingPresentation && !preparationIsCurrent())) {
+                if (pendingPresentation) invalidate(web)
                 return@launch
             }
             document = rendered

@@ -48,13 +48,23 @@ export function afterSettingsPrerender(run: () => void): void {
 export function acceptSettingsNavigation(path: string, id: unknown) {
   if (!waiting || typeof id !== "string" || !id || !path.startsWith("/settings/")) return undefined;
   document.documentElement.dataset.romeSettingsNavigationId = id;
-  return { settingsNavigationId: id };
+  return {
+    settingsNavigationId: id,
+    settingsHideSidebar:
+      new URL(path, window.location.href).searchParams.get("hideSidebar") === "1",
+  };
 }
 
-export function settingsNavigationId(state: unknown): string | undefined {
+export function settingsNavigation(state: unknown) {
   if (state && typeof state === "object" && "settingsNavigationId" in state) {
     const id = state.settingsNavigationId;
-    if (typeof id === "string") return id;
+    const hideSidebar = "settingsHideSidebar" in state ? state.settingsHideSidebar : undefined;
+    if (typeof id === "string") {
+      return {
+        settingsNavigationId: id,
+        settingsHideSidebar: typeof hideSidebar === "boolean" ? hideSidebar : undefined,
+      };
+    }
   }
 }
 

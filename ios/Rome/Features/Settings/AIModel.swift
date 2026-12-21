@@ -246,6 +246,8 @@ struct AIDefaultDialog: Equatable, Identifiable {
 final class AIModelStore {
     private let backend: RomeBackend
     private(set) var status: AIToolsStatus?
+    /// Changes when a native account action can make a prepared Settings page stale.
+    private(set) var accountRevision = 0
     /// Whether usage shows beside each account: the instance's setting,
     /// which the workspace reads with the rest of its settings.
     var showsUsage = true
@@ -331,6 +333,7 @@ final class AIModelStore {
         setDefaultFailed = false
         do {
             try await backend.setDefaultProvider(provider, moveExisting: moveExisting)
+            accountRevision += 1
         } catch {
             setDefaultFailed = true
         }
@@ -340,6 +343,7 @@ final class AIModelStore {
 
     /// A login's own read: what it saw becomes what Settings shows.
     func update(_ read: AIToolsStatus) {
+        accountRevision += 1
         guard var status else {
             status = read
             return
@@ -356,6 +360,7 @@ final class AIModelStore {
         logoutFailed = nil
         do {
             try await backend.logOut(account, moveExisting: moveExisting)
+            accountRevision += 1
         } catch {
             logoutFailed = account
         }

@@ -79,7 +79,7 @@ export default function App() {
   // One root-level bridge turns SDK `navigateRome`/`startChat` events into
   // react-router navigations for every surface (shell, full-mode apps, auth).
   useHostNavigation();
-  const { backdrop, settingsOpen, close: closeSettings } = useSettingsBackdrop();
+  const { backdrop, hideBackdrop, settingsOpen, close: closeSettings } = useSettingsBackdrop();
   const resumeRemix = useAppRemixResume();
   const cloudLoginReturn = useCloudLoginReturn();
   // Resume before mounting AuthGate so its login-to-home redirect cannot race us.
@@ -159,7 +159,7 @@ export default function App() {
 
           <Route
             element={
-              prerendering ? (
+              prerendering || hideBackdrop ? (
                 <></>
               ) : (
                 <AuthGate>
