@@ -216,6 +216,7 @@ describe("brief publication validation", () => {
       "Hi! [](item:1,item:2)",
       "Hi! [ ](item:1,item:2)",
       "Hi! [](item:1) [x](item:2)",
+      "Hi! [\u200b](item:1,item:2)",
     ])
       expect(() => validateBriefDraft({ text, items: [draft("0"), draft("1")] }, pool)).toThrow(
         "Put words the owner reads",

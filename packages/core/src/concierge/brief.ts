@@ -139,7 +139,7 @@ function itemLinks(text: string): { raw: string; label: string; href: string }[]
     href: href ?? "",
   }));
   // An item counts as told by its words, so words the owner cannot see tell nothing.
-  if (links.some((link) => !link.label.trim()))
+  if (links.some((link) => !/[^\s\p{Default_Ignorable_Code_Point}]/u.test(link.label)))
     throw new Error("Put words the owner reads inside [words](item:N)");
   return links;
 }
