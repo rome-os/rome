@@ -70,11 +70,6 @@ export const BASELINE = {
   "packages/web/src/pages/dev/ConnectionGalleryPage.tsx": { "ring-black/5": 1 },
   "packages/web/src/pages/dev/TypographyPage.tsx": { "md:text-[3.35rem]": 1, "text-[2.65rem]": 1 },
   "rome_apps/connector/src/web/connect-card.tsx": { "text-sm": 3, "text-xs": 4 },
-  "rome_apps/connector/src/web/login-card.tsx": {
-    "mt-0.5": 1,
-    "text-sm": 2,
-    "text-xs": 3,
-  },
   "rome_apps/showcases/src/web/components/PresetCard.tsx": {
     "gap-1.5": 1,
     "text-sm": 3,
