@@ -169,15 +169,32 @@ it("keeps the prepared native route's sidebar flag through a redirect and closes
   expect((await screen.findByLabelText("Main Chat")).textContent).toBe("?hideSidebar=1");
 });
 
-it("saves the selected language once prepared Settings is visible", async () => {
-  const { fetch, client } = openPhoneSettings("/settings/general?romePrerender=1");
+it.each([
+  false,
+  true,
+])("saves the selected language when prepared Settings opens with a failed refresh=%s", async (failed) => {
+  let reads = 0;
+  const { fetch, client } = openPhoneSettings("/settings/general?romePrerender=1", {
+    reply(url, init) {
+      if (failed && url === "/api/settings" && init?.method !== "PUT" && ++reads === 1) {
+        return Response.json({}, { status: 503 });
+      }
+    },
+  });
+  if (failed)
+    client.setQueryData(["settings"], {
+      guardianLanguage: "en",
+      guardianLanguageSource: "explicit",
+    });
   const select = await screen.findByRole("button", { name: "Select Chinese" });
   expect(fetch).not.toHaveBeenCalledWith(
     "/api/settings",
     expect.objectContaining({ method: "PUT" }),
   );
   act(() => window.dispatchEvent(new Event("rome:settings-open")));
-  await waitFor(() => expect(client.getQueryState(["settings"])?.status).toBe("success"));
+  await waitFor(() =>
+    expect(client.getQueryState(["settings"])?.status).toBe(failed ? "error" : "success"),
+  );
   fireEvent.click(select);
   await waitFor(() =>
     expect(fetch).toHaveBeenCalledWith(

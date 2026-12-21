@@ -16,7 +16,8 @@ const GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY = "guardianLanguageSource";
 
 export function useGuardianLanguageSync() {
   // The account language also controls server-generated channel notices.
-  const { data: settings, isSuccess: settingsLoaded, refetch: refetchSettings } = useSettings();
+  const { data: settings, refetch: refetchSettings } = useSettings();
+  const settingsLoaded = settings !== undefined;
   const languageWrite = useRef<Promise<void> | null>(null);
   const storedLanguage = settings?.[GUARDIAN_LANGUAGE_SETTING_KEY];
   const accountLanguage = typeof storedLanguage === "string" ? storedLanguage.trim() : "";
