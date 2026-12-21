@@ -30,7 +30,7 @@ final class VaultPINTests: XCTestCase {
         let field = app.secureTextFields["vault-pin"].firstMatch
         let allow = app.buttons["Allow for 15 min"].firstMatch
         XCTAssertTrue(app.staticTexts["PUBLISHER_LOGIN"].firstMatch.exists)
-        XCTAssertTrue(app.buttons["Reject"].firstMatch.isEnabled)
+        XCTAssertTrue(app.buttons["vault-reject"].firstMatch.isEnabled)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         XCTAssertFalse(allow.isEnabled)
         field.tap()
@@ -53,7 +53,7 @@ final class VaultPINTests: XCTestCase {
     @MainActor
     func testRejectWithoutEnteringAPIN() {
         let app = openCard()
-        app.buttons["Reject"].firstMatch.tap()
+        app.buttons["vault-reject"].firstMatch.tap()
         XCTAssertTrue(app.secureTextFields["vault-pin"].firstMatch.waitForNonExistence(timeout: 6))
         XCTAssertFalse(app.keyboards.firstMatch.exists)
     }
