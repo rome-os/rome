@@ -428,13 +428,15 @@ private fun ViewerPage(
             if (src != null) {
                 key(src, attempt) {
                     AsyncImage(
-                        model = remember(src) {
+                        model = remember(src, attempt) {
                             ImageRequest.Builder(context).data(src).size(maxPixels).apply {
-                                // A file that can change at its address: never what an earlier opening kept.
-                                // Keys, not a disabled disk cache, so Coil still streams a large original to disk.
+                                // A file that can change at its address: never what an earlier opening kept,
+                                // nor a 404 an earlier try cached, so Try again asks again. Keys, not a disabled
+                                // disk cache, so Coil still streams a large original to disk.
                                 picture.session?.let { session ->
-                                    memoryCacheKey("$src#$session")
-                                    diskCacheKey("$src#$session")
+                                    val key = "$src#$session#$attempt"
+                                    memoryCacheKey(key)
+                                    diskCacheKey(key)
                                 }
                             }.build()
                         },
