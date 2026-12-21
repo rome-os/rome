@@ -578,7 +578,7 @@ describe("send_message preview", () => {
       fields: [{ label: "Channel", value: "WhatsApp" }],
     });
     expect(action.preview!({ platform: "email", to: "a@b.com", text: "hi" })).toMatchObject({
-      fields: [{ label: "Channel", value: "Email" }],
+      fields: [{ label: "Channel", value: "Rome Email" }],
     });
     expect(action.preview!({ platform: "agents", to: "Atlas", text: "hi" })).toMatchObject({
       fields: [
