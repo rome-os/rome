@@ -430,7 +430,7 @@ describe.each([
     expect(await storedAccessToken(ledger, conn.id)).toBe("shpat_new");
   });
 
-  it("breaks a still-valid grant when the platform refuses an early refresh", async () => {
+  it("keeps a still-valid grant when an early refresh fails, so the next pass can retry", async () => {
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
       throw new Error("Rome Cloud unavailable");
@@ -440,7 +440,8 @@ describe.each([
     await registry.renewExpiring(10 * 60_000);
 
     expect(refresh).toHaveBeenCalled();
-    expect(conn.auth.grants()[grant]).toBe("degraded");
+    expect(conn.auth.grants()[grant]).toBe("authorized");
+    expect(await storedAccessToken(ledger, conn.id)).toBe("shpat_old");
   });
 
   it("keeps an expired grant when Rome Cloud can't answer, and renews it on a later pass", async () => {

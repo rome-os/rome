@@ -388,6 +388,87 @@ describe("Scenario 13 — kit.persist write-through", () => {
     }
   });
 
+  /** A registry whose talker hands each build's kit to `kits`. */
+  async function persistingRegistry(ledger: ReturnType<typeof makeLedger>["ledger"]) {
+    const kits: import("./types.js").RuntimeKit[] = [];
+    const { descriptor } = makePasteTalk();
+    const build = descriptor.capabilities.talker!.build.bind(descriptor.capabilities.talker!);
+    descriptor.capabilities.talker = {
+      ...descriptor.capabilities.talker!,
+      build(cred, kit) {
+        kits.push(kit);
+        return build(cred, kit);
+      },
+    };
+    const registry = new ConnectionRegistry({
+      repository: ledger,
+      backoff: { baseMs: 1, maxMs: 1 },
+    });
+    registry.register(descriptor);
+    const conn = await registry.connect("fake-telegram");
+    const give = (token: string) =>
+      registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+        material: { token },
+        expiresAt: "never",
+      });
+    const stored = async () => (await ledger.grantOf(conn.id))?.credential?.material;
+    return { registry, conn, kits, give, stored };
+  }
+
+  it("drops material a capability rotates on a credential a new grant replaced", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { kits, give, stored } = await persistingRegistry(ledger);
+      await give("first");
+      await give("second");
+      expect(kits).toHaveLength(2);
+
+      await kits[0].persist({ token: "rotated-first" });
+
+      expect(await stored()).toEqual({ kind: "inline", record: { token: "second" } });
+      // The capability built next uses the new grant's credential.
+      await kits[1].persist({ token: "rotated-second" });
+      expect(await stored()).toEqual({ kind: "inline", record: { token: "rotated-second" } });
+    } finally {
+      close();
+    }
+  });
+
+  it("keeps a new grant when a rotation's save waits while the grant lands", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { kits, give, stored, conn } = await persistingRegistry(ledger);
+      await give("first");
+      const update = ledger.update.bind(ledger);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let gated = true;
+      ledger.update = async (...args: Parameters<typeof update>) => {
+        if (gated) {
+          gated = false;
+          await gate;
+        }
+        return update(...args);
+      };
+
+      const rotation = kits[0].persist({ token: "rotated-first" });
+      await give("second");
+      release();
+      await rotation;
+
+      expect(await stored()).toEqual({ kind: "inline", record: { token: "second" } });
+      expect(conn.auth.grants().bot).toBe("authorized");
+      // The grant in memory still holds the new credential: the next save
+      // from its capability lands.
+      await kits[1].persist({ token: "rotated-second" });
+      expect(await stored()).toEqual({ kind: "inline", record: { token: "rotated-second" } });
+    } finally {
+      close();
+    }
+  });
+
   it("next build after kit.persist sees new material", async () => {
     const { ledger, close } = makeLedger();
     try {
@@ -745,6 +826,48 @@ describe("custody follows grant state", () => {
           profile: { login: "octocat", teamId: "T1" },
         },
       ]);
+      expect(custody.clears).toBe(0);
+    } finally {
+      close();
+    }
+  });
+
+  // github and github_app share custody artifacts; at boot, removing a
+  // leftover unconnected row must not clear the ones the other kind holds.
+  it("leaves custody alone when removing a connection that holds no grant", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { descriptor, custody } = makeCustodyGrant();
+      const registry = new ConnectionRegistry({
+        repository: ledger,
+        backoff: { baseMs: 1, maxMs: 1 },
+      });
+      registry.register(descriptor);
+      const conn = await registry.connect("fake-oauth-provider");
+
+      await registry.remove(conn.id);
+
+      expect(custody.clears).toBe(0);
+    } finally {
+      close();
+    }
+  });
+
+  it("refuses to revoke a grant the connection does not have, leaving its grant", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const { descriptor, custody, userCredential } = makeCustodyGrant();
+      const registry = new ConnectionRegistry({
+        repository: ledger,
+        backoff: { baseMs: 1, maxMs: 1 },
+      });
+      registry.register(descriptor);
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+
+      await expect(conn.auth.revoke("bot")).rejects.toThrow('has no grant "bot"');
+
+      expect(conn.auth.grants().user).toBe("authorized");
       expect(custody.clears).toBe(0);
     } finally {
       close();
@@ -1545,7 +1668,7 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  it("keeps the connection as it was when the delete fails after taking access back", async () => {
+  it("keeps a connection whose access it took back broken and stopped when the delete fails", async () => {
     const { ledger, close } = makeLedger();
     const { descriptor, userCredential } = makeCustodyGrant();
     let builds = 0;
@@ -1576,11 +1699,10 @@ describe("disconnect takes back access at the platform", () => {
 
       await expect(registry.disconnect(conn.id)).rejects.toThrow("disk full");
 
-      // Nothing was saved, so nothing changed: the capability starts again,
-      // and its first use, refused by the platform, breaks the grant.
-      expect(registry.find("fake-oauth-provider")).toHaveLength(1);
-      expect(conn.auth.grants().user).toBe("authorized");
-      expect(builds).toBe(2);
+      // The platform no longer honours the credential, so nothing uses it.
+      expect(builds).toBe(1);
+      expect(conn.isUnlocked("chat")).toBe(false);
+      expect(conn.auth.grants().user).not.toBe("authorized");
       // The guardian can disconnect again.
       ledger.remove = remove;
       await registry.disconnect(conn.id);

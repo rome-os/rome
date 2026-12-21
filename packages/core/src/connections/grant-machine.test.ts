@@ -16,6 +16,8 @@ const working: GrantStatus = { tag: "working", cred, gen: 1, renewedAfterRejecti
 const renewedOnce: GrantStatus = { ...working, renewedAfterRejection: true };
 const renewing: GrantStatus = { ...working, tag: "renewing", because: "due", task: 2 };
 const FRESH = 9;
+const beforeExpiry = new Date(5_000);
+const afterExpiry = new Date(20_000);
 
 describe("decide: a grant", () => {
   it.each([
@@ -48,11 +50,21 @@ describe("decide: revoke and remove", () => {
     });
   });
 
-  it.each([unauthorized, working, renewing, broken])("removes from %o", (from) => {
+  it.each([working, renewing])("removes a held grant and clears its custody: %o", (from) => {
     expect(decide(from, { type: "remove" }, FRESH)).toEqual({
       write: { kind: "removed", inTx: undefined },
       next: unauthorized,
       after: [{ do: "teardown" }, { do: "clearCustody" }],
+    });
+  });
+
+  // Custody artifacts another kind shares (github and github_app) belong to
+  // whichever grant holds a credential.
+  it.each([unauthorized, broken])("removes %o without touching custody", (from) => {
+    expect(decide(from, { type: "remove" }, FRESH)).toEqual({
+      write: { kind: "removed", inTx: undefined },
+      next: unauthorized,
+      after: [{ do: "teardown" }],
     });
   });
 });
@@ -127,6 +139,7 @@ describe("decide: a renewal's answer", () => {
     type: "renewal",
     task: 2,
     answer: { kind: "renewed", credential: renewedCred },
+    now: beforeExpiry,
   });
 
   it("saves and uses a renewed credential", () => {
@@ -145,14 +158,32 @@ describe("decide: a renewal's answer", () => {
   it.each([
     { kind: "fix" as const },
     { kind: "threw" as const, error: new Error("invalid_grant") },
-  ])("breaks the grant when the platform refuses: %o", (refusal) => {
-    const step = decide(renewing, { type: "renewal", task: 2, answer: refusal }, FRESH);
-    expect(step).toMatchObject({ write: { kind: "broken" }, next: broken });
+  ])("breaks the grant when a renewal is refused: %o", (refusal) => {
+    const timedOut = { type: "renewal" as const, task: 2, answer: refusal, now: afterExpiry };
+    expect(decide(renewing, timedOut, FRESH)).toMatchObject({
+      write: { kind: "broken" },
+      next: broken,
+    });
+    const afterRejection = { ...renewing, because: "rejected" as const };
+    const early = { ...timedOut, now: beforeExpiry };
+    expect(decide(afterRejection, early, FRESH)).toMatchObject({
+      write: { kind: "broken" },
+      next: broken,
+    });
+  });
+
+  it.each([
+    { kind: "fix" as const },
+    { kind: "threw" as const, error: new Error("no refresh token") },
+  ])("keeps a credential no use rejected until it expires when an early renewal is refused: %o", (refusal) => {
+    const early = { type: "renewal" as const, task: 2, answer: refusal, now: beforeExpiry };
+    expect(decide(renewing, early, FRESH)).toEqual({ next: working, after: [] });
   });
 
   it("keeps the credential when the renewer could not ask", () => {
     const unavailable = { kind: "unavailable" as const, error: new Error("offline") };
-    expect(decide(renewing, { type: "renewal", task: 2, answer: unavailable }, FRESH)).toEqual({
+    const message = { type: "renewal" as const, task: 2, answer: unavailable, now: afterExpiry };
+    expect(decide(renewing, message, FRESH)).toEqual({
       next: working,
       after: [],
     });
@@ -168,11 +199,27 @@ describe("decide: a renewal's answer", () => {
 describe("decide: rotated material and stop", () => {
   it("saves rotated material and keeps the credential's name", () => {
     const material = { token: "rotated" };
-    expect(decide(renewing, { type: "rotated", material }, FRESH)).toEqual({
-      write: { kind: "material", cred: { material, expiresAt: cred.expiresAt } },
+    expect(decide(renewing, { type: "rotated", gen: 1, material }, FRESH)).toEqual({
+      write: { kind: "material", cred: { material, expiresAt: cred.expiresAt }, over: cred },
       next: { ...renewing, cred: { material, expiresAt: cred.expiresAt } },
       after: [],
     });
+  });
+
+  it("drops material rotated on a credential since replaced", () => {
+    const material = { token: "rotated" };
+    expect(decide(working, { type: "rotated", gen: 0, material }, FRESH)).toBeNull();
+    expect(decide(unauthorized, { type: "rotated", gen: 1, material }, FRESH)).toBeNull();
+    expect(decide(broken, { type: "rotated", gen: 1, material }, FRESH)).toBeNull();
+  });
+
+  it("breaks a grant whose access was taken back but whose removal failed", () => {
+    expect(decide(working, { type: "takenBack" }, FRESH)).toEqual({
+      write: { kind: "broken", reason: "access was taken back, but the disconnect was not saved" },
+      next: broken,
+      after: [{ do: "reconcile" }, { do: "clearCustody" }],
+    });
+    expect(decide(unauthorized, { type: "takenBack" }, FRESH)).toBeNull();
   });
 
   it("ends a running renewal at a stop, keeping the grant", () => {

@@ -40,8 +40,9 @@ export type GrantMessage =
   | { type: "remove"; inTx?: (tx: DrizzleTx) => void }
   | { type: "tick"; now: Date; withinMs: number }
   | { type: "rejected"; gen: number; reason: string }
-  | { type: "renewal"; task: number; answer: RenewAnswer }
-  | { type: "rotated"; material: SecretRecord }
+  | { type: "renewal"; task: number; answer: RenewAnswer; now: Date }
+  | { type: "rotated"; gen: number; material: SecretRecord }
+  | { type: "takenBack" }
   | { type: "stop" };
 
 /** The durable change a step makes, before the state changes. */
@@ -51,7 +52,7 @@ export type GrantWrite =
   | { kind: "broken"; reason: string }
   | { kind: "revoked"; inTx?: (tx: DrizzleTx) => void }
   | { kind: "removed"; inTx?: (tx: DrizzleTx) => void }
-  | { kind: "material"; cred: Credential };
+  | { kind: "material"; cred: Credential; over: Credential };
 
 /** What follows the state change. `reconcile` starts, restarts or stops the
  *  capabilities to match the state; `teardown` stops them for good. */
@@ -96,7 +97,10 @@ export function decide(status: GrantStatus, message: GrantMessage, fresh: number
       return {
         write: { kind: "removed", inTx: message.inTx },
         next: { tag: "unauthorized" },
-        after: [{ do: "teardown" }, { do: "clearCustody" }],
+        // Only a held credential has custody artifacts. Another kind may
+        // share them (github and github_app), so a grant holding none
+        // leaves them alone.
+        after: holds(status) ? [{ do: "teardown" }, { do: "clearCustody" }] : [{ do: "teardown" }],
       };
     case "tick": {
       if (status.tag !== "working" || !due(status.cred, message.now, message.withinMs)) return null;
@@ -131,7 +135,12 @@ export function decide(status: GrantStatus, message: GrantMessage, fresh: number
         case "fix":
         case "threw": {
           // A renewer answers `RenewalUnavailable` when it could not ask;
-          // anything else it throws is the platform's refusal.
+          // anything else it throws is a refusal. A renewal ahead of expiry
+          // can be refused with no platform asked (no refresh token), so a
+          // credential no use rejected is kept until it expires.
+          if (status.because === "due" && !expired(status.cred, message.now)) {
+            return { next: working(status), after: [] };
+          }
           const why = answer.kind === "fix" ? "answered fix" : `threw: ${errMsg(answer.error)}`;
           const what = status.because === "rejected" ? "credential rejected, and renew" : "renew";
           return breaks(`${what} ${why}`);
@@ -144,13 +153,34 @@ export function decide(status: GrantStatus, message: GrantMessage, fresh: number
       return null;
     }
     case "rotated": {
-      if (status.tag !== "working" && status.tag !== "renewing") return null;
+      // Material from a capability built on an older credential is dropped.
+      if (!holds(status) || message.gen !== status.gen) return null;
       const cred: Credential = { material: message.material, expiresAt: status.cred.expiresAt };
-      return { write: { kind: "material", cred }, next: { ...status, cred }, after: [] };
+      return {
+        write: { kind: "material", cred, over: status.cred },
+        next: { ...status, cred },
+        after: [],
+      };
     }
+    case "takenBack":
+      // The platform no longer honours the credential, but the connection
+      // was not deleted: it stays, broken, so the guardian can disconnect
+      // again.
+      if (status.tag === "unauthorized") return null;
+      return breaks("access was taken back, but the disconnect was not saved");
     case "stop":
       return status.tag === "renewing" ? { next: working(status), after: [] } : null;
   }
+}
+
+function holds(
+  status: GrantStatus,
+): status is Extract<GrantStatus, { tag: "working" } | { tag: "renewing" }> {
+  return status.tag === "working" || status.tag === "renewing";
+}
+
+function expired(cred: Credential, now: Date): boolean {
+  return due(cred, now, 0);
 }
 
 /** The state a grant read from the store starts in: a held credential is

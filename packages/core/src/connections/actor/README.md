@@ -39,15 +39,19 @@ Not yet as B2 says: a disconnect that takes access back calls the platform insid
 |---|---|---|---|---|
 | Grant | → working | → working | cancel renewal → working | → working |
 | Revoke | nothing | → unauthorized | cancel → unauthorized | → unauthorized |
-| Remove | the connection leaves the registry, from any state | | | |
+| Remove | leaves the registry | leaves, custody cleared | leaves, custody cleared | leaves the registry |
 | Renewal pass | drop | due: → renewing (due) | drop | drop |
 | Credential rejected (gen) | drop | stale gen: drop; renewed after a rejection: → broken; else → renewing (rejected) | stale gen: drop; renewed after a rejection: → broken; else the running renewal answers it | drop |
-| Renewal answer (task) | drop | drop | other task: drop; renewed: → working on it; refused (`needs-fix` or a throw): → broken; `RenewalUnavailable`: → working, kept | drop |
-| Rotated material | drop | save it, same state | save it, same state | drop |
+| Renewal answer (task) | drop | drop | other task: drop; renewed: → working on it; refused (`needs-fix` or a throw): → broken, but a timed renewal of a credential not yet expired → working, kept; `RenewalUnavailable`: → working, kept | drop |
+| Rotated material (gen) | drop | stale gen: drop; else save it over its credential, same state | as working | drop |
+| Taken back, delete failed | drop | → broken | → broken | → broken |
 | Stop | | | → working, renewal cancelled | |
 
 - **The state is held by nobody else.** A credential's `gen` names it; a capability built on it reports a rejection with that `gen`, so a report about a replaced credential is dropped without asking whether the capability is still live.
 - **A load asks no platform.** A held credential starts as working even once expired; a use or the next renewal pass finds out.
 - **One renewal per rejection.** A credential a rejection renewed is broken by the next rejection.
+- **A timed renewal breaks nothing early.** A renewer can refuse with no platform asked (no refresh token), so a credential no use rejected is kept until it expires.
+- **Custody belongs to the grant that holds a credential.** Two kinds may share the artifacts (github and github_app), so removing a grant that holds none leaves them alone.
+- **Rotated material is the one message outside a turn.** A capability saves it while it stops, which can be while a turn waits for that stop (a disconnect, a shutdown's last flush), so a turn would deadlock it. It is saved only over the credential it rotated, checked in the store's transaction, and the state in memory changes only if that credential is still current; rotations save one at a time.
 - **A renewal pass waits for no platform.** The timer sends the pass and schedules the next one; a connection already renewing ignores it.
 - **A cancelled renewal lets its waiters go at once,** and its answer is dropped before it reaches the actor. Once the platform has answered there is nothing to cancel: applying the answer is a turn like any other.

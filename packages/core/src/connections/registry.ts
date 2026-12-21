@@ -922,6 +922,8 @@ class ConnectionImpl implements Connection {
   private grantStatus: GrantStatus = { tag: "unauthorized" };
   /** A count {@link decide} takes fresh numbers from. */
   private seq = 0;
+  /** Rotated material saves one at a time, each over the last. */
+  private rotations: Promise<unknown> = Promise.resolve();
   /** The renewals running beside the mailbox, by task. */
   private readonly renewals = new Map<number, RenewalTask>();
 
@@ -1033,7 +1035,7 @@ class ConnectionImpl implements Connection {
    *  runs it in order: the write, then the new state, then what follows.
    *  Leaving a renewal cancels it. A failed write throws with nothing
    *  changed; a failure after the write is logged, since the change is kept.
-   *  Runs in a turn of the group, except at load and for rotated material. */
+   *  Runs in a turn of the group, or at load. */
   async handle(message: GrantMessage): Promise<void> {
     const decision = decide(this.grantStatus, message, ++this.seq);
     if (decision === null) return;
@@ -1059,20 +1061,30 @@ class ConnectionImpl implements Connection {
     }
   }
 
-  private async write(write: GrantWrite): Promise<void> {
+  /** False only for material whose credential was replaced first. */
+  private async write(write: GrantWrite): Promise<boolean> {
     const connection = { id: this.id, connectionKind: this.connectionKind };
     switch (write.kind) {
       case "grant":
         write.commit();
-        return;
+        return true;
       case "renewed":
         await this.replaceGrant((current) =>
           renewedGrant(current, write.cred, this.registry.now()),
         );
-        return;
-      case "material":
-        await this.replaceGrant((current) => ({ ...current, credential: toPersisted(write.cred) }));
-        return;
+        return true;
+      case "material": {
+        // Saved only over the credential it rotated: a turn may have
+        // replaced that one while this waited for the store.
+        const over = JSON.stringify(toPersisted(write.over));
+        let saved = false;
+        await this.replaceGrant((current) => {
+          if (JSON.stringify(current.credential) !== over) return current;
+          saved = true;
+          return { ...current, credential: toPersisted(write.cred) };
+        });
+        return saved;
+      }
       case "broken":
         await this.store.update(
           this.id,
@@ -1083,7 +1095,7 @@ class ConnectionImpl implements Connection {
           (tx) => this.registry.raise(tx, { kind: "broken", connection, reason: write.reason }),
         );
         this.log.warn("grant degraded", { connectionId: this.id, reason: write.reason });
-        return;
+        return true;
       case "revoked":
         await this.store.update(
           this.id,
@@ -1093,14 +1105,14 @@ class ConnectionImpl implements Connection {
             write.inTx?.(tx);
           },
         );
-        return;
+        return true;
       case "removed":
         this.store.transaction((tx) => {
           this.store.remove(tx, this.id);
           this.registry.raise(tx, { kind: "disconnected", connection });
           write.inTx?.(tx);
         });
-        return;
+        return true;
     }
   }
 
@@ -1154,7 +1166,12 @@ class ConnectionImpl implements Connection {
         if (cancelled) return;
         return this.registry.inGroupTurn(this.connectionKind, async () => {
           try {
-            await this.handle({ type: "renewal", task, answer: settled });
+            await this.handle({
+              type: "renewal",
+              task,
+              answer: settled,
+              now: this.registry.now(),
+            });
           } catch (error) {
             // The answer could not be saved, so it counts as no answer: the
             // grant keeps its credential and a later renewal tries again.
@@ -1162,7 +1179,12 @@ class ConnectionImpl implements Connection {
               connectionId: this.id,
               error: errMsg(error),
             });
-            await this.handle({ type: "renewal", task, answer: { kind: "unavailable", error } });
+            await this.handle({
+              type: "renewal",
+              task,
+              answer: { kind: "unavailable", error },
+              now: this.registry.now(),
+            });
           }
         });
       })
@@ -1175,7 +1197,10 @@ class ConnectionImpl implements Connection {
       done: Promise.race([applied, released]),
       cancel: () => {
         cancelled = true;
-        if (!answered) letGo();
+        if (answered) return;
+        // A platform that never answers never settles `applied`.
+        this.renewals.delete(task);
+        letGo();
       },
     });
   }
@@ -1340,13 +1365,14 @@ class ConnectionImpl implements Connection {
       });
       return;
     }
-    const kit = this.makeKit();
+    const status = this.grantStatus;
+    const gen = status.tag === "working" || status.tag === "renewing" ? status.gen : 0;
+    const kit = this.makeKit(gen);
     const capDef = this.descriptor.capabilities[slot.kind];
     if (!capDef) return;
     const instance = capDef.build(cred, kit);
-    const status = this.grantStatus;
     const epoch: Epoch = {
-      gen: status.tag === "working" || status.tag === "renewing" ? status.gen : 0,
+      gen,
       instance,
       dead: false,
       backoffGen: 0,
@@ -1596,22 +1622,39 @@ class ConnectionImpl implements Connection {
 
   /** The kit a capability's build() gets. persist writes the connection's one
    *  grant. */
-  private makeKit(): RuntimeKit {
+  private makeKit(gen: number): RuntimeKit {
     return {
       connectionId: this.id,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
-      persist: (material: SecretRecord) => this.persistMaterial(material),
+      persist: (material: SecretRecord) => this.persistMaterial(gen, material),
     };
   }
 
-  /** Write-through custody: save rotated credential material in place, and
-   *  use it for the NEXT build. No epoch rebuild, no state change, no
-   *  onUnlocked. Store first: a failed write throws with the prior material
-   *  kept. Runs outside a turn: a capability saves while it runs, which may
-   *  be while a disconnect's turn waits for it to stop. */
-  private persistMaterial(material: SecretRecord): Promise<void> {
-    return this.handle({ type: "rotated", material });
+  /** Write-through custody: save material a capability built on credential
+   *  `gen` rotated, in place, and use it for the NEXT build. No epoch
+   *  rebuild, no onUnlocked. Store first: a failed write throws with the
+   *  prior material kept. Material for a credential since replaced is
+   *  dropped. Runs outside a turn: a capability saves while it stops, which
+   *  may be while a turn waits for it (a disconnect, or a stop at shutdown
+   *  that flushes the last rotation). */
+  private persistMaterial(gen: number, material: SecretRecord): Promise<void> {
+    const saved = this.rotations.then(() => this.rotate(gen, material));
+    this.rotations = saved.catch(() => {});
+    return saved;
+  }
+
+  /** {@link handle} for rotated material, which arrives outside a turn: a
+   *  turn may change the state while the material is written, and the
+   *  turn's state stands. */
+  private async rotate(gen: number, material: SecretRecord): Promise<void> {
+    const decision = decide(this.grantStatus, { type: "rotated", gen, material }, ++this.seq);
+    if (decision?.write?.kind !== "material") return;
+    if (!(await this.write(decision.write))) return;
+    const now = this.grantStatus;
+    if ((now.tag === "working" || now.tag === "renewing") && now.gen === gen) {
+      this.grantStatus = { ...now, cred: decision.write.cred };
+    }
   }
 
   /** Materialize a grant's custody artifacts (token files, shell auth) from its
@@ -1672,7 +1715,10 @@ class ConnectionImpl implements Connection {
     return this.handle({ type: "grant", cred, commit });
   }
 
-  revoke(_grant: GrantName, opts: { inTx?: (tx: DrizzleTx) => void } = {}): Promise<void> {
+  revoke(grant: GrantName, opts: { inTx?: (tx: DrizzleTx) => void } = {}): Promise<void> {
+    if (grant !== this.descriptor.grant) {
+      return Promise.reject(new Error(`connection "${this.id}" has no grant "${grant}"`));
+    }
     return this.registry.inGroupTurn(this.connectionKind, async () => {
       // A disconnect or removal that ran while this waited ended it.
       if (!this.registry.holds(this)) throw new Error(`unknown connection "${this.id}"`);
@@ -1731,12 +1777,29 @@ class ConnectionImpl implements Connection {
     try {
       await this.removeInTurn();
     } catch (err) {
-      // Nothing changed: the capabilities start again. If the platform took
-      // the access back, their first use is refused and the grant breaks.
-      this.reconcile(this.descriptor.grant);
+      if (failed === null) await this.keepBrokenAfterTakeBack();
+      else this.reconcile(this.descriptor.grant);
       throw err;
     }
     return notTakenBack;
+  }
+
+  /** After a take-back that worked and a delete that failed: the platform no
+   *  longer honours the credential, so the capabilities stay stopped (a
+   *  restart would register with the platform again) and the grant reads
+   *  broken. If even that write fails, the grant is broken in memory: the
+   *  platform, not the store, is the newer fact here. */
+  private async keepBrokenAfterTakeBack(): Promise<void> {
+    try {
+      await this.handle({ type: "takenBack" });
+    } catch (err) {
+      this.log.warn("could not mark a taken-back grant broken", {
+        connectionId: this.id,
+        error: errMsg(err),
+      });
+      this.runningRenewal()?.cancel();
+      this.grantStatus = { tag: "broken" };
+    }
   }
 
   /** Null when the kind took back the access or holds nothing to take back;
@@ -1873,7 +1936,7 @@ class ConnectionImpl implements Connection {
     try {
       const capDef = this.descriptor.capabilities[slot.kind];
       if (!capDef) return;
-      const kit = this.makeKit();
+      const kit = this.makeKit(epoch.gen);
       // Read the CURRENT live credential, not the frozen epoch.creds: kit.persist
       // replaces the live credential in place (no epoch rebuild), so a backoff
       // rebuild must pick up the post-persist material — otherwise write-through
