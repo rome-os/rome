@@ -4449,6 +4449,36 @@ describe("AgentRunner", () => {
         ]);
       });
 
+      it("logs each compaction the provider reports, with the context before and after it", async () => {
+        const provider = threadedProvider(1);
+        provider["responses"][0] = [
+          {
+            type: "model_context_compacted",
+            beforeTokens: 380_000,
+            afterTokens: 42_000,
+          } as unknown as AgentEvent,
+          { type: "model_context_compacted", beforeTokens: 390_000 } as unknown as AgentEvent,
+          { type: "result", content: "ok" },
+        ];
+        const log = { info: rs.fn(), warn: rs.fn(), error: rs.fn() };
+        const runner = renewingRunner(provider, undefined, { log });
+        await collectMessages(
+          runner.run({ agentName: "test-renewing", prompt: "one", channelThreadKey: key }),
+        );
+
+        const compacted = log.info.mock.calls.filter(
+          ([message]) => message === "provider_session.compacted",
+        );
+        expect(compacted).toHaveLength(2);
+        expect(compacted[0]![1]).toMatchObject({
+          agentName: "core:test-renewing",
+          beforeTokens: 380_000,
+          afterTokens: 42_000,
+        });
+        expect(compacted[1]![1]).toMatchObject({ beforeTokens: 390_000 });
+        expect(compacted[1]![1]).not.toHaveProperty("afterTokens");
+      });
+
       it("sends a device folder's rules file on the thread's first turn and again after a compaction", async () => {
         const provider = threadedProvider(4);
         const result = (usedTokens: number) => ({

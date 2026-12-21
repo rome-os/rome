@@ -2362,8 +2362,8 @@ interface TurnSink {
   carriesHandoff?: boolean;
   /** The headers the thread has read once this turn returns a result. */
   sentHeaders?: Map<string, string>;
-  /** The provider compacted the thread while the turn ran. */
-  contextCompacted?: boolean;
+  /** How many times the provider compacted the thread while the turn ran. */
+  contextCompactions?: number;
   /** The turn carries a device folder's rules file that a compaction dropped. */
   carriesDeviceRules?: boolean;
   /** Prompt that opened the turn; carried on the turn_start event. */
@@ -3074,7 +3074,16 @@ class AgentSessionImpl implements AgentSession {
           continue;
         }
         if (event.type === "model_context_compacted") {
-          sink.contextCompacted = true;
+          sink.contextCompactions = (sink.contextCompactions ?? 0) + 1;
+          this.log.info("provider_session.compacted", {
+            sessionId: this.sessionId,
+            agentName: this.key.agentName,
+            turnId: sink.turnId,
+            provider: session.providerId,
+            model: session.model,
+            ...(event.beforeTokens !== undefined ? { beforeTokens: event.beforeTokens } : {}),
+            ...(event.afterTokens !== undefined ? { afterTokens: event.afterTokens } : {}),
+          });
           continue;
         }
         const { msg, reasoningEffort, position } = splitProviderFacts(event);
@@ -3217,7 +3226,7 @@ class AgentSessionImpl implements AgentSession {
               used !== undefined &&
               this.lastContextTokens !== undefined &&
               used < this.lastContextTokens;
-            if (sink.contextCompacted || shrank) {
+            if (sink.contextCompactions || shrank) {
               this.sentHeaders = new Map();
               this.deviceRulesDropped = true;
             }
@@ -3472,6 +3481,9 @@ class AgentSessionImpl implements AgentSession {
           isSubagent: this.isSubagent,
           hit: (u.cacheReadTokens ?? 0) > 0,
         });
+      }
+      if (sink.contextCompactions) {
+        modelSpan.setAttribute("context_compactions", sink.contextCompactions);
       }
       if (outbound.type === "error") {
         modelSpan.setStatus({ code: SpanStatusCode.ERROR, message: outbound.error });

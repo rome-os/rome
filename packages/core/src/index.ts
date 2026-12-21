@@ -1336,11 +1336,16 @@ async function main() {
   codexLoginChoice.onCreditsChanged(() => {
     void defaultProviders.reconcile().catch(() => undefined);
   });
-  const anthropicProvider = new AnthropicProvider({ settingsRepo, account: claudeAccount });
+  const anthropicProvider = new AnthropicProvider({
+    settingsRepo,
+    account: claudeAccount,
+    autoCompactWindowTokens: config.autoCompactWindowTokens,
+  });
   const codexProvider = new CodexAppServerProvider({
     appServerManager: codexAppServerManager,
     account: codexAccountService,
     warmup: false,
+    autoCompactTokenLimit: config.autoCompactWindowTokens,
     loginKind: () => codexLoginKind(codexAccountService.login(), modelAccounts.read().openai),
   });
   const modelResolver = createModelResolver({
