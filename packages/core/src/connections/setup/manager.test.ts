@@ -15,6 +15,7 @@ import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { makePasteTalk } from "../test-fixtures.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { NoSetupError, SetupManager, SetupRefusedError, type SetupRegistry } from "./manager.js";
+import { startConnectionSetup } from "./start.js";
 import type { SetupFn } from "./types.js";
 
 /** A stand-in transaction handle for the fake registry's `giveGrant` participant. */
@@ -87,7 +88,11 @@ function fakeRegistry(setup: SetupFn | undefined, seed: Connection[] = []) {
   const disconnecting = new Set<string>();
   const registry: SetupRegistry = {
     getDescriptor: () => descriptor,
-    takesSetup: (id) => connected.some((c) => c.id === id) && !disconnecting.has(id),
+    admitSetup: async ({ connectionId }) => {
+      if (!connectionId) return "admitted";
+      if (disconnecting.has(connectionId)) return "disconnecting";
+      return connected.some((c) => c.id === connectionId) ? "admitted" : "gone";
+    },
     inGroup: (_kind, work) => {
       const turn = turns.then(work);
       turns = turn.catch(() => {});
@@ -474,26 +479,53 @@ describe("SetupManager", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    let enqueued!: () => void;
-    const granted = new Promise<void>((resolve) => {
-      enqueued = resolve;
-    });
+    // The join is posted while the setup commits, before its grant's turn.
+    let joined!: ReturnType<SetupManager["start"]>;
     const giveGrant = registry.giveGrant;
     registry.giveGrant = (...args) => {
       void registry.inGroup("discord", () => gate);
-      const connection = giveGrant(...args);
-      enqueued();
-      return connection;
+      joined = mgr.start(PLACEHOLDER, "bot");
+      return giveGrant(...args);
     };
     void mgr.provideInput(started.cid, { token: "abc" });
-    await granted;
-    const joined = mgr.start(PLACEHOLDER, "bot");
+    await rs.waitFor(() => expect(joined).toBeDefined());
     release();
     expect(await joined).toMatchObject({
       cid: started.cid,
       reattached: true,
       state: { status: "done" },
     });
+  });
+
+  it("answers a join during a grant after a failed step with how the grant ended", async () => {
+    const { registry } = fakeRegistry(async (interact, ctx) => {
+      const { token } = await interact.prompt({
+        fields: [{ name: "token", label: "Token", secret: true }],
+      });
+      // An optional lookup that fails, which the setup gets past.
+      await ctx
+        .step("look up a name", async () => Promise.reject(new Error("no name")))
+        .catch(() => {});
+      return { credential: { material: { token }, expiresAt: "never" } };
+    });
+    const mgr = new SetupManager({ registry });
+    const started = await mgr.start(PLACEHOLDER, "bot");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The join is posted while the setup commits, before its grant's turn.
+    let joined!: ReturnType<SetupManager["start"]>;
+    const giveGrant = registry.giveGrant;
+    registry.giveGrant = (...args) => {
+      void registry.inGroup("discord", () => gate);
+      joined = mgr.start(PLACEHOLDER, "bot");
+      return giveGrant(...args);
+    };
+    void mgr.provideInput(started.cid, { token: "abc" });
+    await rs.waitFor(() => expect(joined).toBeDefined());
+    release();
+    expect(await joined).toMatchObject({ cid: started.cid, state: { status: "done" } });
   });
 
   it("throws NoSetupError when the grant declares no setup", async () => {
@@ -504,6 +536,81 @@ describe("SetupManager", () => {
 });
 
 describe("SetupManager over the registry's mailbox", () => {
+  /** A registry with the paste-talk kind, whose setup asks for a token and
+   *  whose disconnect operation waits for `farewell`. */
+  function pasteRegistry(farewell: Promise<void> = Promise.resolve()) {
+    const db = createTestDb();
+    const { descriptor } = makePasteTalk();
+    const registry = new ConnectionRegistry({
+      repository: new DrizzleConnectionsRepository(db.db),
+    });
+    registry.register({
+      ...descriptor,
+      onDisconnect: () => farewell,
+      auth: {
+        ...descriptor.auth,
+        setup: async (interact) => {
+          const { token } = await interact.prompt({
+            fields: [{ name: "token", label: "T", secret: true }],
+          });
+          return { credential: { material: { token }, expiresAt: "never" } };
+        },
+      },
+    });
+    const mgr = new SetupManager({ registry });
+    const deps = { registry, manager: mgr, offered: async () => true };
+    return { db, registry, mgr, deps, kind: descriptor.connectionKind };
+  }
+
+  it("refuses a start by kind while the kind's account is being disconnected", async () => {
+    let release!: () => void;
+    const { db, registry, mgr, deps, kind } = pasteRegistry(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    try {
+      const first = await mgr.start({ connectionKind: kind }, "bot");
+      await mgr.provideInput(first.cid, { token: "abc" });
+      const [connection] = registry.find(kind);
+      const disconnected = registry.disconnect(connection!.id);
+      await rs.waitFor(() => expect(connection!.state()).toBeNull());
+      expect(await startConnectionSetup(deps, { idOrKind: kind, grant: "bot" })).toMatchObject({
+        status: "refused",
+        code: 409,
+      });
+      release();
+      await disconnected;
+    } finally {
+      db.close();
+    }
+  });
+
+  it("orders a rejoin through the start helper before a cancel posted after it", async () => {
+    const { db, registry, mgr, deps, kind } = pasteRegistry();
+    try {
+      const first = await mgr.start({ connectionKind: kind }, "bot");
+      await mgr.provideInput(first.cid, { token: "abc" });
+      const [connection] = registry.find(kind);
+      const request = { idOrKind: connection!.id, grant: "bot", startedBy: "guardian" };
+      const live = await startConnectionSetup(deps, request);
+      if (live.status !== "started") throw new Error("the reconnect did not start");
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const busy = registry.inGroup(kind, () => gate);
+      const rejoin = startConnectionSetup(deps, request);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const cancelled = mgr.cancel(live.started.cid)!;
+      release();
+      await Promise.all([busy, rejoin, cancelled]);
+      expect(mgr.activeFor(connection!.id, "bot")).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+
   it("writes nothing when a cancel is posted before the setup's grant", async () => {
     const db = createTestDb();
     try {

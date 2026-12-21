@@ -154,7 +154,7 @@ describe("WhatsApp setup discovery", () => {
       // so the setup never grants. Present only to satisfy SetupRegistry.
       giveGrant: async () => ({ id: "conn-wa" }) as unknown as Connection,
       inGroup: (_kind, work) => work(),
-      takesSetup: () => true,
+      admitSetup: async () => "admitted",
     };
   }
 

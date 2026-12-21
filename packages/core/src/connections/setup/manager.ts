@@ -48,9 +48,9 @@ export interface SetupRegistry {
   ): Promise<Connection>;
   /** Runs `work` as a turn of the mailbox of `connectionKind`'s group. */
   inGroup<T>(connectionKind: string, work: () => Promise<T>): Promise<T>;
-  /** In a turn: whether the connection `id` exists and is not being
-   *  disconnected. */
-  takesSetup(id: string): boolean;
+  /** In a turn: whether the connection a setup for `target` grants into
+   *  takes it, after removing an account a disconnect left behind. */
+  admitSetup(target: SetupTarget): Promise<"admitted" | "gone" | "disconnecting" | "stuck">;
 }
 
 export interface SetupManagerDeps {
@@ -85,10 +85,17 @@ export class NoSetupError extends Error {
   }
 }
 
-/** Raised when a start addresses a connection being disconnected, or gone. */
+const REFUSED = {
+  gone: "This account was disconnected. Connect it again from Connections.",
+  disconnecting: "This account is being disconnected. Connect it again once that finishes.",
+  stuck: "Rome could not clear this disconnected account. Restart Rome, then connect it again.",
+} as const;
+
+/** Raised when a start addresses a connection being disconnected, or one
+ *  a disconnect ended. */
 export class SetupRefusedError extends Error {
-  constructor() {
-    super("This account is being disconnected. Connect it again once that finishes.");
+  constructor(readonly why: "gone" | "disconnecting" | "stuck") {
+    super(REFUSED[why]);
     this.name = "SetupRefusedError";
   }
 }
@@ -195,15 +202,15 @@ export class SetupManager {
   }
 
   /** In a turn: join the live setup, or end it and install a fresh one. A
-   *  connection being disconnected, or gone, takes no setup. */
-  #startInTurn(
+   *  connection being disconnected, or one a disconnect ended, takes no
+   *  setup. */
+  async #startInTurn(
     target: SetupTarget,
     grant: string,
     opts: SetupStartOptions,
-  ): { managed: Managed; reattached: boolean } {
-    if (target.connectionId && !this.#deps.registry.takesSetup(target.connectionId)) {
-      throw new SetupRefusedError();
-    }
+  ): Promise<{ managed: Managed; reattached: boolean }> {
+    const admitted = await this.#deps.registry.admitSetup(target);
+    if (admitted !== "admitted") throw new SetupRefusedError(admitted);
     const key = keyOfTarget(target, grant);
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {

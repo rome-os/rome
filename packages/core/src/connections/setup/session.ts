@@ -150,10 +150,10 @@ export class SetupSession {
     return this.#resume("redirect", payload, asked);
   }
 
-  /** Cancel the setup: abort the signal (interrupting any in-flight
-   *  `ctx.step`) and reject a coroutine suspended at `prompt`/`redirect`, then
-   *  resolve once it has unwound to `cancelled`. No commit runs — zero durable
-   *  state. */
+  /** Cancel the setup: it ends now as `cancelled`, its signal aborted and a
+   *  `prompt`/`redirect` it waits at rejected; what the coroutine still does
+   *  changes nothing, and no commit runs. When its grant's turn already took
+   *  it, answers how that grant ended instead. */
   async cancel(): Promise<SetupState> {
     if (this.#terminal) return this.#state;
     // Its grant was taken first; the setup ends as that grant did.
@@ -270,9 +270,12 @@ export class SetupSession {
     // working snapshot) while the external event is awaited.
     this.#setState({ status: "presenting", view: this.#lastView ?? this.#workingView });
     this.#park();
-    const done = await raceAbort(this.#abort.signal, fn);
-    this.#parked = false;
-    return done;
+    try {
+      return await raceAbort(this.#abort.signal, fn);
+    } finally {
+      // Off the park whether the step answered or threw: the setup runs on.
+      this.#parked = false;
+    }
   }
 
   #terminate(state: SetupState): void {

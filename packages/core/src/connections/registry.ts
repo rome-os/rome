@@ -418,26 +418,6 @@ export class ConnectionRegistry {
     await this.store.settledFor(conn.connectionKind);
   }
 
-  /** Remove `id` when no grant connects it, as {@link remove} does, in one
-   *  turn with the check. Answers "kept" for a connection a grant still
-   *  connects, and "gone" once it is removed, now or by a disconnect that ran
-   *  first. */
-  async removeUnconnected(id: ConnectionId): Promise<"kept" | "gone"> {
-    const conn = this.connections.get(id);
-    if (!conn) return "gone";
-    const outcome = await this.command(conn.connectionKind, async () => {
-      const current = this.connections.get(id);
-      if (!current) return "gone";
-      if (!(await isUnconnectedAccount(this, current))) return "kept";
-      this.removeInTurn(current);
-      return "removed";
-    });
-    if (outcome === "kept") return outcome;
-    // Only a removal here changes the copies outside Rome.
-    if (outcome === "removed") await this.store.settledFor(conn.connectionKind);
-    return "gone";
-  }
-
   /** In a turn: delete `current` with no disconnect operation. */
   private removeInTurn(current: ConnectionImpl, inTx?: (tx: DrizzleTx) => void): void {
     const { id } = current;
@@ -517,11 +497,36 @@ export class ConnectionRegistry {
     return conn;
   }
 
-  /** In a turn: whether the connection `id` exists and is not being
-   *  disconnected, so a setup may connect into it. */
-  takesSetup(id: ConnectionId): boolean {
-    const conn = this.connections.get(id);
-    return conn !== undefined && conn.phase !== "disconnecting";
+  /** In the turn of a setup's start: whether the connection it would grant
+   *  into takes it. That is the connection `target` names, or for a start by
+   *  kind the kind's own; another account of a kind starts beside them. An
+   *  account a disconnect left behind is removed first, so a setup that names
+   *  it is refused: it connects again as a new account. "stuck" when that
+   *  removal fails. */
+  async admitSetup(target: {
+    connectionKind: string;
+    connectionId?: ConnectionId;
+    another?: boolean;
+  }): Promise<"admitted" | "gone" | "disconnecting" | "stuck"> {
+    if (!target.connectionId) {
+      if (target.another) return "admitted";
+      const own = this.find(target.connectionKind)[0] as ConnectionImpl | undefined;
+      return own?.phase === "disconnecting" ? "disconnecting" : "admitted";
+    }
+    const current = this.connections.get(target.connectionId);
+    if (!current) return "gone";
+    if (current.phase === "disconnecting") return "disconnecting";
+    if (!(await isUnconnectedAccount(this, current))) return "admitted";
+    try {
+      this.removeInTurn(current);
+    } catch (error) {
+      this.log.warn("could not remove a disconnected account before its setup", {
+        connectionId: current.id,
+        error: errMsg(error),
+      });
+      return "stuck";
+    }
+    return "gone";
   }
 
   /** Run `work` as a turn of the mailbox of `connectionKind`'s group, once
