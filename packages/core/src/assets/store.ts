@@ -24,6 +24,8 @@ export interface StoredAsset {
   path: string;
   url: string;
   size: number;
+  /** The real path of the file it copied, for a copy of a local file. */
+  sourcePath?: string;
 }
 
 export class AssetTooLargeError extends Error {
@@ -196,7 +198,7 @@ export async function storeAssetFromPath(
   const info = { size };
   try {
     if (info.size > maxBytes) throw new AssetTooLargeError(basename(path), maxBytes);
-    return await publish(name, options, async (tmpPath) => {
+    const stored = await publish(name, options, async (tmpPath) => {
       if (info.size === 0) {
         await writeFile(tmpPath, new Uint8Array(), { flag: "wx", mode: 0o444 });
         return 0;
@@ -213,6 +215,7 @@ export async function storeAssetFromPath(
       );
       return info.size;
     });
+    return { ...stored, sourcePath: resolved };
   } finally {
     await handle.close();
   }

@@ -26,10 +26,17 @@ export function conciergeOwnerOf(chat: {
   type?: string | null;
   chatPlatform?: string | null;
 }): ConciergeOwner {
+  return isChatOnConnection(chat) ? GUARDIAN_OWNER : ownerOf(chat);
+}
+
+/** Whether a chat is on a connection, such as Slack, rather than on the dashboard. */
+export function isChatOnConnection(chat: {
+  type?: string | null;
+  chatPlatform?: string | null;
+}): boolean {
   // A dashboard chat is stored as a channel row on the webchat platform,
   // which a read through `withSessionKind` reports as `webchat`.
-  const onConnection = chat.type === "channel" && chat.chatPlatform !== "webchat";
-  return onConnection ? GUARDIAN_OWNER : ownerOf(chat);
+  return chat.type === "channel" && chat.chatPlatform !== "webchat";
 }
 
 /** Whose Concierge chat `chatId`'s work is for ({@link conciergeOwnerOf}), or null when there is no such chat. */

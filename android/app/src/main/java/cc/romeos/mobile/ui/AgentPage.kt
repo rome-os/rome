@@ -1,5 +1,6 @@
 package cc.romeos.mobile.ui
 
+import android.os.Build
 import android.text.format.DateUtils
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -561,7 +562,14 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
     val unavailable = stringResource(R.string.cannot_open)
     val missing = stringResource(R.string.moved_or_deleted)
     var filter by rememberSaveable { mutableStateOf(OutputsFilter.All) }
-    val open: (ChatOutput) -> Unit = { output ->
+    val openViewer = LocalPictureViewer.current
+    // A picture opens among the pictures the list shows, so a swipe sideways shows the next.
+    val open: (ChatOutput, List<ChatOutput>) -> Unit = open@{ output, rows ->
+        Outputs.gallery(output, rows, cc.romeos.mobile.ImageAuth.session?.origin, Build.VERSION.SDK_INT)?.let { (pictures, start) ->
+            links?.cancel()
+            openViewer(pictures, start)
+            return@open
+        }
         val file = Outputs.linkedFile(output)
         if (file == null || links == null) {
             scope.launch { notices.showSnackbar(if (output.missing) missing else unavailable) }
@@ -581,6 +589,8 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
                 }
                 val today = LocalDate.now()
                 val (recent, earlier) = shown.partition { runCatching { Instant.parse(it.at).atZone(ZoneId.systemDefault()).toLocalDate() == today }.getOrDefault(false) }
+                val rows = recent + earlier
+                val openAmong: (ChatOutput) -> Unit = { open(it, rows) }
                 LazyColumn(Modifier.fillMaxSize().nestedScroll(LocalHeaderFold.current)) {
                     if (filtering) {
                         item(key = "filters") {
@@ -600,8 +610,8 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
                             )
                         }
                     }
-                    outputSection("today", R.string.today, recent, opening, open, workspace::openTask)
-                    outputSection("earlier", R.string.earlier, earlier, opening, open, workspace::openTask)
+                    outputSection("today", R.string.today, recent, opening, openAmong, workspace::openTask)
+                    outputSection("earlier", R.string.earlier, earlier, opening, openAmong, workspace::openTask)
                 }
             }
         }

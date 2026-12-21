@@ -107,6 +107,13 @@ internal class ChatLinkOpener(
         request.start()
     }
 
+    /** Drops an open still downloading: a newer choice, such as a picture opened in the viewer, took its place. */
+    fun cancel() {
+        opening?.cancel()
+        opening = null
+        openingOutput = null
+    }
+
     /** What a project or memory path names on the instance: `file`, `directory` or `missing`; `file` when it cannot be read. */
     private suspend fun kind(file: LinkedFile): String {
         val logical = file.logicalPath ?: return "file"

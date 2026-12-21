@@ -393,7 +393,8 @@ function lstatExists(path: string): boolean {
   }
 }
 
-function encodeContentDispositionFileName(
+/** A `Content-Disposition` naming `fileName`, with an ASCII fallback for old clients. */
+export function encodeContentDispositionFileName(
   fileName: string,
   disposition: "attachment" | "inline" = "attachment",
 ): string {

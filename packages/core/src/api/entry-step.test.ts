@@ -151,6 +151,7 @@ describe("the dashboard's entry step", () => {
       "GET /api/oauth/some-provider/start",
       "GET /api/share/rest",
       "GET /api/share/some-token",
+      "GET /api/share/some-token/file",
       "GET /api/share/some-token/projects/asset",
       "GET /api/share/some-token/projects/asset/some-filename",
       "GET /api/share/some-token/projects/download",

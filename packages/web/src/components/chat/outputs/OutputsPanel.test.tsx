@@ -26,8 +26,11 @@ import { indexingRefetchOf, outputOfLink } from "./chat-outputs";
 import { projectPathOf } from "./OutputEditor";
 import { copyPathOf } from "./OutputActions";
 
-const toast = rs.hoisted(() => ({ success: rs.fn(), error: rs.fn() }));
+const toast = rs.hoisted(() => ({ success: rs.fn(), error: rs.fn(), info: rs.fn() }));
 rs.mock("sonner", () => ({ toast }));
+// jsdom serves the page on localhost, which share links treat as unshareable.
+const origin = rs.hoisted(() => ({ value: "https://rome.example" as string | null }));
+rs.mock("@/lib/shareable-origin", () => ({ shareableOrigin: () => origin.value }));
 
 // The editor is the Projects page's own browser; here it shows what it was
 // asked to select and how, saves by itself or not, and holds the panel's exits
@@ -97,6 +100,10 @@ let pushesChanges: boolean | undefined;
 let holdNextList: Promise<void> | null;
 /** What `/api/projects/resolve` answers for a logical path; anything else is missing. */
 let resolved: Record<string, { editable?: boolean; size?: number; kind?: string }>;
+/** The share requests sent, by output URL and body. */
+let shareRequests: { url: string; body: unknown }[];
+/** The share links revoked, by URL. */
+let revoked: string[];
 
 function output(id: string, extra: Partial<ChatOutputDto>): ChatOutputDto {
   return {
@@ -127,13 +134,28 @@ beforeEach(() => {
   pushesChanges = undefined;
   holdNextList = null;
   resolved = {};
+  shareRequests = [];
+  revoked = [];
+  origin.value = "https://rome.example";
   browser.canLeave = true;
   browser.mounts = 0;
   browser.guardCalls = 0;
   rs.stubGlobal(
     "fetch",
-    rs.fn(async (input: RequestInfo | URL) => {
+    rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (init?.method === "POST" && url.endsWith("/share")) {
+        const body = JSON.parse(String(init.body)) as { update: boolean };
+        shareRequests.push({ url, body });
+        return new Response(
+          JSON.stringify({ id: "tok", url: "/share/tok", title: "x", updated: body.update }),
+          { status: body.update ? 200 : 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (init?.method === "DELETE" && url.startsWith("/api/chat/shares/")) {
+        revoked.push(url);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
       if (url === "/api/chat/sessions/chat-1/outputs") {
         const body = JSON.stringify({ outputs, indexing, pushesChanges });
         const hold = holdNextList;
@@ -726,6 +748,149 @@ describe("OutputsPanel", () => {
     }
   });
 
+  it("shares a file only after asking, then copies its link as it is", async () => {
+    const user = userEvent.setup();
+    toast.success.mockClear();
+    outputs = [
+      output("plan", { name: "trip-plan.md", mimeType: "text/markdown", shareable: true }),
+    ];
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy path", "Share", "Download"]);
+    await user.click(screen.getByRole("menuitem", { name: "Share" }));
+    const ask = await screen.findByRole("dialog", { name: "Share trip-plan.md?" });
+    expect(shareRequests).toEqual([]);
+    // As the server lists it once it has a link.
+    outputs = [{ ...outputs[0], share: { id: "tok", url: "/share/tok", stale: false } }];
+    await user.click(within(ask).getByRole("button", { name: "Share and copy link" }));
+    await waitFor(() =>
+      expect(shareRequests).toEqual([
+        { url: "/api/chat/sessions/chat-1/outputs/plan/share", body: { update: false } },
+      ]),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Link copied", {
+        description: expect.stringMatching(/\/share\/tok$/),
+      }),
+    );
+    expect(await navigator.clipboard.readText()).toMatch(/\/share\/tok$/);
+
+    // Once it has a link, Copy share link copies it without asking or posting.
+    await navigator.clipboard.writeText("");
+    await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual([
+      "Copy path",
+      "Copy share link",
+      "Stop sharing",
+      "Download",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Copy share link" }));
+    await waitFor(async () =>
+      expect(await navigator.clipboard.readText()).toMatch(/\/share\/tok$/),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(shareRequests).toHaveLength(1);
+  });
+
+  it("offers Update share link once the file changed, and asks first", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("plan", {
+        name: "trip-plan.md",
+        mimeType: "text/markdown",
+        shareable: true,
+        share: { id: "tok", url: "/share/tok", stale: true },
+      }),
+    ];
+    renderPanel({ selectedId: "plan" });
+    // The open file's header menu offers the same as its row's.
+    expect(menuItems(await openHeaderMenu(user))).toEqual([
+      "Copy path",
+      "Copy share link",
+      "Update share link",
+      "Stop sharing",
+      "Download",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Update share link" }));
+    const update = await screen.findByRole("dialog", {
+      name: "Update the shared copy of trip-plan.md?",
+    });
+    expect(update.textContent).toContain("The copy shared earlier is out of date");
+    expect(update.textContent).toContain("The link stays the same");
+    expect(shareRequests).toEqual([]);
+    await user.click(within(update).getByRole("button", { name: "Update and copy link" }));
+    await waitFor(() =>
+      expect(shareRequests).toEqual([
+        { url: "/api/chat/sessions/chat-1/outputs/plan/share", body: { update: true } },
+      ]),
+    );
+  });
+
+  it("stops sharing after asking", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("plan", {
+        name: "trip-plan.md",
+        shareable: true,
+        share: { id: "tok", url: "/share/tok", stale: false },
+      }),
+    ];
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Stop sharing" }));
+    const ask = await screen.findByRole("dialog", { name: "Stop sharing trip-plan.md?" });
+    expect(revoked).toEqual([]);
+    await user.click(within(ask).getByRole("button", { name: "Stop sharing" }));
+    await waitFor(() => expect(revoked).toEqual(["/api/chat/shares/tok"]));
+  });
+
+  it("keeps Copy share link and Stop sharing for a file that went, with no Update", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("plan", {
+        name: "trip-plan.md",
+        missing: true,
+        contentUrl: null,
+        shareable: false,
+        share: { id: "tok", url: "/share/tok", stale: false },
+      }),
+    ];
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy share link", "Stop sharing"]);
+  });
+
+  it("offers no link to copy on a loopback host, only Stop sharing", async () => {
+    const user = userEvent.setup();
+    origin.value = null;
+    outputs = [
+      output("plan", { name: "trip-plan.md", shareable: true }),
+      output("list", {
+        name: "list.txt",
+        shareable: true,
+        share: { id: "tok", url: "/share/tok", stale: true },
+      }),
+    ];
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy path", "Download"]);
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "Actions for List.txt" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual([
+      "Copy path",
+      "Stop sharing",
+      "Download",
+    ]);
+  });
+
+  it("offers no share link for a file that cannot get one", async () => {
+    const user = userEvent.setup();
+    outputs = [output("note", { name: "note.md", shareable: false })];
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Actions for Note.md" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy path", "Download"]);
+  });
+
   it("keeps a file open when the agent writes it again under a new record, and shows the new text", async () => {
     outputs = [
       output("one", { name: "notes.txt", link: "/projects/demo/notes.txt" }),
@@ -1132,6 +1297,27 @@ describe("editing an output in the projects folder", () => {
     expect(await screen.findByText("hello, edited")).toBeTruthy();
     expect(screen.queryByTestId("project-browser")).toBeNull();
     await findEdit(user, false);
+  });
+
+  it("reads the list again once Done ends an edit, so a shared file offers Update", async () => {
+    const user = userEvent.setup();
+    await open({ name: "notes.txt" });
+    outputs = [
+      { ...outputs[0], shareable: true, share: { id: "tok", url: "/share/tok", stale: false } },
+    ];
+    await findEdit(user);
+    await screen.findByTestId("project-browser");
+    // As the server lists it once the saved text differs from the link's copy.
+    outputs = [{ ...outputs[0], share: { id: "tok", url: "/share/tok", stale: true } }];
+    const reads = () =>
+      (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter(
+        ([url]) => String(url) === "/api/chat/sessions/chat-1/outputs",
+      ).length;
+    const before = reads();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await screen.findByText("hello");
+    expect(menuItems(await openHeaderMenu(user))).toContain("Update share link");
   });
 
   it("hands its host the guard, which is the editor's while one is open and none after", async () => {

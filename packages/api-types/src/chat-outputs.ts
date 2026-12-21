@@ -75,6 +75,30 @@ export interface ChatOutputDto {
    * a query of its own, so a client adds `w` to it rather than after it.
    */
   thumbnailUrl?: string | null;
+  /**
+   * Its file may get a share link (`POST …/outputs/:id/share`): it can be
+   * served and is not in memory, and a shown copy names the file it copied.
+   * Absent from servers that share no files.
+   */
+  shareable?: boolean;
+  /**
+   * Its file's live share link, or null when it has none. Absent from
+   * servers that share no files.
+   */
+  share?: ChatOutputShareLink | null;
+}
+
+/** The live share link of an output's file. docs/domains/chats.md#share-link */
+export interface ChatOutputShareLink {
+  /** The link's id, which `DELETE /api/chat/shares/:id` revokes. */
+  id: string;
+  /** `/share/<token>`, on the instance. */
+  url: string;
+  /**
+   * The file's bytes differ from the copy the link opens, by its SHA-256, so
+   * updating the link would show something new. False while the file is gone.
+   */
+  stale: boolean;
 }
 
 /** `GET /api/chat/sessions/:id/outputs`, newest first. */

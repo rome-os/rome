@@ -136,6 +136,31 @@ describe("outputsInTrace", () => {
     ]);
   });
 
+  it("keeps the file core:show_file says it read, from each shape a tool result takes", () => {
+    const data = { url: ASSET, markdown: "x", source: "/m/notes.png" };
+    const text = JSON.stringify(data);
+    for (const output of [
+      text,
+      { content: [{ type: "text", text }] },
+      [{ type: "text", text }],
+      JSON.stringify({ status: "ok", data }),
+    ]) {
+      const [found] = outputsInTrace(
+        [
+          {
+            type: "tool_use",
+            id: "s1",
+            tool: "execute_action",
+            input: { action_name: "core:show_file", json_args: { path: "/p/notes.png" } },
+          },
+          { type: "tool_result", toolUseId: "s1", tool: "execute_action", output },
+        ],
+        T,
+      );
+      expect(found).toMatchObject({ sourcePath: "/p/notes.png", sourceRealPath: "/m/notes.png" });
+    }
+  });
+
   it("finds nothing for a show_file call that was refused, or another action", () => {
     expect(
       outputsInTrace(
