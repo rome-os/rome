@@ -344,16 +344,8 @@ function callingChatOfAction(): string | null {
  * for one owner: that person's follows and rules, never another's.
  */
 export interface ConciergeFollowing {
-  /**
-   * Every service with its state, connect entry and capabilities (watch with
-   * the owner's follows), and the owner's rules. The providers' services are
-   * read fresh, or with `cached`, as read last when they were read before,
-   * which costs no round trip to each service.
-   */
-  list(
-    owner?: ConciergeOwner,
-    options?: { cached?: boolean },
-  ): Promise<ConciergeConnectorsResponse>;
+  /** Every service with its state, connect entry and capabilities (watch with the owner's follows), and the owner's rules. */
+  list(owner?: ConciergeOwner): Promise<ConciergeConnectorsResponse>;
   /** Follows a target, or changes a follow that exists. Throws with what the source needs. */
   follow(change: ConciergeFollowChange, owner?: ConciergeOwner): Promise<ConciergeFollowDto>;
   /** Changes a follow that exists. Null when it does not. */
@@ -777,6 +769,7 @@ export function startConciergeFollowing(
     const services: ProviderService[] = [];
     const watch: WatchSource[] = [];
     const retired: RetiredSource[] = [];
+    let failed = false;
     for (const provider of deps.providers()) {
       // Only a caller outside any action may wait for a worker, as the mail collector is.
       const options = waitForWorker ? { whenWorkersBusy: "queue" as const } : undefined;
@@ -785,6 +778,7 @@ export function startConciergeFollowing(
         error: messageOf(error),
       }));
       if (outcome.status !== "ok") {
+        failed = true;
         log.warn("watch provider unavailable", {
           appId: provider.appId,
           error: (outcome as ActionOutcome).error,
@@ -812,6 +806,14 @@ export function startConciergeFollowing(
     }
     learnMailTopics(watch);
     const previous = sourcesCache;
+    // A provider that could not answer, such as while the action workers are
+    // busy, keeps the services it gave last, so a turn's header does not read
+    // its toolkits as not connected until the next read.
+    if (failed && previous) {
+      for (const service of previous.services) {
+        if (!services.some((s) => s.service === service.service)) services.push(service);
+      }
+    }
     sourcesCache = { at: now(), services, watch, retired };
     void tellIfFollowsChanged(previous, sourcesCache).catch((error: unknown) =>
       log.warn("follow change check failed", { error: messageOf(error) }),
@@ -1805,11 +1807,9 @@ export function startConciergeFollowing(
   ) => followsOf(stored, owner).find(matches);
 
   const unserialized: ConciergeFollowing = {
-    async list(owner = GUARDIAN_OWNER, options) {
-      const cached = options?.cached && sourcesCache;
-      if (cached) refreshSourcesIfStale();
+    async list(owner = GUARDIAN_OWNER) {
       const [{ services, watch }, stored, connections] = await Promise.all([
-        cached || readProviders(true),
+        readProviders(true),
         readStored(),
         deps.connections(),
       ]);

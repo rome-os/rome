@@ -208,7 +208,7 @@ export function deviceKinds(connections: readonly DeviceConnection[]): DeviceKin
  * name: the Connector's toolkit for it, which a `connection_required` from the
  * Connector may name.
  */
-const KIND_ALIASES: Readonly<Record<string, OAuthProvider>> = {
+export const KIND_ALIASES: Readonly<Record<string, OAuthProvider>> = {
   gmail: "google",
   outlook: "microsoft",
 };

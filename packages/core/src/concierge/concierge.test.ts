@@ -8104,8 +8104,7 @@ describe("Concierge connect_service", () => {
     const result = await s.tool("connect_service", { kind: "mail" });
 
     expect(result.isError).toBeFalsy();
-    // Read as last read: asking each provider again would cost the turn seconds.
-    expect(list).toHaveBeenCalledWith("guardian", { cached: true });
+    expect(list).toHaveBeenCalledWith("guardian");
     expect(cards(s)).toEqual([
       [
         {
@@ -8369,50 +8368,24 @@ describe("Concierge connect_service", () => {
     expect(cards(s).map((card) => card[0].service)).toEqual(["google", "google"]);
   });
 
-  it("reads the toolkits fresh before it shows a card for one the last read saw unconnected", async () => {
+  it("takes a name two services share, such as Notion, as their service id", async () => {
     const s = setup();
-    const entry = (state: "working" | null) => ({
-      service: "linear",
-      label: "Linear",
-      origin: "composio",
-      state,
-      connect: MAIL_CONNECT,
-    });
-    const list = rs.fn(async (_owner: string, options?: { cached?: boolean }) => ({
-      // Connected in Settings since the toolkits were last read.
-      connectors: [entry(options?.cached ? null : "working")],
-      rules: {},
-    }));
-    s.service.attachFollowing({ list } as unknown as ConciergeFollowing);
+    withServices(s, [
+      { service: "notion", label: "Notion", origin: "connection", state: "working", connect: null },
+      {
+        service: "notion",
+        label: "Notion",
+        origin: "composio",
+        state: null,
+        connect: MAIL_CONNECT,
+      },
+    ]);
 
-    const result = await s.tool("connect_service", { kind: "linear" });
+    await s.tool("connect_service", { kind: "Notion" });
 
-    expect(text(result)).toMatchObject({ connected: true });
-    expect(list.mock.calls.map((call) => call[1])).toEqual([{ cached: true }, undefined]);
-    expect(cards(s)).toEqual([]);
-  });
-
-  it("shows the card for a toolkit the last read saw working that a fresh read finds disconnected", async () => {
-    const s = setup();
-    const list = rs.fn(async (_owner: string, options?: { cached?: boolean }) => ({
-      connectors: [
-        {
-          service: "linear",
-          label: "Linear",
-          origin: "composio",
-          // Disconnected elsewhere since the toolkits were last read.
-          state: options?.cached ? "working" : null,
-          connect: MAIL_CONNECT,
-        },
-      ],
-      rules: {},
-    }));
-    s.service.attachFollowing({ list } as unknown as ConciergeFollowing);
-
-    await s.tool("connect_service", { kind: "linear" });
-
+    // Following Notion still needs the toolkit once Rome's own works.
     expect(cards(s)).toEqual([
-      [expect.objectContaining({ type: "connect_card", service: "linear" })],
+      [expect.objectContaining({ type: "connect_card", service: "notion" })],
     ]);
   });
 

@@ -13,11 +13,7 @@ import { ownPrompts, turnPrompts as turnPromptsOf } from "./reply-target.js";
 import { approvalLine, taskCardLine } from "./task-cards.js";
 import type { ForwardedFrom, TaskChatWaitedOn } from "@rome/api-types/chat";
 import type { AgentPlan } from "@rome/api-types/trace-segments";
-import {
-  CHAT_DECISIONS_MAX,
-  CONCIERGE_REACTIONS,
-  type ConciergeConnectorDto,
-} from "@rome/api-types/concierge";
+import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
 import { CONCIERGE_TASK_STATUSES } from "@rome/api-types/concierge-task-status";
 import { taskLink } from "@rome/api-types/task-link";
 import {
@@ -37,6 +33,7 @@ import {
 } from "../chats/agent-card.js";
 import { askingDeviceOf } from "../connections/device/live-route.js";
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
+import { KIND_ALIASES } from "../connections/connect-card.js";
 import { connectCardLabel, githubConnectKind } from "../connections/oauth/oauth-providers.js";
 import {
   CONNECT_SERVICE_FORMER_NAMES,
@@ -45,8 +42,6 @@ import {
   NOT_A_DEVICE,
 } from "../core/connect-service-tool.js";
 
-/** The Rome connection kind a connector toolkit's name stands for, where the two differ. */
-const TOOLKIT_KINDS: Readonly<Record<string, string>> = { gmail: "google", outlook: "microsoft" };
 import type { SendLanding, SendResult } from "../chats/send.js";
 import type { ConciergeTaskWithChat } from "../db/repositories/concierge-tasks.js";
 import {
@@ -2701,48 +2696,40 @@ export async function buildConciergeTools(
           const { chatId, turnId } = currentTurn();
           const owner = await ownerHere();
           const lower = wanted.toLowerCase();
-          const pick = (connectors: ConciergeConnectorDto[]) => {
-            // An agent may name a service as the guardian reads it: "slack"
-            // for the entry labelled Slack, whose service is slack_app. Only a
-            // label one service carries names it. A connector toolkit names
-            // Rome's own Gmail and Outlook by their mail.
-            const named = connectors.filter((entry) => entry.label.toLowerCase() === lower);
-            // Where Rome's own connection and a Composio toolkit share a name
-            // (Notion), the one not yet working is the one to connect, Rome's
-            // own first: following Notion still needs the toolkit once Rome's works.
-            const byService = connectors.filter(
-              (entry) => entry.service === wanted || entry.service === TOOLKIT_KINDS[lower],
-            );
-            const asked =
-              byService.find(
-                (entry) => entry.origin === "connection" && entry.state !== "working",
-              ) ??
-              byService.find((entry) => entry.state !== "working") ??
-              byService[0] ??
-              (named.length === 1 ? named[0] : undefined);
-            // GitHub connects through Rome's GitHub App, as Settings offers it
-            // first, unless Rome's OAuth app is the GitHub connection already there.
-            const githubApp = connectors.find((entry) => entry.service === "github_app");
-            const connector =
-              asked?.service === "github" &&
-              githubConnectKind({
-                oauthConnected: asked.state !== null,
-                appOffered: githubApp !== undefined,
-              }) === "github_app"
-                ? githubApp
-                : asked;
-            return { named, connector };
-          };
-          // Rome's own connections are read fresh either way; the toolkits
-          // as read last may be out of date, connected or disconnected
-          // elsewhere since. A toolkit's answer, card or no card, and a name
-          // the last read did not know, come from a fresh read.
-          let { named, connector } = pick(
-            (await service.following.list(owner, { cached: true })).connectors,
+          // Read fresh, as Settings does: a toolkit connected or disconnected
+          // elsewhere since the header was read gets the right answer. It
+          // costs a read of the providers only when a card is asked for.
+          const { connectors } = await service.following.list(owner);
+          // An agent may name a service as the guardian reads it: "slack" for
+          // the entry labelled Slack, whose service is slack_app. Only a label
+          // one service carries names it. A connector toolkit names Rome's own
+          // Gmail and Outlook by their mail.
+          const named = connectors.filter((entry) => entry.label.toLowerCase() === lower);
+          // Where Rome's own connection and a Composio toolkit share a name
+          // (Notion), the one not yet working is the one to connect, Rome's own
+          // first: following Notion still needs the toolkit once Rome's works.
+          const byService = connectors.filter(
+            (entry) =>
+              entry.service === wanted ||
+              entry.service === lower ||
+              entry.service === KIND_ALIASES[lower],
           );
-          if (!connector || connector.origin === "composio") {
-            ({ named, connector } = pick((await service.following.list(owner)).connectors));
-          }
+          const asked =
+            byService.find((entry) => entry.origin === "connection" && entry.state !== "working") ??
+            byService.find((entry) => entry.state !== "working") ??
+            byService[0] ??
+            (named.length === 1 ? named[0] : undefined);
+          // GitHub connects through Rome's GitHub App, as Settings offers it
+          // first, unless Rome's OAuth app is the GitHub connection already there.
+          const githubApp = connectors.find((entry) => entry.service === "github_app");
+          const connector =
+            asked?.service === "github" &&
+            githubConnectKind({
+              oauthConnected: asked.state !== null,
+              appOffered: githubApp !== undefined,
+            }) === "github_app"
+              ? githubApp
+              : asked;
           if (!connector) {
             throw new Error(
               named.length > 0
