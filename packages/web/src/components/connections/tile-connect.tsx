@@ -301,9 +301,11 @@ function TileConnectAt({
       (await readSetupState(target).catch(() => undefined));
     setCancelling(false);
     if (ended === undefined || (ended !== null && !isTerminalSetup(ended))) {
-      // Not cancelled: it may still connect, which the list shows once it
-      // does. Following it here would race a next Connect that rejoins it.
+      // Not cancelled, or not known: the tile offers it again by its id, to
+      // continue or cancel once more, and reads it until it ends.
       onFlash(t("connections.cancelFailed"));
+      setRunning(target);
+      onRunningRef.current?.(true);
       return;
     }
     // The setup can connect before the cancel reaches it, as when a QR was

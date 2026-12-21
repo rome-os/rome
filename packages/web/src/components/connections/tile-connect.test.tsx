@@ -574,6 +574,9 @@ describe("TileConnect", () => {
     await waitFor(() =>
       expect(onFlash).toHaveBeenCalledWith("Couldn't cancel. It may still connect."),
     );
+    // Offered again by its id, to continue or cancel once more.
+    expect(await screen.findByRole("button", { name: "Continue in WhatsApp" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
   it("says so when neither the cancel nor the read-back gets an answer", async () => {
