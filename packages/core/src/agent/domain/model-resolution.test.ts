@@ -617,6 +617,13 @@ describe("a Claude model the provider refused to the login", () => {
     ).toEqual(opus);
   });
 
+  it("keeps a refused pin's strength, whatever the tier asks", () => {
+    const pin = { providerId: "anthropic" as const, model: "claude-fable-5-1[1m]" };
+    const tierModels = { anthropic: { large: "claude-haiku-5-5" } };
+    expect(resolveModel({ ...medium, pin }, onClaude(noFable))).toEqual(opus);
+    expect(resolveModel({ ...large, pin }, onClaude(noFable, { tierModels }))).toEqual(opus);
+  });
+
   it("gives a refused Sonnet or Haiku way to Sonnet, else Opus", () => {
     const denied = (...modelsDenied: string[]): ModelAccountReport => ({
       ...available,

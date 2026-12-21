@@ -363,4 +363,22 @@ describe("createModelAccounts reading at the end of a usage limit", () => {
     accounts.close();
     expect(rs.getTimerCount()).toBe(0);
   });
+
+  it("shows a model the account learned was refused before its next report settles", async () => {
+    const claude = fakeAccount(available);
+    let denied: readonly string[] | undefined;
+    const account: ModelAccount = { ...claude.account, modelsDeniedNow: () => denied };
+    const accounts = createModelAccounts({
+      accounts: { anthropic: account },
+      refreshIntervalMs: null,
+      now: () => readAt,
+    });
+    await settle();
+    claude.hold();
+    denied = ["claude-fable-5-1[1m]"];
+    claude.changed(available);
+    expect(accounts.read().anthropic?.account.modelsDenied).toEqual(["claude-fable-5-1[1m]"]);
+    claude.release(available);
+    accounts.close();
+  });
 });

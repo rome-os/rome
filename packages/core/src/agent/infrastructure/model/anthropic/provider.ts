@@ -1216,6 +1216,20 @@ export class AnthropicProvider implements ModelProvider {
           };
           return;
         }
+        // A model refusal thrown rather than returned is still not the credential.
+        const thrown = err instanceof Error ? err.message : String(err);
+        if (isAnthropicModelRefusal({ text: thrown })) {
+          running = false;
+          if (effectiveModel === model) account?.refusedTurn({ kind: "model", model });
+          yield {
+            type: "error",
+            error: thrown,
+            code: "model_unavailable",
+            provider: "anthropic",
+            reason: "model_access_denied",
+          };
+          return;
+        }
         if (isAnthropicAuthRevokedError(err)) {
           running = false;
           await persistAnthropicAuthRevoked(authRevokedSource, account);

@@ -164,6 +164,15 @@ export class ClaudeAccount implements ModelAccount, ClaudeLogins, LearnsRefusedT
     };
   }
 
+  modelsDeniedNow(): readonly string[] | undefined {
+    const refused = this.refusedModels;
+    if (!refused || refused.models.size === 0) return undefined;
+    const status = this.last?.account;
+    if (refused.login !== undefined && status && refused.login !== loginOf(status))
+      return undefined;
+    return [...refused.models];
+  }
+
   /** The models the provider refused to the login `status` names, if any. */
   private modelsRefusedTo(status: ModelAccountStatus): string[] | undefined {
     const refused = this.refusedModels;

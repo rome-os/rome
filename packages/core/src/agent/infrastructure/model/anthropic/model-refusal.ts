@@ -25,10 +25,13 @@ export interface ClaudeTurnError {
 
 const MODEL_NOT_FOUND_RE = /\bissue with the selected model\b/i;
 const MODEL_NAMED_RE = /\bmodel:\s*\S/i;
+/** A 403 the text names, where the SDK gives no status: a failed result's errors, a thrown error. */
+const API_403_RE = /\bAPI Error:\s*403\b/i;
 
 /** Whether the provider refused the turn's model to this login. */
 export function isAnthropicModelRefusal(error: ClaudeTurnError): boolean {
   if (error.providerError === "model_not_found") return true;
-  if (error.httpStatus === 403 && MODEL_NAMED_RE.test(error.text)) return true;
+  const forbidden = error.httpStatus === 403 || API_403_RE.test(error.text);
+  if (forbidden && MODEL_NAMED_RE.test(error.text)) return true;
   return MODEL_NOT_FOUND_RE.test(error.text);
 }

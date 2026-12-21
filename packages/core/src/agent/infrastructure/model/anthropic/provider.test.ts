@@ -1884,6 +1884,59 @@ describe("AnthropicProvider", () => {
       await session.close();
     });
 
+    it("reads a thrown 403 that names the model as the model refused, not the credential", async () => {
+      const text =
+        "Failed to authenticate. API Error: 403 Your account does not have access to model: claude-test";
+      mockThrowingQuery(new Error(text));
+      const refusedTurn = rs.fn();
+      const session = await new AnthropicProvider({
+        env: { PATH: "/usr/bin" },
+        account: { refusedTurn },
+      }).openSession(buildParams());
+
+      const messages = await collectEvents(session);
+
+      expect(markAnthropicAuthRevokedMock).not.toHaveBeenCalled();
+      expect(refusedTurn).toHaveBeenCalledWith({ kind: "model", model: "claude-test" });
+      expect(messages).toEqual([
+        {
+          type: "error",
+          error: text,
+          code: "model_unavailable",
+          provider: "anthropic",
+          reason: "model_access_denied",
+        },
+      ]);
+      await session.close();
+    });
+
+    it("reads a failed result whose errors name a 403 on the model as the model refused", async () => {
+      const text =
+        "Failed to authenticate. API Error: 403 Your account does not have access to model: claude-test";
+      mockQuery([
+        {
+          type: "result",
+          subtype: "error",
+          errors: [text],
+          num_turns: 1,
+          stop_reason: "error",
+          total_cost_usd: 0,
+          duration_ms: 1,
+        },
+      ]);
+      const refusedTurn = rs.fn();
+      const session = await new AnthropicProvider({
+        env: { PATH: "/usr/bin" },
+        account: { refusedTurn },
+      }).openSession(buildParams());
+      const terminal = await session.events[Symbol.asyncIterator]().next();
+
+      expect(terminal.value).toMatchObject({ type: "error", code: "model_unavailable" });
+      expect(markAnthropicAuthRevokedMock).not.toHaveBeenCalled();
+      expect(refusedTurn).toHaveBeenCalledWith({ kind: "model", model: "claude-test" });
+      await session.close();
+    });
+
     it("converts thrown invalid-credential stream errors into auth_revoked terminals", async () => {
       mockThrowingQuery(new Error("OAuth token revoked · Please run /login"));
       const provider = new AnthropicProvider({ env: { PATH: "/usr/bin" } });

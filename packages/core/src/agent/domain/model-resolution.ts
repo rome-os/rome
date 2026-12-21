@@ -388,6 +388,10 @@ function resolveOn(
       };
     }
     const pin = request.kind === "tier" ? request.pin : undefined;
+    // A Claude pin the provider refused keeps its strength through its stand-in.
+    if (pin && pin.providerId === "anthropic" && provider === "anthropic") {
+      return onModel(provider, pin.model, terms);
+    }
     if (pin && pin.providerId === provider && !notAllowed(provider, pin.model, terms)) {
       return { ok: true, providerId: provider, model: pin.model };
     }
