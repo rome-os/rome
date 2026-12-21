@@ -237,7 +237,7 @@ struct AgentOutputsView: View {
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: notice)
         .fullScreenCover(item: $gallery) { gallery in
-            PhotoViewer(images: gallery.images, start: gallery.start)
+            PhotoViewer(images: gallery.images, start: gallery.start, showsNames: true)
         }
         .linkedFileViewer(backend: backend, request: $opening, top: 4, shown: { _ in }, openPage: { _ in })
     }

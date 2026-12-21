@@ -367,9 +367,12 @@ struct PhotoViewerStart: Identifiable, Equatable {
 /// zoom, swipe sideways between them, swipe down to close, share at the top.
 /// A large still picture of the instance's shows at `ImageThumbnailWidths.viewer`
 /// first, with a button that loads its original; sharing always takes the
-/// original.
+/// original. With `showsNames`, the page's file name sits between Close and
+/// Share, as Quick Look names a file at its top: for pictures that are
+/// files, such as the Outputs tab's, not a reply's.
 struct PhotoViewer: View {
     let images: [ViewerImage]
+    let showsNames: Bool
     @State private var index: Int
     @State private var dragY: CGFloat = 0
     @State private var zoomed = false
@@ -387,8 +390,9 @@ struct PhotoViewer: View {
     @State private var sharing: SharedFile?
     @Environment(\.dismiss) private var dismiss
 
-    init(images: [ViewerImage], start: Int) {
+    init(images: [ViewerImage], start: Int, showsNames: Bool = false) {
         self.images = images
+        self.showsNames = showsNames
         _index = State(initialValue: min(max(0, start), max(0, images.count - 1)))
     }
 
@@ -436,6 +440,22 @@ struct PhotoViewer: View {
                         } else {
                             viewerButton("square.and.arrow.up", label: "Share") { share(current) }
                         }
+                    }
+                }
+                .overlay {
+                    if showsNames, let current = currentImage {
+                        // Centred on the screen whichever buttons show, and
+                        // never under them: the extension stays at the end.
+                        Text(verbatim: current.fileName)
+                            .romeFont(17, .semibold)
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .padding(.horizontal, 52)
+                            // A long name's padding lies over the buttons: taps go to them.
+                            .allowsHitTesting(false)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("viewer-name")
                     }
                 }
                 .padding(.horizontal, 16)

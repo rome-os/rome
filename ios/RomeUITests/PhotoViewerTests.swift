@@ -57,6 +57,8 @@ final class PhotoViewerTests: XCTestCase {
         let pages = app.pageIndicators.firstMatch
         XCTAssertTrue(pages.waitForExistence(timeout: 10), "the viewer did not open:\n\(app.debugDescription)")
         XCTAssertEqual(pages.value as? String, "page 3 of 3")
+        // A reply's pictures are not files: no name at the top.
+        XCTAssertFalse(app.staticTexts["viewer-name"].exists)
     }
 
     /// The viewer is dark on a light app, and the Agent's bubble behind it
