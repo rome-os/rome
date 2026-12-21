@@ -1779,6 +1779,7 @@ async function main() {
         subagentSessions(manager, parentLink, webchatRepo, inherited),
       turnMiddleware,
       ...(commitCreditWired.turnActs ? { turnActs: commitCreditWired.turnActs } : {}),
+      ...(commitCreditWired.forkToolEnv ? { forkToolEnv: commitCreditWired.forkToolEnv } : {}),
       sessionSettings: new ChatSessionSettings({
         webchatRepo,
         follow: (saved) =>

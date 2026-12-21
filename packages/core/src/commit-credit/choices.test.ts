@@ -5,8 +5,10 @@ function memorySettings() {
   const values = new Map<string, unknown>();
   return {
     get: async <T>(key: string) => (values.get(key) as T) ?? null,
-    set: async (key: string, value: unknown) => {
+    update: <T>(key: string, change: (stored: unknown) => T): T => {
+      const value = change(values.get(key) ?? null);
       values.set(key, value);
+      return value;
     },
   };
 }

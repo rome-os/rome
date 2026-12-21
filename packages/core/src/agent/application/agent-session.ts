@@ -469,6 +469,16 @@ interface ManagerDeps {
    * are not told. Absent, no one is told.
    */
   turnActs?: (event: TurnActsEvent) => Promise<void>;
+  /**
+   * The environment an exact fork's tools run with: its source's, with what
+   * a fork changes because it acts for its own person. Absent, the source's.
+   * A failure fails the fork.
+   */
+  forkToolEnv?: (input: {
+    toolEnv: Readonly<Record<string, string | undefined>>;
+    forkSessionId: string;
+    actor?: TurnActor;
+  }) => Promise<Record<string, string | undefined>>;
   /** What each chat set for its sessions. Absent, no saved model or effort is restored. */
   sessionSettings?: SessionSettings;
   /**
@@ -1064,6 +1074,9 @@ interface TurnExecRefs {
   getActor: () => TurnActor | undefined;
   /** The running turn's tier; its subagents' turns run at the same one. */
   getTier: () => TurnTier;
+  /** The environment this owner's tools, and its subagents', run with, when
+   *  not the session's own (an exact fork's). */
+  toolEnv?: Record<string, string | undefined>;
   isLive?: () => boolean;
   captureTaskInputLiveness?: () => () => boolean;
 }
@@ -1815,7 +1828,7 @@ async function openSession(
           agentName: key.agentName,
           agentSessionId: refs.sessionId,
           sessions: deps.subagentSessions(refs.getChildManager(), refs.childChannelThreadKey, {
-            toolEnv: init.toolEnv,
+            toolEnv: refs.toolEnv ?? init.toolEnv,
             spanAttributes: init.spanAttributes,
           }),
           at: {
@@ -2056,8 +2069,18 @@ async function openSession(
         ...(use.startedAt ? { startedAt: use.startedAt } : {}),
       });
     };
+    // An exact fork's shell acts for the fork's own person, not whoever the
+    // source's turns act for.
+    const forkEnv = deps.forkToolEnv
+      ? await deps.forkToolEnv({
+          toolEnv: init.toolEnv ?? {},
+          forkSessionId: fork.forkSessionId,
+          ...(fork.actor ? { actor: fork.actor } : {}),
+        })
+      : { ...init.toolEnv };
     const refs: TurnExecRefs = {
       sessionId: fork.forkSessionId,
+      toolEnv: forkEnv,
       getRomeSessionId: () => fork.forkSessionId,
       getTurnId: () => fork.forkTurnId,
       getThreadContext: () => opening.threadContext,
@@ -2091,7 +2114,7 @@ async function openSession(
       params: {
         ...liveOpenParams,
         thread,
-        config: { ...liveOpenParams.config, model: fork.model },
+        config: { ...liveOpenParams.config, model: fork.model, env: { ...forkEnv } },
         // The fork's own tier and place, never the source's running turn.
         builtinGate: gateFor(
           () => fork.tier,
@@ -2713,7 +2736,15 @@ class AgentSessionImpl implements AgentSession {
         this.taskInputEpoch++;
         this.currentSink.actor = actor;
         this.currentSink.severalPeople = true;
-        void this.tellTurnActs(this.currentSink);
+        const sink = this.currentSink;
+        // A turn whose commits cannot follow the person who joined it stops.
+        void this.tellTurnActs(sink).catch((error) => {
+          this.log.warn("stopped a turn: could not tell who it acts for", {
+            sessionId: this.sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          void this.stopRunning("commit-author-unwritable", sink.turnId);
+        });
       }
     },
     // A system turn, such as an `after` input's, runs outside the queue.
@@ -4296,7 +4327,10 @@ class AgentSessionImpl implements AgentSession {
   }
 
   /** Starts a turn behind the running one: an `after` input's, or the input queue's. */
-  /** Tells `turnActs` who `sink`'s turn acts for. A failure never stops the turn. */
+  /**
+   * Tells `turnActs` who `sink`'s turn acts for. A failure rejects: the turn
+   * must not run as whoever the last turn acted for.
+   */
   private async tellTurnActs(sink: TurnSink): Promise<void> {
     const tell = this.deps.turnActs;
     if (!tell || this.isSubagent) return;
@@ -4307,10 +4341,11 @@ class AgentSessionImpl implements AgentSession {
         severalPeople: sink.severalPeople === true,
       });
     } catch (error) {
-      this.log.warn("could not tell who a turn acts for", {
-        sessionId: this.sessionId,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      throw new Error(
+        `Rome could not set whose name this turn's commits carry: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 
@@ -4491,7 +4526,7 @@ class AgentSessionImpl implements AgentSession {
       threadContext: sink.threadContext,
     });
     // Before the model hears the turn, so its first tool call already acts
-    // for the turn's person.
+    // for the turn's person. A failure fails the turn.
     await this.tellTurnActs(sink);
     this.currentSink = sink;
     this.currentTurnId = turnId;

@@ -72,6 +72,8 @@ function askWords(deps: CommitCreditToolDeps): string {
   return " This is the first time: tell them once, in a sentence, that commits you make for them are signed by Rome until they connect their GitHub account in Rome, under Settings → Team. Post no link: this chat is not theirs alone.";
 }
 
+const ROME_IS_AUTHOR = "Leave out a Co-Authored-By line for Rome OS: Rome is the author.";
+
 const ASSIGN =
   "Do not request them as a reviewer. If GitHub refuses the assignee, open the pull request without one.";
 
@@ -95,10 +97,10 @@ async function answer(author: CommitAuthor, deps: CommitCreditToolDeps): Promise
     case "guardian":
       return "Commits in this turn carry this Rome's own git identity. Write nothing about who asked in a pull request.";
     case "person":
-      return `Commits in this turn name @${author.login} as author, with Rome as co-author. In a pull request you open for this work, write "Requested by @${author.login} through Rome." in its description and assign them (\`gh pr create --assignee ${author.login}\`). ${ASSIGN}`;
+      return `Commits in this turn name @${author.login} as author, with Rome as committer. In a pull request you open for this work, write "Requested by @${author.login} through Rome." in its description and assign them (\`gh pr create --assignee ${author.login}\`). ${ASSIGN}`;
     case "rome": {
       if (author.why === "several_people") {
-        return 'Commits in this turn name Rome as author: the turn holds several people\'s messages. In a pull request, write "Requested through Rome by" and the names the chat shows for each of them.';
+        return `Commits in this turn name Rome as author: the turn holds several people's messages. ${ROME_IS_AUTHOR} In a pull request, write "Requested through Rome by" and the names the chat shows for each of them.`;
       }
       const name = author.personId ? await deps.nameOf(author.personId) : null;
       const who = name ?? "the person who asked, by the name the chat shows";
@@ -108,7 +110,7 @@ async function answer(author: CommitAuthor, deps: CommitCreditToolDeps): Promise
           : author.why === "undecided"
             ? "the person who asked has not connected their GitHub account"
             : "the person who asked has no GitHub account on this Rome";
-      const base = `Commits in this turn name Rome as author: ${why}. In a pull request, write "Requested by ${who} through Rome." in its description.`;
+      const base = `Commits in this turn name Rome as author: ${why}. ${ROME_IS_AUTHOR} In a pull request, write "Requested by ${who} through Rome." in its description.`;
       if (author.why !== "undecided" || !author.personId) return base;
       const asked = await deps.choices.markAsked(author.personId);
       return asked ? base : base + askWords(deps);

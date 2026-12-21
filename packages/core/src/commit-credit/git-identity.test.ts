@@ -1,17 +1,9 @@
 import { execFileSync } from "node:child_process";
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
-import { ChatGitIdentities, type CommitAuthor, ROME_CO_AUTHOR_TRAILER } from "./git-identity.js";
+import { ChatGitIdentities, type CommitAuthor } from "./git-identity.js";
 
 const OCTOCAT: CommitAuthor = {
   kind: "person",
@@ -64,37 +56,27 @@ describe("each chat's git identity", () => {
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-  it("keeps the user's own identity for the guardian, with Rome as co-author", () => {
+  it("keeps the user's own identity for the guardian", () => {
     const config = identities.configFor("webchat:chat-1");
     const made = commit(config, "Fix the parser");
     expect(made.author).toBe("Jessie <jessie@example.test>");
     expect(made.committer).toBe("Jessie <jessie@example.test>");
-    expect(made.body).toBe(`Fix the parser\n\n${ROME_CO_AUTHOR_TRAILER}`);
   });
 
-  it("names the member as author and Rome as committer and co-author", () => {
+  it("names the member as author and Rome as committer", () => {
     const config = identities.configFor("webchat:chat-1");
     identities.write(config, OCTOCAT);
     const made = commit(config, "Fix the parser");
     expect(made.author).toBe("octocat <583231+octocat@users.noreply.github.com>");
     expect(made.committer).toBe("Rome OS <noreply@romeos.cc>");
-    expect(made.body).toBe(`Fix the parser\n\n${ROME_CO_AUTHOR_TRAILER}`);
   });
 
-  it("adds the co-author line once, even when the model wrote it already", () => {
-    const config = identities.configFor("webchat:chat-1");
-    identities.write(config, OCTOCAT);
-    const made = commit(config, `Fix the parser\n\nCo-authored-by: Rome OS <noreply@romeos.cc>`);
-    expect(made.body.match(/rome os/gi)?.length).toBe(1);
-  });
-
-  it("names Rome alone when Rome is the author, dropping a co-author line the model wrote", () => {
+  it("names Rome as author and committer when no one person asked", () => {
     const config = identities.configFor("webchat:chat-1");
     identities.write(config, { kind: "rome", why: "undecided", personId: "mei" });
-    const made = commit(config, `Fix the parser\n\n${ROME_CO_AUTHOR_TRAILER}`);
+    const made = commit(config, "Fix the parser");
     expect(made.author).toBe("Rome OS <noreply@romeos.cc>");
     expect(made.committer).toBe("Rome OS <noreply@romeos.cc>");
-    expect(made.body).toBe("Fix the parser");
   });
 
   it("follows each turn: the next turn's author is read by the next commit", () => {
@@ -105,47 +87,13 @@ describe("each chat's git identity", () => {
     expect(commit(config, "Two").author).toBe("Jessie <jessie@example.test>");
   });
 
-  it("names Rome as co-author under --no-verify too", () => {
+  it("leaves the repository's own hooks to run as before", () => {
     const config = identities.configFor("webchat:chat-1");
     identities.write(config, OCTOCAT);
-    expect(commit(config, "Skip checks", "--no-verify").body).toContain(ROME_CO_AUTHOR_TRAILER);
-  });
-
-  it("still runs the repository's own hooks, and stops when one refuses", () => {
-    const config = identities.configFor("webchat:chat-1");
     const hook = join(repo, ".git", "hooks", "pre-commit");
-    writeFileSync(hook, '#!/bin/sh\necho ran > "$(git rev-parse --git-dir)/ran"\n');
-    chmodSync(hook, 0o755);
-    commit(config, "One");
-    expect(readFileSync(join(repo, ".git", "ran"), "utf8").trim()).toBe("ran");
     writeFileSync(hook, "#!/bin/sh\nexit 1\n");
-    expect(() => commit(config, "Two")).toThrow();
-  });
-
-  it("runs the hooks of the user's own global hooks folder in place of the repository's", () => {
-    const own = join(home, "my-hooks");
-    mkdirSync(own);
-    writeFileSync(join(own, "pre-commit"), '#!/bin/sh\necho ran > "$HOME/global-ran"\n');
-    chmodSync(join(own, "pre-commit"), 0o755);
-    writeFileSync(
-      join(home, ".gitconfig"),
-      "[user]\n\tname = Jessie\n\temail = jessie@example.test\n[core]\n\thooksPath = ~/my-hooks\n",
-    );
-    const config = identities.configFor("webchat:chat-1");
-    commit(config, "One");
-    expect(readFileSync(join(home, "global-ran"), "utf8").trim()).toBe("ran");
-  });
-
-  it("still runs a local repository's server hooks on a push to it", () => {
-    const bare = join(home, "bare.git");
-    execFileSync("git", ["init", "-q", "--bare", bare], {
-      env: { PATH: process.env.PATH, HOME: home },
-    });
-    writeFileSync(join(bare, "hooks", "pre-receive"), "#!/bin/sh\necho refused >&2\nexit 1\n");
-    chmodSync(join(bare, "hooks", "pre-receive"), 0o755);
-    const config = identities.configFor("webchat:chat-1");
-    commit(config, "One");
-    expect(() => git(config, ["push", "-q", bare, "HEAD:main"])).toThrow();
+    chmodSync(hook, 0o755);
+    expect(() => commit(config, "Refused")).toThrow();
   });
 
   it("keeps what the chat's shell writes with git config --global", () => {
@@ -154,6 +102,18 @@ describe("each chat's git identity", () => {
     identities.write(config, OCTOCAT);
     expect(git(config, ["config", "--global", "--get", "alias.st"])).toBe("status");
     expect(git(config, ["config", "--get", "user.name"])).toBe("Jessie");
+  });
+
+  it("gives an exact fork its own author, over what its source's shell set", () => {
+    const source = identities.configFor("webchat:chat-1");
+    git(source, ["config", "--global", "alias.st", "status"]);
+    identities.write(source, OCTOCAT);
+    const fork = identities.forkConfig(source, "fork-1", { kind: "rome", why: "undecided" });
+    expect(identities.owns(fork)).toBe(true);
+    expect(commit(fork, "From the fork").author).toBe("Rome OS <noreply@romeos.cc>");
+    expect(git(fork, ["config", "--get", "alias.st"])).toBe("status");
+    // The source's own turns still name their person.
+    expect(commit(source, "From the source").author).toContain("octocat");
   });
 
   it("writes only into a chat config it made", () => {

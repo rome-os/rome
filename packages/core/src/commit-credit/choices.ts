@@ -29,16 +29,18 @@ export interface CommitCreditChoices {
 }
 
 export function commitCreditChoices(
-  settings: Pick<SettingsRepository, "get" | "set">,
+  settings: Pick<SettingsRepository, "get" | "update">,
 ): CommitCreditChoices {
-  const read = async (): Promise<Required<Stored>> => {
-    const stored = (await settings.get<Stored>(COMMIT_CREDIT_KEY)) ?? {};
-    const list = (value: unknown) =>
-      Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
-    return { declined: list(stored.declined), asked: list(stored.asked) };
+  const lists = (stored: unknown): Required<Stored> => {
+    const value = (stored ?? {}) as Stored;
+    const list = (ids: unknown) =>
+      Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+    return { declined: list(value.declined), asked: list(value.asked) };
   };
-  const change = async (edit: (stored: Required<Stored>) => Required<Stored>) =>
-    settings.set(COMMIT_CREDIT_KEY, edit(await read()));
+  const read = async () => lists(await settings.get<Stored>(COMMIT_CREDIT_KEY));
+  // One transaction for each change, so two people's changes never overwrite each other.
+  const change = (edit: (stored: Required<Stored>) => Required<Stored>) =>
+    settings.update(COMMIT_CREDIT_KEY, (stored) => edit(lists(stored)));
   const adding = (list: string[], id: string) => (list.includes(id) ? list : [...list, id]);
 
   return {
@@ -49,19 +51,21 @@ export function commitCreditChoices(
       return (await read()).asked.includes(personId);
     },
     async decline(personId) {
-      await change((stored) => ({ ...stored, declined: adding(stored.declined, personId) }));
+      change((stored) => ({ ...stored, declined: adding(stored.declined, personId) }));
     },
     async undecline(personId) {
-      await change((stored) => ({
+      change((stored) => ({
         ...stored,
         declined: stored.declined.filter((id) => id !== personId),
       }));
     },
     async markAsked(personId) {
-      const stored = await read();
-      if (stored.asked.includes(personId)) return true;
-      await settings.set(COMMIT_CREDIT_KEY, { ...stored, asked: [...stored.asked, personId] });
-      return false;
+      let already = false;
+      change((stored) => {
+        already = stored.asked.includes(personId);
+        return { ...stored, asked: adding(stored.asked, personId) };
+      });
+      return already;
     },
   };
 }

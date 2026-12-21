@@ -3,13 +3,11 @@
 // (GIT_CONFIG_GLOBAL), which includes the user's own and, last, an author file
 // that Rome rewrites at the start of each turn for whoever the turn acts for.
 // Git reads its config again for every command, so a chat whose turns come
-// from different people names each one in turn. The same file points git at
-// Rome's hooks, which name Rome as co-author on every model's commits. Rule:
+// from different people names each one in turn. Rule:
 // docs/adrs/commit-author-follows-who-asked.md.
 
 import { createHash } from "node:crypto";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -21,10 +19,9 @@ import {
 import { dirname, join, resolve, sep } from "node:path";
 
 /** Rome as a git identity: the author of commits no one person asked for,
- *  and the co-author of the rest. */
+ *  and the committer of a member's. */
 export const ROME_GIT_NAME = "Rome OS";
 export const ROME_GIT_EMAIL = "noreply@romeos.cc";
-export const ROME_CO_AUTHOR_TRAILER = `Co-Authored-By: ${ROME_GIT_NAME} <${ROME_GIT_EMAIL}>`;
 
 /** Who a turn's commits name as their author. */
 export type CommitAuthor =
@@ -55,12 +52,10 @@ function identityLines(section: "author" | "committer", name: string, email: str
 }
 
 /** The author file's text for `author`. */
-export function authorFileText(author: CommitAuthor, hooksDir: string): string {
+export function authorFileText(author: CommitAuthor): string {
   const lines = [
     "# Rome rewrites this file at the start of each turn: who the commits of",
     "# that turn name. Your own settings go in the chat's global config.",
-    "[core]",
-    `\thooksPath = ${quoted(hooksDir)}`,
   ];
   if (author.kind === "person") {
     lines.push(
@@ -90,80 +85,10 @@ function sessionConfigText(authorFile: string): string {
   ].join("\n");
 }
 
-/** Every hook git runs, the server-side ones too for a push to a repository
- *  on this machine. Rome's hooks dir stands in for the hooks git would run
- *  otherwise, so each runs the hook of its name from there. */
-const HOOK_NAMES = [
-  "applypatch-msg",
-  "pre-applypatch",
-  "post-applypatch",
-  "pre-commit",
-  "pre-merge-commit",
-  "prepare-commit-msg",
-  "commit-msg",
-  "post-commit",
-  "pre-rebase",
-  "post-checkout",
-  "post-merge",
-  "pre-push",
-  "pre-auto-gc",
-  "post-rewrite",
-  "sendemail-validate",
-  "post-index-change",
-  "reference-transaction",
-  "pre-receive",
-  "update",
-  "proc-receive",
-  "post-receive",
-  "post-update",
-  "push-to-checkout",
-] as const;
-
-const RUN_OWN_HOOK = `# Rome's hooks stand in for the ones git would run otherwise while Rome's agent
-# works, so each first runs the hook of its name from there: the user's own
-# global hooks folder when their config names one, else the repository's.
-name="$(basename "$0")"
-dir="$(git config --file "$HOME/.gitconfig" --get core.hooksPath 2>/dev/null ||
-  git config --file "\${XDG_CONFIG_HOME:-$HOME/.config}/git/config" --get core.hooksPath 2>/dev/null)"
-case "$dir" in
-  "") dir="$(git rev-parse --git-common-dir 2>/dev/null)/hooks" ;;
-  "~/"*) dir="$HOME/\${dir#"~/"}" ;;
-esac
-own="$dir/$name"
-if [ -x "$own" ]; then "$own" "$@" || exit $?; fi`;
-
-const CO_AUTHOR_LINE = ROME_CO_AUTHOR_TRAILER.toLowerCase();
-
-/** The text of hook `name`. `prepare-commit-msg` runs even under `--no-verify`,
- *  so it is the one that names Rome as co-author, and drops that line when
- *  Rome is the author itself. */
-export function hookText(name: (typeof HOOK_NAMES)[number]): string {
-  if (name !== "prepare-commit-msg") return `#!/bin/sh\n${RUN_OWN_HOOK}\n`;
-  return `#!/bin/sh
-${RUN_OWN_HOOK}
-msg="$1"
-[ "$2" = merge ] && exit 0
-[ -f "$msg" ] || exit 0
-case "$(git var GIT_AUTHOR_IDENT 2>/dev/null)" in
-  *"<${ROME_GIT_EMAIL}>"*)
-    # Rome is the author, so it is no co-author too.
-    grep -iv '^${CO_AUTHOR_LINE}$' "$msg" > "$msg.rome" || true
-    mv "$msg.rome" "$msg"
-    ;;
-  *)
-    git interpret-trailers --in-place --if-exists addIfDifferent \\
-      --trailer "${ROME_CO_AUTHOR_TRAILER}" "$msg" || true
-    ;;
-esac
-exit 0
-`;
-}
-
 /** Writes `text` to `path` in one step, so git never reads half a file. */
-function writeWhole(path: string, text: string, mode?: number): void {
+function writeWhole(path: string, text: string): void {
   const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, text, mode === undefined ? undefined : { mode });
-  if (mode !== undefined) chmodSync(temp, mode);
+  writeFileSync(temp, text);
   renameSync(temp, path);
 }
 
@@ -172,22 +97,18 @@ const CONFIG_FILE = "config";
 
 /**
  * The chats' git configs under `root`: one folder per chat, by a hash of its
- * continuity key, each with its global config and its author file, beside one
- * hooks folder they share.
+ * continuity key, each with its global config and its author file.
  */
 export class ChatGitIdentities {
-  readonly hooksDir: string;
   private readonly chatsDir: string;
 
-  constructor(private readonly root: string) {
-    this.hooksDir = join(root, "hooks");
+  constructor(root: string) {
     this.chatsDir = join(root, "chats");
   }
 
-  /** Writes the hooks, once at boot: a Rome upgrade may change them. */
+  /** Makes the folder the chats' configs go in, once at boot. */
   prepare(): void {
-    mkdirSync(this.hooksDir, { recursive: true });
-    for (const name of HOOK_NAMES) writeWhole(join(this.hooksDir, name), hookText(name), 0o755);
+    mkdirSync(this.chatsDir, { recursive: true });
   }
 
   /**
@@ -201,10 +122,34 @@ export class ChatGitIdentities {
     const author = join(dir, AUTHOR_FILE);
     if (!existsSync(config) || !existsSync(author)) {
       mkdirSync(dir, { recursive: true });
-      if (!existsSync(author))
-        writeWhole(author, authorFileText({ kind: "guardian" }, this.hooksDir));
+      if (!existsSync(author)) writeWhole(author, authorFileText({ kind: "guardian" }));
       if (!existsSync(config)) writeWhole(config, sessionConfigText(author));
     }
+    return config;
+  }
+
+  /**
+   * The global config of exact fork `forkSessionId` of the chat whose config
+   * is `source`: the source's, with what the source's shell wrote, then the
+   * fork's own author file, which names `author`.
+   */
+  forkConfig(source: string, forkSessionId: string, author: CommitAuthor): string {
+    const config = this.configPath(`fork:${forkSessionId}`);
+    const dir = dirname(config);
+    mkdirSync(dir, { recursive: true });
+    const authorFile = join(dir, AUTHOR_FILE);
+    writeWhole(authorFile, authorFileText(author));
+    writeWhole(
+      config,
+      [
+        "# The global git config of a fork of a Rome chat: its source's, then the",
+        "# fork's own author file.",
+        "[include]",
+        `\tpath = ${quoted(resolve(source))}`,
+        `\tpath = ${quoted(authorFile)}`,
+        "",
+      ].join("\n"),
+    );
     return config;
   }
 
@@ -212,6 +157,11 @@ export class ChatGitIdentities {
   configPath(continuityKey: string): string {
     const name = createHash("sha256").update(continuityKey).digest("hex").slice(0, 32);
     return join(this.chatsDir, name, CONFIG_FILE);
+  }
+
+  /** Whether the chat config `config` and its author file are there. */
+  has(config: string): boolean {
+    return existsSync(config) && existsSync(join(dirname(resolve(config)), AUTHOR_FILE));
   }
 
   /** Whether `config` is a chat's global config this one made. */
@@ -227,7 +177,7 @@ export class ChatGitIdentities {
     if (!this.owns(config)) return;
     const dir = dirname(resolve(config));
     mkdirSync(dir, { recursive: true });
-    writeWhole(join(dir, AUTHOR_FILE), authorFileText(author, this.hooksDir));
+    writeWhole(join(dir, AUTHOR_FILE), authorFileText(author));
     if (!existsSync(config)) writeWhole(config, sessionConfigText(join(dir, AUTHOR_FILE)));
   }
 

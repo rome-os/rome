@@ -20,7 +20,7 @@ const log = createLogger("commit-credit");
 const IDLE_CHAT_GIT_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface CommitCreditDeps {
-  /** Where the chats' git configs and Rome's hooks live. */
+  /** Where the chats' git configs live. */
   root: string;
   accounts: GitHubAccounts;
   choices: CommitCreditChoices;
@@ -41,9 +41,16 @@ export interface CommitCreditDeps {
 
 export interface CommitCredit {
   /** Each chat's global git config. Absent when Rome could not write its
-   *  hooks: the chats then read the user's own config, as before. */
+   *  folder: the chats then read the user's own config, as before. */
   gitConfigFor?: (continuityKey: string) => string;
   turnActs?: (event: TurnActsEvent) => Promise<void>;
+  /** An exact fork's tools' environment: its own git config, naming who the
+   *  fork acts for, in place of its source's. */
+  forkToolEnv?: (input: {
+    toolEnv: Readonly<Record<string, string | undefined>>;
+    forkSessionId: string;
+    actor?: TurnActor;
+  }) => Promise<Record<string, string | undefined>>;
   routes: Hono;
   tools: (context: SessionToolContext) => Promise<RomeTool[]>;
 }
@@ -56,7 +63,7 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     identities.prune(IDLE_CHAT_GIT_MS);
     ready = true;
   } catch (error) {
-    log.warn("could not write Rome's git hooks; commits keep this Rome's own identity", {
+    log.warn("could not make the chats' git config folder; commits keep this Rome's own identity", {
       error: error instanceof Error ? error.message : String(error),
     });
   }
@@ -69,6 +76,11 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     {
       owns: (config) => identities.owns(config),
       write: (config, author) => {
+        // Most turns name whom the last one did: no write, so a full disk
+        // stops only a turn whose author changes.
+        const last = named.get(config);
+        if (last && JSON.stringify(last) === JSON.stringify(author) && identities.has(config))
+          return;
         identities.write(config, author);
         if (named.size >= 1_000) named.clear();
         named.set(config, author);
@@ -82,6 +94,15 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
       ? {
           gitConfigFor: (continuityKey: string) => identities.configFor(continuityKey),
           turnActs: write,
+          forkToolEnv: async ({ toolEnv, forkSessionId, actor }) => {
+            const source = toolEnv.GIT_CONFIG_GLOBAL;
+            if (!source || !identities.owns(source)) return { ...toolEnv };
+            const author = await authorOf(actor, false).catch(
+              (): CommitAuthor => ({ kind: "rome", why: "no_person" }),
+            );
+            const config = identities.forkConfig(source, forkSessionId, author);
+            return { ...toolEnv, GIT_CONFIG_GLOBAL: config };
+          },
         }
       : {}),
     routes: teamGitHubRoutes({
