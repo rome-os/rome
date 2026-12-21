@@ -38,6 +38,11 @@ export const SERVERS_RECHECK_MS = 30_000;
 /** How long a status read waits for Discord to name the servers. */
 export const SERVER_NAMES_TIMEOUT_MS = 5_000;
 
+/** How long a start that could not learn the key waits before asking again,
+ *  doubling up to the most. */
+export const KEY_RETRY_MS = 5_000;
+export const KEY_RETRY_MAX_MS = 5 * 60_000;
+
 /** The setting a bot bound nowhere needs: in no server and taking no one's
  *  direct messages, it hears nothing until it is in a server. */
 export const ADD_TO_SERVER: NeededSetting = {
@@ -288,6 +293,21 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             }
           };
 
+          // Asked again while the Worker has not said which key it signs
+          // with, so the requests the mailbox keeps meanwhile are read once it
+          // does. Stopping ends it.
+          let asking: ReturnType<typeof setTimeout> | null = null;
+          let stopped = false;
+          const refreshUntilConfirmed = async (attempt = 0): Promise<void> => {
+            await refresh();
+            if (keyConfirmed || stopped) return;
+            asking = setTimeout(
+              () => void refreshUntilConfirmed(attempt + 1),
+              Math.min(KEY_RETRY_MS * 2 ** attempt, KEY_RETRY_MAX_MS),
+            );
+            asking.unref?.();
+          };
+
           // A failed read keeps the last answer, refused or not: the status
           // only reports, and sends and reads say when the grant is refused.
           const readBindings = async () => {
@@ -349,11 +369,14 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
                 );
                 return read === "not_mine" && !keyConfirmed ? "not_yet" : read;
               });
-              void cached.then(refresh).then(readBindings);
+              void cached.then(() => refreshUntilConfirmed()).then(readBindings);
               rereading = setInterval(() => void readBindings(), SERVERS_REREAD_MS);
               rereading.unref?.();
             },
             stop() {
+              stopped = true;
+              if (asking) clearTimeout(asking);
+              asking = null;
               if (rereading) clearInterval(rereading);
               rereading = null;
               unregister?.();

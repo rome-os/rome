@@ -8,6 +8,7 @@ import { ROME_CLOUD_UNAVAILABLE, type SlackAppWebApi } from "./web-api.js";
 import type { SetupForm, SetupInteraction, SetupView } from "../../setup/types.js";
 import type { MailboxDelivery, MailboxRead, RuntimeKit } from "../../types.js";
 import {
+  KEY_RETRY_MS,
   makeSlackAppDescriptor,
   makeSlackAppSetup,
   REAPPROVE_FOR_GATEWAY,
@@ -537,6 +538,69 @@ describe("the Slack app talker", () => {
     expect(await k.reader()?.(signed("key-2"))).toMatchObject({ messages: [] });
     expect(await k.reader()?.(signed("key-3"))).toBe("not_mine");
     await talker?.stop();
+  });
+
+  it("asks Rome Cloud again until it says the key, and reads the deposits kept meanwhile", async () => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let calls = 0;
+      const c = cloud({
+        connect: rs.fn(async () => {
+          calls += 1;
+          if (calls === 1) throw new SlackAppRefused("http_503", "unavailable", 503);
+          return { depositKey: "key-2", workspaces: [WORKSPACE] };
+        }),
+      });
+      const k = kit();
+      const talker = descriptor({ cloud: c }).capabilities.talker?.build(
+        { material: MATERIAL, expiresAt: "never" },
+        k.kit,
+      );
+      talker?.start(
+        () => {},
+        () => {},
+      );
+      const body = new TextEncoder().encode(
+        JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev6", event: {} }),
+      );
+      const signed = {
+        headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-2") },
+        body,
+      };
+      await rs.advanceTimersByTimeAsync(0);
+      expect(await k.reader()?.(signed)).toBe("not_yet");
+
+      await rs.advanceTimersByTimeAsync(KEY_RETRY_MS);
+
+      expect(calls).toBe(2);
+      expect(await k.reader()?.(signed)).toMatchObject({ messages: [] });
+      await talker?.stop();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("stops asking Rome Cloud for the key once it stops", async () => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const connect = rs.fn(async () => {
+        throw new SlackAppRefused("http_503", "unavailable", 503);
+      });
+      const talker = descriptor({ cloud: cloud({ connect }) }).capabilities.talker?.build(
+        { material: MATERIAL, expiresAt: "never" },
+        kit().kit,
+      );
+      talker?.start(
+        () => {},
+        () => {},
+      );
+      await rs.advanceTimersByTimeAsync(0);
+      await talker?.stop();
+      await rs.advanceTimersByTimeAsync(60 * 60_000);
+      expect(connect).toHaveBeenCalledTimes(1);
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   it("says a grant that held a Slack token on this Rome needs approving again (R15)", async () => {

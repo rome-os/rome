@@ -113,6 +113,11 @@ function materialOf(material: unknown): SlackAppMaterial | null {
  *  a Worker that does not yet make Slack's reaction calls. */
 const REACTIONS_REFUSED = new Set(["missing_scope", "method_not_allowed"]);
 
+/** How long a start that could not learn the key waits before asking again,
+ *  doubling up to the most. */
+export const KEY_RETRY_MS = 5_000;
+export const KEY_RETRY_MAX_MS = 5 * 60_000;
+
 /** How often the setup asks the Worker whether Slack's approve screen was
  *  passed, and for how long: Rome Cloud's link lasts ten minutes. */
 const APPROVAL_POLL_MS = 2_000;
@@ -453,6 +458,21 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             }
           };
 
+          // Asked again while Rome Cloud has not said which key it signs
+          // with, so the requests the mailbox keeps meanwhile are read once it
+          // does. Stopping ends it.
+          let asking: ReturnType<typeof setTimeout> | null = null;
+          let stopped = false;
+          const refreshUntilConfirmed = async (attempt = 0): Promise<void> => {
+            await refresh();
+            if (keyConfirmed || stopped) return;
+            asking = setTimeout(
+              () => void refreshUntilConfirmed(attempt + 1),
+              Math.min(KEY_RETRY_MS * 2 ** attempt, KEY_RETRY_MAX_MS),
+            );
+            asking.unref?.();
+          };
+
           // Refused once, the app takes no reaction until its grant is built
           // again, as when the workspace approves the app again, so a failure
           // is said as a reply and the Concierge answers in words
@@ -504,9 +524,12 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               });
               // Last, so the first frame the mailbox delivers finds the ingress.
               releaseMailbox = deps.claimMailbox?.() ?? null;
-              void cached.then(refresh);
+              void cached.then(() => refreshUntilConfirmed());
             },
             stop() {
+              stopped = true;
+              if (asking) clearTimeout(asking);
+              asking = null;
               unregister?.();
               unregister = null;
               releaseMailbox?.();

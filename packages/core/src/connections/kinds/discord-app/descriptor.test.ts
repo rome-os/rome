@@ -5,6 +5,7 @@ import type { MailboxDelivery, MailboxRead, RuntimeKit, Talker } from "../../typ
 import {
   ADD_TO_SERVER,
   createDiscordAppDescriptor,
+  KEY_RETRY_MS,
   makeDiscordAppSetup,
   SERVERS_RECHECK_MS,
 } from "./descriptor.js";
@@ -313,6 +314,60 @@ describe("Rome's Discord bot connection", () => {
     expect(await reader?.(signed("key-2"))).toBe("rejected");
     expect(await reader?.(signed("key-3"))).toBe("not_mine");
     await talker.stop();
+  });
+
+  it("asks the Worker again until it says the key, and stops asking once it stops", async () => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;
+      let calls = 0;
+      const kit = {
+        connectionId: "conn-1",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
+          reader = read;
+          return () => {};
+        },
+        registerIngress: () => () => {},
+      } as unknown as RuntimeKit;
+      const talker = createDiscordAppDescriptor({
+        cloud: cloud({
+          connect: async () => {
+            calls += 1;
+            if (calls === 1) throw new DiscordAppRefused("http_503", "unavailable", 503);
+            return { botId: "1", botUsername: "Rome", depositKey: "key-2" };
+          },
+        }),
+        depositUrl: async () => "https://ingest.test/h/a.b",
+        ...people,
+      }).capabilities.talker?.build(
+        { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+        kit,
+      ) as Talker;
+      talker.start(
+        () => Promise.resolve(),
+        () => {},
+      );
+      const body = new TextEncoder().encode("{}");
+      const signed = {
+        body,
+        headers: {
+          "x-rome-discord-signature": createHmac("sha256", "key-2").update(body).digest("hex"),
+        },
+      };
+      await rs.advanceTimersByTimeAsync(0);
+      expect(await reader?.(signed)).toBe("not_yet");
+
+      await rs.advanceTimersByTimeAsync(KEY_RETRY_MS);
+
+      expect(calls).toBe(2);
+      expect(await reader?.(signed)).toBe("rejected");
+      await talker.stop();
+      await rs.advanceTimersByTimeAsync(60 * 60_000);
+      expect(calls).toBe(2);
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   it("needs adding to a server while it is bound nowhere, and works once it is in one", async () => {
