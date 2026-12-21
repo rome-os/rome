@@ -404,20 +404,23 @@ export class ConnectionRegistry {
    *  that drains asynchronously (grammy's `bot.stop()` letting in-flight sends /
    *  the long-poll finish) completes before the process moves on to telemetry
    *  flush and exit. */
+  /** Stop as a turn does: from here every command is refused, while the
+   *  events capabilities post as they stop (rotated material) are still
+   *  handled in turns. The mailboxes close only once every capability has
+   *  stopped, so every write goes through a turn. */
   async stopAll(): Promise<void> {
     this.stopping = true;
     try {
+      await Promise.allSettled(this.turnsRunning);
+      for (const conn of this.connections.values()) {
+        await this.inGroupEvent(conn.connectionKind, () => conn.stopRenewing());
+        await conn.teardownAllAwaiting();
+      }
+      await Promise.allSettled(this.turnsRunning);
       const actors = [...this.groups.values()];
       this.groups.clear();
       for (const actor of actors) {
         for (const event of await actor.stop()) event.refuse(new Error("Connections stopped"));
-      }
-      // Stopping an actor does not stop the work of a turn already running,
-      // so its writes land before the capabilities stop.
-      await Promise.allSettled(this.turnsRunning);
-      for (const conn of this.connections.values()) {
-        await conn.stopRenewing();
-        await conn.teardownAllAwaiting();
       }
     } finally {
       this.stopping = false;
@@ -759,14 +762,10 @@ export class ConnectionRegistry {
    *  inside it. With `held`, the caller is already inside that turn and `work`
    *  runs at once. A turn whose work fails ends like any other, and the
    *  failure goes back to this caller. */
-  /** True while Connections stop, when every turn is refused. */
-  isStopping(): boolean {
-    return this.stopping;
-  }
-
-  /** Settles once every turn now running has finished. */
-  async turnsFinished(): Promise<void> {
-    await Promise.allSettled(this.turnsRunning);
+  /** Run `work` as a turn for an event, which is handled even while
+   *  Connections stop, until the mailbox closes. */
+  inGroupEvent<T>(connectionKind: string, work: (turn: GroupTurn) => Promise<T>): Promise<T> {
+    return this.post(connectionKind, work, "event");
   }
 
   inGroupTurn<T>(
@@ -781,7 +780,18 @@ export class ConnectionRegistry {
       }
       return work(held);
     }
-    if (this.stopping) return Promise.reject(new Error("Connections stopped"));
+    return this.post(connectionKind, work, "command");
+  }
+
+  private post<T>(
+    connectionKind: string,
+    work: (turn: GroupTurn) => Promise<T>,
+    kind: "command" | "event",
+  ): Promise<T> {
+    const group = this.membersOf(connectionKind).join("+");
+    if (kind === "command" && this.stopping) {
+      return Promise.reject(new Error("Connections stopped"));
+    }
     // The actor's fiber keeps the context of whoever created the group; the
     // work runs in its own caller's (the logger reads the session from it).
     const inCallerContext = AsyncLocalStorage.snapshot();
@@ -790,8 +800,8 @@ export class ConnectionRegistry {
         type: "turn",
         run: () => {
           // Checked when the turn starts, not when it was posted: a stop
-          // that began meanwhile refuses it, in every group.
-          if (this.stopping) {
+          // that began meanwhile refuses a command, in every group.
+          if (kind === "command" && this.stopping) {
             reject(new Error("Connections stopped"));
             return Promise.resolve();
           }
@@ -936,8 +946,6 @@ class ConnectionImpl implements Connection {
   private grantStatus: GrantStatus = { tag: "unauthorized" };
   /** A count {@link decide} takes fresh numbers from. */
   private seq = 0;
-  /** The last rotated material saved or being saved. */
-  private rotations: Promise<unknown> = Promise.resolve();
   /** The renewals running beside the mailbox, by task. */
   private readonly renewals = new Map<number, RenewalTask>();
 
@@ -1639,28 +1647,15 @@ class ConnectionImpl implements Connection {
    *  `gen` rotated, in place, and use it for the NEXT build. No epoch
    *  rebuild, no onUnlocked. Store first: a failed write throws with the
    *  prior material kept. Material for a credential since replaced is
-   *  dropped. Runs in a turn, so a disconnect that waits for capabilities
-   *  to stop (at most {@link TAKE_BACK_TIMEOUT_MS}) holds up a save made
-   *  while stopping; no kind that takes back access saves then. */
+   *  dropped. An event in a turn, so saves keep their order, and handled
+   *  while Connections stop, when capabilities flush their last rotation.
+   *  A disconnect that waits for capabilities to stop (at most
+   *  {@link TAKE_BACK_TIMEOUT_MS}) holds up a save made while stopping; no
+   *  kind that takes back access saves then. */
   private persistMaterial(gen: number, material: SecretRecord): Promise<void> {
-    // In the order the capability saved them, whichever way each one goes.
-    const saved = this.rotations.then(() => this.saveRotated(gen, material));
-    this.rotations = saved.catch(() => {});
-    return saved;
-  }
-
-  private async saveRotated(gen: number, material: SecretRecord): Promise<void> {
-    const rotated = () => this.handle({ type: "rotated", gen, material });
-    try {
-      return await this.registry.inGroupTurn(this.connectionKind, rotated);
-    } catch (err) {
-      if (!this.registry.isStopping()) throw err;
-    }
-    // A capability flushes its last rotation as it stops at shutdown, when
-    // turns are refused. Once the last turn has finished, nothing can change
-    // the grant beside this save.
-    await this.registry.turnsFinished();
-    return rotated();
+    return this.registry.inGroupEvent(this.connectionKind, () =>
+      this.handle({ type: "rotated", gen, material }),
+    );
   }
 
   /** Materialize a grant's custody artifacts (token files, shell auth) from its

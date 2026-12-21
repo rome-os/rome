@@ -110,9 +110,11 @@ describe("ConnectionRegistry.inGroupTurn", () => {
       const queued = registry.inGroupTurn(kind, async () => "ran");
       await rs.waitFor(() => expect(release).toBeDefined());
       const stopped = registry.stopAll();
-      await expect(queued).rejects.toThrow("Connections stopped");
+      // The running turn finishes; the queued command is refused when its
+      // turn comes, rather than run.
       release?.();
       await running;
+      await expect(queued).rejects.toThrow("Connections stopped");
       await stopped;
     } finally {
       release?.();
