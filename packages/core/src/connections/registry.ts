@@ -955,10 +955,10 @@ class ConnectionImpl implements Connection {
     const cred = this.liveCreds.get(grant);
     if (this.grantState.get(grant) !== "authorized" || !cred || cred.expiresAt === "never") return;
     if (cred.expiresAt.getTime() > this.registry.now().getTime() + withinMs) return;
-    // One renewal at a time per grant: a renewal a rejection started answers
-    // this pass too, and one started now answers a rejection that comes
-    // while it runs.
-    if (this.renewalsInFlight.has(grant)) return;
+    // One renewal at a time per credential: a renewal a rejection started
+    // answers this pass too, and one started now answers a rejection of the
+    // same credential that comes while it runs.
+    if (this.renewalsInFlight.get(grant)?.cred === cred) return;
     const renewal = { cred, done: this.renewExpiringNow(grant, scheme, cred) };
     this.renewalsInFlight.set(grant, renewal);
     try {

@@ -398,6 +398,51 @@ describe("registry faults", () => {
       expect(asked).toEqual(["A", "A+"]);
     });
 
+    it("renews a new grant's credential on a timed pass while a renewal of the old one is parked", async () => {
+      const ledger = makeLedger();
+      const registry = new ConnectionRegistry({ repository: ledger });
+      const fx = makeRenewableAct();
+      const asked: string[] = [];
+      let release!: () => void;
+      const parked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const renew = async (cred: Credential): Promise<Credential> => {
+        const token = String((cred.material as { token: string }).token);
+        asked.push(token);
+        if (token === "A") await parked;
+        return { material: { token: `${token}+` }, expiresAt: new Date(Date.now() + 3_600_000) };
+      };
+      registry.register({ ...fx.descriptor, auth: { ...fx.descriptor.auth, renew } });
+      const conn = await registry.connect("fake-github");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { token: "A" },
+        expiresAt: "never",
+      });
+      const actor = fx.actorFactory.instances.at(-1);
+      if (!actor) throw new Error("actor not built");
+      actor.state.nextInvokeError = new CredentialRejected({ grant: "user" });
+      await expect((conn.act as Act).invoke({ operation: "a" })).rejects.toBeInstanceOf(
+        CredentialRejected,
+      );
+      await flush();
+      expect(asked).toEqual(["A"]);
+
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { token: "B" },
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      await registry.renewExpiring(10 * 60_000);
+      release();
+      await flush();
+
+      expect(asked).toEqual(["A", "B"]);
+      expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
+        kind: "inline",
+        record: { token: "B+" },
+      });
+    });
+
     it("skips a timed pass while a rejection's renewal runs, so its answer stands", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
