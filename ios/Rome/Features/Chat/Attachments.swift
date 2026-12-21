@@ -300,7 +300,7 @@ final class ComposerAttachments {
     }
 
     func fill(reserved: Int, library: [PhotosPickerItem]) async -> Bool {
-        var complete = true
+        var complete = reserved == library.count
         for item in library.prefix(reserved) {
             let media: ComposerImage?
             if Self.isMovie(item.supportedContentTypes) {

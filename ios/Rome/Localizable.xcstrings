@@ -7993,6 +7993,16 @@
         }
       }
     },
+    "You can send up to four attachments at a time. Remove one to add another." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每次最多发送 4 个附件。请先移除一个，再添加其他附件。"
+          }
+        }
+      }
+    },
     "Try another photo or a shorter video. Each video must be 20 MB or less after compression." : {
       "localizations" : {
         "zh-Hans" : {

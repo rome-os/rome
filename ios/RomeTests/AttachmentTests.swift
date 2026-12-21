@@ -1,6 +1,8 @@
 import AVFoundation
 import Foundation
 import ImageIO
+import PhotosUI
+import SwiftUI
 import Testing
 import UIKit
 import UniformTypeIdentifiers
@@ -253,6 +255,18 @@ private func properties(_ data: Data) -> [CFString: Any] {
 
 @MainActor
 @Suite struct PhotoSlotTests {
+    @Test func aDraftCanFillTheComposerWhileThePickerIsOpen() async {
+        let attachments = ComposerAttachments()
+        let picked = [PhotosPickerItem(itemIdentifier: "not-loaded")]
+        attachments.restore((0..<4).map { ComposerImage(data: Data([UInt8($0)])) })
+        let reserved = attachments.reserve(picked.count)
+        #expect(reserved == 0)
+        let complete = await attachments.fill(reserved: reserved, library: picked)
+        #expect(!complete)
+        #expect(!attachments.isPreparing)
+        #expect(attachments.images.count == 4)
+    }
+
     @Test func aDraftCanFillTheComposerDuringAnImport() {
         let attachments = ComposerAttachments()
         #expect(attachments.reserve(1) == 1)

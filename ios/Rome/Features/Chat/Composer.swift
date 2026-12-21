@@ -309,10 +309,8 @@ struct Composer: View {
         .onChange(of: picked) { _, items in
             guard !items.isEmpty, let attachments else { return }
             picked = []
-            // The slots are held before loading: a spinner shows, the + and
-            // Send wait, and nothing picked is dropped.
+            // A draft may have taken some or all slots while the picker was open.
             let taken = attachments.reserve(items.count)
-            guard taken > 0 else { return }
             Task {
                 if await !attachments.fill(reserved: taken, library: items) { failedImport = true }
             }
@@ -320,7 +318,11 @@ struct Composer: View {
         .alert("Couldn’t add all attachments", isPresented: $failedImport) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Try another photo or a shorter video. Each video must be 20 MB or less after compression.")
+            if attachments?.isFull == true {
+                Text("You can send up to four attachments at a time. Remove one to add another.")
+            } else {
+                Text("Try another photo or a shorter video. Each video must be 20 MB or less after compression.")
+            }
         }
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { image in
