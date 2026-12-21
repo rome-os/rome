@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 const childProcess = rs.hoisted(() => ({
@@ -25,7 +28,9 @@ function stream(): Stream {
 /** Global git config as the mocked `git config --global` sees it. */
 let gitConfig: Map<string, string>;
 
-function mockGhSuccess() {
+/** `failing` names a `gh auth` subcommand that exits 1; `ghToken` is the
+ *  token `gh auth token` prints. */
+function mockGhSuccess(failing?: string, ghToken = "") {
   childProcess.spawn.mockImplementation((command: string, args: string[]) => {
     const child = new EventEmitter() as EventEmitter & {
       stdout: Stream;
@@ -38,7 +43,11 @@ function mockGhSuccess() {
     child.stdin = { end: rs.fn() };
     child.kill = rs.fn();
     let code = 0;
-    if (command === "git" && args.includes("--get")) {
+    if (command === "gh" && args[1] === failing) {
+      code = 1;
+    } else if (command === "gh" && args[1] === "token") {
+      queueMicrotask(() => child.stdout.emit("data", `${ghToken}\n`));
+    } else if (command === "git" && args.includes("--get")) {
       const value = gitConfig.get(args[args.length - 1]);
       if (value === undefined) code = 1;
       else queueMicrotask(() => child.stdout.emit("data", `${value}\n`));
@@ -90,7 +99,7 @@ describe("github shell integration", () => {
     await syncGithubShellIntegrationForProvider("github", { accessToken: " gho_test_token\n" }, {});
 
     expect(childProcess.spawn).toHaveBeenNthCalledWith(
-      1,
+      2,
       "gh",
       ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token"],
       expect.objectContaining({
@@ -101,7 +110,7 @@ describe("github shell integration", () => {
       }),
     );
     expect(childProcess.spawn).toHaveBeenNthCalledWith(
-      2,
+      3,
       "gh",
       ["auth", "setup-git", "--hostname", "github.com"],
       expect.any(Object),
@@ -116,7 +125,7 @@ describe("github shell integration", () => {
     );
 
     expect(childProcess.spawn).toHaveBeenNthCalledWith(
-      1,
+      2,
       "gh",
       ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token"],
       expect.any(Object),
@@ -210,15 +219,60 @@ describe("github shell integration", () => {
     expect(childProcess.spawn.mock.calls.some(([command]) => command === "git")).toBe(false);
   });
 
-  it.each(["github", "github_app"] as const)("logs gh out on %s disconnect", async (provider) => {
-    await clearGithubShellIntegrationForProvider(provider);
+  it("logs gh out of another account before logging in", async () => {
+    mockGhSuccess(undefined, "gho_a");
+
+    await syncGithubShellIntegrationForProvider("github", { accessToken: "gho_b" }, {});
 
     expect(childProcess.spawn).toHaveBeenCalledWith(
       "gh",
       ["auth", "logout", "--hostname", "github.com"],
-      expect.objectContaining({
-        env: expect.objectContaining({ GH_PROMPT_DISABLED: "1" }),
-      }),
+      expect.anything(),
     );
+  });
+
+  it("keeps gh logged in when a login fails but gh already holds the token", async () => {
+    mockGhSuccess("login", "gho_b");
+
+    await syncGithubShellIntegrationForProvider("github", { accessToken: "gho_b" }, {});
+
+    expect(childProcess.spawn.mock.calls.some(([, args]) => args[1] === "logout")).toBe(false);
+  });
+
+  describe("on disconnect", () => {
+    let dir: string;
+    const originalTokenFile = process.env.ROME_GITHUB_TOKEN_FILE;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "gh-shell-"));
+      process.env.ROME_GITHUB_TOKEN_FILE = join(dir, "github-oauth-token");
+    });
+    afterEach(() => {
+      rmSync(dir, { recursive: true, force: true });
+      if (originalTokenFile === undefined) delete process.env.ROME_GITHUB_TOKEN_FILE;
+      else process.env.ROME_GITHUB_TOKEN_FILE = originalTokenFile;
+    });
+
+    it("leaves alone a gh login Rome did not make", async () => {
+      mockGhSuccess(undefined, "gho_own");
+
+      await clearGithubShellIntegrationForProvider("github");
+
+      expect(childProcess.spawn.mock.calls.some(([, args]) => args[1] === "logout")).toBe(false);
+    });
+
+    it.each(["github", "github_app"] as const)("logs gh out on %s disconnect", async (provider) => {
+      writeFileSync(process.env.ROME_GITHUB_TOKEN_FILE as string, "gho_a\n");
+      mockGhSuccess(undefined, "gho_a");
+
+      await clearGithubShellIntegrationForProvider(provider);
+
+      expect(childProcess.spawn).toHaveBeenCalledWith(
+        "gh",
+        ["auth", "logout", "--hostname", "github.com"],
+        expect.objectContaining({
+          env: expect.objectContaining({ GH_PROMPT_DISABLED: "1" }),
+        }),
+      );
+    });
   });
 });

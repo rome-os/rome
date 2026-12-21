@@ -4,6 +4,7 @@ import type { DrizzleTx } from "../db/index.js";
 import { KeyedMutex } from "../lib/keyed-mutex.js";
 import { createLogger, type Logger } from "../logger.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
+import { ConnectionStore } from "./connection-store.js";
 import {
   type GrantAccount,
   type GrantRecord,
@@ -174,7 +175,7 @@ export class IngressUnavailable extends Error {
 }
 
 export class ConnectionRegistry {
-  private readonly store: ConnectionsRepository;
+  private readonly store: ConnectionStore;
   private readonly log: Logger;
   private readonly clock: () => Date;
   private readonly backoff: { baseMs: number; maxMs: number };
@@ -218,8 +219,12 @@ export class ConnectionRegistry {
   private capabilityActivationPaused = false;
 
   constructor(deps: ConnectionRegistryDeps) {
-    this.store = deps.repository;
     this.log = deps.logger ?? createLogger("connections");
+    this.store = new ConnectionStore(
+      deps.repository,
+      (kind) => this.descriptors.get(kind)?.descriptor.custody,
+      this.log,
+    );
     this.clock = deps.clock ?? (() => new Date());
     this.backoff = deps.backoff ?? DEFAULT_BACKOFF;
     this.sleep = deps.sleep ?? defaultSleep;
@@ -259,10 +264,15 @@ export class ConnectionRegistry {
   /** Reconstruct every persisted connection at boot. Reads the repository, rebuilds
    *  Connection objects for known connection kinds (unknown connection kinds are logged and
    *  skipped), builds capabilities for grants that are live, and fires
-   *  onUnlocked for each. Expired credentials are renewed once or degraded. */
+   *  onUnlocked for each. Load reads only the store: an expired credential
+   *  loads as authorized, and the renewal pass renews or breaks it. The
+   *  process's own copies of credentials (a kind's custody, on a tmpfs a
+   *  restart wipes) are written again from the store beside it: load never
+   *  waits on a kind's tool, such as `gh` checking a token over the network. */
   async load(options: { deferCapabilities?: boolean } = {}): Promise<void> {
     this.capabilityActivationPaused = options.deferCapabilities ?? false;
     const stored = await this.store.all();
+    void this.store.restore(this.descriptors.keys());
     for (const rec of stored) {
       const registered = this.descriptors.get(rec.connectionKind);
       if (!registered) {
@@ -383,7 +393,7 @@ export class ConnectionRegistry {
     await this.connectionMutex.runExclusive(conn.connectionKind, async () => {
       const current = this.connections.get(id);
       if (!current) throw new Error(`unknown connection "${id}"`);
-      this.store.transaction((tx) => {
+      await this.store.commit((tx) => {
         this.store.remove(tx, id);
         this.raise(tx, {
           kind: "disconnected",
@@ -555,7 +565,7 @@ export class ConnectionRegistry {
       );
       opts.inTx?.(tx);
     };
-    const commit = () => this.store.transaction(write);
+    const commit = () => this.store.commit(write);
     const logActivationFailure = (err: unknown) => {
       this.log.error("grant committed but adapter activation failed", {
         connectionKind,
@@ -581,7 +591,7 @@ export class ConnectionRegistry {
         this.connections.delete(ending.id);
         opts.onEnded?.(ending.id);
       } else {
-        commit();
+        await commit();
       }
       try {
         conn = new ConnectionImpl(record, registered!.descriptor, this);
@@ -785,7 +795,7 @@ export class ConnectionRegistry {
 
   /** The store a Connection saves itself to.
    *  @internal */
-  getRepository(): ConnectionsRepository {
+  getRepository(): ConnectionStore {
     return this.store;
   }
   getLogger(): Logger {
@@ -875,7 +885,7 @@ class ConnectionImpl implements Connection {
     this.auth = new AuthStateImpl(this);
   }
 
-  private get store(): ConnectionsRepository {
+  private get store(): ConnectionStore {
     return this.registry.getRepository();
   }
 
@@ -889,7 +899,7 @@ class ConnectionImpl implements Connection {
   }
 
   /** Take `rec`, the grant as it is kept, rehydrate its live credential
-   *  (renewing or degrading an expired one), then build every currently-unlocked
+   *  as it is, even an expired one, then build every currently-unlocked
    *  capability and fire onUnlocked. Runs at connect() (no grant held), at
    *  load() and at a grant that mints the connection. */
   async hydrate(rec: GrantValue): Promise<void> {
@@ -908,18 +918,11 @@ class ConnectionImpl implements Connection {
         this.grantState.set(name, "degraded");
         continue;
       }
+      // An expired credential loads as it is: load reads only the store, and
+      // the renewal pass that starts at boot renews it.
       const cred = fromPersisted(persisted, scheme);
-      if (this.isExpired(cred)) {
-        await this.renewOrDegradeAtLoad(name, scheme, cred);
-      } else {
-        this.grantState.set(name, "authorized");
-        this.liveCreds.set(name, cred);
-        // Boot rehydration re-materializes custody artifacts (the tmpfs token
-        // file / shell auth) for an authorized grant — the container's tmpfs is
-        // wiped on restart, so a persisted grant must re-emit its artifacts in
-        // process at load, not from a separate pre-boot script.
-        await this.syncCustody(name, cred);
-      }
+      this.grantState.set(name, "authorized");
+      this.liveCreds.set(name, cred);
     }
     this.activateAvailableCapabilities();
   }
@@ -996,51 +999,6 @@ class ConnectionImpl implements Connection {
     await this.replaceGrant((current) => renewedGrant(current, renewed, now));
     this.liveCreds.set(grant, renewed);
     this.reconcile(grant);
-    await this.syncCustody(grant, renewed);
-  }
-
-  /** At-load expired-credential handling: renew once, else degrade. */
-  private async renewOrDegradeAtLoad(
-    name: GrantName,
-    scheme: AuthScheme,
-    cred: Credential,
-  ): Promise<void> {
-    let renewed: Credential | "needs-fix";
-    try {
-      renewed = await scheme.renew(cred);
-    } catch (err) {
-      if (err instanceof RenewalUnavailable) {
-        // The renewer couldn't answer (offline at boot, a Rome Cloud deploy).
-        // Keep the grant on its expired credential; the renewal pass retries.
-        this.log.warn("expired credential could not renew at load; will retry", {
-          connectionId: this.id,
-          grant: name,
-          error: errMsg(err),
-        });
-        this.grantState.set(name, "authorized");
-        this.liveCreds.set(name, cred);
-        await this.syncCustody(name, cred);
-        return;
-      }
-      // Load runs before any epoch exists — nothing can supersede this flow.
-      await this.degradeGrant(name, `renew threw at load: ${errMsg(err)}`, () => true);
-      return;
-    }
-    if (renewed === "needs-fix") {
-      await this.degradeGrant(name, "renew returned fix at load", () => true);
-      return;
-    }
-    // Store first (the store is authoritative) — consistent with the
-    // fault-driven renew path.
-    const now = this.registry.now();
-    await this.replaceGrant((current) => renewedGrant(current, renewed, now));
-    this.grantState.set(name, "authorized");
-    this.liveCreds.set(name, renewed);
-    await this.syncCustody(name, renewed);
-  }
-
-  private isExpired(cred: Credential): boolean {
-    return cred.expiresAt !== "never" && cred.expiresAt.getTime() <= this.registry.now().getTime();
   }
 
   /** unlocked(cap) ⇔ implemented AND needs ⊆ liveGrants AND (not a gated
@@ -1461,44 +1419,9 @@ class ConnectionImpl implements Connection {
     this.liveCreds.set(grant, next);
   }
 
-  /** Materialize a grant's custody artifacts (token files, shell auth) from its
-   *  live credential material + persisted profile. Fire-and-forget: a failure is
-   *  logged and swallowed so it can never fail the transition that triggered it —
-   *  the store is authoritative and the next transition or boot re-syncs. No-op
-   *  for a descriptor with no custody, or an external-custody credential (a
-   *  function material has no on-disk secret to mirror). Reads the profile from
-   *  the store, which was just written in the same transition, so custody always
-   *  reflects the current grant outcome. */
-  private async syncCustody(grant: GrantName, cred: Credential): Promise<void> {
-    const custody = this.descriptor.custody;
-    if (!custody || typeof cred.material === "function") return;
-    const material = cred.material;
-    try {
-      const grant = await this.store.grantOf(this.id);
-      await custody.sync(material, grant?.profile ?? {});
-    } catch (err) {
-      this.log.warn("custody sync failed", {
-        connectionId: this.id,
-        grant,
-        error: errMsg(err),
-      });
-    }
-  }
-
-  /** Clear a grant's custody artifacts (degrade or disconnect). Fire-and-forget with
-   *  the same swallow-and-log discipline as {@link syncCustody}. */
-  private async clearCustody(grant: GrantName): Promise<void> {
-    const custody = this.descriptor.custody;
-    if (!custody) return;
-    try {
-      await custody.clear();
-    } catch (err) {
-      this.log.warn("custody clear failed", {
-        connectionId: this.id,
-        grant,
-        error: errMsg(err),
-      });
-    }
+  /** The scheme of `grant`, or undefined when it is not the connection's grant. */
+  private schemeOf(grant: GrantName): AuthScheme | undefined {
+    return grant === this.descriptor.grant ? this.descriptor.auth : undefined;
   }
 
   /** Run `fn` inside the grant's mutex: it starts only once every
@@ -1510,11 +1433,6 @@ class ConnectionImpl implements Connection {
    *  poisons the next mutation on the grant nor surfaces as an unhandled rejection
    *  (the keyed mutex releases either way); the original result/rejection is still
    *  returned to THIS caller unchanged. */
-  /** The scheme of `grant`, or undefined when it is not the connection's grant. */
-  private schemeOf(grant: GrantName): AuthScheme | undefined {
-    return grant === this.descriptor.grant ? this.descriptor.auth : undefined;
-  }
-
   private withGrantLock<T>(grant: GrantName, fn: () => Promise<T>): Promise<T> {
     return this.grantMutex.runExclusive(grant, fn);
   }
@@ -1537,11 +1455,11 @@ class ConnectionImpl implements Connection {
   commitAndActivateGrant(
     grant: GrantName,
     cred: Credential,
-    commit: () => void,
+    commit: () => Promise<void>,
     onActivationError: (err: unknown) => void,
   ): Promise<void> {
     return this.withGrantLock(grant, async () => {
-      commit();
+      await commit();
       try {
         await this.activateGrantInMemory(grant, cred);
       } catch (err) {
@@ -1554,7 +1472,6 @@ class ConnectionImpl implements Connection {
     this.grantState.set(grant, "authorized");
     this.liveCreds.set(grant, cred);
     this.reconcile(grant);
-    await this.syncCustody(grant, cred);
   }
 
   /** The guardian's disconnect, under the grant lock so no renewal or fault
@@ -1679,7 +1596,7 @@ class ConnectionImpl implements Connection {
     opts: { inTx?: (tx: DrizzleTx) => void },
   ): Promise<void> {
     const connection = { id: this.id, connectionKind: this.connectionKind };
-    this.store.transaction((tx) => {
+    await this.store.commit((tx) => {
       this.store.remove(tx, this.id);
       this.registry.raise(tx, { kind: "disconnected", connection });
       opts.inTx?.(tx);
@@ -1687,7 +1604,6 @@ class ConnectionImpl implements Connection {
     this.grantState.set(grant, "unauthorized");
     this.liveCreds.delete(grant);
     this.teardownAll();
-    await this.clearCustody(grant);
   }
 
   async setWatchSubscribed(subscribed: boolean): Promise<void> {
@@ -1859,7 +1775,6 @@ class ConnectionImpl implements Connection {
       this.grantState.set(grant, "authorized");
       this.liveCreds.set(grant, renewed);
       this.reconcile(grant);
-      await this.syncCustody(grant, renewed);
     });
   }
 
@@ -1872,8 +1787,8 @@ class ConnectionImpl implements Connection {
    *  the `stillCurrent` check and the write: a fault flow that a grant
    *  superseded drops its break instead of writing it. The store comes first,
    *  so a failed write throws before any in-memory change, and the next
-   *  rejection retries. Load-time callers, which run before any epoch exists,
-   *  pass `() => true`. */
+   *  rejection retries. Callers with no epoch to supersede them pass
+   *  `() => true`. */
   private degradeGrant(grant: GrantName, reason: string, stillCurrent: () => boolean) {
     return this.withGrantLock(grant, () => this.degradeLocked(grant, reason, stillCurrent));
   }
@@ -1897,9 +1812,6 @@ class ConnectionImpl implements Connection {
       if (slot.needs.includes(grant) && slot.epoch) this.teardownEpoch(slot);
     }
     this.log.warn("grant degraded", { connectionId: this.id, grant, reason });
-    // Clear the grant's custody artifacts: an out-of-process consumer must lose
-    // the dead token rather than keep retrying it until the guardian reconnects.
-    await this.clearCustody(grant);
   }
 
   /** Disconnected: never touches grant state. Backoff, then rebuild the SAME

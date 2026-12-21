@@ -280,9 +280,11 @@ describe("importProviderBundle records the grant profile", () => {
       },
       { displayName: "u", email: "u@g.com" },
     );
-    // Boot: load() renews-once (romeCloudOAuth answers "needs-fix") → the grant degrades.
+    // Boot: load() keeps it; the renewal pass renews once (romeCloudOAuth
+    // answers "needs-fix") → the grant degrades.
     const registry2 = makeRegistry(db);
     await registry2.load();
+    await registry2.renewExpiring(60_000);
     expect(registry2.find("google")[0].auth.grants().user).toBe("degraded");
     // The degrade wrote state + reason only — the profile is untouched.
     const rec = await grantProfile(registry2, "google");

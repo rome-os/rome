@@ -157,6 +157,7 @@ const CONNECTIONS_KERNEL = new Set([
   "connections/registry.ts",
   "connections/connection.ts",
   "connections/grant.ts",
+  "connections/connection-store.ts",
   "connections/repository-db.ts",
   "connections/expiring-renewal.ts",
   "connections/disconnect.ts",
@@ -169,7 +170,7 @@ export const contextEntryRules: ImportRule[] = [
   {
     name: "connections-state-through-index",
     description:
-      "Connections keeps each connection's state behind connections/index.ts, which offers plain Promises, so code outside connections/ imports none of the files that keep it: registry, connection, grant, repository-db, expiring-renewal, disconnect, setup/manager, setup/session and setup/start. Tests and the test kit in test/ may. Tracked in rome-os/rome#3802.",
+      "Connections keeps each connection's state behind connections/index.ts, which offers plain Promises, so code outside connections/ imports none of the files that keep it: registry, connection, grant, connection-store, repository-db, expiring-renewal, disconnect, setup/manager, setup/session and setup/start. Tests and the test kit in test/ may. Tracked in rome-os/rome#3802.",
     rejects: (imp) =>
       imp.kind === "file" &&
       CONNECTIONS_KERNEL.has(imp.to) &&

@@ -1119,9 +1119,9 @@ describe("DELETE /connections/:id", () => {
   });
 
   it("ends the connection a committing fix started when that fix reached another bot", async () => {
-    let releaseClear: () => void = () => {};
-    const clearing = new Promise<void>((resolve) => {
-      releaseClear = resolve;
+    let releaseWrite: () => void = () => {};
+    const writing = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
     });
     const pasteBot: SetupFn = async (interact) => {
       const { token, botId } = await interact.prompt({
@@ -1133,16 +1133,16 @@ describe("DELETE /connections/:id", () => {
       return { credential: { material: { token }, expiresAt: "never" }, profile: { botId } };
     };
     const fixture = makePasteTalk();
-    let clears = 0;
+    let syncs = 0;
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register({
       ...fixture.descriptor,
       auth: { ...fixture.descriptor.auth, setup: pasteBot },
-      // The ended connection's custody clears slowly, so the fix is still
-      // committing when the disconnect arrives.
+      // The fix's custody writes slowly, so the fix is still committing when
+      // the disconnect arrives.
       custody: {
-        sync: async () => {},
-        clear: () => (clears++ === 0 ? clearing : Promise.resolve()),
+        sync: () => (syncs++ === 1 ? writing : Promise.resolve()),
+        clear: async () => {},
       },
     });
     const setupManager = new SetupManager({
@@ -1164,7 +1164,7 @@ describe("DELETE /connections/:id", () => {
       headers: SAME_ORIGIN,
     });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    releaseClear();
+    releaseWrite();
 
     expect((await disconnect).status).toBe(200);
     expect((await fixed)?.state).toMatchObject({ status: "done", grant: { ended: conn.id } });

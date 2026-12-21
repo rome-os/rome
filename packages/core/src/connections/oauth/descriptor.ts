@@ -240,17 +240,17 @@ const OAUTH_PROVIDER_REVIVERS: Record<OAuthProvider, (record: ProfileRecord) => 
 
 /**
  * Custody for a Rome Cloud-OAuth provider: the tmpfs token file (github/shopify) and
- * the `gh`/git shell auth (github only). The registry fires this off grant
- * transitions, so the artifacts are a pure function of grant state — present and
- * current iff the grant is authorized. The shell auth runs first (it swallows its
- * own subprocess errors) so a token-file write error can't skip it; the token
- * file may throw and the registry's fire-and-forget wrapper swallows it.
+ * the `gh`/git shell auth (github only). The connection store calls it after each
+ * committed save, so the copies follow the authorized grant. The token file comes
+ * first, so its readers need not wait on gh, which can take seconds to log in. A
+ * throw makes the store clear the copies; clear reads the token file before
+ * removing it, to log gh out only of Rome's own token.
  */
 function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   return {
     async sync(material, profile) {
-      await syncGithubShellIntegrationForProvider(provider, material, profile);
       await syncProviderTokenFile(provider, material, parseOAuthProviderProfile(provider, profile));
+      await syncGithubShellIntegrationForProvider(provider, material, profile);
     },
     async clear() {
       await clearGithubShellIntegrationForProvider(provider);

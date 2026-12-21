@@ -160,10 +160,10 @@ export function oauthRoutes(deps: ApiDeps): Hono {
       // The grant ledger is the sole OAuth store: import the provider's bundle
       // into the grant so it holds both the connection state and the non-secret
       // grant outcome (login, display name, email, avatar, scopes, Slack's
-      // `teamId`) alongside the credential in one write. The grant transition
-      // drives the registry's custody hook, which materializes the tmpfs token
-      // file and gh/git shell auth fire-and-forget; the route never touches
-      // those artifacts. Re-importing the same bundle is a no-op.
+      // `teamId`) alongside the credential in one write. Once that write commits,
+      // the connection store brings the tmpfs token file and gh/git shell auth
+      // in step; the route never touches those artifacts. Re-importing the same
+      // bundle is a no-op.
       //
       // Fail-closed: the ledger is the only place the credential lives, so an
       // import that doesn't land must fail the redeem — otherwise the response

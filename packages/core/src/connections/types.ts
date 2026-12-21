@@ -485,18 +485,14 @@ export interface Watcher {
 export type StreamFault = CredentialRejected | Disconnected;
 
 /**
- * Out-of-process custody artifacts materialized from a grant's state (custody
- * is a pure function of grant state). Some grants must share their
- * credential with a consumer that can't read the ledger — an out-of-process tool
- * (the `gh`/git shell wrappers) or a sandboxed app (the `connector` reading a
- * tmpfs token file). The registry drives those artifacts off grant transitions,
- * NOT off any capability build: `sync` runs whenever a grant reaches
- * `authorized` (fresh grant, renew, or boot rehydration) with that grant's
- * live secret `material` plus its integration-owned non-secret `profile`;
- * `clear` runs on degrade and
- * disconnect. Both are fire-and-forget: a failure is logged and swallowed so it can
- * never fail the transition — the ledger is authoritative, and the next
- * transition or boot re-syncs.
+ * Copies of a grant's credential for a consumer that can't read the store: an
+ * out-of-process tool (the `gh`/git shell wrappers) or a sandboxed app (the
+ * `connector` reading a tmpfs token file). The store keeps them in step with
+ * what it saves (`connection-store.ts`): `sync` writes them from the saved
+ * secret `material` and the kind's non-secret `profile` while the grant is
+ * authorized, and `clear` removes them when no grant of the kinds that share
+ * them is. A failure is logged and swallowed; the next save or boot writes
+ * them again.
  */
 export interface GrantCustody {
   sync(material: SecretRecord, profile: ProfileRecord): Promise<void>;
@@ -542,8 +538,9 @@ export interface ConnectionDescriptor {
    *  the handle unless the kind says otherwise, as Feishu does, whose handle
    *  is its application id. */
   mentionedBy?: "handle" | "displayName";
-  /** Grant-state-driven custody of out-of-process artifacts (token files, shell
-   *  auth). Omitted by connection kinds with no such artifact — most descriptors. */
+  /** Copies of the credential outside the process (token files, shell auth),
+   *  which the connection store keeps in step with each committed save.
+   *  Omitted by connection kinds with no such copy — most descriptors. */
   custody?: GrantCustody;
   /**
    * Take back at the platform what the grant gave, when the guardian

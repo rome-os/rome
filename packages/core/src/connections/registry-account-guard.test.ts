@@ -355,22 +355,22 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   });
 
   it("ends the connection a fix started when a disconnect waited on that fix", async () => {
-    let releaseClear: () => void = () => {};
-    const clearing = new Promise<void>((resolve) => {
-      releaseClear = resolve;
+    let releaseWrite: () => void = () => {};
+    const writing = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
     });
-    let clears = 0;
+    let syncs = 0;
     const db = createTestDb();
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(db.db),
     });
     registry.register({
       ...botIdDescriptor(),
-      // The ended connection's custody clears slowly, so the fix is still
-      // running when the disconnect arrives.
+      // The fix's custody writes slowly, so the fix is still running when the
+      // disconnect arrives.
       custody: {
-        sync: async () => {},
-        clear: () => (clears++ === 0 ? clearing : Promise.resolve()),
+        sync: () => (syncs++ === 1 ? writing : Promise.resolve()),
+        clear: async () => {},
       },
     });
     try {
@@ -382,7 +382,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       });
       await new Promise((resolve) => setTimeout(resolve, 10));
       const disconnect = registry.disconnect(first.id);
-      releaseClear();
+      releaseWrite();
       await fix;
       await disconnect;
 
@@ -393,11 +393,11 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   });
 
   it("ends the last connection a run of fixes started when a disconnect waited on them", async () => {
-    let releaseClear: () => void = () => {};
-    const clearing = new Promise<void>((resolve) => {
-      releaseClear = resolve;
+    let releaseWrite: () => void = () => {};
+    const writing = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
     });
-    let clears = 0;
+    let syncs = 0;
     const db = createTestDb();
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(db.db),
@@ -406,8 +406,8 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       ...botIdDescriptor(),
       severalAccounts: false,
       custody: {
-        sync: async () => {},
-        clear: () => (clears++ === 0 ? clearing : Promise.resolve()),
+        sync: () => (syncs++ === 1 ? writing : Promise.resolve()),
+        clear: async () => {},
       },
     });
     try {
@@ -424,7 +424,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
         botId: "901",
       });
       const disconnect = registry.disconnect(first.id);
-      releaseClear();
+      releaseWrite();
       await toSecond;
       await toThird;
       await disconnect;
