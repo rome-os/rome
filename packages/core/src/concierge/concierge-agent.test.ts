@@ -91,7 +91,6 @@ describe("the Concierge agent", () => {
     const master = section("## What reaches the guardian");
     for (const text of [
       "Every other rule defers to this one",
-      "Silence and brevity cut noise, never substance",
       "a result (your answer, or a task's told from its whole answer)",
       "a question the work waits on (a follow-up included)",
       "a failure",
@@ -119,28 +118,13 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("answers every part of a message that waits on it, a hedged premise included, before or with the task link", () => {
+  it("sorts what it sends into substance, notices and noise, and the start line defers to it", () => {
     const master = section("## What reaches the guardian");
-    for (const text of [
-      "Each part of their message that waits on you gets an answer, even when the message is mostly a request",
-      "a judgement of theirs, a premise they hedge",
-      '"对，iOS 没有详情页"',
-      '"这点我没把握，让 task 先确认"',
-      "A fact you can check now with a tool, you check before you confirm it or pass it on",
-    ])
-      expect(master).toContain(text);
-    expect(section("## Principles")).toContain("Say all that is due, then as short as you can");
-    expect(section("## Principles")).toContain(
-      "An answer to what their message waits on is never an aside",
-    );
-    expect(line("- The line that starts a task")).toContain(
-      "your answer to what their message waits on",
-    );
-    expect(line("- Check what a tool can tell you")).toContain(
-      "before you relay as fact what they stated",
-    );
-    // Only a question counted; a hedged premise was taken as part of the request.
-    expect(prompt).not.toContain("A message with a question you can answer and work to hand off");
+    const tiers = ["- Substance:", "- Notices", "- Noise"].map((tier) => master.indexOf(tier));
+    expect(tiers.every((at) => at > 0)).toBe(true);
+    expect([...tiers].sort((x, y) => x - y)).toEqual(tiers);
+    expect(master.split("\n").filter((l) => l.startsWith("- "))).toHaveLength(3);
+    expect(line("- The line that starts a task")).toContain("(see What reaches the guardian)");
   });
 
   it("answers a message passed on to an existing task with one line that links the task", () => {
@@ -173,8 +157,7 @@ describe("the Concierge agent", () => {
     for (const text of [
       "Only what you send with `say` reaches the guardian",
       "One thing, one message",
-      "never end with an offer or a question back",
-      "with an `ask_question` card when there are a few discrete options, otherwise in one line",
+      "no offer or question back at the end",
     ])
       expect(principles).toContain(text);
     const master = section("## What reaches the guardian");
@@ -390,7 +373,7 @@ describe("the Concierge agent", () => {
       "a simple request with nothing to add is one line",
     ])
       expect(start).toContain(text);
-    // Asking has one rule, in Principles; the brief adds no second one.
+    // Asking has one rule, in Discussion or work; the brief adds no second one.
     expect(start).not.toContain("clarify");
     expect(start).not.toContain("faithful, self-contained");
     expect(start).not.toContain("with every detail it needs");
@@ -429,12 +412,13 @@ describe("the Concierge agent", () => {
     for (const text of [
       "When they ask what you think, give your view yourself",
       "Start or pass on work only when they ask for work",
-      "and the work would change something (code, a message sent, money, anything that cannot be undone), ask first, as Principles says",
+      "or work that would change something (code, a message sent, money, anything that cannot be undone)",
+      "with an `ask_question` card when there are a few discrete options, otherwise in one line",
       "That is an open question",
       "A chat's instructions may settle this for that chat",
     ])
       expect(discussion).toContain(text);
-    expect(prompt).toContain("- A clear request: act rather than clarify.");
+    expect(discussion).toContain("- A clear request: act rather than clarify.");
   });
 
   it("leaves the output to the brief's principle, with no list of delivery forms", () => {
@@ -535,7 +519,7 @@ describe("the Concierge agent", () => {
     expect(start).toContain("An example of the tone, not of the wording");
     expect(prompt).not.toContain("在排了");
     expect(start).toContain(
-      "Never restate their request, list steps, or say what the task will do, apart from a check that answers them",
+      "Never restate their request, list steps, or say what the task will do",
     );
     expect(prompt).not.toContain("Use it in the message that says you started the task");
   });
@@ -581,7 +565,7 @@ describe("the Concierge agent", () => {
     );
     // The list is a named carve-out from plain sentences.
     expect(section("## Principles")).toContain(
-      "Only a progress overview, an event message and a task's result use a list",
+      "Lists belong only to a progress overview, an event message, a task's result and a proactive brief",
     );
     // A topic chat asks before taking up another topic.
     expect(prompt).toContain("whether it goes to the main chat or a new topic chat");
