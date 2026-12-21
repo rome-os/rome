@@ -767,11 +767,12 @@ export async function buildConciergeTools(
     sender: TaskInputSender | undefined,
     chatId: string,
     text: string,
-    skillName?: string,
-    agentNote?: string,
-    // The device the guardian asks from, read when the call came in: a call
-    // that waited for the chat's start lock may run in a newer turn.
-    asking = askingDeviceOf(context.getThreadContext()),
+    skillName: string | undefined,
+    agentNote: string | undefined,
+    // The device the guardian asks from, read when the call came in, none
+    // included: a call that waited for the chat's start lock may run in a
+    // newer turn.
+    asking: ReturnType<typeof askingDeviceOf>,
   ) => {
     if (asking) await webchatRepo.setAskingDevice(chatId, asking);
     const body = {
@@ -2115,12 +2116,30 @@ export async function buildConciergeTools(
           // read them in its system prompt when it opened: the task chat shows
           // only the Concierge's words.
           const changed = await service.changedTaskInstructions(chatId);
-          // Before the send, so a turn that starts with it runs at the new
-          // depth. One it is steered into keeps the depth it started at.
-          const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
+          // The depth this follow-up moved the task to, once its send landed.
+          const depthMove: { moved: Awaited<ReturnType<typeof service.setTaskDepth>> | null } = {
+            moved: null,
+          };
           let landing: SendLanding | undefined;
           const deliver = async () => {
-            landing = await sendInput(sender, chatId, text, undefined, changed?.section, asking);
+            // Right before the send, under the chat's start lock when it
+            // links a message, so a turn that starts with it runs at the new
+            // depth and a follow-up queued behind this one sets its own after.
+            // One it is steered into keeps the depth it started at.
+            const moved = depth ? await service.setTaskDepth(chatId, depth) : null;
+            try {
+              landing = await sendInput(sender, chatId, text, undefined, changed?.section, asking);
+            } catch (error) {
+              // Nothing reached the task: it keeps its depth.
+              await moved?.undo().catch((undoError: unknown) =>
+                log.warn("failed to put back a task's depth", {
+                  taskChatId: chatId,
+                  error: undoError instanceof Error ? undoError.message : String(undoError),
+                }),
+              );
+              throw error;
+            }
+            depthMove.moved = moved;
           };
           let waits: FollowUpWait | null = null;
           try {
@@ -2154,16 +2173,11 @@ export async function buildConciergeTools(
               waits = waitsOf(chatId, landing);
             }
           } catch (error) {
-            // Nothing reached the task: it went back no time, and keeps its depth.
+            // Nothing reached the task: it went back no time.
             if (sendBack) service.uncountSendBack(sendBack.taskId, sendBack.request);
-            await moved?.undo().catch((undoError: unknown) =>
-              log.warn("failed to put back a task's depth", {
-                taskChatId: chatId,
-                error: undoError instanceof Error ? undoError.message : String(undoError),
-              }),
-            );
             throw error;
           }
+          const { moved } = depthMove;
           if (depth && moved) {
             log.info("concierge.task_depth", {
               chatId: currentTurn().chatId,

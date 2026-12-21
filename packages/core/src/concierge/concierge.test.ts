@@ -2477,6 +2477,14 @@ describe("Concierge tools", () => {
       expect(again.content[0].text).toContain(`#rome-task=${chatId}`);
     });
 
+    it("keeps a turn's failed start when another turn's start fails too", () => {
+      const s = setup({ said: false });
+      s.service.noteFailedStart(CONCIERGE_CHAT, "b", "Flights", "task-1");
+      s.service.noteFailedStart(CONCIERGE_CHAT, "a", "Hotels", "task-2");
+      expect(s.service.failedStart(CONCIERGE_CHAT, "b", "Flights")).toBe("task-1");
+      expect(s.service.failedStart(CONCIERGE_CHAT, "a", "Flights")).toBeNull();
+    });
+
     it("keeps two titles that clip alike apart", async () => {
       const s = setup({ said: false });
       s.inTurn("ask");

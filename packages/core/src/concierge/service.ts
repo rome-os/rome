@@ -673,7 +673,6 @@ export class ConciergeService {
   /** The app main chat being created, per chat id, so concurrent opens share one. */
   private readonly creatingAppMain = new Map<string, Promise<string>>();
   private attached: ConciergeDashboard | null = null;
-  private failedStarts = new Map<string, { turnId: string; starts: Map<string, string> }>();
   /**
    * Per Concierge chat, what each of its latest turns did for guardian
    * messages: the tasks it made for one, and the tasks it started, by message
@@ -681,7 +680,10 @@ export class ConciergeService {
    */
   private turnMessageTasks = new Map<
     string,
-    Map<string, { made: Map<string, number | null>; starts: Map<string, string> }>
+    Map<
+      string,
+      { made: Map<string, number | null>; starts: Map<string, string>; failed: Map<string, string> }
+    >
   >();
   /** Per Concierge chat, the end of the line of starts and follow-ups waiting for its lock. */
   private readonly startLocks = new Map<string, Promise<void>>();
@@ -3082,8 +3084,7 @@ export class ConciergeService {
    * start in the same turn makes no second task.
    */
   failedStart(chatId: string, turnId: string, key: string): string | null {
-    const failed = this.failedStarts.get(chatId);
-    return failed?.turnId === turnId ? (failed.starts.get(key) ?? null) : null;
+    return this.turnRecord(chatId, turnId).failed.get(key) ?? null;
   }
 
   /**
@@ -3121,16 +3122,16 @@ export class ConciergeService {
    */
   private turnRecord(chatId: string, turnId: string) {
     let turns = this.turnMessageTasks.get(chatId);
-    if (!turns) {
-      turns = new Map();
-      this.turnMessageTasks.set(chatId, turns);
-      while (this.turnMessageTasks.size > 100) {
-        this.turnMessageTasks.delete(this.turnMessageTasks.keys().next().value as string);
-      }
+    // Kept in order of use, so the chats dropped past the cap are the idlest.
+    if (turns) this.turnMessageTasks.delete(chatId);
+    else turns = new Map();
+    this.turnMessageTasks.set(chatId, turns);
+    while (this.turnMessageTasks.size > 100) {
+      this.turnMessageTasks.delete(this.turnMessageTasks.keys().next().value as string);
     }
     let turn = turns.get(turnId);
     if (!turn) {
-      turn = { made: new Map(), starts: new Map() };
+      turn = { made: new Map(), starts: new Map(), failed: new Map() };
       turns.set(turnId, turn);
       while (turns.size > 4) turns.delete(turns.keys().next().value as string);
     }
@@ -3191,11 +3192,9 @@ export class ConciergeService {
     this.turnRecord(chatId, turnId).made.set(taskId, this.deps.tasks.repo.liveLinkSeq(taskId));
   }
 
-  /** Task `taskId` failed to start as `key` in Concierge chat `chatId`'s turn `turnId`. Only that turn's are kept. */
+  /** Task `taskId` failed to start as `key` in Concierge chat `chatId`'s turn `turnId`, kept with that turn's starts. */
   noteFailedStart(chatId: string, turnId: string, key: string, taskId: string): void {
-    const failed = this.failedStarts.get(chatId);
-    if (failed?.turnId === turnId) failed.starts.set(key, taskId);
-    else this.failedStarts.set(chatId, { turnId, starts: new Map([[key, taskId]]) });
+    this.turnRecord(chatId, turnId).failed.set(key, taskId);
   }
 
   /**
