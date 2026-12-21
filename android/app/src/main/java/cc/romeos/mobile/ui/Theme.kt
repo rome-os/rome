@@ -12,6 +12,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 // Rome's colors (ios/Rome/Design/Theme.swift `Palette`) laid on Material 3's roles.
+//
+// Each platform keeps its own copy of these colors, and nothing checks that the copies agree:
+// iOS `Palette` in ios/Rome/Design/Theme.swift, the web's Ember theme in
+// packages/web/src/lib/themes.ts, and this file. A color changed here changes in those two files
+// in the same PR, unless the PR says why Android keeps its own value. `background` is also
+// repeated as `page` in res/values/themes.xml and res/values-night/themes.xml.
 internal val Light = lightColorScheme(
     primary = Color(0xFFD86F4C),
     onPrimary = Color(0xFFFFFFFF),
