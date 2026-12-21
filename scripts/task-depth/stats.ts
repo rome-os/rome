@@ -38,7 +38,7 @@ export interface TaskInfo {
 }
 
 export interface StatsOptions {
-  /** A deep task that made at most this many model calls in all counts as ended fast. */
+  /** A deep task that made at most this many model calls so far counts as fast. */
   fastCalls: number;
   /** A new task this soon after an earlier one, on a like name, counts as the earlier one done again. */
   redoWindowMs: number;
@@ -72,7 +72,10 @@ export interface TaskStat {
    * account for or Rome has no rates for.
    */
   usd: number | null;
+  /** Model calls its turns made, as far as their providers said. */
   calls: number;
+  /** It has a turn, and every turn's provider said how many calls it made. */
+  callsKnown: boolean;
   turns: number;
   ms: number;
 }
@@ -86,7 +89,8 @@ export interface DepthRow {
   /** Of the tasks the database names; null without the database. */
   redone: { redone: number; named: number } | null;
   /** Deep tasks only. */
-  endedFast: number | null;
+  /** Deep tasks only: those within the fast calls so far, of those whose calls are known. */
+  endedFast: { fast: number; known: number } | null;
 }
 
 export interface TurnDepthRow {
@@ -222,8 +226,8 @@ export function redonePairs(
  * The stats of the tasks the events started. A task counts from its
  * `chat_start` line, so one started before the window, or before depths
  * were logged, is left out. A turn runs at the depth of the latest line at
- * or before its start, a move's line counting from `moveGraceMs` before it:
- * a move reaches the turns that start after it.
+ * or before its start, and the turn a move started, just before the move's
+ * line, at the move's depth.
  */
 export function depthStats(
   events: DepthEvent[],
@@ -245,15 +249,32 @@ export function depthStats(
     const start = list[0]!;
     const rows = taskTurns.get(task) ?? [];
     let usd: number | null = rows.length ? 0 : null;
+    // A move's line comes after its delivery: the task's own turn that started
+    // last within the grace before the line, with its subagents, is the turn
+    // the move started.
+    const movedBy = new Map<TurnRow, DepthEvent>();
+    for (const event of list) {
+      if (event.via !== "chat_send") continue;
+      const moveTurn = rows
+        .filter(
+          (row) =>
+            row.thread === `webchat:${task}` &&
+            row.at < event.at &&
+            row.at >= event.at - options.moveGraceMs,
+        )
+        .sort((a, b) => b.at - a.at)[0];
+      if (!moveTurn) continue;
+      for (const row of rows) {
+        if (row.trace === moveTurn.trace && row.at >= moveTurn.at && row.at < event.at) {
+          movedBy.set(row, event);
+        }
+      }
+    }
     for (const row of rows) {
       const cost = usdOf(row);
       usd = cost === null || usd === null ? null : usd + cost;
       const at =
-        [...list]
-          .reverse()
-          .find(
-            (event) => event.at - (event.via === "chat_send" ? options.moveGraceMs : 0) <= row.at,
-          ) ?? start;
+        movedBy.get(row) ?? [...list].reverse().find((event) => event.at <= row.at) ?? start;
       const key = `${at.depth}\u0000${at.effort ?? "?"}`;
       const line = byTurn.get(key) ?? {
         depth: at.depth,
@@ -281,7 +302,8 @@ export function depthStats(
       depth: top,
       movedUp: rank(top) > rank(start.depth),
       usd,
-      calls: rows.reduce((n, row) => n + Math.max(1, row.calls), 0),
+      calls: rows.reduce((n, row) => n + row.calls, 0),
+      callsKnown: rows.length > 0 && rows.every((row) => row.calls > 0),
       turns: rows.length,
       ms: rows.reduce((n, row) => n + row.ms, 0),
     });
@@ -314,7 +336,10 @@ export function depthStats(
         : null,
       endedFast:
         depth === "deep"
-          ? own.filter((task) => task.turns > 0 && task.calls <= options.fastCalls).length
+          ? {
+              fast: own.filter((task) => task.callsKnown && task.calls <= options.fastCalls).length,
+              known: own.filter((task) => task.callsKnown).length,
+            }
           : null,
     };
   });
@@ -343,7 +368,7 @@ export function statsMarkdown(
     "",
     `${stats.tasks.length} task(s) the Concierge started, on ${meta.instances} instance(s).`,
     "",
-    `| Started at | Tasks | Cost per task (mean / p50 / p90) | Moved up | Redone as a new task | Deep, ended within ${options.fastCalls} calls |`,
+    `| Started at | Tasks | Cost per task (mean / p50 / p90) | Moved up | Redone as a new task | Deep, within ${options.fastCalls} calls so far |`,
     "|---|---|---|---|---|---|",
     ...stats.byStart.map((row) => {
       const cells = [
@@ -358,7 +383,9 @@ export function statsMarkdown(
           : row.redone.named
             ? `${share(row.redone.redone, row.redone.named)}${row.redone.named < row.tasks ? ` of ${row.redone.named} named` : ""}`
             : "none named",
-        row.endedFast === null ? "–" : share(row.endedFast, row.tasks),
+        row.endedFast === null
+          ? "–"
+          : `${share(row.endedFast.fast, row.endedFast.known)}${row.endedFast.known < row.tasks ? ` of ${row.endedFast.known} with known calls` : ""}`,
       ];
       return `| ${cells.join(" | ")} |`;
     }),

@@ -136,13 +136,23 @@ export function ownTurns<R extends CostRow>(
   const conciergeKey = `webchat:${concierge}`;
   const taskKeys = new Set(tasks.map((id) => `webchat:${id}`));
   const root = (r: CostRow) => (r.thread ? walkToRoot(r.thread).stored : "");
-  const taskTraces = new Map(
-    rows.filter((r) => taskKeys.has(root(r))).map((r) => [r.trace, root(r)] as const),
-  );
+  // A turn that names no chat counts for the one task chat its trace holds;
+  // a trace that holds several tells no owner.
+  const traceTasks = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (!taskKeys.has(root(r))) continue;
+    const chats = traceTasks.get(r.trace) ?? new Set<string>();
+    chats.add(root(r));
+    traceTasks.set(r.trace, chats);
+  }
+  const traceTask = (trace: string) => {
+    const chats = traceTasks.get(trace);
+    return chats?.size === 1 ? [...chats][0] : undefined;
+  };
   const skip = new Set(skipTurns);
   return rows.flatMap((r): OwnTurn<R>[] => {
     if (r.name !== "model.turn" || skip.has(r.turn)) return [];
-    const chat = root(r) || taskTraces.get(r.trace) || "";
+    const chat = root(r) || traceTask(r.trace) || "";
     if (chat === conciergeKey) return [{ ...r, side: "concierge", chat }];
     if (taskKeys.has(chat)) return [{ ...r, side: "task", chat }];
     return [];

@@ -86,6 +86,18 @@ describe("turnsByTask", () => {
     expect(byTask.get("t1")).toHaveLength(3);
     expect([...byTask.keys()]).toEqual(["t1"]);
   });
+
+  it("counts a turn that names no chat for nobody when its trace holds two task chats", () => {
+    const rows = [
+      turn({ thread: "webchat:t1", trace: "a" }),
+      turn({ thread: "webchat:t2", trace: "a" }),
+      turn({ thread: "", trace: "a" }),
+    ];
+    for (const order of [rows, [...rows].reverse()]) {
+      const byTask = turnsByTask(order, new Set(["t1", "t2"]));
+      expect([byTask.get("t1")?.length, byTask.get("t2")?.length]).toEqual([1, 1]);
+    }
+  });
 });
 
 describe("depthStats", () => {
@@ -126,6 +138,18 @@ describe("depthStats", () => {
     ]);
   });
 
+  it("moves only the turn that started last before the move's line", () => {
+    const stats = depthStats(
+      [event({ at: 0 }), event({ at: 20_000, via: "chat_send", depth: "deep", effort: "high" })],
+      [turn({ at: 1_000, ms: 5_000 }), turn({ trace: "tr2", at: 19_900 })],
+      null,
+    );
+    expect(stats.byTurn.map((row) => [row.depth, row.turns])).toEqual([
+      ["standard", 1],
+      ["deep", 1],
+    ]);
+  });
+
   it("counts the first turn at the start depth when the start's line came just after it", () => {
     const stats = depthStats([event({ at: 2_000 })], [turn({ at: 1_000 })], null);
     expect(stats.byTurn[0]?.depth).toBe("standard");
@@ -136,16 +160,21 @@ describe("depthStats", () => {
     expect(stats.tasks).toHaveLength(0);
   });
 
-  it("counts a deep task that ended within the fast calls", () => {
+  it("counts a deep task within the fast calls so far, of those whose calls are known", () => {
     const stats = depthStats(
-      [event({ task: "t1", depth: "deep" }), event({ task: "t2", depth: "deep" })],
+      ["t1", "t2", "t3", "t4"].map((task) => event({ task, depth: "deep" })),
       [
         turn({ thread: "webchat:t1", calls: 3 }),
         turn({ thread: "webchat:t2", trace: "x", calls: 40 }),
+        // A turn whose provider gave no count, and a task with no turn yet, tell nothing.
+        turn({ thread: "webchat:t4", trace: "y", calls: 0 }),
       ],
       null,
     );
-    expect(stats.byStart.find((row) => row.depth === "deep")?.endedFast).toBe(1);
+    expect(stats.byStart.find((row) => row.depth === "deep")?.endedFast).toEqual({
+      fast: 1,
+      known: 2,
+    });
     expect(stats.byStart.find((row) => row.depth === "quick")?.endedFast).toBeNull();
   });
 
