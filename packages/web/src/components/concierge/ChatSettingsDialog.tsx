@@ -142,8 +142,9 @@ export function ChatSettingsDialog({
   const modelReadRef = useRef<string | null>(null);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const signedIn = useSignedInProviders();
-  const [nextModel, setNextModel] = useState<string | null | undefined>(undefined);
-  const autoModelName = useAutoModelName(nextModel);
+  // The chat's model as read, and the model its next turn runs, which Auto names.
+  const [readModel, setReadModel] = useState<{ value: string; nextModel?: string | null }>();
+  const autoModelName = useAutoModelName(readModel);
   const readRef = useRef<Read>({ name: "", folders: [], notes: "" });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -166,7 +167,7 @@ export function ChatSettingsDialog({
     setPickerOpen(false);
     setRemoved([]);
     setModel(null);
-    setNextModel(undefined);
+    setReadModel(undefined);
     getSession(chatId)
       .then((session) => {
         if (cancelled) return;
@@ -175,7 +176,7 @@ export function ChatSettingsDialog({
         const picked = shownSelection(session) ?? DEFAULT_LARGE_MODEL_SELECTION;
         modelReadRef.current = picked;
         setModel(picked);
-        setNextModel(session?.nextModel);
+        setReadModel({ value: picked, nextModel: session?.nextModel });
       })
       .catch(() => {});
     getChatSettings(chatId)

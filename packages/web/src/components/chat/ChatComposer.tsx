@@ -348,7 +348,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
 
   const { data: settings } = useSettings();
   const signedInProviders = useSignedInProviders();
-  const autoModelName = useAutoModelName(chatModelSelection?.nextModel);
+  const autoModelName = useAutoModelName(chatModelSelection, draftAgentMention !== null);
   const invalidateSettings = useInvalidateSettings();
   const toolbarRail = useHorizontalScrollRail(`${showProjectSelector}:${showModelSelector}`);
   // Persisted preferences are seeded from settings on first load, then owned

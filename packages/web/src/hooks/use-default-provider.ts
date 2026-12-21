@@ -144,13 +144,27 @@ export function useProviderOutages() {
 }
 
 /**
- * The name of the model a chat on Auto runs, as core names it: `nextModel`,
- * the chat's next turn's, else, for a draft or before the chat is read, the
- * one a new chat runs. Null when Rome cannot name it.
+ * The name of the model a chat on Auto runs, as core names it. `chat` is an
+ * open chat's pick and the model its next turn runs: that model while the
+ * chat is on Auto, none while it runs a model of its own, since Auto would
+ * change what runs. Without `chat`, a draft names the model a new chat runs,
+ * and none for a draft on another agent, whose tier Rome does not preview.
+ * Null when Rome cannot name it.
  */
-export function useAutoModelName(nextModel?: string | null): string | null {
+export function useAutoModelName(
+  chat: { value: string; nextModel?: string | null } | undefined,
+  draftOnAgent = false,
+): string | null {
   const { data } = useDefaultProvider();
-  const model = nextModel === undefined ? data?.autoModel : nextModel;
+  const model = chat
+    ? chat.value === "auto"
+      ? chat.nextModel === undefined
+        ? data?.autoModel
+        : chat.nextModel
+      : null
+    : draftOnAgent
+      ? null
+      : data?.autoModel;
   return model ? modelDisplayName(model) : null;
 }
 

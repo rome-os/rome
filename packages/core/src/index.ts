@@ -3447,7 +3447,9 @@ async function main() {
       defaultProviders,
       nextModel: createNextModel({
         preview: (request) => modelResolver.preview(request),
-        claudeCompatible: async () => Boolean(await claudeAccount.storedCredential()),
+        // The account's own report, read in memory: a chat read touches no credential.
+        claudeCompatible: async () =>
+          modelAccounts.read().anthropic?.account.authMethod === "stored-compatible",
         agent: (agentName) => agentLoader.find(agentName)?.definition,
         storedModel: (chat) => concierge.followingModel(chat) ?? chat.largeModelSelection ?? null,
         sessionPin: async (chat, agentName) => {

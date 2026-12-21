@@ -433,7 +433,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     // own pick first, every model after "show all".
     // Only models a signed-in provider can run, plus the chat's own pick.
     const signedInProviders = useSignedInProviders();
-    const autoModelName = useAutoModelName(modelSelection?.nextModel);
+    const autoModelName = useAutoModelName(modelSelection);
     const modelOptions = (value: string) => runnableLargeModelOptions(signedInProviders, value);
     const modelRows = (value: string) => {
       return showAllModels
