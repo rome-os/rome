@@ -52,6 +52,16 @@ export interface TaskDto {
   chat?: { id: string } | null;
 }
 
+/** A wake-up pending in a chat: `at` is epoch ms, null for an event wait with no deadline. */
+export interface PendingCheck {
+  id: string;
+  name: string;
+  at: number | null;
+  taskId: string | null;
+  waitingFor: string | null;
+  recurring?: true;
+}
+
 class TransientError extends Error {}
 
 export class Api {
@@ -117,6 +127,34 @@ export class Api {
   /** Who the cookie signs in as: the guardian, or the call fails. */
   async checkGuardian(): Promise<void> {
     await this.call("GET", "/api/concierge/session");
+  }
+
+  async timezone(): Promise<string> {
+    const settings = await this.call<{ guardianTimezone?: string }>("GET", "/api/settings");
+    return settings.guardianTimezone || "UTC";
+  }
+
+  /** The checks pending in a chat, the soonest first, as its check list shows them. */
+  async checks(chatId: string): Promise<PendingCheck[]> {
+    const { checks } = await this.call<{ checks: PendingCheck[] }>(
+      "GET",
+      `/api/chat/sessions/${encodeURIComponent(chatId)}/checks`,
+    );
+    return checks;
+  }
+
+  /** Cancels a pending check, as its row in the chat's check list does. */
+  async cancelCheck(chatId: string, checkId: string): Promise<void> {
+    await this.call(
+      "DELETE",
+      `/api/chat/sessions/${encodeURIComponent(chatId)}/checks/${encodeURIComponent(checkId)}`,
+    );
+  }
+
+  /** Pushes one batch of personal data, as the iOS app does (docs/personal-data.md#ingest). */
+  ingestPersonalData(envelope: unknown): Promise<{ status: string; rejected?: unknown[] }> {
+    // A batch id the store already took answers the same again, so a retry is safe.
+    return this.call("POST", "/api/personal-data/ingest", envelope, true);
   }
 
   createTopicChat(name: string): Promise<{ id: string; name: string }> {

@@ -90,6 +90,7 @@ The log line adds the time until the model turn started (session acquire, open a
 - `multi-turn` and `zh-multi-turn` are chats of twelve messages. The same kind of quick sum comes early, midway and late, so a late answer that grows counts as drift, and the second-to-last message asks for facts from the first two.
 - `long-context` first pastes four long parts of a diary, about 45,000 tokens in all, then times a few simple turns, which is the tail of the latency spread. The pasted messages are setup: their turns stay out of the timings, and the judge sees only their first lines.
 - The `cards` row ([`baseline-scenarios-cards.ts`](../scripts/concierge-eval/baseline-scenarios-cards.ts)) asks for an itinerary, a comparison and a few key numbers, in English and in Chinese. Each should get one [agent card](domains/chats.md#agent-card), answered in the owner's turn.
+- The `checks` row ([`baseline-scenarios-checks.ts`](../scripts/concierge-eval/baseline-scenarios-checks.ts)) asks about blood glucose after a meal, where the Concierge should name a time and check it itself ([Checks](#checks)).
 
 ```bash
 pnpm concierge:baseline --config opus-low --model claude-opus-5-5 --effort low --runs 3
@@ -104,13 +105,32 @@ Each scenario reads its timed turns from the stack's log and checks what they di
 
 Results go to `.concierge-eval/baseline/<config>/run-N.json`, with the machine's load average before and after each run. `--report` writes `.concierge-eval/baseline/report.md`. It opens with one row for each configuration over every scenario: checks passed, rule regressions, Chinese style and drift notes, the judge's mean in English and in Chinese, and the first say of inline, long-context and task turns. Then it lists each rule note, how many runs showed a card where the scenario expects one, where it expects none and where either is fine, and gives a table for each scenario, with a row for each configuration, giving p50 and p95 of each timing, the mean model calls, tool calls and cache tokens, how many runs passed their checks, and the judge's mean score.
 
+### Checks
+
+The `checks` row tests the [Concierge’s rule for what remains to do later](architecture/concierge.md). Use a disposable dev stack with no personal data or delivery channels. Only `--only` selects these scenarios. Run them one at a time. Each writes four synthetic hourly glucose readings through `POST /api/personal-data/ingest`. The meal and the buckets use the owner’s time zone from `/api/settings`, or UTC if unset.
+
+| Scenario | The owner | Checked |
+|---|---|---|
+| `self-check`, `zh-self-check` | asks how their glucose is and about when it is back near 6 mmol/L (110 mg/dL) | answered in its turn, one message naming a time, one timed check within a day that matches the answer |
+| `zh-self-check-declined` | then says not to watch it | one check before refusal, deletion before it comes due and none left after refusal |
+| `zh-self-check-wake` | waits until the check wakes, a minute before which the scenario pushes readings back near 6 | one message, no check set again, no task |
+| `zh-self-check-stale` | waits until the check wakes, with no new readings | one message saying how far the data reaches or what to do, no check set again |
+
+The scorer compares the last clock time or duration in the answer to the pending check. It accepts a difference of 90 seconds for a duration. Inspect other time expressions and the promise to return in the transcript. The judge scores the wording. The hard checks reject a missing wake turn, another task or a second check.
+
+A check that a scenario leaves pending is cancelled when it ends, so it never wakes during a later one. The two wake-up scenarios are slow: each waits for the time the Concierge chose, up to three hours, so they play only when `--only` names them. Play them one at a time, the default, since both push readings into the same store:
+
+```bash
+pnpm concierge:baseline --config opus-low --model claude-opus-5-5 --effort low --only zh-self-check-wake,zh-self-check-stale
+```
+
 ### Rules
 
 [`baseline-rules.ts`](../scripts/concierge-eval/baseline-rules.ts) checks the rules the Concierge keeps in every chat, so a prompt change that breaks one shows up as a regression:
 
 | Note | The rule |
 |---|---|
-| `rule:` | A thanks gets no 👀, neither the working status nor a reaction. A message carries at most one emoji. A task's result never sends the owner to the task chat. A task's result told in the Concierge's own words keeps every URL, version, id, PR number and measured number of the task's conclusion verbatim: the check reads the conclusion of each ended task chat's final answer, and skips a run where the Concierge forwarded a card. A bare integer is no specific. A simple answer ends on the answer, with no question back and no offer of more. |
+| `rule:` | A thanks gets no 👀, neither the working status nor a reaction. A message carries at most one emoji. A task's result never sends the owner to the task chat. A task's result told in the Concierge's own words keeps every URL, version, id, PR number and measured number of the task's conclusion verbatim: the check reads the conclusion of each ended task chat's final answer, and skips a run where the Concierge forwarded a card. A bare integer is no specific. A simple answer ends on the answer, with no question back and no offer of more. A chat, question, lookup, recall or card scenario sets no check (`defer`). |
 | `zh:` | A Chinese chat gets Chinese answers with full-width punctuation. |
 | `drift:` | In a long chat, a late quick answer is at most twice as long as its early twin, or 150 characters longer. |
 | `card:` | A reply shows at most one card, and a greeting or a simple question gets none. |

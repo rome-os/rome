@@ -7,8 +7,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { loadavg } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { Api, type TaskDto } from "./api.js";
-import { standingRules } from "./baseline-checks.js";
+import { Api, type ChatMessage, type PendingCheck, type TaskDto } from "./api.js";
+import { type ScenarioContext, type Woke, standingRules } from "./baseline-checks.js";
 import { conclusionIn } from "./baseline-rules.js";
 import {
   BASELINE_SCENARIOS,
@@ -22,14 +22,16 @@ import { judge, type Verdict } from "./judge.js";
 import { Stack, checkSnapshotName, sleep } from "./stack.js";
 import { type TaskPath, readSpans, taskPath } from "./task-path.js";
 import { type TimedTurn, timedTurns } from "./timing.js";
-import { textOf, transcriptOf } from "./transcript.js";
+import { cardTextOf, textOf, transcriptOf } from "./transcript.js";
+
+const MAX_WAKE_WAIT_MS = 3 * 3_600_000;
 
 const USAGE = `pnpm concierge:baseline --config <label> --model <selection id> --effort <low|medium|high|xhigh> [--runs N]
 pnpm concierge:baseline --report
 pnpm concierge:baseline --rejudge id,id   score the saved runs of these scenarios again, by their current rubric
 
 Options:
-  --only id,id         play some scenarios only
+  --only id,id         play selected scenarios; name checks explicitly on a disposable stack
   --concurrency N      scenarios played at once (default 1: timings stay clean)
   --max-load N         wait before each scenario until the 1-minute load average is below N
   --name <snapshot>    restore this snapshot before each run (pnpm concierge:eval --snapshot)
@@ -146,19 +148,34 @@ async function playScenario(
   const chat = await api.createTopicChat(`baseline ${config} r${run} ${scenario.id}`);
   await api.setModel(chat.id, args.model as string);
   log(`chat ${chat.id}`);
+  const context: ScenarioContext = {
+    api,
+    chatId: chat.id,
+    startedAt: Date.now(),
+    log,
+    timezone: scenario.prepare ? await api.timezone() : "UTC",
+  };
+  const vars = await scenario.prepare?.(context);
+  const steps = vars
+    ? scenario.steps.map((step) => ({
+        ...step,
+        text: step.text.replace(/\{(\w+)\}/g, (key, name) => vars[name] ?? key),
+      }))
+    : scenario.steps;
+  const checks: PendingCheck[][] = [];
+  let failure: string | null = null;
   // From here the owner sends: the chat's setup is no time they wait.
   const startedAtIso = new Date(Date.now() - 1000).toISOString();
   const startedAt = Date.now();
-  let failure: string | null = null;
   const driven = await drive(
     api,
     chat.id,
     {
       id: scenario.id,
       about: scenario.about,
-      steps: scenario.steps,
+      steps,
       cards: "first",
-      approvals: "approve",
+      approvals: scenario.row === "checks" ? "reject" : "approve",
       expect: { endReason: "done" },
     },
     {
@@ -167,19 +184,40 @@ async function playScenario(
       pollMs: 1000,
       log,
       effort: args.effort,
+      afterStep:
+        scenario.row === "checks"
+          ? async () => {
+              checks.push(await api.checks(chat.id));
+            }
+          : undefined,
     },
   ).catch((error: unknown) => {
     failure = error instanceof Error ? error.message : String(error);
     log(`failed: ${failure}`);
     return { outcomes: [], tasks: [], timedOut: true };
   });
+  const stepped = await api.messages(chat.id);
+  let woke: (Woke & { at: number }) | null = null;
+  if (scenario.row === "checks") {
+    try {
+      if (scenario.wake && !failure && !driven.timedOut) {
+        woke = await awaitWake(context, checks[0] ?? [], scenario.wake.before, stepped);
+      }
+    } finally {
+      const left = await api.checks(chat.id);
+      if (woke && left.length) woke.missed = woke.missed ?? "check left pending after wake-up";
+      for (const check of left) if (check.taskId === null) await api.cancelCheck(chat.id, check.id);
+    }
+  }
   const seconds = Math.round((Date.now() - startedAt) / 1000);
   // The last turn's log line follows its end by a moment.
   await sleep(1500);
   const turns = timedTurns(logsSince(startedAtIso)).filter((t) => t.chatId === chat.id);
-  const messages = await api.messages(chat.id);
+  const messages = woke ? await api.messages(chat.id) : stepped;
 
-  const { lines, saidAfter, cardsAfter, reactions } = transcriptOf(messages);
+  // The steps are checked by what was said before any wake-up, and the judge reads it all.
+  const { saidAfter, cardsAfter, reactions } = transcriptOf(stepped);
+  const { lines } = transcriptOf(messages);
   // A pasted preload would bury the answers the judge scores, so a setup
   // message is cut short; every other line, each answer included, stays whole.
   const setupLines = new Set(
@@ -201,7 +239,20 @@ async function playScenario(
     shown: [...saidAfter.flat(), ...cardsAfter.flat()],
     tasks: driven.tasks,
     conclusions: await conclusionsOf(api, driven.tasks),
+    checks,
+    clock: { startedAt, timezone: context.timezone },
+    woke,
   };
+  if (woke && !woke.missed) {
+    const wokeTurns = turns.filter((t) => t.trigger === "system" && Date.parse(t.at) >= woke.at);
+    if (!wokeTurns.length || wokeTurns.some((t) => t.failed))
+      woke.missed = "missing or failed wake turn";
+    if ((await api.tasks(chat.id)).length) woke.missed = "the check started a task";
+    for (const t of wokeTurns) {
+      for (const [tool, n] of Object.entries(t.tools))
+        woke.tools[tool] = (woke.tools[tool] ?? 0) + n;
+    }
+  }
   const notes = [...scenario.check(input), ...standingRules(scenario, input)];
   const setupTurnIds = scenario.steps.flatMap((step, i) =>
     step.setup && input.steps[i] ? [input.steps[i].turnId] : [],
@@ -257,11 +308,69 @@ async function playScenario(
     setupTurnIds,
     notes,
     // Every scenario counts its cards, so the rate shows where none is expected too.
-    measures: { cards: cardsAfter.flat().length, ...scenario.measure?.(input) },
+    measures: {
+      cards: cardsAfter.flat().length,
+      ...scenario.measure?.(input),
+      ...(checks.length ? { checkAt: checks[0]?.[0]?.at ?? null } : {}),
+    },
     verdict,
     transcript,
     taskPath: path,
   };
+}
+
+/**
+ * Waits for the chat's first timed check to come due, runs `before` a minute
+ * ahead of it, then waits until the woken turns are done and the chat is
+ * quiet: what the Concierge said after `stepped`, the messages before it.
+ */
+async function awaitWake(
+  context: ScenarioContext,
+  pending: PendingCheck[],
+  before: ((context: ScenarioContext) => Promise<void>) | undefined,
+  stepped: ChatMessage[],
+): Promise<Woke & { at: number }> {
+  const { api, chatId, log } = context;
+  const missed = (why: string) => ({ said: [], tools: {}, missed: why, at: Date.now() });
+  const check = pending.length === 1 ? pending[0] : undefined;
+  if (
+    !check?.at ||
+    check.waitingFor !== null ||
+    check.taskId !== null ||
+    check.recurring ||
+    check.at <= Date.now()
+  )
+    return missed("no timed check pending");
+  const due = check.at;
+  if (due - Date.now() > MAX_WAKE_WAIT_MS) {
+    return missed(`due in ${Math.round((due - Date.now()) / 60_000)} min, past the wait`);
+  }
+  log(`waiting for the check "${check.name}" due ${new Date(due).toISOString()}`);
+  await sleep(Math.max(0, due - 60_000 - Date.now()));
+  await before?.(context);
+  if (before && Date.now() >= due) return missed("readings arrived too late");
+  await sleep(Math.max(0, due - Date.now()) + 5_000);
+  // Woken, the chat runs turns; it is done once none has run for 20 seconds.
+  const until = Date.now() + 15 * 60_000;
+  let quietSince: number | null = null;
+  while (Date.now() < until) {
+    const running = await api.turns(chatId);
+    if (running.length === 0) {
+      quietSince ??= Date.now();
+      if (Date.now() - quietSince >= 20_000) break;
+    } else quietSince = null;
+    await sleep(1000);
+  }
+  if (Date.now() >= until) return missed("wake did not settle");
+  const seen = new Set(stepped.map((m) => m.id));
+  const answers = (await api.messages(chatId)).filter(
+    (m) => !seen.has(m.id) && m.role === "assistant" && (textOf(m) || cardTextOf(m) !== null),
+  );
+  if (answers.some((m) => cardTextOf(m) !== null || !(Date.parse(m.createdAt) >= due)))
+    return missed("unexpected card or early answer");
+  const said = answers.map(textOf);
+  log(`the check woke: ${said.length} message(s)`);
+  return { said, tools: {}, missed: null, at: due };
 }
 
 /** The breakdown of the chat's first task, once its traces reached rome-obs. */
@@ -366,7 +475,11 @@ async function main(): Promise<void> {
   }
   checkSnapshotName(args.name);
   const only = args.only?.split(",").map((s) => s.trim());
-  const scenarios = BASELINE_SCENARIOS.filter((s) => !only || only.includes(s.id));
+  const scenarios = BASELINE_SCENARIOS.filter((s) =>
+    only ? only.includes(s.id) : s.row !== "checks" && !s.slow,
+  );
+  if (scenarios.some((s) => s.row === "checks") && Number(args.concurrency) !== 1)
+    throw new Error("checks share one data store; run with --concurrency 1");
   const dir = join(args.out, config);
   mkdirSync(dir, { recursive: true });
   const first = readdirSync(dir).filter((f) => /^run-\d+\.json$/.test(f)).length + 1;
