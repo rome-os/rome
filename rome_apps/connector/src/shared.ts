@@ -1,22 +1,11 @@
 import { type RomeAppContext, SUPPORTED_CONNECTORS } from "@rome-os/app-runtime";
 
-import {
-  ComposioClient,
-  ComposioProjectUnconfirmedError,
-  isComposioAuthenticationError,
-  isComposioNotFoundError,
-} from "./api/composio-client.js";
-import { readSessionApiKey } from "./api/composio-login.js";
-import { pinnedProjectFor } from "./api/composio-project.js";
+import { randomBytes } from "node:crypto";
+import { Composio, ComposioError, isComposioNotFoundError } from "./api/composio.js";
+import { resolveRelayEndpointUrl } from "./api/relay-webhook.js";
+import { SettingsStore } from "./api/settings-store.js";
 import { SLACK_APP_CONNECT_HINT } from "./api/slack-app-proxy.js";
 import { buildTopic } from "./api/topic.js";
-
-/**
- * The single Composio user id every managed connection is scoped to. Rome acts
- * as one guardian-owned identity upstream, so connections, lookups, and the
- * connect flow all key on this constant.
- */
-export const ROME_USER_ID = "rome-guardian";
 
 /**
  * Toolkits brokered by Rome's own integration (Rome Cloud OAuth), with zero
@@ -278,59 +267,41 @@ export function githubViaRomeHint(): string {
 }
 
 /**
- * Build a ComposioClient from the live CLI session key
- * (`~/.composio/user_data.json`) — the single source of truth for the Composio
- * credential, addressing this Rome's pinned project (`composio-project.ts`).
- * Throws `ComposioProjectUnconfirmedError` while a user key's project cannot
- * be confirmed. Returns null when the CLI isn't logged in so callers can surface a
- * "log in to Composio first" message instead of throwing on a missing
- * credential.
+ * The agent-facing error for a Composio call that threw. A service that is not
+ * connected, or connected twice, says what to do about it; anything else keeps
+ * the `<fallbackPrefix>: <message>` form.
  */
-export async function loadConnectorClient(
-  ctx: Pick<RomeAppContext, "db" | "repositories">,
-): Promise<ComposioClient | null> {
-  const apiKey = await readSessionApiKey();
-  if (!apiKey) return null;
-  const project = await pinnedProjectFor(ctx, apiKey);
-  // An unpinned user key would act in whatever project Composio picks by
-  // default: another mailbox, another account. Refuse until the pin is known.
-  if (apiKey.startsWith("uak_") && !project) throw new ComposioProjectUnconfirmedError();
-  return new ComposioClient({ apiKey, project });
-}
-
-/**
- * A client for the saved credential alone, addressing no project. Only for
- * account-wide checks, such as whether the sign-in still works, which must
- * answer before this Rome's project is confirmed. Null when not logged in.
- */
-export async function loadCredentialClient(): Promise<ComposioClient | null> {
-  const apiKey = await readSessionApiKey();
-  return apiKey ? new ComposioClient({ apiKey }) : null;
-}
-
-/**
- * The agent-facing error for a Composio call that threw. Points the agent at
- * `connector:connector_login` only when a fresh `ping()` gets a 401, which is the same
- * check `connector:connector_login` uses to decide the saved sign-in is rejected. A 401
- * that the ping does not confirm is about something other than the saved key,
- * so it keeps the `<fallbackPrefix>: <message>` form and the agent is never
- * sent to a login that would answer `signed_in`. Pings only on a 401, and keeps
- * the upstream message in every case.
- */
-export async function composioActionError(
-  client: Pick<ComposioClient, "ping">,
+export function composioActionError(
   err: unknown,
   fallbackPrefix: string,
-  rerun: string,
-): Promise<string> {
+  toolkit?: string,
+): string {
   const message = err instanceof Error ? err.message : String(err);
-  if (isComposioAuthenticationError(err)) {
-    const ping = await client.ping();
-    if (!ping.ok && ping.status === 401) {
-      return `Composio rejected Rome's saved sign-in (HTTP 401). Call connector:connector_login to sign in again, then re-run ${rerun}. Upstream: ${message}`;
-    }
+  if (err instanceof ComposioError && toolkit) {
+    if (err.code === "composio_not_connected")
+      return isRomeManagedToolkit(toolkit)
+        ? romeManagedConnectHint(toolkit)
+        : `Toolkit "${toolkit}" is not connected. Call connector:connector_connect with toolkit "${toolkit}" first, then retry.`;
+    if (err.code === "composio_ambiguous")
+      return `Toolkit "${toolkit}" has more than one connected account. Ask the guardian to keep one in Settings → Connections, then retry.`;
   }
+  if (err instanceof ComposioError && err.code === "composio_unavailable")
+    return `Composio is unavailable: ${message}`;
   return `${fallbackPrefix}: ${message}`;
+}
+
+/** The secret Rome Cloud's Composio gateway signs this instance's trigger
+ *  events with, made once (`api/composio-webhook.ts`). */
+export async function ensureComposioDepositSecret(
+  ctx: Pick<RomeAppContext, "db">,
+): Promise<string> {
+  const settings = new SettingsStore(ctx.db);
+  let secret = await settings.get("composioDepositSecret");
+  if (!secret) {
+    secret = randomBytes(32).toString("hex");
+    await settings.set("composioDepositSecret", secret);
+  }
+  return secret;
 }
 
 export type SubscribeFeedErrorCode =
@@ -338,7 +309,8 @@ export type SubscribeFeedErrorCode =
   | "retired_toolkit"
   | "toolkit_mismatch"
   | "no_connected_account"
-  | "ambiguous_connected_account";
+  | "ambiguous_connected_account"
+  | "no_mailbox";
 
 export type SubscribeFeedResult =
   | { ok: true; eventName: string; triggerInstanceId: string }
@@ -353,22 +325,22 @@ export type SubscribeFeedResult =
  * `expectedToolkit`, when given, is cross-checked against the trigger's
  * authoritative toolkit and a mismatch is rejected — the agent declares the
  * toolkit, so a slug that belongs elsewhere is a caller error, not something to
- * silently honor. `connectedAccountId` is auto-resolved from the toolkit when
- * omitted (one managed account per toolkit today); `none`/`ambiguous` fail loudly
- * rather than guessing which account to subscribe.
+ * silently honor. The trigger fires for the toolkit's one connected account;
+ * none or two fail loudly rather than guessing. Its events go to this
+ * instance's mailbox (`api/composio-webhook.ts`).
  */
 export async function subscribeTriggerFeed(
-  client: ComposioClient,
+  ctx: Pick<RomeAppContext, "db" | "repositories" | "runAction">,
   input: {
     slug: string;
     config: Record<string, unknown>;
     expectedToolkit?: string;
-    connectedAccountId?: string;
   },
 ): Promise<SubscribeFeedResult> {
+  const composio = new Composio(ctx);
   let triggerType;
   try {
-    triggerType = await client.getTriggerType(input.slug);
+    triggerType = await composio.triggerType(input.slug);
   } catch (err) {
     if (isComposioNotFoundError(err)) {
       return {
@@ -399,10 +371,25 @@ export async function subscribeTriggerFeed(
     };
   }
 
-  let connectedAccountId = input.connectedAccountId;
-  if (!connectedAccountId) {
-    const resolved = await client.findActiveConnectedAccount(ROME_USER_ID, provider);
-    if (resolved.kind === "none") {
+  const depositUrl = await resolveRelayEndpointUrl(ctx.repositories.settings, "composio");
+  if (!depositUrl) {
+    return {
+      ok: false,
+      code: "no_mailbox",
+      message: "This Rome has no relay mailbox, so Composio events cannot reach it.",
+    };
+  }
+  let created;
+  try {
+    created = await composio.subscribe({
+      toolkit: provider,
+      slug: input.slug,
+      config: input.config,
+      depositUrl,
+      depositSecret: await ensureComposioDepositSecret(ctx),
+    });
+  } catch (err) {
+    if (err instanceof ComposioError && err.code === "composio_not_connected") {
       return {
         ok: false,
         code: "no_connected_account",
@@ -411,20 +398,11 @@ export async function subscribeTriggerFeed(
           : `No active connected account for "${provider}" — run connector:connector_connect for this toolkit first.`,
       };
     }
-    if (resolved.kind === "ambiguous") {
-      return {
-        ok: false,
-        code: "ambiguous_connected_account",
-        message: `Multiple active connected accounts for "${provider}" (${resolved.ids.join(", ")}).`,
-      };
+    if (err instanceof ComposioError && err.code === "composio_ambiguous") {
+      return { ok: false, code: "ambiguous_connected_account", message: err.message };
     }
-    connectedAccountId = resolved.id;
+    throw err;
   }
-
-  const created = await client.createTrigger(ROME_USER_ID, input.slug, {
-    connectedAccountId,
-    triggerConfig: input.config,
-  });
   return {
     ok: true,
     eventName: buildTopic(provider, input.slug.toLowerCase()),

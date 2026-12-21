@@ -1,190 +1,182 @@
 import { describe, expect, it } from "@rstest/core";
-import {
-  COMPOSIO_SERVICES,
-  type ComposioApi,
-  ComposioConnections,
-  type ComposioProject,
-  ComposioUnavailableError,
-  composioServiceOf,
-  CHOOSE_COMPOSIO_PROJECT,
-  readComposioProject,
-  SIGN_IN_TO_COMPOSIO,
-} from "./index.js";
-import { type AccountRow, ROME_MANAGED_ALIAS, ROME_USER_ID } from "./managed-accounts.js";
+import { COMPOSIO_ACTION, registerComposioAction } from "./actions.js";
+import { type ComposioGateway, ComposioGatewayError, RomeCloudUnlinkedError } from "./gateway.js";
+import { COMPOSIO_SERVICES, ComposioConnections, composioServiceOf } from "./index.js";
+import type { Action } from "../../apps/actions/types.js";
 
-/** Composio in memory, recording what Rome asked of it. */
-function fakeComposio(accounts: (AccountRow & { userId?: string })[] = []) {
-  const rows = accounts.map((row) => ({ userId: ROME_USER_ID, ...row }));
-  const links: { userId: string; alias: string; callbackUrl: string }[] = [];
-  const keys: string[] = [];
-  const api: ComposioApi = {
-    listAccounts: async (userId) => rows.filter((row) => row.userId === userId),
-    listByToolkit: async (userId, toolkit) =>
-      rows
-        .filter((row) => row.userId === userId && row.toolkit.slug === toolkit)
-        .map((row) => ({ id: row.id, alias: row.alias ?? null, status: row.status })),
-    deleteAccount: async (id) => {
-      rows.splice(
-        rows.findIndex((row) => row.id === id),
-        1,
-      );
-    },
-    createLink: async (input) => {
-      links.push(input);
-      return { redirectUrl: "https://connect.composio.dev/link/abc" };
-    },
-    ensureAuthConfig: async () => "ac_1",
-  };
-  const projects: (ComposioProject | null)[] = [];
-  const connections = (key: string | null = "ak_test", project: ComposioProject | null = null) =>
-    new ComposioConnections({
-      apiKey: async () => key,
-      project: async () => project,
-      orgId: async () => "ok_org",
-      api: (apiKey, addressed) => {
-        keys.push(apiKey);
-        projects.push(addressed);
-        return api;
-      },
-    });
-  return { connections, rows, links, keys, projects };
+interface Row {
+  account: string;
+  toolkit: string;
+  status: string;
 }
 
-const managed = (id: string, toolkit: string, status = "ACTIVE") => ({
-  id,
-  toolkit: { slug: toolkit },
-  status,
-  alias: ROME_MANAGED_ALIAS,
-});
+/** The gateway in memory, recording what Rome asked of it. */
+function fakeGateway(rows: Row[] = []) {
+  const calls: { method: string; path: string; body?: unknown }[] = [];
+  const gateway: ComposioGateway = {
+    call: async <T>(method: string, path: string, body?: unknown) => {
+      calls.push({ method, path, ...(body === undefined ? {} : { body }) });
+      if (method === "GET" && path === "/v1/connections") return { accounts: rows } as T;
+      if (method === "POST" && path === "/v1/connections")
+        return { redirectUrl: "https://connect.composio.dev/link/abc", account: "ca_new" } as T;
+      if (method === "DELETE" && path.startsWith("/v1/connections/")) {
+        const account = decodeURIComponent(path.slice("/v1/connections/".length));
+        const at = rows.findIndex((row) => row.account === account);
+        if (at < 0) throw new ComposioGatewayError(404, "not_found");
+        rows.splice(at, 1);
+        return { removed: 0 } as T;
+      }
+      if (method === "GET" && path === "/v1/triggers")
+        return {
+          triggers: [
+            { trigger: "ti_1", slug: "LINEAR_ISSUE_CREATED", account: "ca_1", config: {} },
+          ],
+        } as T;
+      return { ok: true, path } as T;
+    },
+  };
+  return { gateway, calls, rows, composio: new ComposioConnections(gateway) };
+}
 
 const linear = composioServiceOf("composio:linear")!;
 
-describe("COMPOSIO_SERVICES", () => {
-  it("offers no service Rome connects itself", () => {
-    const offered = COMPOSIO_SERVICES.filter((s) => s.offered).map((s) => s.toolkit);
-    for (const own of [
-      "github",
-      "slack",
-      "shopify",
-      "gmail",
-      "outlook",
-      "discord",
-      "linkedin",
-      "notion",
-    ]) {
-      expect(offered).not.toContain(own);
-    }
-    expect(offered).toContain("linear");
-  });
-
-  it("names Google Calendar apart from the phone's Calendar, with the Connector's mark", () => {
-    expect(COMPOSIO_SERVICES.find((s) => s.toolkit === "googlecalendar")).toEqual({
-      toolkit: "googlecalendar",
-      name: "Google Calendar",
-      glyph: "calendar",
-      offered: true,
-    });
-  });
-
-  it("knows a service by its id, offered or not", () => {
-    expect(composioServiceOf("composio:linear")?.name).toBe("Linear");
-    expect(composioServiceOf("composio:gmail")?.offered).toBe(false);
-    expect(composioServiceOf("composio:nothing")).toBeNull();
-    expect(composioServiceOf("linear")).toBeNull();
-  });
-});
-
 describe("ComposioConnections", () => {
-  it("reads nothing from Composio while signed out", async () => {
-    const { connections, keys } = fakeComposio();
-    expect(await connections(null).accounts()).toEqual({
-      ready: false,
-      reason: SIGN_IN_TO_COMPOSIO,
-    });
-    expect(keys).toEqual([]);
+  it("offers the Connector's toolkits that Rome does not connect itself", () => {
+    expect(linear).toMatchObject({ toolkit: "linear", offered: true });
+    expect(COMPOSIO_SERVICES.find((s) => s.toolkit === "gmail")?.offered).toBe(false);
   });
 
-  it("reaches no account with a pin made in another Composio organization", async () => {
-    const { connections, keys } = fakeComposio();
-    const elsewhere = { orgId: "ok_old_account", projectId: "pr_kept" };
-    expect(await connections("uak_test", elsewhere).accounts()).toEqual({
-      ready: false,
-      reason: CHOOSE_COMPOSIO_PROJECT,
-    });
-    expect(keys).toEqual([]);
-  });
-
-  it("lists Rome's accounts, under the Connector's user and alias, a leftover one too", async () => {
-    const { connections } = fakeComposio([
-      managed("ca_1", "linear"),
-      managed("ca_2", "gmail"),
-      { id: "ca_3", toolkit: { slug: "linear" }, status: "ACTIVE", alias: "work" },
-      { ...managed("ca_4", "linear"), userId: "someone-else" },
+  it("lists the instance's accounts without Composio's ids", async () => {
+    const { composio } = fakeGateway([
+      { account: "ca_1", toolkit: "linear", status: "ACTIVE" },
+      { account: "ca_2", toolkit: "unknown_toolkit", status: "ACTIVE" },
     ]);
-    expect(await connections().accounts()).toEqual({
+    expect(await composio.accounts()).toEqual({
       ready: true,
-      accounts: [
-        { id: "ca_1", toolkit: "linear", status: "ACTIVE" },
-        { id: "ca_2", toolkit: "gmail", status: "ACTIVE" },
-      ],
+      accounts: [{ toolkit: "linear", status: "ACTIVE" }],
     });
   });
 
-  it("starts connecting with a link back to Rome, under the Connector's user and alias", async () => {
-    const { connections, links } = fakeComposio();
-    const outcome = await connections().start(linear, "https://rome.example/return");
-    expect(outcome).toEqual({ kind: "redirect", url: "https://connect.composio.dev/link/abc" });
-    expect(links).toEqual([
-      {
-        userId: ROME_USER_ID,
-        authConfigId: "ac_1",
-        alias: ROME_MANAGED_ALIAS,
-        callbackUrl: "https://rome.example/return",
-      },
+  it("says why it cannot list while Rome Cloud is not linked or the gateway is unset", async () => {
+    for (const thrown of [
+      new RomeCloudUnlinkedError(),
+      new ComposioGatewayError(503, "gateway_unconfigured"),
+    ]) {
+      const composio = new ComposioConnections({
+        call: async () => {
+          throw thrown;
+        },
+      });
+      expect(await composio.accounts()).toMatchObject({ ready: false });
+    }
+  });
+
+  it("starts a connection, replacing a broken account, and reuses a working one", async () => {
+    const broken = fakeGateway([{ account: "ca_old", toolkit: "linear", status: "EXPIRED" }]);
+    expect(await broken.composio.start(linear)).toEqual({
+      kind: "redirect",
+      url: "https://connect.composio.dev/link/abc",
+    });
+    expect(broken.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "GET /v1/connections",
+      "DELETE /v1/connections/ca_old",
+      "POST /v1/connections",
     ]);
+    expect(broken.calls[2]?.body).toEqual({ toolkit: "linear" });
+
+    const working = fakeGateway([{ account: "ca_1", toolkit: "linear", status: "ACTIVE" }]);
+    expect(await working.composio.start(linear)).toEqual({ kind: "existing" });
   });
 
-  it("disconnects Rome's account and refuses while signed out", async () => {
-    const { connections, rows } = fakeComposio([managed("ca_1", "linear")]);
-    expect(await connections().disconnect(linear)).toEqual({ deleted: 1 });
-    expect(rows).toEqual([]);
-    await expect(connections(null).disconnect(linear)).rejects.toThrow(ComposioUnavailableError);
+  it("disconnects every account of a service, one already gone counting as removed", async () => {
+    const { composio, rows } = fakeGateway([
+      { account: "ca_1", toolkit: "linear", status: "ACTIVE" },
+      { account: "ca_2", toolkit: "notion", status: "ACTIVE" },
+    ]);
+    expect(await composio.disconnect(linear)).toEqual({ deleted: 1 });
+    expect(rows.map((row) => row.account)).toEqual(["ca_2"]);
   });
 
-  it("connects no service Rome connects itself", async () => {
-    const { connections, links } = fakeComposio();
-    const gmail = composioServiceOf("composio:gmail")!;
-    await expect(connections().start(gmail, "https://rome.example/return")).rejects.toThrow();
-    expect(links).toEqual([]);
+  it("acts as a service's one working account, and refuses none or two", async () => {
+    const { composio } = fakeGateway([
+      { account: "ca_1", toolkit: "linear", status: "ACTIVE" },
+      { account: "ca_2", toolkit: "notion", status: "ACTIVE" },
+      { account: "ca_3", toolkit: "notion", status: "ACTIVE" },
+      { account: "ca_4", toolkit: "hubspot", status: "EXPIRED" },
+    ]);
+    expect(await composio.account("linear")).toBe("ca_1");
+    await expect(composio.account("notion")).rejects.toMatchObject({ ambiguous: true });
+    await expect(composio.account("hubspot")).rejects.toMatchObject({ ambiguous: false });
   });
 });
 
-describe("the Composio project", () => {
-  it("reaches no account with a personal key and no project pinned", async () => {
-    const { connections, keys } = fakeComposio([managed("ca_1", "linear")]);
-    expect(await connections("uak_test", null).accounts()).toEqual({
-      ready: false,
-      reason: CHOOSE_COMPOSIO_PROJECT,
-    });
-    await expect(connections("uak_test", null).disconnect(linear)).rejects.toThrow(
-      CHOOSE_COMPOSIO_PROJECT,
+describe("core:composio", () => {
+  function action(rows: Row[] = [{ account: "ca_1", toolkit: "linear", status: "ACTIVE" }]) {
+    const fake = fakeGateway(rows);
+    let registered: Action | undefined;
+    registerComposioAction(
+      {
+        register: (a) => {
+          registered = a;
+        },
+      },
+      fake.composio,
     );
-    expect(keys).toEqual([]);
+    expect(registered?.config.name).toBe(COMPOSIO_ACTION);
+    return { run: (args: Record<string, unknown>) => registered!.execute(args), ...fake };
+  }
+
+  it("runs a tool as the service's account, never taking an account id from the app", async () => {
+    const { run, calls } = action();
+    expect(
+      await run({ op: "execute", toolkit: "linear", slug: "LINEAR_LIST_ISSUES", arguments: {} }),
+    ).toMatchObject({ status: "ok" });
+    expect(calls.at(-1)).toEqual({
+      method: "POST",
+      path: "/v1/tools/LINEAR_LIST_ISSUES/execute",
+      body: { account: "ca_1", arguments: {} },
+    });
+    expect(
+      await run({ op: "execute", toolkit: "linear", slug: "X", account: "ca_9" }),
+    ).toMatchObject({ status: "error" });
   });
 
-  it("addresses the project the Connector pinned", async () => {
-    const { connections, projects } = fakeComposio();
-    const pinned = { orgId: "ok_org", projectId: "pr_pinned" };
-    await connections("uak_test", pinned).accounts();
-    expect(projects).toEqual([pinned]);
+  it("names a trigger's service instead of its account", async () => {
+    const { run } = action();
+    expect(await run({ op: "triggers" })).toEqual({
+      status: "ok",
+      data: {
+        triggers: [
+          { trigger: "ti_1", slug: "LINEAR_ISSUE_CREATED", config: {}, toolkit: "linear" },
+        ],
+      },
+    });
   });
 
-  it("reads the pin from Rome's settings, and none from a value that is not one", async () => {
-    const settings = (value: unknown) => ({ get: async () => value });
-    await expect(
-      readComposioProject(settings({ orgId: "ok_org", projectId: "pr_1", projectName: "One" })),
-    ).resolves.toEqual({ orgId: "ok_org", projectId: "pr_1" });
-    await expect(readComposioProject(settings(null))).resolves.toBeNull();
-    await expect(readComposioProject(settings({ projectId: "pr_1" }))).resolves.toBeNull();
+  it("gives the mailbox before it arms a trigger", async () => {
+    const { run, calls } = action();
+    await run({
+      op: "subscribe",
+      toolkit: "linear",
+      slug: "LINEAR_ISSUE_CREATED",
+      depositUrl: "https://ingest.romeos.io/h/abc.sig/apps/connector/composio",
+      depositSecret: "s".repeat(64),
+    });
+    expect(calls.slice(-2).map((c) => `${c.method} ${c.path}`)).toEqual([
+      "POST /v1/connect",
+      "POST /v1/triggers",
+    ]);
+    expect(calls.at(-1)?.body).toEqual({
+      slug: "LINEAR_ISSUE_CREATED",
+      account: "ca_1",
+      config: {},
+    });
+  });
+
+  it("answers with an error code the Connector can act on", async () => {
+    const { run } = action([]);
+    const result = await run({ op: "execute", toolkit: "linear", slug: "X" });
+    expect(result).toMatchObject({ status: "error" });
+    expect((result as { error: string }).error).toMatch(/^composio_not_connected: /);
   });
 });

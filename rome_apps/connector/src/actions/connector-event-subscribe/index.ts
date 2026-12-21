@@ -7,9 +7,7 @@ import {
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
 
-import { composioActionError, loadConnectorClient, subscribeTriggerFeed } from "../../shared.js";
-import { ensureComposioWebhookRegistered } from "../../api/composio-webhook.js";
-import { SettingsStore } from "../../api/settings-store.js";
+import { composioActionError, subscribeTriggerFeed } from "../../shared.js";
 
 const log = createAppLogger("connector_event_subscribe");
 
@@ -46,20 +44,8 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
             "GitHub events don't run through Composio. Use connector:connector_github_subscribe with a repo ('owner/name') or org and the events you want — it registers Rome's own GitHub webhook.",
         };
       }
-      const client = await loadConnectorClient(deps.appContext);
-      if (!client) {
-        return {
-          status: "error",
-          error: `Not signed in to Composio. Call connector:connector_login once to sign in, then re-run connector:connector_event_subscribe for "${slug}".`,
-        };
-      }
       try {
-        await ensureComposioWebhookRegistered({
-          client,
-          appSettings: new SettingsStore(deps.appContext.db),
-          settings: deps.appContext.repositories.settings,
-        });
-        const result = await subscribeTriggerFeed(client, {
+        const result = await subscribeTriggerFeed(deps.appContext, {
           slug,
           config: triggerConfig,
           expectedToolkit: toolkit,
@@ -76,12 +62,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         log.error("event subscribe failed", { slug, toolkit, error: message });
         return {
           status: "error",
-          error: await composioActionError(
-            client,
-            err,
-            "Composio trigger subscribe failed",
-            `connector_event_subscribe for "${slug}"`,
-          ),
+          error: composioActionError(err, "Composio trigger subscribe failed", toolkit),
         };
       }
     },

@@ -1,25 +1,16 @@
 // The services Composio connects for Rome: which are offered, which are
-// connected, and connecting and disconnecting one. Composio holds the access;
-// Rome signs in to Composio with the key the Composio CLI saved
-// (`connections/composio/composio-cli.ts`). The Connector app reads the
-// same key and acts on the same accounts, which is why both name the same
-// Composio user and alias (`managed-accounts.ts`).
+// connected, connecting and disconnecting one, and acting as one. Rome reaches
+// Composio only through Rome Cloud's Composio gateway (`gateway.ts`), as this
+// instance's own Composio user. A service's connection id is
+// `composio:<toolkit>`, one account per service; the Composio account id
+// behind it never leaves this module and the Composio actions.
 
 import { SUPPORTED_CONNECTORS } from "@rome-os/app-runtime";
 import {
   type ComposioServiceSource,
   composioServices,
 } from "@rome/api-types/connection-kind-entries";
-import {
-  type AccountRow,
-  type ConnectOutcome,
-  type ConnectPort,
-  disconnectManagedToolkit,
-  type ManagedAccount,
-  reconcileManagedConnection,
-  ROME_USER_ID,
-  toManagedAccounts,
-} from "./managed-accounts.js";
+import { type ComposioGateway, ComposioGatewayError, RomeCloudUnlinkedError } from "./gateway.js";
 
 export type ComposioService = ComposioServiceSource;
 
@@ -40,25 +31,16 @@ export function composioServiceOf(id: string): ComposioService | null {
 
 export const isComposioId = (id: string) => id.startsWith(ID_PREFIX);
 
-/** The Composio calls this module makes, so tests run on a fake. */
-export interface ComposioApi extends ConnectPort {
-  listAccounts(userId: string): Promise<AccountRow[]>;
-  /** The sign-in setup a service connects with, made first when there is none. */
-  ensureAuthConfig(toolkit: string): Promise<string>;
+/** A service's account, without Composio's id for it. */
+export interface ComposioAccount {
+  toolkit: string;
+  status: string;
 }
 
 /** Rome's accounts on Composio, or why Rome cannot reach them. */
 export type ComposioAccounts =
   | { ready: false; reason: string }
-  | { ready: true; accounts: ManagedAccount[] };
-
-/** What the guardian does while Rome is not signed in to Composio. */
-export const SIGN_IN_TO_COMPOSIO =
-  "Sign in to Composio first, under Composio in Settings → Connections.";
-
-/** What the guardian does while a personal key has no project chosen. */
-export const CHOOSE_COMPOSIO_PROJECT =
-  "Choose a Composio project first, under Composio in Settings → Connections.";
+  | { ready: true; accounts: ComposioAccount[] };
 
 /** Rome cannot reach its Composio accounts; the message says what fixes it. */
 export class ComposioUnavailableError extends Error {
@@ -68,90 +50,108 @@ export class ComposioUnavailableError extends Error {
   }
 }
 
-/** The Composio project a personal key (`uak_`) addresses. */
-export interface ComposioProject {
-  orgId: string;
-  projectId: string;
+/** The service has no working account, or more than one. */
+export class ComposioNotConnectedError extends Error {
+  constructor(
+    readonly toolkit: string,
+    readonly ambiguous = false,
+  ) {
+    super(
+      ambiguous
+        ? `More than one ${toolkit} account is connected through Composio. Keep one in Settings → Connections.`
+        : `${toolkit} is not connected through Composio.`,
+    );
+    this.name = "ComposioNotConnectedError";
+  }
 }
 
-/** The Rome setting that holds the project the Connector app pinned. */
-export const COMPOSIO_PROJECT_SETTING = "composioProject";
+export type ConnectOutcome = { kind: "existing" } | { kind: "redirect"; url: string };
 
-/** The pinned project in Rome's settings, or null when none is pinned. */
-export async function readComposioProject(settings: {
-  get(key: string): Promise<unknown>;
-}): Promise<ComposioProject | null> {
-  const value = (await settings.get(COMPOSIO_PROJECT_SETTING)) as Partial<ComposioProject> | null;
-  return value && typeof value.orgId === "string" && typeof value.projectId === "string"
-    ? { orgId: value.orgId, projectId: value.projectId }
-    : null;
+interface GatewayAccount {
+  account: string;
+  toolkit: string;
+  status: string;
 }
+
+const isActive = (row: { status: string }) => row.status.toUpperCase() === "ACTIVE";
 
 export class ComposioConnections {
-  constructor(
-    private readonly deps: {
-      /** The key the Composio CLI saved, or null when signed out. */
-      apiKey(): Promise<string | null>;
-      /** The project the Connector app pinned, so both act in the same
-       *  one. A personal key reaches every project of its Composio account,
-       *  so until one is pinned Rome reaches none of its accounts: the default
-       *  project can change, and another Rome may use it. */
-      project(): Promise<ComposioProject | null>;
-      /** The Composio organization the key signed in to. A pin made in
-       *  another one, before the guardian signed in to another account, is
-       *  no pin. */
-      orgId(): Promise<string | null>;
-      api(apiKey: string, project: ComposioProject | null): ComposioApi;
-    },
-  ) {}
+  constructor(private readonly gateway: ComposioGateway) {}
 
-  /** The API for this Rome's accounts, or why there is none. */
-  private async reach(): Promise<ComposioApi | { reason: string }> {
-    const key = await this.deps.apiKey();
-    if (!key) return { reason: SIGN_IN_TO_COMPOSIO };
-    if (!key.startsWith("uak_")) return this.deps.api(key, null);
-    const [project, orgId] = await Promise.all([this.deps.project(), this.deps.orgId()]);
-    if (!project || (orgId && project.orgId !== orgId)) return { reason: CHOOSE_COMPOSIO_PROJECT };
-    return this.deps.api(key, project);
+  /** A gateway call, with Rome Cloud's absence and an unready gateway as
+   *  `ComposioUnavailableError`. */
+  async call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+    try {
+      return await this.gateway.call<T>(method, path, body);
+    } catch (err) {
+      if (err instanceof RomeCloudUnlinkedError) throw new ComposioUnavailableError(err.message);
+      if (err instanceof ComposioGatewayError && err.code === "gateway_unconfigured")
+        throw new ComposioUnavailableError("Rome's Composio service is not set up yet.");
+      throw err;
+    }
   }
 
-  private async api(): Promise<ComposioApi> {
-    const reached = await this.reach();
-    if ("reason" in reached) throw new ComposioUnavailableError(reached.reason);
-    return reached;
+  private async rows(): Promise<GatewayAccount[]> {
+    return (await this.call<{ accounts: GatewayAccount[] }>("GET", "/v1/connections")).accounts;
   }
 
   /** Rome's accounts of the services Composio can hold. */
   async accounts(): Promise<ComposioAccounts> {
-    const reached = await this.reach();
-    if ("reason" in reached) return { ready: false, reason: reached.reason };
-    const rows = await reached.listAccounts(ROME_USER_ID);
+    let rows: GatewayAccount[];
+    try {
+      rows = await this.rows();
+    } catch (err) {
+      if (err instanceof ComposioUnavailableError) return { ready: false, reason: err.message };
+      throw err;
+    }
     const known = new Set(COMPOSIO_SERVICES.map((service) => service.toolkit));
     return {
       ready: true,
-      accounts: toManagedAccounts(rows).filter((account) => known.has(account.toolkit)),
+      accounts: rows
+        .filter((row) => known.has(row.toolkit))
+        .map((row) => ({ toolkit: row.toolkit, status: row.status })),
     };
   }
 
-  /** Starts connecting a service: the Composio page the guardian allows it
-   *  on, which sends them to `callbackUrl` after, or `existing` when it is
-   *  connected already. */
-  async start(service: ComposioService, callbackUrl: string): Promise<ConnectOutcome> {
-    if (!service.offered) throw new Error(`Rome connects ${service.name} itself.`);
-    const api = await this.api();
-    const authConfigId = await api.ensureAuthConfig(service.toolkit);
-    return reconcileManagedConnection(api, {
-      userId: ROME_USER_ID,
-      toolkit: service.toolkit,
-      authConfigId,
-      callbackUrl,
-    });
+  /** The Composio account a service acts as: its one working account. */
+  async account(toolkit: string): Promise<string> {
+    const active = (await this.rows()).filter((row) => row.toolkit === toolkit && isActive(row));
+    if (active.length !== 1) throw new ComposioNotConnectedError(toolkit, active.length > 1);
+    return active[0].account;
   }
 
-  async disconnect(service: ComposioService): Promise<{ deleted: number }> {
-    return disconnectManagedToolkit(await this.api(), {
-      userId: ROME_USER_ID,
+  /** The service each of Rome's Composio accounts belongs to. */
+  async toolkitsByAccount(): Promise<Map<string, string>> {
+    return new Map((await this.rows()).map((row) => [row.account, row.toolkit]));
+  }
+
+  /** Starts connecting a service: the Composio page the guardian allows it
+   *  on, or `existing` when it is connected already. A broken account of the
+   *  service is removed first, so Rome keeps one account per service. */
+  async start(service: ComposioService): Promise<ConnectOutcome> {
+    if (!service.offered) throw new Error(`Rome connects ${service.name} itself.`);
+    const mine = (await this.rows()).filter((row) => row.toolkit === service.toolkit);
+    if (mine.some(isActive)) return { kind: "existing" };
+    for (const row of mine) await this.remove(row.account);
+    const link = await this.call<{ redirectUrl: string }>("POST", "/v1/connections", {
       toolkit: service.toolkit,
     });
+    return { kind: "redirect", url: link.redirectUrl };
+  }
+
+  /** Disconnects every account of the service, broken ones too. */
+  async disconnect(service: ComposioService): Promise<{ deleted: number }> {
+    const mine = (await this.rows()).filter((row) => row.toolkit === service.toolkit);
+    for (const row of mine) await this.remove(row.account);
+    return { deleted: mine.length };
+  }
+
+  private async remove(account: string): Promise<void> {
+    try {
+      await this.call("DELETE", `/v1/connections/${encodeURIComponent(account)}`);
+    } catch (err) {
+      // Removed meanwhile: what a disconnect wants.
+      if (!(err instanceof ComposioGatewayError && err.status === 404)) throw err;
+    }
   }
 }

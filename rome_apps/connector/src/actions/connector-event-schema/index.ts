@@ -8,7 +8,8 @@ import {
 } from "@rome-os/app-runtime";
 
 import { buildTopic } from "../../api/topic.js";
-import { composioActionError, loadConnectorClient } from "../../shared.js";
+import { Composio } from "../../api/composio.js";
+import { composioActionError } from "../../shared.js";
 
 const log = createAppLogger("connector_event_schema");
 
@@ -30,15 +31,8 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     config,
     schema: inputSchema,
     execute: async ({ toolkit, slug }) => {
-      const client = await loadConnectorClient(deps.appContext);
-      if (!client) {
-        return {
-          status: "error",
-          error: `Not signed in to Composio. Call connector:connector_login once to sign in, then re-run connector:connector_event_schema for "${slug}".`,
-        };
-      }
       try {
-        const schema = await client.getTriggerSchema(slug);
+        const schema = await new Composio(deps.appContext).triggerSchema(slug);
         // The retrieve response carries the authoritative owning toolkit; reject a
         // mismatch loudly rather than return a schema for a different toolkit than
         // the caller declared (mirrors connector_tool_schema).
@@ -65,12 +59,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         log.error("event schema fetch failed", { slug, toolkit, error: message });
         return {
           status: "error",
-          error: await composioActionError(
-            client,
-            err,
-            "Composio trigger schema fetch failed",
-            `connector_event_schema for "${slug}"`,
-          ),
+          error: composioActionError(err, "Composio trigger schema fetch failed"),
         };
       }
     },

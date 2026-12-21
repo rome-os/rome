@@ -174,6 +174,15 @@ const configSchema = z.object({
     .default("https://microsoft.romeos.io")
     .transform((value) => new URL(value).origin),
 
+  // The Composio gateway Worker: the one holder of Rome's Composio project
+  // key. Rome connects, calls and watches services through Composio there, as
+  // this instance. A test environment points it at its own Worker.
+  composioGatewayUrl: z
+    .string()
+    .url()
+    .default("https://composio.romeos.io")
+    .transform((value) => new URL(value).origin),
+
   // Webhook relay drainer. Absent unless explicitly configured. When present, a
   // persistent WS client drains buffered webhooks from the Cloudflare relay and
   // replays them into the target app handler. Core stays app-neutral: this holds
@@ -297,6 +306,7 @@ function envToRawConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
   if (env.GITHUB_GATEWAY_URL) raw.githubGatewayUrl = env.GITHUB_GATEWAY_URL;
   if (env.GOOGLE_GATEWAY_URL) raw.googleGatewayUrl = env.GOOGLE_GATEWAY_URL;
   if (env.MICROSOFT_GATEWAY_URL) raw.microsoftGatewayUrl = env.MICROSOFT_GATEWAY_URL;
+  if (env.COMPOSIO_GATEWAY_URL) raw.composioGatewayUrl = env.COMPOSIO_GATEWAY_URL;
 
   // Webhook relay drainer. Build the object only when a RELAY_DRAIN_* var is
   // set, then let the schema enforce that BOTH fields are present — a partial

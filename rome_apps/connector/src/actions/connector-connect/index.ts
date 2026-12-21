@@ -7,17 +7,14 @@ import {
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
 
+import { Composio } from "../../api/composio.js";
 import {
   composioActionError,
   isRomeManagedToolkit,
   isSupportedToolkit,
-  loadConnectorClient,
   romeManagedConnectHint,
   unsupportedToolkitHint,
-  ROME_USER_ID,
 } from "../../shared.js";
-import { ensureComposioWebhookRegistered } from "../../api/composio-webhook.js";
-import { SettingsStore } from "../../api/settings-store.js";
 import { connectWidget } from "../../connect-widget.js";
 
 const log = createAppLogger("connector_connect");
@@ -46,50 +43,23 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
       // ones with a Composio managed auth config. connector_search exposes
       // Composio's full catalog, so reject an out-of-catalog slug here rather
       // than render an inline connect card that has no name/scope and would fail
-      // at ensureAuthConfig. Runs before the sign-in check so an unsupported
-      // toolkit fails the same way signed-in or out.
+      // at the gateway.
       if (!isSupportedToolkit(toolkit)) {
         return { status: "error", error: unsupportedToolkitHint(toolkit) };
       }
-      const client = await loadConnectorClient(deps.appContext);
-      if (!client) {
-        // Not signed in to Composio yet. Sign-in is account-wide (not
-        // per-toolkit), so this action does NOT render its own sign-in card:
-        // when an agent connects several toolkits in one turn, each call would
-        // stack an identical login card. Instead point the agent at the single
-        // connector_login action, which owns the one sign-in surface. The agent
-        // re-runs connector_connect per toolkit after signing in.
-        return {
-          status: "error",
-          error: `Not signed in to Composio. Call connector:connector_login once to sign in, then re-run connector:connector_connect with toolkit "${toolkit}" to authorize it.`,
-        };
-      }
       try {
-        const existing = await client.findActiveConnectedAccount(ROME_USER_ID, toolkit);
-        if (existing.kind === "ok") {
-          try {
-            await ensureComposioWebhookRegistered({
-              client,
-              appSettings: new SettingsStore(deps.appContext.db),
-              settings: deps.appContext.repositories.settings,
-            });
-          } catch (err) {
-            // Trigger delivery needs a registered webhook, but an existing
-            // connection remains usable for Composio tool calls without one.
-            log.warn("webhook registration failed; returning connected", {
-              toolkit,
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
-          return { status: "ok", data: { toolkit, status: "connected" } };
-        }
-        if (existing.kind === "ambiguous") {
-          // Two ACTIVE managed rows for one (guardian, toolkit) is a Composio
-          // invariant violation the connect flow guards against — fail loud
-          // rather than guess which connection to act on.
+        const listed = await new Composio(deps.appContext).accounts();
+        if (!listed.ready)
+          return { status: "error", error: `Composio is unavailable: ${listed.reason}` };
+        const active = listed.accounts.filter(
+          (account) =>
+            account.toolkit === toolkit.toLowerCase() && account.status.toUpperCase() === "ACTIVE",
+        );
+        if (active.length === 1) return { status: "ok", data: { toolkit, status: "connected" } };
+        if (active.length > 1) {
           return {
             status: "error",
-            error: `Toolkit "${toolkit}" has ${existing.ids.length} active managed connections — resolve the duplicate in Settings › Connections before reconnecting.`,
+            error: `Toolkit "${toolkit}" has ${active.length} connected accounts. Ask the guardian to keep one in Settings → Connections.`,
           };
         }
         // Not connected: show the connect card. Its presses go to this app's
@@ -101,12 +71,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         log.error("connector add failed", { toolkit, error: message });
         return {
           status: "error",
-          error: await composioActionError(
-            client,
-            err,
-            `Could not prepare "${toolkit}" for connection`,
-            `connector_connect with toolkit "${toolkit}"`,
-          ),
+          error: composioActionError(err, `Could not prepare "${toolkit}" for connection`),
         };
       }
     },

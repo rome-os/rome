@@ -7,7 +7,8 @@ import {
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
 
-import { composioActionError, loadConnectorClient } from "../../shared.js";
+import { Composio } from "../../api/composio.js";
+import { composioActionError } from "../../shared.js";
 
 const log = createAppLogger("connector_tool_schema");
 
@@ -29,15 +30,8 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     config,
     schema: inputSchema,
     execute: async ({ toolkit, slug }) => {
-      const client = await loadConnectorClient(deps.appContext);
-      if (!client) {
-        return {
-          status: "error",
-          error: `Not signed in to Composio. Call connector:connector_login once to sign in, then re-run connector:connector_tool_schema for "${slug}".`,
-        };
-      }
       try {
-        const schema = await client.getToolSchema(slug);
+        const schema = await new Composio(deps.appContext).toolSchema(slug);
         // The slug already encodes a toolkit, but deriving the owner by splitting
         // the slug prefix breaks on multi-word toolkits (MICROSOFT_TEAMS). The
         // retrieve response carries the authoritative owner, so cross-check the
@@ -64,12 +58,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         log.error("tool schema fetch failed", { slug, toolkit, error: message });
         return {
           status: "error",
-          error: await composioActionError(
-            client,
-            err,
-            "Composio tool schema fetch failed",
-            `connector_tool_schema for "${slug}"`,
-          ),
+          error: composioActionError(err, "Composio tool schema fetch failed"),
         };
       }
     },

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 
-import type { ComposioClient } from "./api/composio-client.js";
+import { connectorDb } from "./testing/db.js";
+import { fakeCoreComposio } from "./testing/core-composio.js";
 import { SLACK_APP_CONNECT_HINT } from "./api/slack-app-proxy.js";
 import {
   buildProxyEndpoint,
@@ -206,42 +207,47 @@ describe("connector_proxy path/host assembly", () => {
  * the observable discriminated result — not which collaborators ran.
  */
 
-type CreateTriggerCall = {
-  slug: string;
-  connectedAccountId: string;
-  triggerConfig: Record<string, unknown>;
-};
+const RELAY = "https://relay.example/h/mbox.sig";
 
-function fakeClient(overrides: {
-  triggerType?: { slug: string; toolkit: { slug: string } } | { throw: unknown };
-  account?: Awaited<ReturnType<ComposioClient["findActiveConnectedAccount"]>>;
-  onCreateTrigger?: (call: CreateTriggerCall) => void;
-}): ComposioClient {
-  return {
-    getTriggerType: async (slug: string) => {
-      const t = overrides.triggerType;
-      if (t && "throw" in t) throw t.throw;
-      return t ?? { slug, toolkit: { slug: "googlecalendar" } };
+// Core's `core:composio` with `trigger_type` answering `triggerType` and
+// `subscribe` answering `subscribe`; every subscribe reaches `subscribed`.
+function subscribeCtx(answers: {
+  triggerType?: { slug: string; toolkit: { slug: string } } | Error;
+  subscribe?: Error;
+}) {
+  const { db } = connectorDb();
+  const subscribed: Record<string, unknown>[] = [];
+  const runAction = fakeCoreComposio({
+    trigger_type: (args) => {
+      const t = answers.triggerType;
+      if (t instanceof Error) throw t;
+      return t ?? { slug: args.slug, toolkit: { slug: "googlecalendar" } };
     },
-    findActiveConnectedAccount: async () => overrides.account ?? { kind: "ok", id: "ca_default" },
-    createTrigger: async (
-      _userId: string,
-      slug: string,
-      opts: { connectedAccountId: string; triggerConfig: Record<string, unknown> },
-    ) => {
-      overrides.onCreateTrigger?.({ slug, ...opts });
-      return { triggerInstanceId: "ti_1" };
+    subscribe: (args) => {
+      if (answers.subscribe) throw answers.subscribe;
+      subscribed.push(args);
+      return { trigger: "ti_1" };
     },
-  } as unknown as ComposioClient;
+  });
+  const ctx = {
+    db,
+    runAction,
+    repositories: { settings: { get: async () => ({ depositUrl: RELAY }) } },
+  } as unknown as Parameters<typeof subscribeTriggerFeed>[0];
+  return { ctx, subscribed };
 }
+
+const CALENDAR = {
+  slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
+  toolkit: { slug: "googlecalendar" },
+};
 
 describe("subscribeTriggerFeed", () => {
   it("rejects a slug Composio does not recognize", async () => {
-    const client = fakeClient({ triggerType: { throw: { status: 404 } } });
-    const result = await subscribeTriggerFeed(client, {
-      slug: "MYSTERY_TRIGGER",
-      config: {},
+    const { ctx } = subscribeCtx({
+      triggerType: new Error("composio_not_found: No such trigger."),
     });
+    const result = await subscribeTriggerFeed(ctx, { slug: "MYSTERY_TRIGGER", config: {} });
     expect(result).toEqual({
       ok: false,
       code: "unknown_trigger_slug",
@@ -250,69 +256,35 @@ describe("subscribeTriggerFeed", () => {
   });
 
   it("rejects a slug whose authoritative toolkit differs from the declared one", async () => {
-    const client = fakeClient({
+    const { ctx, subscribed } = subscribeCtx({
       triggerType: { slug: "GITHUB_STAR_ADDED", toolkit: { slug: "github" } },
     });
-    const result = await subscribeTriggerFeed(client, {
+    const result = await subscribeTriggerFeed(ctx, {
       slug: "GITHUB_STAR_ADDED",
       config: {},
       expectedToolkit: "googlecalendar",
     });
     expect(result).toMatchObject({ ok: false, code: "toolkit_mismatch" });
+    expect(subscribed).toEqual([]);
   });
 
   it.each([
-    undefined,
-    "ca_legacy",
-  ])("arms no trigger on a retired toolkit's leftover account (account %s)", async (connectedAccountId) => {
-    let created = false;
-    const client = fakeClient({
-      triggerType: { slug: "OUTLOOK_MESSAGE_TRIGGER", toolkit: { slug: "outlook" } },
-      account: { kind: "ok", id: "ca_legacy" },
-      onCreateTrigger: () => {
-        created = true;
-      },
-    });
-    const result = await subscribeTriggerFeed(client, {
-      slug: "OUTLOOK_MESSAGE_TRIGGER",
-      config: {},
-      ...(connectedAccountId ? { connectedAccountId } : {}),
-    });
+    ["OUTLOOK_MESSAGE_TRIGGER", "outlook"],
+    ["GMAIL_NEW_GMAIL_MESSAGE", "gmail"],
+  ])("arms no %s on a retired toolkit's leftover account", async (slug, toolkit) => {
+    const { ctx, subscribed } = subscribeCtx({ triggerType: { slug, toolkit: { slug: toolkit } } });
+    const result = await subscribeTriggerFeed(ctx, { slug, config: {} });
     expect(result).toMatchObject({ ok: false, code: "retired_toolkit" });
-    expect(created).toBe(false);
-  });
-
-  it.each([
-    undefined,
-    "ca_legacy",
-  ])("arms no Gmail trigger on a leftover Composio Gmail account (account %s)", async (connectedAccountId) => {
-    let created = false;
-    const client = fakeClient({
-      triggerType: { slug: "GMAIL_NEW_GMAIL_MESSAGE", toolkit: { slug: "gmail" } },
-      account: { kind: "ok", id: "ca_legacy" },
-      onCreateTrigger: () => {
-        created = true;
-      },
-    });
-    const result = await subscribeTriggerFeed(client, {
-      slug: "GMAIL_NEW_GMAIL_MESSAGE",
-      config: {},
-      ...(connectedAccountId ? { connectedAccountId } : {}),
-    });
-    expect(result).toMatchObject({ ok: false, code: "retired_toolkit" });
-    expect(created).toBe(false);
+    expect(subscribed).toEqual([]);
   });
 
   it("rejects when the toolkit has no active connected account", async () => {
-    const client = fakeClient({
-      triggerType: {
-        slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
-        toolkit: { slug: "googlecalendar" },
-      },
-      account: { kind: "none" },
+    const { ctx } = subscribeCtx({
+      triggerType: CALENDAR,
+      subscribe: new Error("composio_not_connected: googlecalendar has no active account."),
     });
-    const result = await subscribeTriggerFeed(client, {
-      slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
+    const result = await subscribeTriggerFeed(ctx, {
+      slug: CALENDAR.slug,
       config: {},
       expectedToolkit: "googlecalendar",
     });
@@ -323,12 +295,14 @@ describe("subscribeTriggerFeed", () => {
     "github",
     "shopify",
   ])("routes an unlinked %s trigger to its supported connection flow", async (toolkit) => {
-    const client = fakeClient({
-      triggerType: { slug: "NEW_EVENT", toolkit: { slug: toolkit } },
-      account: { kind: "none" },
+    // Trigger types are cached by slug, so each toolkit gets its own.
+    const slug = `${toolkit.toUpperCase()}_NEW_EVENT`;
+    const { ctx } = subscribeCtx({
+      triggerType: { slug, toolkit: { slug: toolkit } },
+      subscribe: new Error(`composio_not_connected: ${toolkit} has no active account.`),
     });
-    const result = await subscribeTriggerFeed(client, {
-      slug: "NEW_EVENT",
+    const result = await subscribeTriggerFeed(ctx, {
+      slug,
       config: {},
       expectedToolkit: toolkit,
     });
@@ -341,33 +315,30 @@ describe("subscribeTriggerFeed", () => {
   });
 
   it("rejects an ambiguous account rather than guessing which to subscribe", async () => {
-    const client = fakeClient({
-      triggerType: {
-        slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
-        toolkit: { slug: "googlecalendar" },
-      },
-      account: { kind: "ambiguous", ids: ["ca_1", "ca_2"] },
+    const { ctx } = subscribeCtx({
+      triggerType: CALENDAR,
+      subscribe: new Error("composio_ambiguous: googlecalendar has 2 active accounts."),
     });
-    const result = await subscribeTriggerFeed(client, {
-      slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
+    const result = await subscribeTriggerFeed(ctx, {
+      slug: CALENDAR.slug,
       config: {},
       expectedToolkit: "googlecalendar",
     });
     expect(result).toMatchObject({ ok: false, code: "ambiguous_connected_account" });
   });
 
+  it("refuses when this Rome has no relay mailbox for the events", async () => {
+    const { ctx, subscribed } = subscribeCtx({ triggerType: CALENDAR });
+    (ctx.repositories.settings as { get: () => Promise<unknown> }).get = async () => null;
+    const result = await subscribeTriggerFeed(ctx, { slug: CALENDAR.slug, config: {} });
+    expect(result).toMatchObject({ ok: false, code: "no_mailbox" });
+    expect(subscribed).toEqual([]);
+  });
+
   it("arms the trigger and returns the canonical eventName a routine binds to", async () => {
-    const calls: CreateTriggerCall[] = [];
-    const client = fakeClient({
-      triggerType: {
-        slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
-        toolkit: { slug: "googlecalendar" },
-      },
-      account: { kind: "ok", id: "ca_calendar" },
-      onCreateTrigger: (c) => calls.push(c),
-    });
-    const result = await subscribeTriggerFeed(client, {
-      slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
+    const { ctx, subscribed } = subscribeCtx({ triggerType: CALENDAR });
+    const result = await subscribeTriggerFeed(ctx, {
+      slug: CALENDAR.slug,
       config: { labelIds: ["INBOX"] },
       expectedToolkit: "googlecalendar",
     });
@@ -376,46 +347,25 @@ describe("subscribeTriggerFeed", () => {
       eventName: "provider:event:googlecalendar.googlecalendar_event_starting_soon_trigger",
       triggerInstanceId: "ti_1",
     });
-    // The auto-resolved account and the caller's config reach Composio unchanged.
-    expect(calls).toEqual([
+    // The toolkit, the caller's config, and where the gateway deposits the
+    // events, signed with this Rome's own secret, reach core.
+    expect(subscribed).toEqual([
       {
-        slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
-        connectedAccountId: "ca_calendar",
-        triggerConfig: { labelIds: ["INBOX"] },
+        op: "subscribe",
+        toolkit: "googlecalendar",
+        slug: CALENDAR.slug,
+        config: { labelIds: ["INBOX"] },
+        depositUrl: `${RELAY}/apps/connector/composio`,
+        depositSecret: expect.stringMatching(/^[0-9a-f]{64}$/),
       },
     ]);
   });
 
-  it("uses an explicit connectedAccountId without resolving from the toolkit", async () => {
-    const calls: CreateTriggerCall[] = [];
-    let resolved = false;
-    const client = {
-      getTriggerType: async () => ({
-        slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
-        toolkit: { slug: "googlecalendar" },
-      }),
-      findActiveConnectedAccount: async () => {
-        resolved = true;
-        return { kind: "ok" as const, id: "ca_auto" };
-      },
-      createTrigger: async (
-        _u: string,
-        slug: string,
-        opts: { connectedAccountId: string; triggerConfig: Record<string, unknown> },
-      ) => {
-        calls.push({ slug, ...opts });
-        return { triggerInstanceId: "ti_2" };
-      },
-    } as unknown as ComposioClient;
-
-    const result = await subscribeTriggerFeed(client, {
-      slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
-      config: {},
-      connectedAccountId: "ca_explicit",
-    });
-    expect(result).toMatchObject({ ok: true, triggerInstanceId: "ti_2" });
-    expect(resolved).toBe(false);
-    expect(calls[0].connectedAccountId).toBe("ca_explicit");
+  it("signs every subscription's deposits with the same secret", async () => {
+    const { ctx, subscribed } = subscribeCtx({ triggerType: CALENDAR });
+    await subscribeTriggerFeed(ctx, { slug: CALENDAR.slug, config: {} });
+    await subscribeTriggerFeed(ctx, { slug: CALENDAR.slug, config: {} });
+    expect(subscribed[1]?.depositSecret).toBe(subscribed[0]?.depositSecret);
   });
 });
 

@@ -108,8 +108,6 @@ export type EnsureOutcome = { ok: true; subscription: string } | { ok: false; er
 
 /** The Composio capabilities every Composio adapter shares. */
 export interface ComposioEnv {
-  /** False when Rome is not signed in to Composio. */
-  signedIn(): Promise<boolean>;
   /** Composio's connected accounts, as this app's `GET /connectors` lists them. */
   accounts(): Promise<{ toolkit: string; status: string }[]>;
   /** Checks, or arms, the triggers for the connected account. */

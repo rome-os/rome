@@ -9,15 +9,10 @@ import {
   composioId,
   composioServiceOf,
 } from "../../connections/composio/index.js";
-import { getInstanceOrigin } from "../../instance/rome-cloud-origin.js";
 import { createLogger } from "../../logger.js";
 import type { ApiDeps } from "../deps.js";
 
 const log = createLogger("composio-connections");
-
-/** Where Composio sends the guardian back after they allow a service: the
- *  Connections page, which lists the account Composio recorded. */
-const RETURN_PATH = "/settings/connections";
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -49,15 +44,16 @@ export async function readComposioAccounts(
 }
 
 /** `POST /api/connections/composio:<service>/start`: the page on Composio
- *  where the guardian allows the service, as a setup that waits on it. */
+ *  where the guardian allows the service, as a setup that waits on it. That
+ *  page ends on Rome Cloud's own page, never on this Rome; the account shows
+ *  in the Connections list once the guardian allowed it. */
 export async function startComposioConnection(c: Context, deps: ApiDeps, id: string) {
   const service = composioServiceOf(id);
   // A service Rome connects itself is listed only so its leftover account can
   // be disconnected; it starts no new one.
   if (!service?.offered || !deps.composio) return c.json({ error: "Unknown connection." }, 404);
-  const callbackUrl = `${getInstanceOrigin()}${RETURN_PATH}`;
   try {
-    const outcome = await deps.composio.start(service, callbackUrl);
+    const outcome = await deps.composio.start(service);
     c.header("Cache-Control", "no-store");
     return c.json({
       connectionKind: id,

@@ -7,14 +7,12 @@ import {
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
 
+import { Composio } from "../../api/composio.js";
 import {
   composioActionError,
   githubViaRomeHint,
   isRomeManagedToolkit,
-  loadConnectorClient,
-  romeManagedConnectHint,
   romeManagedToolExecuteHint,
-  ROME_USER_ID,
 } from "../../shared.js";
 
 const log = createAppLogger("connector_tool_execute");
@@ -75,40 +73,10 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
           };
         }
       }
-      const client = await loadConnectorClient(deps.appContext);
-      if (!client) {
-        return {
-          status: "error",
-          error: `Not signed in to Composio. Call connector:connector_login once to sign in, then re-run connector:connector_tool_execute for "${slug}".`,
-        };
-      }
       try {
-        // A tool authenticates as the guardian's managed connected account, so an
-        // unconnected toolkit can't run. Resolve it explicitly and surface a clear
-        // "connect first" error rather than letting Composio reject the call with
-        // an opaque message — and fail loud on the duplicate-connection invariant
-        // violation, mirroring connector_connect.
-        const account = await client.findActiveConnectedAccount(ROME_USER_ID, toolkit);
-        if (account.kind === "none") {
-          return {
-            status: "error",
-            error: isRomeManagedToolkit(toolkit)
-              ? romeManagedConnectHint(toolkit)
-              : `Toolkit "${toolkit}" is not connected. Call connector:connector_connect with toolkit "${toolkit}" first, then re-run connector:connector_tool_execute.`,
-          };
-        }
-        if (account.kind === "ambiguous") {
-          return {
-            status: "error",
-            error: `Toolkit "${toolkit}" has ${account.ids.length} active managed connections — resolve the duplicate in Settings › Connections before executing tools.`,
-          };
-        }
-        const result = await client.executeTool({
-          userId: ROME_USER_ID,
-          connectedAccountId: account.id,
-          slug,
-          args,
-        });
+        // A tool runs as the toolkit's one connected account, which core finds:
+        // an unconnected toolkit, or one connected twice, fails with what to do.
+        const result = await new Composio(deps.appContext).execute(toolkit, slug, args);
         // Fail closed on a tool-level refusal. Composio reports a rejected
         // upstream operation as `successful: false` inside an otherwise-200
         // response; surfacing that as `status: "ok"` would let callers (and the
@@ -129,12 +97,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         log.error("tool execution failed", { slug, toolkit, error: message });
         return {
           status: "error",
-          error: await composioActionError(
-            client,
-            err,
-            "Composio tool execution failed",
-            `connector_tool_execute for "${slug}"`,
-          ),
+          error: composioActionError(err, "Composio tool execution failed", toolkit),
         };
       }
     },

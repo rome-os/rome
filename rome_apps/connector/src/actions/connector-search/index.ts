@@ -7,12 +7,8 @@ import {
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
 
-import {
-  composioActionError,
-  isSupportedToolkit,
-  loadConnectorClient,
-  unsupportedToolkitHint,
-} from "../../shared.js";
+import { Composio, type SearchedTool } from "../../api/composio.js";
+import { composioActionError, isSupportedToolkit, unsupportedToolkitHint } from "../../shared.js";
 
 const log = createAppLogger("connector_search");
 
@@ -62,20 +58,13 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
       if (toolkit && !isSupportedToolkit(toolkit)) {
         return { status: "error", error: unsupportedToolkitHint(toolkit) };
       }
-      const client = await loadConnectorClient(deps.appContext);
-      if (!client) {
-        return {
-          status: "error",
-          error:
-            "Not signed in to Composio. Call connector:connector_login once to sign in, then re-run connector:connector_search.",
-        };
-      }
+      const composio = new Composio(deps.appContext);
       const requested = limit ?? 10;
       try {
         // Over-fetch the ranked page so filtering out unsupported toolkits still
         // yields up to `requested` tools when enough supported matches exist; the
         // candidate pool is capped to keep the search responsive.
-        const candidates = await client.searchTools({
+        const candidates = await composio.searchTools({
           query,
           toolkit,
           limit: Math.min(50, requested * 5),
@@ -87,12 +76,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         log.error("tool search failed", { query, toolkit, error: message });
         return {
           status: "error",
-          error: await composioActionError(
-            client,
-            err,
-            "Composio tool search failed",
-            "connector_search",
-          ),
+          error: composioActionError(err, "Composio tool search failed"),
         };
       }
     },

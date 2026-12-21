@@ -1,83 +1,36 @@
-import type { AppSettingsRepository } from "@rome-os/app-runtime";
+// Composio trigger events, as Rome Cloud's Composio gateway deposits them in
+// this instance's relay mailbox: the body is `{ id, event }`, where `id` is
+// Composio's delivery id and `event` is Composio's V3 event as it came,
+// signed with `x-rome-composio-signature`, the hex HMAC-SHA256 of the exact
+// body under the deposit secret this instance gave the gateway when it
+// subscribed (shared.ts `ensureComposioDepositSecret`).
 
-import type { ComposioClient } from "./composio-client.js";
-import { resolveRelayDepositUrl } from "./relay-webhook.js";
-import type { SettingsStore } from "./settings-store.js";
+import type { RomeAppContext } from "@rome-os/app-runtime";
+import { signedByGateway } from "./google-webhook.js";
+import { SettingsStore } from "./settings-store.js";
 
-export class RelayWebhookUnavailableError extends Error {
-  constructor() {
-    super("Webhook relay is not configured. Configure Relay in Settings, then try again.");
-  }
-}
+export const COMPOSIO_DEPOSIT_HEADER = "x-rome-composio";
+export const COMPOSIO_SIGNATURE_HEADER = "x-rome-composio-signature";
 
-function assertHttpsRelayDepositUrl(value: string): void {
-  let parsed: URL;
+export type ComposioDeposit =
+  | { kind: "event"; id: string; event: unknown }
+  | { kind: "unsigned" }
+  | { kind: "malformed" };
+
+/** Opens one deposit: its delivery id and event once the gateway's signature checks out. */
+export async function readComposioDeposit(
+  ctx: Pick<RomeAppContext, "db">,
+  body: Uint8Array,
+  signature: string | undefined,
+): Promise<ComposioDeposit> {
+  const secret = await new SettingsStore(ctx.db).get("composioDepositSecret");
+  if (!secret || !signedByGateway(body, signature, secret)) return { kind: "unsigned" };
+  let parsed: { id?: unknown; event?: unknown };
   try {
-    parsed = new URL(value);
+    parsed = JSON.parse(new TextDecoder().decode(body)) as typeof parsed;
   } catch {
-    throw new Error(`Relay deposit URL is invalid: ${value}`);
+    return { kind: "malformed" };
   }
-  if (parsed.protocol !== "https:") {
-    throw new Error(
-      `Relay deposit URL must use HTTPS (got ${parsed.protocol}//${parsed.host}). ` +
-        "Composio only accepts public HTTPS webhook URLs.",
-    );
-  }
-}
-
-/**
- * Point the active Composio project at this instance's relay mailbox and store
- * the signing material needed to verify deliveries after core drains them.
- *
- * `setWebhookUrl` is already a non-destructive LIST -> PATCH/POST upsert. We
- * intentionally run it on every explicit recovery point instead of trusting a
- * cached secret: this repairs a changed mailbox address, externally deleted
- * endpoint, or newly issued signing secret without a second state machine.
- */
-export async function ensureComposioWebhookRegistered(input: {
-  client: Pick<ComposioClient, "setWebhookUrl">;
-  appSettings: Pick<SettingsStore, "set">;
-  settings: Pick<AppSettingsRepository, "get">;
-}): Promise<{ webhookUrl: string }> {
-  const webhookUrl = await resolveRelayDepositUrl(input.settings);
-  if (!webhookUrl) throw new RelayWebhookUnavailableError();
-  assertHttpsRelayDepositUrl(webhookUrl);
-
-  const endpoint = await input.client.setWebhookUrl(webhookUrl);
-  await input.appSettings.set("webhookSecret", endpoint.secret);
-  await input.appSettings.set("webhookEndpointId", endpoint.id);
-  return { webhookUrl };
-}
-
-/**
- * Where the Composio project's one webhook delivers: to this instance's relay
- * mailbox (`ours`), to another URL (`elsewhere`, usually another Rome on the
- * same project, which registered after this one), nowhere (`none`), or
- * `unknown` when Composio, the relay or the URL could not be read.
- */
-export type ComposioWebhookTarget = "ours" | "elsewhere" | "none" | "unknown";
-
-const sameUrl = (a: string, b: string) => {
-  try {
-    return new URL(a).href === new URL(b).href;
-  } catch {
-    return a === b;
-  }
-};
-
-/** Reads where the project's webhook delivers, without changing it. */
-export async function composioWebhookTarget(input: {
-  client: Pick<ComposioClient, "getWebhookUrl"> | null;
-  settings: Pick<AppSettingsRepository, "get">;
-}): Promise<ComposioWebhookTarget> {
-  const ours = await resolveRelayDepositUrl(input.settings);
-  if (!input.client || !ours) return "unknown";
-  let current: string | null | undefined;
-  try {
-    current = await input.client.getWebhookUrl();
-  } catch {
-    return "unknown";
-  }
-  if (current === undefined) return "unknown";
-  return current === null ? "none" : sameUrl(current, ours) ? "ours" : "elsewhere";
+  if (typeof parsed?.id !== "string" || !parsed.id) return { kind: "malformed" };
+  return { kind: "event", id: parsed.id, event: parsed.event };
 }
