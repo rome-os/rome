@@ -160,7 +160,6 @@ RUN pnpm build:docker-runtime
 FROM node:24-slim AS production
 ARG TARGETARCH
 ARG ROME_DOCKER_APP_CODE_MODE=source
-ARG COMPOSIO_CLI_VERSION=@composio/cli@0.2.32
 # Vendored standalone CLIs (see the Slack/Notion install step below).
 ARG SLACK_CLI_VERSION=4.4.0
 ARG NTN_CLI_VERSION=0.19.0
@@ -209,14 +208,10 @@ RUN ln -sf /opt/rome-agent-tools/node_modules/.bin/claude /usr/local/bin/claude
 RUN --mount=type=cache,target=/root/.npm \
     npm install -g @yunfanye/opencli@1.8.8
 
-RUN curl -fsSL --retry 5 --retry-delay 2 https://composio.dev/install | COMPOSIO_INSTALL_DIR=/usr/local/lib/composio bash -s -- "$COMPOSIO_CLI_VERSION" && \
-    ln -sf /usr/local/lib/composio/composio /usr/local/bin/composio && \
-    chmod -R a+rX /usr/local/lib/composio
-
 # Vendor the Slack + Notion CLIs (both standalone binaries) so in-container
 # agents can drive the Slack Web API (`slack api <method>`) and Notion (`ntn`)
-# directly. Same shape as the Composio install above: pinned versions, unpacked
-# under /usr/local/lib and symlinked onto PATH. The upstream installer scripts
+# directly. Pinned versions, unpacked under /usr/local/lib and symlinked onto
+# PATH. The upstream installer scripts
 # are unsuitable here (Slack's has no install-dir override and would land under
 # /root, unreadable by the rome user), so we fetch the pinned release tarballs
 # directly — Slack from its CDN (no published checksum, HTTPS + retries like the
