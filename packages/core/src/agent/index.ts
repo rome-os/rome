@@ -37,6 +37,7 @@ export type {
 export { codexLoginKind } from "./domain/model-login.js";
 export { providerAvailability } from "./domain/provider-availability.js";
 export {
+  codexModelAllowed,
   modelResolutionRequest,
   type ModelResolutionRequest,
 } from "./domain/model-resolution.js";

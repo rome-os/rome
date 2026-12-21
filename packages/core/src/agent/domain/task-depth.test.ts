@@ -18,10 +18,11 @@ describe("selectionOfDepth", () => {
   });
 
   it("runs Codex's medium-tier model for quick, and falls down each list", () => {
-    const all = { loggedIn: true };
+    const all = () => true;
     expect(selectionOfDepth("openai", "quick", all).model).toBe("openai/gpt-6.2-sol");
     expect(selectionOfDepth("openai", "deep", all).model).toBe("openai/gpt-6.3-astra");
-    const plus = { loggedIn: true, modelsDenied: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol"] };
+    const plus = (model: string) =>
+      !["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol"].includes(model);
     expect(selectionOfDepth("openai", "quick", plus).model).toBe("openai/gpt-5.6-terra");
     expect(selectionOfDepth("openai", "standard", plus).model).toBe("openai/gpt-5.6-terra");
   });

@@ -51,6 +51,8 @@ import {
   selectionOfStrength,
   selectionOfDepth,
   readTaskDepthOverrides,
+  codexModelAllowed,
+  type CodexLogin,
   TASK_DEPTH_MAPPINGS_SETTING_KEY,
   type TaskDepth,
   type AccountedProviderId,
@@ -518,6 +520,8 @@ export interface ConciergeDeps {
     message: { text: string; replyTo?: string; turnId: string },
   ) => Promise<string>;
   accounts: Pick<ModelAccounts, "read">;
+  /** The login Codex runs on now, whose Rome credits name the models the gateway serves. */
+  codexLogin?: () => CodexLogin;
   /** The default provider. Absent, none is set, and chats keep their models. */
   defaults?: Pick<DefaultProviders, "current"> & Partial<Pick<DefaultProviders, "signedIn">>;
   /** Whether a chat is held on a provider, off Rome credits. Absent, none is. */
@@ -2011,9 +2015,12 @@ export class ConciergeService {
 
   /**
    * The model and effort of `depth` for a task chat a Concierge chat starts,
-   * on `provider` or the default provider as `taskModel` picks, with the
-   * guardian's own choices for the depth from settings. The model is null
-   * where `taskModel`'s is; the effort holds there too.
+   * on `provider` when the task is held there, else on the default provider
+   * as `taskModel` picks, with the guardian's own choices for the depth from
+   * settings. On Codex the model is the first the login may run: a held task
+   * runs on the guardian's account, one that follows a Rome credits default
+   * on the gateway's models. The model is null where `taskModel`'s is; the
+   * effort holds there too.
    */
   async taskDepth(
     depth: TaskDepth,
@@ -2024,9 +2031,26 @@ export class ConciergeService {
       await this.deps.settingsRepo.get<unknown>(TASK_DEPTH_MAPPINGS_SETTING_KEY),
     );
     const { anthropic: claude, openai: codex } = this.deps.accounts.read();
+    const onCredits = provider === null && this.deps.defaults?.current() === "rome_credits";
+    const login = onCredits ? this.deps.codexLogin?.() : undefined;
+    const allows = (model: string) =>
+      codexModelAllowed(
+        {
+          report: codex,
+          credits: onCredits,
+          // Before Rome has read the gateway's list, credits run what they always served.
+          modelsServed: login?.kind === "rome_credits" ? login.modelsServed : null,
+        },
+        model,
+      );
     // Without a provider, the effort is the one both providers give the depth.
     const effortOn = on === "openai" ? "openai" : "anthropic";
-    const picked = selectionOfDepth(effortOn, depth, codex?.account, overrides);
+    const picked = selectionOfDepth(
+      effortOn,
+      depth,
+      effortOn === "openai" ? allows : undefined,
+      overrides,
+    );
     if (!on) return { model: null, effort: picked.effort };
     if (on === "anthropic" && claude?.account.authMethod === "stored-compatible") {
       return { model: null, effort: picked.effort };
@@ -2036,7 +2060,10 @@ export class ConciergeService {
 
   /**
    * Moves task chat `chatId` to `depth` from its next turn: its effort, and
-   * its model on the provider it runs on, unless its owner picked that model.
+   * its model when Rome chose it. A model Rome chose for a chat that follows
+   * the default moves to the default provider before that turn, so the depth
+   * resolves there; a kept chat stays on its provider. A model its owner
+   * picked, or one stored before Rome recorded who picked it, stays.
    * Answers what its next turn runs.
    */
   async setTaskDepth(
@@ -2046,23 +2073,19 @@ export class ConciergeService {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (!chat) throw new Error(`No chat ${chatId}`);
     const stored = isModelSelectionId(chat.largeModelSelection) ? chat.largeModelSelection : null;
-    const provider = stored ? MODEL_SELECTIONS[stored].providerId : null;
-    const picked = await this.taskDepth(
-      depth,
-      provider === "anthropic" || provider === "openai" ? provider : null,
-    );
-    const ownersModel = chat.largeModelSelectionBy === "owner";
+    const by = chat.largeModelSelectionBy;
+    const romes = by === "auto" || by === "kept";
+    const storedProvider = stored ? MODEL_SELECTIONS[stored].providerId : null;
+    const held =
+      storedProvider === "anthropic" || storedProvider === "openai" ? storedProvider : null;
+    const picked = await this.taskDepth(depth, by === "auto" ? null : held);
     // A chat with no stored model runs by its agent's tier, as it started.
-    if (stored && !ownersModel && picked.model && picked.model !== stored) {
-      await this.deps.webchatRepo.updateSessionLargeModelSelection(
-        chatId,
-        picked.model,
-        chat.largeModelSelectionBy === "kept" ? "kept" : "auto",
-      );
+    if (stored && romes && picked.model && picked.model !== stored) {
+      await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, picked.model, by);
     }
     await this.deps.webchatRepo.updateSessionReasoningEffort(chatId, picked.effort);
     return {
-      model: stored && !ownersModel ? (picked.model ?? stored) : stored,
+      model: stored && romes ? (picked.model ?? stored) : stored,
       effort: picked.effort,
     };
   }

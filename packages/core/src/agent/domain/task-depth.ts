@@ -12,7 +12,6 @@ import {
   type ModelSelectionId,
 } from "./model-selection.js";
 import { firstAllowedSelection } from "./model-strength.js";
-import { accountAllowsModel, type ModelAccountReport } from "./model-account-report.js";
 import type { ModelReasoningEffort } from "./model-port.js";
 
 export const TASK_DEPTHS = ["quick", "standard", "deep"] as const;
@@ -94,20 +93,21 @@ export function readTaskDepthOverrides(value: unknown): TaskDepthOverrides {
 
 /**
  * The model and effort of `depth` on `provider`: the guardian's own when set,
- * else Rome's, its model the first the Codex account may use.
+ * else Rome's, its model the first on its list that `allows`, or the list's
+ * last when it allows none. Without `allows`, the list's first.
  */
 export function selectionOfDepth(
   provider: TaskDepthProvider,
   depth: TaskDepth,
-  codexAccount?: ModelAccountReport["account"],
+  allows?: (model: string) => boolean,
   overrides: TaskDepthOverrides = {},
 ): { model: ModelSelectionId; effort: ModelReasoningEffort } {
   const rule = TASK_DEPTH_RULES[provider][depth];
   const own = overrides[provider]?.[depth];
   const model =
     own?.model ??
-    (provider === "openai" && codexAccount
-      ? firstAllowedSelection(rule.models, (m) => accountAllowsModel(codexAccount, m))
+    (allows
+      ? firstAllowedSelection(rule.models, (m) => allows(m))
       : (rule.models[0] as ModelSelectionId));
   return { model, effort: own?.effort ?? rule.effort };
 }

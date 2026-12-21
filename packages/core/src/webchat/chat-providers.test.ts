@@ -171,18 +171,18 @@ describe("which provider a chat that follows the default runs on", () => {
 
   it("keeps one chat on another provider, never one its owner picked a model for", async () => {
     const { providers, row } = await setup();
-    expect(await providers.keep("fast", "openai")).toBe("openai/gpt-6-luna");
-    expect(await row("fast")).toEqual({ selection: "openai/gpt-6-luna", by: "kept" });
+    expect(await providers.keep("fast", "openai")).toBe("openai/gpt-6.2-sol");
+    expect(await row("fast")).toEqual({ selection: "openai/gpt-6.2-sol", by: "kept" });
     expect(await providers.keep("picked", "openai")).toBeNull();
     await providers.follow("fast");
-    expect(await row("fast")).toEqual({ selection: "openai/gpt-6-luna", by: "auto" });
+    expect(await row("fast")).toEqual({ selection: "openai/gpt-6.2-sol", by: "auto" });
   });
 
   it("names the model keeping a chat on another provider runs, and moves nothing", async () => {
     const { providers, row, selected, settings } = await setup();
     // The plain chat last ran Opus: Codex's strong model.
     expect(await providers.keptOn("plain", "openai")).toBe("openai/gpt-6.3-astra");
-    expect(await providers.keptOn("fast", "openai")).toBe("openai/gpt-6-luna");
+    expect(await providers.keptOn("fast", "openai")).toBe("openai/gpt-6.2-sol");
     expect(await providers.keptOn("picked", "openai")).toBeNull();
     expect(await row("plain")).toEqual({ selection: null, by: null });
     expect(selected).toEqual([]);
@@ -436,10 +436,10 @@ describe("an unchecked move keeps every existing chat", () => {
     });
     await providers.beforeDefaultChange({ ...unchecked, from: "anthropic", to: "openai" });
     expect(providers.heldProvider(`webchat:${forkId}`)).toBe("anthropic");
-    // A Sonnet fork on a large-tier agent comes back as the fast model, not Sol.
-    expect(await providers.follow(forkId)).toBe("openai/gpt-6-luna");
-    expect(await row(forkId)).toEqual({ selection: "openai/gpt-6-luna", by: "auto" });
-    expect(selected.at(-1)).toEqual([forkId, "openai/gpt-6-luna"]);
+    // A Sonnet fork on a large-tier agent comes back as the fast model, Sol.
+    expect(await providers.follow(forkId)).toBe("openai/gpt-6.2-sol");
+    expect(await row(forkId)).toEqual({ selection: "openai/gpt-6.2-sol", by: "auto" });
+    expect(selected.at(-1)).toEqual([forkId, "openai/gpt-6.2-sol"]);
     expect(providers.heldProvider(`webchat:${forkId}`)).toBeUndefined();
   });
 
@@ -602,10 +602,10 @@ describe("a pinned chat always reports it is pinned", () => {
     const { providers, row, selected } = await setup({ currentDefault: "openai" });
     await providers.keep("fast", "anthropic");
     expect(providers.heldProvider("webchat:fast")).toBe("anthropic");
-    expect(await providers.follow("fast")).toBe("openai/gpt-6-luna");
-    expect(await row("fast")).toEqual({ selection: "openai/gpt-6-luna", by: "auto" });
+    expect(await providers.follow("fast")).toBe("openai/gpt-6.2-sol");
+    expect(await row("fast")).toEqual({ selection: "openai/gpt-6.2-sol", by: "auto" });
     expect(providers.heldProvider("webchat:fast")).toBeUndefined();
-    expect(selected.at(-1)).toEqual(["fast", "openai/gpt-6-luna"]);
+    expect(selected.at(-1)).toEqual(["fast", "openai/gpt-6.2-sol"]);
   });
 
   it("Back to default turns an owner's pick to Auto and forgets its session's pin, even on the default provider", async () => {

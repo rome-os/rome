@@ -52,6 +52,7 @@ import {
 import {
   DEFAULT_TASK_DEPTH,
   isLimitedTier,
+  MODEL_SELECTIONS,
   REPLY_TO_PARAMETER,
   romeToolRunner,
   TASK_DEPTHS,
@@ -1794,7 +1795,16 @@ export async function buildConciergeTools(
             // is picked there, so the depth asked for holds.
             const picksModel = depth !== undefined && !exactModel;
             const keptOn = picksModel ? await service.taskProvider(conciergeChatId) : null;
-            const picked = depth ? await service.taskDepth(depth, keptOn) : null;
+            // An exact model's own provider decides the depth's effort there.
+            const exactProvider = exactModel ? MODEL_SELECTIONS[exactModel].providerId : null;
+            const picked = depth
+              ? await service.taskDepth(
+                  depth,
+                  exactProvider === "anthropic" || exactProvider === "openai"
+                    ? exactProvider
+                    : keptOn,
+                )
+              : null;
             const model = exactModel ?? (picksModel ? picked?.model : null) ?? undefined;
             // Every task the Concierge starts on main names its effort, so
             // none falls back to the dashboard's.
@@ -2004,7 +2014,8 @@ export async function buildConciergeTools(
           }
           // New work for a task the guardian or you stopped takes it up again.
           if (task) await tasks.repo.resume(task.id);
-          // Before the send, so the turn that takes it runs at the new depth.
+          // Before the send, so a turn that starts with it runs at the new
+          // depth. One it is steered into keeps the depth it started at.
           if (depth) {
             const now = await service.setTaskDepth(chatId, depth);
             log.info("concierge.task_depth", {

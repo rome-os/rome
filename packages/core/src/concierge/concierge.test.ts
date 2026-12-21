@@ -39,7 +39,11 @@ import { SettingsRepository } from "../db/repositories/settings.js";
 import { conciergeMessageTurns, sessions as sessionsTable } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { readWebchatMessages } from "../webchat/adapter.js";
-import type { AgentTurnFailedBeforeStart, TurnLifecycleListener } from "../agent/index.js";
+import type {
+  AgentTurnFailedBeforeStart,
+  CodexLogin,
+  TurnLifecycleListener,
+} from "../agent/index.js";
 import {
   CHAT_DECISIONS_MAX,
   type ChatInstructions,
@@ -2978,6 +2982,115 @@ describe("Concierge tools", () => {
     const efforts = effort.mock.calls.length;
     await s.tool("chat_send", { chatId: "task-1", text: "Thanks" });
     expect(effort.mock.calls).toHaveLength(efforts);
+  });
+
+  it("chat_send keeps a model stored before Rome recorded who picked it", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "openai" };
+    await s.tool("chat_start", { title: "Draft", brief: "Draft it" });
+    // A legacy task row: a model with no provenance reads as its owner's.
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "openai/gpt-6-luna",
+      largeModelSelectionBy: null,
+    });
+    const update = rs.mocked(s.service.deps.webchatRepo.updateSessionLargeModelSelection);
+    const before = update.mock.calls.length;
+    await s.tool("chat_send", { chatId: "task-1", text: "Deeper", depth: "deep" });
+    expect(update.mock.calls).toHaveLength(before);
+    expect(s.service.deps.webchatRepo.updateSessionReasoningEffort).toHaveBeenLastCalledWith(
+      "task-1",
+      "high",
+    );
+  });
+
+  it("chat_send resolves a depth on the default a task that follows it moves to", async () => {
+    const s = setup();
+    s.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("available"),
+      openai: reportOf("available"),
+    });
+    s.service.deps.defaults = { current: () => "openai" };
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
+    // The default moved to Claude; the task still stores its Codex model.
+    s.service.deps.defaults = { current: () => "anthropic" };
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "auto",
+    });
+    await s.tool("chat_send", { chatId: "task-1", text: "Just this bit", depth: "quick" });
+    expect(s.service.deps.webchatRepo.updateSessionLargeModelSelection).toHaveBeenLastCalledWith(
+      "task-1",
+      "anthropic/claude-sonnet-5-5",
+      "auto",
+    );
+    // A kept task stays on its provider.
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "kept",
+    });
+    await s.tool("chat_send", { chatId: "task-1", text: "Just this bit", depth: "quick" });
+    expect(s.service.deps.webchatRepo.updateSessionLargeModelSelection).toHaveBeenLastCalledWith(
+      "task-1",
+      "openai/gpt-6.2-sol",
+      "kept",
+    );
+  });
+
+  it("chat_start runs a quick task on a model the Rome credits gateway serves", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "rome_credits" };
+    s.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("unauthorized"),
+      openai: reportOf("available"),
+    });
+    // Before the gateway lists its models, Rome does not count on GPT-6.2 Sol.
+    let login: CodexLogin = { kind: "rome_credits", credentialId: "c", modelsServed: null };
+    s.service.deps.codexLogin = () => login;
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", depth: "quick" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "openai/gpt-6.1-sol", reasoningEffort: "medium" }),
+      "guardian",
+    );
+    // A gateway that serves Astra and 6.1 Sol but not 6.2 Sol.
+    login = {
+      kind: "rome_credits",
+      credentialId: "c",
+      modelsServed: ["gpt-6.3-astra", "gpt-6.1-sol"],
+    };
+    await s.tool("chat_start", { title: "Sum", brief: "Sum it", depth: "quick" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "openai/gpt-6.1-sol" }),
+      "guardian",
+    );
+    // The guardian's own plan allows 6.2 Sol.
+    s.service.deps.defaults = { current: () => "openai" };
+    await s.tool("chat_start", { title: "List", brief: "List it", depth: "quick" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "openai/gpt-6.2-sol" }),
+      "guardian",
+    );
+  });
+
+  it("chat_start takes the depth's effort from the provider of an exact model", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    s.service.deps.settingsRepo = {
+      get: (async (key: string) =>
+        key === "taskDepthMappings" ? { openai: { standard: { effort: "low" } } } : null) as never,
+      set: async () => {},
+    };
+    await s.tool("chat_start", {
+      title: "Draft",
+      brief: "Draft it",
+      model: "openai/gpt-6.3-astra",
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "openai/gpt-6.3-astra", reasoningEffort: "low" }),
+      "guardian",
+    );
   });
 
   it("chat_start refuses a fifth task in one turn, before anything starts", async () => {
@@ -6960,9 +7073,9 @@ describe("Concierge chat", () => {
         "openai",
       );
       expect(await service.followDefault("task")).toEqual({ from: "anthropic", to: "openai" });
-      expect(update.mock.calls).toEqual([["task", "openai/gpt-6-luna", "auto"]]);
+      expect(update.mock.calls).toEqual([["task", "openai/gpt-6.2-sol", "auto"]]);
       expect(find).toHaveBeenCalledWith({ agentName: "main", channelThreadKey: "webchat:task" });
-      expect(selectModel).toHaveBeenCalledWith("openai/gpt-6-luna");
+      expect(selectModel).toHaveBeenCalledWith("openai/gpt-6.2-sol");
     });
 
     it("moves a Concierge chat Rome put on Sonnet to the strong model of the same provider, and a task chat's stays fast", async () => {
