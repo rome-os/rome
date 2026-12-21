@@ -364,3 +364,34 @@ describe("createClaudeLoginWatcher", () => {
     });
   });
 });
+
+// CLI 2.1.354 prints a short claude.ai sign-in link with one opaque token, as
+// an OSC-8 hyperlink with words placed by column-absolute escapes.
+const SHORT_URL = "https://claude.ai/oauth/authorize?z-Ab3dEf6hIj9kLmN0pQrStUvWxYz_0123456789-abcd";
+const SHORT_URL_OUTPUT =
+  "Browser didn't open?\x1b[23GUse the URL\x1b[35Gbelow\x1b[41Gto\x1b[44Gsign\x1b[49Gin\x1b[52G" +
+  "\x1b[38;5;248m(c to copy)\r\x1b[2B" +
+  `\x1b]8;id=ibmvfj;${SHORT_URL}\x07${SHORT_URL}\x1b[39m\x1b]8;;\x07\r\r\n\r\r\n` +
+  "\x1b[2GPaste\x1b[8Gcode\x1b[13Ghere\x1b[18Gif\x1b[21Gprompted\r\r\n";
+
+describe("claude login watcher on the short sign-in link", () => {
+  it("surfaces the link from its hyperlink target", () => {
+    const { events } = collect();
+    activeWatchers[activeWatchers.length - 1]!.push(SHORT_URL_OUTPUT);
+    expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
+  });
+
+  it("surfaces the link when the terminal shows it as plain text", () => {
+    const { events, watcher } = collect();
+    watcher.push(
+      `Use the URL below to sign in\r\r\n${SHORT_URL}\r\r\n\r\r\nPaste code here if prompted\r\n`,
+    );
+    expect(events).toEqual([{ type: "auth_url", url: SHORT_URL }]);
+  });
+
+  it("ignores the link without its token", () => {
+    const { events, watcher } = collect();
+    watcher.push("https://claude.ai/oauth/authorize?\r\r\n\r\r\nPaste code here if prompted\r\n");
+    expect(events).toEqual([]);
+  });
+});

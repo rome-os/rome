@@ -44,14 +44,25 @@ export function stripAnsi(s: string): string {
     .replace(/\x1b/g, ""); // any stray ESC left over
 }
 
-// The subscription OAuth URL, served from the `/cai/` consumer-auth path.
-const AUTH_URL_PREFIX = "https://claude.com/cai/oauth/authorize?";
+// The subscription OAuth URL. CLI 2.1.354 prints a short claude.ai link that
+// carries one opaque token; earlier CLIs print the full OAuth request on the
+// `/cai/` consumer-auth path of claude.com.
+const AUTH_URL_PREFIXES = [
+  "https://claude.ai/oauth/authorize?",
+  "https://claude.com/cai/oauth/authorize?",
+] as const;
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // OSC-8 hyperlink: ESC ] 8 ; params ; <url> BEL/ST. When present, the target is
 // the only representation guaranteed to be unwrapped.
 const OSC_AUTH_URL = new RegExp(
-  `\\x1b\\]8;[^\\x07\\x1b;]*;(${AUTH_URL_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^\\x07\\x1b]+)(?:\\x07|\\x1b\\\\)`,
+  `\\x1b\\]8;[^\\x07\\x1b;]*;((?:${AUTH_URL_PREFIXES.map(escapeRegExp).join("|")})[^\\x07\\x1b]+)(?:\\x07|\\x1b\\\\)`,
 );
+
+function includesAuthUrl(text: string): boolean {
+  return AUTH_URL_PREFIXES.some((prefix) => text.includes(prefix));
+}
 
 // Characters permitted inside an OAuth URL. Newlines are intentionally excluded:
 // the plain TUI variant wraps long URLs across terminal rows, and
@@ -96,8 +107,11 @@ function leadingUrlRun(line: string): string {
 function isCompleteAuthUrl(candidate: string): boolean {
   try {
     const url = new URL(candidate);
+    if (url.protocol !== "https:") return false;
+    if (url.hostname === "claude.ai" && url.pathname === "/oauth/authorize") {
+      return url.search.length > 1;
+    }
     return (
-      url.protocol === "https:" &&
       url.hostname === "claude.com" &&
       url.pathname === "/cai/oauth/authorize" &&
       url.searchParams.has("client_id") &&
@@ -115,8 +129,9 @@ function extractOscAuthUrl(raw: string): string | null {
 }
 
 function extractPlainAuthUrl(text: string): string | null {
-  const start = text.indexOf(AUTH_URL_PREFIX);
-  if (start === -1) return null;
+  const starts = AUTH_URL_PREFIXES.map((prefix) => text.indexOf(prefix)).filter((i) => i !== -1);
+  if (starts.length === 0) return null;
+  const start = Math.min(...starts);
 
   // The TUI often emits CRCRLF for a rendered line ending. Collapse that to one
   // logical line break while preserving true blank lines as "\n\n" terminators.
@@ -209,11 +224,7 @@ export function createClaudeLoginWatcher(
     // building a full terminal emulator.
     const tail = latestText.slice(-PROMPT_TAIL_LENGTH);
     const rawTail = raw.slice(-PROMPT_TAIL_LENGTH);
-    if (
-      PASTE_CODE_PROMPT.test(tail) ||
-      tail.includes(AUTH_URL_PREFIX) ||
-      rawTail.includes(AUTH_URL_PREFIX)
-    ) {
+    if (PASTE_CODE_PROMPT.test(tail) || includesAuthUrl(tail) || includesAuthUrl(rawTail)) {
       return null;
     }
     if (LOGIN_PROMPT.test(tail)) return "login";
