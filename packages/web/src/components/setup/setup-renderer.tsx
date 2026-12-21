@@ -100,7 +100,9 @@ export function StandardSetupRenderer(
   const { state } = props;
   switch (state.status) {
     case "awaiting-input":
-      return <AwaitingInput {...props} labels={labels} />;
+      // Another form starts with its own answers; the same form asked again
+      // keeps what was typed.
+      return <AwaitingInput key={formKey(state.form)} {...props} labels={labels} />;
     case "presenting":
       if (props.plain)
         return <PlainPresenting {...props} view={state.view} cancel={labels.cancel} />;
@@ -172,6 +174,10 @@ export function StandardSetupRenderer(
       return <>{JSON.stringify(exhaustive)}</>;
     }
   }
+}
+
+function formKey(form: { id?: string; fields: { name: string }[] }): string {
+  return form.id ?? form.fields.map((field) => field.name).join("\n");
 }
 
 /** The awaiting-input renderer owns the controlled field values. */

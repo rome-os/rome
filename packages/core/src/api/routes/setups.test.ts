@@ -29,7 +29,7 @@ rs.mock("../../connections/oauth/provider-token-files.js", () => ({
 }));
 
 import { SetupManager } from "../../connections/setup/manager.js";
-import type { SetupFn } from "../../connections/setup/types.js";
+import type { SetupFn, SetupState } from "../../connections/setup/types.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { makePasteTalk } from "../../connections/test-fixtures.js";
@@ -240,7 +240,9 @@ describe("POST /setups/:cid/input", () => {
   it("409s an answer to a form that was asked again since, and changes nothing", async () => {
     const { app, registry } = harness();
     const { json } = await start(app);
-    const step = (json.state as { step: number }).step;
+    const shown = json.state as SetupState;
+    if (shown.status !== "awaiting-input") throw new Error("expected a form");
+    const { step } = shown;
     const answer = (token: string) =>
       app.request(`/setups/${json.cid}/input`, {
         method: "POST",
@@ -255,6 +257,23 @@ describe("POST /setups/:cid/input", () => {
       state: { status: "awaiting-input", step: step + 1 },
     });
     expect(registry.find("fake-telegram")).toHaveLength(0);
+  });
+
+  it("400s a step that is not a whole number, and leaves the form as it was", async () => {
+    const { app } = harness();
+    const { json } = await start(app);
+    for (const step of ["1", null, 1.5]) {
+      const res = await app.request(`/setups/${json.cid}/input`, {
+        method: "POST",
+        headers: SAME_ORIGIN,
+        body: JSON.stringify({ answers: { token: "bad" }, step }),
+      });
+      expect(res.status).toBe(400);
+    }
+    const now = await app.request(`/setups/${json.cid}`);
+    expect(await now.json()).toMatchObject({
+      state: { status: "awaiting-input", step: 1 },
+    });
   });
 
   it("409s a late input once the setup is done", async () => {

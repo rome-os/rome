@@ -128,6 +128,43 @@ describe("SetupRenderer standard renderers", () => {
     expect(onSubmit).toHaveBeenCalledWith({ region: "eu", plan: "paid" });
   });
 
+  it("awaiting-input starts another form with its own answers, and keeps them when the same form is asked again", async () => {
+    const user = userEvent.setup();
+    const onSubmit = rs.fn();
+    const credentials: SetupState = {
+      status: "awaiting-input",
+      step: 1,
+      form: { fields: [{ name: "phone", label: "Phone", secret: false }] },
+    };
+    const code: SetupState = {
+      status: "awaiting-input",
+      step: 2,
+      form: { fields: [{ name: "code", label: "Code", secret: false }] },
+    };
+    const props = { busy: false, error: null, onSubmit, onCancel: rs.fn(), onRetry: rs.fn() };
+    const { rerender } = render(
+      <MemoryRouter>
+        <SetupRenderer {...props} state={credentials} />
+      </MemoryRouter>,
+    );
+    await user.type(screen.getByLabelText("Phone"), "+100");
+    rerender(
+      <MemoryRouter>
+        <SetupRenderer {...props} state={{ ...credentials, step: 3, error: "Try again." }} />
+      </MemoryRouter>,
+    );
+    expect((screen.getByLabelText("Phone") as HTMLInputElement).value).toBe("+100");
+
+    rerender(
+      <MemoryRouter>
+        <SetupRenderer {...props} state={code} />
+      </MemoryRouter>,
+    );
+    await user.type(screen.getByLabelText("Code"), "42");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(onSubmit).toHaveBeenCalledWith({ code: "42" });
+  });
+
   it("awaiting-input renders the form's setup guide — numbered steps and links", () => {
     renderState({
       status: "awaiting-input",

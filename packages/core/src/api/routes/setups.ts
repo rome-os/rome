@@ -170,7 +170,10 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         : {};
     // The form these answers are for; a client that names none answers the
     // one shown now.
-    const step = typeof body.step === "number" ? body.step : undefined;
+    if (body.step !== undefined && !Number.isInteger(body.step)) {
+      return c.json({ error: "step must be a whole number." }, 400);
+    }
+    const step = body.step as number | undefined;
     const pending = manager.provideInput(c.req.param("cid"), answers, step);
     if (!pending) return c.json({ error: "Unknown setup." }, 404);
     const outcome = await pending;
