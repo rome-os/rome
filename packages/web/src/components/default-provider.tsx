@@ -82,9 +82,10 @@ export function MakeDefaultProviderButton({
   const name = useProviderName()(provider);
   const [open, setOpen] = useState(false);
   const [moveExisting, setMoveExisting] = useState(true);
-  const { data: state } = useDefaultProvider();
+  const decision = useDefaultProvider();
   const save = useSetDefaultProvider();
-  const asksToMove = (state?.followingChats ?? 0) > 0;
+  const asksToMove = (decision.data?.followingChats ?? 0) > 0;
+  const confirmDisabled = save.isPending || !decision.isSuccess || decision.fetchStatus !== "idle";
   const close = () => {
     if (save.isPending) return;
     setOpen(false);
@@ -114,7 +115,7 @@ export function MakeDefaultProviderButton({
         }
         confirmLabel={t("aiTools.defaultProvider.confirm")}
         cancelLabel={t("common.cancel")}
-        confirmDisabled={save.isPending}
+        confirmDisabled={confirmDisabled}
         onCancel={close}
         onConfirm={() =>
           save.mutate(
@@ -123,7 +124,7 @@ export function MakeDefaultProviderButton({
           )
         }
       >
-        {asksToMove || save.isError ? (
+        {asksToMove || decision.isError || save.isError ? (
           <div className="space-y-2">
             {asksToMove && (
               <LabeledCheckbox
@@ -135,6 +136,21 @@ export function MakeDefaultProviderButton({
               </LabeledCheckbox>
             )}
             {asksToMove && <OwnerPicksNote />}
+            {decision.isError && (
+              <div className="space-y-2">
+                <p role="alert" className="text-ui text-destructive">
+                  {decision.error.message}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={decision.fetchStatus !== "idle"}
+                  onClick={() => void decision.refetch()}
+                >
+                  {t("common.retry")}
+                </Button>
+              </div>
+            )}
             {save.isError && (
               <p role="alert" className="text-ui text-destructive">
                 {save.error.message || t("aiTools.defaultProvider.saveFailed")}

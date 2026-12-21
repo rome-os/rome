@@ -66,6 +66,53 @@ describe("AI Tools refresh", () => {
     expect(reads).toBe(failed ? 2 : 1);
   });
 
+  it("uses the current default-provider choice after opening prepared General", async () => {
+    preparePhoneSettings();
+    const state = {
+      provider: "anthropic",
+      signedIn: { anthropic: true, openai: true, rome_credits: false },
+      followingChats: 0,
+    };
+    let opened = false;
+    let visibleReads = 0;
+    const visibleDecision = Promise.withResolvers<Response>();
+    const changes: unknown[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        return ok({ claude: { loggedIn: true }, codex: { loggedIn: true } });
+      }
+      if (url === "/api/ai-tools/default") {
+        if (init?.method === "PUT") {
+          changes.push(JSON.parse(String(init.body)));
+          return ok({ defaultProvider: { ...state, provider: "openai" } });
+        }
+        if (opened) {
+          visibleReads += 1;
+          return visibleDecision.promise;
+        }
+        return ok({ defaultProvider: state });
+      }
+      return ok({});
+    });
+    render(<AiToolsPanel />);
+    const setDefault = await screen.findByRole("button", { name: "Set as default" });
+    opened = true;
+    act(() => window.dispatchEvent(new Event("rome:settings-open")));
+    await waitFor(() => expect(visibleReads).toBe(1));
+
+    await userEvent.click(setDefault);
+    const confirm = screen.getByRole("button", { name: "Make default" });
+    expect(confirm.hasAttribute("disabled")).toBe(true);
+    await act(async () =>
+      visibleDecision.resolve(ok({ defaultProvider: { ...state, followingChats: 1 } })),
+    );
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Move existing chats too" }));
+    await userEvent.click(confirm);
+    await waitFor(() => expect(changes).toEqual([{ provider: "openai", moveExisting: false }]));
+    expect(visibleReads).toBe(1);
+  });
+
   it.each([
     [true, "chatgpt", true],
     [true, "apikey", false],

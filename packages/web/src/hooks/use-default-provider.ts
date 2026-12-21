@@ -55,7 +55,14 @@ export function useDefaultProvider() {
 /** Read the default provider again, after a sign-in or sign-out changed what it can be. */
 export function useInvalidateDefaultProvider() {
   const qc = useQueryClient();
-  return useCallback(() => qc.invalidateQueries({ queryKey: DEFAULT_PROVIDER_QUERY_KEY }), [qc]);
+  return useCallback(
+    async ({ cancelInFlight = false }: { cancelInFlight?: boolean } = {}) => {
+      const filters = { queryKey: DEFAULT_PROVIDER_QUERY_KEY };
+      if (cancelInFlight) await qc.cancelQueries(filters);
+      await qc.invalidateQueries(filters);
+    },
+    [qc],
+  );
 }
 
 /**

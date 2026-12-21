@@ -820,6 +820,7 @@ export function AiToolsPanel({
   const [anthropicProviderMessage, setAnthropicProviderMessage] = useState("");
   const [loadingStatus, setLoadingStatus] = useState(true);
   const prerendering = useSettingsPrerender();
+  const refreshDefaultOnReveal = useRef(prerendering);
   const retryStatusOnReveal = useRef(prerendering);
   const retryCreditsOnReveal = useRef(prerendering);
   // The credits row waits for the first successful status only, since its
@@ -912,6 +913,12 @@ export function AiToolsPanel({
       });
     }
   }, [fetchStatus, fetchAnthropicProviders, fetchRomeCredits, fetchesRomeCredits]);
+
+  useEffect(() => {
+    if (prerendering || !refreshDefaultOnReveal.current) return;
+    refreshDefaultOnReveal.current = false;
+    void invalidateDefaultProvider({ cancelInFlight: true });
+  }, [invalidateDefaultProvider, prerendering]);
 
   useEffect(() => {
     if (prerendering || loadingStatus || !retryStatusOnReveal.current) return;
