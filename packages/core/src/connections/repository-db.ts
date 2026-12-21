@@ -7,10 +7,10 @@
 // (encryption was deliberately dropped). The envelope shape is kept so
 // encryption can return later. The runtime never reads inside `material`.
 
-import { and, asc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { DrizzleDb, DrizzleTx, SqliteExec } from "../db/index.js";
 import { connectionGrants, connections } from "../db/schema/system.js";
-import type { ConnectionId, ProfileRecord } from "./types.js";
+import type { ConnectionId, ProfileRecord, SecretRecord } from "./types.js";
 import {
   type GrantAccount,
   type GrantRecord,
@@ -20,7 +20,10 @@ import {
 } from "./grant.js";
 import type { ConnectionRecord, ConnectionsRepository, StoredConnection } from "./repository.js";
 
-type GrantRow = typeof connectionGrants.$inferSelect;
+// Every column of a grant but the capability's own state, which only
+// `privateStateOf` reads: a grant read never loads or parses it.
+const { privateState: _privateState, ...grantRead } = getTableColumns(connectionGrants);
+type GrantRow = Omit<typeof connectionGrants.$inferSelect, "privateState">;
 
 /** Revive a JSON-decoded PersistedCredential. The `credential` column is stored
  *  as plain JSON, so `expiresAt` comes back as an ISO string (or "never") rather
@@ -61,6 +64,12 @@ function rowToRecord(row: ConnectionRow): ConnectionRecord {
     label: row.label,
     createdAt: row.createdAt,
   };
+}
+
+/** The grant row holds the grant `grantEpoch`; null names a grant kept from
+ *  before grants had one. */
+function sameEpoch(grantEpoch: string | null) {
+  return sql`${connectionGrants.grantEpoch} IS ${grantEpoch}`;
 }
 
 /** The grant row's columns for `value`: every field the value leaves out is
@@ -114,7 +123,36 @@ export class DrizzleConnectionsRepository implements ConnectionsRepository {
     exec
       .insert(connectionGrants)
       .values({ custody: connection.id, ...columns })
-      .onConflictDoUpdate({ target: connectionGrants.custody, set: columns })
+      .onConflictDoUpdate({
+        target: connectionGrants.custody,
+        set: {
+          ...columns,
+          // The capabilities' own state stays with the grant they were built
+          // on, and a new grant starts without it.
+          privateState: sql`CASE WHEN ${connectionGrants.grantEpoch} IS excluded.grant_epoch THEN ${connectionGrants.privateState} ELSE NULL END`,
+        },
+      })
+      .run();
+  }
+
+  async privateStateOf(id: ConnectionId, grantEpoch: string | null): Promise<SecretRecord | null> {
+    const row = this.db
+      .select({ privateState: connectionGrants.privateState })
+      .from(connectionGrants)
+      .where(and(eq(connectionGrants.custody, id), sameEpoch(grantEpoch)))
+      .get();
+    return (row?.privateState as SecretRecord | null | undefined) ?? null;
+  }
+
+  async savePrivateState(
+    id: ConnectionId,
+    grantEpoch: string | null,
+    state: SecretRecord,
+  ): Promise<void> {
+    this.db
+      .update(connectionGrants)
+      .set({ privateState: state })
+      .where(and(eq(connectionGrants.custody, id), sameEpoch(grantEpoch)))
       .run();
   }
 
@@ -184,7 +222,7 @@ export class DrizzleConnectionsRepository implements ConnectionsRepository {
 
   async heldWithoutAccount(exceptId?: ConnectionId): Promise<GrantRecord[]> {
     const rows = await this.db
-      .select()
+      .select(grantRead)
       .from(connectionGrants)
       .where(
         and(
@@ -199,7 +237,7 @@ export class DrizzleConnectionsRepository implements ConnectionsRepository {
 
   private read(exec: DrizzleDb | DrizzleTx, id: ConnectionId): StoredConnection | null {
     const row = exec
-      .select({ connection: connections, grant: connectionGrants })
+      .select({ connection: connections, grant: grantRead })
       .from(connections)
       .leftJoin(connectionGrants, eq(connectionGrants.custody, connections.id))
       .where(eq(connections.id, id))
@@ -214,7 +252,7 @@ export class DrizzleConnectionsRepository implements ConnectionsRepository {
   private readAll(exec: DrizzleDb | DrizzleTx): StoredConnection[] {
     // `created_at` holds whole seconds, so rowid (write order) breaks a tie.
     return exec
-      .select({ connection: connections, grant: connectionGrants })
+      .select({ connection: connections, grant: grantRead })
       .from(connections)
       .leftJoin(connectionGrants, eq(connectionGrants.custody, connections.id))
       .orderBy(asc(connections.createdAt), asc(sql`${connections}.rowid`))

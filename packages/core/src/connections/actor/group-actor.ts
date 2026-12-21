@@ -6,19 +6,8 @@
 // connections/ sees this file or its Effect types.
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { Cause, Effect, Exit, Fiber, Layer, ManagedRuntime, Queue, Scheduler } from "effect";
-
-/** Fibers yield to each other on microtasks, not on Node's `setImmediate` as
- *  Effect does by default, so a test that fakes timers still sees turns run. */
-const FIBER_SCHEDULER = new Scheduler.MixedScheduler("async", (run) => {
-  let cancelled = false;
-  queueMicrotask(() => {
-    if (!cancelled) run();
-  });
-  return () => {
-    cancelled = true;
-  };
-});
+import { Cause, Effect, Exit, Fiber, Queue } from "effect";
+import { makeFiberRuntime } from "./fibers.js";
 
 export interface GroupActor {
   /** Run `work` as a turn, once every turn posted before it has finished.
@@ -40,9 +29,7 @@ const STOPPED: GroupActor = {
 };
 
 export class GroupActors {
-  private readonly runtime = ManagedRuntime.make(
-    Layer.succeed(Scheduler.Scheduler)(FIBER_SCHEDULER),
-  );
+  private readonly runtime = makeFiberRuntime();
   private readonly actors = new Map<string, GroupActor>();
   private stopped = false;
 

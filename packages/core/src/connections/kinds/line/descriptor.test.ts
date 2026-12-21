@@ -173,7 +173,7 @@ describe("the LINE talker", () => {
       apiOf: (credentials) => new FakeApi(credentials),
     }).capabilities.talker?.build({ material, expiresAt: "never" }, {
       connectionId: "c1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
         reader = read;
         return () => {
@@ -273,7 +273,7 @@ describe("a running LINE connection", () => {
         },
         {
           connectionId: "c1",
-          persist: async () => {},
+          privateState: { load: async () => null, save: async () => {} },
           registerMailboxReader: () => () => {},
           registerIngress: () => () => {},
         } as never,
@@ -320,7 +320,7 @@ describe("a running LINE connection", () => {
         },
         {
           connectionId: "c1",
-          persist: async () => {},
+          privateState: { load: async () => null, save: async () => {} },
           registerMailboxReader: () => () => {},
           registerIngress: () => () => {},
         } as never,
@@ -365,7 +365,7 @@ describe("a running LINE connection", () => {
         },
         {
           connectionId: "c1",
-          persist: async () => {},
+          privateState: { load: async () => null, save: async () => {} },
           registerMailboxReader: () => () => {},
           registerIngress: () => () => {},
         } as never,
@@ -401,7 +401,7 @@ describe("a running LINE connection", () => {
         },
         {
           connectionId: "c1",
-          persist: async () => {},
+          privateState: { load: async () => null, save: async () => {} },
           registerMailboxReader: () => () => {},
           registerIngress: () => () => {},
         } as never,
@@ -439,7 +439,7 @@ describe("a running LINE connection", () => {
         },
         {
           connectionId: "c1",
-          persist: async () => {},
+          privateState: { load: async () => null, save: async () => {} },
           registerMailboxReader: () => () => {},
           registerIngress: () => () => {},
         } as never,

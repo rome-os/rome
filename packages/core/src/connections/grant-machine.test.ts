@@ -183,28 +183,6 @@ const TABLE: Row[] = [
     },
   ],
   [
-    "rotated, current credential",
-    { type: "rotated", ticket: 1 },
-    {
-      unauthorized: dropped("unauthorized"),
-      working: { write: "save-material", next: noAnswer, actions: [], reply: "done" },
-      renewing: { write: "save-material", next: noAnswer, actions: [], reply: "done" },
-      broken: dropped("broken"),
-      disconnecting: dropped("disconnecting"),
-    },
-  ],
-  [
-    "rotated, older credential",
-    { type: "rotated", ticket: 0 },
-    {
-      unauthorized: dropped("unauthorized"),
-      working: dropped("working"),
-      renewing: dropped("renewing"),
-      broken: dropped("broken"),
-      disconnecting: dropped("disconnecting"),
-    },
-  ],
-  [
     "disconnect done",
     { type: "disconnect-done", ticket: 3 },
     {

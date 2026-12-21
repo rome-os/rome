@@ -380,12 +380,23 @@ export interface MailboxContents {
  *  holds nothing Rome can read, else what it holds (design issue #3322, D15). */
 export type MailboxRead = "not_mine" | "rejected" | MailboxContents;
 
+/** A capability's own state, kept beside its grant: one per grant, which
+ *  today only a talker keeps (WhatsApp's, Slack's and Discord's apps'). A
+ *  capability that keeps one awaits its last save in stop(). */
+export interface PrivateState {
+  /** What was last saved, or null. */
+  load(): Promise<SecretRecord | null>;
+  save(state: SecretRecord): Promise<void>;
+}
+
 /** The runtime services builders need, handed to build(). */
 export interface RuntimeKit {
   readonly connectionId: ConnectionId;
-  /** Write-through custody (Baileys). Updates the grant's stored credential
-   *  material IN PLACE: no epoch rebuild, no state change, no onUnlocked. */
-  persist(material: SecretRecord): Promise<void>;
+  /** What the capabilities keep for themselves while they run, such as
+   *  WhatsApp's session keys or a cached key: the grant never changes with
+   *  it. It belongs to the grant they were built on, so a new grant starts
+   *  without it, and a save once that grant is gone does nothing. */
+  readonly privateState: PrivateState;
   registerIngress(handler: (input: unknown) => Promise<unknown>): () => void;
   /** Reads this connection's requests from the instance's relay mailbox.
    *  Connections runs what a request holds and delivers its messages through

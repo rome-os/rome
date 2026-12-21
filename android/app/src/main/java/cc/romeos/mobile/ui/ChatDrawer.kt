@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -83,7 +84,7 @@ private val ICON_COLUMN = 22.dp
 private val ROW_SHAPE = RoundedCornerShape(14.dp)
 
 /**
- * The drawer, as iOS draws it (`DrawerView`): Chat, then the topic chats under a header that
+ * The drawer, as iOS draws it (`DrawerView`): the Search field, Chat, then the topic chats under a header that
  * folds them, with "+" for a new chat; each row has its mark in an icon column (`#`, a pin, or
  * the app's icon with a small pin on its corner) and its unread count at its end. Older and
  * Archived open in place under the list. A long press on a row offers Settings, Pin or Unpin,
@@ -98,6 +99,8 @@ internal fun ChatDrawer(
     currentId: String?,
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
+    /** The Search field at the top: opens the Search page. */
+    onSearch: () -> Unit,
     /** The account row: the app's Settings. */
     onAppSettings: () -> Unit,
     /** A row's Settings, as its header's ⋮ opens them. */
@@ -133,6 +136,8 @@ internal fun ChatDrawer(
             // On short screens scroll Chat and the heading with the topics. Settings stays
             // reachable even with a long list and an update offered.
             val header: @Composable () -> Unit = {
+                SearchRow(onSearch)
+                Spacer(Modifier.height(14.dp))
                 DrawerItem(
                     title = stringResource(R.string.chat),
                     selected = main != null && main.id == currentId,
@@ -228,7 +233,7 @@ private fun DrawerContainer(colors: DrawerColors, content: @Composable (short: B
     val border = if (LocalWide.current) Modifier.border(0.5.dp, colors.hair) else Modifier
     Surface(color = colors.board, modifier = Modifier.fillMaxSize().then(border)) {
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets).readableColumn()) {
-            content(maxHeight < 360.dp)
+            content(maxHeight < 418.dp)
         }
     }
 }
@@ -254,6 +259,26 @@ private class OpenHold {
             }
         }
         return held
+    }
+}
+
+/** The Search field atop the drawer, as iOS draws it: a capsule in the drawer's field color that opens the Search page. */
+@Composable
+private fun SearchRow(onClick: () -> Unit) {
+    val sub = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(CircleShape)
+            .background(drawerColors().field)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+    ) {
+        Icon(RomeIcons.Search, contentDescription = null, tint = sub, modifier = Modifier.size(18.dp))
+        Text(stringResource(R.string.search), fontSize = 17.sp, color = sub, maxLines = 1)
     }
 }
 

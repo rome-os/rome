@@ -670,6 +670,13 @@
     <string name="retry">Retry</string>
     <string name="loading">Loading</string>
     <string name="check_network_hint">Check the network and try again</string>
+    <string name="search">Search</string>
+    <string name="search_messages">Search messages</string>
+    <string name="search_hint">Search messages in Chat and tasks</string>
+    <string name="search_none">No matching messages</string>
+    <string name="search_none_hint">Try a different word.</string>
+    <string name="search_failed">Could not search messages</string>
+
     <!-- Routine card (iOS RoutineDraftCardView) -->
     <string name="routine_kind_schedule">Scheduled routine</string>
     <string name="routine_kind_event">Event routine</string>

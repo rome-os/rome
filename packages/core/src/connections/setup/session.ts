@@ -12,12 +12,16 @@
 // so `done` is never observable before the ledger write lands. Abandoning or
 // cancelling runs no commit at all: nothing half-granted is ever observable.
 //
-// Cancellation ends the setup at once: `cancel()` aborts the setup signal
-// (rejecting an in-flight `ctx.step` wait via a race even if its `fn` ignores
-// the signal), rejects a coroutine suspended at `prompt`/`redirect`, and
-// reports `cancelled` in the same step. What the coroutine still does after
-// that, such as a link it was making, changes nothing.
+// Everything a session waits on runs as a fiber of the session's scope: the
+// coroutine with its commit, each `ctx.step`, and each `prompt`/`redirect`.
+// Cancellation ends the setup at once: `cancel()` reports `cancelled` and
+// closes the scope, which interrupts them all, so `ctx.signal` and the step's
+// signal abort and the coroutine's pending await rejects, even where a step's
+// `fn` ignores its signal. What the coroutine still does after that, such as a
+// link it was making, changes nothing.
 
+import { Deferred, Effect, Exit, FiberSet, Scope, Stream, SubscriptionRef } from "effect";
+import { makeFiberRuntime } from "../actor/fibers.js";
 import type {
   SetupCommitted,
   SetupGrant,
@@ -66,35 +70,52 @@ export interface SetupSessionDeps {
 
 type PendingKind = "input" | "redirect";
 
+/** Where the setup stands: its state, and whether the coroutine is parked at a
+ *  form, a link, a step's wait or an end. */
+interface Standing {
+  state: SetupState;
+  parked: boolean;
+  terminal: boolean;
+}
+
+/** Runs every session's fibers. A session's own fibers live in its scope, so
+ *  the runtime itself holds nothing that needs disposing. */
+const runtime = makeFiberRuntime();
+
 export class SetupSession {
   readonly #deps: SetupSessionDeps;
-  readonly #abort = new AbortController();
   readonly #workingView: SetupView;
+  /** Closed by `cancel()`: interrupts every fiber `#fork` started. */
+  readonly #scope: Scope.Closeable = Scope.makeUnsafe();
+  readonly #fork: <A>(effect: Effect.Effect<A, unknown>) => Promise<A>;
+  readonly #standing: SubscriptionRef.SubscriptionRef<Standing>;
+  readonly #firstPark: Promise<void>;
 
-  #state: SetupState;
   #lastView: SetupView | null = null;
-  #pending: {
-    kind: PendingKind;
-    resolve: (answers: Record<string, string>) => void;
-    reject: (err: unknown) => void;
-  } | null = null;
-  #terminal = false;
+  #pending: { kind: PendingKind; answer: Deferred.Deferred<Record<string, string>> } | null = null;
   /** The number of the form or link the setup waits on, or last waited on. */
   #asked = 0;
-  /** The coroutine stands at a park: a form or link, a step's wait, or an end. */
-  #parked = false;
+  #cancelled = false;
   /** Its grant's turn took it: a cancel from then on finds it already past. */
   #granting = false;
-  #parkWaiters: Array<() => void> = [];
-  readonly #firstPark: Promise<void>;
 
   constructor(deps: SetupSessionDeps) {
     this.#deps = deps;
     this.#workingView = deps.workingView ?? DEFAULT_WORKING_VIEW;
-    this.#state = { status: "presenting", view: this.#workingView };
-    // Register the first-park waiter BEFORE the coroutine can park.
-    this.#firstPark = this.#nextPark();
-    void this.#run();
+    this.#standing = runtime.runSync(
+      SubscriptionRef.make<Standing>({
+        state: { status: "presenting", view: this.#workingView },
+        parked: false,
+        terminal: false,
+      }),
+    );
+    this.#fork = runtime.runSync(
+      Scope.provide(this.#scope)(FiberSet.makeRuntimePromise<never, unknown, unknown>()),
+    );
+    // Subscribed before the coroutine can park.
+    this.#firstPark = this.#until((s) => s.parked || s.terminal);
+    // Rejects only when cancelled, which has already ended the setup.
+    this.#fork(this.#coroutine()).catch(() => {});
   }
 
   /** Resolves once the coroutine has reached its first stable state (its first
@@ -108,24 +129,24 @@ export class SetupSession {
    *  end: at once when it does now, else at its next. A start that joins it
    *  waits for this. */
   standing(): Promise<void> {
-    return this.#parked || this.#terminal ? Promise.resolve() : this.#nextPark();
+    return this.#until((s) => s.parked || s.terminal);
   }
 
   /** Called in the turn of the grant this setup ends in, before it writes:
    *  answers whether the setup still wants it, and if so marks it past
    *  cancelling. */
   takeGrant(): boolean {
-    if (this.#abort.signal.aborted) return false;
+    if (this.#cancelled) return false;
     this.#granting = true;
     return true;
   }
 
   get state(): SetupState {
-    return this.#state;
+    return this.#now.state;
   }
 
   get isTerminal(): boolean {
-    return this.#terminal;
+    return this.#now.terminal;
   }
 
   /** The number of the form or link the setup waits on now, or null. An
@@ -152,30 +173,38 @@ export class SetupSession {
     return this.#resume("redirect", payload, asked);
   }
 
-  /** Cancel the setup: it ends now as `cancelled`, its signal aborted and a
-   *  `prompt`/`redirect` it waits at rejected; what the coroutine still does
-   *  changes nothing, and no commit runs. When its grant's turn already took
-   *  it, answers how that grant ended instead. */
+  /** Cancel the setup: it ends now as `cancelled`, and every wait of its
+   *  coroutine is interrupted; what the coroutine still does changes nothing,
+   *  and no commit runs. When its grant's turn already took it, answers how
+   *  that grant ended instead. */
   async cancel(): Promise<SetupState> {
-    if (this.#terminal) return this.#state;
+    if (this.#now.terminal) return this.#now.state;
     // Its grant was taken first; the setup ends as that grant did.
     if (this.#granting) {
-      await this.#ended();
-      return this.#state;
+      await this.#until((s) => s.terminal);
+      return this.#now.state;
     }
-    this.#abort.abort();
-    if (this.#pending) {
-      const pending = this.#pending;
-      this.#pending = null;
-      pending.reject(new SetupAbortError());
-    }
+    this.#cancelled = true;
+    this.#pending = null;
     this.#terminate({ status: "cancelled" });
-    return this.#state;
+    await runtime.runPromise(Scope.close(this.#scope, Exit.void));
+    return this.#now.state;
   }
 
-  #ended(): Promise<void> {
-    if (this.#terminal) return Promise.resolve();
-    return this.#nextPark().then(() => this.#ended());
+  get #now(): Standing {
+    return SubscriptionRef.getUnsafe(this.#standing);
+  }
+
+  #set(next: Partial<Standing>): void {
+    runtime.runSync(SubscriptionRef.update(this.#standing, (s) => ({ ...s, ...next })));
+  }
+
+  /** Resolves once the setup stands where `reached` holds: at once when it
+   *  does now. */
+  #until(reached: (s: Standing) => boolean): Promise<void> {
+    return runtime
+      .runPromise(Stream.runHead(Stream.filter(SubscriptionRef.changes(this.#standing), reached)))
+      .then(() => undefined);
   }
 
   async #resume(
@@ -183,152 +212,121 @@ export class SetupSession {
     answers: Record<string, string>,
     asked?: number | null,
   ): Promise<SetupInputOutcome> {
-    if (this.#terminal) {
-      return { accepted: false, reason: "Setup already finished.", state: this.#state };
+    if (this.#now.terminal) {
+      return { accepted: false, reason: "Setup already finished.", state: this.#now.state };
     }
     const pending = this.#pending;
     if (!pending || pending.kind !== kind) {
       const reason = kind === "input" ? "Not awaiting input." : "Not awaiting a redirect return.";
-      return { accepted: false, reason, state: this.#state };
+      return { accepted: false, reason, state: this.#now.state };
     }
     if (asked !== undefined && asked !== this.#asked) {
-      return { accepted: false, reason: "That step has passed.", state: this.#state };
+      return { accepted: false, reason: "That step has passed.", state: this.#now.state };
     }
-    const parked = this.#nextPark();
     this.#pending = null;
-    this.#parked = false;
-    this.#setState({ status: "presenting", view: this.#lastView ?? this.#workingView });
-    pending.resolve(answers);
-    await parked;
-    return { accepted: true, state: this.#state };
+    this.#show(this.#lastView ?? this.#workingView, false);
+    runtime.runSync(Deferred.succeed(pending.answer, answers));
+    await this.standing();
+    return { accepted: true, state: this.#now.state };
   }
 
-  async #run(): Promise<void> {
+  /** The coroutine, then its commit, ending the setup `done` or `failed`. A
+   *  cancel interrupts it, and has already ended the setup `cancelled`. */
+  #coroutine(): Effect.Effect<void, unknown> {
     const interact: SetupInteraction = {
-      prompt: (form) => this.#suspend("input", form),
-      show: (view) => this.#show(view),
-      redirect: (url) => this.#suspendRedirect(url),
+      prompt: (form) => {
+        const { error, ...rest } = form;
+        const step = this.#asked + 1;
+        return this.#ask(
+          "input",
+          error !== undefined
+            ? { status: "awaiting-input", form: rest, error, step }
+            : { status: "awaiting-input", form: rest, step },
+        );
+      },
+      show: (view) => {
+        this.#lastView = view;
+        this.#show(view, this.#now.parked);
+      },
+      redirect: (url) => this.#ask("redirect", { status: "awaiting-redirect", url }),
     };
-    const ctx: SetupContext = {
-      signal: this.#abort.signal,
-      step: (label, fn) => this.#step(label, fn),
-      renewing: this.#deps.renewing === true,
-      ...(this.#deps.startedBy ? { startedBy: this.#deps.startedBy } : {}),
-    };
-    try {
-      const grant = await this.#deps.fn(interact, ctx);
-      // The one durable write; `done` is set only after it resolves.
-      const committed = await this.#deps.commit(grant, this.#abort.signal);
-      const connectionId = committed?.connectionId;
-      this.#terminate({
-        status: "done",
-        grant: {
-          summary: grant.summary,
-          ...(connectionId ? { connectionId } : {}),
-        },
-      });
-    } catch (err) {
-      if (this.#abort.signal.aborted) {
-        this.#terminate({ status: "cancelled" });
-      } else {
-        this.#terminate({ status: "failed", reason: errorMessage(err) });
-      }
-    }
-  }
-
-  #suspend(kind: "input", form: SetupForm & { error?: string }): Promise<Record<string, string>> {
-    // A setup cancelled while it worked toward this form never shows it.
-    if (this.#abort.signal.aborted) return Promise.reject(new SetupAbortError());
-    return new Promise<Record<string, string>>((resolve, reject) => {
-      this.#pending = { kind, resolve, reject };
-      const step = ++this.#asked;
-      const { error, ...rest } = form;
-      this.#setState(
-        error !== undefined
-          ? { status: "awaiting-input", form: rest, error, step }
-          : { status: "awaiting-input", form: rest, step },
-      );
-      this.#park();
+    // One signal spans the coroutine and its commit: `ctx.signal` aborts on a
+    // cancel that lands while the grant waits for its turn.
+    const ended = Effect.tryPromise({
+      try: async (signal): Promise<SetupState> => {
+        const grant = await this.#deps.fn(interact, {
+          signal,
+          step: (_label, fn) => this.#step(fn),
+          renewing: this.#deps.renewing === true,
+          ...(this.#deps.startedBy ? { startedBy: this.#deps.startedBy } : {}),
+        });
+        // The one durable write; `done` is set only after it resolves.
+        const committed = await this.#deps.commit(grant, signal);
+        const connectionId = committed?.connectionId;
+        return {
+          status: "done",
+          grant: { summary: grant.summary, ...(connectionId ? { connectionId } : {}) },
+        };
+      },
+      catch: (err) => err,
+    });
+    return Effect.match(ended, {
+      onSuccess: (state) => this.#terminate(state),
+      onFailure: (err) => this.#terminate({ status: "failed", reason: errorMessage(err) }),
     });
   }
 
-  #suspendRedirect(url: string): Promise<Record<string, string>> {
-    // A setup cancelled while it made this link never shows it.
-    if (this.#abort.signal.aborted) return Promise.reject(new SetupAbortError());
-    return new Promise<Record<string, string>>((resolve, reject) => {
-      this.#pending = { kind: "redirect", resolve, reject };
-      this.#asked += 1;
-      this.#setState({ status: "awaiting-redirect", url });
-      this.#park();
+  /** Park at a form or link until it is answered. */
+  #ask(kind: PendingKind, state: SetupState): Promise<Record<string, string>> {
+    // A setup cancelled while it worked toward this form or link never shows it.
+    if (this.#cancelled) return Promise.reject(new SetupAbortError());
+    const answer = Deferred.makeUnsafe<Record<string, string>>();
+    this.#pending = { kind, answer };
+    this.#asked += 1;
+    this.#set({ state, parked: true });
+    return this.#fork(Deferred.await(answer)).catch(() => {
+      throw new SetupAbortError();
     });
   }
 
-  #show(view: SetupView): void {
-    this.#lastView = view;
-    this.#setState({ status: "presenting", view });
+  #show(view: SetupView, parked: boolean): void {
+    if (this.#now.terminal) return;
+    this.#set({ state: { status: "presenting", view }, parked });
   }
 
-  async #step<T>(_label: string, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    if (this.#abort.signal.aborted) throw new SetupAbortError();
-    // The step entry is a stable park point: render the last shown view (or the
-    // working snapshot) while the external event is awaited.
-    this.#setState({ status: "presenting", view: this.#lastView ?? this.#workingView });
-    this.#park();
-    try {
-      return await raceAbort(this.#abort.signal, fn);
-    } finally {
-      // Off the park whether the step answered or threw: the setup runs on.
-      this.#parked = false;
-    }
-  }
-
-  #terminate(state: SetupState): void {
-    if (this.#terminal) return;
-    this.#setState(state);
-    this.#terminal = true;
-    this.#park();
+  /** Park at a step while its `fn` runs. A cancel interrupts the step even
+   *  where `fn` ignores its signal. */
+  #step<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.#cancelled) return Promise.reject(new SetupAbortError());
+    this.#show(this.#lastView ?? this.#workingView, true);
+    const unpark = Effect.sync(() => {
+      if (!this.#now.terminal) this.#set({ parked: false });
+    });
+    // The step's failure comes back as a value: a fiber set keeps its first
+    // failed fiber's error for as long as the set lives.
+    const settled = Effect.promise((signal) =>
+      // A `fn` that throws before it returns a promise fails the step too.
+      new Promise<T>((resolve) => resolve(fn(signal))).then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      ),
+    );
+    return this.#fork(Effect.ensuring(settled, unpark)).then(
+      (result) => {
+        if (result.ok) return result.value;
+        throw result.error;
+      },
+      () => {
+        throw new SetupAbortError();
+      },
+    );
   }
 
   /** A setup that has ended shows nothing more. */
-  #setState(state: SetupState): void {
-    if (this.#terminal) return;
-    this.#state = state;
+  #terminate(state: SetupState): void {
+    if (this.#now.terminal) return;
+    this.#set({ state, parked: true, terminal: true });
   }
-
-  /** Notify every waiter registered for the next park (a stable-state boundary:
-   *  a verb suspension, a `ctx.step` entry, or a terminal state). */
-  #park(): void {
-    this.#parked = true;
-    const waiters = this.#parkWaiters;
-    this.#parkWaiters = [];
-    for (const wake of waiters) wake();
-  }
-
-  #nextPark(): Promise<void> {
-    return new Promise<void>((resolve) => this.#parkWaiters.push(resolve));
-  }
-}
-
-/** Race a possibly-uncancellable `fn` against the abort signal. The `fn` gets
- *  the signal (so a cooperative wait cancels cleanly), and the runtime also
- *  rejects on abort even if `fn` ignores it — the setup never hangs on a
- *  builder that forgets to honor the signal. */
-function raceAbort<T>(signal: AbortSignal, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  if (signal.aborted) return Promise.reject(new SetupAbortError());
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => reject(new SetupAbortError());
-    signal.addEventListener("abort", onAbort, { once: true });
-    fn(signal).then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (err) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(err);
-      },
-    );
-  });
 }
 
 function errorMessage(err: unknown): string {

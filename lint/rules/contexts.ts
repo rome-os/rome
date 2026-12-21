@@ -189,17 +189,6 @@ export const contextEntryRules: ImportRule[] = [
       !imp.from.startsWith("test/"),
   },
   {
-    name: "effect-stays-in-connections",
-    description:
-      "Only Connections uses Effect, and only behind connections/index.ts, so no file outside connections/ imports effect or an @effect/ package, Composio's in composio/ included. Tracked in rome-os/rome#3802.",
-    rejects: (imp) =>
-      imp.kind === "package" &&
-      (imp.specifier === "effect" ||
-        imp.specifier.startsWith("effect/") ||
-        imp.specifier.startsWith("@effect/")) &&
-      !imp.from.startsWith("connections/"),
-  },
-  {
     name: "channel-message-built-in-one-place",
     description:
       "What an app receives is built from a connection's Message at one point, so only chats/connected-accounts/connection-ports.ts imports channel-message.ts. Tests and the test kit in test/ may convert too.",

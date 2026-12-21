@@ -159,6 +159,10 @@ data class ChatSession(
     val running: Boolean? = null,
     /** The chat waits on the guardian (a question or an approval) and no turn runs. */
     val awaitingGuardian: Boolean? = null,
+    val kind: String? = null,
+    val agentName: String? = null,
+    val triggerKind: String? = null,
+    val archivedAt: String? = null,
     /** The chat's read mark: an ISO time, or null when it was never read. */
     val lastSeenActivityAt: String? = null,
     /** Whether it follows the default provider; absent from an older server. */
@@ -166,6 +170,14 @@ data class ChatSession(
     /** The model it is pinned to while it does not follow the default. */
     val pinnedModel: PinnedModel? = null,
 ) {
+    /** Older servers omit the kind. Use the same fallback as the iOS drawer. */
+    fun chatKind(mainId: String?): String = kind ?: when {
+        triggerKind == "concierge" -> "task"
+        id == mainId || id == "concierge" -> "main"
+        agentName == "core:concierge" -> "topic"
+        else -> "other"
+    }
+
     /**
      * What a chat that does not follow the default is pinned to, and who pinned it
      * (docs/domains/agents.md#pinned-chat): `owner` (a pick in the model menu) or `kept`.
@@ -652,3 +664,13 @@ data class ChatShareLink(
     /** The chat's name now; the main Chat's is "Chat". */
     val chatName: String? = null,
 )
+
+/**
+ * One hit of `GET /chat/sessions/search`: a chat and its newest message that holds every word
+ * of the search. The server answers one hit per chat, newest first.
+ */
+@Serializable
+data class SearchHit(val session: ChatSession, val message: Snippet) {
+    @Serializable
+    data class Snippet(val id: String, val role: String = "", val snippet: String = "", val createdAt: String? = null)
+}

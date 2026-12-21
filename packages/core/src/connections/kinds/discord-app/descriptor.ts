@@ -235,30 +235,52 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
 
           // Each start tells the Worker where this instance's mailbox is now.
           // The Worker keeps the key across connects, and makes a new one only
-          // after it forgot this instance (a disconnect, or its daily check),
-          // which the grant then keeps. A failure keeps the stored key, which
-          // still checks what the mailbox holds.
+          // after it forgot this instance (a disconnect, or its daily check).
+          // The newest key this grant was given is kept as the capability's
+          // own state, and only as a cache: the Worker gives it again on the
+          // next start, so a save that fails loses nothing. A failure to
+          // reach the Worker keeps the newest key known, which still checks
+          // what the mailbox holds.
+          const use = (next: DiscordAppMaterial) => {
+            if (next.depositKey === depositKey && next.botId === botId) return false;
+            ({ depositKey, botId, botUsername } = next);
+            adapter = makeAdapter();
+            return true;
+          };
+          const useCached = async () => {
+            const cached = await kit.privateState
+              .load()
+              .then((state) => (state ? materialOf(state) : null))
+              .catch(() => null);
+            if (cached) use(cached);
+          };
+          // Ended by stop: nothing is asked after it, and a late answer is
+          // dropped.
+          const life = new AbortController();
           const refresh = async () => {
             const depositUrl = await deps.depositUrl();
-            if (!depositUrl) return;
+            if (!depositUrl || life.signal.aborted) return;
             try {
-              const connected = await deps.cloud.connect(depositUrl);
-              if (connected.depositKey === depositKey && connected.botId === botId) return;
-              await kit.persist({
+              const connected = await deps.cloud.connect(depositUrl, life.signal);
+              if (life.signal.aborted) return;
+              const next: DiscordAppMaterial = {
                 depositKey: connected.depositKey,
                 botId: connected.botId,
                 botUsername: connected.botUsername,
-              } satisfies DiscordAppMaterial);
-              depositKey = connected.depositKey;
-              botId = connected.botId;
-              botUsername = connected.botUsername;
-              adapter = makeAdapter();
+              };
+              if (!use(next)) return;
+              void kit.privateState.save(next).catch((error: unknown) => {
+                log.warn("could not keep the new Discord key; the next start asks again", {
+                  error: describe(error),
+                });
+              });
             } catch (error) {
+              if (life.signal.aborted) return;
               if (isDiscordAppCredentialError(error)) {
                 fault?.(new CredentialRejected({ grant: "bot", cause: error }));
                 return;
               }
-              log.warn("discord connect on start failed; keeping the stored key", {
+              log.warn("discord connect on start failed; keeping the newest key known", {
                 error: describe(error),
               });
             }
@@ -311,17 +333,24 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             // delivered by Connections (connections/mailbox.ts).
             start(_deliver, onFault): void {
               fault = onFault;
-              unregister = kit.registerMailboxReader(async (request) =>
-                adapter.read(
+              // A frame read before the kept key is known would be checked
+              // with an older one; the Worker's answer is not waited for.
+              const cached = useCached();
+              unregister = kit.registerMailboxReader(async (request) => {
+                await cached;
+                return adapter.read(
                   request.body ?? new Uint8Array(0),
                   headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
-                ),
-              );
-              void refresh().then(readBindings);
+                );
+              });
+              void cached
+                .then(refresh)
+                .then(() => (life.signal.aborted ? undefined : readBindings()));
               rereading = setInterval(() => void readBindings(), SERVERS_REREAD_MS);
               rereading.unref?.();
             },
             stop() {
+              life.abort();
               if (rereading) clearInterval(rereading);
               rereading = null;
               unregister?.();

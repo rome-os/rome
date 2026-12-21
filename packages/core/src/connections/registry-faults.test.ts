@@ -728,51 +728,55 @@ describe("registry faults", () => {
       expect(sleep.durations).toEqual([100, 100]);
     });
 
-    // Regression: write-through custody must survive a bare backoff rebuild.
-    // kit.persist replaces the live credential in place without an epoch
-    // rebuild; a subsequent Disconnected rebuild must reconstruct the instance
-    // with the POST-persist material, not the material frozen at build time.
-    it("Disconnected rebuild after kit.persist uses the persisted (rotated) material", async () => {
+    it("rebuilds no dropped connection once Rome stops", async () => {
       const ledger = makeLedger();
-      const sleep = makeRecordingSleep();
+      let wake = () => {};
       const registry = new ConnectionRegistry({
         repository: ledger,
-        sleep: sleep.fn,
+        sleep: () =>
+          new Promise<void>((resolve) => {
+            wake = resolve;
+          }),
         backoff: { baseMs: 1, maxMs: 1 },
       });
-
-      // Capture the kit handed to build() so we can drive kit.persist directly.
-      let capturedKit: import("./types.js").RuntimeKit | null = null;
-      const fx = makePasteTalk();
-      const originalBuild = fx.descriptor.capabilities.talker!.build;
-      fx.descriptor.capabilities.talker = {
-        ...fx.descriptor.capabilities.talker!,
-        build(cred, kit) {
-          capturedKit = kit;
-          return originalBuild(cred, kit);
+      // A connection whose transport takes its time to stop, stopped first.
+      let drained = () => {};
+      const slow = makePasteTalk();
+      const slowDescriptor = { ...slow.descriptor, connectionKind: "fake-slow" };
+      const build = slow.descriptor.capabilities.talker!.build;
+      slowDescriptor.capabilities = {
+        talker: {
+          ...slow.descriptor.capabilities.talker!,
+          build(cred, kit) {
+            const talker = build(cred, kit);
+            return {
+              ...talker,
+              stop: () =>
+                new Promise<void>((resolve) => {
+                  drained = resolve;
+                }),
+            };
+          },
         },
       };
+      registry.register(slowDescriptor);
+      const first = await registry.connect("fake-slow");
+      await registry.giveGrant(first.connectionKind, first.id, "bot", slow.validCredential());
+      const fx = makePasteTalk();
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
-      expect(capturedKit).not.toBeNull();
-
-      const instance0 = fx.talkerFactory.instances.at(-1);
-      if (!instance0) throw new Error("instance0 not built");
-
-      // Write-through custody: rotate the material in place. No rebuild yet.
-      await capturedKit!.persist({ token: "rotated-token" });
-      expect(fx.talkerFactory.instances.length).toBe(1); // no rebuild on persist
-
-      // Now a Disconnected fault forces a backoff rebuild.
-      instance0.state.fault?.(new Disconnected());
+      fx.talkerFactory.instances[0]!.state.fault?.(new Disconnected());
       await flush();
 
-      const instance1 = fx.talkerFactory.instances.at(-1);
-      if (!instance1) throw new Error("instance1 not built");
-      expect(instance1).not.toBe(instance0);
-      // The rebuilt instance must see the ROTATED material, not "fake-bot-token".
-      expect(instance1.state.starts[0]?.cred.material).toEqual({ token: "rotated-token" });
+      // The dropped connection's wait ends while Rome stops the first one.
+      const stopping = registry.stopAll();
+      wake();
+      await flush();
+      drained();
+      await stopping;
+
+      expect(fx.talkerFactory.instances).toHaveLength(1);
     });
   });
 

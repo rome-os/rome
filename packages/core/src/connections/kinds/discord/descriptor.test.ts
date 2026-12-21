@@ -140,7 +140,7 @@ function buildTalker(startError: unknown = null): {
   const desc = makeDiscordDescriptor(deps);
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "discord-test",
-    persist: async () => {},
+    privateState: { load: async () => null, save: async () => {} },
     registerMailboxReader: () => () => {},
     registerIngress: () => () => {},
   });
@@ -209,7 +209,7 @@ describe("discord descriptor shape", () => {
     const desc = makeDiscordDescriptor({ ...deps, commandsOf });
     desc.capabilities.talker!.build(validCred(), {
       connectionId: "discord-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
@@ -415,7 +415,7 @@ describe("discord descriptor shape", () => {
     const desc = makeDiscordDescriptor(deps);
     const actor = desc.capabilities.actor!.build(validCred(), {
       connectionId: "discord-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
@@ -441,7 +441,7 @@ describe("discord descriptor shape", () => {
     };
     const actor = makeDiscordDescriptor(deps).capabilities.actor!.build(validCred(), {
       connectionId: "discord-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
@@ -469,7 +469,7 @@ describe("discord inbound delivery", () => {
     const desc = makeDiscordDescriptor(deps);
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "discord-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
