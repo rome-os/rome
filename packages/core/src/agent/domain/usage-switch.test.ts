@@ -105,3 +105,19 @@ it("switches from Sonnet to the newest Opus the login can run", () => {
   expect(target("claude-opus-5-6[1m]")?.selectionId).toBe("anthropic/claude-opus-5-5[1m]");
   expect(target("claude-opus-5-6[1m]", "claude-opus-5-5[1m]")).toBeNull();
 });
+
+it("retries a refused Opus on another Opus before Sonnet, but not for a capacity limit", () => {
+  const opus = "claude-opus-5-6[1m]";
+  const previous = "claude-opus-5-5[1m]";
+  const target = (...modelsDenied: string[]) =>
+    sameProviderTarget(
+      { anthropic: available({ loggedIn: true, modelsDenied }) },
+      "anthropic",
+      opus,
+    )?.selectionId;
+  expect(target()).toBe("anthropic/claude-sonnet-5-5");
+  expect(target(opus)).toBe("anthropic/claude-opus-5-5[1m]");
+  expect(target(opus, "claude-sonnet-5-5")).toBe("anthropic/claude-opus-5-5[1m]");
+  expect(target(opus, previous)).toBe("anthropic/claude-sonnet-5-5");
+  expect(target(opus, previous, "claude-sonnet-5-5")).toBeUndefined();
+});

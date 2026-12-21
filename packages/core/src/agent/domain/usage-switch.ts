@@ -68,11 +68,13 @@ export function sameProviderTarget(
   )
     return null;
   if (from === "anthropic") {
-    const candidates: readonly ModelSelectionId[] = /sonnet/.test(model)
-      ? CLAUDE_OPUS_SELECTIONS
-      : /opus|fable|haiku/.test(model)
-        ? ["anthropic/claude-sonnet-5-5"]
-        : [];
+    let candidates: readonly ModelSelectionId[];
+    if (/sonnet/.test(model)) candidates = CLAUDE_OPUS_SELECTIONS;
+    else if (/opus/.test(model) && !accountAllowsModel(source.account, model)) {
+      // A refusal rules out one version. A capacity limit moves off Opus.
+      candidates = [...CLAUDE_OPUS_SELECTIONS, "anthropic/claude-sonnet-5-5"];
+    } else if (/opus|fable|haiku/.test(model)) candidates = ["anthropic/claude-sonnet-5-5"];
+    else return null;
     const selectionId = candidates.find((id) =>
       accountAllowsModel(source.account, MODEL_SELECTIONS[id].model),
     );
