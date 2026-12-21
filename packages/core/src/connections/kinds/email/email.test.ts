@@ -1,8 +1,9 @@
 import { createHmac } from "node:crypto";
+import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import { EmailAdapter, type EmailInboxCoordinates } from "./email.js";
@@ -611,8 +612,15 @@ describe("EmailAdapter inbound attachments", () => {
     expect(provider.getAttachment).toHaveBeenCalledWith("msg_1", "att_1");
     expect(fetchMock).toHaveBeenCalledWith("https://files.example/presigned", expect.anything());
     expect(saved[0].localPath).toBeTruthy();
-    // Saved under the same channel/conversation/message path as before.
-    expect(saved[0].localPath).toContain(join("channel-attachments", "email", "t1", "msg_1"));
+    // Saved under the channel, the chat's own folder and the message.
+    expect(saved[0].localPath).toContain(
+      join(
+        "channel-attachments",
+        "email",
+        basename(chatAttachmentDirectory("email", "t1")),
+        "msg_1",
+      ),
+    );
 
     rs.unstubAllGlobals();
   });

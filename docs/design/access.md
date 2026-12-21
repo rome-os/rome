@@ -126,7 +126,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 
 - **A limited dashboard turn can still show a routine draft.** The draft shows before the refusal of its call is read, and nothing turns on until a person presses its button.
 
-- **Files saved before the upgrade in a folder two chats shared stay readable from both.** Only a chat whose id the path changes, such as a Telegram group's `-100…`, moves to a folder of its own, so a limited turn in a chat whose id is those digits may read the group's older files.
+- **A file sent to one of several Telegram bots is saved under the `telegram` channel.** A limited turn on a second bot cannot read the files sent to it, and one on the first bot can read the second's from the same chat.
 
 - **A team message that waits behind an outside event's turn rides that turn's restart.** A restart while it waits replays it in the event's continuation, with limited tools, before its own turn starts.
 

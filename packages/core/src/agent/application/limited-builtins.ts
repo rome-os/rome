@@ -8,9 +8,10 @@ import { isAbsolute, relative, resolve } from "node:path";
 
 /**
  * Builtins that reach nothing of this Rome's: they run in any turn. Claude
- * loads Rome's own tools through ToolSearch, and each is checked when called.
+ * loads Rome's own tools through ToolSearch, and each is checked when called,
+ * and hands a turn's answer in an output schema back through StructuredOutput.
  */
-const OPEN_BUILTINS = new Set(["WebSearch", "TodoWrite", "ToolSearch"]);
+const OPEN_BUILTINS = new Set(["WebSearch", "TodoWrite", "ToolSearch", "StructuredOutput"]);
 
 /** What the policy needs to know of where the turn runs. */
 export interface LimitedBuiltinsContext {

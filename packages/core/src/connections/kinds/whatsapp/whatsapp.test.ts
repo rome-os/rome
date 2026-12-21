@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { WhatsAppAdapter } from "./whatsapp.js";
 import * as firstUseModule from "../../../lib/require-on-first-use.js" with {
@@ -778,9 +779,14 @@ describe("WhatsAppAdapter", () => {
 
       expect(mockDownloadMediaMessage).toHaveBeenCalledWith(raw, "stream", {});
       expect(attachments[0].localPath).toBeTruthy();
-      // Saved under the same channel/conversation/message path as before.
+      // Saved under the channel, the chat's own folder and the message.
       expect(attachments[0].localPath).toContain(
-        join("channel-attachments", "whatsapp", "1234567890@s.whatsapp.net", "wa-msg-001"),
+        join(
+          "channel-attachments",
+          "whatsapp",
+          basename(chatAttachmentDirectory("whatsapp", "1234567890@s.whatsapp.net")),
+          "wa-msg-001",
+        ),
       );
       await expect(readFile(attachments[0].localPath!)).resolves.toEqual(Buffer.from("image-data"));
     });

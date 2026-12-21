@@ -194,7 +194,8 @@ describe("attachment file sanitization", () => {
     const group = chatAttachmentDirectory("telegram", "-100555");
     const other = chatAttachmentDirectory("telegram", "100555");
     expect(group).not.toBe(other);
-    expect(basename(other)).toBe("100555");
+    // No chat's folder is the bare id two chats once shared.
+    expect(basename(other)).toMatch(/^100555~[0-9a-f]{12}$/);
     expect(basename(group)).toMatch(/^100555~[0-9a-f]{12}$/);
   });
 

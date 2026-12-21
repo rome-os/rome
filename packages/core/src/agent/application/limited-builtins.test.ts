@@ -51,6 +51,8 @@ describe("the builtins of a turn with limited tools", () => {
     expect(await refusal("TodoWrite", { todos: [] })).toBeNull();
     // Claude loads Rome's own deferred tools through it; each is checked when called.
     expect(await refusal("ToolSearch", { query: "say" })).toBeNull();
+    // A turn with an output schema, such as the Concierge's triage, answers through it.
+    expect(await refusal("StructuredOutput", { decision: "important" })).toBeNull();
   });
 
   it("reads a file sent in its own chat, and nothing outside it", async () => {

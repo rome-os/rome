@@ -250,14 +250,12 @@ export function chatAttachmentDirectory(channel: string, chatId: string): string
 
 /**
  * `value` as one path segment no other value shares, since a turn with
- * limited tools reads only its own chat's folder (docs/design/access.md). A
- * value the sanitizer changed, such as a Telegram group's `-100…` id, gets a
- * hash of itself appended.
+ * limited tools reads only its own chat's folder (docs/design/access.md): the
+ * sanitized value with a hash of itself appended. No folder saved before it,
+ * which two chats could share, is ever a chat's folder now.
  */
 function uniquePathSegment(value: string): string {
-  const safe = safePathSegment(value);
-  if (safe === value) return safe;
-  return `${safe}~${createHash("sha256").update(value).digest("hex").slice(0, 12)}`;
+  return `${safePathSegment(value)}~${createHash("sha256").update(value).digest("hex").slice(0, 12)}`;
 }
 
 export async function saveIncomingAttachmentPayloads(

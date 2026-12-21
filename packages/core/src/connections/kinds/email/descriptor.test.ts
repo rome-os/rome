@@ -10,11 +10,12 @@
 //      leaves the inbox grant and the connection as they were.
 
 import type { ChannelMessage } from "@rome-os/app-runtime";
+import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { createHmac } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type {
   MailProvider,
@@ -412,7 +413,14 @@ describe("email inbound delivery", () => {
     const saved = await h.talker.inboundMedia!.materialize(h.delivered[0]);
 
     expect(getAttachment).toHaveBeenCalledWith("msg_1", "att_1");
-    expect(saved[0].localPath).toContain(join("channel-attachments", "email", "t1", "msg_1"));
+    expect(saved[0].localPath).toContain(
+      join(
+        "channel-attachments",
+        "email",
+        basename(chatAttachmentDirectory("email", "t1")),
+        "msg_1",
+      ),
+    );
   });
 
   it("returns the attachments unchanged for a message it never ingested", async () => {
