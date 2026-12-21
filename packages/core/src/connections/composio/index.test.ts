@@ -162,6 +162,14 @@ describe("core:composio", () => {
     expect(registered?.config.visibility).toBe("explicit");
   });
 
+  it("keeps the deposit secret out of the action history, in main and in a worker", () => {
+    const registered: Action[] = [];
+    const register = (a: Action) => void registered.push(a);
+    registerComposioAction({ register }, fakeGateway().composio);
+    registerComposioActionProxy({ register }, async () => ({ status: "ok" }));
+    for (const a of registered) expect(a.config).toMatchObject({ secretArgs: ["depositSecret"] });
+  });
+
   it("connects a service the Connector offers though Settings does not, such as Notion", async () => {
     const { run, calls } = action([]);
     expect(await run({ op: "connect", toolkit: "notion" })).toMatchObject({
