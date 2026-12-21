@@ -8,8 +8,9 @@ final class OutputsTabTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// Launches the demo and opens the main chat's Outputs tab.
     @MainActor
-    func testTheOutputsTabListsEveryRowAndScrolls() {
+    private func openOutputs() -> XCUIApplication {
         let app = XCUIApplication.forUITests()
         app.launchEnvironment["ROME_DEMO"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
@@ -28,6 +29,12 @@ final class OutputsTabTests: XCTestCase {
         XCTAssertTrue(outputs.exists, "the menu never showed Outputs")
         outputs.tap()
         XCTAssertTrue(app.staticTexts["Hotel.jpg"].waitForExistence(timeout: 15))
+        return app
+    }
+
+    @MainActor
+    func testTheOutputsTabListsEveryRowAndScrolls() {
+        let app = openOutputs()
         // Thumbnails load as their rows show.
         sleep(2)
         keep("outputs-top")
@@ -42,6 +49,21 @@ final class OutputsTabTests: XCTestCase {
         }
         XCTAssertTrue(app.staticTexts["Hotel.jpg"].isHittable)
         keep("outputs-back-at-top")
+    }
+
+    /// A picture opens among the list's pictures (Hotel, Route map, Kitchen),
+    /// and a swipe sideways shows the next without closing the viewer.
+    @MainActor
+    func testAPictureSwipesToTheNextOne() {
+        let app = openOutputs()
+        app.staticTexts["Hotel.jpg"].tap()
+        let pages = app.pageIndicators.firstMatch
+        XCTAssertTrue(pages.waitForExistence(timeout: 10), "the viewer did not open:\n\(app.debugDescription)")
+        XCTAssertEqual(pages.value as? String, "page 1 of 3")
+        app.swipeLeft()
+        let next = expectation(for: NSPredicate(format: "value == %@", "page 2 of 3"), evaluatedWith: pages)
+        wait(for: [next], timeout: 10)
+        keep("outputs-viewer-second-picture")
     }
 
     @MainActor
