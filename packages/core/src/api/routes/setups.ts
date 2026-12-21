@@ -80,7 +80,8 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const source = sourceOwning(connectionSourcesOf(deps), idOrKind);
     if (!source) return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
     const body = await c.req
-      .json<{ force?: unknown; returnOrigin?: unknown; chatId?: unknown }>()
+      .json<{ force?: unknown; returnOrigin?: unknown; chatId?: unknown } | null>()
+      .then((parsed) => parsed ?? {})
       .catch(() => ({}) as { force?: unknown; returnOrigin?: unknown; chatId?: unknown });
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);

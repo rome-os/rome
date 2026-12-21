@@ -90,6 +90,20 @@ describe("Composio services on the Connections routes", () => {
     expect(calls).toEqual(["GET /v1/connections", "POST /v1/connections"]);
   });
 
+  it("starts one when the request body is JSON null", async () => {
+    const { app } = makeApp((method) =>
+      method === "GET"
+        ? { accounts: [] }
+        : { redirectUrl: "https://connect.composio.dev/link/abc" },
+    );
+    const res = await app.request("/connections/composio%3Alinear/start", {
+      method: "POST",
+      headers: { ...SAME_ORIGIN, "content-type": "application/json" },
+      body: "null",
+    });
+    expect(res.status).toBe(200);
+  });
+
   it("refuses to start one while Rome Cloud is not linked, and one it does not offer", async () => {
     const unlinked = await makeApp(() => {
       throw new RomeCloudUnlinkedError();
