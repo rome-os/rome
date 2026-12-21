@@ -25,7 +25,8 @@ function stream(): Stream {
 /** Global git config as the mocked `git config --global` sees it. */
 let gitConfig: Map<string, string>;
 
-function mockGhSuccess() {
+/** `failing` names a `gh auth` subcommand that exits 1. */
+function mockGhSuccess(failing?: string) {
   childProcess.spawn.mockImplementation((command: string, args: string[]) => {
     const child = new EventEmitter() as EventEmitter & {
       stdout: Stream;
@@ -38,7 +39,9 @@ function mockGhSuccess() {
     child.stdin = { end: rs.fn() };
     child.kill = rs.fn();
     let code = 0;
-    if (command === "git" && args.includes("--get")) {
+    if (command === "gh" && args[1] === failing) {
+      code = 1;
+    } else if (command === "git" && args.includes("--get")) {
       const value = gitConfig.get(args[args.length - 1]);
       if (value === undefined) code = 1;
       else queueMicrotask(() => child.stdout.emit("data", `${value}\n`));
@@ -208,6 +211,18 @@ describe("github shell integration", () => {
     );
 
     expect(childProcess.spawn.mock.calls.some(([command]) => command === "git")).toBe(false);
+  });
+
+  it("logs gh out when it cannot log in with the new token", async () => {
+    mockGhSuccess("login");
+
+    await syncGithubShellIntegrationForProvider("github", { accessToken: "gho_b" }, {});
+
+    expect(childProcess.spawn).toHaveBeenCalledWith(
+      "gh",
+      ["auth", "logout", "--hostname", "github.com"],
+      expect.anything(),
+    );
   });
 
   it.each(["github", "github_app"] as const)("logs gh out on %s disconnect", async (provider) => {

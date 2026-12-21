@@ -110,13 +110,16 @@ async function clearPersistentGithubCliAuth(): Promise<void> {
   await runCli("gh", ["auth", "logout", "--hostname", "github.com"]);
 }
 
+/** A failed login logs gh out, so gh and git never act as an account the
+ *  token file no longer holds. */
 async function tryConfigurePersistentGithubCliAuth(accessToken: string): Promise<void> {
   try {
     await configurePersistentGithubCliAuth(accessToken);
   } catch (error) {
-    log.warn("failed to persist GitHub CLI auth", {
+    log.warn("failed to persist GitHub CLI auth; logging gh out", {
       error: error instanceof Error ? error.message : String(error),
     });
+    await tryClearPersistentGithubCliAuth();
   }
 }
 

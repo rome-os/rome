@@ -272,7 +272,7 @@ export class ConnectionRegistry {
   async load(options: { deferCapabilities?: boolean } = {}): Promise<void> {
     this.capabilityActivationPaused = options.deferCapabilities ?? false;
     const stored = await this.store.all();
-    void this.store.restore();
+    void this.store.restore(this.descriptors.keys());
     for (const rec of stored) {
       const registered = this.descriptors.get(rec.connectionKind);
       if (!registered) {

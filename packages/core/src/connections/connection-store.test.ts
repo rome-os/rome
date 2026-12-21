@@ -164,6 +164,23 @@ describe("ConnectionStore", () => {
     }
   });
 
+  it("clears at load the copies a stop left after the last disconnect", async () => {
+    const db = createTestDb();
+    try {
+      const custody = makeCustodyRecorder();
+      const registry = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(db.db),
+      });
+      registry.register({ ...makePasteTalk().descriptor, custody });
+      await registry.load();
+      await registry.getRepository().settled();
+
+      expect(custody.clears).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+
   it("writes the copies again from the store at load", async () => {
     const db = createTestDb();
     try {

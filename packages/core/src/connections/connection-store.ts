@@ -105,10 +105,11 @@ export class ConnectionStore implements ConnectionsRepository {
     if (!copied) await this.follow(new Set([saved.connectionKind]));
   }
 
-  /** Writes every kind's copies from what is kept, as boot does once the
-   *  process's own files are gone. */
-  restore(): Promise<void> {
-    return this.follow(new Set([...this.seen.values()].map((c) => c.kind)));
+  /** Brings the copies of every kind in `kinds` in step with what is kept,
+   *  as boot does: written again where a restart wiped them, cleared where a
+   *  stop came between a save and its copies. */
+  restore(kinds: Iterable<string>): Promise<void> {
+    return this.follow(new Set(kinds));
   }
 
   /** Settles once every copy asked for so far is written or cleared. */
