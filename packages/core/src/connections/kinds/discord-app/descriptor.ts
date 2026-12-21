@@ -247,12 +247,14 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             adapter = makeAdapter();
             return true;
           };
-          const refresh = async () => {
+          const useCached = async () => {
             const cached = await kit.privateState
               .load()
               .then((state) => (state ? materialOf(state) : null))
               .catch(() => null);
             if (cached) use(cached);
+          };
+          const refresh = async () => {
             const depositUrl = await deps.depositUrl();
             if (!depositUrl) return;
             try {
@@ -326,13 +328,17 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             // delivered by Connections (connections/mailbox.ts).
             start(_deliver, onFault): void {
               fault = onFault;
-              unregister = kit.registerMailboxReader(async (request) =>
-                adapter.read(
+              // A frame read before the kept key is known would be checked
+              // with an older one; the Worker's answer is not waited for.
+              const cached = useCached();
+              unregister = kit.registerMailboxReader(async (request) => {
+                await cached;
+                return adapter.read(
                   request.body ?? new Uint8Array(0),
                   headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
-                ),
-              );
-              void refresh().then(readBindings);
+                );
+              });
+              void cached.then(refresh).then(readBindings);
               rereading = setInterval(() => void readBindings(), SERVERS_REREAD_MS);
               rereading.unref?.();
             },

@@ -380,8 +380,9 @@ export interface MailboxContents {
  *  holds nothing Rome can read, else what it holds (design issue #3322, D15). */
 export type MailboxRead = "not_mine" | "rejected" | MailboxContents;
 
-/** A capability's own state, kept beside its grant. A capability that keeps
- *  one awaits its last save in stop(). */
+/** A capability's own state, kept beside its grant: one per grant, which
+ *  today only a talker keeps (WhatsApp's, Slack's and Discord's apps'). A
+ *  capability that keeps one awaits its last save in stop(). */
 export interface PrivateState {
   /** What was last saved, or null. */
   load(): Promise<SecretRecord | null>;

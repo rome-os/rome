@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it, rs } from "@rstest/core";
 import { CredentialRejected } from "../../errors.js";
 import type { MailboxDelivery, MailboxRead, RuntimeKit, Talker } from "../../types.js";
@@ -224,6 +225,40 @@ describe("Rome's Discord bot connection", () => {
     expect(await reader?.(unsigned)).toBe("not_mine");
     await talker.stop();
     expect(reader).toBeUndefined();
+  });
+
+  it("checks the first request with the key it kept, without waiting for the Worker", async () => {
+    let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;
+    const kit = {
+      connectionId: "conn-1",
+      privateState: {
+        load: async () => ({ depositKey: "key-2", botId: "1", botUsername: "Rome" }),
+        save: async () => {},
+      },
+      registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
+        reader = read;
+        return () => {};
+      },
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({ connect: () => new Promise<never>(() => {}) }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    talker.start(
+      () => Promise.resolve(),
+      () => {},
+    );
+    const body = new TextEncoder().encode("{}");
+    const signature = createHmac("sha256", "key-2").update(body).digest("hex");
+    expect(await reader?.({ body, headers: { "x-rome-discord-signature": signature } })).not.toBe(
+      "not_mine",
+    );
+    await talker.stop();
   });
 
   it("needs adding to a server while it is bound nowhere, and works once it is in one", async () => {

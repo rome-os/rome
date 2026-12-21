@@ -400,12 +400,14 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
           // the Worker gives it again on the next start, so a save that fails
           // loses nothing. A failure to reach the Worker keeps the newest key
           // known, which still checks what the mailbox holds.
-          const refresh = async () => {
+          const useCached = async () => {
             const cached = await kit.privateState.load().catch(() => null);
             if (typeof cached?.depositKey === "string" && cached.depositKey) {
               depositKey = cached.depositKey;
               adapter.setDepositKey(depositKey);
             }
+          };
+          const refresh = async () => {
             const depositUrl = await deps.depositUrl();
             if (!depositUrl) return;
             try {
@@ -482,10 +484,16 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             start(_deliver, fault): void {
               faultSink = fault;
               adapter.start();
-              unregister = kit.registerMailboxReader((request) => adapter.read(request));
+              // A frame read before the kept key is known would be checked
+              // with an older one; Rome Cloud's answer is not waited for.
+              const cached = useCached();
+              unregister = kit.registerMailboxReader(async (request) => {
+                await cached;
+                return adapter.read(request);
+              });
               // Last, so the first frame the mailbox delivers finds the ingress.
               releaseMailbox = deps.claimMailbox?.() ?? null;
-              void refresh();
+              void cached.then(refresh);
             },
             stop() {
               unregister?.();

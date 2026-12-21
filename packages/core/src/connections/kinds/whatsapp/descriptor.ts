@@ -340,7 +340,7 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
             (auth ??= kit.privateState
               .load()
               .then((saved) =>
-                createWhatsAppAuthState(saved ? asSessionMaterial(saved) : material, (next) =>
+                createWhatsAppAuthState((saved && asSessionMaterial(saved)) ?? material, (next) =>
                   kit.privateState.save(next),
                 ),
               ));

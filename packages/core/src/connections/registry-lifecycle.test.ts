@@ -360,6 +360,37 @@ describe("Scenario 13 — a capability's own state", () => {
     }
   });
 
+  it("keeps it through a renewal of the same grant", async () => {
+    const { ledger, close } = makeLedger();
+    try {
+      const kits: RuntimeKit[] = [];
+      const { descriptor } = makeRenewableAct({ successCount: 1 });
+      const build = descriptor.capabilities.actor!.build.bind(descriptor.capabilities.actor!);
+      descriptor.capabilities.actor = {
+        ...descriptor.capabilities.actor!,
+        build(cred, kit) {
+          kits.push(kit);
+          return build(cred, kit);
+        },
+      };
+      const registry = new ConnectionRegistry({ repository: ledger });
+      registry.register(descriptor);
+      const conn = await registry.connect(descriptor.connectionKind);
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { token: "expiring" },
+        expiresAt: new Date(Date.now() + 1_000),
+      });
+      await kits[0]!.privateState.save({ session: "moved-on" });
+
+      await registry.renewExpiring(60_000);
+
+      expect(kits).toHaveLength(2);
+      expect(await kits[1]!.privateState.load()).toEqual({ session: "moved-on" });
+    } finally {
+      close();
+    }
+  });
+
   it("starts a new grant without it, whatever the last grant's capability saves late", async () => {
     const { ledger, close } = makeLedger();
     try {

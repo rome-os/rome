@@ -469,6 +469,28 @@ describe("the Slack app talker", () => {
     await talker?.stop();
   });
 
+  it("checks the first deposit with the key it kept, without waiting for Rome Cloud", async () => {
+    const c = cloud({ connect: rs.fn(() => new Promise<never>(() => {})) });
+    const k = kit({}, { depositKey: "key-2" });
+    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
+      { material: MATERIAL, expiresAt: "never" },
+      k.kit,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    const body = new TextEncoder().encode(
+      JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev4", event: {} }),
+    );
+    const read = await k.reader()?.({
+      headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-2") },
+      body,
+    });
+    expect(read).not.toBe("not_mine");
+    await talker?.stop();
+  });
+
   it("says a grant that held a Slack token on this Rome needs approving again (R15)", async () => {
     const c = cloud();
     const k = kit();
