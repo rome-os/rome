@@ -9,7 +9,7 @@ import type {
 import { IMAGE_THUMBNAIL_WIDTHS, imageThumbnailWidthOf } from "@rome/api-types/image-thumbnails";
 import { Hono } from "hono";
 import type { ChatOutputChanges } from "../../chats/outputs/changes.js";
-import { ChatOutputs } from "../../chats/outputs/chat-outputs.js";
+import { ChatOutputs, type OutputLiveLink } from "../../chats/outputs/chat-outputs.js";
 import { ChatOutputsRepository } from "../../chats/outputs/repository.js";
 import {
   fileIdentity,
@@ -24,7 +24,13 @@ import {
   type StoredAsset,
   storeAssetFromPath,
 } from "../../assets/store.js";
-import { newShareToken, removeSharedCopy, sharedFileSnapshot } from "../shared-files.js";
+import { sha256OfFile } from "../../lib/file-hash.js";
+import {
+  newShareToken,
+  parseSharedFile,
+  removeSharedCopy,
+  sharedFileSnapshot,
+} from "../shared-files.js";
 import { resolveWebchatProjectPath } from "../../webchat/projects.js";
 import { ownerOf } from "../../webchat/owner.js";
 import { isConciergeChat } from "../../webchat/privacy.js";
@@ -94,7 +100,18 @@ export function chatOutputsRoutes(
     messages: (id) => deps.webchatRepo.getMessages(id),
     changes: options.changes,
     backfillRetryMs: options.backfillRetryMs,
-    sharedKeys: (keys) => deps.webchatRepo.liveSharedFileKeys(keys),
+    sharedFiles: async (keys) => {
+      const links = new Map<string, OutputLiveLink>();
+      for (const link of await deps.webchatRepo.liveSharedFiles(keys)) {
+        const file = parseSharedFile(link.snapshot);
+        links.set(link.sourceKey, {
+          id: link.id,
+          size: file?.size ?? null,
+          sourceHash: file?.sourceHash ?? null,
+        });
+      }
+      return links;
+    },
   });
 
   /** The chat, and the task chats it started when it is a Concierge chat; null when it is gone. */
@@ -268,7 +285,9 @@ export function chatOutputsRoutes(
       if (error instanceof AssetSourceError) return refuse("missing");
       throw error;
     }
-    const snapshot = JSON.stringify(sharedFileSnapshot(copy, source.name));
+    // The copy's bytes, which the file is compared with to tell it changed.
+    const sourceHash = await sha256OfFile(copy.path);
+    const snapshot = JSON.stringify(sharedFileSnapshot(copy, source.name, sourceHash));
     const answer = (id: string, updated: boolean) =>
       c.json(
         { id, url: `/share/${id}`, title: source.name, updated } satisfies OutputShareResult,

@@ -4,57 +4,104 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/rome-confirm-dialog";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
-import { ChatApiError, shareOutput } from "@/lib/chat-api";
+import { ChatApiError, revokeShare, shareOutput } from "@/lib/chat-api";
 import { shareableOrigin } from "@/lib/shareable-origin";
 import { type ChatOutput, chatOutputsKey } from "./chat-outputs";
 
-/**
- * Copy share link for the outputs of chat `chatId`: asks first, then makes the
- * file's link, or gives the link it has a copy of the file as it is now, and
- * copies the link. Render `dialog` once beside the outputs.
- * docs/domains/chats.md#share-link
- */
-export function useOutputShare(chatId: string): {
+/** What an output's menu does with the file's share link. */
+export interface OutputShareActions {
+  /** Makes the file's link, after a question, and copies it. */
   share: (output: ChatOutput) => void;
-  dialog: ReactNode;
-} {
+  /** Copies the link the file has, leaving its copy as it is. */
+  copyLink: (output: ChatOutput) => void;
+  /** Gives the link a copy of the file as it is now, after a question, and copies it. */
+  update: (output: ChatOutput) => void;
+  /** Revokes the link, after a question. */
+  stop: (output: ChatOutput) => void;
+}
+
+/**
+ * The share link actions of the outputs of chat `chatId`. Render `dialog`
+ * once beside the outputs. docs/domains/chats.md#share-link
+ */
+export function useOutputShare(chatId: string): OutputShareActions & { dialog: ReactNode } {
   const { t } = useTranslation("chat");
   const { confirm, dialog } = useConfirm();
   const { copy } = useCopyFeedback();
   const queryClient = useQueryClient();
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: chatOutputsKey(chatId) });
 
-  const ask = (output: ChatOutput, update: boolean) => {
-    const name = output.name;
-    confirm(
-      {
-        title: t(update ? "outputs.share.updateTitle" : "outputs.share.title", { name }),
-        description: t(update ? "outputs.share.updateBody" : "outputs.share.body"),
-        confirmLabel: t(update ? "outputs.share.update" : "outputs.share.create"),
-        destructive: false,
-      },
-      () => void run(output, update),
-    );
-  };
-
-  const run = async (output: ChatOutput, update: boolean) => {
-    try {
-      const link = await shareOutput(chatId, output.id, update);
-      const url = `${shareableOrigin() ?? window.location.origin}${link.url}`;
-      if (await copy(url)) {
-        toast.success(t(update ? "outputs.share.updated" : "outputs.share.copied"), {
-          description: url,
-        });
-      } else {
-        toast.info(t("outputs.share.copyFailed"), { description: url, duration: Infinity });
-      }
-    } catch (error) {
-      // The file got a link since the list was read: ask before updating it.
-      if (error instanceof ChatApiError && error.status === 409 && !update) ask(output, true);
-      else toast.error(t("outputs.share.failed"));
-    } finally {
-      void queryClient.invalidateQueries({ queryKey: chatOutputsKey(chatId) });
+  const copyUrl = async (path: string, done: "copied" | "updated") => {
+    const url = `${shareableOrigin() ?? window.location.origin}${path}`;
+    if (await copy(url)) {
+      toast.success(t(`outputs.share.${done}`), { description: url });
+    } else {
+      toast.info(t("outputs.share.copyFailed"), { description: url, duration: Infinity });
     }
   };
 
-  return { share: (output) => ask(output, output.shared === true), dialog };
+  const post = async (output: ChatOutput, update: boolean) => {
+    try {
+      const link = await shareOutput(chatId, output.id, update);
+      await copyUrl(link.url, update ? "updated" : "copied");
+    } catch (error) {
+      // The file got a link since the list was read: copy that one as it is.
+      const conflict =
+        error instanceof ChatApiError && error.status === 409 && !update
+          ? (error.payload as { link?: { url?: unknown } } | null)?.link?.url
+          : undefined;
+      if (typeof conflict === "string") await copyUrl(conflict, "copied");
+      else toast.error(t("outputs.share.failed"));
+    } finally {
+      refresh();
+    }
+  };
+
+  const stopSharing = async (output: ChatOutput) => {
+    if (!output.share) return;
+    try {
+      await revokeShare(output.share.id);
+      toast.success(t("outputs.share.stopped"));
+    } catch {
+      toast.error(t("outputs.share.stopFailed"));
+    } finally {
+      refresh();
+    }
+  };
+
+  return {
+    share: (output) =>
+      confirm(
+        {
+          title: t("outputs.share.title", { name: output.name }),
+          description: t("outputs.share.body"),
+          confirmLabel: t("outputs.share.create"),
+          destructive: false,
+        },
+        () => void post(output, false),
+      ),
+    copyLink: (output) => {
+      if (output.share) void copyUrl(output.share.url, "copied");
+    },
+    update: (output) =>
+      confirm(
+        {
+          title: t("outputs.share.updateTitle", { name: output.name }),
+          description: t("outputs.share.updateBody"),
+          confirmLabel: t("outputs.share.update"),
+          destructive: false,
+        },
+        () => void post(output, true),
+      ),
+    stop: (output) =>
+      confirm(
+        {
+          title: t("outputs.share.stopTitle", { name: output.name }),
+          description: t("outputs.share.stopBody"),
+          confirmLabel: t("outputs.share.stop"),
+        },
+        () => void stopSharing(output),
+      ),
+    dialog,
+  };
 }

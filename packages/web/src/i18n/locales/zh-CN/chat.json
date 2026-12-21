@@ -957,18 +957,25 @@
     },
     "indexing": "还在查找更早的文件。",
     "share": {
-      "action": "复制分享链接",
+      "action": "分享",
+      "copyAction": "复制分享链接",
       "updateAction": "更新分享链接",
+      "stopAction": "停止分享",
       "title": "分享 {{name}}？",
       "body": "拿到链接的任何人都能免登录打开这个文件当前版本的副本。之后修改文件不会影响这份副本。",
-      "create": "复制链接",
+      "create": "分享并复制链接",
       "updateTitle": "更新 {{name}} 的分享副本？",
-      "updateBody": "会把对方看到的内容更新为当前版本。链接地址不变。",
+      "updateBody": "之前分享的快照已经过期：这个文件在分享后改过。更新后链接不变，打开看到的是最新版本。",
       "update": "更新并复制链接",
+      "stopTitle": "停止分享 {{name}}？",
+      "stopBody": "拿到链接的人都将无法再打开，副本也会删除。再次分享会生成新链接。",
+      "stop": "停止分享",
       "copied": "已复制链接",
       "updated": "已更新并复制链接",
       "copyFailed": "链接已生成，请从这里复制。",
-      "failed": "无法分享这个文件"
+      "failed": "无法分享这个文件",
+      "stopped": "已停止分享",
+      "stopFailed": "无法停止分享这个文件"
     }
   },
   "memoryFile": {

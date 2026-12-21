@@ -1,9 +1,11 @@
 import { http, HttpResponse } from "msw";
+import type { ChatOutputDto } from "@rome/api-types/chat-outputs";
 import { describeFile } from "@rome/api-types/file-kinds";
 import type { SharedFilePayload } from "@rome/api-types/shares";
 import type { ChatMessage, ChatSession } from "@/lib/chat-types";
 import type { SharedChatPayload } from "@/lib/chat-api";
-import { outputsOf, sharedOutputIds } from "./chat-outputs";
+import { CONCIERGE_CHAT_ID } from "@/hooks/use-concierge";
+import { outputShareLinks, outputsOf } from "./chat-outputs";
 
 // Share links, held in memory: a chat's selected turns, frozen at share time,
 // or one of its outputs, read back on `/share/:token`. Mirrors
@@ -50,6 +52,39 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
       share.payload.kind === "file" ? share.payload.contentUrl : `/share/${share.payload.id}`,
   });
 
+  /** Gives `output` a file link, or `existing` a new copy; answers the link's token. */
+  const shareFile = (chatId: string, output: ChatOutputDto, existing?: MockShare) => {
+    const id = existing?.payload.id ?? `mock-share-${nextToken++}`;
+    const described = describeFile(output.name);
+    shares.set(id, {
+      sessionId: existing?.sessionId ?? chatId,
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+      outputId: output.id,
+      payload: {
+        id,
+        kind: "file",
+        title: output.name,
+        file: {
+          name: output.name,
+          mimeType: described.mimeType,
+          fileKind: described.kind,
+          size: 48_213,
+          copiedAt: new Date().toISOString(),
+        },
+        contentUrl: output.contentUrl ?? "",
+      },
+    });
+    outputShareLinks.set(output.id, { id, stale: false });
+    return id;
+  };
+
+  // The demo's trip plan was shared, then changed, so its menu offers Update.
+  const plan = outputsOf(CONCIERGE_CHAT_ID).find((output) => output.id === "out-notes");
+  if (plan && !outputShareLinks.has(plan.id)) {
+    const id = shareFile(CONCIERGE_CHAT_ID, plan);
+    outputShareLinks.set(plan.id, { id, stale: true });
+  }
+
   return [
     http.post("/api/chat/sessions/:id/outputs/:outputId/share", async ({ params, request }) => {
       const chatId = String(params.id);
@@ -63,27 +98,7 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
         const link = { id: existing.payload.id, url: `/share/${existing.payload.id}` };
         return HttpResponse.json({ error: "Already shared", link }, { status: 409 });
       }
-      const id = existing?.payload.id ?? `mock-share-${nextToken++}`;
-      const described = describeFile(output.name);
-      shares.set(id, {
-        sessionId: existing?.sessionId ?? chatId,
-        createdAt: existing?.createdAt ?? new Date().toISOString(),
-        outputId: output.id,
-        payload: {
-          id,
-          kind: "file",
-          title: output.name,
-          file: {
-            name: output.name,
-            mimeType: described.mimeType,
-            fileKind: described.kind,
-            size: 48_213,
-            copiedAt: new Date().toISOString(),
-          },
-          contentUrl: output.contentUrl,
-        },
-      });
-      sharedOutputIds.add(output.id);
+      const id = shareFile(chatId, output, existing);
       return HttpResponse.json(
         { id, url: `/share/${id}`, title: output.name, updated: Boolean(existing) },
         { status: existing ? 200 : 201 },
@@ -121,7 +136,7 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
       const share = shares.get(String(params.shareId));
       if (!share) return HttpResponse.json({ error: "Share not found" }, { status: 404 });
       shares.delete(String(params.shareId));
-      if (share.outputId) sharedOutputIds.delete(share.outputId);
+      if (share.outputId) outputShareLinks.delete(share.outputId);
       return HttpResponse.json({ ok: true });
     }),
     http.get("/api/share/:token", ({ params }) => {

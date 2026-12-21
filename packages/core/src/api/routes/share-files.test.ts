@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
@@ -113,7 +121,10 @@ describe("File links", () => {
     expect(await file.text()).toBe("first draft");
     // A file link opens no project files.
     expect((await publicApp.request(`/share/${token}/projects/tree`)).status).toBe(404);
-    expect(await outputNamed("report.txt")).toMatchObject({ shareable: true, shared: true });
+    expect(await outputNamed("report.txt")).toMatchObject({
+      shareable: true,
+      share: { id: token, url: `/share/${token}`, stale: false },
+    });
   });
 
   it("keeps the copy when the file changes, and updates it only when asked", async () => {
@@ -135,6 +146,28 @@ describe("File links", () => {
     expect(copies()).not.toContain(firstCopy);
   });
 
+  it("tells the file changed since its copy by its bytes, not its modified time", async () => {
+    const token = await tokenOf(await share("report.txt"));
+    const stale = async () => (await outputNamed("report.txt")).share?.stale;
+    expect(await stale()).toBe(false);
+    // The same bytes written again, with a new modified time.
+    writeFileSync(report, "first draft");
+    utimesSync(report, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
+    expect(await stale()).toBe(false);
+    // Other bytes of the same size.
+    writeFileSync(report, "first DRAFT");
+    expect(await stale()).toBe(true);
+    await share("report.txt", { update: true });
+    expect(await stale()).toBe(false);
+    // A file that went keeps its link, which then has nothing to update to.
+    rmSync(report);
+    expect(await outputNamed("report.txt")).toMatchObject({
+      missing: true,
+      shareable: false,
+      share: { id: token, stale: false },
+    });
+  });
+
   it("lets a dashboard admin revoke a link the guardian made, and deletes its copy", async () => {
     const token = await tokenOf(await share("report.txt"));
     const revoked = await runWithSessionActor(admin, () =>
@@ -143,7 +176,7 @@ describe("File links", () => {
     expect(revoked.status).toBe(200);
     expect((await publicApp.request(`/share/${token}/file`)).status).toBe(404);
     expect(copies()).toEqual([]);
-    expect(await outputNamed("report.txt")).toMatchObject({ shared: false });
+    expect(await outputNamed("report.txt")).toMatchObject({ share: null });
     // Sharing it again makes a new link.
     const fresh = await share("report.txt");
     expect(fresh.status).toBe(201);

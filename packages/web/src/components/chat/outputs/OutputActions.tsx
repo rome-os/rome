@@ -1,4 +1,13 @@
-import { Copy, Download, Ellipsis, ExternalLink, Link2 } from "lucide-react";
+import {
+  Copy,
+  Download,
+  Ellipsis,
+  ExternalLink,
+  Link2,
+  Link2Off,
+  RefreshCw,
+  Share2,
+} from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -17,6 +26,7 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import type { ChatOutput } from "./chat-outputs";
+import type { OutputShareActions } from "./use-output-share";
 
 /**
  * The path Copy path writes for an output: its `/projects/<project>/<path>` or
@@ -41,19 +51,69 @@ export type OutputAction = {
 } & ({ onSelect: () => void } | { href: string; download?: string; newTab?: boolean });
 
 /**
+ * The share link entries of an output's menu: Share while the file has no
+ * link; once it has one, Copy share link, Update share link while the file
+ * differs from the link's copy, and Stop sharing. A file that moved or went
+ * keeps Copy share link and Stop sharing.
+ */
+function shareActions(
+  output: ChatOutput,
+  share: OutputShareActions,
+  t: (key: string) => string,
+): OutputAction[] {
+  if (!output.share) {
+    return output.shareable && !output.missing
+      ? [
+          {
+            key: "share",
+            label: t("outputs.share.action"),
+            icon: <Share2 />,
+            onSelect: () => share.share(output),
+          },
+        ]
+      : [];
+  }
+  const actions: OutputAction[] = [
+    {
+      key: "copy-share-link",
+      label: t("outputs.share.copyAction"),
+      icon: <Link2 />,
+      onSelect: () => share.copyLink(output),
+    },
+  ];
+  if (output.share.stale && output.shareable && !output.missing) {
+    actions.push({
+      key: "update-share-link",
+      label: t("outputs.share.updateAction"),
+      icon: <RefreshCw />,
+      onSelect: () => share.update(output),
+    });
+  }
+  actions.push({
+    key: "stop-sharing",
+    label: t("outputs.share.stopAction"),
+    icon: <Link2Off />,
+    onSelect: () => share.stop(output),
+  });
+  return actions;
+}
+
+/**
  * What the owner can do with an output from its row's menu and its header's:
- * copy its path, copy a share link, download it, and open a page in a tab of
- * its own. Nothing for an output that moved or went. `pageHref` is where a
- * page opens, or null; `onShare` shares the file, where it can be shared.
+ * copy its path, share it, download it, and open a page in a tab of its own.
+ * An output that moved or went offers only its share link, when it has one.
+ * `pageHref` is where a page opens, or null; `share` acts on the file's share
+ * link, where the menu offers it.
  */
 export function useOutputActions(
   output: ChatOutput,
   pageHref: string | null,
-  onShare?: (output: ChatOutput) => void,
+  share?: OutputShareActions,
 ): OutputAction[] {
   const { t } = useTranslation("chat");
   const { copy } = useCopyFeedback();
-  if (output.missing) return [];
+  const sharing = share ? shareActions(output, share, t) : [];
+  if (output.missing) return sharing;
   const actions: OutputAction[] = [];
   const path = copyPathOf(output);
   if (path) {
@@ -68,14 +128,7 @@ export function useOutputActions(
         }),
     });
   }
-  if (onShare && output.shareable) {
-    actions.push({
-      key: "share",
-      label: t(output.shared ? "outputs.share.updateAction" : "outputs.share.action"),
-      icon: <Link2 />,
-      onSelect: () => onShare(output),
-    });
-  }
+  actions.push(...sharing);
   if (output.contentUrl) {
     actions.push({
       key: "download",

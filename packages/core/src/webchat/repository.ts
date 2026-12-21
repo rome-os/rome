@@ -3864,14 +3864,20 @@ export class WebChatRepository {
     return rows[0] ?? null;
   }
 
-  /** Which of the files `sourceKeys` name have a live link. */
-  async liveSharedFileKeys(sourceKeys: readonly string[]): Promise<Set<string>> {
-    if (sourceKeys.length === 0) return new Set();
+  /** The live links of the files `sourceKeys` name. */
+  async liveSharedFiles(
+    sourceKeys: readonly string[],
+  ): Promise<{ id: string; sourceKey: string; snapshot: string }[]> {
+    if (sourceKeys.length === 0) return [];
     const rows = await this.db
-      .select({ sourceKey: sharedChats.sourceKey })
+      .select({
+        id: sharedChats.id,
+        sourceKey: sharedChats.sourceKey,
+        snapshot: sharedChats.snapshot,
+      })
       .from(sharedChats)
       .where(and(inArray(sharedChats.sourceKey, [...sourceKeys]), isNull(sharedChats.revokedAt)));
-    return new Set(rows.flatMap((row) => (row.sourceKey ? [row.sourceKey] : [])));
+    return rows.flatMap((row) => (row.sourceKey ? [{ ...row, sourceKey: row.sourceKey }] : []));
   }
 
   /**

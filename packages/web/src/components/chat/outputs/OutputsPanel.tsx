@@ -47,7 +47,7 @@ import {
   OutputContextMenu,
   useOutputActions,
 } from "./OutputActions";
-import { useOutputShare } from "./use-output-share";
+import { type OutputShareActions, useOutputShare } from "./use-output-share";
 import {
   type LeaveGuard,
   OutputEditor,
@@ -403,7 +403,7 @@ export function OutputsPanel({
             setChosen(null);
           })
         }
-        onShare={outputShare.share}
+        share={outputShare}
         onNavigate={follow}
       />
       {outputShare.dialog}
@@ -458,7 +458,7 @@ export function OutputsPanel({
               when={whenLabel(new Date(output.at), now, i18n.language)}
               viewed={output.id === lastViewed}
               onOpen={() => setChosen(output.id)}
-              onShare={outputShare.share}
+              share={outputShare}
               onNavigate={follow}
             />
           ))}
@@ -545,7 +545,7 @@ function OutputRow({
   when,
   viewed,
   onOpen,
-  onShare,
+  share,
   onNavigate,
 }: {
   output: ChatOutput;
@@ -553,12 +553,12 @@ function OutputRow({
   /** The file just viewed, marked when the list comes back. */
   viewed: boolean;
   onOpen: () => void;
-  onShare: (output: ChatOutput) => void;
+  share: OutputShareActions;
   onNavigate?: FollowTaskChat;
 }) {
   const { t } = useTranslation("chat");
   const type = outputTypeOf(output);
-  const actions = useOutputActions(output, pageHrefOf(output), onShare);
+  const actions = useOutputActions(output, pageHrefOf(output), share);
   return (
     <OutputContextMenu actions={actions}>
       <li
@@ -642,7 +642,7 @@ function OutputPreview({
   onEdit,
   onDone,
   onBack,
-  onShare,
+  share,
   onNavigate,
 }: {
   output: ChatOutput;
@@ -654,7 +654,7 @@ function OutputPreview({
   onEdit: (path: string) => void;
   onDone: () => void;
   onBack: () => void;
-  onShare: (output: ChatOutput) => void;
+  share: OutputShareActions;
   onNavigate?: FollowTaskChat;
 }) {
   const { t } = useTranslation("chat");
@@ -675,7 +675,7 @@ function OutputPreview({
   // A page draws here with nothing in it running; its own tab runs it, but
   // not while the file is being edited.
   // An edit in progress is saved or dropped before its file is shared.
-  const shared = useOutputActions(output, editing ? null : page, editing ? undefined : onShare);
+  const shared = useOutputActions(output, editing ? null : page, editing ? undefined : share);
   // Edit heads the header's menu; Done stays out of it while editing.
   const actions: OutputAction[] =
     editablePath !== null

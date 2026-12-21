@@ -957,18 +957,25 @@
     },
     "indexing": "Still finding earlier files.",
     "share": {
-      "action": "Copy share link",
+      "action": "Share",
+      "copyAction": "Copy share link",
       "updateAction": "Update share link",
+      "stopAction": "Stop sharing",
       "title": "Share {{name}}?",
       "body": "Anyone with the link can open a copy of this file as it is now, without signing in. Later changes to the file don't reach the copy.",
-      "create": "Copy link",
+      "create": "Share and copy link",
       "updateTitle": "Update the shared copy of {{name}}?",
-      "updateBody": "People with the link will see the current version of this file instead. The link stays the same.",
+      "updateBody": "The copy shared earlier is out of date: this file changed after it was shared. Updating gives the link the latest version. The link stays the same.",
       "update": "Update and copy link",
+      "stopTitle": "Stop sharing {{name}}?",
+      "stopBody": "The link stops working for everyone who has it, and its copy is deleted. Sharing the file again makes a new link.",
+      "stop": "Stop sharing",
       "copied": "Link copied",
       "updated": "Link updated and copied",
       "copyFailed": "Link ready. Copy it from here.",
-      "failed": "Couldn't share this file"
+      "failed": "Couldn't share this file",
+      "stopped": "Stopped sharing",
+      "stopFailed": "Couldn't stop sharing this file"
     }
   },
   "memoryFile": {

@@ -58,7 +58,7 @@ export function shareRoutes(deps: ApiDeps): Hono {
     if (share.kind === "file") {
       const file = parseSharedFile(share.snapshot);
       if (!file) return c.json({ error: "Corrupt share" }, 500);
-      const { asset: _asset, ...shown } = file;
+      const { asset: _asset, sourceHash: _sourceHash, ...shown } = file;
       return c.json({
         id: share.id,
         kind: "file",

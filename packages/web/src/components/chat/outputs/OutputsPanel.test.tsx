@@ -99,6 +99,8 @@ let holdNextList: Promise<void> | null;
 let resolved: Record<string, { editable?: boolean; size?: number; kind?: string }>;
 /** The share requests sent, by output URL and body. */
 let shareRequests: { url: string; body: unknown }[];
+/** The share links revoked, by URL. */
+let revoked: string[];
 
 function output(id: string, extra: Partial<ChatOutputDto>): ChatOutputDto {
   return {
@@ -130,6 +132,7 @@ beforeEach(() => {
   holdNextList = null;
   resolved = {};
   shareRequests = [];
+  revoked = [];
   browser.canLeave = true;
   browser.mounts = 0;
   browser.guardCalls = 0;
@@ -144,6 +147,10 @@ beforeEach(() => {
           JSON.stringify({ id: "tok", url: "/share/tok", title: "x", updated: body.update }),
           { status: body.update ? 200 : 201, headers: { "content-type": "application/json" } },
         );
+      }
+      if (init?.method === "DELETE" && url.startsWith("/api/chat/shares/")) {
+        revoked.push(url);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }
       if (url === "/api/chat/sessions/chat-1/outputs") {
         const body = JSON.stringify({ outputs, indexing, pushesChanges });
@@ -737,7 +744,7 @@ describe("OutputsPanel", () => {
     }
   });
 
-  it("shares a file only after asking, and asks again before updating its link", async () => {
+  it("shares a file only after asking, then copies its link as it is", async () => {
     const user = userEvent.setup();
     toast.success.mockClear();
     outputs = [
@@ -745,17 +752,13 @@ describe("OutputsPanel", () => {
     ];
     renderPanel();
     await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
-    expect(menuItems(await screen.findByRole("menu"))).toEqual([
-      "Copy path",
-      "Copy share link",
-      "Download",
-    ]);
-    await user.click(screen.getByRole("menuitem", { name: "Copy share link" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy path", "Share", "Download"]);
+    await user.click(screen.getByRole("menuitem", { name: "Share" }));
     const ask = await screen.findByRole("dialog", { name: "Share trip-plan.md?" });
     expect(shareRequests).toEqual([]);
     // As the server lists it once it has a link.
-    outputs = [{ ...outputs[0], shared: true }];
-    await user.click(within(ask).getByRole("button", { name: "Copy link" }));
+    outputs = [{ ...outputs[0], share: { id: "tok", url: "/share/tok", stale: false } }];
+    await user.click(within(ask).getByRole("button", { name: "Share and copy link" }));
     await waitFor(() =>
       expect(shareRequests).toEqual([
         { url: "/api/chat/sessions/chat-1/outputs/plan/share", body: { update: false } },
@@ -768,15 +771,89 @@ describe("OutputsPanel", () => {
     );
     expect(await navigator.clipboard.readText()).toMatch(/\/share\/tok$/);
 
-    // Once it has a link, the same item says it updates it, and asks so.
+    // Once it has a link, Copy share link copies it without asking or posting.
+    await navigator.clipboard.writeText("");
     await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Update share link" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual([
+      "Copy path",
+      "Copy share link",
+      "Stop sharing",
+      "Download",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Copy share link" }));
+    await waitFor(async () =>
+      expect(await navigator.clipboard.readText()).toMatch(/\/share\/tok$/),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(shareRequests).toHaveLength(1);
+  });
+
+  it("offers Update share link once the file changed, and asks first", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("plan", {
+        name: "trip-plan.md",
+        mimeType: "text/markdown",
+        shareable: true,
+        share: { id: "tok", url: "/share/tok", stale: true },
+      }),
+    ];
+    renderPanel({ selectedId: "plan" });
+    // The open file's header menu offers the same as its row's.
+    expect(menuItems(await openHeaderMenu(user))).toEqual([
+      "Copy path",
+      "Copy share link",
+      "Update share link",
+      "Stop sharing",
+      "Download",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Update share link" }));
     const update = await screen.findByRole("dialog", {
       name: "Update the shared copy of trip-plan.md?",
     });
-    expect(update.textContent).toContain("will see the current version of this file instead");
+    expect(update.textContent).toContain("The copy shared earlier is out of date");
+    expect(update.textContent).toContain("The link stays the same");
+    expect(shareRequests).toEqual([]);
     await user.click(within(update).getByRole("button", { name: "Update and copy link" }));
-    await waitFor(() => expect(shareRequests.at(-1)?.body).toEqual({ update: true }));
+    await waitFor(() =>
+      expect(shareRequests).toEqual([
+        { url: "/api/chat/sessions/chat-1/outputs/plan/share", body: { update: true } },
+      ]),
+    );
+  });
+
+  it("stops sharing after asking", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("plan", {
+        name: "trip-plan.md",
+        shareable: true,
+        share: { id: "tok", url: "/share/tok", stale: false },
+      }),
+    ];
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Stop sharing" }));
+    const ask = await screen.findByRole("dialog", { name: "Stop sharing trip-plan.md?" });
+    expect(revoked).toEqual([]);
+    await user.click(within(ask).getByRole("button", { name: "Stop sharing" }));
+    await waitFor(() => expect(revoked).toEqual(["/api/chat/shares/tok"]));
+  });
+
+  it("keeps Copy share link and Stop sharing for a file that went, with no Update", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("plan", {
+        name: "trip-plan.md",
+        missing: true,
+        contentUrl: null,
+        shareable: false,
+        share: { id: "tok", url: "/share/tok", stale: false },
+      }),
+    ];
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
+    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy share link", "Stop sharing"]);
   });
 
   it("offers no share link for a file that cannot get one", async () => {

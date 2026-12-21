@@ -5,6 +5,7 @@ import type { ChatOutputDto, ChatOutputSource } from "@rome/api-types/chat-outpu
 import type { OutputShareRefusal } from "@rome/api-types/shares";
 import { describeFile } from "@rome/api-types/file-kinds";
 import { openRegularFile, resolveShowablePath } from "../../assets/store.js";
+import { sha256OfFile } from "../../lib/file-hash.js";
 import { createLogger } from "../../logger.js";
 import { getAssetsDir, getProfileMemoryDir, getProjectsRoot } from "../../paths.js";
 import type { BackfillMessage, ChatOutputRow, ChatOutputsRepository } from "./repository.js";
@@ -38,8 +39,8 @@ export interface ChatOutputsDeps {
   roots?: { projects: string; assets: string; memory?: string; showable?: string[] };
   /** Told when a chat's earlier outputs are read back (`ChatOutputChanges`). */
   changes?: { notify: (sessionId: string) => void };
-  /** Which of the files these share keys name have a live share link. */
-  sharedKeys?: (keys: readonly string[]) => Promise<ReadonlySet<string>>;
+  /** The live share links of the files these share keys name, by key. */
+  sharedFiles?: (keys: readonly string[]) => Promise<ReadonlyMap<string, OutputLiveLink>>;
   /**
    * How long reading a chat back waits after each failure before it tries
    * again. Once every wait is spent, the next failure gives up on the chat.
@@ -59,6 +60,15 @@ export interface OpenOutputFile {
   /** The path that was opened, for its type. */
   path: string;
   name: string;
+}
+
+/** A file's live share link, and what tells whether the file changed since its copy. */
+export interface OutputLiveLink {
+  id: string;
+  /** The copy's size in bytes, or null when the link does not say. */
+  size: number | null;
+  /** The SHA-256 of the copy's bytes, or null when the link does not say. */
+  sourceHash: string | null;
 }
 
 /** An output's file as a share link copies it, and what names the file. */
@@ -191,7 +201,7 @@ export class ChatOutputs {
       const key = this.shareKeyOf(entry);
       return key ? [key] : [];
     });
-    const shared = (await this.deps.sharedKeys?.(shareKeys)) ?? new Set<string>();
+    const shared = (await this.deps.sharedFiles?.(shareKeys)) ?? new Map<string, OutputLiveLink>();
 
     return {
       outputs: await Promise.all(
@@ -449,7 +459,7 @@ export class ChatOutputs {
     entry: Located,
     fromTask: ReadonlyMap<string, ChatOutputSource>,
     links: string[],
-    shared: ReadonlySet<string>,
+    shared: ReadonlyMap<string, OutputLiveLink>,
   ): Promise<ChatOutputDto> {
     const { row } = entry;
     const missing = !(await this.exists(entry));
@@ -459,6 +469,7 @@ export class ChatOutputs {
       : null;
     const described = describeFile(row.path);
     const shareKey = this.shareKeyOf(entry);
+    const link = shareKey === null ? undefined : shared.get(shareKey);
     return {
       id: row.id,
       kind: row.kind,
@@ -479,8 +490,26 @@ export class ChatOutputs {
           ? `${outputUrl}/thumbnail`
           : null,
       shareable: served !== null && shareKey !== null,
-      shared: shareKey !== null && shared.has(shareKey),
+      share: link
+        ? { id: link.id, url: `/share/${link.id}`, stale: await this.changedSince(served, link) }
+        : null,
     };
+  }
+
+  /**
+   * Whether the file at `served` differs from the copy `link` opens, by its
+   * bytes: a different size, else a different SHA-256. Never its modified
+   * time, which a copy or a checkout changes with the same bytes. False when
+   * the file is gone or the link does not say what it copied.
+   */
+  private async changedSince(served: string | null, link: OutputLiveLink): Promise<boolean> {
+    if (!served || link.sourceHash === null) return false;
+    try {
+      if (link.size !== null && (await stat(served)).size !== link.size) return true;
+      return (await sha256OfFile(served)) !== link.sourceHash;
+    } catch {
+      return false;
+    }
   }
 }
 

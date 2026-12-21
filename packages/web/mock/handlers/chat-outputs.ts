@@ -32,8 +32,16 @@ function projectBody(name: string): string | undefined {
   return outputProjectFolder.children?.find((node) => node.name === name)?.content;
 }
 
-/** The outputs with a live share link, which `shares.ts` keeps. */
-export const sharedOutputIds = new Set<string>();
+/**
+ * The live share link of each shared output, by output id, which `shares.ts`
+ * keeps; `stale` once the file changed since the link's copy.
+ */
+export const outputShareLinks = new Map<string, { id: string; stale: boolean }>();
+
+function shareOf(id: string): ChatOutputDto["share"] {
+  const link = outputShareLinks.get(id);
+  return link ? { id: link.id, url: `/share/${link.id}`, stale: link.stale } : null;
+}
 
 function output(
   chatId: string,
@@ -52,7 +60,7 @@ function output(
     from: null,
     contentUrl: `/api/chat/sessions/${encodeURIComponent(chatId)}/outputs/${id}/content`,
     shareable: !extra.missing,
-    shared: sharedOutputIds.has(id),
+    share: shareOf(id),
     ...extra,
   };
 }

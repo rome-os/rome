@@ -20,6 +20,11 @@ const ASSET_NAME = /^[0-9a-f]{32}\.[a-z0-9]{1,8}$/;
  */
 export interface SharedFileSnapshot extends SharedFile {
   asset: string;
+  /**
+   * The SHA-256 of the bytes copied, which the file's own bytes are compared
+   * with to tell whether it changed since. Null for a copy that has none.
+   */
+  sourceHash: string | null;
 }
 
 /** A 256-bit URL-safe bearer token: the link is the credential, as for a chat link. */
@@ -27,11 +32,19 @@ export function newShareToken(): string {
   return randomBytes(32).toString("base64url");
 }
 
-/** The snapshot of a link to `copy`, the file named `name` as it was just now. */
-export function sharedFileSnapshot(copy: StoredAsset, name: string): SharedFileSnapshot {
+/**
+ * The snapshot of a link to `copy`, the file named `name` as it was just now,
+ * whose bytes hash to `sourceHash`.
+ */
+export function sharedFileSnapshot(
+  copy: StoredAsset,
+  name: string,
+  sourceHash: string,
+): SharedFileSnapshot {
   const described = describeFile(name);
   return {
     asset: copy.fileName,
+    sourceHash,
     name,
     mimeType: described.mimeType,
     fileKind: described.kind,
@@ -61,6 +74,7 @@ export function parseSharedFile(snapshot: string): SharedFileSnapshot | null {
       fileKind: described.kind,
       size: parsed.size,
       copiedAt: typeof parsed.copiedAt === "string" ? parsed.copiedAt : "",
+      sourceHash: typeof parsed.sourceHash === "string" ? parsed.sourceHash : null,
     };
   } catch {
     return null;

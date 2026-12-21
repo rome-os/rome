@@ -81,8 +81,24 @@ export interface ChatOutputDto {
    * Absent from servers that share no files.
    */
   shareable?: boolean;
-  /** Its file has a live share link, which sharing it again updates. */
-  shared?: boolean;
+  /**
+   * Its file's live share link, or null when it has none. Absent from
+   * servers that share no files.
+   */
+  share?: ChatOutputShareLink | null;
+}
+
+/** The live share link of an output's file. docs/domains/chats.md#share-link */
+export interface ChatOutputShareLink {
+  /** The link's id, which `DELETE /api/chat/shares/:id` revokes. */
+  id: string;
+  /** `/share/<token>`, on the instance. */
+  url: string;
+  /**
+   * The file's bytes differ from the copy the link opens, by its SHA-256, so
+   * updating the link would show something new. False while the file is gone.
+   */
+  stale: boolean;
 }
 
 /** `GET /api/chat/sessions/:id/outputs`, newest first. */
