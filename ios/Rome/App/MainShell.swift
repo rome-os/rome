@@ -61,6 +61,7 @@ struct MainShell: View {
     let workspace: Workspace
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
     /// The pinned drawer on a regular width: shown, or slid away by the header's button.
     @State private var sidebarShown = true
     @State private var section: MainSection = .chat
@@ -84,6 +85,7 @@ struct MainShell: View {
     /// A blank topic chat that started its chat keeps its view under the new id.
     @State private var startedTopics: [String: UUID] = [:]
     @State private var showSettings = false
+    @State private var webSettingsPage: URL?
     /// Goes up with each widget link followed: a later one wins.
     @State private var linkSerial = 0
     /// A short notice after a widget link, such as an app that is gone.
@@ -134,9 +136,25 @@ struct MainShell: View {
     /// shows, else the drawer while it is open.
     private var topicListShown: Bool { usesSidebar ? sidebarShown : drawerOpen }
 
+    private var canPrepareSettings: Bool {
+        scenePhase == .active && workspace.hasStarted && workspace.isGuardian && !model.sessionExpired
+    }
+
     var body: some View {
         // Split in two: as one chain, the type checker gives up on CI.
         presented
+        .background { SettingsWebHost(page: workspace.settingsWeb).allowsHitTesting(false).accessibilityHidden(true) }
+        .task(id: canPrepareSettings, priority: .utility) {
+            guard canPrepareSettings, let origin = workspace.backend.origin else { return }
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            let session = SettingsWebPage.Session(backend: workspace.backend, origin: origin, appearance: model.appearance.current)
+            await workspace.settingsWeb.prepare(in: session)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { workspace.settingsWeb.cancelPreload() }
+        }
+        .onChange(of: model.appearance.current) { workspace.settingsWeb.cancelPreload() }
         .onChange(of: path) { Keyboard.dismiss() }
         .onChange(of: appPath) { Keyboard.dismiss() }
         .onChange(of: agentPage) { _, shown in
@@ -150,6 +168,8 @@ struct MainShell: View {
         // view on the expired session shows nothing useful.
         .onChange(of: model.sessionExpired) { _, expired in
             guard expired else { return }
+            workspace.settingsWeb.reset()
+            webSettingsPage = nil
             agentPage = nil
             openApp = nil
             page = nil
@@ -899,6 +919,9 @@ struct MainShell: View {
                 onVoice: { settingsPath.append(.voice) },
                 onFeedback: { settingsPath.append(.feedback) },
                 onLegal: { settingsPath.append(.legal($0)) },
+                onWebSettings: workspace.isGuardian && workspace.backend.origin != nil ? {
+                    webSettingsPage = workspace.backend.origin.map(InstancePages.settings)
+                } : nil,
                 onClose: { showSettings = false }
             )
             .navigationDestination(for: SettingsRoute.self) { route in
@@ -949,6 +972,7 @@ struct MainShell: View {
                 .background(SwipeBackEnabler())
             }
         }
+        .instancePageSheet(workspace: workspace, url: $webSettingsPage)
         .environment(\.pageBackground, Palette.secondaryPage)
         .presentationBackground(Palette.secondaryPage)
     }

@@ -31,6 +31,10 @@ enum InstancePages {
         origin.appending(path: String(ConnectRunner.settingsConnectionsPath.dropFirst()))
     }
 
+    static func settings(origin: URL) -> URL {
+        origin.appending(path: "settings/general")
+    }
+
     /// A routine's page, or the Routines list when there is no routine yet.
     static func routines(origin: URL, routineId: String? = nil) -> URL {
         let list = origin.appending(path: "routines")

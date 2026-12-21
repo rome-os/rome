@@ -183,6 +183,7 @@ struct SettingsScreen: View {
     var onVoice: () -> Void = {}
     var onFeedback: () -> Void = {}
     var onLegal: (LegalPage) -> Void = { _ in }
+    var onWebSettings: (() -> Void)? = nil
     let onClose: () -> Void
 
     @Environment(AppModel.self) private var model
@@ -208,7 +209,10 @@ struct SettingsScreen: View {
                     }
                     ConnectionsRow(action: onConnections)
                     // Who else uses this Rome, and removing them.
-                    TeamRow(last: true, action: onTeam)
+                    TeamRow(last: onWebSettings == nil, action: onTeam)
+                    if let onWebSettings {
+                        pageRow(systemImage: "globe", title: "Web settings", last: true, action: onWebSettings)
+                    }
                 }
                 SettingsGroup(header: "General", caps: true) {
                     SettingsRow(systemImage: "circle.lefthalf.filled", title: "Appearance") {

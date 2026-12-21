@@ -1,0 +1,423 @@
+import OSLog
+import SwiftUI
+import WebKit
+
+/// A workspace's Settings document, attached under Chat until its first opening.
+@MainActor
+@Observable
+final class SettingsWebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
+    @MainActor struct Session {
+        let backend: RomeBackend
+        let origin: URL
+        let appearance: Appearance
+        var language: String { LanguageSync.code(Bundle.main.preferredLocalizations.first) }
+        var cookie: HTTPCookie? {
+            guard backend.account.isCurrent else { return nil }
+            return backend.webSessionCookie()
+        }
+    }
+
+    private enum Phase { case warming, prepared, routing, presented, direct }
+    private static let readyTimeout: Duration = .seconds(12)
+    private static let lifetime: Duration = .seconds(60)
+    private static let log = Logger(subsystem: "cc.romeos.mobile", category: "SettingsWeb")
+
+    private(set) var progress: Double = 0
+    private(set) var failed = false
+    private(set) var shownURL: URL?
+    var waitingForPresentation: Bool { phase != .presented && phase != .direct }
+
+    private var phase: Phase?
+    @ObservationIgnored private var attempted = false
+    @ObservationIgnored private var probe = UUID()
+    @ObservationIgnored private var web: WKWebView?
+    @ObservationIgnored private weak var backgroundHost: UIView?
+    @ObservationIgnored private weak var sheetHost: UIView?
+    @ObservationIgnored private var sheetID: UUID?
+    @ObservationIgnored private var presentation: UUID?
+    @ObservationIgnored private var target: URL?
+    @ObservationIgnored private var session: Session?
+    @ObservationIgnored private var preparedCookie: HTTPCookie?
+    @ObservationIgnored private var document: String?
+    @ObservationIgnored private var startedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var openedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var openMode = "direct"
+    @ObservationIgnored private var recovered = false
+    @ObservationIgnored private var readiness: Task<Void, Never>?
+    @ObservationIgnored private var deadline: Task<Void, Never>?
+    @ObservationIgnored private var expiration: Task<Void, Never>?
+    @ObservationIgnored private var urlWatch: NSKeyValueObservation?
+    @ObservationIgnored private var progressWatch: NSKeyValueObservation?
+
+    static func contains(_ url: URL, origin: URL) -> Bool {
+        (url.scheme == "http" || url.scheme == "https") && url.user == nil && url.password == nil &&
+            AppLinks.staysInApp(url, origin: origin) && (url.path == "/settings" || url.path.hasPrefix("/settings/"))
+    }
+
+    func attach(_ host: UIView, presentation id: UUID?) {
+        if let id {
+            sheetHost = host
+            sheetID = id
+            if presentation == id { moveWeb(to: host) }
+        } else {
+            backgroundHost = host
+            if presentation == nil { moveWeb(to: host) }
+        }
+    }
+
+    func prepare(in session: Session) async {
+        guard !attempted, backgroundHost?.window != nil,
+              session.cookie?.name == InstanceSession.guardianCookie else { return }
+        attempted = true
+        let probe = self.probe
+        var capability = URLRequest(url: session.origin.appending(path: "native-settings-prerender.txt"),
+                                    cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+        capability.httpShouldHandleCookies = false
+        capability.networkServiceType = .background
+        guard let (data, response) = try? await URLSession.shared.data(for: capability),
+              let response = response as? HTTPURLResponse, response.statusCode == 200, response.url == capability.url,
+              String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "rome-settings-prerender-v1",
+              !Task.isCancelled, self.probe == probe, backgroundHost?.window != nil,
+              let cookie = session.cookie, cookie.name == InstanceSession.guardianCookie else { return }
+        self.session = session
+        preparedCookie = cookie
+        startedAt = .now
+        let home = InstancePages.settings(origin: session.origin)
+        let url = home.appending(queryItems: [URLQueryItem(name: "romePrerender", value: "1")])
+        let view = makeWeb(in: session, phase: .warming)
+        Self.log.notice("preparing General")
+        load(url, on: view, session: session, cookie: cookie)
+        wait(for: home, on: view, phase: .warming)
+        expiration = Task { [weak self] in
+            try? await Task.sleep(for: Self.lifetime)
+            if !Task.isCancelled { self?.cancelPreload() }
+        }
+    }
+
+    func open(_ url: URL, in session: Session, presentation id: UUID) {
+        guard presentation != id else { return }
+        let url = Self.canonical(url, origin: session.origin)
+        attempted = true
+        probe = UUID()
+        expiration?.cancel()
+        presentation = id
+        target = url
+        openedAt = .now
+        recovered = false
+        if let view = web, (phase == .warming || phase == .prepared),
+           self.session?.backend === session.backend, self.session?.origin == session.origin,
+           self.session?.appearance == session.appearance, self.session?.language == session.language,
+           let cookie = session.cookie, cookie.name == preparedCookie?.name, cookie.value == preparedCookie?.value,
+           let startedAt, startedAt.duration(to: .now) < Self.lifetime {
+            openMode = phase == .prepared ? "prepared" : "loading"
+            if sheetID == id { moveWeb(to: sheetHost) }
+            if phase == .prepared { route(url, from: view) }
+        } else {
+            openMode = "direct"
+            startDirect(url, in: session)
+        }
+    }
+
+    func cancelPreload() {
+        guard presentation == nil else { return }
+        reset()
+    }
+
+    func close(_ id: UUID) {
+        if presentation == id { reset() }
+    }
+
+    func reload(_ id: UUID) {
+        guard presentation == id, let session, let url = shownURL ?? target else { return }
+        recovered = false
+        openMode = "reload"
+        openedAt = .now
+        startDirect(url, in: session)
+    }
+
+    func reset() {
+        probe = UUID()
+        dropWeb()
+        session = nil
+        presentation = nil
+        target = nil
+        shownURL = nil
+        progress = 0
+        failed = false
+    }
+
+    private static func canonical(_ url: URL, origin: URL) -> URL {
+        var result = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        if url.path == "/settings" || url.path == "/settings/" {
+            result?.path = InstancePages.settings(origin: origin).path
+        }
+        if let query = result?.percentEncodedQueryItems, query.contains(where: { $0.name == "romePrerender" }) {
+            let visible = query.filter { $0.name != "romePrerender" }
+            result?.percentEncodedQueryItems = visible.isEmpty ? nil : visible
+        }
+        return result?.url ?? url
+    }
+
+    private func dropWeb() {
+        readiness?.cancel()
+        deadline?.cancel()
+        expiration?.cancel()
+        urlWatch = nil
+        progressWatch = nil
+        web?.navigationDelegate = nil
+        web?.uiDelegate = nil
+        web?.stopLoading()
+        web?.removeFromSuperview()
+        web = nil
+        phase = nil
+        document = nil
+        preparedCookie = nil
+    }
+
+    private func makeWeb(in session: Session, phase: Phase) -> WKWebView {
+        let configuration = AppWebView.configuration(dataStore: AppWebStore.store(origin: session.origin, account: session.backend.account),
+                                                     theme: AppWebView.themeValue(session.appearance), language: session.language)
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        view.overrideUserInterfaceStyle = session.appearance.style
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.allowsBackForwardNavigationGestures = false
+        web = view
+        self.phase = phase
+        updateInteraction()
+        moveWeb(to: presentation == nil ? backgroundHost : sheetHost)
+        urlWatch = view.observe(\.url, options: [.new]) { [weak self] view, _ in
+            DispatchQueue.main.async { [weak view] in
+                guard let self, let view, self.web === view, self.phase == .presented || self.phase == .direct else { return }
+                self.shownURL = view.url
+            }
+        }
+        progressWatch = view.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
+            DispatchQueue.main.async { [weak view] in
+                guard let self, let view, self.web === view, self.phase == .direct else { return }
+                self.progress = view.estimatedProgress
+            }
+        }
+        return view
+    }
+
+    private func moveWeb(to host: UIView?) {
+        guard let web, let host, web.superview !== host else { return }
+        web.removeFromSuperview()
+        web.frame = host.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(web)
+    }
+
+    private func updateInteraction() {
+        let interactive = phase == .presented || phase == .direct
+        web?.isUserInteractionEnabled = interactive
+        web?.accessibilityElementsHidden = !interactive
+    }
+
+    private func startDirect(_ url: URL, in session: Session) {
+        dropWeb()
+        self.session = session
+        target = url
+        shownURL = nil
+        progress = 0
+        failed = false
+        guard let cookie = session.cookie else { failed = true; return }
+        let view = makeWeb(in: session, phase: .direct)
+        Self.log.notice("loading Settings mode=\(self.openMode, privacy: .public)")
+        load(url, on: view, session: session, cookie: cookie)
+        scheduleDeadline(for: view, phase: .direct)
+    }
+
+    private func load(_ url: URL, on view: WKWebView, session: Session, cookie: HTTPCookie) {
+        let request = AppWebView.request(url: url, language: session.language)
+        view.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak self, weak view] in
+            guard let self, let view, self.web === view, session.cookie?.value == cookie.value else { return }
+            view.load(request)
+        }
+    }
+
+    private func route(_ url: URL, from view: WKWebView) {
+        guard let session, session.cookie?.value == preparedCookie?.value else { invalidate(view); return }
+        if view.url == url {
+            reveal(view)
+        } else {
+            phase = .routing
+            let path = Self.path(in: url)
+            view.evaluateJavaScript("window.dispatchEvent(new CustomEvent('rome:host-navigate', {detail: {path: \(Self.literal(path)), replace: true}}))")
+            wait(for: url, on: view, phase: .routing)
+        }
+    }
+
+    private func wait(for url: URL, on view: WKWebView, phase expected: Phase) {
+        readiness?.cancel()
+        guard let session else { return }
+        let origin = Self.literal(session.origin.absoluteString)
+        let path = Self.path(in: url)
+        let script = """
+        (() => {
+          if (location.origin !== new URL(\(origin)).origin) return null;
+          const path = location.pathname + location.search + location.hash;
+          const ready = [...document.querySelectorAll('[data-rome-settings-ready]')]
+            .some(element => element.dataset.romeSettingsReady === path && element.parentElement?.getClientRects().length);
+          return ready ? [path, String(performance.timeOrigin), document.documentElement.dataset.romeSettingsPrerender ?? ''] : null;
+        })()
+        """
+        if expected != .direct { scheduleDeadline(for: view, phase: expected) }
+        readiness = Task { [weak self, weak view] in
+            let end = ContinuousClock.now.advanced(by: Self.readyTimeout)
+            while !Task.isCancelled, ContinuousClock.now < end {
+                guard let self, let view, self.web === view, self.phase == expected else { return }
+                if expected != .direct && session.cookie?.value != self.preparedCookie?.value {
+                    self.invalidate(view)
+                    return
+                }
+                if view.window != nil, !view.bounds.isEmpty,
+                   let result = (try? await view.evaluateJavaScript(script)) as? [String], result.count == 3,
+                   (expected == .direct || result[2] == "waiting"), result[0] == path {
+                    if expected == .routing, result[1] != self.document { self.invalidate(view); return }
+                    let snapshot = WKSnapshotConfiguration()
+                    snapshot.snapshotWidth = 64
+                    snapshot.afterScreenUpdates = true
+                    if (try? await view.takeSnapshot(configuration: snapshot)) != nil {
+                        guard !Task.isCancelled, self.web === view, self.phase == expected else { return }
+                        if (try? await view.evaluateJavaScript(script)) as? [String] == result {
+                            self.rendered(view, document: result[1], phase: expected)
+                            return
+                        }
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    private func scheduleDeadline(for view: WKWebView, phase expected: Phase) {
+        deadline?.cancel()
+        deadline = Task { [weak self, weak view] in
+            try? await Task.sleep(for: Self.readyTimeout)
+            guard !Task.isCancelled, let self, let view, self.phase == expected else { return }
+            self.invalidate(view)
+        }
+    }
+
+    private func rendered(_ view: WKWebView, document: String, phase expected: Phase) {
+        self.document = document
+        switch expected {
+        case .warming:
+            deadline?.cancel()
+            phase = .prepared
+            Self.log.notice("prepared document=\(document, privacy: .public) ms=\(Self.milliseconds(since: self.startedAt))")
+            if let target { route(target, from: view) }
+        case .routing: reveal(view)
+        case .direct:
+            Self.log.notice("drawn mode=\(self.openMode, privacy: .public) document=\(document, privacy: .public) ms=\(Self.milliseconds(since: self.openedAt))")
+        default: break
+        }
+    }
+
+    private func reveal(_ view: WKWebView) {
+        deadline?.cancel()
+        phase = .presented
+        shownURL = view.url
+        progress = 1
+        updateInteraction()
+        view.evaluateJavaScript("window.dispatchEvent(new Event('rome:settings-open'))")
+        Self.log.notice("presented mode=\(self.openMode, privacy: .public) document=\(self.document ?? "", privacy: .public) ms=\(Self.milliseconds(since: self.openedAt))")
+    }
+
+    private func invalidate(_ view: WKWebView, rendererExited: Bool = false) {
+        guard web === view else { return }
+        if let target, let session {
+            if !recovered && (phase != .direct || rendererExited) {
+                recovered = true
+                openMode = "fallback"
+                let url = phase == .presented ? shownURL ?? target : target
+                startDirect(url, in: session)
+            } else {
+                dropWeb()
+                failed = true
+                progress = 1
+            }
+        } else { cancelPreload() }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard self.web === webView, let url = action.request.url, let session, session.backend.account.isCurrent else { return .cancel }
+        if waitingForPresentation {
+            return action.targetFrame?.isMainFrame == true && phase == .warming &&
+                Self.contains(url, origin: session.origin) && url.path == "/settings/general" &&
+                action.request.httpMethod == "GET" ? .allow : .cancel
+        }
+        if AppLinks.staysInApp(url, origin: session.origin) || action.targetFrame?.isMainFrame == false { return .allow }
+        await UIApplication.shared.open(url)
+        return .cancel
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard web === webView, !waitingForPresentation, let session, let url = action.request.url else { return nil }
+        if AppLinks.staysInApp(url, origin: session.origin) { webView.load(action.request) }
+        else { UIApplication.shared.open(url) }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if web === webView, waitingForPresentation, response.isForMainFrame,
+           let status = (response.response as? HTTPURLResponse)?.statusCode, status >= 400 {
+            invalidate(webView)
+            return .cancel
+        }
+        return .allow
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard web === webView, phase == .direct else { return }
+        deadline?.cancel()
+        progress = 1
+        if let url = webView.url { wait(for: url, on: webView, phase: .direct) }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { invalidate(webView) }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        self.webView(webView, didFail: navigation, withError: error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        invalidate(webView, rendererExited: true)
+    }
+
+    private static func path(in url: URL) -> String {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.path }
+        return components.percentEncodedPath + (components.percentEncodedQuery.map { "?" + $0 } ?? "") + (components.percentEncodedFragment.map { "#" + $0 } ?? "")
+    }
+
+    private static func literal(_ value: String) -> String {
+        String(decoding: (try? JSONEncoder().encode(value)) ?? Data("null".utf8), as: UTF8.self)
+    }
+
+    private static func milliseconds(since start: ContinuousClock.Instant?) -> Int64 {
+        guard let start else { return 0 }
+        let elapsed = start.duration(to: .now).components
+        return elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000
+    }
+}
+
+/// Only this container belongs to SwiftUI. Moving the web view between hosts
+/// leaves its document and navigation delegate intact.
+struct SettingsWebHost: UIViewRepresentable {
+    let page: SettingsWebPage
+    var presentation: UUID?
+
+    func makeUIView(context: Context) -> UIView {
+        let host = UIView()
+        page.attach(host, presentation: presentation)
+        return host
+    }
+
+    func updateUIView(_ host: UIView, context: Context) {}
+}

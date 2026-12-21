@@ -40,6 +40,7 @@ struct AppWebScreen: View {
     @State private var confirming: AppUninstallConfirm?
     /// The app's details page, over the app, from its menu.
     @State private var detailsPage: InstancePageLink?
+    @State private var settingsPresentation = UUID()
 
     /// The app's own menu, as the web's: for an app, not a page of the
     /// instance, and never for a visitor.
@@ -56,45 +57,61 @@ struct AppWebScreen: View {
     private var waitsForApp: Bool { pageURL == nil && origin != nil }
 
     /// Whether the page is still on its way, by the bar.
-    private var loading: Bool { progress < 1 || (waitsForApp && !appShown) }
+    private var settingsSession: SettingsWebPage.Session? {
+        guard let origin, let pageURL, SettingsWebPage.contains(pageURL, origin: origin) else { return nil }
+        return SettingsWebPage.Session(backend: workspace.backend, origin: origin, appearance: model.appearance.current)
+    }
+
+    private var settingsPage: SettingsWebPage? { settingsSession == nil ? nil : workspace.settingsWeb }
+    private var loadProgress: Double { settingsPage?.progress ?? progress }
+    private var openingFailed: Bool { settingsPage?.failed ?? failed }
+    private var loading: Bool { loadProgress < 1 || (waitsForApp && !appShown) }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             ZStack(alignment: .top) {
-                AppWebView(
-                    url: origin.flatMap { pageURL ?? startURL ?? AppLinks.fullURL(origin: $0, app: app) },
-                    demoHTML: pageURL == nil ? DemoApp.html : DemoApp.dashboardHTML,
-                    origin: origin,
-                    dataStore: { AppWebStore.store(origin: origin, account: workspace.backend.account) },
-                    waitsForApp: waitsForApp,
-                    cookie: workspace.backend.webSessionCookie(),
-                    theme: AppWebView.themeValue(model.appearance.current),
-                    style: model.appearance.current.style,
-                    language: LanguageSync.code(Bundle.main.preferredLocalizations.first),
-                    reloads: reloads,
-                    progress: $progress,
-                    appShown: $appShown,
-                    failed: $failed,
-                    shownURL: $shownURL,
-                    onAskRome: askRome
-                )
-                .opacity(failed ? 0 : 1)
-                if !failed && loading {
+                if let pageURL, let settingsSession {
+                    SettingsWebHost(page: workspace.settingsWeb, presentation: settingsPresentation)
+                        .task { workspace.settingsWeb.open(pageURL, in: settingsSession, presentation: settingsPresentation) }
+                        .onDisappear { workspace.settingsWeb.close(settingsPresentation) }
+                    if workspace.settingsWeb.waitingForPresentation {
+                        Palette.secondaryPage.accessibilityHidden(true)
+                    }
+                } else {
+                    AppWebView(
+                        url: origin.flatMap { pageURL ?? startURL ?? AppLinks.fullURL(origin: $0, app: app) },
+                        demoHTML: pageURL == nil ? DemoApp.html : DemoApp.dashboardHTML,
+                        origin: origin,
+                        dataStore: { AppWebStore.store(origin: origin, account: workspace.backend.account) },
+                        waitsForApp: waitsForApp,
+                        cookie: workspace.backend.webSessionCookie(),
+                        theme: AppWebView.themeValue(model.appearance.current),
+                        style: model.appearance.current.style,
+                        language: LanguageSync.code(Bundle.main.preferredLocalizations.first),
+                        reloads: reloads,
+                        progress: $progress,
+                        appShown: $appShown,
+                        failed: $failed,
+                        shownURL: $shownURL,
+                        onAskRome: askRome
+                    )
+                    .opacity(failed ? 0 : 1)
+                }
+                if !openingFailed && loading {
                     // A thin bar while it loads, held short of the end until
                     // the app itself shows.
                     GeometryReader { geometry in
                         Rectangle()
                             .fill(Palette.primary)
-                            .frame(width: geometry.size.width * max(0.05, min(progress, 0.9)), height: 2)
+                            .frame(width: geometry.size.width * max(0.05, min(loadProgress, 0.9)), height: 2)
                     }
                     .frame(height: 2)
-                    .animation(.easeOut(duration: 0.2), value: progress)
+                    .animation(.easeOut(duration: 0.2), value: loadProgress)
                 }
-                if failed {
+                if openingFailed {
                     CenteredMessage(title: "Could not open the app", detail: "Check the network and try again", actionTitle: "Try again") {
-                        failed = false
-                        reloads += 1
+                        reloadPage()
                     }
                     .frame(maxHeight: .infinity)
                 }
@@ -125,6 +142,14 @@ struct AppWebScreen: View {
         }) { page in
             InstancePageScreen(workspace: workspace, url: page.url)
                 .modifier(WebSheetPresentation())
+        }
+    }
+
+    private func reloadPage() {
+        if let settingsPage { settingsPage.reload(settingsPresentation) }
+        else {
+            failed = false
+            reloads += 1
         }
     }
 
@@ -201,10 +226,10 @@ struct AppWebScreen: View {
                     AppActionsMenu(app: current, store: workspace.appActions, onAction: run)
                 }
                 Section {
-                    Button { failed = false; reloads += 1 } label: {
+                    Button(action: reloadPage) {
                         Label("Reload", systemImage: "arrow.clockwise")
                     }
-                    if let web = model.webURL, let url = Self.safariURL(shown: shownURL, page: pageURL, start: startURL, web: web, app: app) {
+                    if let web = model.webURL, let url = Self.safariURL(shown: settingsPage?.shownURL ?? shownURL, page: pageURL, start: startURL, web: web, app: app) {
                         Button { openURL(url) } label: {
                             Label("Open in Safari", systemImage: "safari")
                         }
@@ -392,9 +417,9 @@ struct AppWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> AskRomeWebView {
+    static func configuration(dataStore: WKWebsiteDataStore, theme: String, language: String) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = dataStore()
+        configuration.websiteDataStore = dataStore
         configuration.applicationNameForUserAgent = InstancePages.applicationName(
             webKitDefault: configuration.applicationNameForUserAgent,
             version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -404,6 +429,18 @@ struct AppWebView: UIViewRepresentable {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
+        return configuration
+    }
+
+    static func request(url: URL, language: String) -> URLRequest {
+        var request = URLRequest(url: url)
+        DevAccess.stamp(&request)
+        request.setValue(language == "zh-CN" ? "zh-CN,zh;q=0.9" : "en", forHTTPHeaderField: "Accept-Language")
+        return request
+    }
+
+    func makeUIView(context: Context) -> AskRomeWebView {
+        let configuration = Self.configuration(dataStore: dataStore(), theme: theme, language: language)
         // Only a sheet that offers Ask Rome reads the selection at all.
         let selection = onAskRome == nil ? nil : AppSelectionScript.install(in: configuration.userContentController)
         if waitsForApp {
@@ -449,9 +486,7 @@ struct AppWebView: UIViewRepresentable {
             view.loadHTMLString(demoHTML, baseURL: nil)
             return
         }
-        var request = URLRequest(url: url)
-        DevAccess.stamp(&request)
-        request.setValue(language == "zh-CN" ? "zh-CN,zh;q=0.9" : "en", forHTTPHeaderField: "Accept-Language")
+        let request = Self.request(url: url, language: language)
         if let cookie {
             view.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { view.load(request) }
         } else {

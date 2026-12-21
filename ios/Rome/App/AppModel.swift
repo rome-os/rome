@@ -125,6 +125,8 @@ final class Workspace {
     let services: ServiceConnectionsStore
     /// An app's menu: its upgrades, pins and writes (`AppActionsStore`).
     let appActions: AppActionsStore
+    let settingsWeb = SettingsWebPage()
+    private(set) var hasStarted = false
     /// The opened topic chats' transcripts, the newest `keptStores` of them
     /// kept while the instance is open, so coming back to a chat does not
     /// load it from the top again.
@@ -646,6 +648,7 @@ final class Workspace {
     }
 
     func start() async {
+        hasStarted = true
         drafts.discardBlankChats()
         watchInstance()
         taskChats.start()
@@ -834,6 +837,8 @@ final class Workspace {
     }
 
     func stop() {
+        hasStarted = false
+        settingsWeb.reset()
         voiceConversation.end()
         if let nameWatch { backend.events.unsubscribe(nameWatch) }
         nameWatch = nil
