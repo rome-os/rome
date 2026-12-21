@@ -133,6 +133,7 @@ describe("work beside the mailbox: a renewal holds up no turn", () => {
   it("grants and disconnects while a renewal waits on the platform, whose late answer changes nothing", async () => {
     const fx = makePasteTalk();
     let answer: (cred: Credential) => void = () => {};
+    let asked = 0;
     const ledger = makeLedger();
     const registry = new ConnectionRegistry({ repository: ledger });
     registry.register({
@@ -141,6 +142,7 @@ describe("work beside the mailbox: a renewal holds up no turn", () => {
         ...fx.descriptor.auth,
         renew: () =>
           new Promise<Credential>((resolve) => {
+            asked += 1;
             answer = resolve;
           }),
       },
@@ -164,8 +166,17 @@ describe("work beside the mailbox: a renewal holds up no turn", () => {
       record: { token: "regranted" },
     });
 
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+      material: { token: "expiring again" },
+      expiresAt: new Date(Date.now() + 1_000),
+    });
     void registry.renewExpiring(60_000);
+    await flush();
+    expect(asked).toBe(2);
     await registry.disconnect(conn.id);
     expect(registry.all()).toEqual([]);
+    answer({ material: { token: "later" }, expiresAt: "never" });
+    await flush();
+    await expect(ledger.grantOf(conn.id)).resolves.toBeNull();
   });
 });
