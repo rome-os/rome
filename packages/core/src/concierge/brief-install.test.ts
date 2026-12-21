@@ -201,7 +201,7 @@ describe("proactive brief installation and exits", () => {
       enabled: false,
       trigger: { localTime: "08:00" },
     });
-    expect(s.sayAsRome).toHaveBeenCalledTimes(1);
+    expect(s.sayAsRome).not.toHaveBeenCalled();
     expect(await s.service.briefSchedules!.configure("guardian", true)).toEqual({
       enabled: true,
       times: ["08:00"],
@@ -217,14 +217,16 @@ describe("proactive brief installation and exits", () => {
       times: ["08:00", "11:00", "18:00"],
     });
   });
-  it("recognizes a question posted before a restart could save its flag", async () => {
-    const s = await setup(true, [], undefined, ["08:00"]);
-    const id = s.sayAsRome.mock.calls[0]![2]!;
-    s.messages.set(id, { role: "assistant", content: "Daily briefs are paused." });
-    s.settings.delete("conciergeBriefPauseAsked:guardian");
+  it("keeps an enabled schedule even with an old pause question on record", async () => {
+    const s = await setup(true);
+    await s.service.briefSchedules!.configure("guardian", true, ["07:15"]);
+    s.settings.set("conciergeBriefPauseAsked:guardian", true);
     await s.restart();
-    expect(s.sayAsRome).toHaveBeenCalledTimes(1);
-    expect(s.settings.get("conciergeBriefPauseAsked:guardian")).toBe(true);
+    expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toMatchObject({
+      enabled: true,
+      trigger: { localTime: "07:15" },
+    });
+    expect(s.sayAsRome).not.toHaveBeenCalled();
   });
   it("stays paused without asking again when only the question flag survives", async () => {
     const s = await setup(true);
@@ -243,7 +245,7 @@ describe("proactive brief installation and exits", () => {
     expect(fresh.turns).toHaveLength(0);
     expect(fresh.messages.size).toBe(0);
   });
-  it("asks once about an unexplained pause without resuming or changing the times", async () => {
+  it("keeps an unexplained pause and its times without asking on restart", async () => {
     const s = await setup(true);
     await s.service.briefSchedules!.configure("guardian", false, ["07:30"]);
     const state = s.settings.get("conciergeBriefs") as {
@@ -252,12 +254,8 @@ describe("proactive brief installation and exits", () => {
     delete state.owners.guardian.pausedByOwner;
     await s.restart();
     await s.restart();
-    expect(s.sayAsRome).toHaveBeenCalledTimes(1);
-    expect(s.sayAsRome).toHaveBeenCalledWith(
-      "main",
-      expect.objectContaining({ content: expect.stringContaining("开启") }),
-      expect.any(String),
-    );
+    expect(s.sayAsRome).not.toHaveBeenCalled();
+    expect(s.settings.has("conciergeBriefPauseAsked:guardian")).toBe(false);
     expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toMatchObject({
       enabled: false,
       trigger: { localTime: "07:30" },
@@ -272,32 +270,34 @@ describe("proactive brief installation and exits", () => {
       enabled: false,
       times: ["07:15", "19:30"],
     });
-    expect(s.sayAsRome).toHaveBeenCalledTimes(1);
+    expect(s.sayAsRome).not.toHaveBeenCalled();
   });
   it("keeps a guardian digest without a creator and remembers its migration across plan loss", async () => {
     const s = await setup(true, [], "08:00");
     const daily = () => s.routines.findByKey(briefRoutineKey("guardian"));
     expect(await daily()).toMatchObject({ enabled: false, trigger: { localTime: "08:00" } });
     expect(s.settings.get("conciergeBriefMigrationIntro:guardian")).toBe(true);
+    expect(s.sayAsRome).toHaveBeenCalledTimes(1);
+    expect(s.sayAsRome).toHaveBeenCalledWith(
+      "main",
+      expect.anything(),
+      "brief-migration:1:guardian",
+    );
     s.sayAsRome.mockClear();
     s.settings.delete("conciergeBriefs");
     await s.restart();
     expect(s.sayAsRome).not.toHaveBeenCalled();
     expect(await daily()).toMatchObject({ enabled: false, trigger: { localTime: "08:00" } });
   });
-  it("asks for a morning time when only a paused evening routine survives", async () => {
+  it("keeps a surviving evening routine paused without asking", async () => {
     const s = await setup(true, [], "18:00");
     s.settings.delete("conciergeBriefs");
     s.settings.delete("conciergeBriefMigrationIntro:guardian");
     s.sayAsRome.mockClear();
     await s.restart();
     await s.restart();
-    expect(s.sayAsRome).toHaveBeenCalledTimes(1);
-    expect(s.sayAsRome).toHaveBeenCalledWith(
-      "main",
-      expect.objectContaining({ content: expect.stringContaining("上午") }),
-      expect.any(String),
-    );
+    expect(s.sayAsRome).not.toHaveBeenCalled();
+    expect(s.settings.has("conciergeBriefPauseAsked:guardian")).toBe(false);
     expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toMatchObject({
       enabled: false,
       trigger: { localTime: "18:00" },

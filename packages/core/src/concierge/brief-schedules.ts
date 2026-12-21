@@ -17,12 +17,12 @@ export const briefRoutineKey = (owner: string, _oldSlot?: "morning" | "evening")
   `${prefix(owner)}daily`;
 const DEFAULT_TIMES = ["09:00", "18:00"];
 
-export function canResumeBriefTimes(times: readonly string[]): boolean {
+function canResumeBriefTimes(times: readonly string[]): boolean {
   return times.filter((time) => time < "12:00").length === 1 && times.length <= 2;
 }
 
 type RoutineRow = NonNullable<Awaited<ReturnType<RoutinesRepository["findById"]>>>;
-export function briefRoutineTimes(row: Pick<RoutineRow, "trigger">): string[] | null {
+function briefRoutineTimes(row: Pick<RoutineRow, "trigger">): string[] | null {
   const trigger = row.trigger as ScheduleTrigger;
   try {
     return trigger.type === "schedule" && !trigger.date && trigger.rrule
