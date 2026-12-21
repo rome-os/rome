@@ -5,7 +5,7 @@
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import { Composio } from "../api/composio.js";
 import { resolveRelayDepositUrl, resolveRelayEndpointUrl } from "../api/relay-webhook.js";
-import { subscribeTriggerFeed } from "../shared.js";
+import { ensureComposioDepositSecret, subscribeTriggerFeed } from "../shared.js";
 import { armsWatch } from "./shared/composio.js";
 import type { ComposioEnv, WatchEnv } from "./types.js";
 
@@ -40,6 +40,18 @@ function composioEnv(deps: AppActionRuntimeDeps): ComposioEnv {
       }
       const missing = specs.filter((spec) => !active.some((trigger) => armsWatch(trigger, spec)));
       if (dryRun) return { ok: true, subscription: missing.length === 0 ? "active" : "inactive" };
+      // Give the mailbox and secret again on every arming, so a changed
+      // mailbox or a lost secret is repaired even when every trigger exists.
+      const depositUrl = await resolveRelayEndpointUrl(
+        deps.appContext.repositories.settings,
+        "composio",
+      );
+      try {
+        if (depositUrl)
+          await composio.mailbox(depositUrl, await ensureComposioDepositSecret(deps.appContext));
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
       for (const spec of missing) {
         const result = await subscribeTriggerFeed(deps.appContext, {
           slug: spec.slug,

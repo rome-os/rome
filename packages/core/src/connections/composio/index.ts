@@ -75,6 +75,9 @@ interface GatewayAccount {
 
 const isActive = (row: { status: string }) => row.status.toUpperCase() === "ACTIVE";
 
+/** Composio's statuses of an authorization that has not made an account. */
+const UNFINISHED = new Set(["INITIALIZING", "INITIATED", "FAILED"]);
+
 export class ComposioConnections {
   constructor(private readonly gateway: ComposioGateway) {}
 
@@ -108,7 +111,8 @@ export class ComposioConnections {
     return {
       ready: true,
       accounts: rows
-        .filter((row) => known.has(row.toolkit))
+        // An authorization not finished, or failed, is no account yet.
+        .filter((row) => known.has(row.toolkit) && !UNFINISHED.has(row.status.toUpperCase()))
         .map((row) => ({ toolkit: row.toolkit, status: row.status })),
     };
   }
@@ -120,16 +124,21 @@ export class ComposioConnections {
     return active[0].account;
   }
 
-  /** The service each of Rome's Composio accounts belongs to. */
+  /** The service each of Rome's acting accounts belongs to: the one working
+   *  account of a service. A broken account, or one of two, acts for none. */
   async toolkitsByAccount(): Promise<Map<string, string>> {
-    return new Map((await this.rows()).map((row) => [row.account, row.toolkit]));
+    const active = (await this.rows()).filter(isActive);
+    const count = new Map<string, number>();
+    for (const row of active) count.set(row.toolkit, (count.get(row.toolkit) ?? 0) + 1);
+    return new Map(
+      active.filter((row) => count.get(row.toolkit) === 1).map((row) => [row.account, row.toolkit]),
+    );
   }
 
   /** Starts connecting a service: the Composio page the guardian allows it
    *  on, or `existing` when it is connected already. A broken account of the
    *  service is removed first, so Rome keeps one account per service. */
   async start(service: ComposioService): Promise<ConnectOutcome> {
-    if (!service.offered) throw new Error(`Rome connects ${service.name} itself.`);
     const mine = (await this.rows()).filter((row) => row.toolkit === service.toolkit);
     if (mine.some(isActive)) return { kind: "existing" };
     for (const row of mine) await this.remove(row.account);

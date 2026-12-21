@@ -73,6 +73,13 @@ const composioSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("triggers") }).strict(),
   z
     .object({
+      op: z.literal("mailbox"),
+      depositUrl: z.url(),
+      depositSecret: z.string().min(32).max(256),
+    })
+    .strict(),
+  z
+    .object({
       op: z.literal("subscribe"),
       toolkit,
       slug,
@@ -95,6 +102,9 @@ const CONFIG = {
   speed: "moderate",
   reliability: "high",
   sideEffects: "write",
+  // The Connector's route to Composio, never an agent's: agents use the
+  // connector's actions, which keep each service's rules.
+  visibility: "explicit",
 } as const;
 
 const q = (params: Record<string, string | number | undefined>) => {
@@ -111,8 +121,11 @@ async function run(composio: ComposioConnections, call: ComposioCall): Promise<u
       return composio.accounts();
     case "connect":
     case "disconnect": {
+      // Any service the Connector supports: the Connector decides which it
+      // offers, such as Notion while Rome's own Notion is not connected.
+      // Settings offers fewer (`offered`), and its route checks that.
       const service = composioServiceOf(composioId(call.toolkit));
-      if (!service?.offered) throw new ComposioGatewayError(422, "toolkit_unsupported");
+      if (!service) throw new ComposioGatewayError(422, "toolkit_unsupported");
       return call.op === "connect" ? composio.start(service) : composio.disconnect(service);
     }
     case "search_tools":
@@ -153,6 +166,12 @@ async function run(composio: ComposioConnections, call: ComposioCall): Promise<u
         })),
       };
     }
+    case "mailbox":
+      // Where the events of every trigger go, and the secret they are signed with.
+      return composio.call("POST", "/v1/connect", {
+        depositUrl: call.depositUrl,
+        depositSecret: call.depositSecret,
+      });
     case "subscribe": {
       const account = await composio.account(call.toolkit);
       // The events of every trigger go to this mailbox: give it again on each

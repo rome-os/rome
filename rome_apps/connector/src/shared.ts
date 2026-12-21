@@ -296,12 +296,10 @@ export async function ensureComposioDepositSecret(
   ctx: Pick<RomeAppContext, "db">,
 ): Promise<string> {
   const settings = new SettingsStore(ctx.db);
-  let secret = await settings.get("composioDepositSecret");
-  if (!secret) {
-    secret = randomBytes(32).toString("hex");
-    await settings.set("composioDepositSecret", secret);
-  }
-  return secret;
+  return (
+    (await settings.get("composioDepositSecret")) ??
+    (await settings.setIfAbsent("composioDepositSecret", randomBytes(32).toString("hex")))
+  );
 }
 
 export type SubscribeFeedErrorCode =

@@ -51,10 +51,17 @@ describe("ComposioConnections", () => {
     const { composio } = fakeGateway([
       { account: "ca_1", toolkit: "linear", status: "ACTIVE" },
       { account: "ca_2", toolkit: "unknown_toolkit", status: "ACTIVE" },
+      { account: "ca_3", toolkit: "hubspot", status: "EXPIRED" },
+      // Authorizations that made no account yet are not listed.
+      { account: "ca_4", toolkit: "notion", status: "INITIATED" },
+      { account: "ca_5", toolkit: "stripe", status: "FAILED" },
     ]);
     expect(await composio.accounts()).toEqual({
       ready: true,
-      accounts: [{ toolkit: "linear", status: "ACTIVE" }],
+      accounts: [
+        { toolkit: "linear", status: "ACTIVE" },
+        { toolkit: "hubspot", status: "EXPIRED" },
+      ],
     });
   });
 
@@ -140,6 +147,65 @@ describe("core:composio", () => {
     expect(
       await run({ op: "execute", toolkit: "linear", slug: "X", account: "ca_9" }),
     ).toMatchObject({ status: "error" });
+  });
+
+  it("is kept out of agents' catalog", () => {
+    let registered: Action | undefined;
+    registerComposioAction(
+      {
+        register: (a) => {
+          registered = a;
+        },
+      },
+      fakeGateway().composio,
+    );
+    expect(registered?.config.visibility).toBe("explicit");
+  });
+
+  it("connects a service the Connector offers though Settings does not, such as Notion", async () => {
+    const { run, calls } = action([]);
+    expect(await run({ op: "connect", toolkit: "notion" })).toMatchObject({
+      status: "ok",
+      data: { kind: "redirect" },
+    });
+    expect(calls.at(-1)).toMatchObject({ method: "POST", body: { toolkit: "notion" } });
+    expect(await run({ op: "connect", toolkit: "not_a_toolkit" })).toMatchObject({
+      status: "error",
+    });
+  });
+
+  it("names a trigger's service only for the service's one working account", async () => {
+    for (const rows of [
+      [{ account: "ca_1", toolkit: "linear", status: "EXPIRED" }],
+      [
+        { account: "ca_1", toolkit: "linear", status: "ACTIVE" },
+        { account: "ca_2", toolkit: "linear", status: "ACTIVE" },
+      ],
+    ]) {
+      const { run } = action(rows);
+      expect(await run({ op: "triggers" })).toMatchObject({
+        data: { triggers: [{ trigger: "ti_1", toolkit: null }] },
+      });
+    }
+  });
+
+  it("gives the mailbox on its own", async () => {
+    const { run, calls } = action();
+    await run({
+      op: "mailbox",
+      depositUrl: "https://ingest.romeos.io/h/abc.sig/apps/connector/composio",
+      depositSecret: "s".repeat(64),
+    });
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        path: "/v1/connect",
+        body: {
+          depositUrl: "https://ingest.romeos.io/h/abc.sig/apps/connector/composio",
+          depositSecret: "s".repeat(64),
+        },
+      },
+    ]);
   });
 
   it("names a trigger's service instead of its account", async () => {

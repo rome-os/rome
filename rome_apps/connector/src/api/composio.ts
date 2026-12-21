@@ -291,6 +291,11 @@ export class Composio {
     return { triggerInstanceId: trigger };
   }
 
+  /** Tells Rome Cloud where every trigger's events go, and their signing secret. */
+  async mailbox(depositUrl: string, depositSecret: string): Promise<void> {
+    await this.call({ op: "mailbox", depositUrl, depositSecret });
+  }
+
   async unsubscribe(triggerInstanceId: string): Promise<void> {
     await this.call({ op: "unsubscribe", trigger: triggerInstanceId });
   }

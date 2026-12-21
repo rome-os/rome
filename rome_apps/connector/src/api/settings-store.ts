@@ -44,6 +44,16 @@ export class SettingsStore {
       });
   }
 
+  /** Stores `value` unless the key holds one already, and answers what the
+   *  key holds after: of two callers racing, both get the first value. */
+  async setIfAbsent(key: SettingsKey, value: string): Promise<string> {
+    await this.db.connection
+      .insert(settings)
+      .values({ key, value, updatedAt: new Date() })
+      .onConflictDoNothing({ target: settings.key });
+    return (await this.get(key)) ?? value;
+  }
+
   async delete(key: SettingsKey): Promise<void> {
     await this.db.connection.delete(settings).where(eq(settings.key, key));
   }
