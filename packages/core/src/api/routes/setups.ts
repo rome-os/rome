@@ -83,7 +83,6 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         registry: requireConnectionRegistry(deps),
         manager: requireSetupManager(deps),
         offered: kindOffered,
-        ...(deps.connectOrigins ? { origins: deps.connectOrigins } : {}),
       },
       {
         idOrKind: c.req.param("id"),
@@ -138,7 +137,6 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         registry,
         manager: requireSetupManager(deps),
         offered: kindOffered,
-        ...(deps.connectOrigins ? { origins: deps.connectOrigins } : {}),
       },
       {
         ...(await originOf(body.chatId)),
@@ -236,7 +234,6 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         cid: resumed.cid,
         connectionKind: resumed.connectionKind,
         service: resumed.connectionKind,
-        ...(resumed.returnOrigin ? { returnOrigin: resumed.returnOrigin } : {}),
         ...outcome,
         state: wireState(outcome.state),
       },

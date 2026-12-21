@@ -12,10 +12,11 @@
 // so `done` is never observable before the ledger write lands. Abandoning or
 // cancelling runs no commit at all: nothing half-granted is ever observable.
 //
-// Cancellation genuinely interrupts: `cancel()` aborts the setup signal
+// Cancellation ends the setup at once: `cancel()` aborts the setup signal
 // (rejecting an in-flight `ctx.step` wait via a race even if its `fn` ignores
-// the signal) AND rejects a coroutine suspended at `prompt`/`redirect`, so the
-// coroutine unwinds to `cancelled`.
+// the signal), rejects a coroutine suspended at `prompt`/`redirect`, and
+// reports `cancelled` in the same step. What the coroutine still does after
+// that, such as a link it was making, changes nothing.
 
 import type {
   SetupCommitted,
@@ -78,6 +79,10 @@ export class SetupSession {
     reject: (err: unknown) => void;
   } | null = null;
   #terminal = false;
+  /** The coroutine stands at a park: a form or link, a step's wait, or an end. */
+  #parked = false;
+  /** Its grant's turn took it: a cancel from then on finds it already past. */
+  #granting = false;
   #parkWaiters: Array<() => void> = [];
   readonly #firstPark: Promise<void>;
 
@@ -97,6 +102,22 @@ export class SetupSession {
     return this.#firstPark;
   }
 
+  /** Resolves once the setup stands at a form, a link, a step's wait or an
+   *  end: at once when it does now, else at its next. A start that joins it
+   *  waits for this. */
+  standing(): Promise<void> {
+    return this.#parked || this.#terminal ? Promise.resolve() : this.#nextPark();
+  }
+
+  /** Called in the turn of the grant this setup ends in, before it writes:
+   *  answers whether the setup still wants it, and if so marks it past
+   *  cancelling. */
+  takeGrant(): boolean {
+    if (this.#abort.signal.aborted) return false;
+    this.#granting = true;
+    return true;
+  }
+
   get state(): SetupState {
     return this.#state;
   }
@@ -105,38 +126,61 @@ export class SetupSession {
     return this.#terminal;
   }
 
+  /** The form or link the setup waits on now, by identity, or null. An
+   *  answer passes the one its sender saw, and is refused once that one has
+   *  passed. */
+  get asking(): object | null {
+    return this.#pending;
+  }
+
   /** Feed the guardian's answers to a coroutine suspended at `prompt`. Idempotent
    *  against late/double delivery: a call when not awaiting input is rejected
    *  (`accepted: false`) rather than mis-applied. Resolves once the coroutine has
    *  settled at its next stable state (which may be a re-prompt carrying a
    *  validation error, the next view, or a terminal state). */
-  provideInput(answers: Record<string, string>): Promise<SetupInputOutcome> {
-    return this.#resume("input", answers);
+  provideInput(answers: Record<string, string>, asked?: object | null): Promise<SetupInputOutcome> {
+    return this.#resume("input", answers, asked);
   }
 
   /** Feed the return-leg payload to a coroutine suspended at `redirect`. */
-  provideReturn(payload: Record<string, string>): Promise<SetupInputOutcome> {
-    return this.#resume("redirect", payload);
+  provideReturn(
+    payload: Record<string, string>,
+    asked?: object | null,
+  ): Promise<SetupInputOutcome> {
+    return this.#resume("redirect", payload, asked);
   }
 
-  /** Cancel the setup: abort the signal (interrupting any in-flight
-   *  `ctx.step`) and reject a coroutine suspended at `prompt`/`redirect`, then
-   *  resolve once it has unwound to `cancelled`. No commit runs — zero durable
-   *  state. */
+  /** Cancel the setup: it ends now as `cancelled`, its signal aborted and a
+   *  `prompt`/`redirect` it waits at rejected; what the coroutine still does
+   *  changes nothing, and no commit runs. When its grant's turn already took
+   *  it, answers how that grant ended instead. */
   async cancel(): Promise<SetupState> {
     if (this.#terminal) return this.#state;
-    const parked = this.#nextPark();
+    // Its grant was taken first; the setup ends as that grant did.
+    if (this.#granting) {
+      await this.#ended();
+      return this.#state;
+    }
     this.#abort.abort();
     if (this.#pending) {
       const pending = this.#pending;
       this.#pending = null;
       pending.reject(new SetupAbortError());
     }
-    await parked;
+    this.#terminate({ status: "cancelled" });
     return this.#state;
   }
 
-  async #resume(kind: PendingKind, answers: Record<string, string>): Promise<SetupInputOutcome> {
+  #ended(): Promise<void> {
+    if (this.#terminal) return Promise.resolve();
+    return this.#nextPark().then(() => this.#ended());
+  }
+
+  async #resume(
+    kind: PendingKind,
+    answers: Record<string, string>,
+    asked?: object | null,
+  ): Promise<SetupInputOutcome> {
     if (this.#terminal) {
       return { accepted: false, reason: "Setup already finished.", state: this.#state };
     }
@@ -145,8 +189,13 @@ export class SetupSession {
       const reason = kind === "input" ? "Not awaiting input." : "Not awaiting a redirect return.";
       return { accepted: false, reason, state: this.#state };
     }
+    if (asked !== undefined && asked !== pending) {
+      return { accepted: false, reason: "That step has passed.", state: this.#state };
+    }
     const parked = this.#nextPark();
     this.#pending = null;
+    this.#parked = false;
+    this.#setState({ status: "presenting", view: this.#lastView ?? this.#workingView });
     pending.resolve(answers);
     await parked;
     return { accepted: true, state: this.#state };
@@ -221,22 +270,31 @@ export class SetupSession {
     // working snapshot) while the external event is awaited.
     this.#setState({ status: "presenting", view: this.#lastView ?? this.#workingView });
     this.#park();
-    return raceAbort(this.#abort.signal, fn);
+    try {
+      return await raceAbort(this.#abort.signal, fn);
+    } finally {
+      // Off the park whether the step answered or threw: the setup runs on.
+      this.#parked = false;
+    }
   }
 
   #terminate(state: SetupState): void {
-    this.#terminal = true;
+    if (this.#terminal) return;
     this.#setState(state);
+    this.#terminal = true;
     this.#park();
   }
 
+  /** A setup that has ended shows nothing more. */
   #setState(state: SetupState): void {
+    if (this.#terminal) return;
     this.#state = state;
   }
 
   /** Notify every waiter registered for the next park (a stable-state boundary:
    *  a verb suspension, a `ctx.step` entry, or a terminal state). */
   #park(): void {
+    this.#parked = true;
     const waiters = this.#parkWaiters;
     this.#parkWaiters = [];
     for (const wake of waiters) wake();

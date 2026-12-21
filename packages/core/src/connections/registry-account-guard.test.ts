@@ -84,7 +84,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       ).rejects.toThrow(/connected to another account/);
 
       expect(events).toEqual([]);
-      expect(registry.all().map((connection) => connection.id)).toEqual([first.id]);
+      expect(registry.all().map((connection) => connection.id)).toEqual([first!.id]);
       await expect(ledger.grantOf(first.id)).resolves.toMatchObject({
         account: { accountId: "100" },
       });
@@ -129,7 +129,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       await expect(
         registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-9"), { botId: "900" }),
       ).rejects.toThrow(/connected to another account/);
-      expect(registry.all().map((connection) => connection.id)).toEqual([first.id]);
+      expect(registry.all().map((connection) => connection.id)).toEqual([first!.id]);
     } finally {
       db.close();
     }
@@ -226,28 +226,20 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       const manager = new SetupManager({
         registry,
       });
-      const first = await registry.connect(SERVICE);
-      const firstSetup = await manager.start(
-        { connectionKind: SERVICE, connectionId: first.id },
-        "bot",
-      );
+      const firstSetup = await manager.start({ connectionKind: SERVICE }, "bot");
       const done = await manager.provideInput(firstSetup.cid, { token: "t-1", botId: "100" });
       expect(done?.state.status).toBe("done");
+      const [first] = registry.find(SERVICE);
 
-      const second = await registry.connectAnother(SERVICE);
-      const secondSetup = await manager.start(
-        { connectionKind: SERVICE, connectionId: second.id },
-        "bot",
-      );
+      const secondSetup = await manager.start({ connectionKind: SERVICE, another: true }, "bot");
       const outcome = await manager.provideInput(secondSetup.cid, { token: "t-1b", botId: "100" });
 
       expect(outcome?.state).toEqual({
         status: "failed",
-        reason: new AccountAlreadyConnectedError(SERVICE, "100", first.id).message,
+        reason: new AccountAlreadyConnectedError(SERVICE, "100", first!.id).message,
       });
-      await expect(ledger.grantOf(second.id)).resolves.toMatchObject({
-        state: "unauthorized",
-      });
+      expect(registry.find(SERVICE)).toHaveLength(1);
+      await expect(ledger.grantOf(first!.id)).resolves.toMatchObject({ state: "authorized" });
     } finally {
       close();
     }
@@ -266,21 +258,18 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     const { registry, close } = setupRegistry(pasteBot);
     try {
       const manager = new SetupManager({ registry });
-      const first = await registry.connect(SERVICE);
-      const connect = await manager.start(
-        { connectionKind: SERVICE, connectionId: first.id },
-        "bot",
-      );
+      const connect = await manager.start({ connectionKind: SERVICE }, "bot");
       await manager.provideInput(connect.cid, { token: "t-1", botId: "100" });
+      const [first] = registry.find(SERVICE);
 
-      const fix = await manager.start({ connectionKind: SERVICE, connectionId: first.id }, "bot");
+      const fix = await manager.start({ connectionKind: SERVICE, connectionId: first!.id }, "bot");
       const outcome = await manager.provideInput(fix.cid, { token: "t-9", botId: "900" });
 
       expect(outcome?.state).toMatchObject({
         status: "failed",
         reason: expect.stringMatching(/connected to another account/),
       });
-      expect(registry.all().map((connection) => connection.id)).toEqual([first.id]);
+      expect(registry.all().map((connection) => connection.id)).toEqual([first!.id]);
     } finally {
       close();
     }

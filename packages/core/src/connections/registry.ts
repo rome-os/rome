@@ -3,6 +3,7 @@
 import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { Effect } from "effect";
 import type { DrizzleTx } from "../db/index.js";
+import type { ConnectOrigin } from "./connect-origins.js";
 import { createLogger, type Logger } from "../logger.js";
 import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
@@ -78,6 +79,12 @@ const KIND_OF: Record<Capability, CapabilityKind> = {
   watch: "watcher",
 };
 
+/** Whether a setup may start, and the connection it grants into when one
+ *  exists, or why it may not. */
+export type SetupAdmission =
+  | { admitted: true; into?: ConnectionId }
+  | { admitted: false; why: "gone" | "disconnecting" | "stuck" };
+
 /** How {@link ConnectionRegistry.giveGrant} writes. */
 export interface GiveGrantOptions {
   /** A participant run in the grant's transaction (an own-account connect's write). */
@@ -96,6 +103,9 @@ export interface GiveGrantOptions {
    *  so it may read and write the database but must call no registry
    *  command, which would wait for the turn it runs in. */
   wanted?: () => boolean | Promise<boolean>;
+  /** Where the connect that gives this grant started, read in the grant's
+   *  turn and carried by the event it raises. */
+  origin?: () => ConnectOrigin | undefined;
 }
 
 export interface ConnectionRegistryDeps {
@@ -414,26 +424,6 @@ export class ConnectionRegistry {
     await this.store.settledFor(conn.connectionKind);
   }
 
-  /** Remove `id` when no grant connects it, as {@link remove} does, in one
-   *  turn with the check. Answers "kept" for a connection a grant still
-   *  connects, and "gone" once it is removed, now or by a disconnect that ran
-   *  first. */
-  async removeUnconnected(id: ConnectionId): Promise<"kept" | "gone"> {
-    const conn = this.connections.get(id);
-    if (!conn) return "gone";
-    const outcome = await this.command(conn.connectionKind, async () => {
-      const current = this.connections.get(id);
-      if (!current) return "gone";
-      if (!(await isUnconnectedAccount(this, current))) return "kept";
-      this.removeInTurn(current);
-      return "removed";
-    });
-    if (outcome === "kept") return outcome;
-    // Only a removal here changes the copies outside Rome.
-    if (outcome === "removed") await this.store.settledFor(conn.connectionKind);
-    return "gone";
-  }
-
   /** In a turn: delete `current` with no disconnect operation. */
   private removeInTurn(current: ConnectionImpl, inTx?: (tx: DrizzleTx) => void): void {
     const { id } = current;
@@ -453,8 +443,12 @@ export class ConnectionRegistry {
    *  the kind's disconnect operation, then is deleted. Answers
    *  why the platform may still hold the access, when taking it back failed;
    *  the connection ends either way. A second disconnect while one runs waits
-   *  for the same end. */
-  async disconnect(id: ConnectionId): Promise<DisconnectOutcome> {
+   *  for the same end. `disconnecting` runs in the turn that marks it
+   *  disconnecting, such as to end the setups still running on it. */
+  async disconnect(
+    id: ConnectionId,
+    opts: { disconnecting?: () => void } = {},
+  ): Promise<DisconnectOutcome> {
     const conn = this.connections.get(id);
     if (!conn) throw new Error(`unknown connection "${id}"`);
     const { connectionKind } = conn;
@@ -464,7 +458,9 @@ export class ConnectionRegistry {
       // A disconnect that ran while this one waited may have removed it.
       const current = this.connections.get(id);
       if (!current) return { ended: Promise.resolve({}) };
-      return current.requestDisconnect();
+      const requested = await current.requestDisconnect();
+      opts.disconnecting?.();
+      return requested;
     });
     const outcome = await ended;
     await this.store.settledFor(connectionKind);
@@ -488,7 +484,8 @@ export class ConnectionRegistry {
    *  offerable placeholder (reuse the first existing connection of the connection kind,
    *  else mint one), or omit it with `opts.another` to mint another account of
    *  the connection kind whether or not it holds one. Refused while the
-   *  connection, or a kind it excludes, is still disconnecting, and when it
+   *  connection, or a kind it excludes, is still disconnecting (a sign-in
+   *  then grants nothing and is not refused), and when it
    *  reaches another account than the connection it fills. A connection
    *  holds one grant, so the grant's name changes nothing. */
   async giveGrant(
@@ -504,6 +501,55 @@ export class ConnectionRegistry {
     );
     await this.store.settledFor(connectionKind);
     return conn;
+  }
+
+  /** In the turn of a setup's start: whether the connection it would grant
+   *  into takes it. That is the connection `target` names, or for a start by
+   *  kind the kind's own; another account of a kind starts beside them. An
+   *  account a disconnect left behind is removed first, so a setup that names
+   *  it is refused: it connects again as a new account. "stuck" when that
+   *  removal fails. While Rome stops, no setup starts. Answers the
+   *  connection the setup grants into, when one exists. */
+  async admitSetup(target: {
+    connectionKind: string;
+    connectionId?: ConnectionId;
+    another?: boolean;
+  }): Promise<SetupAdmission> {
+    if (this.stopping) throw new Error("Rome is stopping, so it changes no connection now.");
+    if (!target.connectionId) {
+      if (target.another) return { admitted: true };
+      const own = this.find(target.connectionKind)[0] as ConnectionImpl | undefined;
+      if (!own) return { admitted: true };
+      if (own.phase === "disconnecting") return { admitted: false, why: "disconnecting" };
+      try {
+        // A leftover account is not the kind's own: the grant mints one beside it.
+        return (await isUnconnectedAccount(this, own))
+          ? { admitted: true }
+          : { admitted: true, into: own.id };
+      } catch (error) {
+        this.log.warn("could not read an account before its setup", {
+          connectionId: own.id,
+          error: errMsg(error),
+        });
+        return { admitted: false, why: "stuck" };
+      }
+    }
+    const current = this.connections.get(target.connectionId);
+    if (!current) return { admitted: false, why: "gone" };
+    if (current.phase === "disconnecting") return { admitted: false, why: "disconnecting" };
+    try {
+      if (!(await isUnconnectedAccount(this, current))) {
+        return { admitted: true, into: current.id };
+      }
+      this.removeInTurn(current);
+    } catch (error) {
+      this.log.warn("could not remove a disconnected account before its setup", {
+        connectionId: current.id,
+        error: errMsg(error),
+      });
+      return { admitted: false, why: "stuck" };
+    }
+    return { admitted: false, why: "gone" };
   }
 
   /** Run `work` as a turn of the mailbox of `connectionKind`'s group, once
@@ -618,13 +664,15 @@ export class ConnectionRegistry {
 
     // One transaction spanning every durable write of the grant: mint (if a
     // placeholder), the credential/profile, and the caller's participant.
+    const origin = opts.origin?.();
+    const from = origin ? { origin } : {};
     const write = (tx: DrizzleTx) => {
       this.store.save(tx, { ...record, grant: grantValue });
       this.raise(
         tx,
         minting
-          ? { kind: "connected", connection: record, profile, account, granted: true }
-          : { kind: "fixed", connection: { id, connectionKind }, profile, account },
+          ? { kind: "connected", connection: record, profile, account, granted: true, ...from }
+          : { kind: "fixed", connection: { id, connectionKind }, profile, account, ...from },
       );
       opts.inTx?.(tx);
     };

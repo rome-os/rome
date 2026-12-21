@@ -1,6 +1,7 @@
 // Connection domain events. Vocabulary: docs/design/connections.md.
 
 import type { DrizzleTx } from "../db/index.js";
+import type { ConnectOrigin } from "./connect-origins.js";
 import type { GrantAccount } from "./grant.js";
 import type { ConnectionRecord } from "./repository.js";
 import type { ConnectionId, ProfileRecord } from "./types.js";
@@ -17,10 +18,11 @@ export interface ConnectionRef {
  *
  *  - `connected`: the connection was saved for the first time. `profile` and
  *    `account` are the grant's, and absent when it was minted holding no grant;
- *    `granted` says it holds one.
+ *    `granted` says it holds one. `origin` is where the connect started,
+ *    when the grant came from a setup.
  *  - `fixed`: a grant replaced the grant of a connection that already
  *    existed. `profile` is the new grant's profile, and `account` the account
- *    it reaches, when it names one.
+ *    it reaches, when it names one, and `origin` as for `connected`.
  *  - `broken`: the platform stopped accepting the grant. The connection keeps
  *    its account, and Rome neither hears nor speaks through it until a fix.
  *  - `revoked`: the connection's grant was revoked, so it reaches no account
@@ -33,12 +35,14 @@ export type ConnectionEvent =
       profile?: ProfileRecord;
       account?: GrantAccount;
       granted?: true;
+      origin?: ConnectOrigin;
     }
   | {
       kind: "fixed";
       connection: ConnectionRef;
       profile?: ProfileRecord;
       account?: GrantAccount;
+      origin?: ConnectOrigin;
     }
   | { kind: "broken"; connection: ConnectionRef; reason: string }
   | { kind: "disconnected"; connection: ConnectionRef };

@@ -2,12 +2,14 @@
 // Connect does (`POST /api/connections/:id/grants/:name/setup`) and as core's
 // connect card does in the chat. Vocabulary: docs/design/connections.md.
 
-import { createLogger } from "../../logger.js";
-import type { ConnectOrigins } from "../connect-origins.js";
 import type { ConnectionRegistry } from "../registry.js";
-import { NoSetupError, type SetupManager, type SetupStart, type SetupTarget } from "./manager.js";
-
-const log = createLogger("setups");
+import {
+  NoSetupError,
+  type SetupManager,
+  SetupRefusedError,
+  type SetupStart,
+  type SetupTarget,
+} from "./manager.js";
 
 /** What starting a setup comes to: the setup started or re-attached, or why
  *  none started, with the HTTP status the Connections page reads it as. */
@@ -30,8 +32,6 @@ export async function startConnectionSetup(
     /** Whether Rome offers a kind of connection here. A start named by a kind
      *  it does not offer is refused; a reconnect by connection id is not. */
     offered: (connectionKind: string) => Promise<boolean>;
-    /** Where each connect started, for what Rome posts once it is connected. */
-    origins?: ConnectOrigins;
   },
   request: {
     idOrKind: string;
@@ -79,41 +79,26 @@ export async function startConnectionSetup(
       error: `${descriptor.label ?? target.connectionKind} is deprecated, so Rome connects no new one.`,
     };
   }
-  // An account that connects again starts fresh, so the card of a
-  // disconnected account offers no setup into it. Its card goes on the next
-  // refresh, and the connection kind's own Connect starts the new account.
-  if (target.connectionId) {
-    const leftover = await removeLeftoverAccount(registry, target.connectionId);
-    if (leftover === "gone") {
-      return {
-        status: "refused",
-        code: 409,
-        error: "This account was disconnected. Connect it again from Connections.",
-      };
-    }
-    if (leftover === "stuck") {
-      return {
-        status: "refused",
-        code: 409,
-        error:
-          "Rome could not clear this disconnected account. Restart Rome, then connect it again.",
-      };
-    }
-  }
   try {
     const started = await manager.start(target, grant, {
       force,
       ...(startedBy ? { startedBy } : {}),
       ...(returnOrigin ? { returnOrigin } : {}),
-    });
-    deps.origins?.remember(target.connectionKind, {
-      owner: request.owner ?? null,
-      ...(request.fromChat ? { chatId: request.fromChat } : {}),
+      origin: {
+        owner: request.owner ?? null,
+        ...(request.fromChat ? { chatId: request.fromChat } : {}),
+      },
     });
     return { status: "started", started };
   } catch (err) {
     if (err instanceof NoSetupError) {
       return { status: "refused", code: 404, error: "No setup for this grant." };
+    }
+    // An account that connects again starts fresh, so the card of a
+    // disconnected account offers no setup into it. Its card goes on the next
+    // refresh, and the connection kind's own Connect starts the new account.
+    if (err instanceof SetupRefusedError) {
+      return { status: "refused", code: 409, error: err.message };
     }
     throw err;
   }
@@ -138,21 +123,4 @@ function resolveTarget(
   const conn = registry.all().find((c) => c.id === id);
   if (conn) return { connectionKind: conn.connectionKind, connectionId: conn.id };
   return registry.isRegistered(id) ? { connectionKind: id } : null;
-}
-
-/** Remove `connectionId` when it is an account a failed removal left behind,
- *  so no setup connects into its old channel. Answers "kept" for an account
- *  still connected, "gone" once it is removed (now, or by a disconnect that
- *  ran first), and "stuck" when the removal fails again, which leaves it for
- *  the boot pass. */
-async function removeLeftoverAccount(
-  registry: ConnectionRegistry,
-  connectionId: string,
-): Promise<"kept" | "gone" | "stuck"> {
-  try {
-    return await registry.removeUnconnected(connectionId);
-  } catch (error) {
-    log.warn("could not remove a disconnected account before its setup", { connectionId, error });
-    return "stuck";
-  }
 }

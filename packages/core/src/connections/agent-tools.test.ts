@@ -199,7 +199,7 @@ describe("disconnecting a connection", () => {
       status: "ok",
       data: { connectionId: "conn-slack", kind: "slack", name: "Slack", disconnected: true },
     });
-    expect(registry.disconnect).toHaveBeenCalledWith("conn-slack");
+    expect(registry.disconnect).toHaveBeenCalledWith("conn-slack", {});
   });
 
   it("clears the access kept outside the connection, as the page's Disconnect does", async () => {
