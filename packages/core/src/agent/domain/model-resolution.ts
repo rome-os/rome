@@ -1,6 +1,7 @@
 // Model resolution: which provider and model a run uses. The ask is a tier or
 // an exact model, and resolveModel answers it from facts the resolver reads.
-// A provider must be usable first, then its login must allow the model.
+// A provider must be usable first, then its login must allow the model, or on
+// Claude the model's stand-in.
 // docs/domains/agents.md carries the language.
 
 import {
@@ -103,7 +104,7 @@ export type ModelResolutionFailure =
       /** The ask followed the default provider rather than naming a model. */
       followsDefault?: boolean;
     }
-  | { kind: "model_not_allowed"; provider: "openai"; model: string }
+  | { kind: "model_not_allowed"; provider: AccountedProviderId; model: string }
   | { kind: "none_usable"; allAtUsageLimit: boolean };
 
 export type ModelResolutionOutcome =
@@ -197,13 +198,57 @@ function unusable(
   };
 }
 
+/**
+ * How the logins in effect limit the models of this ask: Codex by its terms,
+ * Claude by the models the provider refused to its login.
+ */
+interface LoginTerms {
+  codex: CodexTerms;
+  claude: ModelAccountReport | undefined;
+}
+
 function notAllowed(
   providerId: ProviderId,
   model: string,
-  codex: CodexTerms,
+  terms: LoginTerms,
 ): ModelResolutionFailure | undefined {
-  if (providerId !== "openai" || codexAllows(codex, model)) return undefined;
-  return { kind: "model_not_allowed", provider: "openai", model };
+  if (providerId === "openai" && !codexAllows(terms.codex, model)) {
+    return { kind: "model_not_allowed", provider: "openai", model };
+  }
+  if (
+    providerId === "anthropic" &&
+    terms.claude &&
+    !accountAllowsModel(terms.claude.account, model)
+  ) {
+    return { kind: "model_not_allowed", provider: "anthropic", model };
+  }
+  return undefined;
+}
+
+/**
+ * The models Claude runs in place of one the provider refused to the login,
+ * in order: Rome's model of the same strength, then the other one. So Fable
+ * or Opus gives way to Opus, else Sonnet, and Sonnet or Haiku to Sonnet,
+ * else Opus.
+ */
+function claudeStandIns(model: string): string[] {
+  const { large: opus, medium: sonnet } = CLAUDE_TIER_MODELS;
+  return /sonnet|haiku/i.test(model) ? [sonnet, opus] : [opus, sonnet];
+}
+
+/**
+ * `model` on the provider, or the failure the login gives it. A Claude model
+ * the provider refused to the login gives way to the first stand-in it has
+ * not refused: Claude learns what a login may run only from a refusal, so
+ * whoever chose the model could not have known.
+ */
+function onModel(providerId: ProviderId, model: string, terms: LoginTerms): ModelResolutionOutcome {
+  const failure = notAllowed(providerId, model, terms);
+  if (failure && providerId === "anthropic") {
+    const standIn = claudeStandIns(model).find((m) => !notAllowed(providerId, m, terms));
+    if (standIn) return { ok: true, providerId, model: standIn };
+  }
+  return answer(providerId, model, failure);
 }
 
 function answer(
@@ -215,14 +260,16 @@ function answer(
 }
 
 /**
- * An exact ask resolves to exactly that model or fails. A tier restricted to a
+ * An exact ask resolves to exactly that model or fails, except a Claude model
+ * the provider refused to the login, which gives way to its stand-in on Claude
+ * (`onModel`). A tier restricted to a
  * provider runs there. Any other tier runs on the default provider, or the
  * provider its override names, and fails when that provider cannot run: no
  * other provider stands in. Without a default setting, a tier resolves on the
  * first usable provider in the order Rome used before: Codex subscription
  * capacity, Claude, Codex on ChatGPT credits, Codex on Rome credits, then the
- * mock. When the chosen provider's login does not allow the tier's model, the
- * ask fails rather than trying another provider.
+ * mock. When the chosen provider's login does not allow the tier's model and
+ * it has no stand-in there, the ask fails rather than trying another provider.
  */
 export function resolveModel(
   request: ModelResolutionRequest,
@@ -257,6 +304,7 @@ function resolveOn(
   const served =
     login?.kind === "rome_credits" && login.modelsServed ? new Set(login.modelsServed) : null;
   const codex: CodexTerms = { report: reports.openai, credits, served };
+  const terms: LoginTerms = { codex, claude: reports.anthropic };
   const runs = (providerId: ProviderId): boolean => facts.providers.includes(providerId);
 
   if (request.kind === "exact") {
@@ -276,19 +324,15 @@ function resolveOn(
           ? "medium"
           : "large";
       const fallback = codexTierModel(tier, codex);
-      return answer("openai", fallback, notAllowed("openai", fallback, codex));
+      return answer("openai", fallback, notAllowed("openai", fallback, terms));
     }
-    return answer(
-      providerId,
-      model,
-      unusable(providerId, reports, login) ?? notAllowed(providerId, model, codex),
-    );
+    const failure = unusable(providerId, reports, login);
+    if (failure) return { ok: false, failure };
+    return onModel(providerId, model, terms);
   }
 
-  const onTier = (providerId: ProviderId, terms = codex): ModelResolutionOutcome => {
-    const model = tierModel(providerId, request.tier, facts.tierModels, terms);
-    return answer(providerId, model, notAllowed(providerId, model, terms));
-  };
+  const onTier = (providerId: ProviderId, on = terms): ModelResolutionOutcome =>
+    onModel(providerId, tierModel(providerId, request.tier, facts.tierModels, on.codex), on);
 
   // A tier restricted to one provider asks about the guardian's own account,
   // so Rome credits do not count. Image generation needs ChatGPT's hosted
@@ -296,7 +340,10 @@ function resolveOn(
   if (request.providerId) {
     const failure = unusable(request.providerId, reports, undefined);
     if (failure) return { ok: false, failure };
-    return onTier(request.providerId, { report: reports.openai, credits: false, served: null });
+    return onTier(request.providerId, {
+      ...terms,
+      codex: { report: reports.openai, credits: false, served: null },
+    });
   }
 
   const following =
@@ -308,11 +355,9 @@ function resolveOn(
   // provider in a fixed order.
   if (request.pin) {
     const { providerId, model } = request.pin;
-    return answer(
-      providerId,
-      model,
-      unusable(providerId, reports, login) ?? notAllowed(providerId, model, codex),
-    );
+    const failure = unusable(providerId, reports, login);
+    if (failure) return { ok: false, failure };
+    return onModel(providerId, model, terms);
   }
   const codexAccountUsable = runs("openai") && providerUsable(reports.openai);
   if (codexAccountUsable && !reports.openai?.requiresChatgptCredits) return onTier("openai");
@@ -343,7 +388,11 @@ function resolveOn(
       };
     }
     const pin = request.kind === "tier" ? request.pin : undefined;
-    if (pin && pin.providerId === provider && !notAllowed(provider, pin.model, codex)) {
+    // A Claude pin the provider refused keeps its strength through its stand-in.
+    if (pin && pin.providerId === "anthropic" && provider === "anthropic") {
+      return onModel(provider, pin.model, terms);
+    }
+    if (pin && pin.providerId === provider && !notAllowed(provider, pin.model, terms)) {
       return { ok: true, providerId: provider, model: pin.model };
     }
     return onTier(provider);

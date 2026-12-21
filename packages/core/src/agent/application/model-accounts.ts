@@ -193,7 +193,20 @@ export function createModelAccounts(options: CreateModelAccountsOptions): ModelA
       for (const [provider, report] of Object.entries(remembered) as Array<
         [ProviderId, ModelAccountReport]
       >) {
-        state[provider] = currentReport(report, at);
+        const current = currentReport(report, at);
+        // An account that knows its refusals now outranks its last report,
+        // including when it knows of none, as after its login changed.
+        const live = options.accounts[provider];
+        if (!live?.modelsDeniedNow) {
+          state[provider] = current;
+          continue;
+        }
+        const denied = live.modelsDeniedNow();
+        const { modelsDenied: _reported, ...account } = current.account;
+        state[provider] = {
+          ...current,
+          account: denied ? { ...account, modelsDenied: denied } : account,
+        };
       }
       return state;
     },

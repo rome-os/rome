@@ -81,5 +81,11 @@ export function sameProviderTarget(
     if (!target) return null;
     selectionId = target;
   } else return null;
+  // Never to a Claude model the provider refused to the login.
+  if (
+    from === "anthropic" &&
+    !accountAllowsModel(source.account, MODEL_SELECTIONS[selectionId].model)
+  )
+    return null;
   return { provider: from, selectionId };
 }

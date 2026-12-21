@@ -84,3 +84,13 @@ it("requires same-provider availability and model access", () => {
     ).toBeNull();
   }
 });
+
+it("never moves a Claude chat onto a model the provider refused to the login", () => {
+  const raw: ModelAccountReports = {
+    anthropic: available({ loggedIn: true, modelsDenied: ["claude-sonnet-5-5"] }),
+  };
+  expect(sameProviderTarget(raw, "anthropic", "claude-fable-5-1[1m]")).toBeNull();
+  expect(sameProviderTarget(raw, "anthropic", "claude-sonnet-5-5")?.selectionId).toBe(
+    "anthropic/claude-opus-5-5[1m]",
+  );
+});
