@@ -259,7 +259,8 @@ export class ConnectionRegistry {
   /** Reconstruct every persisted connection at boot. Reads the repository, rebuilds
    *  Connection objects for known connection kinds (unknown connection kinds are logged and
    *  skipped), builds capabilities for grants that are live, and fires
-   *  onUnlocked for each. Expired credentials are renewed once or degraded. */
+   *  onUnlocked for each. Load reads only the store: an expired credential
+   *  loads as authorized, and the renewal pass renews or breaks it. */
   async load(options: { deferCapabilities?: boolean } = {}): Promise<void> {
     this.capabilityActivationPaused = options.deferCapabilities ?? false;
     const stored = await this.store.all();
@@ -889,7 +890,7 @@ class ConnectionImpl implements Connection {
   }
 
   /** Take `rec`, the grant as it is kept, rehydrate its live credential
-   *  (renewing or degrading an expired one), then build every currently-unlocked
+   *  as it is, even an expired one, then build every currently-unlocked
    *  capability and fire onUnlocked. Runs at connect() (no grant held), at
    *  load() and at a grant that mints the connection. */
   async hydrate(rec: GrantValue): Promise<void> {
@@ -1826,8 +1827,8 @@ class ConnectionImpl implements Connection {
    *  the `stillCurrent` check and the write: a fault flow that a grant
    *  superseded drops its break instead of writing it. The store comes first,
    *  so a failed write throws before any in-memory change, and the next
-   *  rejection retries. Load-time callers, which run before any epoch exists,
-   *  pass `() => true`. */
+   *  rejection retries. Callers with no epoch to supersede them pass
+   *  `() => true`. */
   private degradeGrant(grant: GrantName, reason: string, stillCurrent: () => boolean) {
     return this.withGrantLock(grant, () => this.degradeLocked(grant, reason, stillCurrent));
   }

@@ -9,8 +9,8 @@ const RENEWAL_WINDOW_MS = 2 * RENEWAL_INTERVAL_MS;
 
 /**
  * Renew expiring credentials on a timer, ahead of their expiry. The first pass
- * runs at once, so a credential expiring right after boot (or one boot couldn't
- * renew) doesn't wait a full interval. Returns a stop function for shutdown.
+ * runs at once, so a credential that expired while Rome was down (load keeps
+ * it as it is) or expires right after boot doesn't wait a full interval. Returns a stop function for shutdown.
  * Passes never overlap: a slow pass delays the next one rather than running
  * alongside it.
  */
