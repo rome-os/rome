@@ -3501,6 +3501,10 @@ describe("Concierge tools", () => {
     expect(await stored("anthropic/claude-sonnet-5-5", "auto", "medium")).toBe("quick");
     expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", "medium")).toBe("standard");
     expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", "high")).toBe("deep");
+    for (const by of ["auto", "kept"]) {
+      expect(await stored("anthropic/claude-opus-5-5[1m]", by, "medium")).toBe("standard");
+      expect(await stored("anthropic/claude-opus-5-5[1m]", by, "high")).toBe("deep");
+    }
     // An effort no depth runs at, such as one its owner picked in the chat.
     expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", "low")).toBeNull();
     // A model its owner picked: only the effort tells, and medium is two depths.
@@ -3508,6 +3512,13 @@ describe("Concierge tools", () => {
     expect(await stored("anthropic/claude-haiku-5-5", "owner", "medium")).toBeNull();
     expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", null)).toBeNull();
     expect(await s.service.taskDepthOf("no-such-chat")).toBeNull();
+    s.service.deps.settingsRepo = {
+      get: (async () => ({
+        anthropic: { standard: { model: "anthropic/claude-haiku-5-5" } },
+      })) as never,
+      set: async () => {},
+    };
+    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", "medium")).toBeNull();
   });
 
   it("chat_send keeps a model stored before Rome recorded who picked it", async () => {

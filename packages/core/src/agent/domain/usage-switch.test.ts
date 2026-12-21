@@ -94,3 +94,14 @@ it("never moves a Claude chat onto a model the provider refused to the login", (
     "anthropic/claude-opus-5-6[1m]",
   );
 });
+
+it("switches from Sonnet to the newest Opus the login can run", () => {
+  const target = (...modelsDenied: string[]) =>
+    sameProviderTarget(
+      { anthropic: available({ loggedIn: true, modelsDenied }) },
+      "anthropic",
+      "claude-sonnet-5-5",
+    );
+  expect(target("claude-opus-5-6[1m]")?.selectionId).toBe("anthropic/claude-opus-5-5[1m]");
+  expect(target("claude-opus-5-6[1m]", "claude-opus-5-5[1m]")).toBeNull();
+});

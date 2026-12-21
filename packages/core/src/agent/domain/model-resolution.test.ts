@@ -625,7 +625,7 @@ describe("a Claude model the provider refused to the login", () => {
     expect(resolveModel({ ...large, pin }, onClaude(noFable, { tierModels }))).toEqual(opus);
   });
 
-  it("gives a refused Sonnet or Haiku way to Sonnet, else Opus", () => {
+  it("tries both Opus versions before switching a strong turn to Sonnet", () => {
     const denied = (...modelsDenied: string[]): ModelAccountReport => ({
       ...available,
       account: { ...available.account, modelsDenied },
@@ -633,8 +633,13 @@ describe("a Claude model the provider refused to the login", () => {
     const sonnet = { ok: true, providerId: "anthropic", model: "claude-sonnet-5-5" };
     expect(resolveModel(small, onClaude(denied("claude-haiku-5-5")))).toEqual(sonnet);
     expect(resolveModel(medium, onClaude(denied("claude-sonnet-5-5")))).toEqual(opus);
-    // Opus refused, as for an organization its data rules keep off it, gives way to Sonnet.
-    expect(resolveModel(large, onClaude(denied("claude-opus-5-6[1m]")))).toEqual(sonnet);
+    expect(resolveModel(large, onClaude(denied("claude-opus-5-6[1m]")))).toEqual({
+      ...opus,
+      model: "claude-opus-5-5[1m]",
+    });
+    expect(
+      resolveModel(large, onClaude(denied("claude-opus-5-6[1m]", "claude-opus-5-5[1m]"))),
+    ).toEqual(sonnet);
   });
 
   it("fails when the provider refused every stand-in too, and never moves to Codex", () => {
@@ -642,7 +647,12 @@ describe("a Claude model the provider refused to the login", () => {
       ...available,
       account: {
         ...available.account,
-        modelsDenied: ["claude-fable-5-1[1m]", "claude-opus-5-6[1m]", "claude-sonnet-5-5"],
+        modelsDenied: [
+          "claude-fable-5-1[1m]",
+          "claude-opus-5-6[1m]",
+          "claude-opus-5-5[1m]",
+          "claude-sonnet-5-5",
+        ],
       },
     };
     const ask = { kind: "exact", providerId: "anthropic", model: "claude-fable-5-1[1m]" } as const;

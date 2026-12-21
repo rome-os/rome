@@ -18,8 +18,9 @@ import { stripLegacyReasoningSuffix } from "./model-alias.js";
 import type { CodexLogin } from "./model-login.js";
 import type { ProviderId } from "./model-port.js";
 import {
-  CODEX_LUNA_MODEL,
   CLAUDE_OPUS_SELECTION,
+  CLAUDE_OPUS_SELECTIONS,
+  CODEX_LUNA_MODEL,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
   CODEX_TERRA_MODEL,
@@ -233,8 +234,9 @@ function notAllowed(
  * else Opus.
  */
 function claudeStandIns(model: string): string[] {
-  const { large: opus, medium: sonnet } = CLAUDE_TIER_MODELS;
-  return /sonnet|haiku/i.test(model) ? [sonnet, opus] : [opus, sonnet];
+  const opus = CLAUDE_OPUS_SELECTIONS.map((id) => MODEL_SELECTIONS[id].model);
+  const sonnet = CLAUDE_TIER_MODELS.medium;
+  return /sonnet|haiku/i.test(model) ? [sonnet, ...opus] : [...opus, sonnet];
 }
 
 /**

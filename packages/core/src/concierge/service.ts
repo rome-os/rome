@@ -2043,6 +2043,7 @@ export class ConciergeService {
   async taskDepth(
     depth: TaskDepth,
     provider: AccountedProviderId | null = null,
+    stored?: ModelSelectionId | null,
   ): Promise<{ model: ModelSelectionId | null; effort: ReasoningEffort }> {
     const on = provider ?? this.defaultModelProvider();
     const overrides = readTaskDepthOverrides(
@@ -2068,6 +2069,7 @@ export class ConciergeService {
       depth,
       effortOn === "openai" ? allows : undefined,
       overrides,
+      stored,
     );
     if (!on) return { model: null, effort: picked.effort };
     if (on === "anthropic" && claude?.account.authMethod === "stored-compatible") {
@@ -2129,8 +2131,8 @@ export class ConciergeService {
 
   /**
    * The depth task chat `chatId` runs at from its next turn, read back from
-   * the effort it stores and the model Rome chose for it: the one depth that
-   * `setTaskDepth` would store them for now. Null when none matches or more
+   * the effort it stores and the model Rome chose for it, including a saved
+   * Opus version from the depth's list. Null when none matches or more
    * than one does, as for a model its owner picked at medium effort.
    */
   async taskDepthOf(chatId: string): Promise<TaskDepth | null> {
@@ -2141,7 +2143,7 @@ export class ConciergeService {
     const next = romeBy === "auto" ? (this.followingModel(chat) ?? stored) : stored;
     const matches: TaskDepth[] = [];
     for (const depth of TASK_DEPTHS) {
-      const picked = await this.taskDepth(depth, on);
+      const picked = await this.taskDepth(depth, on, romeBy ? next : null);
       if (picked.effort !== chat.reasoningEffort) continue;
       if (stored && romeBy && picked.model && picked.model !== next) continue;
       matches.push(depth);
