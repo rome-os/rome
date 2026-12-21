@@ -285,7 +285,7 @@ export function createSlackAppWebApi(
             real_name?: unknown;
             team_id?: unknown;
             enterprise_user?: { teams?: unknown };
-            profile?: { display_name?: unknown };
+            profile?: { display_name?: unknown; image_72?: unknown };
             is_restricted?: unknown;
             is_ultra_restricted?: unknown;
             is_bot?: unknown;
@@ -303,6 +303,7 @@ export function createSlackAppWebApi(
       return {
         displayName: stringField(user?.profile?.display_name) ?? stringField(user?.real_name),
         username: stringField(user?.name),
+        avatarUrl: stringField(user?.profile?.image_72),
         teamId: stringField(user?.team_id),
         ...(Array.isArray(user?.enterprise_user?.teams)
           ? {

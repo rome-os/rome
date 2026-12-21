@@ -47,6 +47,7 @@ export function channelMessageOf(message: Message, channel: string): ChannelMess
     senderId: sender.accountId,
     ...(sender.name !== undefined ? { senderDisplayName: sender.name } : {}),
     ...(sender.handle !== undefined ? { senderUsername: sender.handle } : {}),
+    ...(sender.avatarUrl !== undefined ? { senderAvatarUrl: sender.avatarUrl } : {}),
     text: content.text,
     attachments: [...content.attachments],
     timestamp: message.saidAt,

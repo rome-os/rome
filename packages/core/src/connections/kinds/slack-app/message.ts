@@ -97,6 +97,7 @@ export function slackMessage(
     senderId: slackSenderId(authorWorkspace(wire, name, context), author),
     ...(name.displayName ? { senderDisplayName: name.displayName } : {}),
     ...(name.username ? { senderUsername: name.username } : {}),
+    ...(name.avatarUrl ? { senderAvatarUrl: name.avatarUrl } : {}),
     text,
     attachments: [],
     timestamp: new Date(Number.parseFloat(wire.ts) * 1_000),

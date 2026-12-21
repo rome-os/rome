@@ -811,6 +811,10 @@ export class DiscordAdapter {
         accountId: message.author.id,
         name: message.member?.displayName ?? message.author.displayName ?? message.author.username,
         ...(message.author.username ? { handle: message.author.username } : {}),
+        // discord.js gives every user an avatar hash, null for none.
+        ...(message.author.avatar !== undefined
+          ? { avatarUrl: discordAvatarUrl(message.author.id, message.author.avatar) }
+          : {}),
         ...(isBot ? { isBot: true } : {}),
       },
       content: { text, attachments: this.extractAttachments(message) },
@@ -1363,4 +1367,14 @@ export function splitMessage(text: string, maxLength = 2000): string[] {
 
   if (remaining) chunks.push(remaining);
   return chunks;
+}
+
+/** An account's avatar on Discord's CDN, from its avatar hash. Without a
+ *  hash, or with anything that is not one, it is the default avatar Discord
+ *  itself shows for the account, so nothing else ends up in the URL. */
+export function discordAvatarUrl(userId: string, hash: unknown): string {
+  if (typeof hash === "string" && /^(a_)?[0-9a-f]{32}$/.test(hash)) {
+    return `https://cdn.discordapp.com/avatars/${userId}/${hash}.png?size=64`;
+  }
+  return `https://cdn.discordapp.com/embed/avatars/${(BigInt(userId) >> 22n) % 6n}.png`;
 }

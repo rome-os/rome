@@ -236,6 +236,7 @@ export function messageOf(
       accountId: kept.senderId,
       ...(kept.senderDisplayName !== undefined ? { name: kept.senderDisplayName } : {}),
       ...(kept.senderUsername !== undefined ? { handle: kept.senderUsername } : {}),
+      ...(kept.senderAvatarUrl !== undefined ? { avatarUrl: kept.senderAvatarUrl } : {}),
       ...(viaApp ? { viaApp } : {}),
       ...(installation ? { installation } : {}),
     },
@@ -408,6 +409,7 @@ export class SlackAppAdapter {
       ...said,
       ...(name.displayName ? { senderDisplayName: name.displayName } : {}),
       ...(name.username ? { senderUsername: name.username } : {}),
+      ...(name.avatarUrl ? { senderAvatarUrl: name.avatarUrl } : {}),
       raw: payload,
       // A thread lives inside its conversation's chat. The reply finds the
       // thread from the id of the message it answers.

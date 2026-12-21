@@ -51,7 +51,12 @@ function fakeApi(overrides: Partial<SlackAppWebApi> = {}): SlackAppWebApi {
     addReaction: rs.fn(async () => {}),
     removeReaction: rs.fn(async () => {}),
     postEphemeral: rs.fn(async () => {}),
-    userName: rs.fn(async () => ({ displayName: "Ouou", username: "ouou", teamId: TEAM })),
+    userName: rs.fn(async () => ({
+      displayName: "Ouou",
+      username: "ouou",
+      avatarUrl: "https://avatars.slack-edge.com/ouou_72.png",
+      teamId: TEAM,
+    })),
     conversationHistory: rs.fn(async () => ({ messages: [], hasMore: false })),
     conversationReplies: rs.fn(async () => ({ messages: [] })),
     memberChannels: rs.fn(async () => ({ channels: [] })),
@@ -277,6 +282,7 @@ describe("Slack app direct messages (R4)", () => {
         chatId: "D_GUARDIAN",
         senderId: "T_A/U_GUARDIAN",
         senderDisplayName: "Ouou",
+        senderAvatarUrl: "https://avatars.slack-edge.com/ouou_72.png",
         thread: { kind: "dm" },
         addressing: "direct",
       });
