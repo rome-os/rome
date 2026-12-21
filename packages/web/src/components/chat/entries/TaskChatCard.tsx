@@ -368,6 +368,12 @@ function WaitingTaskCard({
     void refresh();
   }
 
+  // A connect card says itself why a press failed, such as authorizing not
+  // finished yet, and stays for the next press; one answered elsewhere refreshes.
+  function connectSettled(outcome: WidgetEventOutcome) {
+    if (outcome.ok || outcome.status === 400) void refresh();
+  }
+
   const approvalCard = !!approval;
   const questionCard =
     !approvalCard &&
@@ -414,7 +420,7 @@ function WaitingTaskCard({
             appId="core"
             ui={connectUi}
             text=""
-            waiting={{ onSettled: settled }}
+            waiting={{ onSettled: connectSettled }}
           />
         </WidgetHostContext.Provider>
       ) : interaction &&

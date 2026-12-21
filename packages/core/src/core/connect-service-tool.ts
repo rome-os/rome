@@ -75,8 +75,10 @@ export function deviceConnect(
   widgetsShow: boolean,
 ): (kind: string) => Promise<RomeToolResult | null> {
   return async (kind) => {
+    // Only a device kind's own id: a name such as "Calendar" may be a
+    // connector toolkit's too, which the session's own tool connects.
     const parsed = parseConnectServiceInput({ kind }, sources.devices ?? []);
-    if (!parsed.ok || !parsed.device) return null;
+    if (!parsed.ok || !parsed.device || parsed.device.kind !== kind) return null;
     return connectServiceCall({ kind: parsed.kind }, sources, widgetsShow);
   };
 }

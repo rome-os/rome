@@ -194,6 +194,8 @@ describe("connect_service", () => {
       true,
     );
     expect(await connect("github")).toBeNull();
+    // A name, which a connector toolkit may share, is the session's own tool's.
+    expect(await connect("Apple Health")).toBeNull();
     const shown = await connect("apple_health");
     expect(JSON.parse(shown!.content[0]!.text)).toMatchObject({
       render: { props: { kind: "apple_health", device: true } },

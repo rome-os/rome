@@ -13,7 +13,11 @@ import { ownPrompts, turnPrompts as turnPromptsOf } from "./reply-target.js";
 import { approvalLine, taskCardLine } from "./task-cards.js";
 import type { ForwardedFrom, TaskChatWaitedOn } from "@rome/api-types/chat";
 import type { AgentPlan } from "@rome/api-types/trace-segments";
-import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
+import {
+  CHAT_DECISIONS_MAX,
+  CONCIERGE_REACTIONS,
+  type ConciergeConnectorDto,
+} from "@rome/api-types/concierge";
 import { CONCIERGE_TASK_STATUSES } from "@rome/api-types/concierge-task-status";
 import { taskLink } from "@rome/api-types/task-link";
 import {
@@ -37,6 +41,7 @@ import { connectCardLabel, githubConnectKind } from "../connections/oauth/oauth-
 import {
   CONNECT_SERVICE_FORMER_NAMES,
   CONNECT_SERVICE_TOOL,
+  kindDescription,
   NOT_A_DEVICE,
 } from "../core/connect-service-tool.js";
 
@@ -2675,7 +2680,10 @@ export async function buildConciergeTools(
         properties: {
           kind: {
             type: "string",
-            description: "The service's kind, name or connector toolkit slug, or a device kind.",
+            description: kindDescription(
+              context.connectDeviceKinds ?? [],
+              ", or a connector toolkit's slug, such as linear",
+            ),
           },
         },
       },
@@ -2691,37 +2699,50 @@ export async function buildConciergeTools(
           // A thread that called `connect_card` before passed `service`.
           const wanted = (optionalString(args, "kind") ?? requireString(args, "service")).trim();
           const { chatId, turnId } = currentTurn();
-          const { connectors } = await service.following.list(await ownerHere(), {
-            cached: true,
-          });
+          const owner = await ownerHere();
           const lower = wanted.toLowerCase();
-          // An agent may name a service as the guardian reads it: "slack" for
-          // the entry labelled Slack, whose service is slack_app. Only a label
-          // one service carries names it. A connector toolkit names Rome's
-          // own Gmail and Outlook by their mail.
-          const named = connectors.filter((entry) => entry.label.toLowerCase() === lower);
-          // Where Rome's own connection and a Composio toolkit share a name
-          // (Notion), the one not yet working is the one to connect, Rome's own
-          // first: following Notion still needs the toolkit once Rome's works.
-          const byService = connectors.filter(
-            (entry) => entry.service === wanted || entry.service === TOOLKIT_KINDS[lower],
+          const pick = (connectors: ConciergeConnectorDto[]) => {
+            // An agent may name a service as the guardian reads it: "slack"
+            // for the entry labelled Slack, whose service is slack_app. Only a
+            // label one service carries names it. A connector toolkit names
+            // Rome's own Gmail and Outlook by their mail.
+            const named = connectors.filter((entry) => entry.label.toLowerCase() === lower);
+            // Where Rome's own connection and a Composio toolkit share a name
+            // (Notion), the one not yet working is the one to connect, Rome's
+            // own first: following Notion still needs the toolkit once Rome's works.
+            const byService = connectors.filter(
+              (entry) => entry.service === wanted || entry.service === TOOLKIT_KINDS[lower],
+            );
+            const asked =
+              byService.find(
+                (entry) => entry.origin === "connection" && entry.state !== "working",
+              ) ??
+              byService.find((entry) => entry.state !== "working") ??
+              byService[0] ??
+              (named.length === 1 ? named[0] : undefined);
+            // GitHub connects through Rome's GitHub App, as Settings offers it
+            // first, unless Rome's OAuth app is the GitHub connection already there.
+            const githubApp = connectors.find((entry) => entry.service === "github_app");
+            const connector =
+              asked?.service === "github" &&
+              githubConnectKind({
+                oauthConnected: asked.state !== null,
+                appOffered: githubApp !== undefined,
+              }) === "github_app"
+                ? githubApp
+                : asked;
+            return { named, connector };
+          };
+          // The toolkits as read last answer at once. Rome's own connections
+          // are read fresh either way, but a toolkit connected elsewhere since
+          // that read would get a card that waits on nothing: the card it
+          // would show, or one that names nothing, is checked on a fresh read.
+          let { named, connector } = pick(
+            (await service.following.list(owner, { cached: true })).connectors,
           );
-          const asked =
-            byService.find((entry) => entry.origin === "connection" && entry.state !== "working") ??
-            byService.find((entry) => entry.state !== "working") ??
-            byService[0] ??
-            (named.length === 1 ? named[0] : undefined);
-          // GitHub connects through Rome's GitHub App, as Settings offers it
-          // first, unless Rome's OAuth app is the GitHub connection already there.
-          const githubApp = connectors.find((entry) => entry.service === "github_app");
-          const connector =
-            asked?.service === "github" &&
-            githubConnectKind({
-              oauthConnected: asked.state !== null,
-              appOffered: githubApp !== undefined,
-            }) === "github_app"
-              ? githubApp
-              : asked;
+          if (!connector || (connector.origin === "composio" && connector.state !== "working")) {
+            ({ named, connector } = pick((await service.following.list(owner)).connectors));
+          }
           if (!connector) {
             throw new Error(
               named.length > 0

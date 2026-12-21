@@ -2966,18 +2966,24 @@ describe("AgentRunner", () => {
           },
         },
       );
-      const run = async (prompt: string) =>
-        collectMessages((await session.submit({ prompt }, { priority: "next" }).turn).events());
+      const run = async (prompt: string, options: { tierSource?: "event" } = {}) =>
+        collectMessages(
+          (await session.submit({ prompt }, { priority: "next", ...options }).turn).events(),
+        );
 
+      // A limited turn, such as an outside event's, reads none: they hold
+      // what Rome is connected to, which that tier may not read.
+      await run("alert", { tierSource: "event" });
       await run("one");
       await run("two");
       header = "<connections/>";
       await run("three");
 
       expect(asked).toEqual(["core:test-main", "core:test-main", "core:test-main"]);
-      expect(prompts[0]).toContain("- github · GitHub · working");
-      expect(prompts[1]).not.toContain("<connections");
-      expect(prompts[2]).toContain("<connections/>");
+      expect(prompts[0]).not.toContain("<connections");
+      expect(prompts[1]).toContain("- github · GitHub · working");
+      expect(prompts[2]).not.toContain("<connections");
+      expect(prompts[3]).toContain("<connections/>");
       await manager.shutdown();
     });
 

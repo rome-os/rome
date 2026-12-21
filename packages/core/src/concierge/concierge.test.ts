@@ -8369,6 +8369,42 @@ describe("Concierge connect_service", () => {
     expect(cards(s).map((card) => card[0].service)).toEqual(["google", "google"]);
   });
 
+  it("reads the toolkits fresh before it shows a card for one the last read saw unconnected", async () => {
+    const s = setup();
+    const entry = (state: "working" | null) => ({
+      service: "linear",
+      label: "Linear",
+      origin: "composio",
+      state,
+      connect: MAIL_CONNECT,
+    });
+    const list = rs.fn(async (_owner: string, options?: { cached?: boolean }) => ({
+      // Connected in Settings since the toolkits were last read.
+      connectors: [entry(options?.cached ? null : "working")],
+      rules: {},
+    }));
+    s.service.attachFollowing({ list } as unknown as ConciergeFollowing);
+
+    const result = await s.tool("connect_service", { kind: "linear" });
+
+    expect(text(result)).toMatchObject({ connected: true });
+    expect(list.mock.calls.map((call) => call[1])).toEqual([{ cached: true }, undefined]);
+    expect(cards(s)).toEqual([]);
+  });
+
+  it("describes the device kinds it connects", async () => {
+    const s = setup();
+    const tools = await buildConciergeTools(s.service, {
+      ...s.context(),
+      connectDeviceKinds: [{ kind: "apple_health", label: "Apple Health" }],
+    });
+    const tool = tools.find((each) => each.name === "connect_service")!;
+    const kind = (tool.inputSchema as { properties: { kind: { description: string } } }).properties
+      .kind.description;
+    expect(kind).toContain('"apple_health" is Apple Health');
+    expect(kind).toContain("a connector toolkit's slug");
+  });
+
   it("hands a device kind to the card every agent shows for one", async () => {
     const s = setup();
     const list = withServices(s, []);

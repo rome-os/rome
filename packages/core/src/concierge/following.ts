@@ -111,6 +111,8 @@ export const MAIL_TOPICS_SETTING_KEY = "mailCollectionTopics";
 const CONSUMER = "core:concierge";
 /** Sources change with connections, so their list is reused for at most this long. */
 const SOURCES_TTL_MS = 30_000;
+/** How old the sources a turn's `<connections>` header lists may be before it starts a read. */
+const HEADER_SOURCES_TTL_MS = 10 * 60_000;
 
 type ActionOutcome = { status: string; data?: unknown; error?: string };
 
@@ -427,8 +429,8 @@ export interface ConciergeFollowing {
   /**
    * The services providers connect themselves (the connector's Composio
    * toolkits) that are connected, working or broken, from the sources read
-   * last, without waiting for them; null before the first read ends. A stale
-   * read starts another in the background.
+   * last, without waiting for them; null before the first read ends. A read
+   * older than ten minutes starts another in the background.
    */
   connectedServices?(): ProviderService[] | null;
   /**
@@ -849,8 +851,8 @@ export function startConciergeFollowing(
   };
   /** The sources read again in the background while their read is stale, one read at a time. */
   let refreshing: Promise<unknown> | null = null;
-  const refreshSourcesIfStale = () => {
-    if (refreshing || (sourcesCache && now() - sourcesCache.at < SOURCES_TTL_MS)) return;
+  const refreshSourcesIfStale = (maxAgeMs = SOURCES_TTL_MS) => {
+    if (refreshing || (sourcesCache && now() - sourcesCache.at < maxAgeMs)) return;
     refreshing = readProviders(true)
       .catch((error: unknown) => log.warn("watch sources not read", { error: messageOf(error) }))
       .finally(() => {
@@ -2178,7 +2180,10 @@ export function startConciergeFollowing(
   const following: ConciergeFollowing = {
     ...unserialized,
     connectedServices() {
-      refreshSourcesIfStale();
+      // Every turn's header reads this, so it asks the providers again far
+      // less often than a read of the sources does: the paths where a
+      // service gets connected read them fresh themselves.
+      refreshSourcesIfStale(HEADER_SOURCES_TTL_MS);
       return sourcesCache
         ? sourcesCache.services.filter((service) => service.state !== null)
         : null;

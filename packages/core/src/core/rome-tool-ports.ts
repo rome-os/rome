@@ -274,6 +274,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
             getTurnActor: () => turn.actor() as SessionActor | undefined,
             getTurnTier: turn.tier,
             connectDevice: deviceConnect(connectSources, turn.widgets === "card"),
+            connectDeviceKinds: connectSources.devices ?? [],
             captureTaskInput: () => {
               if (turn.live?.() === false) throw new Error("Task input source is not live");
               const thread = turn.threadContext();
