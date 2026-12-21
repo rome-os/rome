@@ -4,7 +4,13 @@
 
 import { createLogger } from "../../logger.js";
 import type { ConnectionRegistry } from "../registry.js";
-import { NoSetupError, type SetupManager, type SetupStart, type SetupTarget } from "./manager.js";
+import {
+  NoSetupError,
+  type SetupManager,
+  SetupRefusedError,
+  type SetupStart,
+  type SetupTarget,
+} from "./manager.js";
 
 const log = createLogger("setups");
 
@@ -111,6 +117,9 @@ export async function startConnectionSetup(
   } catch (err) {
     if (err instanceof NoSetupError) {
       return { status: "refused", code: 404, error: "No setup for this grant." };
+    }
+    if (err instanceof SetupRefusedError) {
+      return { status: "refused", code: 409, error: err.message };
     }
     throw err;
   }

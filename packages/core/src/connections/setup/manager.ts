@@ -48,6 +48,9 @@ export interface SetupRegistry {
   ): Promise<Connection>;
   /** Runs `work` as a turn of the mailbox of `connectionKind`'s group. */
   inGroup<T>(connectionKind: string, work: () => Promise<T>): Promise<T>;
+  /** In a turn: whether the connection `id` exists and is not being
+   *  disconnected. */
+  takesSetup(id: string): boolean;
 }
 
 export interface SetupManagerDeps {
@@ -79,6 +82,14 @@ export class NoSetupError extends Error {
   ) {
     super(`No setup for grant "${grant}" of connection kind "${connectionKind}".`);
     this.name = "NoSetupError";
+  }
+}
+
+/** Raised when a start addresses a connection being disconnected, or gone. */
+export class SetupRefusedError extends Error {
+  constructor() {
+    super("This account is being disconnected. Connect it again once that finishes.");
+    this.name = "SetupRefusedError";
   }
 }
 
@@ -172,35 +183,37 @@ export class SetupManager {
     grant: string,
     opts: SetupStartOptions = {},
   ): Promise<SetupStart> {
-    const { managed, reattached, replaced } = await this.#deps.registry.inGroup(
+    const { managed, reattached } = await this.#deps.registry.inGroup(
       target.connectionKind,
       async () => this.#startInTurn(target, grant, opts),
     );
-    await replaced;
-    await managed.session.started();
+    // A new setup answers with its first form or link; one joined answers
+    // with the form or link it shows, else with the next.
+    await (reattached ? managed.session.standing() : managed.session.started());
     return { cid: managed.cid, state: managed.session.state, reattached };
   }
 
-  /** In a turn: re-attach to the live setup, or cancel it and install a fresh
-   *  one. Waits on neither; `replaced` settles once the cancelled one unwinds. */
+  /** In a turn: join the live setup, or end it and install a fresh one. A
+   *  connection being disconnected, or gone, takes no setup. */
   #startInTurn(
     target: SetupTarget,
     grant: string,
     opts: SetupStartOptions,
-  ): { managed: Managed; reattached: boolean; replaced?: Promise<SetupState> } {
+  ): { managed: Managed; reattached: boolean } {
+    if (target.connectionId && !this.#deps.registry.takesSetup(target.connectionId)) {
+      throw new SetupRefusedError();
+    }
     const key = keyOfTarget(target, grant);
     const existing = this.#byKey.get(key);
-    let replaced: Promise<SetupState> | undefined;
     if (existing && !existing.session.isTerminal) {
       if (opts.force || existing.startedBy !== opts.startedBy) {
-        // Left reachable by cid for a final poll; it is no longer active.
-        replaced = this.#cancelManaged(existing);
+        // Ended now, and left reachable by cid for a final poll.
+        void this.#cancelManaged(existing);
       } else {
-        // The guardian is now on the page, and in the chat, that re-attached.
+        // The guardian is now on the page that joined; where the setup
+        // started stays as it was.
         if (opts.returnOrigin) existing.returnOrigin = opts.returnOrigin;
         else delete existing.returnOrigin;
-        if (opts.origin) existing.origin = opts.origin;
-        else delete existing.origin;
         return { managed: existing, reattached: true };
       }
     }
@@ -227,7 +240,16 @@ export class SetupManager {
     };
     this.#byKey.set(key, managed);
     this.#byCid.set(cid, managed);
-    return { managed, reattached: false, ...(replaced ? { replaced } : {}) };
+    return { managed, reattached: false };
+  }
+
+  /** In the turn of a disconnect of `connectionId`: end every setup on it. */
+  endSetupsOf(connectionId: string): void {
+    for (const managed of this.#byKey.values()) {
+      if (managed.target.connectionId === connectionId && !managed.session.isTerminal) {
+        void this.#cancelManaged(managed);
+      }
+    }
   }
 
   /** Runs `command` on `managed`'s setup as a turn of its kind's mailbox, and
@@ -261,27 +283,6 @@ export class SetupManager {
     const managed = this.#byKey.get(keyOf(idOrKind, grant));
     if (!managed || managed.session.isTerminal) return null;
     return managed.startedBy === startedBy ? managed.cid : null;
-  }
-
-  /** Cancel the live setup addressed by `(idOrKind, grant)` of
-   *  `connectionKind`, if any, and wait for it to unwind. The setup is looked
-   *  up in a turn of the kind's mailbox, so a start posted before it is the
-   *  one cancelled. Teardown uses this so a revoke cannot be silently undone
-   *  by an in-flight setup's terminal write. Answers the state the setup ended
-   *  in, which is `done` when its write was already committing, or null when
-   *  nothing was active. */
-  async cancelActive(
-    connectionKind: string,
-    idOrKind: string,
-    grant: string,
-  ): Promise<SetupState | null> {
-    const { settled } = await this.#deps.registry.inGroup(connectionKind, async () => {
-      const managed = this.#byKey.get(keyOf(idOrKind, grant));
-      return {
-        settled: managed && !managed.session.isTerminal ? this.#cancelManaged(managed) : null,
-      };
-    });
-    return settled;
   }
 
   /** Feed the guardian's answers to a setup awaiting input. */
@@ -361,18 +362,22 @@ export class SetupManager {
       if (managed.ownedRedirectState === state) owner = managed;
     }
     if (owner) {
-      const current = owner.session.state;
+      const answered = owner;
       return {
-        cid: owner.cid,
-        connectionKind: owner.target.connectionKind,
-        outcome: Promise.resolve({
-          ...(owner.returnOrigin ? { returnOrigin: owner.returnOrigin } : {}),
-          accepted: false,
-          reason:
-            current.status === "cancelled"
-              ? "Setup was cancelled."
-              : "This return leg was already delivered.",
-          state: current,
+        cid: answered.cid,
+        connectionKind: answered.target.connectionKind,
+        // Answered in a turn, after every command posted before it.
+        outcome: this.#inTurn(answered, async () => {
+          const current = answered.session.state;
+          return {
+            ...(answered.returnOrigin ? { returnOrigin: answered.returnOrigin } : {}),
+            accepted: false,
+            reason:
+              current.status === "cancelled"
+                ? "Setup was cancelled."
+                : "This return leg was already delivered.",
+            state: current,
+          };
         }),
       };
     }
@@ -429,7 +434,7 @@ export class SetupManager {
       {
         ...(joined ? { inTx: joined } : {}),
         ...(target.another ? { another: true } : {}),
-        wanted: () => !signal.aborted,
+        wanted: () => managed.session.takeGrant(),
         origin: () => managed.origin,
       },
     );

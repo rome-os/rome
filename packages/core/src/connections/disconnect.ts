@@ -19,24 +19,19 @@ export type DisconnectOutcome =
  * fails, the outcome carries a warning to tell the guardian.
  *
  * A setup still running on the connection, such as a reconnect the guardian
- * left open, is cancelled first, so it cannot bring the access back after the
- * disconnect.
+ * left open, ends in the disconnect's own turn, so it cannot bring the access
+ * back after the disconnect.
  */
 export async function disconnectConnection(
   registry: Pick<ConnectionRegistry, "all" | "disconnect">,
-  setups: Pick<SetupManager, "cancelActive"> | undefined,
+  setups: Pick<SetupManager, "endSetupsOf"> | undefined,
   connectionId: string,
 ): Promise<DisconnectOutcome> {
   const connection = registry.all().find((c) => c.id === connectionId);
   if (!connection) return { status: "not-found" };
-  for (const grant of setups ? Object.keys(connection.auth.grants()) : []) {
-    await setups?.cancelActive(connection.connectionKind, connection.id, grant);
-  }
-  // Another disconnect, such as a second click, ended it during the cancel.
-  if (!registry.all().some((c) => c.id === connectionId)) {
-    return { status: "disconnected", connection };
-  }
-  const ended = await registry.disconnect(connection.id);
+  const ended = await registry.disconnect(connection.id, {
+    ...(setups ? { disconnecting: () => setups.endSetupsOf(connection.id) } : {}),
+  });
   return { status: "disconnected", connection, ...accessKept(ended) };
 }
 

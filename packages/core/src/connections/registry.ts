@@ -457,8 +457,12 @@ export class ConnectionRegistry {
    *  the kind's disconnect operation, then is deleted. Answers
    *  why the platform may still hold the access, when taking it back failed;
    *  the connection ends either way. A second disconnect while one runs waits
-   *  for the same end. */
-  async disconnect(id: ConnectionId): Promise<DisconnectOutcome> {
+   *  for the same end. `disconnecting` runs in the turn that marks it
+   *  disconnecting, such as to end the setups still running on it. */
+  async disconnect(
+    id: ConnectionId,
+    opts: { disconnecting?: () => void } = {},
+  ): Promise<DisconnectOutcome> {
     const conn = this.connections.get(id);
     if (!conn) throw new Error(`unknown connection "${id}"`);
     const { connectionKind } = conn;
@@ -468,7 +472,9 @@ export class ConnectionRegistry {
       // A disconnect that ran while this one waited may have removed it.
       const current = this.connections.get(id);
       if (!current) return { ended: Promise.resolve({}) };
-      return current.requestDisconnect();
+      const requested = await current.requestDisconnect();
+      opts.disconnecting?.();
+      return requested;
     });
     const outcome = await ended;
     await this.store.settledFor(connectionKind);
@@ -509,6 +515,13 @@ export class ConnectionRegistry {
     );
     await this.store.settledFor(connectionKind);
     return conn;
+  }
+
+  /** In a turn: whether the connection `id` exists and is not being
+   *  disconnected, so a setup may connect into it. */
+  takesSetup(id: ConnectionId): boolean {
+    const conn = this.connections.get(id);
+    return conn !== undefined && conn.phase !== "disconnecting";
   }
 
   /** Run `work` as a turn of the mailbox of `connectionKind`'s group, once

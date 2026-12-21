@@ -12,10 +12,11 @@
 // so `done` is never observable before the ledger write lands. Abandoning or
 // cancelling runs no commit at all: nothing half-granted is ever observable.
 //
-// Cancellation genuinely interrupts: `cancel()` aborts the setup signal
+// Cancellation ends the setup at once: `cancel()` aborts the setup signal
 // (rejecting an in-flight `ctx.step` wait via a race even if its `fn` ignores
-// the signal) AND rejects a coroutine suspended at `prompt`/`redirect`, so the
-// coroutine unwinds to `cancelled`.
+// the signal), rejects a coroutine suspended at `prompt`/`redirect`, and
+// reports `cancelled` in the same step. What the coroutine still does after
+// that, such as a link it was making, changes nothing.
 
 import type {
   SetupCommitted,
@@ -78,6 +79,10 @@ export class SetupSession {
     reject: (err: unknown) => void;
   } | null = null;
   #terminal = false;
+  /** The coroutine stands at a park: a form or link, a step's wait, or an end. */
+  #parked = false;
+  /** Its grant's turn took it: a cancel from then on finds it already past. */
+  #granting = false;
   #parkWaiters: Array<() => void> = [];
   readonly #firstPark: Promise<void>;
 
@@ -95,6 +100,22 @@ export class SetupSession {
    *  carries the real initial state. */
   started(): Promise<void> {
     return this.#firstPark;
+  }
+
+  /** Resolves once the setup stands at a form, a link, a step's wait or an
+   *  end: at once when it does now, else at its next. A start that joins it
+   *  waits for this. */
+  standing(): Promise<void> {
+    return this.#parked || this.#terminal ? Promise.resolve() : this.#nextPark();
+  }
+
+  /** Called in the turn of the grant this setup ends in, before it writes:
+   *  answers whether the setup still wants it, and if so marks it past
+   *  cancelling. */
+  takeGrant(): boolean {
+    if (this.#abort.signal.aborted) return false;
+    this.#granting = true;
+    return true;
   }
 
   get state(): SetupState {
@@ -135,15 +156,24 @@ export class SetupSession {
    *  state. */
   async cancel(): Promise<SetupState> {
     if (this.#terminal) return this.#state;
-    const parked = this.#nextPark();
+    // Its grant was taken first; the setup ends as that grant did.
+    if (this.#granting) {
+      await this.#ended();
+      return this.#state;
+    }
     this.#abort.abort();
     if (this.#pending) {
       const pending = this.#pending;
       this.#pending = null;
       pending.reject(new SetupAbortError());
     }
-    await parked;
+    this.#terminate({ status: "cancelled" });
     return this.#state;
+  }
+
+  #ended(): Promise<void> {
+    if (this.#terminal) return Promise.resolve();
+    return this.#nextPark().then(() => this.#ended());
   }
 
   async #resume(
@@ -164,6 +194,8 @@ export class SetupSession {
     }
     const parked = this.#nextPark();
     this.#pending = null;
+    this.#parked = false;
+    this.#setState({ status: "presenting", view: this.#lastView ?? this.#workingView });
     pending.resolve(answers);
     await parked;
     return { accepted: true, state: this.#state };
@@ -238,22 +270,28 @@ export class SetupSession {
     // working snapshot) while the external event is awaited.
     this.#setState({ status: "presenting", view: this.#lastView ?? this.#workingView });
     this.#park();
-    return raceAbort(this.#abort.signal, fn);
+    const done = await raceAbort(this.#abort.signal, fn);
+    this.#parked = false;
+    return done;
   }
 
   #terminate(state: SetupState): void {
-    this.#terminal = true;
+    if (this.#terminal) return;
     this.#setState(state);
+    this.#terminal = true;
     this.#park();
   }
 
+  /** A setup that has ended shows nothing more. */
   #setState(state: SetupState): void {
+    if (this.#terminal) return;
     this.#state = state;
   }
 
   /** Notify every waiter registered for the next park (a stable-state boundary:
    *  a verb suspension, a `ctx.step` entry, or a terminal state). */
   #park(): void {
+    this.#parked = true;
     const waiters = this.#parkWaiters;
     this.#parkWaiters = [];
     for (const wake of waiters) wake();
