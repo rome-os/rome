@@ -70,6 +70,7 @@ function harness(
     threadId: string;
     prompt: string;
     actor?: unknown;
+    severalPeople?: true;
     tierSource?: unknown;
     askedByGuardian?: true;
   }> = [];
@@ -180,6 +181,7 @@ function harness(
           threadId: params.threadId,
           prompt: params.prompt,
           ...(runOptions?.actor ? { actor: runOptions.actor } : {}),
+          ...(runOptions?.severalPeople ? { severalPeople: true as const } : {}),
           ...(runOptions?.tierSource ? { tierSource: runOptions.tierSource } : {}),
           ...(runOptions?.askedByGuardian ? { askedByGuardian: true } : {}),
         });
@@ -193,8 +195,11 @@ function harness(
     },
     creditsUsable: () => options.credits ?? false,
     held: (chatId) => options.held?.includes(chatId) ?? false,
-    actorOf: async (chatId) =>
-      chatId === "visitors" ? ({ kind: "visitor", accountId: "acct-v" } as never) : undefined,
+    actorOf: async (chatId, failedTurn) =>
+      chatId === "visitors" && failedTurn === "t-visitors"
+        ? ({ kind: "visitor", accountId: "acct-v" } as never)
+        : undefined,
+    severalPeopleOf: (chatId, failedTurn) => chatId === "mixed" && failedTurn === "t-mixed",
     ...(options.movedOnSince ? { movedOnSince: options.movedOnSince } : {}),
     // As the chat reads: the last message written in it.
     newestMessageId: async (chatId) =>
@@ -945,7 +950,7 @@ describe("a card's button", () => {
     expect(await after.failures.cards()).toHaveLength(1);
   });
 
-  it("acts for the chat's owner, as a continuation does", async () => {
+  it("acts for whom the failed turn did, as a continuation does", async () => {
     const h = harness(
       { visitors: {} },
       { anthropic: reportOf("usage_limit_reached"), openai: reportOf("available") },
@@ -955,6 +960,20 @@ describe("a card's button", () => {
     await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" });
     await flush();
     expect(h.runs[0]?.actor).toMatchObject({ kind: "visitor", accountId: "acct-v" });
+    expect(h.runs[0]).not.toHaveProperty("severalPeople");
+  });
+
+  it("carries on a turn of several people's input as one, whose commits name no one person", async () => {
+    const h = harness(
+      { mixed: {} },
+      { anthropic: reportOf("usage_limit_reached"), openai: reportOf("available") },
+    );
+    await h.fail("mixed", quota);
+    const [card] = await h.failures.cards();
+    await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" });
+    await flush();
+    expect(h.runs[0]).toMatchObject({ severalPeople: true });
+    expect(h.runs[0]).not.toHaveProperty("actor");
   });
 });
 

@@ -12,7 +12,7 @@ Git itself checks nothing about an author. GitHub credits a commit to the accoun
 
 ## Decision
 
-The commits of a turn name, as their author, the person the turn acts for. A member is named only once they showed their GitHub account on GitHub's own page, which Identity records as theirs. Rome is the committer of those commits. The guardian, and work no person started, keep this Rome's own git identity. A routine acts for the person who made it, so it names them as any of their turns would. Anyone else is Rome: a member who showed no GitHub account or said no, a community account, and a turn that holds several people's inputs, also when it continues after a restart or a usage limit. Pushing and opening a pull request still use the Rome's one GitHub connection, and the pull request says who asked.
+The commits of a turn name, as their author, the person the turn acts for. A member is named only once they showed their GitHub account on GitHub's own page, which Identity records as theirs. Rome is the committer of those commits. The guardian, and work no person started, keep this Rome's own git identity. A routine acts for the person who made it, so it names them as any of their turns would. Anyone else is Rome: a member who showed no GitHub account or said no, a community account, and a turn that holds several people's inputs, also when it continues after a restart, a usage limit or a provider's failure. Pushing and opening a pull request still use the Rome's one GitHub connection, and the pull request says who asked.
 
 How it works:
 

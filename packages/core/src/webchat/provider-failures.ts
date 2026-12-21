@@ -184,8 +184,12 @@ export interface ProviderFailuresDeps {
    * account even while Rome credits are the default. Absent, none is.
    */
   held?: (chatId: string) => boolean;
-  /** Who a recovery turn acts for: the chat's owner. Absent, no one. */
-  actorOf?: (chatId: string) => Promise<SessionActor | undefined>;
+  /** Who a recovery turn acts for: whom the failed turn did, else the
+   *  chat's owner. Absent, no one. */
+  actorOf?: (chatId: string, failedTurn?: string) => Promise<SessionActor | undefined>;
+  /** Whether the failed turn held several people's input, so the recovery's
+   *  commits name no one person. Absent, it did not. */
+  severalPeopleOf?: (chatId: string, failedTurn: string) => boolean;
   /** Tells a live session of the chat the model its next turn runs. */
   selectModel?: (chatId: string, agentName: string, selection: string | null) => void;
   /** An agent's canonical id ("core:main") for the name a chat uses ("main"). */
@@ -494,7 +498,8 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       await decided?.(false);
       return;
     }
-    const actor = await deps.actorOf?.(chatId).catch(() => undefined);
+    const actor = await deps.actorOf?.(chatId, failedTurn).catch(() => undefined);
+    const severalPeople = failedTurn ? deps.severalPeopleOf?.(chatId, failedTurn) === true : false;
     await deps.runner.runAndReport(
       {
         agentName,
@@ -506,6 +511,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       {
         inputLabel: "Provider recovery",
         ...(actor ? { actor } : {}),
+        ...(severalPeople ? { severalPeople: true as const } : {}),
         // At the tier of the turn it carries on (docs/design/access.md).
         tierSource: { continues: failedTurn ?? null },
         ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),

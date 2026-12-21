@@ -2065,11 +2065,17 @@ async function main() {
       concierge.switchForModelLimit(chatId, failure, agentName),
     creditsUsable: () => codexLoginChoice.creditsUsable(),
     held: (chatId) => chatProviders.heldProvider(webchatSessionKey(chatId)) !== undefined,
-    // A recovery turn acts for the chat's owner, as a continuation does for its turn's.
-    actorOf: async (chatId) => {
+    // A recovery turn acts for whom its failed turn did, as a continuation
+    // does; a turn with no message on record acts for the chat's owner.
+    actorOf: async (chatId, failedTurn) => {
+      const turn = failedTurn ? { sessionId: chatId, turnId: failedTurn } : null;
+      if (turn && webchatRepo.getTurnPromptSenders(turn).length > 0)
+        return continuationActor(db, webchatRepo, turn);
       const chat = await webchatRepo.getSession(chatId);
       return chat ? actorOfOwner(db, conciergeOwnerOf(chat)) : undefined;
     },
+    severalPeopleOf: (chatId, failedTurn) =>
+      continuationHasSeveralPeople(webchatRepo, { sessionId: chatId, turnId: failedTurn }),
     // A newer message in the chat answers instead of a card's resumed turn.
     movedOnSince: (chatId, since) => webchatRepo.chatMovedOnSince(chatId, since),
     // A card still the chat's newest message is rewritten in place on a repeat refusal.
