@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { createAppLogger } from "@rome-os/app-runtime";
 
-import type { ProxiedResponse } from "./composio-client.js";
+import type { ProxiedResponse } from "./composio.js";
 
 const log = createAppLogger("shopify_proxy");
 

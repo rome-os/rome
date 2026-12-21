@@ -1,28 +1,11 @@
 import type { RomeAppApiHandler, RomeAppApiRequest, RomeAppContext } from "@rome-os/app-runtime";
+import { Composio, ComposioError, isComposioNotFoundError } from "./composio.js";
 import {
-  ComposioClient,
-  ComposioProjectUnconfirmedError,
-  isComposioAuthenticationError,
-  isComposioNotFoundError,
-} from "./composio-client.js";
-import { ensurePinnedProject, livePinDeps, type PinnedProject } from "./composio-project.js";
-import { switchProject } from "./composio-project-switch.js";
-import {
-  composioWebhookTarget,
-  ensureComposioWebhookRegistered,
-  RelayWebhookUnavailableError,
+  COMPOSIO_DEPOSIT_HEADER,
+  COMPOSIO_SIGNATURE_HEADER,
+  readComposioDeposit,
 } from "./composio-webhook.js";
-import {
-  CliLoginError,
-  completeCliLogin,
-  listCliProjects,
-  logoutCliSession,
-  readSessionApiKey,
-  startCliLogin,
-} from "./composio-login.js";
-import { buildCallbackResponse } from "./callback-response.js";
 import { CONNECT_CARD_PATH, type ConnectAnswer, toolkitName } from "../connect-widget.js";
-import { type ConnectOrigin, CsrfStore, randomToken } from "./csrf.js";
 import { EventsRepo, EMITTED_EVENTS_RING_CAP } from "./events-repo.js";
 import {
   GITHUB_DELIVERY_HEADER,
@@ -55,8 +38,6 @@ import {
   isSupportedToolkit,
   romeManagedConnectHint,
   unsupportedToolkitHint,
-  loadConnectorClient,
-  ROME_USER_ID,
   subscribeTriggerFeed,
 } from "../shared.js";
 import { CATALOG } from "../catalog.js";
@@ -64,28 +45,6 @@ import { CATALOG } from "../catalog.js";
 const APP_ID = "connector";
 const EVENTS_DEFAULT_LIMIT = 100;
 const EVENTS_MAX_LIMIT = EMITTED_EVENTS_RING_CAP;
-
-// `composio login --key` blocks until the guardian authorizes in their browser.
-// Bound the wait so a stalled session doesn't hang the request forever — a
-// timeout surfaces as "not authorized yet, retry". The dashboard auto-fires
-// completion right after opening the auth tab, so the normal path (authorize in
-// the tab) returns in a second or two.
-const LOGIN_COMPLETE_TIMEOUT_MS = 60_000;
-
-// The active `login/complete` run, so `login/cancel` (and a superseding
-// `login/start`) can abort it. A fresh handler instance is built per request,
-// so this must live at module scope to span the start → complete → cancel
-// requests. Keyed by `cliKey` so a stale/`keepalive` cancel from an old tab or
-// unmount only aborts the run it was issued for — never a newer sign-in that
-// has since taken the slot. Single guardian → at most one in flight.
-let activeLogin: { cliKey: string; controller: AbortController } | null = null;
-
-// AppApiDispatcher constructs a fresh handler per request, so any state on the
-// handler instance is discarded between PUT (handleStartConnector) and CONSUME
-// (handleCallback). The OAuth round-trip lives in the user's browser, not in
-// the same request, so the CSRF token must survive across requests — hoist
-// the store to module scope so it sits in the cached ESM module instead.
-const csrfStore = new CsrfStore();
 
 function rawHeader(headers: Record<string, string>, key: string): string | undefined {
   const value = headers[key];
@@ -101,12 +60,19 @@ function jsonError(status: number, code: string, message: string): Response {
   return Response.json({ error: code, message }, { status });
 }
 
-function authenticationError(): Response {
-  return jsonError(
-    401,
-    "composio_unauthenticated",
-    "Composio authorization is no longer valid. Sign in again.",
-  );
+/** A failed call to Composio through core, as the route answers it. */
+function composioErrorResponse(err: ComposioError): Response {
+  const status =
+    err.code === "composio_not_connected" || err.code === "composio_ambiguous"
+      ? 409
+      : err.code === "composio_not_found"
+        ? 404
+        : err.code === "composio_rate_limited"
+          ? 429
+          : err.code === "composio_unavailable"
+            ? 503
+            : 502;
+  return jsonError(status, err.code, err.message);
 }
 
 function trimToUndef(value: unknown): string | undefined {
@@ -124,26 +90,20 @@ function parseJsonBody<T>(body: Uint8Array | undefined): T | null {
   }
 }
 
-interface ConnectorBody {
-  provider?: string;
-  callbackUrl?: string;
-  origin?: string;
-}
-
 interface FeedBody {
   triggerSlug?: string;
-  connectedAccountId?: string;
   config?: Record<string, unknown>;
 }
 
 class ComposioApiHandler implements RomeAppApiHandler {
   private readonly settings: SettingsStore;
   private readonly events: EventsRepo;
-  private readonly csrf: CsrfStore = csrfStore;
+  private readonly composio: Composio;
 
   constructor(private readonly ctx: RomeAppContext) {
     this.settings = new SettingsStore(ctx.db);
     this.events = new EventsRepo(ctx.db);
+    this.composio = new Composio(ctx);
   }
 
   async handle(request: RomeAppApiRequest): Promise<Response> {
@@ -155,24 +115,8 @@ class ComposioApiHandler implements RomeAppApiHandler {
         return await this.handleStatus();
       }
       if (method === "GET" && path === "catalog") return this.handleCatalog();
-      if (method === "POST" && path === "login/start") return await this.handleLoginStart();
-      if (method === "POST" && path === "login/complete") {
-        return await this.handleLoginComplete(request);
-      }
-      if (method === "POST" && path === "login/cancel") return this.handleLoginCancel(request);
-      if (method === "POST" && path === "logout") return await this.handleLogout();
-      if (method === "GET" && path === "webhook/target") return await this.handleWebhookTarget();
-      if (method === "GET" && path === "projects") return await this.handleListProjects();
-      if (method === "POST" && path === "projects/select") {
-        return await this.handleSelectProject(request);
-      }
-      if (method === "POST" && path === "webhook/register")
-        return await this.handleRegisterWebhook();
       if (method === "POST" && path === "connectors") {
         return await this.handleStartConnector(request);
-      }
-      if (method === "GET" && path === "callback") {
-        return await this.handleCallback(request);
       }
       if (request.path[0] === CONNECT_CARD_PATH && request.path.length === 2) {
         if (method === "GET") return await this.handleConnectCardStatus(request.path[1]);
@@ -211,12 +155,8 @@ class ComposioApiHandler implements RomeAppApiHandler {
     } catch (err) {
       // The relay drops terminal 4xx responses. Webhook processing failures must
       // stay retryable even when an upstream lookup rejects Rome's credential.
-      if (request.path[0] !== "webhook" && isComposioAuthenticationError(err)) {
-        return authenticationError();
-      }
-      // Retryable: the next request tries to confirm the project again.
-      if (err instanceof ComposioProjectUnconfirmedError) {
-        return jsonError(503, "composio_project_unconfirmed", err.message);
+      if (request.path[0] !== "webhook" && err instanceof ComposioError) {
+        return composioErrorResponse(err);
       }
       this.ctx.log.error("composio api error", {
         method,
@@ -225,10 +165,6 @@ class ComposioApiHandler implements RomeAppApiHandler {
       });
       return jsonError(500, "internal_error", err instanceof Error ? err.message : "unknown error");
     }
-  }
-
-  private async loadClient(): Promise<ComposioClient | null> {
-    return loadConnectorClient(this.ctx);
   }
 
   /** The Composio catalog, for Settings › Connections. `romeManaged` marks
@@ -249,446 +185,73 @@ class ComposioApiHandler implements RomeAppApiHandler {
     return Response.json({ items });
   }
 
-  // Local reads only — the dashboard blocks its first paint on this response,
-  // so it must never make a Composio round trip. Key health is asserted where
-  // the key is exercised (finalizeLogin pings; connect/list surface auth
-  // failures per request).
+  // Local reads only: the dashboard blocks its first paint on this response,
+  // so it must never make a round trip to Composio.
   private async handleStatus(): Promise<Response> {
-    const [apiKey, webhookSecret, webhookEndpointId, relayDepositUrl] = await Promise.all([
-      readSessionApiKey(),
-      this.settings.get("webhookSecret"),
-      this.settings.get("webhookEndpointId"),
-      resolveRelayDepositUrl(this.ctx.repositories.settings),
-    ]);
+    const relayDepositUrl = await resolveRelayDepositUrl(this.ctx.repositories.settings);
     return Response.json({
       appId: APP_ID,
       version: this.ctx.app.version,
-      hasKey: Boolean(apiKey),
-      webhookRegistered: Boolean(webhookSecret && webhookEndpointId),
       relayConfigured: Boolean(relayDepositUrl),
     });
   }
 
-  /**
-   * Start a fresh browser login. The dashboard treats logging in to Composio as
-   * one explicit action ("Log in with Composio" / "Re-authorize"), so this stays
-   * dumb: always log out any existing session first (the CLI short-circuits
-   * `login` while a session is active and would issue no new URL), then hand back
-   * the authorization URL plus an opaque `cliKey` the dashboard passes to
-   * `POST /login/complete` once the guardian authorizes.
-   */
-  private async handleLoginStart(): Promise<Response> {
-    try {
-      // A fresh login supersedes any prior one still blocking on `--key`; abort
-      // it so it can't persist a key for the session being replaced.
-      activeLogin?.controller.abort();
-      activeLogin = null;
-      await logoutCliSession();
-      const session = await startCliLogin();
-      return Response.json({
-        loginUrl: session.loginUrl,
-        cliKey: session.cliKey,
-      });
-    } catch (err) {
-      return this.mapLoginError(err);
-    }
-  }
-
-  /**
-   * Step 2 of CLI-driven login: complete the authorized session (which persists
-   * the issued key into the CLI session — our source of truth), then validate it
-   * and re-register the webhook. The guardian must have authorized in
-   * the opened tab first — otherwise the CLI blocks and we time out with a
-   * `not_authorized` 409 telling them to retry.
-   */
-  private async handleLoginComplete(request: RomeAppApiRequest): Promise<Response> {
-    const body = parseJsonBody<{ cliKey?: string }>(request.body);
-    const cliKey = body?.cliKey?.trim();
-    if (!cliKey) return jsonError(400, "missing_cli_key", "cliKey is required");
-    // The cliKey is spawned as a `composio login --key` argument (array args, no
-    // shell — so not an injection vector), but reject anything that isn't the
-    // expected opaque token shape to fail fast with a clear error.
-    if (!/^[A-Za-z0-9_-]{8,128}$/.test(cliKey)) {
-      return jsonError(400, "invalid_cli_key", "cliKey has an unexpected format");
-    }
-
-    // Register this run so `login/cancel` can abort it. The `attempt` guard on
-    // the client only discards a superseded response; the abort is what stops
-    // the server from persisting a key the guardian canceled. Keep it live
-    // through persistence — a cancel that lands after the CLI returns but before
-    // the settings write must still win — and only clear it once we're done.
-    const controller = new AbortController();
-    activeLogin?.controller.abort();
-    activeLogin = { cliKey, controller };
-    try {
-      let apiKey: string;
-      try {
-        apiKey = await completeCliLogin(cliKey, LOGIN_COMPLETE_TIMEOUT_MS, controller.signal);
-      } catch (err) {
-        return this.mapLoginError(err);
-      }
-      return await this.finalizeLogin(apiKey, controller.signal);
-    } finally {
-      if (activeLogin?.controller === controller) activeLogin = null;
-    }
-  }
-
-  /**
-   * Cancel an in-flight browser login: abort the blocking `login --key` run so it
-   * exits before reading/persisting a key. Scoped to `cliKey` — a stale cancel
-   * (old tab, unmount, or a `keepalive` request that lands late) is ignored
-   * unless it names the run currently in flight, so it can't kill a newer
-   * sign-in. Idempotent: a no-match or nothing-in-flight just reports ok.
-   */
-  private handleLoginCancel(request: RomeAppApiRequest): Response {
-    const cliKey = parseJsonBody<{ cliKey?: string }>(request.body)?.cliKey?.trim();
-    if (cliKey && activeLogin?.cliKey === cliKey) {
-      activeLogin.controller.abort();
-      activeLogin = null;
-    }
-    return Response.json({ ok: true });
-  }
-
-  /**
-   * Finalize a completed CLI login: validate the issued key (ping a low-cost
-   * authenticated endpoint), then refresh the project-level webhook. The key
-   * itself is NOT stored — `completeCliLogin` already persisted it into the CLI
-   * session, which is the single source of truth the app reads live everywhere.
-   */
-  private async finalizeLogin(apiKey: string, signal?: AbortSignal): Promise<Response> {
-    const ping = await new ComposioClient({ apiKey }).ping();
-    if (!ping.ok) {
-      if (ping.status === 401) return authenticationError();
-      return jsonError(502, "composio_unavailable", ping.message);
-    }
-    const project = await this.pinAtLogin(apiKey);
-    // Without a confirmed project, a user key would read and write the webhook
-    // of Composio's default project: the stored endpoint could look foreign
-    // and be dropped, and a new one written there. Leave both for the next
-    // attempt; the login itself stands.
-    if (apiKey.startsWith("uak_") && !project) return Response.json({ ok: true });
-    const client = new ComposioClient({ apiKey, project });
-
-    // A new Composio project cannot use signing material from the previous one.
-    // Drop it before upserting so a failed recovery never leaves the dashboard
-    // reporting a webhook that only belongs to the old project.
-    const endpointId = await this.settings.get("webhookEndpointId");
-    const belongsToCurrentProject = endpointId
-      ? await client.webhookSubscriptionExists(endpointId)
-      : false;
-
-    // The CLI session has already accepted the key. Do not let a canceled UI
-    // interaction make any later webhook writes after that point.
-    if (signal?.aborted) {
-      return jsonError(409, "login_canceled", "Composio login was canceled.");
-    }
-    if (endpointId && !belongsToCurrentProject) {
-      await this.settings.delete("webhookSecret");
-      await this.settings.delete("webhookEndpointId");
-    }
-
-    // Re-register on every successful login rather than only when local state
-    // is absent. The upsert repairs a new Composio project, an endpoint deleted
-    // upstream, a changed relay mailbox address, or a rotated signing secret.
-    // Only credential rejection makes login fail. Other webhook failures leave
-    // tool access usable and can be retried through the registration button.
-    try {
-      await this.ensureWebhookRegistered(client);
-    } catch (err) {
-      if (isComposioAuthenticationError(err)) return authenticationError();
-      this.ctx.log.warn("login: webhook registration failed", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-
-    return Response.json({ ok: true });
-  }
-
-  /**
-   * Pins a project at login when none is pinned, without asking
-   * (`ensurePinnedProject`). When pinning fails, the login still succeeds,
-   * unpinned, and the next client tries again.
-   */
-  private async pinAtLogin(apiKey: string): Promise<PinnedProject | null> {
-    try {
-      return await ensurePinnedProject(livePinDeps(this.ctx, apiKey));
-    } catch (err) {
-      this.ctx.log.warn("login: composio project pin failed", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return null;
-    }
-  }
-
-  private mapLoginError(err: unknown): Response {
-    if (err instanceof CliLoginError) {
-      const status =
-        err.code === "not_authorized" || err.code === "canceled"
-          ? 409
-          : err.code === "spawn_failed"
-            ? 500
-            : 502;
-      return jsonError(status, `login_${err.code}`, err.message);
-    }
-    this.ctx.log.error("composio cli login error", {
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return jsonError(
-      500,
-      "login_error",
-      "Login failed unexpectedly. Check the server logs for details.",
-    );
-  }
-
-  /**
-   * Sign out of Composio: tear down the project webhook endpoint while a usable
-   * key is still on hand, then drop the app-owned webhook state and clear the
-   * CLI session (the credential) so the next "Sign in" starts from a clean
-   * slate. Idempotent — safe to call when nothing is stored.
-   */
-  private async handleLogout(): Promise<Response> {
-    // Signing out works with the project unconfirmed; only the remote cleanup is skipped.
-    const client = await this.loadClient().catch((err: unknown) => {
-      if (err instanceof ComposioProjectUnconfirmedError) return null;
-      throw err;
-    });
-    const endpointId = await this.settings.get("webhookEndpointId");
-    if (client && endpointId) {
-      try {
-        await client.deleteWebhookEndpoint(endpointId);
-      } catch (err) {
-        if (!isComposioNotFoundError(err)) {
-          this.ctx.log.warn("logout: webhook endpoint delete failed", {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-    }
-    await this.settings.delete("webhookSecret");
-    await this.settings.delete("webhookEndpointId");
-    try {
-      await logoutCliSession();
-    } catch (err) {
-      this.ctx.log.warn("logout: cli session logout failed", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-    return Response.json({ ok: true });
-  }
-
-  private async ensureWebhookRegistered(client: ComposioClient): Promise<{ webhookUrl: string }> {
-    return ensureComposioWebhookRegistered({
-      client,
-      appSettings: this.settings,
-      settings: this.ctx.repositories.settings,
-    });
-  }
-
-  private webhookRegistrationError(err: unknown): Response {
-    if (isComposioAuthenticationError(err)) return authenticationError();
-    const message = err instanceof Error ? err.message : String(err);
-    return jsonError(
-      err instanceof RelayWebhookUnavailableError
-        ? 409
-        : err instanceof ComposioProjectUnconfirmedError
-          ? 503
-          : 502,
-      "webhook_registration_failed",
-      message,
-    );
-  }
-
-  /** Where the Composio project's webhook delivers, apart from `status` because it asks Composio. */
-  private async handleWebhookTarget(): Promise<Response> {
-    // An unconfirmed project reads as `unknown`, which flags nothing.
-    const target = await composioWebhookTarget({
-      client: await this.loadClient().catch(() => null),
-      settings: this.ctx.repositories.settings,
-    });
-    return Response.json({ target });
-  }
-
-  /**
-   * The account's Composio projects for the Settings picker: the pinned one
-   * selected, Composio's default marked. A project key reaches one project,
-   * so it lists none and says the project is fixed.
-   */
-  private async handleListProjects(): Promise<Response> {
-    const apiKey = await readSessionApiKey();
-    if (!apiKey) return jsonError(409, "no_api_key", "Log in to Composio first");
-    if (!apiKey.startsWith("uak_")) return Response.json({ fixed: true, items: [] });
-    const deps = livePinDeps(this.ctx, apiKey);
-    const [projects, fallback] = await Promise.all([
-      deps.listProjects(),
-      deps
-        .clientFor(null)
-        .defaultProject()
-        .catch(() => null),
-    ]);
-    // A pinned project the list no longer has was deleted on Composio's side.
-    // The pin stays, nothing is selected, and the guardian picks a project,
-    // which also moves the webhook and its secret there.
-    const pinned = await ensurePinnedProject(deps).catch(() => deps.pin.read());
-    return Response.json({
-      fixed: false,
-      items: projects.map((project) => ({
-        id: project.id,
-        name: project.name,
-        selected: project.id === pinned?.projectId,
-        isDefault: project.id === fallback?.projectId,
-      })),
-    });
-  }
-
-  /** Pins another project and moves this Rome's Composio events there (`switchProject`). */
-  private async handleSelectProject(request: RomeAppApiRequest): Promise<Response> {
-    const projectId = parseJsonBody<{ projectId?: string }>(request.body)?.projectId?.trim();
-    if (!projectId) return jsonError(400, "missing_project", "projectId is required");
-    const apiKey = await readSessionApiKey();
-    if (!apiKey) return jsonError(409, "no_api_key", "Log in to Composio first");
-    if (!apiKey.startsWith("uak_")) {
-      return jsonError(409, "project_fixed", "This Composio key belongs to one project.");
-    }
-    const deps = livePinDeps(this.ctx, apiKey);
-    try {
-      const result = await switchProject(
-        {
-          pin: deps.pin,
-          store: deps.store,
-          orgId: deps.orgId,
-          listProjects: listCliProjects,
-          clientFor: (project) => new ComposioClient({ apiKey, project }),
-          registerWebhook: async (client) => {
-            await ensureComposioWebhookRegistered({
-              client,
-              appSettings: this.settings,
-              settings: this.ctx.repositories.settings,
-            });
-          },
-        },
-        projectId,
-      );
-      if (result.webhookError) {
-        this.ctx.log.warn("project switch: webhook registration failed", {
-          error: result.webhookError,
-        });
-      }
-      return Response.json({ ok: true, ...result });
-    } catch (err) {
-      if (isComposioAuthenticationError(err)) return authenticationError();
-      return jsonError(
-        502,
-        "project_switch_failed",
-        err instanceof Error ? err.message : String(err),
-      );
-    }
-  }
-
-  private async handleRegisterWebhook(): Promise<Response> {
-    const client = await this.loadClient();
-    if (!client) return jsonError(409, "no_api_key", "Log in to Composio first");
-    try {
-      const { webhookUrl } = await this.ensureWebhookRegistered(client);
-      return Response.json({ ok: true, webhookUrl });
-    } catch (err) {
-      return this.webhookRegistrationError(err);
-    }
-  }
-
   private async handleStartConnector(request: RomeAppApiRequest): Promise<Response> {
-    const body = parseJsonBody<ConnectorBody>(request.body);
-    const provider = body?.provider?.trim();
+    const provider = parseJsonBody<{ provider?: string }>(request.body)?.provider?.trim();
     if (!provider) return jsonError(400, "missing_provider", "provider is required");
-    // Only an inline chat-transcript card sends `webchat`; everything else (the
-    // dashboard, an omitted field) lands on the dashboard, which stays the safe
-    // default for any client that doesn't name its origin.
-    const origin: ConnectOrigin = body?.origin === "webchat" ? "webchat" : "dashboard";
-    const started = await this.startConnection(request, provider, origin, body?.callbackUrl);
+    const started = await this.startConnection(provider);
     if (started instanceof Response) return started;
-    // Already connected — nothing to authorize, so don't hand back a redirect;
-    // the dashboard just refreshes its connection list.
+    // Already connected: nothing to authorize, so no redirect; the dashboard
+    // just refreshes its connection list.
     if (started.kind === "existing") return Response.json({ provider, alreadyConnected: true });
-    return Response.json({
-      authorizationUrl: started.url,
-      csrfToken: started.csrfToken,
-      provider,
-    });
+    return Response.json({ authorizationUrl: started.url, provider });
   }
 
-  /** Starts Composio's OAuth for `provider`, or reports it connected. An error
-   *  comes back as the response to send. */
+  /** Starts Composio's authorization for `provider`, or reports it connected.
+   *  The authorization page ends on Rome Cloud's page; the dashboard and the
+   *  connect card poll the connection list until the account is active. An
+   *  error comes back as the response to send. */
   private async startConnection(
-    request: RomeAppApiRequest,
     provider: string,
-    origin: ConnectOrigin,
-    callbackUrlOverride?: string,
-  ): Promise<
-    Response | { kind: "existing" } | { kind: "redirect"; url: string; csrfToken: string }
-  > {
-    // Rome-brokered toolkits (e.g. GitHub) are connected in Settings → Connections
-    // and bridged into Composio by core. Refuse a Composio OAuth here even though
-    // the UI and agent actions already route away — so a stale bundle, replayed
-    // connect-card, or direct request can't mint a second, unmanaged connection.
+  ): Promise<Response | { kind: "existing" } | { kind: "redirect"; url: string }> {
+    // Rome-brokered toolkits (e.g. GitHub) are connected in Settings → Connections.
+    // Refuse a Composio authorization here even though the UI and agent
+    // actions already route away, so a stale bundle, replayed connect card, or
+    // direct request can't mint a second, unmanaged connection.
     if (isRomeManagedToolkit(provider)) {
       return jsonError(409, "rome_managed_toolkit", romeManagedConnectHint(provider));
     }
-
-    // Only toolkits in the supported catalog have a Composio managed auth config.
-    // Reject anything else before touching Composio so a stale bundle or direct
-    // request can't start an OAuth that has nowhere to land.
+    // Only toolkits in the supported catalog have an auth config on Rome
+    // Cloud's Composio project.
     if (!isSupportedToolkit(provider)) {
       return jsonError(400, "unsupported_toolkit", unsupportedToolkitHint(provider));
     }
+    return await this.composio.connect(provider);
+  }
 
-    const client = await this.loadClient();
-    if (!client) return jsonError(409, "no_api_key", "Log in to Composio first");
+  /** Rome's Composio accounts; a ComposioError when Rome cannot reach them. */
+  private async accounts() {
+    const listed = await this.composio.accounts();
+    if (!listed.ready) throw new ComposioError("composio_unavailable", listed.reason);
+    return listed.accounts;
+  }
 
-    try {
-      await this.ensureWebhookRegistered(client);
-    } catch (err) {
-      if (isComposioAuthenticationError(err) || err instanceof ComposioProjectUnconfirmedError) {
-        throw err;
-      }
-      // A webhook is required to receive trigger events, but not to complete an
-      // OAuth connection or use Composio tools. Keep the recovery attempt here
-      // while allowing the connection flow to proceed; feed creation remains
-      // the hard gate below.
-      this.ctx.log.warn("connectors.start: webhook registration failed; continuing OAuth", {
-        provider,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-
-    const authConfigId = await client.ensureAuthConfig(provider);
-
-    const csrfToken = randomToken();
-    const callbackUrl =
-      callbackUrlOverride?.trim() ?? this.resolveDashboardCallbackUrl(request, csrfToken);
-
-    const outcome = await client.ensureConnection(
-      ROME_USER_ID,
-      authConfigId,
-      provider,
-      callbackUrl,
+  /** Whether the toolkit has its one active account. */
+  private async isConnected(toolkit: string): Promise<boolean> {
+    const slug = toolkit.toLowerCase();
+    return (await this.accounts()).some(
+      (a) => a.toolkit.toLowerCase() === slug && a.status.toUpperCase() === "ACTIVE",
     );
-    if (outcome.kind === "existing") return { kind: "existing" };
-
-    this.csrf.put(csrfToken, provider, origin);
-    return { kind: "redirect", url: outcome.url, csrfToken };
   }
 
   /** What the connect card shows under its title: whether the toolkit is
    *  connected yet. */
   private async handleConnectCardStatus(toolkit: string): Promise<Response> {
     const name = toolkitName(toolkit);
-    const client = await this.loadClient();
-    if (!client) return Response.json({ note: "Sign in to Composio to connect." });
-    const found = await client.findActiveConnectedAccount(ROME_USER_ID, toolkit);
     return Response.json({
-      note:
-        found.kind === "ok"
-          ? `${name} is connected.`
-          : `${name} isn't connected yet. Press Connect, authorize it in the tab that opens, then press I've authorized.`,
+      note: (await this.isConnected(toolkit))
+        ? `${name} is connected.`
+        : `${name} isn't connected yet. Press Connect, authorize it in the tab that opens, then press I've authorized.`,
     });
   }
 
@@ -709,66 +272,25 @@ class ComposioApiHandler implements RomeAppApiHandler {
       return Response.json({ answer: { toolkit, dismissed: true } satisfies ConnectAnswer });
     }
     if (event === "connect") {
-      const started = await this.startConnection(request, toolkit, "webchat");
+      const started = await this.startConnection(toolkit);
       if (started instanceof Response) return started;
       if (started.kind === "existing") return connected();
       return Response.json({ open: started.url });
     }
     if (event === "check") {
-      const client = await this.loadClient();
-      if (!client) return jsonError(409, "no_api_key", "Log in to Composio first");
-      const found = await client.findActiveConnectedAccount(ROME_USER_ID, toolkit);
-      if (found.kind === "ok") return connected();
+      if (await this.isConnected(toolkit)) return connected();
       return Response.json({ ok: true });
     }
     return jsonError(404, "not_found", `Unknown connect card event: ${event}`);
   }
 
-  private resolveDashboardCallbackUrl(request: RomeAppApiRequest, csrfToken: string): string {
-    const forwardedHost =
-      rawHeader(request.headers, "x-forwarded-host") ?? rawHeader(request.headers, "host");
-    const forwardedProto = rawHeader(request.headers, "x-forwarded-proto") ?? "https";
-    if (!forwardedHost) {
-      throw new Error("Cannot derive callback URL — forward Host header");
-    }
-    return `${forwardedProto}://${forwardedHost}/api/apps/${APP_ID}/callback?csrf=${encodeURIComponent(csrfToken)}`;
-  }
-
-  private async handleCallback(request: RomeAppApiRequest): Promise<Response> {
-    const csrfToken = request.query.get("csrf");
-    if (!csrfToken) {
-      return jsonError(403, "missing_csrf", "csrf token missing on callback");
-    }
-    const consumed = this.csrf.consume(csrfToken);
-    if (!consumed) {
-      return jsonError(403, "csrf_invalid", "csrf token expired or unknown");
-    }
-
-    // Don't trust Composio's redirect `status` (it returns "success", not Rome's
-    // ACTIVE vocabulary). Resolve the real state of our managed account so the
-    // ACTIVE check reflects whether the connection actually landed. This is a
-    // live Composio call reached from a browser redirect: a transient failure
-    // must still land the guardian on a terminal page (as `failed`), never on a
-    // raw 500 from the outer handler.
-    const client = await this.loadClient();
-    let resolved:
-      | { kind: "ok"; id: string }
-      | { kind: "none" }
-      | { kind: "ambiguous"; ids: string[] };
-    try {
-      resolved = client
-        ? await client.findActiveConnectedAccount(ROME_USER_ID, consumed.provider)
-        : { kind: "none" };
-    } catch {
-      resolved = { kind: "none" };
-    }
-    return buildCallbackResponse(consumed.origin, consumed.provider, resolved.kind === "ok");
-  }
-
   private async handleListConnectors(): Promise<Response> {
-    const client = await this.loadClient();
-    if (!client) return jsonError(409, "no_api_key", "Log in to Composio first");
-    const items = await client.listConnectedAccounts(ROME_USER_ID);
+    // A service has at most one account, so the toolkit names it.
+    const items = (await this.accounts()).map((a) => ({
+      id: a.toolkit,
+      toolkitSlug: a.toolkit,
+      status: a.status,
+    }));
     return Response.json({ items });
   }
 
@@ -787,10 +309,7 @@ class ComposioApiHandler implements RomeAppApiHandler {
       );
     }
 
-    const client = await this.loadClient();
-    if (!client) return jsonError(409, "no_api_key", "Log in to Composio first");
-
-    const { deleted } = await client.disconnectToolkit(ROME_USER_ID, provider);
+    const { deleted } = await this.composio.disconnect(provider);
     this.ctx.log.info("connectors.disconnect", { provider, deleted });
     return Response.json({ ok: true, deleted });
   }
@@ -802,19 +321,9 @@ class ComposioApiHandler implements RomeAppApiHandler {
       return jsonError(400, "missing_trigger_slug", "triggerSlug is required");
     }
 
-    const client = await this.loadClient();
-    if (!client) return jsonError(409, "no_api_key", "Log in to Composio first");
-
-    try {
-      await this.ensureWebhookRegistered(client);
-    } catch (err) {
-      return this.webhookRegistrationError(err);
-    }
-
-    const result = await subscribeTriggerFeed(client, {
+    const result = await subscribeTriggerFeed(this.ctx, {
       slug: triggerSlug,
       config: body?.config ?? {},
-      connectedAccountId: trimToUndef(body?.connectedAccountId),
     });
     if (!result.ok) {
       const status = result.code === "unknown_trigger_slug" ? 400 : 409;
@@ -828,9 +337,6 @@ class ComposioApiHandler implements RomeAppApiHandler {
   }
 
   private async handleListFeeds(): Promise<Response> {
-    const client = await this.loadClient();
-    if (!client) return jsonError(409, "no_api_key", "Log in to Composio first");
-
     const items: Array<{
       triggerInstanceId: string;
       provider: string;
@@ -839,18 +345,9 @@ class ComposioApiHandler implements RomeAppApiHandler {
       config: Record<string, unknown>;
       updatedAt: string;
     }> = [];
-    for (const row of await client.listActiveTriggers()) {
-      let provider: string;
-      try {
-        const type = await client.getTriggerType(row.triggerName);
-        provider = type.toolkit.slug.toLowerCase();
-      } catch (err) {
-        this.ctx.log.warn("triggers.getType failed — skipping row", {
-          triggerName: row.triggerName,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        continue;
-      }
+    for (const row of await this.composio.triggers()) {
+      if (!row.toolkit) continue;
+      const provider = row.toolkit.toLowerCase();
       const eventType = row.triggerName.toLowerCase();
       items.push({
         triggerInstanceId: row.triggerInstanceId,
@@ -866,13 +363,11 @@ class ComposioApiHandler implements RomeAppApiHandler {
   }
 
   private async handleDeleteFeed(triggerInstanceId: string): Promise<Response> {
-    const client = await this.loadClient();
-    if (!client) return jsonError(409, "no_api_key", "Log in to Composio first");
     try {
-      await client.deleteTrigger(triggerInstanceId);
+      await this.composio.unsubscribe(triggerInstanceId);
     } catch (err) {
       // 404 means the trigger is already gone upstream (out-of-band deletion
-      // or a double-click) — the desired post-state holds, so treat as ok.
+      // or a double-click): the desired post-state holds, so treat as ok.
       if (!isComposioNotFoundError(err)) throw err;
       this.ctx.log.info("triggers.delete — upstream already gone", { triggerInstanceId });
     }
@@ -935,7 +430,10 @@ class ComposioApiHandler implements RomeAppApiHandler {
     if (rawHeader(request.headers, MICROSOFT_DEPOSIT_HEADER) === "1") {
       return await this.handleMicrosoft(request);
     }
-    return await this.handleComposioWebhook(request);
+    if (rawHeader(request.headers, COMPOSIO_DEPOSIT_HEADER) === "1") {
+      return await this.handleComposioWebhook(request);
+    }
+    return new Response(null, { status: 401 });
   }
 
   // Gmail's announcements for Rome's Google connection, deposited by Rome
@@ -959,61 +457,30 @@ class ComposioApiHandler implements RomeAppApiHandler {
   }
 
   private async handleComposioWebhook(request: RomeAppApiRequest): Promise<Response> {
-    const webhookSecret = await this.settings.get("webhookSecret");
-    if (!webhookSecret) {
-      // Without a Composio account no webhook can be verified, and none will
-      // become verifiable within the drain's retries. Answer 2xx so the drain
-      // drops it at once instead of holding the mailbox through its retries.
-      this.ctx.log.warn("webhook dropped: Composio is not connected", {});
-      return new Response(null, { status: 202 });
-    }
-
-    const rawBytes = request.body ?? new Uint8Array(0);
-    const rawString = new TextDecoder().decode(rawBytes);
-
-    const webhookId = rawHeader(request.headers, "webhook-id");
-    const webhookSignature = rawHeader(request.headers, "webhook-signature");
-    const webhookTimestamp = rawHeader(request.headers, "webhook-timestamp");
-    if (!webhookId || !webhookSignature || !webhookTimestamp) {
+    const deposit = await readComposioDeposit(
+      this.ctx,
+      request.body ?? new Uint8Array(0),
+      rawHeader(request.headers, COMPOSIO_SIGNATURE_HEADER),
+    );
+    // Terminal 4xx: the relay drops it rather than hold the mailbox.
+    if (deposit.kind === "unsigned") {
+      this.ctx.log.warn("composio deposit signature failed", {});
       return new Response(null, { status: 401 });
     }
+    if (deposit.kind === "malformed") return new Response(null, { status: 400 });
 
-    // Trigger types are Composio's catalog, the same in every project, so this
-    // client needs no pinned project, and a delivery never waits on pinning one.
-    const apiKey = await readSessionApiKey();
-    if (!apiKey) return new Response(null, { status: 401 });
-    const client = new ComposioClient({ apiKey });
-
-    let verified;
-    try {
-      verified = ComposioClient.verifyWebhook({
-        id: webhookId,
-        payload: rawString,
-        secret: webhookSecret,
-        signature: webhookSignature,
-        timestamp: webhookTimestamp,
-      });
-    } catch (err) {
-      this.ctx.log.warn("webhook hmac failed", {
-        webhookId,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return new Response(null, { status: 401 });
-    }
-
-    const rawPayload = verified.rawPayload ?? safeParseJson(rawString);
+    const webhookId = deposit.id;
     const result = await processVerifiedWebhook(
       this.events,
       async (slug) => {
         try {
-          const type = await client.getTriggerType(slug);
-          return type.toolkit.slug;
+          return (await this.composio.triggerType(slug)).toolkit.slug;
         } catch (err) {
           if (isComposioNotFoundError(err)) return null;
           throw err;
         }
       },
-      rawPayload,
+      deposit.event,
       webhookId,
       new Date(),
     );

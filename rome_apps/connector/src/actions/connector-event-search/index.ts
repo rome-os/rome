@@ -7,7 +7,8 @@ import {
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
 
-import { composioActionError, loadConnectorClient } from "../../shared.js";
+import { Composio } from "../../api/composio.js";
+import { composioActionError } from "../../shared.js";
 
 const log = createAppLogger("connector_event_search");
 
@@ -39,16 +40,8 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         }
       }
 
-      const client = await loadConnectorClient(deps.appContext);
-      if (!client) {
-        return {
-          status: "error",
-          error:
-            "Not signed in to Composio. Call connector:connector_login once to sign in, then re-run connector:connector_event_search.",
-        };
-      }
       try {
-        let events = await client.listTriggerTypes(toolkit);
+        let events = await new Composio(deps.appContext).triggerTypes(toolkit);
         if (filter) {
           const f = filter;
           events = events.filter((e) => f.test(e.slug) || f.test(e.name) || f.test(e.description));
@@ -59,12 +52,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         log.error("event search failed", { toolkit, error: message });
         return {
           status: "error",
-          error: await composioActionError(
-            client,
-            err,
-            "Composio trigger search failed",
-            "connector_event_search",
-          ),
+          error: composioActionError(err, "Composio trigger search failed"),
         };
       }
     },

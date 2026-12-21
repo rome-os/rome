@@ -55,7 +55,12 @@ describe("connector_event_ensure action", () => {
       eventName: "provider:event:googlecalendar.googlecalendar_event_starting_soon_trigger",
       filter: [],
     });
-    expect(result).toEqual({ status: "error", error: "Rome is not signed in to Composio." });
+    // Core answers this deps' Composio call with an error, so no account is
+    // found and no trigger is armed.
+    expect(result).toEqual({
+      status: "error",
+      error: expect.stringMatching(/^No .*Calendar account is connected\.$/),
+    });
   });
 
   it("refuses a filter without a repo or org before calling GitHub", async () => {

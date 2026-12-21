@@ -6,34 +6,10 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { sign } from "@octokit/webhooks-methods";
 import type { AppDbContext, RomeAppApiRequest, RomeAppContext } from "@rome-os/app-runtime";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
-import * as composioClientModule from "./composio-client.js" with { rstest: "importActual" };
-import * as composioLoginModule from "./composio-login.js" with { rstest: "importActual" };
-import * as composioWebhookModule from "./composio-webhook.js" with { rstest: "importActual" };
+import { fakeCoreComposio } from "../testing/core-composio.js";
 
 const mocks = rs.hoisted(() => ({
-  ensureWebhookRegistered: rs.fn(),
-  readSessionApiKey: rs.fn(),
-  completeCliLogin: rs.fn(),
-  readSessionOrgId: rs.fn(),
-  listCliProjects: rs.fn(),
   settings: { get: rs.fn(), set: rs.fn(), delete: rs.fn() },
-  client: {
-    defaultProject: rs.fn(),
-    ensureAuthConfig: rs.fn(),
-    ensureConnection: rs.fn(),
-    findActiveConnectedAccount: rs.fn(),
-    listConnectedAccounts: rs.fn(),
-    ping: rs.fn(),
-    webhookSubscriptionExists: rs.fn(),
-  },
-}));
-
-rs.mock("./composio-login.js", () => ({
-  ...composioLoginModule,
-  readSessionApiKey: mocks.readSessionApiKey,
-  completeCliLogin: mocks.completeCliLogin,
-  readSessionOrgId: mocks.readSessionOrgId,
-  listCliProjects: mocks.listCliProjects,
 }));
 
 rs.mock("./settings-store.js", () => ({
@@ -44,44 +20,21 @@ rs.mock("./settings-store.js", () => ({
   },
 }));
 
-rs.mock("./composio-webhook.js", () => ({
-  ...composioWebhookModule,
-  ensureComposioWebhookRegistered: mocks.ensureWebhookRegistered,
-}));
-
-rs.mock("./composio-client.js", () => {
-  return {
-    ...composioClientModule,
-    ComposioClient: class {
-      constructor() {
-        return mocks.client;
-      }
-    },
-  };
-});
-
 import { createApiHandler } from "./index.js";
 
-/** Rome's settings as this app reads them: the relay deposit, and the
- *  Composio project pin once one is kept there. */
-const romeSettings = new Map<string, unknown>();
+type Answers = Parameters<typeof fakeCoreComposio>[0];
 
-function context(): RomeAppContext {
+/** This app's context, reaching Composio through a fake `core:composio`. */
+function context(answers: Answers = {}): RomeAppContext & { runAction: ReturnType<typeof rs.fn> } {
   return {
     app: { version: "1.0.0" },
     db: {},
+    runAction: rs.fn(fakeCoreComposio(answers)),
     repositories: {
-      settings: {
-        get: async (key: string) =>
-          romeSettings.get(key) ??
-          (key === "composioProject" ? null : { depositUrl: "https://relay.example/h/mailbox" }),
-        set: async (key: string, value: unknown) => {
-          romeSettings.set(key, value);
-        },
-      },
+      settings: { get: async () => ({ depositUrl: "https://relay.example/h/mailbox" }) },
     },
     log: { warn: rs.fn(), error: rs.fn(), info: rs.fn() },
-  } as unknown as RomeAppContext;
+  } as unknown as RomeAppContext & { runAction: ReturnType<typeof rs.fn> };
 }
 
 function request(path: string, method = "GET", body?: object): RomeAppApiRequest {
@@ -93,111 +46,27 @@ function request(path: string, method = "GET", body?: object): RomeAppApiRequest
   } as unknown as RomeAppApiRequest;
 }
 
-function rejectedCredential(): Error {
-  return Object.assign(new Error("Invalid or revoked user API key"), { status: 401 });
-}
-
-describe("connector authentication recovery", () => {
-  beforeEach(() => {
-    rs.resetAllMocks();
-    mocks.readSessionApiKey.mockResolvedValue("uak_test");
-    mocks.completeCliLogin.mockResolvedValue("uak_new");
-    mocks.settings.get.mockResolvedValue(null);
-    mocks.client.ping.mockResolvedValue({ ok: true });
-    mocks.readSessionOrgId.mockResolvedValue("ok_org");
-    mocks.client.defaultProject.mockResolvedValue({
-      projectId: "pr_default",
-      projectName: "Default",
-      orgId: "org-uuid",
-    });
+const accounts =
+  (...list: { toolkit: string; status: string }[]) =>
+  () => ({
+    ready: true,
+    accounts: list,
   });
 
-  it("keeps status local and treats hasKey only as credential presence", async () => {
-    const response = await createApiHandler(context()).handle(request("status"));
+beforeEach(() => {
+  rs.resetAllMocks();
+});
 
-    await expect(response.json()).resolves.toMatchObject({
-      hasKey: true,
-      webhookRegistered: false,
-    });
-    expect(mocks.client.ping).not.toHaveBeenCalled();
-    expect(mocks.client.listConnectedAccounts).not.toHaveBeenCalled();
-  });
-
-  it("returns a reauthorization error when the SDK rejects the saved key while listing connectors", async () => {
-    mocks.client.listConnectedAccounts.mockRejectedValue(rejectedCredential());
-
-    const response = await createApiHandler(context()).handle(request("connectors"));
-
-    expect(response.status).toBe(401);
+describe("connector API status", () => {
+  it("answers from local state alone", async () => {
+    const ctx = context();
+    const response = await createApiHandler(ctx).handle(request("status"));
     await expect(response.json()).resolves.toEqual({
-      error: "composio_unauthenticated",
-      message: "Composio authorization is no longer valid. Sign in again.",
+      appId: "connector",
+      version: "1.0.0",
+      relayConfigured: true,
     });
-    expect(mocks.settings.delete).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    "webhook/register",
-    "feeds",
-    "connectors",
-  ])("returns reauthorization from %s when webhook recovery rejects the key", async (path) => {
-    mocks.ensureWebhookRegistered.mockRejectedValue(rejectedCredential());
-
-    const response = await createApiHandler(context()).handle(
-      request(path, "POST", {
-        provider: "notion",
-        triggerSlug: "NOTION_NEW_PAGE",
-      }),
-    );
-
-    expect(response.status).toBe(401);
-    await expect(response.json()).resolves.toMatchObject({ error: "composio_unauthenticated" });
-    expect(mocks.client.ensureAuthConfig).not.toHaveBeenCalled();
-  });
-
-  it.each([403, 429, 500])("does not require a new login for webhook HTTP %i", async (status) => {
-    mocks.ensureWebhookRegistered.mockRejectedValue(
-      Object.assign(new Error("Try again"), { status }),
-    );
-
-    const response = await createApiHandler(context()).handle(request("webhook/register", "POST"));
-
-    expect(response.status).toBe(502);
-    await expect(response.json()).resolves.toMatchObject({ error: "webhook_registration_failed" });
-  });
-
-  it("does not report successful login when the issued key fails validation", async () => {
-    mocks.client.ping.mockResolvedValue({ ok: false, status: 401, message: "upstream JSON" });
-
-    const response = await createApiHandler(context()).handle(
-      request("login/complete", "POST", { cliKey: "cli_test_session" }),
-    );
-
-    expect(response.status).toBe(401);
-    await expect(response.json()).resolves.toMatchObject({ error: "composio_unauthenticated" });
-    expect(mocks.ensureWebhookRegistered).not.toHaveBeenCalled();
-  });
-
-  it("does not swallow credential rejection during login's webhook registration", async () => {
-    mocks.ensureWebhookRegistered.mockRejectedValue(rejectedCredential());
-
-    const response = await createApiHandler(context()).handle(
-      request("login/complete", "POST", { cliKey: "cli_test_session" }),
-    );
-
-    expect(response.status).toBe(401);
-    await expect(response.json()).resolves.toMatchObject({ error: "composio_unauthenticated" });
-  });
-
-  it("keeps a validated login successful when only the relay is unavailable", async () => {
-    mocks.ensureWebhookRegistered.mockRejectedValue(new Error("relay unavailable"));
-
-    const response = await createApiHandler(context()).handle(
-      request("login/complete", "POST", { cliKey: "cli_test_session" }),
-    );
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ ok: true });
+    expect(ctx.runAction).not.toHaveBeenCalled();
   });
 });
 
@@ -249,7 +118,7 @@ describe("connector API catalog", () => {
     "outlook",
     "gmail",
   ])("disconnects a leftover Composio %s account, which no Rome connection bridges", async (slug) => {
-    const response = await createApiHandler(context()).handle(
+    const response = await createApiHandler(context({ disconnect: () => ({ deleted: 1 }) })).handle(
       request(`connectors/${slug}`, "DELETE"),
     );
 
@@ -258,83 +127,138 @@ describe("connector API catalog", () => {
   });
 });
 
-describe("connector API webhook self-healing", () => {
-  beforeEach(() => {
-    rs.resetAllMocks();
-    mocks.readSessionApiKey.mockResolvedValue("test-api-key");
-    mocks.ensureWebhookRegistered.mockRejectedValue(new Error("relay unavailable"));
-    mocks.client.ensureAuthConfig.mockResolvedValue("auth-config-1");
-    mocks.client.ensureConnection.mockResolvedValue({
-      kind: "redirect",
-      url: "https://platform.composio.dev/connect",
+describe("connector API connections", () => {
+  it("lists each service's account under the service's name, never Composio's id", async () => {
+    const api = createApiHandler(
+      context({ accounts: accounts({ toolkit: "notion", status: "ACTIVE" }) }),
+    );
+    const response = await api.handle(request("connectors"));
+    await expect(response.json()).resolves.toEqual({
+      items: [{ id: "notion", toolkitSlug: "notion", status: "ACTIVE" }],
     });
   });
 
-  it("continues the OAuth connection when webhook self-healing fails", async () => {
-    const warn = rs.fn();
-    const ctx = {
-      db: {},
-      repositories: { settings: { get: async () => null, set: async () => {} } },
-      log: { warn, error: rs.fn(), info: rs.fn() },
-    } as unknown as RomeAppContext;
-    const request = {
-      method: "POST",
-      path: ["connectors"],
-      headers: { host: "rome.test" },
-      body: new TextEncoder().encode(JSON.stringify({ provider: "notion" })),
-    } as unknown as RomeAppApiRequest;
-
-    const response = await createApiHandler(ctx).handle(request);
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
-      provider: "notion",
-      authorizationUrl: "https://platform.composio.dev/connect",
-    });
-    expect(mocks.ensureWebhookRegistered).toHaveBeenCalledOnce();
-    expect(mocks.client.ensureAuthConfig).toHaveBeenCalledWith("notion");
-    expect(warn).toHaveBeenCalledWith(
-      "connectors.start: webhook registration failed; continuing OAuth",
-      expect.objectContaining({ provider: "notion", error: "relay unavailable" }),
+  it("answers 503 while Rome cannot reach Composio", async () => {
+    const api = createApiHandler(
+      context({
+        accounts: () => ({ ready: false, reason: "This Rome is not linked to Rome Cloud." }),
+      }),
     );
+    const response = await api.handle(request("connectors"));
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ error: "composio_unavailable" });
+  });
+
+  it("starts a connection with the page the guardian authorizes on", async () => {
+    const connect = rs.fn(() => ({ kind: "redirect", url: "https://connect.composio.dev/link/x" }));
+    const api = createApiHandler(context({ connect }));
+    const response = await api.handle(request("connectors", "POST", { provider: "notion" }));
+    await expect(response.json()).resolves.toEqual({
+      provider: "notion",
+      authorizationUrl: "https://connect.composio.dev/link/x",
+    });
+    expect(connect).toHaveBeenCalledWith({ op: "connect", toolkit: "notion" });
+  });
+
+  it("says a service is connected already instead of starting again", async () => {
+    const api = createApiHandler(context({ connect: () => ({ kind: "existing" }) }));
+    const response = await api.handle(request("connectors", "POST", { provider: "notion" }));
+    await expect(response.json()).resolves.toEqual({ provider: "notion", alreadyConnected: true });
+  });
+
+  it("refuses a toolkit outside the catalog before asking Composio", async () => {
+    const ctx = context();
+    const response = await createApiHandler(ctx).handle(
+      request("connectors", "POST", { provider: "twitter" }),
+    );
+    expect(response.status).toBe(400);
+    expect(ctx.runAction).not.toHaveBeenCalled();
+  });
+
+  it("disconnects a service", async () => {
+    const disconnect = rs.fn(() => ({ deleted: 1 }));
+    const api = createApiHandler(context({ disconnect }));
+    const response = await api.handle(request("connectors/notion", "DELETE"));
+    await expect(response.json()).resolves.toEqual({ ok: true, deleted: 1 });
+    expect(disconnect).toHaveBeenCalledWith({ op: "disconnect", toolkit: "notion" });
+  });
+});
+
+describe("connector API feeds", () => {
+  it("lists the armed triggers by service, leaving out one whose service is unknown", async () => {
+    const api = createApiHandler(
+      context({
+        triggers: () => ({
+          triggers: [
+            {
+              trigger: "ti_1",
+              slug: "LINEAR_ISSUE_CREATED_TRIGGER",
+              toolkit: "linear",
+              config: { team_id: "t" },
+              updatedAt: "2026-12-21T00:00:00Z",
+            },
+            { trigger: "ti_2", slug: "GONE", toolkit: null, config: null, updatedAt: "x" },
+          ],
+        }),
+      }),
+    );
+    const response = await api.handle(request("feeds"));
+    await expect(response.json()).resolves.toEqual({
+      items: [
+        {
+          triggerInstanceId: "ti_1",
+          provider: "linear",
+          eventType: "linear_issue_created_trigger",
+          topic: "provider:event:linear.linear_issue_created_trigger",
+          config: { team_id: "t" },
+          updatedAt: "2026-12-21T00:00:00Z",
+        },
+      ],
+    });
+  });
+
+  it("treats deleting a trigger that is gone already as done", async () => {
+    const api = createApiHandler(
+      context({
+        unsubscribe: () => {
+          throw new Error("composio_not_found: No such trigger.");
+        },
+      }),
+    );
+    const response = await api.handle(request("feeds/ti_1", "DELETE"));
+    await expect(response.json()).resolves.toEqual({ ok: true });
   });
 });
 
 describe("connector API connect card", () => {
-  beforeEach(() => {
-    rs.resetAllMocks();
-    mocks.readSessionApiKey.mockResolvedValue("test-api-key");
-    mocks.ensureWebhookRegistered.mockResolvedValue(undefined);
-    mocks.client.ensureAuthConfig.mockResolvedValue("auth-config-1");
-  });
-
-  const press = async (event: string, toolkit = "notion") =>
-    createApiHandler(context()).handle(request(`connect-card/${event}`, "POST", { toolkit }));
+  const press = async (event: string, answers: Answers = {}, toolkit = "notion") =>
+    createApiHandler(context(answers)).handle(
+      request(`connect-card/${event}`, "POST", { toolkit }),
+    );
 
   it("opens Composio's authorization page on Connect, without answering the agent", async () => {
-    mocks.client.ensureConnection.mockResolvedValue({
-      kind: "redirect",
-      url: "https://platform.composio.dev/connect",
+    const response = await press("connect", {
+      connect: () => ({ kind: "redirect", url: "https://connect.composio.dev/link/x" }),
     });
-    const response = await press("connect");
-    await expect(response.json()).resolves.toEqual({
-      open: "https://platform.composio.dev/connect",
-    });
+    await expect(response.json()).resolves.toEqual({ open: "https://connect.composio.dev/link/x" });
   });
 
   it("answers the agent on Connect when the toolkit is connected already", async () => {
-    mocks.client.ensureConnection.mockResolvedValue({ kind: "existing" });
-    const response = await press("connect");
+    const response = await press("connect", { connect: () => ({ kind: "existing" }) });
     await expect(response.json()).resolves.toEqual({
       answer: { toolkit: "notion", status: "connected" },
     });
   });
 
   it("answers the agent on Check only once the toolkit is connected", async () => {
-    mocks.client.findActiveConnectedAccount.mockResolvedValueOnce({ kind: "none" });
-    await expect((await press("check")).json()).resolves.toEqual({ ok: true });
-    mocks.client.findActiveConnectedAccount.mockResolvedValueOnce({ kind: "ok", id: "ca_1" });
-    await expect((await press("check")).json()).resolves.toEqual({
+    const pending = await press("check", {
+      accounts: accounts({ toolkit: "notion", status: "INITIATED" }),
+    });
+    await expect(pending.json()).resolves.toEqual({ ok: true });
+    const done = await press("check", {
+      accounts: accounts({ toolkit: "notion", status: "ACTIVE" }),
+    });
+    await expect(done.json()).resolves.toEqual({
       answer: { toolkit: "notion", status: "connected" },
     });
   });
@@ -346,14 +270,16 @@ describe("connector API connect card", () => {
   });
 
   it("refuses a Rome-managed toolkit, so the card cannot start a second connection", async () => {
-    const response = await press("connect", "github");
+    const connect = rs.fn();
+    const response = await press("connect", { connect }, "github");
     expect(response.status).toBe(409);
-    expect(mocks.client.ensureConnection).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it("says on the card whether the toolkit is connected yet", async () => {
-    mocks.client.findActiveConnectedAccount.mockResolvedValue({ kind: "none" });
-    const response = await createApiHandler(context()).handle(request("connect-card/notion"));
+    const response = await createApiHandler(context({ accounts: accounts() })).handle(
+      request("connect-card/notion"),
+    );
     await expect(response.json()).resolves.toEqual({
       note: expect.stringContaining("isn't connected yet"),
     });
@@ -474,7 +400,7 @@ describe("connector API GitHub webhook outbox", () => {
         body: new TextEncoder().encode("{}"),
       }) as unknown as RomeAppApiRequest;
 
-    // Not dropped as a Composio delivery with no Composio account (202).
+    // Each refused by its own service's signature check.
     expect((await api.handle(unsigned("google"))).status).toBe(401);
     expect((await api.handle(unsigned("microsoft"))).status).toBe(401);
     // Nor taken by another service's check its headers name.
@@ -523,186 +449,5 @@ describe("connector API GitHub webhook outbox", () => {
       ).toEqual({ n: 0 }),
     );
     sqlite.close();
-  });
-});
-
-describe("connector API Composio project pin", () => {
-  const pinned = (projectId: string) =>
-    JSON.stringify({ orgId: "ok_org", projectId, projectName: projectId });
-  let stored: Map<string, string>;
-
-  beforeEach(() => {
-    rs.resetAllMocks();
-    stored = new Map();
-    romeSettings.clear();
-    mocks.settings.get.mockImplementation(async (key: string) => stored.get(key) ?? null);
-    mocks.settings.set.mockImplementation(async (key: string, value: string) => {
-      stored.set(key, value);
-    });
-    mocks.settings.delete.mockImplementation(async (key: string) => {
-      stored.delete(key);
-    });
-    mocks.readSessionApiKey.mockResolvedValue("uak_test");
-    mocks.completeCliLogin.mockResolvedValue("uak_new");
-    mocks.readSessionOrgId.mockResolvedValue("ok_org");
-    mocks.client.ping.mockResolvedValue({ ok: true });
-    mocks.client.defaultProject.mockResolvedValue({
-      projectId: "pr_default",
-      projectName: "Default",
-      orgId: "org-uuid",
-    });
-    mocks.listCliProjects.mockResolvedValue([
-      { id: "pr_default", name: "Default" },
-      { id: "pr_second", name: "Second" },
-    ]);
-  });
-
-  it("pins the key's default project at login, without asking", async () => {
-    const response = await createApiHandler(context()).handle(
-      request("login/complete", "POST", { cliKey: "cli_test_session" }),
-    );
-
-    expect(response.status).toBe(200);
-    expect(romeSettings.get("composioProject") ?? null).toEqual({
-      orgId: "ok_org",
-      projectId: "pr_default",
-      projectName: "Default",
-    });
-    expect(mocks.listCliProjects).not.toHaveBeenCalled();
-  });
-
-  it("keeps the pinned project at a later login of the same account", async () => {
-    stored.set("composioProject", pinned("pr_second"));
-
-    await createApiHandler(context()).handle(
-      request("login/complete", "POST", { cliKey: "cli_test_session" }),
-    );
-
-    expect((romeSettings.get("composioProject") ?? null).projectId).toBe("pr_second");
-  });
-
-  it("leaves the webhook alone at a login whose project discovery fails, and sets it up at the next", async () => {
-    stored.set("webhookEndpointId", "ws_1");
-    stored.set("webhookSecret", "whsec_1");
-    mocks.client.webhookSubscriptionExists
-      .mockRejectedValueOnce(new Error("fetch failed"))
-      .mockResolvedValue(true);
-    const login = () =>
-      createApiHandler(context()).handle(
-        request("login/complete", "POST", { cliKey: "cli_test_session" }),
-      );
-
-    const first = await login();
-    expect(first.status).toBe(200);
-    expect(romeSettings.has("composioProject")).toBe(false);
-    expect(stored.get("webhookSecret")).toBe("whsec_1");
-    expect(mocks.ensureWebhookRegistered).not.toHaveBeenCalled();
-
-    await login();
-    expect((romeSettings.get("composioProject") ?? null).projectId).toBe("pr_default");
-    expect(mocks.ensureWebhookRegistered).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the pin across logout, so signing in again stays on the same project", async () => {
-    stored.set("composioProject", pinned("pr_second"));
-
-    await createApiHandler(context()).handle(request("logout", "POST"));
-    await createApiHandler(context()).handle(
-      request("login/complete", "POST", { cliKey: "cli_test_session" }),
-    );
-
-    expect((romeSettings.get("composioProject") ?? null).projectId).toBe("pr_second");
-  });
-
-  it("lists the projects with the pinned one selected and Composio's default marked", async () => {
-    stored.set("composioProject", pinned("pr_second"));
-
-    const response = await createApiHandler(context()).handle(request("projects"));
-
-    await expect(response.json()).resolves.toEqual({
-      fixed: false,
-      items: [
-        { id: "pr_default", name: "Default", selected: false, isDefault: true },
-        { id: "pr_second", name: "Second", selected: true, isDefault: false },
-      ],
-    });
-  });
-
-  it("lists no projects for a project key, which is fixed to one", async () => {
-    mocks.readSessionApiKey.mockResolvedValue("ak_test");
-
-    const response = await createApiHandler(context()).handle(request("projects"));
-
-    await expect(response.json()).resolves.toEqual({ fixed: true, items: [] });
-  });
-
-  it("keeps the pin and its webhook secret when the pinned project was deleted, and selects nothing", async () => {
-    // Pinned to A, then A deleted on Composio's side: only B is left.
-    stored.set("composioProject", pinned("pr_deleted"));
-    stored.set("webhookSecret", "whsec_a");
-    stored.set("webhookEndpointId", "ws_a");
-    mocks.listCliProjects.mockResolvedValue([{ id: "pr_second", name: "Second" }]);
-
-    const response = await createApiHandler(context()).handle(request("projects"));
-
-    await expect(response.json()).resolves.toEqual({
-      fixed: false,
-      items: [{ id: "pr_second", name: "Second", selected: false, isDefault: false }],
-    });
-    expect((romeSettings.get("composioProject") ?? null).projectId).toBe("pr_deleted");
-    expect(stored.get("webhookSecret")).toBe("whsec_a");
-    expect(stored.get("webhookEndpointId")).toBe("ws_a");
-  });
-
-  it("drops a webhook it cannot verify without a Composio account", async () => {
-    const response = await createApiHandler(context()).handle(request("webhook", "POST", {}));
-
-    expect(response.status).toBe(202);
-    expect(mocks.client.ping).not.toHaveBeenCalled();
-  });
-
-  describe("while the project cannot be confirmed", () => {
-    beforeEach(() => {
-      mocks.client.defaultProject.mockRejectedValue(new Error("fetch failed"));
-    });
-
-    it("refuses to list connections, and touches no account", async () => {
-      const response = await createApiHandler(context()).handle(request("connectors"));
-
-      expect(response.status).toBe(503);
-      await expect(response.json()).resolves.toEqual({
-        error: "composio_project_unconfirmed",
-        message: "Couldn't confirm this Rome's Composio project; try again.",
-      });
-      expect(mocks.client.listConnectedAccounts).not.toHaveBeenCalled();
-    });
-
-    it("refuses to start a connection instead of carrying on", async () => {
-      const response = await createApiHandler(context()).handle(
-        request("connectors", "POST", { provider: "linear" }),
-      );
-
-      expect(response.status).toBe(503);
-      expect(mocks.client.ensureConnection).not.toHaveBeenCalled();
-    });
-
-    it("answers unknown for where the webhook goes", async () => {
-      const response = await createApiHandler(context()).handle(request("webhook/target"));
-
-      await expect(response.json()).resolves.toEqual({ target: "unknown" });
-    });
-  });
-
-  it("surfaces an unconfirmed project from webhook setup when a connection starts", async () => {
-    mocks.ensureWebhookRegistered.mockRejectedValue(
-      new composioClientModule.ComposioProjectUnconfirmedError(),
-    );
-
-    const response = await createApiHandler(context()).handle(
-      request("connectors", "POST", { provider: "linear" }),
-    );
-
-    expect(response.status).toBe(503);
-    expect(mocks.client.ensureConnection).not.toHaveBeenCalled();
   });
 });

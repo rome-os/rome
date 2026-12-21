@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import type { ProxiedResponse } from "./composio-client.js";
+import type { ProxiedResponse } from "./composio.js";
 
 /**
  * GitHub is brokered by Rome's own integration (Rome Cloud OAuth), not Composio:

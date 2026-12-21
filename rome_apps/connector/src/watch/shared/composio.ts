@@ -1,4 +1,4 @@
-import type { ActiveTrigger } from "../../api/composio-client.js";
+import type { ActiveTrigger } from "../../api/composio.js";
 import type { ComposioToolkit, ComposioTriggerSpec, WaitAdapter, WatchTrigger } from "../types.js";
 import { eventNameOf } from "./event.js";
 
@@ -10,17 +10,13 @@ export const fromComposio = (spec: ComposioTriggerSpec): WatchTrigger => ({
 
 /**
  * Whether an active Composio trigger already delivers what a wait needs:
- * the spec's trigger, for the connected account, with this app's config and
- * none of the keys that would narrow it. One for another account, another
- * config, or one narrowed to a team or a page does not.
+ * the spec's trigger, for the service's connected account, with this app's
+ * config and none of the keys that would narrow it. One for another service,
+ * another config, or one narrowed to a team or a page does not.
  */
-export function armsWatch(
-  trigger: ActiveTrigger,
-  spec: ComposioTriggerSpec,
-  accountId: string,
-): boolean {
+export function armsWatch(trigger: ActiveTrigger, spec: ComposioTriggerSpec): boolean {
   if (trigger.triggerName.toUpperCase() !== spec.slug) return false;
-  if (!trigger.connectedAccountIds.includes(accountId)) return false;
+  if (trigger.toolkit !== spec.toolkit) return false;
   const narrowed = (spec.unscoped ?? []).some(
     (key) =>
       trigger.triggerConfig[key] !== undefined &&

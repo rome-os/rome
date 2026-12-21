@@ -16,7 +16,8 @@ export interface ComposioConnect {
   method: "POST";
   path: string;
   body: { provider: string };
-  /** Sign in to Composio first, with `login`, when Rome is not signed in. */
+  /** Always false: Rome reaches Composio through Rome Cloud, with nothing to
+   *  sign in to. Kept with `login` while clients still read them. */
   needsLogin: boolean;
   login: { method: "POST"; path: string };
 }
@@ -58,7 +59,6 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 /** The Composio services, from the catalog Settings reads (`GET /catalog`) and its accounts (`GET /connectors`). */
 export function composioServices(
   accounts: { toolkit: string; status: string }[],
-  signedIn: boolean,
 ): ComposioService[] {
   return CATALOG.filter((entry) => entry.romeManaged !== true).map((entry) => {
     const states = accounts.filter((a) => a.toolkit === entry.slug).map((a) => a.status);
@@ -80,7 +80,7 @@ export function composioServices(
               method: "POST",
               path: "/api/apps/connector/connectors",
               body: { provider: entry.slug },
-              needsLogin: !signedIn,
+              needsLogin: false,
               login: COMPOSIO_LOGIN,
             },
     };
@@ -132,9 +132,8 @@ export async function listWatchSources(
   adapters: readonly WatchAdapter[],
   env: WatchEnv,
 ): Promise<{ services: ComposioService[]; watch: WatchSection[] }> {
-  const signedIn = await env.composio.signedIn().catch(() => false);
-  const accounts = signedIn ? await env.composio.accounts().catch(() => []) : [];
-  const services = composioServices(accounts, signedIn);
+  const accounts = await env.composio.accounts().catch(() => []);
+  const services = composioServices(accounts);
   // Each adapter waits on its own service, so they are asked at once, in adapter order.
   const watch: WatchSection[] = await Promise.all(
     adapters.map(async (adapter) => {

@@ -1,6 +1,6 @@
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import { describe, expect, it } from "@rstest/core";
-import type { ActiveTrigger } from "../../api/composio-client.js";
+import type { ActiveTrigger } from "../../api/composio.js";
 import {
   CALENDAR_EVENT_SYNC,
   CALENDAR_RSVP,
@@ -15,68 +15,69 @@ import { armsWatch } from "./composio.js";
 
 // A trigger this app arms for one label, as a mail trigger is.
 const inbox = { toolkit: "mail", slug: "MAIL_NEW_MESSAGE", config: { labelIds: "INBOX" } };
-const armsInboxWatch = (t: ActiveTrigger, id: string) => armsWatch(t, inbox, id);
+const armsInboxWatch = (t: ActiveTrigger) => armsWatch(t, inbox);
 
 const trigger = (over: Partial<ActiveTrigger> = {}): ActiveTrigger => ({
   triggerInstanceId: "ti_1",
   triggerName: "MAIL_NEW_MESSAGE",
-  connectedAccountIds: ["ca_me", "uuid-me"],
+  toolkit: "mail",
   triggerConfig: { ...inbox.config, interval: 1 },
   updatedAt: "2026-11-04T00:00:00Z",
   ...over,
 });
 
 describe("armsWatch", () => {
-  it("counts the trigger for the connected account with this app's labels", () => {
-    expect(armsInboxWatch(trigger(), "ca_me")).toBe(true);
-    expect(armsInboxWatch(trigger(), "uuid-me")).toBe(true);
+  it("counts the trigger for the service's account with this app's labels", () => {
+    expect(armsInboxWatch(trigger())).toBe(true);
   });
 
-  it("does not count one for another account, another label, or another trigger", () => {
-    expect(armsInboxWatch(trigger(), "ca_other")).toBe(false);
-    expect(armsInboxWatch(trigger({ triggerConfig: { labelIds: "SENT" } }), "ca_me")).toBe(false);
-    expect(armsInboxWatch(trigger({ triggerConfig: {} }), "ca_me")).toBe(false);
-    expect(armsInboxWatch(trigger({ triggerName: "MAIL_MESSAGE_SENT" }), "ca_me")).toBe(false);
+  it("does not count one for another service, another label, or another trigger", () => {
+    expect(armsInboxWatch(trigger({ toolkit: "othermail" }))).toBe(false);
+    expect(armsInboxWatch(trigger({ toolkit: null }))).toBe(false);
+    expect(armsInboxWatch(trigger({ triggerConfig: { labelIds: "SENT" } }))).toBe(false);
+    expect(armsInboxWatch(trigger({ triggerConfig: {} }))).toBe(false);
+    expect(armsInboxWatch(trigger({ triggerName: "MAIL_MESSAGE_SENT" }))).toBe(false);
   });
 });
 
 describe("armsWatch for Google Calendar", () => {
   const soon = trigger({
+    toolkit: CALENDAR_STARTING_SOON.toolkit,
     triggerName: CALENDAR_STARTING_SOON.slug,
     triggerConfig: { ...CALENDAR_STARTING_SOON.config, interval: 1 },
   });
 
   it("counts the starting-soon trigger armed with this app's lead time", () => {
-    expect(armsWatch(soon, CALENDAR_STARTING_SOON, "ca_me")).toBe(true);
+    expect(armsWatch(soon, CALENDAR_STARTING_SOON)).toBe(true);
   });
 
   it("does not count one with another lead time, or another Calendar trigger", () => {
     const later = { ...soon, triggerConfig: { ...soon.triggerConfig, minutesBeforeStart: 30 } };
-    expect(armsWatch(later, CALENDAR_STARTING_SOON, "ca_me")).toBe(false);
+    expect(armsWatch(later, CALENDAR_STARTING_SOON)).toBe(false);
     const other = [CALENDAR_EVENT_SYNC, CALENDAR_RSVP].find(
       (spec) => spec.toolkit === calendarAdapter.source && spec !== CALENDAR_STARTING_SOON,
     );
-    expect(other && armsWatch(soon, other, "ca_me")).toBe(false);
+    expect(other && armsWatch(soon, other)).toBe(false);
   });
 });
 
 describe("armsWatch for a workspace-wide trigger", () => {
-  const comments = trigger({ triggerName: LINEAR_COMMENT_CREATED.slug, triggerConfig: {} });
+  const comments = trigger({
+    toolkit: LINEAR_COMMENT_CREATED.toolkit,
+    triggerName: LINEAR_COMMENT_CREATED.slug,
+    triggerConfig: {},
+  });
 
   it("counts one with no team set", () => {
-    expect(armsWatch(comments, LINEAR_COMMENT_CREATED, "ca_me")).toBe(true);
-    expect(
-      armsWatch({ ...comments, triggerConfig: { team_id: "" } }, LINEAR_COMMENT_CREATED, "ca_me"),
-    ).toBe(true);
+    expect(armsWatch(comments, LINEAR_COMMENT_CREATED)).toBe(true);
+    expect(armsWatch({ ...comments, triggerConfig: { team_id: "" } }, LINEAR_COMMENT_CREATED)).toBe(
+      true,
+    );
   });
 
   it("does not count one narrowed to a team", () => {
     expect(
-      armsWatch(
-        { ...comments, triggerConfig: { team_id: "team-1" } },
-        LINEAR_COMMENT_CREATED,
-        "ca_me",
-      ),
+      armsWatch({ ...comments, triggerConfig: { team_id: "team-1" } }, LINEAR_COMMENT_CREATED),
     ).toBe(false);
   });
 });
@@ -87,7 +88,6 @@ describe("Composio adapters", () => {
     relayDepositUrl: async () => "https://relay.example/h/mbox",
     relayEndpointUrl: async () => null,
     composio: {
-      signedIn: async () => true,
       accounts: async () => [],
       ensureTriggers: async () => ({ ok: true, subscription: "active" }),
     },

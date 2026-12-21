@@ -1,23 +1,6 @@
 import type { ActionConfig, AppActionRuntimeDeps } from "@rome-os/app-runtime";
-import { beforeEach, describe, expect, it, rs } from "@rstest/core";
-import * as composioWebhookModule from "../api/composio-webhook.js" with { rstest: "importActual" };
-import * as sharedModule from "../shared.js" with { rstest: "importActual" };
-
-const mocks = rs.hoisted(() => ({
-  ensureWebhookRegistered: rs.fn(),
-  loadConnectorClient: rs.fn(),
-}));
-
-rs.mock("../shared.js", () => ({
-  ...sharedModule,
-  loadConnectorClient: mocks.loadConnectorClient,
-}));
-
-rs.mock("../api/composio-webhook.js", () => ({
-  ...composioWebhookModule,
-  ensureComposioWebhookRegistered: mocks.ensureWebhookRegistered,
-}));
-
+import { describe, expect, it } from "@rstest/core";
+import { fakeCoreComposio } from "../testing/core-composio.js";
 import { createAction } from "./connector-connect/index.js";
 
 const config: ActionConfig = {
@@ -30,23 +13,35 @@ const config: ActionConfig = {
   sideEffects: "read-only",
 };
 
-describe("connector_connect webhook self-healing", () => {
-  beforeEach(() => {
-    rs.resetAllMocks();
-    mocks.loadConnectorClient.mockResolvedValue({
-      findActiveConnectedAccount: rs.fn().mockResolvedValue({ kind: "ok", id: "ca_1" }),
-    });
-    mocks.ensureWebhookRegistered.mockRejectedValue(new Error("relay unavailable"));
+function connect(toolkit: string, accounts: { toolkit: string; status: string }[]) {
+  const deps = {
+    appContext: { runAction: fakeCoreComposio({ accounts: () => ({ ready: true, accounts }) }) },
+  } as unknown as AppActionRuntimeDeps;
+  return createAction(config, deps).execute({ toolkit });
+}
+
+describe("connector_connect", () => {
+  it("reports a toolkit with its one active account as connected", async () => {
+    const result = await connect("notion", [
+      { toolkit: "notion", status: "ACTIVE" },
+      { toolkit: "linear", status: "ACTIVE" },
+    ]);
+    expect(result).toEqual({ status: "ok", data: { toolkit: "notion", status: "connected" } });
   });
 
-  it("keeps an existing connection usable when webhook self-healing fails", async () => {
-    const deps = {
-      appContext: { db: {}, repositories: { settings: {} } },
-    } as unknown as AppActionRuntimeDeps;
+  it("shows the connect card for a toolkit with no active account", async () => {
+    const result = await connect("notion", [{ toolkit: "notion", status: "EXPIRED" }]);
+    expect(result).toMatchObject({ status: "show_widget" });
+  });
 
-    const result = await createAction(config, deps).execute({ toolkit: "notion" });
-
-    expect(result).toEqual({ status: "ok", data: { toolkit: "notion", status: "connected" } });
-    expect(mocks.ensureWebhookRegistered).toHaveBeenCalledOnce();
+  it("refuses a toolkit with two active accounts", async () => {
+    const result = await connect("notion", [
+      { toolkit: "notion", status: "ACTIVE" },
+      { toolkit: "notion", status: "ACTIVE" },
+    ]);
+    expect(result).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("2 connected accounts"),
+    });
   });
 });

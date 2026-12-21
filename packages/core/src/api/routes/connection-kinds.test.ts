@@ -1,5 +1,4 @@
 import { describe, expect, it } from "@rstest/core";
-import { SIGN_IN_TO_COMPOSIO } from "../../connections/composio/index.js";
 import type { ConnectionStatus } from "../../connections/status.js";
 import { composioKindEntries, kindEntries } from "./connection-kinds.js";
 import type { ConnectionView } from "./connections.js";
@@ -247,14 +246,14 @@ describe("composioKindEntries", () => {
   const linearOf = (entries: ReturnType<typeof composioKindEntries>) =>
     entries.find((entry) => entry.kind === "composio:linear")!;
 
-  it("lists each offered service, with no account and no way to connect while signed out", () => {
-    const entries = composioKindEntries({ ready: false, reason: SIGN_IN_TO_COMPOSIO });
+  it("lists each offered service, with no account and no way to connect while Composio is unreachable", () => {
+    const entries = composioKindEntries({ ready: false, reason: "Rome Cloud is not linked." });
     expect(entries.map((entry) => entry.kind)).not.toContain("composio:gmail");
     expect(linearOf(entries)).toMatchObject({
       name: "Linear",
       origin: "composio",
       status: null,
-      connect: { unavailable: expect.stringContaining("Sign in to Composio") },
+      connect: { unavailable: "Rome Cloud is not linked." },
       accounts: [],
     });
     expect(linearOf(entries).icon.url).toMatch(/^\/service-icons\/glyph-linear\.png/);
@@ -269,7 +268,7 @@ describe("composioKindEntries", () => {
     const linear = linearOf(
       composioKindEntries({
         ready: true,
-        accounts: [{ id: "ca_1", toolkit: "linear", status: "ACTIVE" }],
+        accounts: [{ toolkit: "linear", status: "ACTIVE" }],
       }),
     );
     expect(linear).toMatchObject({ status: working, connect: null });
@@ -283,7 +282,7 @@ describe("composioKindEntries", () => {
       const linear = linearOf(
         composioKindEntries({
           ready: true,
-          accounts: [{ id: "ca_1", toolkit: "linear", status }],
+          accounts: [{ toolkit: "linear", status }],
         }),
       );
       expect(linear.status).toEqual(broken);
@@ -297,7 +296,7 @@ describe("composioKindEntries", () => {
     for (const toolkit of ["gmail", "notion"]) {
       const leftover = composioKindEntries({
         ready: true,
-        accounts: [{ id: "ca_1", toolkit, status: "EXPIRED" }],
+        accounts: [{ toolkit, status: "EXPIRED" }],
       }).find((entry) => entry.kind === `composio:${toolkit}`)!;
       expect(leftover).toMatchObject({ status: broken, connect: null });
       expect(leftover.accounts[0]!.reconnect).toBeUndefined();

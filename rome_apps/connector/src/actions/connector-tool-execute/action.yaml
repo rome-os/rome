@@ -3,8 +3,8 @@ type: custom
 description: |
   Execute one Composio tool against its connected service and return the result.
   Composio holds the connection's credential and proxies the upstream API call
-  (e.g. create a Linear issue, add a Google Calendar event). Requires being signed in
-  (connector:connector_login) and the toolkit connected (connector:connector_connect) first. Look up
+  (e.g. create a Linear issue, add a Google Calendar event). Requires the toolkit
+  connected (connector:connector_connect) first. Look up
   the tool's argument schema with connector:connector_tool_schema before calling. Pass the
   owning toolkit slug, the tool slug, and `args` matching the tool's input
   schema. On success, returns the tool's raw payload as `data`. Fails closed:
