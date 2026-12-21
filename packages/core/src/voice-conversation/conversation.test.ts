@@ -22,6 +22,7 @@ import {
   IDLE_FAREWELL,
   MUTED_AFTER_MS,
   MUTED_HANG_UP_MS,
+  STALLED_AFTER_MS,
   STILL_THERE,
   TIME_LEFT,
 } from "./idle.js";
@@ -1090,6 +1091,90 @@ describe("a call no one speaks on", () => {
     t.clock.advance(FAREWELL_LIMIT_MS);
     expect(t.endReasons).toEqual(["idle"]);
     expect(t.sent).toEqual(["明天几点开会？"]);
+    // The words wait unsent in the message field.
+    expect(t.messages.filter((m) => m.type === "heard").at(-1)).toEqual({
+      type: "heard",
+      settled: "",
+      pending: "帮我",
+    });
+  });
+
+  it("counts the quiet once a turn's words stall, though the microphone stays on", async () => {
+    const t = setup();
+    await answered(t, "What's on tomorrow?", "A meeting at ten.");
+    // Recognition never ends the turn, and the microphone keeps sending audio.
+    t.conversation.heard("book my ", "");
+    listening(t, STALLED_AFTER_MS + ASK_AFTER_MS - 1000);
+    expect(t.said.at(-1)?.text).toBe("A meeting at ten.");
+    listening(t, 2000);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.en);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000 + ANSWER_WITHIN_MS);
+    expect(t.said.at(-1)?.text).toBe(IDLE_FAREWELL.en);
+    t.clock.advance(FAREWELL_LIMIT_MS);
+    expect(t.endReasons).toEqual(["idle"]);
+    expect(t.sent).toEqual(["What's on tomorrow?"]);
+    expect(t.messages.filter((m) => m.type === "heard").at(-1)).toEqual({
+      type: "heard",
+      settled: "book my ",
+      pending: "",
+    });
+  });
+
+  it("does not count the quiet while a turn's words still change", async () => {
+    const t = setup();
+    await answered(t, "What's on tomorrow?", "A meeting at ten.");
+    let words = "";
+    for (let gone = 0; gone < ASK_AFTER_MS + STALLED_AFTER_MS; gone += 30_000) {
+      words += "and ";
+      t.conversation.heard("", words);
+      listening(t, 30_000);
+    }
+    expect(t.said.map((s) => s.text)).not.toContain(STILL_THERE.en);
+  });
+
+  it("asks again later when its question was never heard, and takes the next words as a turn", async () => {
+    const t = setup();
+    await answered(t, "What's on tomorrow?", "A meeting at ten.");
+    listening(t, ASK_AFTER_MS);
+    const question = t.said.at(-1);
+    expect(question?.text).toBe(STILL_THERE.en);
+    // Speech fails before any of the question's audio.
+    t.conversation.speakerListener.onSentenceError(
+      question?.id ?? "",
+      new SpeakerError("provider-unavailable", "gone"),
+    );
+    listening(t, ANSWER_WITHIN_MS + 1000);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.en);
+    expect(t.ends()).toBe(0);
+    listening(t, ASK_AFTER_MS - ANSWER_WITHIN_MS - 1000);
+    expect(t.said.filter((s) => s.text === STILL_THERE.en)).toHaveLength(2);
+    t.conversation.speakerListener.onSentenceError(
+      t.said.at(-1)?.id ?? "",
+      new SpeakerError("provider-unavailable", "gone"),
+    );
+    t.conversation.heard("Yes", "");
+    t.conversation.endpoint();
+    expect(t.sent).toEqual(["What's on tomorrow?", "Yes"]);
+  });
+
+  it("waits anew once the guardian writes in the chat", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    listening(t, ASK_AFTER_MS);
+    t.speak(t.said.length - 1, 1000);
+    listening(t, 1000);
+    t.conversation.arrived({
+      sessionId: "concierge",
+      turnId: null,
+      role: "user",
+      content: JSON.stringify([{ type: "text", content: "我打字" }]),
+    });
+    listening(t, ANSWER_WITHIN_MS + 1000);
+    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
+    expect(t.ends()).toBe(0);
+    listening(t, ASK_AFTER_MS - ANSWER_WITHIN_MS - 1000);
+    expect(t.said.filter((s) => s.text === STILL_THERE.zh)).toHaveLength(2);
   });
 
   it("sends an answer that says more as a turn", async () => {
@@ -1271,6 +1356,18 @@ describe("a call no one speaks on", () => {
     expect(t.said.at(-1)?.text).toBe(TIME_LEFT.zh);
     t.speak(t.said.length - 1, 1000);
     listening(t, 2000);
+    expect(t.said.filter((s) => s.text === TIME_LEFT.zh)).toHaveLength(1);
+  });
+
+  it("says it once the guardian has muted with a turn left unfinished", async () => {
+    const t = setup();
+    await answered(t, "明天几点开会？", "明天上午十点。");
+    t.conversation.heard("", "帮我");
+    t.clock.advance(MUTED_AFTER_MS);
+    t.conversation.timeNearlyUp();
+    expect(t.said.at(-1)?.text).toBe(TIME_LEFT.zh);
+    t.speak(t.said.length - 1, 1000);
+    t.clock.advance(2000);
     expect(t.said.filter((s) => s.text === TIME_LEFT.zh)).toHaveLength(1);
   });
 

@@ -277,6 +277,8 @@ describe("voice conversation socket", () => {
     client.send(JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000 }));
     await until(() => mouth.said.length === 1, "time left said");
     expect(mouth.said).toEqual([TIME_LEFT.en]);
+    // The caption reaches the client over the socket after the line is said.
+    await until(() => messages.some((m) => m.type === "caption"), "caption");
     expect(messages).toContainEqual({ type: "caption", text: TIME_LEFT.en });
     client.send(JSON.stringify({ type: "stop" }));
     await closed;

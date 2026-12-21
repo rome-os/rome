@@ -20,6 +20,11 @@ export const MUTED_HANG_UP_MS = 10 * 60_000;
  * client sends audio every few hundred milliseconds unless muted.
  */
 export const MUTED_AFTER_MS = 5_000;
+/**
+ * How long the words of a turn under way stay the same before the turn counts
+ * as stalled: recognition may never end it, though the microphone stays on.
+ */
+export const STALLED_AFTER_MS = 60_000;
 /** How long before the call's time limit Rome says the time is nearly up. */
 export const TIME_LEFT_WARNING_MS = 60_000;
 
