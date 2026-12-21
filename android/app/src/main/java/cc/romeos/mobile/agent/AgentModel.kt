@@ -101,7 +101,29 @@ object TaskRows {
     }
 }
 
+/** What an output's menu does with its file's share link. docs/domains/chats.md#share-link */
+enum class OutputShareAction { Share, CopyLink, Update, Stop }
+
 object Outputs {
+    /** Whether the instance shares files at all: then every row keeps its ⋮'s place. */
+    fun sharesFiles(output: ChatOutput): Boolean = output.shareable != null
+
+    /**
+     * The share link entries of an output's menu, as the web's `shareActions` gives them: Share
+     * while the file has no link; once it has one, Copy share link, Share latest version while the
+     * file differs from the link's copy, and Stop sharing. A file that moved or went keeps Copy
+     * share link and Stop sharing.
+     */
+    fun shareActions(output: ChatOutput): List<OutputShareAction> {
+        val open = output.shareable == true && !output.missing
+        val share = output.share ?: return if (open) listOf(OutputShareAction.Share) else emptyList()
+        return if (share.stale && open) {
+            listOf(OutputShareAction.CopyLink, OutputShareAction.Update, OutputShareAction.Stop)
+        } else {
+            listOf(OutputShareAction.CopyLink, OutputShareAction.Stop)
+        }
+    }
+
     /** A thumbnail's width in a row: one the server makes (160, 320, 900 or 2048). */
     const val THUMB_WIDTH = 160
 

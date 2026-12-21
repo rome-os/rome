@@ -83,6 +83,7 @@ import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.AgentTab
+import cc.romeos.mobile.agent.OutputShareAction
 import cc.romeos.mobile.game.TapStreak
 import cc.romeos.mobile.agent.OutputType
 import cc.romeos.mobile.agent.Outputs
@@ -563,6 +564,7 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
     val missing = stringResource(R.string.moved_or_deleted)
     var filter by rememberSaveable { mutableStateOf(OutputsFilter.All) }
     val openViewer = LocalPictureViewer.current
+    val share = rememberOutputSharing(store)
     // A picture opens among the pictures the list shows, so a swipe sideways shows the next.
     val open: (ChatOutput, List<ChatOutput>) -> Unit = open@{ output, rows ->
         Outputs.gallery(output, rows, cc.romeos.mobile.ImageAuth.session?.origin, Build.VERSION.SDK_INT)?.let { (pictures, start) ->
@@ -610,12 +612,134 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
                             )
                         }
                     }
-                    outputSection("today", R.string.today, recent, opening, openAmong, workspace::openTask)
-                    outputSection("earlier", R.string.earlier, earlier, opening, openAmong, workspace::openTask)
+                    outputSection("today", R.string.today, recent, opening, state.sharing.isNotEmpty(), openAmong, workspace::openTask, share::ask)
+                    outputSection("earlier", R.string.earlier, earlier, opening, state.sharing.isNotEmpty(), openAmong, workspace::openTask, share::ask)
                 }
             }
         }
     }
+    share.Question()
+}
+
+/**
+ * What an output's share entries do, as iOS's Outputs tab: Copy share link copies at once; Share,
+ * Update share link and Stop sharing ask first, with the web's words, then run. A link made or
+ * updated is copied, as the web copies it, unless anything else was copied while it was on its
+ * way. docs/domains/chats.md#share-link
+ */
+private class OutputSharing(
+    private val store: OutputsStore,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val clipboard: android.content.ClipboardManager?,
+    private val notices: androidx.compose.material3.SnackbarHostState,
+    private val text: (Int) -> String,
+) {
+    /** The question waiting for its answer. */
+    var asking by mutableStateOf<Pair<OutputShareAction, ChatOutput>?>(null)
+        private set
+
+    /** Goes up with every change of the clipboard while the tab shows, here or anywhere. */
+    var clipChanges = 0
+
+    fun ask(action: OutputShareAction, output: ChatOutput) {
+        if (action != OutputShareAction.CopyLink) {
+            if (store.state.value.sharing.isEmpty()) asking = action to output
+            return
+        }
+        val link = output.share?.url
+        if (link == null) {
+            say(R.string.output_share_failed)
+        } else {
+            copy(store.url(link))
+            copied(R.string.output_link_copied)
+        }
+    }
+
+    /**
+     * The request and the row's change run in the store's scope, so they finish even when the
+     * tab goes meanwhile; only the copy and the notice wait here, with the tab.
+     */
+    private fun answer(action: OutputShareAction, output: ChatOutput) {
+        asking = null
+        when (action) {
+            OutputShareAction.Share, OutputShareAction.Update -> {
+                val before = clipChanges
+                val request = store.share(output, update = action == OutputShareAction.Update)
+                scope.launch {
+                    val url = request.await()
+                    when {
+                        url == null -> say(R.string.output_share_failed)
+                        // Something else was copied meanwhile: it stays on the clipboard.
+                        clipChanges != before -> Unit
+                        else -> {
+                            copy(url)
+                            copied(if (action == OutputShareAction.Update) R.string.output_link_updated else R.string.output_link_copied)
+                        }
+                    }
+                }
+            }
+            OutputShareAction.Stop -> {
+                val request = store.stopSharing(output)
+                scope.launch { say(if (request.await()) R.string.output_share_stopped else R.string.output_stop_failed) }
+            }
+            OutputShareAction.CopyLink -> Unit
+        }
+    }
+
+    private fun copy(url: String) {
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("link", url))
+    }
+
+    /** Android 13 and later show their own line for a copy; earlier ones get the app's. */
+    private fun copied(message: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) say(message)
+    }
+
+    private fun say(message: Int) {
+        scope.launch {
+            notices.currentSnackbarData?.dismiss()
+            notices.showSnackbar(text(message))
+        }
+    }
+
+    @Composable
+    fun Question() {
+        val (action, output) = asking ?: return
+        val name = output.name
+        val (title, body, confirm) = when (action) {
+            OutputShareAction.Update -> Triple(stringResource(R.string.output_update_title, name), R.string.output_update_body, R.string.output_update_link)
+            OutputShareAction.Stop -> Triple(stringResource(R.string.output_stop_title, name), R.string.output_stop_body, R.string.shared_links_stop)
+            else -> Triple(stringResource(R.string.output_share_title, name), R.string.output_share_body, R.string.output_share_confirm)
+        }
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Text(title) },
+            text = { Text(stringResource(body)) },
+            confirmButton = {
+                TextButton(onClick = { answer(action, output) }) {
+                    Text(stringResource(confirm), color = if (action == OutputShareAction.Stop) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
+                }
+            },
+            dismissButton = { TextButton(onClick = { asking = null }) { Text(stringResource(R.string.action_cancel)) } },
+        )
+    }
+}
+
+@Composable
+private fun rememberOutputSharing(store: OutputsStore): OutputSharing {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val notices = LocalNotices.current
+    // The words of a notice as the current configuration has them, without a new holder (and its open question) on a change.
+    val resources by rememberUpdatedState(androidx.compose.ui.platform.LocalResources.current)
+    val clipboard = remember(context) { context.getSystemService(android.content.ClipboardManager::class.java) }
+    val sharing = remember(store, scope, clipboard, notices) { OutputSharing(store, scope, clipboard, notices) { resources.getString(it) } }
+    androidx.compose.runtime.DisposableEffect(clipboard, sharing) {
+        val listener = android.content.ClipboardManager.OnPrimaryClipChangedListener { sharing.clipChanges++ }
+        clipboard?.addPrimaryClipChangedListener(listener)
+        onDispose { clipboard?.removePrimaryClipChangedListener(listener) }
+    }
+    return sharing
 }
 
 private fun LazyListScope.outputSection(
@@ -623,8 +747,10 @@ private fun LazyListScope.outputSection(
     title: Int,
     outputs: List<ChatOutput>,
     opening: String?,
+    sharing: Boolean,
     open: (ChatOutput) -> Unit,
     openChat: (String) -> Unit,
+    onShare: (OutputShareAction, ChatOutput) -> Unit,
 ) {
     if (outputs.isEmpty()) return
     item(key = "head-$key") {
@@ -635,12 +761,25 @@ private fun LazyListScope.outputSection(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
         )
     }
-    items(outputs, key = { it.id }) { output -> OutputRow(output, opening == output.id, open, openChat) }
+    items(outputs, key = { it.id }) { output -> OutputRow(output, opening == output.id, sharing, open, openChat) { onShare(it, output) } }
 }
 
+/**
+ * One output: its kind's icon or a thumbnail, its title, what it is and where it came from, and
+ * how long ago. Its ⋮, and a long press, offer its file's share link entries and, for one from a
+ * task chat, that chat. While the instance shares files every row keeps the ⋮'s place, so the
+ * times line up, and a row whose menu has nothing shows none there.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun OutputRow(output: ChatOutput, opening: Boolean, open: (ChatOutput) -> Unit, openChat: (String) -> Unit) {
+private fun OutputRow(
+    output: ChatOutput,
+    opening: Boolean,
+    sharing: Boolean,
+    open: (ChatOutput) -> Unit,
+    openChat: (String) -> Unit,
+    onShare: (OutputShareAction) -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     val type = OutputType.of(output)
     val source = when {
@@ -651,10 +790,21 @@ private fun OutputRow(output: ChatOutput, opening: Boolean, open: (ChatOutput) -
     }
     val more = stringResource(R.string.more_options)
     val taskChat = output.from?.chatId
-    // An output from a task also offers its task chat, behind ⋮ at its end and a long press.
+    val shareActions = Outputs.shareActions(output)
+    val hasMenu = shareActions.isNotEmpty() || taskChat != null
+    val entries = shareActions.map { action ->
+        MenuAction(
+            stringResource(shareText(action)),
+            shareIcon(action),
+            destructive = action == OutputShareAction.Stop,
+            // A share request of the list runs: every entry but Copy share link waits for it.
+            enabled = !sharing || action == OutputShareAction.CopyLink,
+        ) { onShare(action) }
+    }
+    val chatEntry = taskChat?.let { listOf(MenuAction(stringResource(R.string.open_task_chat), RomeIcons.Messages) { openChat(it) }) }.orEmpty()
     ListItem(
         onClick = { if (!opening) open(output) },
-        onLongClick = if (taskChat != null) ({ menu = true }) else null,
+        onLongClick = if (hasMenu) ({ menu = true }) else null,
         onLongClickLabel = more,
         supportingContent = { Text(stringResource(typeText(type)) + " · " + source, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingContent = { OutputThumb(output, type) },
@@ -665,17 +815,20 @@ private fun OutputRow(output: ChatOutput, opening: Boolean, open: (ChatOutput) -
                 } else {
                     Text(relative(isoMillis(output.at)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (taskChat != null) {
+                if (hasMenu) {
                     Box {
                         IconButton(onClick = { menu = true }) {
                             Icon(RomeIcons.MoreVert, contentDescription = more, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        RomeMenu(
-                            expanded = menu,
-                            onDismiss = { menu = false },
-                            actions = listOf(MenuAction(stringResource(R.string.open_task_chat)) { openChat(taskChat) }),
-                        )
+                        // The task chat goes apart from the link's entries, as iOS's divider sets it.
+                        if (entries.isEmpty()) {
+                            RomeMenu(expanded = menu, onDismiss = { menu = false }, actions = chatEntry)
+                        } else {
+                            RomeMenu(expanded = menu, onDismiss = { menu = false }, actions = entries, apart = chatEntry)
+                        }
                     }
+                } else if (Outputs.sharesFiles(output)) {
+                    Spacer(Modifier.size(48.dp))
                 }
             }
         },
@@ -684,6 +837,21 @@ private fun OutputRow(output: ChatOutput, opening: Boolean, open: (ChatOutput) -
     ) {
         Text(Outputs.title(output.name), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+private fun shareText(action: OutputShareAction) = when (action) {
+    OutputShareAction.Share -> R.string.share
+    OutputShareAction.CopyLink -> R.string.output_copy_link
+    OutputShareAction.Update -> R.string.output_update_link
+    OutputShareAction.Stop -> R.string.shared_links_stop
+}
+
+@Composable
+private fun shareIcon(action: OutputShareAction) = when (action) {
+    OutputShareAction.Share -> RomeIcons.Share
+    OutputShareAction.CopyLink -> RomeIcons.Link
+    OutputShareAction.Update -> RomeIcons.Refresh
+    OutputShareAction.Stop -> RomeIcons.Cancel
 }
 
 @Composable

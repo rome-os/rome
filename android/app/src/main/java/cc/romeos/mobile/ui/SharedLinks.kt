@@ -121,11 +121,14 @@ private fun ColumnScope.Centered(content: @Composable ColumnScope.() -> Unit) {
     Spacer(Modifier.weight(2f))
 }
 
-/** One link: its title, and under it its chat's name and when it was made; its menu copies it or stops sharing it. */
+/**
+ * One link: what it opens, a chat or a file, by its icon; its title; and under it its chat's
+ * name and when it was made. Its menu copies it or stops sharing it.
+ */
 @Composable
 private fun LinkRow(link: ChatShareLink, onShare: () -> Unit, onCopy: () -> Unit, onStop: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    val title = link.title?.trim()?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.shared_chat)
+    val title = link.title?.trim()?.takeIf { it.isNotEmpty() } ?: stringResource(if (link.isFile) R.string.shared_file else R.string.shared_chat)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -139,7 +142,13 @@ private fun LinkRow(link: ChatShareLink, onShare: () -> Unit, onCopy: () -> Unit
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(surfaceColors().primarySoft),
         ) {
-            Icon(RomeIcons.Link, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
+            // The web's icons for the two kinds: a page for a file, speech bubbles for a chat's turns.
+            Icon(
+                if (link.isFile) RomeIcons.Document else RomeIcons.Messages,
+                contentDescription = stringResource(if (link.isFile) R.string.shared_link_file else R.string.shared_link_chat),
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(18.dp),
+            )
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
