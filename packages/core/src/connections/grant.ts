@@ -7,7 +7,8 @@
 //  3. A grant records outcomes only: no step or flow state, no scheme-specific
 //     fields.
 //  4. A grant has no guardian-facing identity of its own. Giving a grant mints
-//     a new epoch; renewal and kit.persist retain that epoch.
+//     a new epoch; renewal retains that epoch. The capabilities' own state
+//     belongs to the epoch.
 
 import type { GrantState, ProfileRecord, SecretRecord } from "./types.js";
 

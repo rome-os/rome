@@ -102,13 +102,16 @@ function descriptor(overrides: Partial<SlackAppDescriptorDeps> = {}) {
 
 const MATERIAL = { teamId: "T_A", botUserId: "U_BOT", depositKey: "key-1" };
 
-function kit(overrides: Partial<RuntimeKit> = {}) {
+function kit(overrides: Partial<RuntimeKit> = {}, kept: Record<string, string> | null = null) {
   const persisted: Record<string, string>[] = [];
   let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | null = null;
   const built: RuntimeKit = {
     connectionId: "c1",
-    persist: async (material) => {
-      persisted.push(material);
+    privateState: {
+      load: async () => kept,
+      save: async (state) => {
+        persisted.push(state);
+      },
     },
     registerMailboxReader: (read) => {
       reader = read;
@@ -350,7 +353,7 @@ describe("the Slack app talker", () => {
       () => {},
     );
     await settle();
-    expect(k.persisted).toEqual([{ ...MATERIAL, depositKey: "key-2" }]);
+    expect(k.persisted).toEqual([{ depositKey: "key-2" }]);
     const body = new TextEncoder().encode(
       JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev2", event: {} }),
     );
@@ -436,6 +439,34 @@ describe("the Slack app talker", () => {
     await settle();
     expect(faults).toEqual([]);
     expect(k.persisted).toEqual([]);
+  });
+
+  it("checks deposits with the newest key it kept while the Worker is unreachable", async () => {
+    const c = cloud({
+      connect: rs.fn(async () => {
+        throw new SlackAppRefused("http_503", "unavailable", 503);
+      }),
+    });
+    const k = kit({}, { depositKey: "key-2" });
+    const talker = descriptor({ cloud: c }).capabilities.talker?.build(
+      { material: MATERIAL, expiresAt: "never" },
+      k.kit,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    await settle();
+    const body = new TextEncoder().encode(
+      JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev3", event: {} }),
+    );
+    const signed = (key: string) => ({
+      headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, key) },
+      body,
+    });
+    expect(await k.reader()?.(signed("key-1"))).toBe("not_mine");
+    expect(await k.reader()?.(signed("key-2"))).not.toBe("not_mine");
+    await talker?.stop();
   });
 
   it("says a grant that held a Slack token on this Rome needs approving again (R15)", async () => {

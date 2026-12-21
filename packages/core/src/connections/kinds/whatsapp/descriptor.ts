@@ -11,8 +11,9 @@
 // Two things make WhatsApp the hard channel:
 //   1. Custody. Baileys rotates signal keys constantly and must persist them or
 //      the session dies on restart. The old adapter owned a directory
-//      (`useMultiFileAuthState`); here the session lives in the grant material
-//      and every mutation write-throughs via `kit.persist("session", …)` — see
+//      (`useMultiFileAuthState`); here the grant holds the session as it was
+//      paired, and the capability keeps the session as it moves on as its own
+//      state (`kit.privateState`), writing every change through — see
 //      createWhatsAppAuthState. On stop() we `flush()` the debounce so the final
 //      rotation is never lost.
 //   2. Grant is a pairing handshake. The setup coroutine below
@@ -42,7 +43,11 @@ import type {
   SecretRecord,
   Talker,
 } from "../../types.js";
-import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./auth-state.js";
+import {
+  createWhatsAppAuthState,
+  type WhatsAppAuthMaterial,
+  type WhatsAppAuthStateHandle,
+} from "./auth-state.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /** Runtime deps the WhatsApp adapter needs that `kit` cannot supply: the
@@ -325,14 +330,25 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
         build(cred, kit: RuntimeKit): Talker {
           const material = asSessionMaterial(cred.material as SecretRecord);
           // One auth state for the whole Talker lifetime: every socket
-          // generation (initial + each reconnect) reads the SAME live record,
-          // and every mutation write-throughs via kit.persist("session", …).
-          const auth = createWhatsAppAuthState(material, (next) => kit.persist(next));
+          // generation (initial + each reconnect) reads the SAME live record.
+          // It starts from the session this grant's capability last saved as
+          // its own state, else from the one the grant was given, and every
+          // mutation is written through to that state; the grant never
+          // changes with it.
+          let auth: Promise<WhatsAppAuthStateHandle> | undefined;
+          const authState = () =>
+            (auth ??= kit.privateState
+              .load()
+              .then((saved) =>
+                createWhatsAppAuthState(saved ? asSessionMaterial(saved) : material, (next) =>
+                  kit.privateState.save(next),
+                ),
+              ));
 
-          const adapter = createAdapter(async () => ({
-            state: auth.state,
-            saveCreds: auth.saveCreds,
-          }));
+          const adapter = createAdapter(async () => {
+            const { state, saveCreds } = await authState();
+            return { state, saveCreds };
+          });
           adapter.onSync(deps.syncSink);
 
           let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
@@ -367,9 +383,9 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
             },
             async stop(): Promise<void> {
               await adapter.stop();
-              // Persist the final rotation before the process exits — the debounce
-              // must not swallow the last creds/keys mutation on shutdown.
-              await auth.flush();
+              // Save the last key change before the process exits: the
+              // debounce must not swallow it.
+              await (await auth)?.flush();
             },
             async send(chatId, msg) {
               return adapter.send(chatId, msg);

@@ -235,30 +235,45 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
 
           // Each start tells the Worker where this instance's mailbox is now.
           // The Worker keeps the key across connects, and makes a new one only
-          // after it forgot this instance (a disconnect, or its daily check),
-          // which the grant then keeps. A failure keeps the stored key, which
-          // still checks what the mailbox holds.
+          // after it forgot this instance (a disconnect, or its daily check).
+          // The newest key this grant was given is kept as the capability's
+          // own state, and only as a cache: the Worker gives it again on the
+          // next start, so a save that fails loses nothing. A failure to
+          // reach the Worker keeps the newest key known, which still checks
+          // what the mailbox holds.
+          const use = (next: DiscordAppMaterial) => {
+            if (next.depositKey === depositKey && next.botId === botId) return false;
+            ({ depositKey, botId, botUsername } = next);
+            adapter = makeAdapter();
+            return true;
+          };
           const refresh = async () => {
+            const cached = await kit.privateState
+              .load()
+              .then((state) => (state ? materialOf(state) : null))
+              .catch(() => null);
+            if (cached) use(cached);
             const depositUrl = await deps.depositUrl();
             if (!depositUrl) return;
             try {
               const connected = await deps.cloud.connect(depositUrl);
-              if (connected.depositKey === depositKey && connected.botId === botId) return;
-              await kit.persist({
+              const next: DiscordAppMaterial = {
                 depositKey: connected.depositKey,
                 botId: connected.botId,
                 botUsername: connected.botUsername,
-              } satisfies DiscordAppMaterial);
-              depositKey = connected.depositKey;
-              botId = connected.botId;
-              botUsername = connected.botUsername;
-              adapter = makeAdapter();
+              };
+              if (!use(next)) return;
+              void kit.privateState.save(next).catch((error: unknown) => {
+                log.warn("could not keep the new Discord key; the next start asks again", {
+                  error: describe(error),
+                });
+              });
             } catch (error) {
               if (isDiscordAppCredentialError(error)) {
                 fault?.(new CredentialRejected({ grant: "bot", cause: error }));
                 return;
               }
-              log.warn("discord connect on start failed; keeping the stored key", {
+              log.warn("discord connect on start failed; keeping the newest key known", {
                 error: describe(error),
               });
             }

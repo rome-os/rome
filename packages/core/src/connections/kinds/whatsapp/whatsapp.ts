@@ -59,7 +59,7 @@ export type WhatsAppConnectionStatus = "disconnected" | "connecting" | "open";
  * The legacy default (`authStatePath` in the config) uses Baileys'
  * `useMultiFileAuthState` (still used by the transient pairing socket the
  * channels API drives). The registry injects a custom in-memory provider whose
- * `saveCreds` write-through is `kit.persist` (see
+ * `saveCreds` write-through is `kit.privateState.save` (see
  * `connections/kinds/whatsapp/auth-state.ts`).
  */
 export type WhatsAppAuthProvider = () => Promise<{
@@ -103,7 +103,7 @@ export class WhatsAppAdapter {
    *     adapter test.
    *   - `{ authProvider }` — an injected provider. Each socket
    *     generation calls it for `{ state, saveCreds }`; the descriptor threads a
-   *     custom in-memory state whose `saveCreds` is `kit.persist` write-through.
+   *     custom in-memory state whose `saveCreds` is `kit.privateState.save` write-through.
    */
   constructor(
     private config: { authStatePath: string } | { authProvider: WhatsAppAuthProvider },

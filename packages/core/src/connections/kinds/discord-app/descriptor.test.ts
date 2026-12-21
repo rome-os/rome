@@ -181,8 +181,11 @@ describe("Rome's Discord bot connection", () => {
     let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;
     const kit = {
       connectionId: "conn-1",
-      persist: async (material: unknown) => {
-        persisted.push(material);
+      privateState: {
+        load: async () => null,
+        save: async (state: unknown) => {
+          persisted.push(state);
+        },
       },
       registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
         reader = read;
@@ -226,7 +229,7 @@ describe("Rome's Discord bot connection", () => {
   it("needs adding to a server while it is bound nowhere, and works once it is in one", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -284,7 +287,7 @@ describe("Rome's Discord bot connection", () => {
   it("names the servers it is in as Discord shows them, else as the Worker stored them", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -327,7 +330,7 @@ describe("Rome's Discord bot connection", () => {
   it("still names its servers when Discord cannot say", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -364,7 +367,7 @@ describe("Rome's Discord bot connection", () => {
   it("settles its status without waiting for Discord to name the servers", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -402,7 +405,7 @@ describe("Rome's Discord bot connection", () => {
   it("keeps a name Discord gave while the next lookup is pending", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -447,7 +450,7 @@ describe("Rome's Discord bot connection", () => {
   it("is being checked until the Worker first says where it is bound", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;
@@ -479,7 +482,7 @@ describe("Rome's Discord bot connection", () => {
   it("never faults the grant from a status read the Worker refuses", async () => {
     const kit = {
       connectionId: "conn-1",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     } as unknown as RuntimeKit;

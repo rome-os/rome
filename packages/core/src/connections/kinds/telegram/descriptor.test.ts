@@ -159,7 +159,7 @@ describe("telegram descriptor shape", () => {
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "telegram-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
@@ -231,7 +231,7 @@ describe("telegram inbound delivery", () => {
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "telegram-test",
-      persist: async () => {},
+      privateState: { load: async () => null, save: async () => {} },
       registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
@@ -305,7 +305,7 @@ function buildTalker(factory: FaultBotFactory): {
   const desc = makeTelegramDescriptor({ createBot: factory.createBot });
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "telegram-test",
-    persist: async () => {},
+    privateState: { load: async () => null, save: async () => {} },
     registerMailboxReader: () => () => {},
     registerIngress: () => () => {},
   });

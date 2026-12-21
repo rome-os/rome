@@ -395,10 +395,17 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
           // Each start tells the Worker where this instance's mailbox is now,
           // and checks it still holds the workspace for this instance. The
           // Worker keeps the key across connects and makes a new one only
-          // after it forgot this instance, which the grant then keeps. A
-          // failure to reach it keeps the stored key, which still checks what
-          // the mailbox holds.
+          // after it forgot this instance. The newest key this grant was
+          // given is kept as the capability's own state, and only as a cache:
+          // the Worker gives it again on the next start, so a save that fails
+          // loses nothing. A failure to reach the Worker keeps the newest key
+          // known, which still checks what the mailbox holds.
           const refresh = async () => {
+            const cached = await kit.privateState.load().catch(() => null);
+            if (typeof cached?.depositKey === "string" && cached.depositKey) {
+              depositKey = cached.depositKey;
+              adapter.setDepositKey(depositKey);
+            }
             const depositUrl = await deps.depositUrl();
             if (!depositUrl) return;
             try {
@@ -414,12 +421,13 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
                 return;
               }
               if (connected.depositKey === depositKey) return;
-              await kit.persist({
-                ...material,
-                depositKey: connected.depositKey,
-              } satisfies SlackAppMaterial);
               depositKey = connected.depositKey;
               adapter.setDepositKey(depositKey);
+              void kit.privateState.save({ depositKey }).catch((error: unknown) => {
+                log.warn("could not keep the new Slack key; the next start asks again", {
+                  error: describe(error),
+                });
+              });
             } catch (error) {
               // This Rome's own token refused, or not linked: its link to
               // Rome Cloud, retried, never Slack needing approval again.
@@ -430,7 +438,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
                 routeFault(romeCloudUnavailable(), "transport");
                 return;
               }
-              log.warn("slack connect on start failed; keeping the stored key", {
+              log.warn("slack connect on start failed; keeping the newest key known", {
                 error: describe(error),
               });
             }

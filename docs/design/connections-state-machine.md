@@ -10,7 +10,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
 **What does a connection wait for?** A connection is in one **state** at a time. In **working** it holds a credential and its capabilities run on it. In **renewing** it still holds that credential while it asks the platform for a new one. In **broken** the platform refused a renewal, so its capabilities stop until a guardian grants again. In **disconnecting** it runs its kind's **disconnect operation**, then is deleted; the store keeps it disconnecting, so a restart runs the operation again. **Unauthorized** holds no credential.
 
-**How does a change reach a connection?** Every change is a **message** to the connection's **group**: the kind and the kinds it excludes share one mailbox. A guardian sends **commands**: grant and disconnect. Rome sends **events**: the timed check, a rejection, a renewal's answer, a rotated credential, a disconnect operation that finished, and boot.
+**How does a change reach a connection?** Every change is a **message** to the connection's **group**: the kind and the kinds it excludes share one mailbox. A guardian sends **commands**: grant and disconnect. Rome sends **events**: the timed check, a rejection, a renewal's answer, a disconnect operation that finished, and boot.
 
 **How is a late answer told apart?** Each piece of work a connection waits for has a **ticket** from one counter: the credential in use, the renewal running, the disconnect running. An event carries the ticket of the work it answers, and a ticket that is not the current one is dropped.
 
@@ -38,16 +38,15 @@ It decides what a connection does when a guardian grants or disconnects it, when
   | renewal answer: renewed (current R) | drop | drop | save → working (new C), restart capabilities; save fails → working (old C) | drop | drop |
   | renewal answer: refused (current R) | drop | drop | save broken → broken, stop capabilities; save fails → working (old C) | drop | drop |
   | renewal answer: unavailable (current R) | drop | drop | → working (old C) | drop | drop |
-  | rotated (current C) | drop | save material, stay | save material → working (same C) | drop | drop |
   | disconnect done (current D) | drop | drop | drop | drop | delete; delete fails → rerun disconnect operation (same D) |
 
   Whether a grant reaches another account is read from the kind's profile before the message reaches the machine, so `registry-account-guard.test.ts` checks that row.
 
-  While Rome stops, a message is still decided and written, but its cell starts nothing: no renewal, capability or disconnect operation. The next boot starts what the saved state needs.
+  While Rome stops, a message is still decided and written, but its cell starts nothing: no renewal, capability or disconnect operation, and no capability is rebuilt after its connection to the platform dropped. The next boot starts what the saved state needs.
 
   A disconnect operation waits at most 5 s for the transports to stop, then tries up to three times, 1 and 2 s apart, each try waiting at most 6 s for the platform: 26 s in all, inside the 30 s the iOS and Android apps wait for a disconnect. A try that finds nothing left at the platform counts as done. When all three fail, the operation still ends, and the disconnect carries why the platform may still hold access.
 
-  Rotation ends a running renewal because that renewal's answer would overwrite the new material; it keeps the credential's ticket because the capability that rotated keeps running on it. A renewal tries again after 1, 2 and 4 s while the platform cannot answer, and counts as unavailable after that or after 30 s. Any other refusal, including one before the credential expires, breaks the connection.
+  A renewal tries again after 1, 2 and 4 s while the platform cannot answer, and counts as unavailable after that or after 30 s. Any other refusal, including one before the credential expires, breaks the connection.
 
 - **Memory is never newer than the store, and the store never newer than the platform.** A write that fails means nothing happened.
 - **Any request to a platform may get no answer.** A connection never waits for one to decide what to do next.
@@ -69,7 +68,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
 1. **One writer: a turn of the group's mailbox.** Every change to a connection's state, memory and store row is made in a turn, so no two changes interleave and no lock is needed.
 2. **A turn never waits on anything outside Rome's process.** It decides and writes the local database. A renewal, a disconnect operation and a transport's stop run beside the mailbox and post their result as an event.
-3. **Each kind of work has its own ticket from one counter.** A rotation makes only the renewal's ticket stale, so a capability's next rotation still lands.
+3. **Each kind of work has its own ticket from one counter.** A renewal's answer that comes after a new grant names a renewal that is no longer running, so it is dropped.
 4. **Design for the worst case that cannot be avoided: any request may vanish.** A result never seen counts as never happened, and is retried later. A finding that reaches the same end another way, such as a renewal answer lost at shutdown, is accepted.
 5. **Defend only against what cannot be avoided.** A platform that breaks its own contract is fixed in its kind, not guarded against here.
 6. **The state machine knows nothing of a kind.** Each kind gives a renewer and a disconnect operation, and the machine treats every kind the same.
@@ -77,12 +76,13 @@ It decides what a connection does when a guardian grants or disconnects it, when
 8. **Every background operation has an end.** A renewal ends as unavailable after its retries or 30 s. A disconnect operation ends after three tries, with a warning when none took the access back.
 9. **One connection, one machine.** Replacing one account with another is the guardian's two steps, a disconnect and a connect, never a cell that ends one connection and starts another.
 10. **Boot is a message.** Rome reads only the store at boot and sends each connection a boot event, so a restart, a failed delete and a guardian's disconnect all reach "a disconnect operation is running" by the same cell.
+11. **What a capability keeps for itself is its own.** The machine holds only the grant: credential, renewal, broken, disconnecting. What a capability changes while it runs, such as WhatsApp's session keys or the key Rome Cloud gives Slack and Discord on each start, is its own state, kept beside the grant and written by the capability alone, outside the mailbox. It belongs to the grant it was built on: a new grant starts without it, a save after that grant is gone does nothing, and it goes with the connection. A capability that keeps one awaits its last save in stop(). Slack's and Discord's key is a cache, which Rome Cloud gives again on the next start, so a save that fails loses nothing.
 
 ### Decided against
 
 1. **A lock per connection, per grant and per excluded pair of kinds.** Each guarded one path, and a change that crossed two took them in turn, which left the interleavings that review kept finding.
 
-2. **A rotation that brings a broken grant back.** A rotation changes material Rome keeps, such as WhatsApp's keys, and does not show that the platform accepts it: WhatsApp saves its last keys while it stops after an unlink. Every kind that rotates breaks only on a real rejection, so a rotation in broken is dropped.
+2. **A capability's changing material saved as the credential, through the mailbox.** Each save was a message that could race a renewal, a new grant or a stop, and needed retries, a check for the newest and a wait at stop. Slack's and Discord's key is a cache, and WhatsApp's keys do not authorize anything the machine decides on, so both became the capability's own state (11).
 
 ### Accepted limits
 

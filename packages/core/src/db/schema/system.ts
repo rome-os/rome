@@ -1620,6 +1620,11 @@ export const connectionGrants = sqliteTable(
     // the platform's own id for the account. Null when the profile names none.
     platform: text("platform"),
     accountId: text("account_id"),
+    // What the grant's capabilities keep for themselves while they run, such
+    // as WhatsApp's session keys. Only they write it, and only while the
+    // grant they were built on is the one held (`grant_epoch`); a new grant
+    // starts without it. The grant's own writes leave it as it is.
+    privateState: text("private_state", { mode: "json" }), // SecretRecord | null
   },
   (table) => [
     // At most one connection reaches an account at a time, across every kind of
