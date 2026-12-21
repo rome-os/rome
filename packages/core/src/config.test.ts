@@ -15,6 +15,7 @@ const CONFIG_ENV_KEYS = [
   "POSTGRES_CONNECTION_STRING",
   "ROME_ACTION_MAX_WORKERS",
   "ROME_AUTO_COMPACT_WINDOW",
+  "ROME_CODEX_API_AUTO_COMPACT_WINDOW",
   "ROME_HOST_EXECUTION_SOCKET",
   "ROME_HOST_EXECUTION_ENABLED",
   "ROME_ENABLE_CDP_AUTOMATION",
@@ -174,6 +175,16 @@ describe("loadConfig()", () => {
     "0",
   ])("rejects a ROME_AUTO_COMPACT_WINDOW outside what Claude Code accepts: %s", (value) => {
     rs.stubEnv("ROME_AUTO_COMPACT_WINDOW", value);
+    expect(() => loadConfig()).toThrow("Invalid configuration");
+  });
+
+  it("compacts Codex on per-token billing at 250K unless ROME_CODEX_API_AUTO_COMPACT_WINDOW says otherwise", () => {
+    expect(loadConfig().codexApiAutoCompactWindowTokens).toBe(250_000);
+
+    rs.stubEnv("ROME_CODEX_API_AUTO_COMPACT_WINDOW", "400000");
+    expect(loadConfig().codexApiAutoCompactWindowTokens).toBe(400_000);
+
+    rs.stubEnv("ROME_CODEX_API_AUTO_COMPACT_WINDOW", "99999");
     expect(() => loadConfig()).toThrow("Invalid configuration");
   });
 

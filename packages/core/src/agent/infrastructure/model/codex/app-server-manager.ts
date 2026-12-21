@@ -46,6 +46,8 @@ export type CodexAppServerExitListener = (error: Error) => void;
 interface StoredThreadBinding {
   callbacks: CodexThreadBinding;
   config: ThreadStartParams;
+  /** The thread settings that depend on the login, read again on each resume. */
+  loginSettings?: () => Record<string, unknown>;
   handle: CodexThreadHandle;
   generation: number;
   resumePromise: Promise<void> | null;
@@ -109,6 +111,25 @@ function threadFromResponse(result: unknown, method: string): CodexThreadHandle 
 function threadIdFromParams(params: unknown): string | null {
   const threadId = (params as { threadId?: unknown } | undefined)?.threadId;
   return typeof threadId === "string" && threadId ? threadId : null;
+}
+
+/** The thread settings that depend on the login: each resume drops them and sets what `loginSettings` answers now. */
+export const CODEX_LOGIN_SETTING_KEYS = [
+  "model_auto_compact_token_limit",
+  "model_context_window",
+] as const;
+
+/** `config` with its login-dependent settings replaced by `settings`. */
+function withLoginSettings(
+  config: ThreadStartParams,
+  settings: Record<string, unknown>,
+): ThreadStartParams {
+  const kept = Object.fromEntries(
+    Object.entries(config.config ?? {}).filter(
+      ([key]) => !(CODEX_LOGIN_SETTING_KEYS as readonly string[]).includes(key),
+    ),
+  );
+  return { ...config, config: { ...kept, ...settings } };
 }
 
 function buildThreadResumeParams(threadId: string, config: ThreadStartParams): ThreadResumeParams {
@@ -220,10 +241,16 @@ export class CodexAppServerManager {
     return () => this.exitListeners.delete(listener);
   }
 
+  /**
+   * `loginSettings` answers the thread settings that depend on the login,
+   * such as where it compacts. A resume after a restart, which a login change
+   * makes, sends what it answers then.
+   */
   async openThread(
     config: ThreadStartParams,
     callbacks: CodexThreadBinding,
     resumeThreadId?: string,
+    loginSettings?: () => Record<string, unknown>,
   ): Promise<CodexThreadHandle> {
     if (this.closed) throw new Error("codex app-server manager is closed");
     const connection = await this.ensureConnection();
@@ -246,6 +273,7 @@ export class CodexAppServerManager {
     this.bindings.set(threadId, {
       callbacks,
       config,
+      ...(loginSettings ? { loginSettings } : {}),
       handle,
       generation: connection.generation,
       resumePromise: null,
@@ -328,6 +356,9 @@ export class CodexAppServerManager {
     if (!binding.resumePromise) {
       binding.resumePromise = (async () => {
         const startedAt = Date.now();
+        if (binding.loginSettings) {
+          binding.config = withLoginSettings(binding.config, binding.loginSettings());
+        }
         const result = await connection.client.request(
           Method.threadResume,
           buildThreadResumeParams(threadId, binding.config),

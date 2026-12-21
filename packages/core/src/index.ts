@@ -1310,7 +1310,10 @@ async function main() {
     appServerManager: codexAppServerManager,
     account: codexAccountService,
     warmup: false,
-    autoCompactTokenLimit: config.autoCompactWindowTokens,
+    compaction: {
+      subscription: config.autoCompactWindowTokens,
+      apiPriced: Math.min(config.autoCompactWindowTokens, config.codexApiAutoCompactWindowTokens),
+    },
     loginKind: () => codexLoginKind(codexAccountService.login(), modelAccounts.read().openai),
   });
   const modelResolver = createModelResolver({
