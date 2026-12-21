@@ -48,7 +48,7 @@ interface ConnectionTurn {
 const DETAIL_EXCERPT_CHARS = 300;
 /**
  * The reasoning effort of a turn whose input is only task events, over the
- * Concierge's own low. Rome has no effort between low and high.
+ * Concierge's own low.
  */
 export const TASK_EVENTS_EFFORT = "high";
 const SETTLE_POLL_MS = 200;

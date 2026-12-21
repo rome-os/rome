@@ -1,7 +1,7 @@
 name: demo
 description: __APP_NAME__ agent — replace this with what the agent is actually for.
 tier: medium # large | medium | small
-reasoningEffort: high # Optional: low | high | xhigh; defaults to high
+reasoningEffort: high # Optional: low | medium | high | xhigh; defaults to high
 permissionMode: bypassPermissions # acceptEdits | bypassPermissions | default
 tools:
   - Read

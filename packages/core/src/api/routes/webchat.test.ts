@@ -3097,7 +3097,10 @@ describe("Webchat API", () => {
     expect(session?.personaId).toBeNull();
   });
 
-  it("passes requested reasoning effort to the agent session", async () => {
+  it.each([
+    "medium",
+    "xhigh",
+  ])("passes requested %s effort to the agent session", async (effort) => {
     let acquiredInit: SessionOpening | undefined;
     let sentTurn: AgentTurnInput | undefined;
     let sentOptions: SendTurnOptions | undefined;
@@ -3135,12 +3138,12 @@ describe("Webchat API", () => {
     const sendRes = await app.request(`/chat/sessions/${session.id}/turns`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "hello", reasoningEffort: "xhigh" }),
+      body: JSON.stringify({ text: "hello", reasoningEffort: effort }),
     });
 
     expect(sendRes.status).toBe(200);
-    expect(acquiredInit?.reasoningEffort).toBe("xhigh");
-    expect(sentTurn?.reasoningEffort).toBe("xhigh");
+    expect(acquiredInit?.reasoningEffort).toBe(effort);
+    expect(sentTurn?.reasoningEffort).toBe(effort);
     expect(sentOptions).toMatchObject({ romeSessionId: session.id });
     expect(acquiredInit?.kind).toBe("conversation");
   });

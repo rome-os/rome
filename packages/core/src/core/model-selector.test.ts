@@ -2,10 +2,19 @@ import { describe, expect, it } from "@rstest/core";
 import {
   DEFAULT_WEBCHAT_LARGE_MODEL_SELECTION,
   normalizeWebchatLargeModelSelectionId,
+  normalizeWebchatReasoningEffort,
   resolveWebchatLargeModelSelection,
 } from "./model-selector.js";
 
 describe("webchat model selector", () => {
+  it("keeps every effort the SDK lists and reads anything else as high", () => {
+    for (const effort of ["low", "medium", "high", "xhigh"]) {
+      expect(normalizeWebchatReasoningEffort(effort)).toBe(effort);
+    }
+    expect(normalizeWebchatReasoningEffort("max")).toBe("high");
+    expect(normalizeWebchatReasoningEffort(undefined)).toBe("high");
+  });
+
   it("maps Auto to the default provider strategy", () => {
     expect(resolveWebchatLargeModelSelection("auto")).toBeNull();
   });

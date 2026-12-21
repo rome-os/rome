@@ -109,6 +109,11 @@ describe("agent exact model configuration", () => {
     expect(config).toMatchObject({ providerId: "openai", tier: "small" });
   });
 
+  it("accepts medium reasoning effort in an agent file", () => {
+    const config = AgentConfigSchema.parse({ ...base, tier: "large", reasoningEffort: "medium" });
+    expect(config.reasoningEffort).toBe("medium");
+  });
+
   it("preserves reasoning effort and structured-output validation with an exact pin", () => {
     const outputSchema = {
       type: "object",
