@@ -164,7 +164,8 @@ internal class SettingsWeb(
         expiration?.cancel()
         cancelDismissal()
         val web = view
-        val reuse = web != null && (phase == Phase.Warming || phase == Phase.Prepared) &&
+        val warming = phase == Phase.Warming && readiness?.isActive == true
+        val reuse = web != null && (warming || phase == Phase.Prepared) &&
             preparationIsCurrent() && SystemClock.elapsedRealtime() - startedAt < LIFETIME_MS
         val request = Opening(requested)
         opening = request
@@ -216,6 +217,8 @@ internal class SettingsWeb(
 
     private fun close() {
         cancelDismissal()
+        // The sheet keeps its WebView attached through the exit animation.
+        readiness?.cancel()
         shown = null
         if (disposed) support.releaseClosingView() else dropPopup()
     }

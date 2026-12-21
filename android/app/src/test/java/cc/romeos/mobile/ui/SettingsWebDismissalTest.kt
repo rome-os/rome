@@ -76,6 +76,46 @@ class SettingsWebDismissalTest {
         }
     }
 
+    @Test fun closingWhileWarmingCancelsReadinessBeforeTheSheetIsDisposed() = runTest {
+        val session = session()
+        val support = SettingsWebSupport(session.origin, backgroundScope)
+        val parent = Job()
+        val scope = CoroutineScope(backgroundScope.coroutineContext + parent)
+        server.enqueue(MockResponse.Builder().body("rome-settings-prerender-v1").build())
+
+        Robolectric.buildActivity(Activity::class.java).setup().use { activity ->
+            val context = activity.get()
+            val background = FrameLayout(context)
+            context.setContentView(background)
+            val foreground = FrameLayout(context)
+            val settings = SettingsWeb(context, session, support, scope, { 0 }, {}, {})
+            try {
+                settings.attach(background, foreground = false)
+                settings.attach(foreground, foreground = true)
+                settings.prepare()
+                val warming = background.getChildAt(0) as WebView
+                assertTrue(settings.open(server.url("/settings/general").toString()))
+                val closing = requireNotNull(settings.shown)
+                runCurrent()
+                val probe = parent.children.single()
+                assertTrue(probe.isActive)
+
+                settings.requestClose()
+                assertNull(settings.shown)
+                assertTrue(probe.isCancelled)
+                assertEquals(warming, foreground.getChildAt(0))
+
+                assertTrue(settings.open(server.url("/settings/general").toString()))
+                assertFalse(warming === foreground.getChildAt(0))
+                settings.didClose(closing)
+                assertEquals(1, foreground.childCount)
+            } finally {
+                settings.dispose()
+                scope.cancel()
+            }
+        }
+    }
+
     @Test fun recreationLetsTheOldPageFinishBeforeTheWorkspaceOpensAnother() = runTest {
         val session = session()
         val support = SettingsWebSupport(session.origin, backgroundScope)
