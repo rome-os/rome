@@ -899,12 +899,11 @@ describe("disconnect takes back access at the platform", () => {
 
   it("gives a second disconnect the outcome of the one already running", async () => {
     let release: () => void = () => {};
-    const { registry, conn, taken, close } = await connected(
-      () =>
-        new Promise<void>((_, reject) => {
-          release = () => reject(new Error("Slack is unreachable"));
-        }),
-    );
+    const unreachable = new Promise<void>((_, reject) => {
+      release = () => reject(new Error("Slack is unreachable"));
+    });
+    unreachable.catch(() => {});
+    const { registry, conn, taken, close } = await connected(() => unreachable);
     try {
       const first = registry.disconnect(conn.id);
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -914,7 +913,8 @@ describe("disconnect takes back access at the platform", () => {
       const outcomes = await Promise.all([first, second]);
       expect(outcomes[0].notTakenBack).toBe("Slack is unreachable");
       expect(outcomes[1]).toEqual(outcomes[0]);
-      expect(taken).toHaveLength(1);
+      // One operation, in its three tries.
+      expect(taken).toHaveLength(3);
     } finally {
       close();
     }
@@ -932,12 +932,83 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  it("still ends the connection when taking back fails, and says why", async () => {
-    const { registry, conn, close } = await connected(async () => {
+  it("runs a disconnect a stop cut short again at the next boot, and a disconnect meanwhile waits for it", async () => {
+    const { db, close } = createTestDb();
+    try {
+      const { descriptor, custody, userCredential } = makeCustodyGrant();
+      const registryA = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(db),
+        backoff: { baseMs: 1, maxMs: 1 },
+      });
+      registryA.register({ ...descriptor, onDisconnect: () => new Promise<void>(() => {}) });
+      const conn = await registryA.connect("fake-oauth-provider");
+      await registryA.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+      const ending = registryA.disconnect(conn.id);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await registryA.stopAll();
+      await expect(ending).rejects.toThrow("Rome stopped before the disconnect finished.");
+      // The copies outside Rome went when the disconnect began.
+      expect(custody.clears).toBe(1);
+
+      const taken: unknown[] = [];
+      let release: () => void = () => {};
+      const answered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { descriptor: again, custody: custodyB } = makeCustodyGrant();
+      const registryB = new ConnectionRegistry({
+        repository: new DrizzleConnectionsRepository(db),
+        backoff: { baseMs: 1, maxMs: 1 },
+      });
+      registryB.register({
+        ...again,
+        onDisconnect: async ({ material }) => {
+          taken.push(material);
+          await answered;
+        },
+      });
+      await registryB.load();
+      await registryB.getRepository().settled();
+      const restored = registryB.get(conn.id);
+      expect(restored?.auth.grants().user).toBe("unauthorized");
+      expect(restored?.isUnlocked("chat")).toBe(false);
+      expect(custodyB.syncs).toEqual([]);
+      await expect(
+        registryB.giveGrant(conn.connectionKind, conn.id, "user", userCredential()),
+      ).rejects.toThrow("is being disconnected");
+
+      const second = registryB.disconnect(conn.id);
+      release();
+      expect(await second).toEqual({});
+      expect(taken).toEqual([{ accessToken: "initial-user-token" }]);
+      expect(registryB.find("fake-oauth-provider")).toHaveLength(0);
+      expect(await registryB.grantOf(conn.id)).toBeNull();
+    } finally {
+      close();
+    }
+  });
+
+  it("ends the connection without a warning when a later try takes the access back", async () => {
+    let tries = 0;
+    const { registry, conn, taken, close } = await connected(async () => {
+      if (++tries === 1) throw new Error("Slack is unreachable");
+    });
+    try {
+      expect(await registry.disconnect(conn.id)).toEqual({});
+      expect(taken).toHaveLength(2);
+      expect(registry.find("fake-oauth-provider")).toHaveLength(0);
+    } finally {
+      close();
+    }
+  });
+
+  it("still ends the connection after three failed tries, and says why", async () => {
+    const { registry, conn, taken, close } = await connected(async () => {
       throw new Error("Slack is unreachable");
     });
     try {
       expect(await registry.disconnect(conn.id)).toEqual({ notTakenBack: "Slack is unreachable" });
+      expect(taken).toHaveLength(3);
       expect(registry.find("fake-oauth-provider")).toHaveLength(0);
     } finally {
       close();
@@ -957,20 +1028,23 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  it("ends the connection when the kind does not answer within 10s, says so, and stops the kind", async () => {
-    let signal: AbortSignal | undefined;
+  it("ends the connection when the kind does not answer within 10s in each try, says so, and stops the kind", async () => {
+    const signals: AbortSignal[] = [];
     const { registry, conn, close } = await connected((_grant, opts) => {
-      signal = opts.signal;
+      signals.push(opts.signal);
       return new Promise<never>(() => {});
     });
     rs.useFakeTimers();
     try {
       const ended = registry.disconnect(conn.id);
       await rs.advanceTimersByTimeAsync(9_999);
-      expect(signal?.aborted).toBe(false);
+      expect(signals.map((s) => s.aborted)).toEqual([false]);
       await rs.advanceTimersByTimeAsync(1);
+      expect(signals.map((s) => s.aborted)).toEqual([true]);
+      // Two more tries, 1 and 2 ms apart in this registry.
+      await rs.advanceTimersByTimeAsync(20_003);
       expect(await ended).toEqual({ notTakenBack: "no answer within 10s" });
-      expect(signal?.aborted).toBe(true);
+      expect(signals.map((s) => s.aborted)).toEqual([true, true, true]);
       expect(registry.find("fake-oauth-provider")).toHaveLength(0);
     } finally {
       rs.useRealTimers();
@@ -1068,7 +1142,8 @@ describe("disconnect takes back access at the platform", () => {
       rs.useFakeTimers();
 
       const ended = registry.disconnect(conn.id);
-      await rs.advanceTimersByTimeAsync(10_000);
+      // Three tries of 10 s, 1 and 2 ms apart in this registry.
+      await rs.advanceTimersByTimeAsync(30_003);
       expect(await ended).toEqual({ notTakenBack: "no answer within 10s" });
       expect(registry.find("fake-composio")).toHaveLength(0);
 

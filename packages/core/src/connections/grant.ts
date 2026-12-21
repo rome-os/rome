@@ -28,9 +28,14 @@ export interface GrantAccount {
   accountId: string;
 }
 
+/** A grant's state as the store keeps it: the API's states, plus
+ *  "disconnecting", which a restart resumes and the API shows as
+ *  "unauthorized". */
+export type StoredGrantState = GrantState | "disconnecting";
+
 export interface GrantRecord {
   custody: string; // connectionId
-  state: GrantState;
+  state: StoredGrantState;
   credential?: PersistedCredential; // present ⇔ state !== "unauthorized"
   /** The non-secret half of the grant outcome, written in the
    *  SAME update as `credential` — never through a separate setter. Absent until

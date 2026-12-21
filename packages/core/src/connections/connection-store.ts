@@ -202,8 +202,10 @@ function sharingOf(connectionKind: string): readonly string[] {
   return [connectionKind, ...(KIND_EXCLUDES[connectionKind] ?? [])].sort();
 }
 
+/** Whether the copies may show `connection`: only a working grant's are
+ *  written. */
 function isHeld(connection: StoredConnection): boolean {
-  return connection.grant.state !== "unauthorized";
+  return connection.grant.state === "authorized";
 }
 
 /** True when the copies read nothing that differs between `a` and `b`. */

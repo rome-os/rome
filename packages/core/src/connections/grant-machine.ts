@@ -39,7 +39,12 @@ export type Message =
   | { readonly type: "disconnect-done"; readonly ticket: number };
 
 /** The one write a decision makes before its new state takes effect. */
-export type Write = "save-credential" | "save-material" | "save-broken" | "delete";
+export type Write =
+  | "save-credential"
+  | "save-material"
+  | "save-broken"
+  | "save-disconnecting"
+  | "delete";
 
 export type Action =
   /** Build every capability the credential unlocks that is not running. */
@@ -81,7 +86,7 @@ export function decide(state: MachineState, message: Message, issue: () => numbe
         return { next: state, actions: [{ type: "activate-capabilities" }], reply: "done" };
       }
       if (phase === "disconnecting") {
-        // A disconnect that a stop cut short runs again.
+        // A disconnect that a stop cut short, kept in the store, runs again.
         const ticket = issue();
         return {
           next: { phase: "disconnecting", disconnect: ticket },
@@ -104,8 +109,10 @@ export function decide(state: MachineState, message: Message, issue: () => numbe
     }
     case "disconnect": {
       if (phase === "disconnecting") return { next: state, actions: [], reply: "join-disconnect" };
+      // Saved first, so a restart runs the disconnect operation again.
       const ticket = issue();
       return {
+        write: "save-disconnecting",
         next: { phase: "disconnecting", disconnect: ticket },
         actions: [{ type: "stop-capabilities" }, { type: "start-disconnect", ticket }],
         reply: "wait-disconnect",

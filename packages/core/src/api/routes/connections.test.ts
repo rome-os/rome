@@ -1175,7 +1175,10 @@ describe("DELETE /connections/:id", () => {
 
   it("takes back a kind's access at the platform, and warns when that failed", async () => {
     const ledger = makeLedger();
-    const registry = new ConnectionRegistry({ repository: ledger });
+    const registry = new ConnectionRegistry({
+      repository: ledger,
+      backoff: { baseMs: 1, maxMs: 1 },
+    });
     const fixture = makePasteTalkWithProfile();
     const taken: unknown[] = [];
     registry.register({
@@ -1194,7 +1197,7 @@ describe("DELETE /connections/:id", () => {
     });
 
     expect(res.status).toBe(200);
-    expect(taken).toHaveLength(1);
+    expect(taken).toHaveLength(3);
     expect(await res.json()).toEqual({
       ok: true,
       warning:
