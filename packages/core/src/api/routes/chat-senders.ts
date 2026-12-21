@@ -9,7 +9,7 @@ import { guardianAuth } from "../../db/schema.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import type { SessionActor } from "../../access/session-actor.js";
 import type { ApiDeps } from "../deps.js";
-import { memberContext } from "../../access/application/members.js";
+import { memberContext, memberOfAccount } from "../../access/application/members.js";
 import { AccountProfilesRepository } from "../../db/repositories/account-profiles.js";
 import type { ConnectionSpeaker } from "../../webchat/repository.js";
 import { appIdToPathSegment } from "../../apps/packaging/app-id.js";
@@ -156,11 +156,16 @@ export async function resolveConnectionSenders(
         team: { kind: "guardian", name: guardian.name },
       });
     } else if (person && role) {
-      // A member's Rome Cloud picture is on the person from their sign-in.
+      // Their name as Access gives it, else their Rome Cloud email. Their
+      // Rome Cloud picture is on the person from their sign-in.
+      const member = await memberOfAccount(members, {
+        platform: account.platform,
+        accountId: account.id,
+      });
       byAccount.set(key, {
         ...known,
         avatarUrl: person.avatarUrl ?? known.avatarUrl,
-        team: { kind: "member", name: person.name },
+        team: { kind: "member", name: member?.name ?? null },
       });
     } else {
       byAccount.set(key, known);

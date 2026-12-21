@@ -213,8 +213,8 @@ describe("resolveConnectionSenders", () => {
     expect(senders.get("2")).toEqual({
       kind: "participant",
       accountId: "m-1",
-      // On Discord, the name this chat recorded.
-      name: "eric_on_discord",
+      // Rome's name for the member: they have none, so their email.
+      name: "eric@example.com",
       avatarUrl: "https://cloud.example/eric.png",
       team: "member",
     });
@@ -270,6 +270,19 @@ describe("resolveConnectionSenders", () => {
       ]),
     );
     expect([unnamed.get("4")?.name, unnamed.get("5")?.name]).toEqual(["T_A/U_1", "T_A/U_3"]);
+  });
+
+  it("names an invited member with no name by their Rome Cloud email, never their platform id", async () => {
+    const ctx = memberContext(testDb.db);
+    const member = await inviteMember(ctx, "bo@example.com");
+    await ctx.identity.addAccount(member.id, { platform: "slack", accountId: "T1/U2" });
+    const deps = { db: testDb.db, settingsRepo: { get: async () => null } } as never;
+    // Slack's directory gave no name: the message recorded the id.
+    const senders = await resolveConnectionSenders(
+      deps,
+      new Map([["1", { platform: "slack", accountId: "T1/U2", name: "T1/U2" }]]),
+    );
+    expect(senders.get("1")).toMatchObject({ name: "bo@example.com", team: "member" });
   });
 
   it("keeps a Discord server's nickname to its own chat, whatever another server put in the profile", async () => {
