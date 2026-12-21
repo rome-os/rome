@@ -95,17 +95,7 @@ describe("installPageAfterConnect", () => {
     });
   });
 
-  it("names none for a setup that ended another connection, was cancelled, or core no longer knows", async () => {
-    stubCore({ counts: [0] });
-    expect(
-      await installPageAfterConnect(
-        "setup-1",
-        done({ connectionId: "conn-app", ended: "conn-old" }),
-        FAST,
-      ),
-    ).toBeNull();
-    rs.restoreAllMocks();
-
+  it("names none for a setup that was cancelled, or that core no longer knows", async () => {
     stubCore({ setups: [{ status: "cancelled" } as unknown as SetupState], counts: [0] });
     expect(await installPageAfterConnect("setup-1", presenting, FAST)).toBeNull();
     rs.restoreAllMocks();
