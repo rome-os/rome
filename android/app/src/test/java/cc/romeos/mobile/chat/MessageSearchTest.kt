@@ -81,7 +81,7 @@ class MessageSearchTest {
         assertEquals(listOf("n"), search.state.value.hits.map { it.session.id })
     }
 
-    @Test fun oldResultsLeaveWhenTheQueryChanges() = runTest {
+    @Test fun typingKeepsThePreviousHitsUntilTheNewSearchAnswers() = runTest {
         val server = Server()
         val search = search(server)
         search.type("one")
@@ -89,11 +89,14 @@ class MessageSearchTest {
         server.answer("one", listOf(hit("a")))
         runCurrent()
         search.type("one two")
+        val waiting = MessageSearch.State(query = "one two", hits = listOf(hit("a")), searched = true)
+        assertEquals(waiting, search.state.value)
         advanceTimeBy(MessageSearch.PAUSE_MS + 1)
+        assertEquals(listOf("one", "one two"), server.asked)
+        assertEquals(waiting, search.state.value)
+        server.answer("one two", listOf(hit("b")))
         runCurrent()
-        val state = search.state.value
-        assertTrue(state.searching)
-        assertTrue(state.hits.isEmpty())
+        assertEquals(listOf(hit("b")), search.state.value.hits)
     }
 
     @Test fun clearingDropsTheSearchOnItsWayAndTheResults() = runTest {
@@ -112,7 +115,7 @@ class MessageSearchTest {
         assertEquals(MessageSearch.State(), search.state.value)
     }
 
-    @Test fun shorteningToOneLetterDropsTheResults() = runTest {
+    @Test fun shorteningToOneLetterKeepsTheResultsWithoutSearching() = runTest {
         val server = Server()
         val search = search(server)
         search.type("ab")
@@ -123,7 +126,9 @@ class MessageSearchTest {
         advanceTimeBy(MessageSearch.PAUSE_MS + 1)
         runCurrent()
         assertEquals(listOf("ab"), server.asked)
-        assertEquals(MessageSearch.State(query = "a"), search.state.value)
+        assertEquals(MessageSearch.State(query = "a", hits = listOf(hit("a")), searched = true), search.state.value)
+        search.type(" ")
+        assertEquals(MessageSearch.State(query = " "), search.state.value)
     }
 
     @Test fun aLateFailureCannotReplaceNewResultsOrAClearedField() = runTest {

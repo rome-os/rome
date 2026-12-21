@@ -42,7 +42,9 @@ class Rome(BaseHTTPRequestHandler):
         elif path == "/api/concierge/chats":
             self.reply({"chats": [{"id": "concierge", "main": True}]})
         elif path == "/api/chat/sessions/search":
-            self.reply([{"session": {"id": "past", "kind": "task", "name": "Past trip"},
+            self.reply([{"session": {"id": "concierge", "kind": "main"},
+                         "message": {"id": "m2", "snippet": "Lisbon flights"}},
+                        {"session": {"id": "past", "kind": "task", "name": "Past trip"},
                          "message": {"id": "m1", "snippet": "Lisbon in June"}}])
         elif path == "/api/chat/sessions/past":
             self.reply({"id": "past", "name": "Past trip", "archivedAt": "2026-12-19T11:00:00Z"})
@@ -118,12 +120,33 @@ class ChatFixture(unittest.TestCase):
 
 
 class ChatNavigationTest(ChatFixture):
-    def test_search_opens_a_task_archived_after_the_search_and_keeps_the_query(self):
-        tap(self.chat["Open menu"][0])
+    def search(self, chat):
+        tap(chat["Open menu"][0])
         tap(screen("Search")["Search"][0])
         screen("Search messages in Chat and tasks")
         adb("shell", "input", "text", "Lisbon")
-        tap(screen("Lisbon in June")["Lisbon in June"][0])
+        return screen("Lisbon flights", "Lisbon in June")
+
+    def test_back_closes_drawer_before_search(self):
+        results = self.search(self.chat)
+        tap(results["Open menu"][0])
+        screen("Close navigation menu")
+        adb("shell", "input", "keyevent", "BACK")
+        self.assertNotIn("Close navigation menu", screen("Lisbon", "Lisbon flights"))
+
+    def test_back_preserves_the_chain_but_selecting_its_chat_leaves_it(self):
+        tap(max(self.chat[QUOTE]))
+        self.search(screen("Close reply chain", "Open menu"))
+        if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+            adb("shell", "input", "keyevent", "BACK")
+        adb("shell", "input", "keyevent", "BACK")
+        results = self.search(screen("Close reply chain", "Open menu"))
+        tap(results["Lisbon flights"][0])
+        self.assertNotIn("Close reply chain", screen("Tasks", QUOTE, "Message"))
+
+    def test_search_opens_a_task_archived_after_the_search_and_keeps_the_query(self):
+        results = self.search(self.chat)
+        tap(results["Lisbon in June"][0])
         task = screen("Back", "This chat is archived")
         self.assertNotIn("Message", task)
         tap(task["Back"][0])

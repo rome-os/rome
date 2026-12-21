@@ -34,8 +34,9 @@ class MessageSearch(
     fun type(query: String) {
         if (query == _state.value.query) return
         stop()
-        _state.value = State(query = query)
         val words = query.trim()
+        val hits = if (words.isEmpty()) emptyList() else _state.value.hits
+        _state.value = State(query = query, hits = hits, searched = hits.isNotEmpty())
         if (words.length >= MIN_LETTERS) {
             job = scope.launch {
                 delay(pause)

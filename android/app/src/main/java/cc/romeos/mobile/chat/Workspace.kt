@@ -340,7 +340,7 @@ class Workspace(
         keepLaunch()
         val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
         // If the blank page is gone, no bubble can offer Retry. A failed send must return to the draft.
-        if (_current.value === blank && !closed) show(store, empty = true) else store.stop()
+        if (_current.value === blank && !closed) replaceCurrent(store, empty = true) else store.stop()
         return store
     }
 
@@ -372,10 +372,15 @@ class Workspace(
     /** Whether `store` is the chat the guardian sees, as it changes. */
     private fun visibility(store: ChatStore): Flow<Boolean> = seen.map { it === store }
 
-    private fun show(store: ChatStore, empty: Boolean = false) {
+    private fun show(store: ChatStore) {
         closeAgentPage()
         closeSearch()
         closeTask()
+        replaceCurrent(store)
+    }
+
+    // A first send can finish under Search or its task. Only an explicit choice dismisses them.
+    private fun replaceCurrent(store: ChatStore, empty: Boolean = false) {
         _current.value?.stop()
         _current.value = store.also { it.start(empty, visibility(it)) }
         // A blank page has no tasks yet.
@@ -401,7 +406,10 @@ class Workspace(
     /** Search can be older than the drawer. Only the chat's identity determines where it opens. */
     fun openSearchHit(session: ChatSession) {
         when (session.chatKind(_chats.value.firstOrNull { it.main }?.id)) {
-            "main", "topic" -> open(session.id)
+            "main", "topic" -> {
+                _current.value?.takeIf { it.sessionId == session.id }?.closeThread()
+                open(session.id)
+            }
             else -> openTask(session.id)
         }
     }
