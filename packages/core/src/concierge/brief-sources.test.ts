@@ -453,9 +453,59 @@ it("expires stale skipped mail without losing unoffered important items and boun
   expect(pending.some((row) => row.eventId === "ordinary-old")).toBe(false);
   expect(pending.some((row) => row.eventId === "important-old")).toBe(true);
   expect((await s.mail.briefItems("guardian")).length).toBeLessThanOrEqual(200);
+  expect(
+    (await s.mail.briefItems("guardian", undefined, new Date(NOW - 86400000))).some(
+      (row) => row.eventId === "important-old",
+    ),
+  ).toBe(true);
   expect((await s.mail.briefItems("guardian", ["new-120"])).map((row) => row.eventId)).toEqual([
     "new-120",
   ]);
+});
+it("offers ordinary mail for a day of briefs, and unoffered important mail until told", async () => {
+  const s = setup();
+  const twoDaysAgo = new Date(NOW - 2 * 86400000);
+  await s.mail.add(
+    [
+      {
+        eventId: "ordinary-left-out",
+        source: "google",
+        target: "me",
+        kind: "new_mail",
+        decision: "digest",
+        reason: "ordinary",
+        line: "newsletter",
+      },
+      {
+        eventId: "important-untold",
+        source: "google",
+        target: "me",
+        kind: "new_mail",
+        decision: "important",
+        reason: "urgent",
+        line: "redelivery",
+      },
+    ],
+    twoDaysAgo,
+  );
+  await s.mail.add(
+    [
+      {
+        eventId: "ordinary-today",
+        source: "google",
+        target: "me",
+        kind: "new_mail",
+        decision: "digest",
+        reason: "ordinary",
+        line: "FedEx redelivery",
+      },
+    ],
+    new Date(NOW - 3600000),
+  );
+  const ids = (await s.collect()).map((row) => row.id);
+  expect(ids).toContain("mail:ordinary-today");
+  expect(ids).toContain("mail:important-untold");
+  expect(ids).not.toContain("mail:ordinary-left-out");
 });
 it("persists calendar first-seen per active version without scanning prior run snapshots", async () => {
   const s = setup();

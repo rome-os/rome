@@ -124,7 +124,12 @@ export async function collectBriefSources(
       )
     )
       await deps.mail.expireBriefItems(context.owner, new Date(context.now - 14 * DAY));
-    const pending = await deps.mail.briefItems(context.owner, context.mailEventIds);
+    // A day is one full cycle of briefs: other mail has been offered to each of them by then.
+    const pending = await deps.mail.briefItems(
+      context.owner,
+      context.mailEventIds,
+      context.slot === "now" ? undefined : new Date(context.now - DAY),
+    );
     const evidence =
       context.slot === "now"
         ? []

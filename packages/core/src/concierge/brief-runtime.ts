@@ -100,19 +100,6 @@ export class ConciergeBriefRuntime {
       const candidates = briefCandidates(pool, context, told, true).filter(
         (item) => !options.candidateIds || options.candidateIds.has(item.id),
       );
-      const bounded: BriefCandidate[] = [];
-      const grouped = new Map<string, BriefCandidate[]>();
-      for (const item of candidates)
-        grouped.set(item.source, [...(grouped.get(item.source) ?? []), item]);
-      for (const items of grouped.values()) {
-        if (context.slot === "now" || items.length <= 20) bounded.push(...items);
-        else {
-          const sorted = [...items].sort(
-            (a, b) => (b.changedAt ?? b.firstObservedAt) - (a.changedAt ?? a.firstObservedAt),
-          );
-          bounded.push(...sorted.slice(0, 15), ...sorted.slice(-5));
-        }
-      }
       const chatId = options.chatId ?? (await this.deps.mainChat(context.owner));
       const evidence = briefCandidates(pool, context, new Set(), true, true)
         .filter((item) => ["calendar", "spoken_date", "important_mail"].includes(item.source))
@@ -124,14 +111,14 @@ export class ConciergeBriefRuntime {
           new Date(context.now - 30 * 86_400_000),
           pool.map((item) => item.id),
         );
-      const hasGroundedRiskContext = bounded.some(
+      const hasGroundedRiskContext = candidates.some(
         (item) =>
           item.source === "put_off" &&
           evidence.some((fact) => fact.firstObservedAt > (item.putOffAt ?? item.firstObservedAt)),
       );
       if (
         !hasGroundedRiskContext &&
-        !bounded.some(
+        !candidates.some(
           (item) =>
             item.source !== "put_off" ||
             item.newDeadlineRisk ||
@@ -141,7 +128,7 @@ export class ConciergeBriefRuntime {
         await this.deps.repository.stage(lease, [], chatId, "", at);
         return { items: 0, ran: false };
       }
-      const referenced = bounded.map((item, index) => ({ ...item, ref: `item:${index + 1}` }));
+      const referenced = candidates.map((item, index) => ({ ...item, ref: `item:${index + 1}` }));
       scope = { lease, context, chatId, candidates: referenced, published: false, itemCount: 0 };
       this.scopes.set(lease.id, scope);
       const ran = await this.deps.turn(

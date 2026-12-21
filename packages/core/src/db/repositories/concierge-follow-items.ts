@@ -95,27 +95,42 @@ export class ConciergeFollowItemsRepository {
       .orderBy(asc(conciergeFollowItems.createdAt));
   }
 
-  /** Bounded oldest/newest sampling keeps unoffered important mail reachable without loading the backlog. */
-  async briefItems(owner: string, eventIds?: string[]): Promise<ConciergeFollowItemRow[]> {
-    const condition = and(
+  /**
+   * The untold mail a brief can tell: the items of `eventIds` when given;
+   * otherwise unoffered important mail of any age, oldest first, and the rest
+   * since `since`, newest first. Mail left out of a whole day of briefs no
+   * longer takes the place of newer mail. Each read is bounded at 100 rows.
+   */
+  async briefItems(
+    owner: string,
+    eventIds?: string[],
+    since?: Date,
+  ): Promise<ConciergeFollowItemRow[]> {
+    if (eventIds?.length === 0) return [];
+    const untold = and(
       eq(conciergeFollowItems.ownerKey, owner),
       isNull(conciergeFollowItems.digestedAt),
       eventIds ? inArray(conciergeFollowItems.eventId, eventIds) : undefined,
     );
-    if (eventIds?.length === 0) return [];
-    const oldest = await this.db
+    const important = await this.db
       .select()
       .from(conciergeFollowItems)
-      .where(condition)
+      .where(
+        and(
+          untold,
+          eq(conciergeFollowItems.decision, "important"),
+          isNull(conciergeFollowItems.offeredAt),
+        ),
+      )
       .orderBy(asc(conciergeFollowItems.createdAt), asc(conciergeFollowItems.id))
       .limit(100);
-    const newest = await this.db
+    const recent = await this.db
       .select()
       .from(conciergeFollowItems)
-      .where(condition)
+      .where(and(untold, since ? gte(conciergeFollowItems.createdAt, since) : undefined))
       .orderBy(desc(conciergeFollowItems.createdAt), desc(conciergeFollowItems.id))
       .limit(100);
-    return [...new Map([...oldest, ...newest].map((row) => [row.id, row])).values()];
+    return [...new Map([...important, ...recent].map((row) => [row.id, row])).values()];
   }
 
   /** Delivered facts remain evidence, never a newly selectable mail item. */
