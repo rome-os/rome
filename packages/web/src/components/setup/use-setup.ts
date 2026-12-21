@@ -173,14 +173,15 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
     })();
   }, [cid, settle]);
 
-  // Poll while the coroutine awaits an external event — the states that change
-  // without guardian input on this page. `awaiting-redirect` is one of them
-  // whenever the hand-off went to the system browser (the desktop shell): the
+  // Poll until the setup ends: it changes without this page too. A hand-off
+  // (`awaiting-redirect`) does so whenever the hand-off went to the system browser (the desktop shell): the
   // return leg resumes the coroutine in that other browser, so this window
   // learns the setup connected only by asking.
+  // A form is polled too: another tab may answer or cancel it. The same form
+  // read again is left alone, so what the guardian typed stays.
   useEffect(() => {
     if (!cid) return;
-    if (state && state.status !== "presenting" && state.status !== "awaiting-redirect") return;
+    if (state && isTerminalSetup(state)) return;
     let cancelled = false;
     const tick = async (): Promise<void> => {
       const next = await getSetupState(cid);
@@ -190,6 +191,13 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         // The setup is gone (e.g. a server restart lost the in-memory session):
         // drop the stale state so the card can offer a fresh start.
         reset();
+        return;
+      }
+      if (
+        state?.status === "awaiting-input" &&
+        next.status === "awaiting-input" &&
+        next.step === state.step
+      ) {
         return;
       }
       settle(next);

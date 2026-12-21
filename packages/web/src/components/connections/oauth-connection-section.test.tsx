@@ -805,6 +805,23 @@ describe("OAuthConnectionSection", () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
+  it("goes on to the install page when a reconnect it found running finishes, in the desktop shell", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    let state: unknown = { status: "awaiting-redirect", url: "https://broker/authorize?state=app" };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ state }));
+    running.cid = "setup-parked";
+    renderSection(githubAppCard("authorized", 0));
+    await screen.findByRole("button", { name: "Continue in GitHub" });
+
+    state = { status: "done", grant: {} };
+
+    await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL), {
+      timeout: 4000,
+    });
+  });
+
   it("stays when the sign-in it found running ends elsewhere and another browser connects later", async () => {
     inDesktopShell();
     const open = rs.fn();

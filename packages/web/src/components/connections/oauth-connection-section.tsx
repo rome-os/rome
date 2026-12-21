@@ -152,6 +152,11 @@ export function OAuthConnectionSection({
         }}
         onRefresh={onRefresh}
         onFlash={onFlash}
+        // A sign-in found running that connects goes on as a click's would.
+        onConnectedElsewhere={() => {
+          if (isElectronShell()) setJustConnected(true);
+          onRefresh();
+        }}
         // A sign-in running from before a reload is this card's to watch too,
         // until it ends other than connected.
         onRunning={(running) => {

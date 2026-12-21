@@ -90,6 +90,23 @@ describe("useSetup stale-state handling", () => {
     expect(onDone).toHaveBeenCalled();
   });
 
+  it("follows a form another tab answers, and leaves the same form as it is", async () => {
+    rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const first = { status: "awaiting-input", form: { fields: [] }, step: 1 } as SetupState;
+    let polled: SetupState = { ...first };
+    const { result } = renderHook(() => useSetup({ startAt: START }));
+    await startAs(result, "cid-1", first, () => Response.json({ state: polled }));
+    const shown = result.current.state;
+
+    await act(() => rs.advanceTimersByTimeAsync(2000));
+    // The same form read again: what the guardian typed stays.
+    expect(result.current.state).toBe(shown);
+
+    polled = { status: "cancelled" };
+    await act(() => rs.advanceTimersByTimeAsync(2000));
+    expect(result.current.state?.status).toBe("cancelled");
+  });
+
   it("sends answers with the form they answer", async () => {
     const form = { status: "awaiting-input", form: { fields: [] }, step: 3 };
     const { result } = renderHook(() => useSetup({ startAt: START }));
