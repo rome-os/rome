@@ -120,7 +120,7 @@ describe("registry faults", () => {
 
   // Scenario 5 — a degraded grant relocks every capability
   describe("scenario 5: a degraded grant relocks every capability", () => {
-    it("a rejection on act degrades the one grant and relocks talk and watch with it", async () => {
+    it("a rejection on act degrades the one grant and relocks talk with it", async () => {
       const ledger = makeLedger();
       const heard: string[] = [];
       const registry = new ConnectionRegistry({
@@ -134,7 +134,6 @@ describe("registry faults", () => {
 
       expect(conn.act).not.toBeNull();
       expect(conn.isUnlocked("chat")).toBe(true);
-      expect(conn.isUnlocked("watch")).toBe(true);
 
       // Trigger CredentialRejected from act.invoke → tokenPaste fixes → degrade.
       const act = conn.act as Act;
@@ -148,11 +147,9 @@ describe("registry faults", () => {
       expect(heard).toEqual(["connected", "fixed", "broken"]);
       expect(conn.act).toBeNull();
       expect(conn.isUnlocked("chat")).toBe(false);
-      expect(conn.isUnlocked("watch")).toBe(false);
       expect(conn.status()).toEqual({
         chat: { state: "needs-auth", missingGrants: ["bot"] },
         act: { state: "needs-auth", missingGrants: ["bot"] },
-        watch: { state: "needs-auth", missingGrants: ["bot"] },
       });
       const talker = fx.talkerFactory.instances.at(-1);
       if (!talker) throw new Error("talker not built");

@@ -68,17 +68,21 @@ import {
   offeredChatRules,
 } from "../../chat-settings/rules.js";
 
-/** What a connection lets Rome do, by capability. */
-export type WireCapabilities = Record<Capability, CapabilityStatus>;
+/** What a connection lets Rome do, by capability. A connection watches
+ *  nothing itself: the Concierge's list overlays what a provider watches. */
+export type WireCapabilities = Record<Capability | "watch", CapabilityStatus>;
 
 function wireCapabilities(
   status: Record<Capability, CapabilityStatus>,
   descriptor: ConnectionDescriptor | null | undefined,
   grants: Record<GrantName, GrantState>,
 ): WireCapabilities {
-  return { ...status, act: actStatusOf(descriptor, status.act, grants) };
+  return {
+    ...status,
+    act: actStatusOf(descriptor, status.act, grants),
+    watch: { state: "unsupported" },
+  };
 }
-
 /** The live setup that a listing shows for `(idOrKind, grant)`, or null. */
 type SetupLookup = (idOrKind: string, grant: string) => string | null;
 
@@ -370,7 +374,7 @@ function placeholderView(
   const grants: Record<GrantName, GrantState> = { [descriptor.grant]: "unauthorized" };
   const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
 
-  const capStatus = (kind: "talker" | "actor" | "watcher"): CapabilityStatus => {
+  const capStatus = (kind: "talker" | "actor"): CapabilityStatus => {
     const cap = descriptor.capabilities[kind];
     if (!cap) return { state: "unsupported" };
     return { state: "needs-auth", missingGrants: [descriptor.grant] };
@@ -388,7 +392,6 @@ function placeholderView(
       {
         chat: capStatus("talker"),
         act: capStatus("actor"),
-        watch: capStatus("watcher"),
       },
       descriptor,
       grants,

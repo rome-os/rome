@@ -64,17 +64,13 @@ import type {
   RuntimeKit,
   StreamFault,
   Talker,
-  Watch,
-  WatchEvent,
-  Watcher,
 } from "./types.js";
 
-type CapabilityKind = "talker" | "actor" | "watcher";
+type CapabilityKind = "talker" | "actor";
 
 const KIND_OF: Record<Capability, CapabilityKind> = {
   chat: "talker",
   act: "actor",
-  watch: "watcher",
 };
 
 /** Whether a setup may start, and the connection it grants into when one
@@ -153,7 +149,7 @@ interface Epoch {
   /** The kit it was built with, which a backoff rebuild gets again. */
   readonly kit: RuntimeKit;
   /** The current built instance (swapped by backoff rebuild). */
-  instance: Talker | Actor | Watcher;
+  instance: Talker | Actor;
   /** True once the epoch has been torn down; wrapper calls then throw. */
   dead: boolean;
   /** In-flight Disconnected backoff generation; cancels superseded loops. */
@@ -169,13 +165,11 @@ interface CapabilitySlot {
   readonly cap: Capability;
   readonly kind: CapabilityKind;
   readonly needs: readonly GrantName[];
-  readonly subscriptionGated: boolean;
   readonly degradation?: (instance: Talker) => import("./types.js").CapabilityDegradation | null;
   epoch: Epoch | null;
-  /** Talk/Act/Watch handler registrations for the CURRENT epoch — dropped on
+  /** Talk handler registrations for the CURRENT epoch — dropped on
    *  relock so no duplicate listeners survive across epochs. */
   messageHandlers: Array<(msg: Message) => Promise<void>>;
-  eventHandlers: Array<(event: WatchEvent) => void>;
 }
 
 /** A registered descriptor plus its precomputed capability metadata. */
@@ -224,7 +218,6 @@ export class ConnectionRegistry {
   private readonly unlockHandlers: Record<Capability, Array<(conn: Connection) => void>> = {
     chat: [],
     act: [],
-    watch: [],
   };
   /** One mailbox per connection group: a kind and the kinds it excludes.
    *  Every change to a connection is a turn of its group's mailbox
@@ -397,7 +390,7 @@ export class ConnectionRegistry {
    *  deleting connections or touching grant state — the graceful-shutdown
    *  counterpart to the adapter `stop()` loop. Commands are refused from the
    *  start and no capability starts again, nor is one rebuilt after a dropped
-   *  connection; events still run. Each Talker/Watcher `stop()` is AWAITED,
+   *  connection; events still run. Each Talker `stop()` is AWAITED,
    *  so a transport that drains asynchronously (grammy's `bot.stop()`) and a
    *  capability's last save of its own state complete before the process
    *  moves on. Then the mailboxes stop, and work running beside them is dropped: a
@@ -742,15 +735,6 @@ export class ConnectionRegistry {
     return null;
   }
 
-  /** In-memory subscription gate for subscription-gated Watchers (phase 6
-   *  persists real subscription state). Transitions build/teardown the watch
-   *  epoch and fire onUnlocked exactly like a grant change. */
-  async setWatchSubscribed(connectionId: ConnectionId, subscribed: boolean): Promise<void> {
-    const conn = this.connections.get(connectionId);
-    if (!conn) throw new Error(`unknown connection "${connectionId}"`);
-    await this.inGroup(conn.connectionKind, async () => conn.setWatchSubscribed(subscribed));
-  }
-
   /** Renew every authorized credential that expires within `withinMs`, before it
    *  lapses. A credential nothing reports as rejected (an OAuth token a separate
    *  process reads from its custody file) never reaches the fault-driven renew, so
@@ -777,10 +761,10 @@ export class ConnectionRegistry {
 
   /** Register an unlock handler. Fires immediately for every already-unlocked
    *  connection, then for every future unlock epoch (connect, load,
-   *  grant, fix after degrade, subscription arrival).
+   *  grant, fix after degrade).
    *
    *  Delivery guarantee: only handlers a caller registers SYNCHRONOUSLY inside
-   *  the onUnlocked callback (via `conn.hearTalker` / `conn.watch.onEvent`)
+   *  the onUnlocked callback (via `conn.hearTalker`)
    *  are guaranteed to see the epoch's FIRST deliveries. For a fresh unlock epoch
    *  the registry fires onUnlocked before the capability's stream starts, so a
    *  synchronous registration is wired before start() runs; a handler attached
@@ -910,7 +894,6 @@ class ConnectionImpl implements Connection {
   private readonly retiring = new Set<Promise<void>>();
 
   private readonly slots = new Map<Capability, CapabilitySlot>();
-  private watchSubscribed = false;
 
   readonly id: ConnectionId;
   readonly connectionKind: string;
@@ -927,21 +910,17 @@ class ConnectionImpl implements Connection {
     this.connectionKind = record.connectionKind;
     this.label = record.label;
     this.createdAt = record.createdAt;
-    for (const cap of ["chat", "act", "watch"] as const) {
+    for (const cap of ["chat", "act"] as const) {
       const kind = KIND_OF[cap];
       const capDef = descriptor.capabilities[kind];
       if (!capDef) continue;
-      const gated =
-        kind === "watcher" && descriptor.capabilities.watcher?.subscriptionGated === true;
       this.slots.set(cap, {
         cap,
         kind,
         needs: [descriptor.grant],
-        subscriptionGated: gated,
         degradation: kind === "talker" ? descriptor.capabilities.talker?.degradation : undefined,
         epoch: null,
         messageHandlers: [],
-        eventHandlers: [],
       });
     }
     this.auth = new AuthStateImpl(this);
@@ -1004,7 +983,7 @@ class ConnectionImpl implements Connection {
   activateAvailableCapabilities(): void {
     if (!this.registry.capabilitiesMayActivate()) return;
     for (const slot of this.slots.values()) {
-      if (this.unlocked(slot) && !slot.epoch) this.buildEpoch(slot, /* fire */ true);
+      if (this.unlocked() && !slot.epoch) this.buildEpoch(slot, /* fire */ true);
     }
   }
 
@@ -1267,12 +1246,9 @@ class ConnectionImpl implements Connection {
     return this.machine.phase === "broken" ? "degraded" : "unauthorized";
   }
 
-  /** unlocked(cap) ⇔ implemented AND needs ⊆ liveGrants AND (not a gated
-   *  watcher OR subscribed). */
-  private unlocked(slot: CapabilitySlot): boolean {
-    if (this.grantState() !== "authorized") return false;
-    if (slot.cap === "watch" && slot.subscriptionGated && !this.watchSubscribed) return false;
-    return true;
+  /** Whether every implemented capability should be live: the grant is authorized. */
+  private unlocked(): boolean {
+    return this.grantState() === "authorized";
   }
 
   isUnlocked(cap: Capability): boolean {
@@ -1290,7 +1266,6 @@ class ConnectionImpl implements Connection {
     return {
       chat: this.capStatus("chat"),
       act: this.capStatus("act"),
-      watch: this.capStatus("watch"),
     };
   }
 
@@ -1299,9 +1274,6 @@ class ConnectionImpl implements Connection {
     if (!slot) return { state: "unsupported" };
     const missing = this.grantState() === "authorized" ? [] : [...slot.needs];
     if (missing.length > 0) return { state: "needs-auth", missingGrants: missing };
-    if (cap === "watch" && slot.subscriptionGated && !this.watchSubscribed) {
-      return { state: "needs-subscription" };
-    }
     if (cap === "chat" && slot.epoch) {
       const degradation = slot.degradation?.(slot.epoch.instance as Talker);
       if (degradation) return { state: "unlocked", degradation };
@@ -1341,11 +1313,6 @@ class ConnectionImpl implements Connection {
     if (!slot || !slot.epoch) return null;
     return this.actWrapper(slot, slot.epoch);
   }
-  get watch(): Watch | null {
-    const slot = this.slots.get("watch");
-    if (!slot || !slot.epoch) return null;
-    return this.watchWrapper(slot, slot.epoch);
-  }
 
   private actWrapper(slot: CapabilitySlot, epoch: Epoch): Act {
     return {
@@ -1365,15 +1332,6 @@ class ConnectionImpl implements Connection {
     };
   }
 
-  private watchWrapper(slot: CapabilitySlot, epoch: Epoch): Watch {
-    return {
-      onEvent: (handler) => {
-        this.assertLive(epoch);
-        slot.eventHandlers.push(handler);
-      },
-    };
-  }
-
   private assertLive(epoch: Epoch): void {
     if (epoch.dead) {
       throw new Error("capability relocked; re-acquire via onUnlocked");
@@ -1381,12 +1339,12 @@ class ConnectionImpl implements Connection {
   }
 
   /** Build a fresh epoch for an unlocked capability: instantiate the builder,
-   *  wire deliver/fault (Talker/Watcher), fire onUnlocked (when `fire`), THEN
+   *  wire deliver/fault (Talker), fire onUnlocked (when `fire`), THEN
    *  start it. The prior epoch (if any) must already be torn down.
    *
    *  Ordering matters: onUnlocked fires BEFORE startInstance so that handlers a
    *  caller registers SYNCHRONOUSLY inside its onUnlocked callback are wired
-   *  into the slot before the stream starts. A Talker/Watcher whose start()
+   *  into the slot before the stream starts. A Talker whose start()
    *  delivers synchronously (e.g. flushing buffered inbound) would otherwise send
    *  into empty handler arrays and drop its first delivery. The instance already
    *  exists when onUnlocked fires, so an onUnlocked handler may send through
@@ -1416,7 +1374,6 @@ class ConnectionImpl implements Connection {
     };
     slot.epoch = epoch;
     slot.messageHandlers = [];
-    slot.eventHandlers = [];
     // Fire onUnlocked BEFORE starting the instance so handlers registered
     // synchronously in the callback are wired when the stream starts (see the
     // method doc). A handler may also send through withTalker here — the
@@ -1505,9 +1462,9 @@ class ConnectionImpl implements Connection {
     return run;
   }
 
-  /** Start a long-lived instance (Talker/Watcher), wiring deliver/emit into the
+  /** Start a long-lived instance (Talker), wiring deliver into the
    *  current epoch's handler list and fault into the runtime decoration. Actor
-   *  has no start(). Delivery/emit route through the SLOT so a backoff rebuild
+   *  has no start(). Delivery routes through the SLOT so a backoff rebuild
    *  (new instance, same epoch/wrapper) keeps existing handlers wired. */
   private startInstance(slot: CapabilitySlot, epoch: Epoch): void {
     const fault = (err: StreamFault) => this.handleFault(slot, err, epoch);
@@ -1518,20 +1475,6 @@ class ConnectionImpl implements Connection {
         // Nobody waits on it (Talker.start): the catch leaves no unhandled
         // rejection.
         this.accept(slot, epoch, msg).catch(() => {});
-      }, fault);
-    } else if (slot.kind === "watcher") {
-      (epoch.instance as Watcher).start((event) => {
-        epoch.disconnectStreak = 0; // a successful delivery ends any backoff run
-        for (const handler of slot.eventHandlers) {
-          try {
-            handler(event);
-          } catch (err) {
-            this.log.error("Watch onEvent handler threw", {
-              connectionId: this.id,
-              error: errMsg(err),
-            });
-          }
-        }
       }, fault);
     }
   }
@@ -1546,7 +1489,6 @@ class ConnectionImpl implements Connection {
     this.stopInstance(slot, epoch);
     slot.epoch = null;
     slot.messageHandlers = [];
-    slot.eventHandlers = [];
   }
 
   private stopInstance(slot: CapabilitySlot, epoch: Epoch): void {
@@ -1558,7 +1500,7 @@ class ConnectionImpl implements Connection {
       const ret =
         slot.kind === "actor"
           ? (epoch.instance as Actor).stop?.()
-          : (epoch.instance as Talker | Watcher).stop();
+          : (epoch.instance as Talker).stop();
       if (ret instanceof Promise) {
         // A disconnect that takes back access waits for this drain too.
         const draining: Promise<void> = ret
@@ -1578,7 +1520,7 @@ class ConnectionImpl implements Connection {
       if (slot.kind === "actor") {
         await (epoch.instance as Actor).stop?.();
       } else {
-        await (epoch.instance as Talker | Watcher).stop();
+        await (epoch.instance as Talker).stop();
       }
     } catch (err) {
       this.warnStopThrew(slot, err);
@@ -1610,7 +1552,6 @@ class ConnectionImpl implements Connection {
       await this.stopInstanceAwaiting(slot, epoch);
       slot.epoch = null;
       slot.messageHandlers = [];
-      slot.eventHandlers = [];
     }
   }
 
@@ -1620,7 +1561,7 @@ class ConnectionImpl implements Connection {
   private reconcile(): void {
     if (!this.registry.capabilitiesMayActivate()) return;
     for (const slot of this.slots.values()) {
-      const shouldBeUnlocked = this.unlocked(slot);
+      const shouldBeUnlocked = this.unlocked();
       const isUnlocked = slot.epoch !== null;
       if (shouldBeUnlocked && !isUnlocked) {
         this.buildEpoch(slot, /* fire */ true);
@@ -1696,20 +1637,7 @@ class ConnectionImpl implements Connection {
     }
   }
 
-  async setWatchSubscribed(subscribed: boolean): Promise<void> {
-    if (this.watchSubscribed === subscribed) return;
-    this.watchSubscribed = subscribed;
-    // Only the watch slot is affected; reconcile all (grant=undefined) is fine —
-    // non-watch slots never depend on the subscription, so they no-op.
-    const slot = this.slots.get("watch");
-    if (!slot) return;
-    const shouldBeUnlocked = this.unlocked(slot);
-    const isUnlocked = slot.epoch !== null;
-    if (shouldBeUnlocked && !isUnlocked) this.buildEpoch(slot, true);
-    else if (!shouldBeUnlocked && isUnlocked) this.teardownEpoch(slot);
-  }
-
-  /** Faults reported through a Talker/Watcher start() fault channel. */
+  /** Faults reported through a Talker start() fault channel. */
   private handleFault(slot: CapabilitySlot, err: StreamFault, source: Epoch): void {
     if (err instanceof Disconnected) {
       // A fault callback can outlive its epoch: transports fire terminal
