@@ -335,10 +335,12 @@ describe("ChannelConnectCard — shared frame", () => {
 
   it("shows the setup the server has running when it mounts", async () => {
     running.cid = "live-cid";
+    // Continue starts as Connect does, which joins the running setup.
     const fetchMock = stubFetch((url) =>
-      url === "/api/setups/live-cid"
+      url === "/api/setups/live-cid" || url.endsWith("/start")
         ? new Response(
             JSON.stringify({
+              cid: "live-cid",
               state: { status: "presenting", view: { title: "Link your account" } },
             }),
             { status: 200 },
@@ -354,16 +356,19 @@ describe("ChannelConnectCard — shared frame", () => {
         onRefresh={() => {}}
       />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue in Discord bot" }));
     expect(await screen.findByText("Link your account")).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledWith("/api/setups/live-cid");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/connections/discord/start",
+      expect.objectContaining({ method: "POST" }),
+    );
   });
 
-  it("keeps a live setup the guardian cancelled from taking over the next Connect", async () => {
+  it("offers Connect, not Continue, once the guardian cancelled the running setup", async () => {
     running.cid = "live-cid";
-    const fetchMock = stubFetch((url) =>
-      url === "/api/setups/live-cid"
-        ? new Response(JSON.stringify({ state: AWAITING_INPUT.state }))
+    stubFetch((url) =>
+      url === "/api/setups/live-cid" || url.endsWith("/start")
+        ? new Response(JSON.stringify({ cid: "live-cid", state: AWAITING_INPUT.state }))
         : url === "/api/setups/live-cid/cancel"
           ? new Response(JSON.stringify({ state: { status: "cancelled" } }))
           : null,
@@ -377,29 +382,19 @@ describe("ChannelConnectCard — shared frame", () => {
         onRefresh={() => {}}
       />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue in Discord bot" }));
     await screen.findByLabelText("Discord bot token");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Connect Discord bot" }));
-    fireEvent.change(await screen.findByLabelText("Discord bot token"), {
-      target: { value: "bot-token-123" },
-    });
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connect" }));
-
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/setups/cid-1/input",
-        expect.objectContaining({ method: "POST" }),
-      ),
-    );
+    expect(await screen.findByRole("button", { name: "Connect Discord bot" })).toBeTruthy();
   });
 
-  it("offers a resumed setup's platform page as a link, never opening it unasked", async () => {
+  it("opens a sign-in running before a reload only once Continue is clicked", async () => {
     stubFetch((url) =>
-      url === "/api/setups/live-cid"
+      url === "/api/setups/live-cid" || url.endsWith("/start")
         ? new Response(
             JSON.stringify({
+              cid: "live-cid",
               state: { status: "awaiting-redirect", url: "https://slack.test/ok" },
             }),
           )
@@ -418,9 +413,10 @@ describe("ChannelConnectCard — shared frame", () => {
       />,
     );
 
-    const link = await screen.findByRole("link", { name: "Continue in Discord bot" });
-    expect(link.getAttribute("href")).toBe("https://slack.test/ok");
+    const resume = await screen.findByRole("button", { name: "Continue in Discord bot" });
     expect(open).not.toHaveBeenCalled();
+    fireEvent.click(resume);
+    await waitFor(() => expect(open).toHaveBeenCalledWith("https://slack.test/ok", "_blank"));
   });
 
   it("Disconnect asks first, then DELETEs the slot's grant and refreshes", async () => {
@@ -579,9 +575,10 @@ describe("ChannelConnectCard — config variations", () => {
 describe("ChannelConnectCard — custom components", () => {
   it("shows Feishu's QR code in the connect dialog", async () => {
     stubFetch((url) =>
-      url === "/api/setups/feishu-cid"
+      url === "/api/setups/feishu-cid" || url.endsWith("/start")
         ? new Response(
             JSON.stringify({
+              cid: "feishu-cid",
               state: {
                 status: "presenting",
                 view: {
@@ -604,8 +601,7 @@ describe("ChannelConnectCard — custom components", () => {
         onRefresh={() => {}}
       />,
     );
-    // Read from the server, so it waits behind Continue: another card may show it.
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue in Discord bot" }));
     const dialog = await screen.findByRole("dialog");
     const img = within(dialog).getByAltText("Scan to authorize") as HTMLImageElement;
     expect(img.src).toBe("data:image/png;base64,QQ==");
@@ -615,9 +611,10 @@ describe("ChannelConnectCard — custom components", () => {
     await i18n.changeLanguage("zh-CN");
     const expiresAt = "2026-11-27T18:00:00.000Z";
     stubFetch((url) =>
-      url === "/api/setups/feishu-cid"
+      url === "/api/setups/feishu-cid" || url.endsWith("/start")
         ? new Response(
             JSON.stringify({
+              cid: "feishu-cid",
               state: {
                 status: "presenting",
                 view: {
@@ -657,7 +654,7 @@ describe("ChannelConnectCard — custom components", () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "继续" }));
+    fireEvent.click(await screen.findByRole("button", { name: /继续/ }));
     const dialog = await screen.findByRole("dialog");
     const img = within(dialog).getByAltText("用飞书或 Lark 扫码") as HTMLImageElement;
     expect(img.src).toBe("data:image/png;base64,QQ==");
@@ -667,9 +664,10 @@ describe("ChannelConnectCard — custom components", () => {
 
   it("returns to the initial Connect state when a setup is cancelled", async () => {
     stubFetch((url) => {
-      if (url === "/api/setups/feishu-cid") {
+      if (url === "/api/setups/feishu-cid" || url.endsWith("/start")) {
         return new Response(
           JSON.stringify({
+            cid: "feishu-cid",
             state: {
               status: "presenting",
               view: {
@@ -697,7 +695,10 @@ describe("ChannelConnectCard — custom components", () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue in Discord bot" }));
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }),
+    );
     expect(await screen.findByRole("button", { name: "Connect Discord bot" })).toBeTruthy();
     expect(screen.queryByTestId("setup-cancelled")).toBeNull();
   });

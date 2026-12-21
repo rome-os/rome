@@ -161,17 +161,26 @@ describe("TileConnect", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
-  it("shows the sign-in the server has running when it mounts, as a link", async () => {
+  it("says Continue for a sign-in the server has running, and opens it only on the click", async () => {
     running.cid = "cid-1";
     fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
-    renderTile("google");
+    renderTile("google", true);
 
-    const link = await screen.findByRole("link", { name: "Continue in Gmail" });
-    expect(link.getAttribute("href")).toBe("https://broker/google");
+    const resume = await screen.findByRole("button", { name: "Continue in Gmail" });
     expect(opened).toEqual([]);
+    fireEvent.click(resume);
+
+    await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
+    // Continue joins the running setup, also on Reconnect, which otherwise starts over.
+    const calls = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit?][] } })
+      .mock.calls;
+    const start = calls.find(([, init]) => init?.method === "POST");
+    expect(start?.[0]).toBe(startPath("google"));
+    expect(JSON.parse(String(start?.[1]?.body)).force).toBeUndefined();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
-  it("offers a form the server has running behind Continue, not in a dialog of its own", async () => {
+  it("asks a form the server has running in its dialog once Continue is clicked", async () => {
     running.cid = "cid-1";
     fakeSetups({
       status: "awaiting-input",
@@ -180,7 +189,8 @@ describe("TileConnect", () => {
     });
     renderTile("telegram");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Continue in Telegram bot" }));
     expect(await screen.findByLabelText("Bot token")).toBeTruthy();
   });
 

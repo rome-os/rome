@@ -13,6 +13,28 @@ import type { SetupState } from "@/lib/setup-api";
 const START = "/api/connections/feishu/start";
 const PRESENTING: SetupState = { status: "presenting", view: { title: "x" } };
 
+/** Starts the hook's setup, which the server answers as `cid` at `state`;
+ *  every other request goes to `rest`. */
+async function startAs(
+  result: { current: ReturnType<typeof useSetup> },
+  cid: string,
+  state: SetupState,
+  rest: (url: string) => Response,
+) {
+  const fetchMock = rs.spyOn(globalThis, "fetch");
+  fetchMock.mockImplementation(async (input, init) =>
+    String(input) === START && init?.method === "POST"
+      ? Response.json({ cid, state, reattached: false })
+      : rest(String(input)),
+  );
+  await act(async () => {
+    result.current.start();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(result.current.cid).toBe(cid);
+  return fetchMock;
+}
+
 afterEach(() => {
   rs.useRealTimers();
   rs.restoreAllMocks();
@@ -20,11 +42,9 @@ afterEach(() => {
 
 describe("useSetup stale-state handling", () => {
   it("reset() drops cid and state so a fresh Connect is possible", async () => {
-    rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
     const { result } = renderHook(() => useSetup({ startAt: START }));
-    act(() => result.current.adopt("cid-1", PRESENTING));
+    await startAs(result, "cid-1", PRESENTING, () => Response.json({ state: PRESENTING }));
     expect(result.current.state?.status).toBe("presenting");
-    expect(result.current.cid).toBe("cid-1");
 
     act(() => result.current.reset());
     expect(result.current.cid).toBeNull();
@@ -33,9 +53,8 @@ describe("useSetup stale-state handling", () => {
 
   it("clears itself when the polled setup has vanished (404)", async () => {
     rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 404 }));
     const { result } = renderHook(() => useSetup({ startAt: START }));
-    act(() => result.current.adopt("gone", PRESENTING));
+    await startAs(result, "gone", PRESENTING, () => new Response("{}", { status: 404 }));
     // The next poll 404s → the hook resets so the card is not stuck.
     await act(() => rs.advanceTimersByTimeAsync(2000));
     expect(result.current.cid).toBeNull();
@@ -50,17 +69,16 @@ describe("useSetup stale-state handling", () => {
     // connections page's own refresh interval comes round.
     rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     let polls = 0;
-    rs.spyOn(globalThis, "fetch").mockImplementation(async () => {
-      polls += 1;
-      return new Response(JSON.stringify({ state: { status: "done" } }), { status: 200 });
-    });
     const onDone = rs.fn();
     const { result } = renderHook(() => useSetup({ startAt: START, onDone }));
-    act(() =>
-      result.current.adopt("cid-parked", {
-        status: "awaiting-redirect",
-        url: "https://broker/authorize?state=xyz",
-      }),
+    await startAs(
+      result,
+      "cid-parked",
+      { status: "awaiting-redirect", url: "https://broker/authorize?state=xyz" },
+      () => {
+        polls += 1;
+        return Response.json({ state: { status: "done" } });
+      },
     );
     expect(result.current.state?.status).toBe("awaiting-redirect");
     // Reaching `done` with no further input IS the proof: before this polled
@@ -74,12 +92,10 @@ describe("useSetup stale-state handling", () => {
 
   it("sends answers with the form they answer", async () => {
     const form = { status: "awaiting-input", form: { fields: [] }, step: 3 };
-    const fetchMock = rs.spyOn(globalThis, "fetch");
-    fetchMock.mockImplementation(
-      async () => new Response(JSON.stringify({ accepted: true, state: { status: "cancelled" } })),
-    );
     const { result } = renderHook(() => useSetup({ startAt: START }));
-    act(() => result.current.adopt("cid-1", form as SetupState));
+    const fetchMock = await startAs(result, "cid-1", form as SetupState, () =>
+      Response.json({ accepted: true, state: { status: "cancelled" } }),
+    );
 
     act(() => result.current.submit({ token: "t" }));
 
@@ -111,9 +127,10 @@ describe("useSetup stale-state handling", () => {
   });
 
   it("leaves an existing connection's setup running when the card goes away", async () => {
-    const fetchMock = rs.spyOn(globalThis, "fetch");
     const { result, unmount } = renderHook(() => useSetup({ startAt: START }));
-    act(() => result.current.adopt("cid-1", PRESENTING));
+    const fetchMock = await startAs(result, "cid-1", PRESENTING, () =>
+      Response.json({ state: PRESENTING }),
+    );
 
     unmount();
 
@@ -142,17 +159,6 @@ describe("useSetup stale-state handling", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
-  });
-
-  it("leaves a new account's setup it only read from the server running when the card goes away", async () => {
-    const fetchMock = rs.spyOn(globalThis, "fetch");
-    const { result, unmount } = renderHook(() => useSetup({ startAt: START, cancelOnLeave: true }));
-    // Another tab started it; this card only shows it.
-    act(() => result.current.adopt("cid-other-tab", PRESENTING));
-
-    unmount();
-
-    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/cancel"))).toBe(false);
   });
 
   it("cancels a new account's setup it re-attached to when the card goes away", async () => {

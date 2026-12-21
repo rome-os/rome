@@ -40,12 +40,6 @@ export interface SetupRunner {
   start: (force?: boolean) => void;
   submit: (answers: Record<string, string>) => void;
   cancel: () => void;
-  /** Show a setup already running on the server, read there, in place of
-   *  starting one. */
-  adopt: (cid: string, state: SetupState) => void;
-  /** Whether the setup shown was read from the server, not started or joined
-   *  here: another card or tab may be the one driving it. */
-  adopted: boolean;
   /** Drop all local setup state (cid, state, busy, error). The card calls this
    *  after a disconnect so a stale terminal `done`/`cancelled` view doesn't block
    *  a fresh Connect in the same detail view. */
@@ -59,7 +53,6 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   const [state, setState] = useState<SetupState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [adopted, setAdopted] = useState(false);
   const doneFiredRef = useRef(false);
   // The latest onDone, so a caller's new function each render keeps the
   // runner's callbacks the same.
@@ -85,26 +78,11 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   const reset = useCallback(() => {
     generationRef.current += 1;
     setCid(null);
-    setAdopted(false);
     setState(null);
     setBusy(false);
     setError(null);
     doneFiredRef.current = false;
   }, []);
-
-  const adopt = useCallback(
-    (running: string, next: SetupState) => {
-      generationRef.current += 1;
-      cidGenerationRef.current = generationRef.current;
-      doneFiredRef.current = false;
-      setBusy(false);
-      setError(null);
-      setAdopted(true);
-      setCid(running);
-      settle(next);
-    },
-    [settle],
-  );
 
   const start = useCallback(
     (force = false) => {
@@ -130,7 +108,6 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         }
         doneFiredRef.current = false;
         cidGenerationRef.current = generation;
-        setAdopted(false);
         setCid(result.start.cid ?? null);
         settle(result.start.state);
       })();
@@ -184,7 +161,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
     let cancelled = false;
     const tick = async (): Promise<void> => {
       const next = await getSetupState(cid);
-      // A restart or reset since this cid was adopted makes its answer stale.
+      // A restart or reset since this cid was taken up makes its answer stale.
       if (cancelled || cidGenerationRef.current !== generationRef.current) return;
       if (!next) {
         // The setup is gone (e.g. a server restart lost the in-memory session):
@@ -218,10 +195,9 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   // guardian navigated away. A start still in flight is cancelled when it
   // answers. That includes a setup this card re-attached to. A reload or a
   // closed tab runs no cleanup, so its setup runs until the next Add re-attaches
-  // to it. A setup only read from the server is left alone: another tab may be
-  // driving it.
+  // to it.
   const liveCidRef = useRef<string | null>(null);
-  liveCidRef.current = cid && !settled && !adopted ? cid : null;
+  liveCidRef.current = cid && !settled ? cid : null;
   useEffect(() => {
     if (!cancelOnLeave) return;
     return () => {
@@ -235,5 +211,5 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
     };
   }, []);
 
-  return { cid, state, busy, error, start, submit, cancel, adopt, adopted, reset };
+  return { cid, state, busy, error, start, submit, cancel, reset };
 }
