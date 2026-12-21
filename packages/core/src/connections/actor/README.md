@@ -27,6 +27,27 @@ How Connections keeps each connection's state correct under concurrency. What ca
 
 Every change to a group's connections runs as one turn on its actor (`ConnectionRegistry.inGroupTurn`): connect, grant, revoke, remove, disconnect, a break, applying a renewal, and a setup's final write. That replaced the five locks. A turn runs in-memory decisions and the database write; a call made inside a turn runs as part of it, by passing the turn on or by calling a `…InTurn` method.
 
-Each connection's grant is one state (`Phase`): unauthorized, authorized, renewing, degraded or ended. It changes only through `enter`, in a turn, and every decision reads it there: whether a renewal starts, joins the one running or is skipped, and whether the connection still exists. `renewing` carries its renewal. Leaving `renewing` for any other state cancels the renewal: its answer no longer applies and its waiters go at once. The answer, asked of the platform outside any turn, applies in a later turn only while that renewal is still the state (B3: the renewal stands in for a generation). A fault that arrives during a timed renewal joins it without cancelling it, and once its answer starts to apply it can no longer be cancelled. A stop is checked when each turn starts, in every group.
+A grant's state changes only through its state machine, below. A stop is checked when each turn starts, in every group.
 
-Not yet as B2 says: a disconnect that takes access back calls the platform inside its turn, bounded by `TAKE_BACK_TIMEOUT_MS`, because the delete must wait for it. Connect attempts move into the actor next (B3 attempt ids, B5 publishing), and with them the setup's own turn.
+Not yet as B2 says: a disconnect that takes access back calls the platform inside its turn, bounded by `TAKE_BACK_TIMEOUT_MS`, because the delete must wait for it; next it becomes a "taking back" state kept in the store, with the call beside the mailbox. Connect attempts move into the actor after that (B3 attempt ids, B5 publishing), and with them the setup's own turn.
+
+## The grant's state machine
+
+`decide(state, message)` in [`grant-machine.ts`](../grant-machine.ts) answers every change to a connection's grant as one step: a write, the next state, then what follows (start or stop capabilities, custody, a renewal beside the mailbox). The connection runs the step in that order, so memory is never newer than the store: a failed write changes nothing, and a restart reads the store and goes on. Its test is the table, one case per cell.
+
+| Message | Unauthorized | Working | Renewing | Broken |
+|---|---|---|---|---|
+| Grant | → working | → working | cancel renewal → working | → working |
+| Revoke | nothing | → unauthorized | cancel → unauthorized | → unauthorized |
+| Remove | the connection leaves the registry, from any state | | | |
+| Renewal pass | drop | due: → renewing (due) | drop | drop |
+| Credential rejected (gen) | drop | stale gen: drop; renewed after a rejection: → broken; else → renewing (rejected) | stale gen: drop; renewed after a rejection: → broken; else the running renewal answers it | drop |
+| Renewal answer (task) | drop | drop | other task: drop; renewed: → working on it; refused (`needs-fix` or a throw): → broken; `RenewalUnavailable`: → working, kept | drop |
+| Rotated material | drop | save it, same state | save it, same state | drop |
+| Stop | | | → working, renewal cancelled | |
+
+- **The state is held by nobody else.** A credential's `gen` names it; a capability built on it reports a rejection with that `gen`, so a report about a replaced credential is dropped without asking whether the capability is still live.
+- **A load asks no platform.** A held credential starts as working even once expired; a use or the next renewal pass finds out.
+- **One renewal per rejection.** A credential a rejection renewed is broken by the next rejection.
+- **A renewal pass waits for no platform.** The timer sends the pass and schedules the next one; a connection already renewing ignores it.
+- **A cancelled renewal lets its waiters go at once,** and its answer is dropped before it reaches the actor. Once the platform has answered there is nothing to cancel: applying the answer is a turn like any other.

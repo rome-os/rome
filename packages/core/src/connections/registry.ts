@@ -4,6 +4,15 @@ import { Effect, Layer, ManagedRuntime, Scheduler } from "effect";
 import type { DrizzleTx } from "../db/index.js";
 import { createLogger, type Logger } from "../logger.js";
 import { type GroupActor, startGroupActor } from "./actor/group-actor.js";
+import {
+  decide,
+  type GrantAfter,
+  type GrantMessage,
+  type GrantStatus,
+  type GrantWrite,
+  initialStatus,
+  type RenewAnswer,
+} from "./grant-machine.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
 import {
   type GrantAccount,
@@ -136,6 +145,8 @@ function fromPersisted(persisted: PersistedCredential, scheme: AuthScheme): Cred
  *  Disconnected backoff rebuild can swap the instance while callers keep the
  *  same handle; a relock (grant change) discards the whole epoch. */
 interface Epoch {
+  /** The credential it was built with, as the grant's state names it. */
+  gen: number;
   /** The current built instance (swapped by backoff rebuild). */
   instance: Talker | Actor | Watcher;
   /** True once the epoch has been torn down; wrapper calls then throw. */
@@ -404,7 +415,7 @@ export class ConnectionRegistry {
       // so its writes land before the capabilities stop.
       await Promise.allSettled(this.turnsRunning);
       for (const conn of this.connections.values()) {
-        conn.stopRenewing();
+        await conn.stopRenewing();
         await conn.teardownAllAwaiting();
       }
     } finally {
@@ -430,16 +441,7 @@ export class ConnectionRegistry {
       async () => {
         const current = this.connections.get(id);
         if (!current) throw new Error(`unknown connection "${id}"`);
-        this.store.transaction((tx) => {
-          this.store.remove(tx, id);
-          this.raise(tx, {
-            kind: "disconnected",
-            connection: { id, connectionKind: current.connectionKind },
-          });
-          opts.inTx?.(tx);
-        });
-        current.end();
-        current.teardownAll();
+        await current.removeInTurn(opts.inTx);
         this.connections.delete(id);
       },
       opts.turn,
@@ -453,7 +455,6 @@ export class ConnectionRegistry {
   async disconnect(id: ConnectionId): Promise<{ notTakenBack?: string }> {
     const conn = this.connections.get(id);
     if (!conn) throw new Error(`unknown connection "${id}"`);
-    const grant = conn.descriptor.grant;
     return await this.inGroupTurn(conn.connectionKind, async () => {
       // A disconnect that ran while this one waited may have removed it. A
       // fix that reached another account while this one waited ended it and
@@ -464,7 +465,7 @@ export class ConnectionRegistry {
         current = this.startedInPlaceOf.get(current);
       }
       if (!current) return {};
-      const notTakenBack = await current.disconnectTakingBackInTurn(grant);
+      const notTakenBack = await current.disconnectTakingBackInTurn();
       this.connections.delete(current.id);
       return notTakenBack === null ? {} : { notTakenBack };
     });
@@ -623,7 +624,7 @@ export class ConnectionRegistry {
         // The ended connection goes the way every disconnect goes; a renewal
         // still running for it finds its credential gone and revives nothing.
         // The new connection is written in the same transaction.
-        await ending.disconnectInTurn(ending.descriptor.grant, { inTx: write });
+        await ending.removeInTurn(write);
         this.connections.delete(ending.id);
         opts.onEnded?.(ending.id);
       } else {
@@ -638,7 +639,7 @@ export class ConnectionRegistry {
         logActivationFailure(err);
       }
     } else {
-      await conn!.activateGrantInTurn(grant, credential, commit, logActivationFailure);
+      await conn!.grantInTurn(credential, commit);
     }
     return conn as Connection;
   }
@@ -915,12 +916,14 @@ export class ConnectionRegistry {
 class ConnectionImpl implements Connection {
   readonly auth: AuthState;
 
-  /** What the connection's one grant is doing now; the repository is the
-   *  source of truth, this mirror answers status() without a read. Changed
-   *  only through {@link enter}, in a turn; the one exception is a
-   *  capability saving rotated material (`kit.persist`), which can run while
-   *  a turn waits on that capability to stop. */
-  private phase: Phase = { tag: "unauthorized" };
+  /** What the connection's one grant is doing now. The store is the source
+   *  of truth and this is never newer than it: {@link handle} writes before
+   *  it changes this. */
+  private grantStatus: GrantStatus = { tag: "unauthorized" };
+  /** A count {@link decide} takes fresh numbers from. */
+  private seq = 0;
+  /** The renewals running beside the mailbox, by task. */
+  private readonly renewals = new Map<number, RenewalTask>();
 
   // The last mailbox delivery of each chat, so the next waits for it.
   private readonly chatDeliveries = new Map<string, Promise<void>>();
@@ -977,37 +980,22 @@ class ConnectionImpl implements Connection {
     return this.registry.getLogger();
   }
 
-  /** Take `rec`, the grant as it is kept, rehydrate its live credential
-   *  (renewing or degrading an expired one), then build every currently-unlocked
-   *  capability and fire onUnlocked. Runs at connect() (no grant held), at
-   *  load() and at a grant that mints the connection. */
+  /** Take `rec`, the grant as it is kept, as the grant's state, then build
+   *  every currently-unlocked capability and fire onUnlocked. Asks no
+   *  platform: a credential that expired is working until a use or the next
+   *  renewal pass finds out. Runs at connect() (no grant held), at load() and
+   *  at a grant that mints the connection. */
   async hydrate(rec: GrantValue): Promise<void> {
-    for (const [name, scheme] of [[this.descriptor.grant, this.descriptor.auth] as const]) {
-      if (rec.state === "unauthorized") {
-        this.enter({ tag: "unauthorized" });
-        continue;
-      }
-      if (rec.state === "degraded") {
-        this.enter({ tag: "degraded" });
-        continue;
-      }
-      const persisted = rec.credential;
-      if (!persisted) {
-        // Invariant violation (authorized without credential): treat as degraded.
-        this.enter({ tag: "degraded" });
-        continue;
-      }
-      const cred = fromPersisted(persisted, scheme);
-      if (this.isExpired(cred)) {
-        await this.renewOrDegradeAtLoad(name, scheme, cred);
-      } else {
-        this.enter({ tag: "authorized", cred, renewedOnce: false });
-        // Boot rehydration re-materializes custody artifacts (the tmpfs token
-        // file / shell auth) for an authorized grant — the container's tmpfs is
-        // wiped on restart, so a persisted grant must re-emit its artifacts in
-        // process at load, not from a separate pre-boot script.
-        await this.syncCustody(name, cred);
-      }
+    const credential = rec.credential
+      ? fromPersisted(rec.credential, this.descriptor.auth)
+      : undefined;
+    this.grantStatus = initialStatus({ state: rec.state, credential }, ++this.seq);
+    // Boot rehydration re-materializes custody artifacts (the tmpfs token
+    // file / shell auth) for an authorized grant — the container's tmpfs is
+    // wiped on restart, so a persisted grant must re-emit its artifacts in
+    // process at load, not from a separate pre-boot script.
+    if (this.grantStatus.tag === "working") {
+      await this.syncCustody(this.descriptor.grant, this.grantStatus.cred);
     }
     this.activateAvailableCapabilities();
   }
@@ -1019,55 +1007,192 @@ class ConnectionImpl implements Connection {
     }
   }
 
-  /** Renew each authorized grant whose credential expires within `withinMs`.
-   *  The platform is asked outside any turn, so a slow renewer holds up no
-   *  grant or disconnect; the answer is applied in a turn. Unlike the fault-driven renew, a failure here does not degrade a credential
-   *  that still works: it keeps the current one and the next pass retries. A
-   *  renewer that can't answer (`RenewalUnavailable`) never degrades the grant,
-   *  even once the credential has expired. Only a refusal (`fix`, or any
-   *  other throw) degrades, and only an already-expired credential. */
+  /** Renew the credential if it expires within `withinMs`. Decided in a turn;
+   *  the platform is asked beside the mailbox, and this settles once the
+   *  answer is applied or the renewal is dropped. */
   async renewExpiring(withinMs: number): Promise<void> {
-    // Decided in a turn, like every change: a disconnect taking access back
-    // holds its turn, so no renewal starts beside it. The renewal itself
-    // runs after the turn, so `done` is awaited outside it.
-    const started = await this.registry.inGroupTurn(this.connectionKind, async () => ({
-      renewal: this.renewExpiringInTurn(withinMs),
-    }));
-    await started.renewal?.done;
+    const renewal = await this.registry.inGroupTurn(this.connectionKind, async () => {
+      if (!this.registry.holds(this)) return undefined;
+      const before = this.runningRenewal();
+      await this.handle({ type: "tick", now: this.registry.now(), withinMs });
+      // Only a renewal this pass started: one a rejection started is no
+      // business of the pass.
+      const started = this.runningRenewal();
+      return started === before ? undefined : started;
+    });
+    await renewal?.done;
   }
 
-  private renewExpiringInTurn(withinMs: number): Renewal | undefined {
-    const phase = this.phase;
-    if (phase.tag === "renewing") return phase.renewal;
-    if (phase.tag !== "authorized" || !this.expiresWithin(withinMs)) return undefined;
-    return this.startRenewing(phase, undefined);
+  private runningRenewal(): RenewalTask | undefined {
+    return this.grantStatus.tag === "renewing"
+      ? this.renewals.get(this.grantStatus.task)
+      : undefined;
   }
 
-  /** True when the live credential expires within `withinMs`, or carries an
-   *  expiry that is not a valid date, which a renewal can repair. */
-  private expiresWithin(withinMs: number): boolean {
-    const cred = this.liveCred();
-    if (!cred || cred.expiresAt === "never") return false;
-    return !(cred.expiresAt.getTime() > this.registry.now().getTime() + withinMs);
-  }
-
-  /** The one way the grant changes in memory. Leaving a renewal cancels it:
-   *  its answer will not apply, and its waiters are let go now. */
-  private enter(next: Phase): void {
-    const left = this.phase;
-    this.phase = next;
-    if (left.tag === "renewing" && !(next.tag === "renewing" && next.renewal === left.renewal)) {
-      left.renewal.cancel();
+  /** Apply `message` to the grant: {@link decide} answers the step, and this
+   *  runs it in order: the write, then the new state, then what follows.
+   *  Leaving a renewal cancels it. A failed write throws with nothing
+   *  changed; a failure after the write is logged, since the change is kept.
+   *  Runs in a turn of the group, except at load and for rotated material. */
+  async handle(message: GrantMessage): Promise<void> {
+    const decision = decide(this.grantStatus, message, ++this.seq);
+    if (decision === null) return;
+    if (decision.write) await this.write(decision.write);
+    const left = this.grantStatus;
+    this.grantStatus = decision.next;
+    if (
+      left.tag === "renewing" &&
+      !(decision.next.tag === "renewing" && decision.next.task === left.task)
+    ) {
+      this.renewals.get(left.task)?.cancel();
     }
+    for (const after of decision.after) {
+      try {
+        await this.perform(after);
+      } catch (err) {
+        this.log.error("grant change saved but what follows it failed", {
+          connectionId: this.id,
+          step: after.do,
+          error: errMsg(err),
+        });
+      }
+    }
+  }
+
+  private async write(write: GrantWrite): Promise<void> {
+    const connection = { id: this.id, connectionKind: this.connectionKind };
+    switch (write.kind) {
+      case "grant":
+        write.commit();
+        return;
+      case "renewed":
+        await this.replaceGrant((current) =>
+          renewedGrant(current, write.cred, this.registry.now()),
+        );
+        return;
+      case "material":
+        await this.replaceGrant((current) => ({ ...current, credential: toPersisted(write.cred) }));
+        return;
+      case "broken":
+        await this.store.update(
+          this.id,
+          (current) => ({
+            ...current,
+            grant: brokenGrant(current.grant, write.reason, this.registry.now()),
+          }),
+          (tx) => this.registry.raise(tx, { kind: "broken", connection, reason: write.reason }),
+        );
+        this.log.warn("grant degraded", { connectionId: this.id, reason: write.reason });
+        return;
+      case "revoked":
+        await this.store.update(
+          this.id,
+          (current) => ({ ...current, grant: NO_GRANT }),
+          (tx) => {
+            this.registry.raise(tx, { kind: "revoked", connection });
+            write.inTx?.(tx);
+          },
+        );
+        return;
+      case "removed":
+        this.store.transaction((tx) => {
+          this.store.remove(tx, this.id);
+          this.registry.raise(tx, { kind: "disconnected", connection });
+          write.inTx?.(tx);
+        });
+        return;
+    }
+  }
+
+  private async perform(after: GrantAfter): Promise<void> {
+    const grant = this.descriptor.grant;
+    switch (after.do) {
+      case "reconcile":
+        this.reconcile(grant);
+        return;
+      case "teardown":
+        this.teardownAll();
+        return;
+      case "syncCustody": {
+        const cred = this.liveCred();
+        if (cred) await this.syncCustody(grant, cred);
+        return;
+      }
+      case "clearCustody":
+        await this.clearCustody(grant);
+        return;
+      case "renew":
+        this.startRenewal(after.task, after.cred);
+        return;
+    }
+  }
+
+  /** Ask the platform to renew `cred` beside the mailbox, then hand its
+   *  answer back as a message in a turn. A cancelled renewal lets its waiters
+   *  go at once, and its answer, once it comes, is dropped without a turn;
+   *  the platform call itself is all it covers. */
+  private startRenewal(task: number, cred: Credential): void {
+    let answered = false;
+    let cancelled = false;
+    let letGo!: () => void;
+    const released = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    const answer = askRenewal(this.descriptor.auth, cred).then((answer) => {
+      answered = true;
+      if (answer.kind === "threw" || answer.kind === "unavailable") {
+        this.log.warn("renewal did not renew", {
+          connectionId: this.id,
+          answer: answer.kind,
+          error: errMsg(answer.error),
+        });
+      }
+      return answer;
+    });
+    const applied = answer
+      .then((settled) => {
+        if (cancelled) return;
+        return this.registry.inGroupTurn(this.connectionKind, async () => {
+          try {
+            await this.handle({ type: "renewal", task, answer: settled });
+          } catch (error) {
+            // The answer could not be saved, so it counts as no answer: the
+            // grant keeps its credential and a later renewal tries again.
+            this.log.error("renewal answer could not be saved", {
+              connectionId: this.id,
+              error: errMsg(error),
+            });
+            await this.handle({ type: "renewal", task, answer: { kind: "unavailable", error } });
+          }
+        });
+      })
+      .catch((err) => {
+        this.log.warn("renewal answer dropped", { connectionId: this.id, error: errMsg(err) });
+      })
+      .finally(() => this.renewals.delete(task));
+    this.renewals.set(task, {
+      answer,
+      done: Promise.race([applied, released]),
+      cancel: () => {
+        cancelled = true;
+        if (!answered) letGo();
+      },
+    });
+  }
+
+  /** Stop the renewal still running, so none applies after a stop. The
+   *  grant stays as it is kept. */
+  stopRenewing(): Promise<void> {
+    return this.handle({ type: "stop" });
   }
 
   /** The grant's state as callers see it. */
   private grantState(): GrantState {
-    switch (this.phase.tag) {
-      case "authorized":
+    switch (this.grantStatus.tag) {
+      case "working":
       case "renewing":
         return "authorized";
-      case "degraded":
+      case "broken":
         return "degraded";
       default:
         return "unauthorized";
@@ -1076,171 +1201,8 @@ class ConnectionImpl implements Connection {
 
   /** The credential capabilities use, while the grant is authorized. */
   private liveCred(): Credential | undefined {
-    const phase = this.phase;
-    return phase.tag === "authorized" || phase.tag === "renewing" ? phase.cred : undefined;
-  }
-
-  /** Enter `renewing` from `from`: ask the platform outside any turn, then
-   *  apply the answer in a turn, only while this renewal is still the phase. */
-  private startRenewing(
-    from: Extract<Phase, { tag: "authorized" }>,
-    fault: Fault | undefined,
-  ): Renewal {
-    const grant = this.descriptor.grant;
-    // The renewal's context covers only the platform call: once the
-    // platform answers there is nothing left to cancel, and applying the
-    // answer is a turn like any other.
-    let answered = false;
-    const answer = askRenewal(this.descriptor.auth, from.cred).then((answer) => {
-      answered = true;
-      if (answer.kind === "threw" || answer.kind === "unavailable") {
-        this.log.warn("renewal did not renew", {
-          connectionId: this.id,
-          grant,
-          answer: answer.kind,
-          error: errMsg(answer.error),
-        });
-      }
-      return answer;
-    });
-    let letGo!: () => void;
-    const cancelled = new Promise<void>((resolve) => {
-      letGo = resolve;
-    });
-    const cancel = () => {
-      if (!answered) letGo();
-    };
-    const applied = answer.then((settled) =>
-      this.registry.inGroupTurn(this.connectionKind, async () => {
-        const phase = this.phase;
-        if (phase.tag !== "renewing" || phase.renewal !== renewal) return;
-        try {
-          await this.applyAnswerInTurn(phase, settled);
-        } catch (err) {
-          // A failed write leaves the renewal behind it; the renewal counts
-          // as tried, so a fault's next rejection breaks the grant.
-          if (this.phase.tag === "renewing" && this.phase.renewal === renewal) {
-            this.enter({
-              tag: "authorized",
-              cred: phase.cred,
-              renewedOnce: phase.renewedOnce || phase.fault !== undefined,
-            });
-          }
-          throw err;
-        }
-      }),
-    );
-    const renewal: Renewal = { answer, cancel, done: Promise.race([applied, cancelled]) };
-    this.enter({ tag: "renewing", cred: from.cred, renewedOnce: from.renewedOnce, renewal, fault });
-    return renewal;
-  }
-
-  /** Apply what the platform answered the current renewal. A renewal a
-   *  capability's rejection started or joined is that fault's one renewal:
-   *  a refusal breaks the grant. A timed one only breaks an expired
-   *  credential, and an answer of unavailable never breaks. Runs in a turn. */
-  private async applyAnswerInTurn(
-    phase: Extract<Phase, { tag: "renewing" }>,
-    answer: RenewAnswer,
-  ): Promise<void> {
-    const grant = this.descriptor.grant;
-    const fault = phase.fault;
-    const kept = { tag: "authorized" as const, cred: phase.cred, renewedOnce: phase.renewedOnce };
-    if (fault && !fault.stillCurrent()) {
-      // The capability that reported it is gone; its renewal counts as tried.
-      this.enter({ ...kept, renewedOnce: true });
-      return;
-    }
-    switch (answer.kind) {
-      case "renewed":
-        return this.applyRenewedInTurn(answer.credential, phase.renewedOnce || fault !== undefined);
-      case "unavailable":
-        // No answer means no authority to break the grant or spend its one
-        // fault-driven renewal.
-        this.enter(kept);
-        return;
-      case "fix":
-      case "threw":
-        if (fault) {
-          const why =
-            answer.kind === "fix"
-              ? `renew returned fix (${fault.reason})`
-              : `renew threw (${fault.reason}): ${errMsg(answer.error)}`;
-          return this.degradeInTurn(grant, why, fault.stillCurrent);
-        }
-        // Only an expired credential breaks: one that still works is kept,
-        // and the next pass tries again.
-        if (this.isExpired(phase.cred)) {
-          return this.degradeInTurn(grant, "credential expired and renew failed", () => true);
-        }
-        this.enter(kept);
-        return;
-    }
-  }
-
-  /** Save a renewed credential and use it. Runs in a turn. */
-  private async applyRenewedInTurn(renewed: Credential, renewedOnce: boolean): Promise<void> {
-    const now = this.registry.now();
-    await this.replaceGrant((current) => renewedGrant(current, renewed, now));
-    this.enter({ tag: "authorized", cred: renewed, renewedOnce });
-    this.reconcile(this.descriptor.grant);
-    await this.syncCustody(this.descriptor.grant, renewed);
-  }
-
-  /** Stop the renewal still running, so none applies after a stop. The
-   *  grant stays as it is kept. */
-  stopRenewing(): void {
-    const phase = this.phase;
-    if (phase.tag === "renewing") {
-      this.enter({ tag: "authorized", cred: phase.cred, renewedOnce: phase.renewedOnce });
-    }
-  }
-
-  /** The connection was deleted: nothing it started applies any more. */
-  end(): void {
-    this.enter({ tag: "ended" });
-  }
-
-  /** At-load expired-credential handling: renew once, else degrade. */
-  private async renewOrDegradeAtLoad(
-    name: GrantName,
-    scheme: AuthScheme,
-    cred: Credential,
-  ): Promise<void> {
-    let renewed: Credential | "needs-fix";
-    try {
-      renewed = await scheme.renew(cred);
-    } catch (err) {
-      if (err instanceof RenewalUnavailable) {
-        // The renewer couldn't answer (offline at boot, a Rome Cloud deploy).
-        // Keep the grant on its expired credential; the renewal pass retries.
-        this.log.warn("expired credential could not renew at load; will retry", {
-          connectionId: this.id,
-          grant: name,
-          error: errMsg(err),
-        });
-        this.enter({ tag: "authorized", cred, renewedOnce: false });
-        await this.syncCustody(name, cred);
-        return;
-      }
-      // Load runs before any epoch exists — nothing can supersede this flow.
-      await this.degradeInTurn(name, `renew threw at load: ${errMsg(err)}`, () => true);
-      return;
-    }
-    if (renewed === "needs-fix") {
-      await this.degradeInTurn(name, "renew returned fix at load", () => true);
-      return;
-    }
-    // Store first (the store is authoritative) — consistent with the
-    // fault-driven renew path.
-    const now = this.registry.now();
-    await this.replaceGrant((current) => renewedGrant(current, renewed, now));
-    this.enter({ tag: "authorized", cred: renewed, renewedOnce: false });
-    await this.syncCustody(name, renewed);
-  }
-
-  private isExpired(cred: Credential): boolean {
-    return cred.expiresAt !== "never" && cred.expiresAt.getTime() <= this.registry.now().getTime();
+    const status = this.grantStatus;
+    return status.tag === "working" || status.tag === "renewing" ? status.cred : undefined;
   }
 
   /** unlocked(cap) ⇔ implemented AND needs ⊆ liveGrants AND (not a gated
@@ -1382,7 +1344,9 @@ class ConnectionImpl implements Connection {
     const capDef = this.descriptor.capabilities[slot.kind];
     if (!capDef) return;
     const instance = capDef.build(cred, kit);
+    const status = this.grantStatus;
     const epoch: Epoch = {
+      gen: status.tag === "working" || status.tag === "renewing" ? status.gen : 0,
       instance,
       dead: false,
       backoffGen: 0,
@@ -1641,25 +1605,13 @@ class ConnectionImpl implements Connection {
     };
   }
 
-  /** Write-through custody: update the grant's stored credential material in
-   *  place, and the in-memory Credential so the NEXT build sees it. No epoch
-   *  rebuild, no state change, no onUnlocked. Store first (the store
-   *  is authoritative): a failed durable write throws before the in-memory
-   *  swap, so the mirror keeps the prior material — the next build
-   *  cannot see a rotation that never persisted. */
-  private async persistMaterial(material: SecretRecord): Promise<void> {
-    const current = this.liveCred();
-    const expiresAt = current?.expiresAt ?? "never";
-    const next: Credential = { material, expiresAt };
-    await this.replaceGrant((current) => ({
-      ...current,
-      credential: toPersisted(next),
-    }));
-    const phase = this.phase;
-    // A renewal of the old material no longer applies.
-    if (phase.tag === "authorized" || phase.tag === "renewing") {
-      this.enter({ tag: "authorized", cred: next, renewedOnce: phase.renewedOnce });
-    }
+  /** Write-through custody: save rotated credential material in place, and
+   *  use it for the NEXT build. No epoch rebuild, no state change, no
+   *  onUnlocked. Store first: a failed write throws with the prior material
+   *  kept. Runs outside a turn: a capability saves while it runs, which may
+   *  be while a disconnect's turn waits for it to stop. */
+  private persistMaterial(material: SecretRecord): Promise<void> {
+    return this.handle({ type: "rotated", material });
   }
 
   /** Materialize a grant's custody artifacts (token files, shell auth) from its
@@ -1715,37 +1667,25 @@ class ConnectionImpl implements Connection {
     return out;
   }
 
-  /** Write a grant with `commit` and start using `cred`. Runs in a turn, so
-   *  nothing else changes the grant meanwhile; a renewal still running for
-   *  the old credential finds it replaced and drops its answer. A failed
-   *  write throws to the caller; a failed activation goes to
-   *  `onActivationError` (the grant is durable either way). */
-  async activateGrantInTurn(
-    grant: GrantName,
-    cred: Credential,
-    commit: () => void,
-    onActivationError: (err: unknown) => void,
-  ): Promise<void> {
-    commit();
-    try {
-      await this.activateGrantInMemory(grant, cred);
-    } catch (err) {
-      onActivationError(err);
-    }
+  /** Write a grant with `commit` and start using `cred`. Runs in a turn. */
+  grantInTurn(cred: Credential, commit: () => void): Promise<void> {
+    return this.handle({ type: "grant", cred, commit });
   }
 
-  private async activateGrantInMemory(grant: GrantName, cred: Credential): Promise<void> {
-    this.enter({ tag: "authorized", cred, renewedOnce: false });
-    this.reconcile(grant);
-    await this.syncCustody(grant, cred);
-  }
-
-  revoke(grant: GrantName, opts: { inTx?: (tx: DrizzleTx) => void } = {}): Promise<void> {
+  revoke(_grant: GrantName, opts: { inTx?: (tx: DrizzleTx) => void } = {}): Promise<void> {
     return this.registry.inGroupTurn(this.connectionKind, async () => {
       // A disconnect or removal that ran while this waited ended it.
-      if (this.phase.tag === "ended") throw new Error(`unknown connection "${this.id}"`);
-      await this.revokeInTurn(grant, opts);
+      if (!this.registry.holds(this)) throw new Error(`unknown connection "${this.id}"`);
+      await this.handle({ type: "revoke", inTx: opts.inTx });
     });
+  }
+
+  /** Remove this connection and its grant in one transaction that raises
+   *  disconnected, then stop every capability and clear the custody
+   *  artifacts. `inTx` joins the transaction, so a fix that reaches another
+   *  account writes the new connection with it. Runs in a turn. */
+  removeInTurn(inTx?: (tx: DrizzleTx) => void): Promise<void> {
+    return this.handle({ type: "remove", inTx });
   }
 
   /** The guardian's disconnect. Runs in a turn, so no grant, revoke or
@@ -1756,7 +1696,7 @@ class ConnectionImpl implements Connection {
    *  {@link TAKE_BACK_TIMEOUT_MS}), so a live transport never meets the token
    *  being revoked; ask the kind to take back at the platform what the grant
    *  gave (`onDisconnect`, at most {@link TAKE_BACK_TIMEOUT_MS}); then remove
-   *  the connection as {@link disconnectInTurn} does. A kind with nothing to
+   *  the connection as {@link removeInTurn} does. A kind with nothing to
    *  take back waits for nothing.
    *
    *  The take-back comes before the delete so that Rome never forgets a token
@@ -1766,12 +1706,12 @@ class ConnectionImpl implements Connection {
    *  worked, leaves the same broken connection: it reads broken, its
    *  capabilities stay stopped, and the error is thrown. Answers why the
    *  take-back failed or may not hold, or null. */
-  async disconnectTakingBackInTurn(grant: GrantName): Promise<string | null> {
+  async disconnectTakingBackInTurn(): Promise<string | null> {
     if (this.descriptor.onDisconnect === undefined) {
-      await this.disconnectInTurn(grant, {});
+      await this.removeInTurn();
       return null;
     }
-    const renewal = this.phase.tag === "renewing" ? this.phase.renewal : undefined;
+    const renewal = this.runningRenewal();
     const answer = renewal ? await settledWithin(renewal.answer, TAKE_BACK_TIMEOUT_MS) : null;
     const renewalWaitedOut = renewal !== undefined && answer === null;
     const minted = answer?.kind === "renewed" ? answer.credential : undefined;
@@ -1789,33 +1729,14 @@ class ConnectionImpl implements Connection {
         ? "a renewal of the token was still running, so a token it mints may still work"
         : null);
     try {
-      await this.disconnectInTurn(grant, {});
+      await this.removeInTurn();
     } catch (err) {
-      if (failed === null) await this.keepBrokenAfterTakeBack(grant);
-      else this.reconcile(grant);
+      // Nothing changed: the capabilities start again. If the platform took
+      // the access back, their first use is refused and the grant breaks.
+      this.reconcile(this.descriptor.grant);
       throw err;
     }
     return notTakenBack;
-  }
-
-  /** After a take-back that worked and a delete that failed: the connection
-   *  is kept, so the guardian can disconnect again, but it reads broken and
-   *  its capabilities stay stopped, since the platform no longer honours its
-   *  credential. If even that write fails, the grant is broken in memory. */
-  private async keepBrokenAfterTakeBack(grant: GrantName): Promise<void> {
-    try {
-      await this.degradeInTurn(
-        grant,
-        "access was taken back, but the disconnect was not saved",
-        () => true,
-      );
-    } catch (err) {
-      this.log.warn("could not mark a taken-back grant broken", {
-        connectionId: this.id,
-        error: errMsg(err),
-      });
-      this.enter({ tag: "degraded" });
-    }
   }
 
   /** Null when the kind took back the access or holds nothing to take back;
@@ -1862,51 +1783,6 @@ class ConnectionImpl implements Connection {
     }
   }
 
-  /** Remove this connection and its grant in one transaction that raises
-   *  disconnected, then drop the grant in memory, stop every capability and
-   *  clear the custody artifacts. `opts.inTx` joins the transaction, so a fix
-   *  that reaches another account writes the new connection with it. The
-   *  store comes first, so a failed write throws with nothing changed in
-   *  memory. Runs in a turn. */
-  async disconnectInTurn(
-    grant: GrantName,
-    opts: { inTx?: (tx: DrizzleTx) => void },
-  ): Promise<void> {
-    const connection = { id: this.id, connectionKind: this.connectionKind };
-    this.store.transaction((tx) => {
-      this.store.remove(tx, this.id);
-      this.registry.raise(tx, { kind: "disconnected", connection });
-      opts.inTx?.(tx);
-    });
-    this.enter({ tag: "ended" });
-    this.teardownAll();
-    await this.clearCustody(grant);
-  }
-
-  private async revokeInTurn(
-    grant: GrantName,
-    opts: { inTx?: (tx: DrizzleTx) => void },
-  ): Promise<void> {
-    const scheme = this.schemeOf(grant);
-    if (!scheme) throw new Error(`connection "${this.id}" has no grant "${grant}"`);
-    // Store first (the store is authoritative): a failed durable
-    // write propagates to the caller with nothing revoked in memory — the grant
-    // stays authorized and its epoch alive.
-    // A revoked grant holds nothing, so it carries no stale identity.
-    const connection = { id: this.id, connectionKind: this.connectionKind };
-    await this.store.update(
-      this.id,
-      (current) => ({ ...current, grant: NO_GRANT }),
-      (tx) => {
-        this.registry.raise(tx, { kind: "revoked", connection });
-        opts.inTx?.(tx);
-      },
-    );
-    this.enter({ tag: "unauthorized" });
-    this.reconcile(grant);
-    await this.clearCustody(grant);
-  }
-
   /** Runs in a turn. */
   async setWatchSubscribedInTurn(subscribed: boolean): Promise<void> {
     if (this.watchSubscribed === subscribed) return;
@@ -1933,7 +1809,7 @@ class ConnectionImpl implements Connection {
       this.runFaultFlow(slot, "Disconnected", this.handleDisconnected(slot, err));
       return;
     }
-    this.runFaultFlow(slot, "CredentialRejected", this.handleCredentialRejected(slot, err, source));
+    this.runFaultFlow(slot, "CredentialRejected", this.handleCredentialRejected(err, source));
   }
 
   /** Faults thrown from act.invoke or inside withTalker. The caller still gets
@@ -1941,11 +1817,7 @@ class ConnectionImpl implements Connection {
   private handleThrownFault(slot: CapabilitySlot, err: unknown, source: Epoch): void {
     if (source.dead || slot.epoch !== source) return; // see handleFault
     if (err instanceof CredentialRejected) {
-      this.runFaultFlow(
-        slot,
-        "CredentialRejected",
-        this.handleCredentialRejected(slot, err, source),
-      );
+      this.runFaultFlow(slot, "CredentialRejected", this.handleCredentialRejected(err, source));
     }
     // Any other thrown error is a plain application error — not our concern.
   }
@@ -1966,87 +1838,14 @@ class ConnectionImpl implements Connection {
     });
   }
 
-  /** Resolve the suspect grant(s) and run renew-once-then-degrade on each. */
-  private async handleCredentialRejected(
-    slot: CapabilitySlot,
-    err: CredentialRejected,
-    source: Epoch,
-  ): Promise<void> {
-    // A grant can land while this flow waits on the platform or for a turn,
-    // tearing down `source` and building a fresh epoch on a fresh credential.
-    // Every write below runs in a turn and first checks this predicate, so a
-    // superseded fault never breaks the fresh grant.
-    const stillCurrent = () => !source.dead && slot.epoch === source;
-    const targets = err.grant !== undefined ? [err.grant] : [this.descriptor.grant];
-    for (const grant of targets) {
-      // Decided in a turn; the renewal it starts is awaited outside it.
-      const started = await this.registry.inGroupTurn(this.connectionKind, async () => ({
-        renewal: await this.renewOnceOrDegradeInTurn(grant, err, stillCurrent),
-      }));
-      await started.renewal?.done;
-    }
-  }
-
-  /** Renew once, then break on the next rejection. `stillCurrent` reports
-   *  whether the faulting epoch is still the slot's live epoch; once it turns
-   *  false the flow changes nothing. */
-  private async renewOnceOrDegradeInTurn(
-    grant: GrantName,
-    cause: CredentialRejected,
-    stillCurrent: () => boolean,
-  ): Promise<Renewal | undefined> {
-    if (!stillCurrent() || !this.schemeOf(grant)) return undefined;
-    const phase = this.phase;
-    // Another report of a fault already being renewed.
-    if (phase.tag === "renewing" && phase.fault) return phase.renewal;
-    if (phase.tag !== "authorized" && phase.tag !== "renewing") {
-      await this.degradeInTurn(grant, "credential rejected with no live credential", stillCurrent);
-      return undefined;
-    }
-    // Already renewed since last grant → degrade instead of renewing again.
-    if (phase.renewedOnce) {
-      await this.degradeInTurn(grant, `credential rejected again: ${cause.message}`, stillCurrent);
-      return undefined;
-    }
-    const fault = { reason: `credential rejected: ${cause.message}`, stillCurrent };
-    if (phase.tag === "renewing") {
-      // Join the timed renewal: its answer counts as this fault's renewal.
-      this.enter({ ...phase, fault });
-      return phase.renewal;
-    }
-    return this.startRenewing(phase, fault);
-  }
-
-  /** Break the connection: save its grant degraded with `reason`, raising
-   *  broken, then relock every capability that needs it. The stored credential
-   *  is kept, inert, until a fix replaces it. Only the in-memory live
-   *  credential is dropped, so nothing can use it.
-   *
-   *  Runs in a turn, so no grant or revoke can land between the `stillCurrent`
-   *  check and the write. The store comes first, so a failed write throws
-   *  before any in-memory change, and the next rejection retries. Load runs
-   *  before any turn and passes `() => true`. */
-  private async degradeInTurn(
-    grant: GrantName,
-    reason: string,
-    stillCurrent: () => boolean,
-  ): Promise<void> {
-    if (!stillCurrent()) return;
-    const now = this.registry.now();
-    const connection = { id: this.id, connectionKind: this.connectionKind };
-    await this.store.update(
-      this.id,
-      (current) => ({ ...current, grant: brokenGrant(current.grant, reason, now) }),
-      (tx) => this.registry.raise(tx, { kind: "broken", connection, reason }),
-    );
-    this.enter({ tag: "degraded" });
-    for (const slot of this.slots.values()) {
-      if (slot.needs.includes(grant) && slot.epoch) this.teardownEpoch(slot);
-    }
-    this.log.warn("grant degraded", { connectionId: this.id, grant, reason });
-    // Clear the grant's custody artifacts: an out-of-process consumer must lose
-    // the dead token rather than keep retrying it until the guardian reconnects.
-    await this.clearCustody(grant);
+  /** A capability reports the credential it was built with rejected. The
+   *  report names that credential, so one about a credential since replaced
+   *  is dropped. */
+  private async handleCredentialRejected(err: CredentialRejected, source: Epoch): Promise<void> {
+    await this.registry.inGroupTurn(this.connectionKind, async () => {
+      if (!this.registry.holds(this)) return;
+      await this.handle({ type: "rejected", gen: source.gen, reason: err.message });
+    });
   }
 
   /** Disconnected: never touches grant state. Backoff, then rebuild the SAME
@@ -2119,40 +1918,10 @@ function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** What a platform answered a renewal. */
-type RenewAnswer =
-  | { kind: "renewed"; credential: Credential }
-  | { kind: "fix" }
-  | { kind: "threw"; error: unknown }
-  | { kind: "unavailable"; error: unknown };
-
-/** A credential rejection a capability reported: why, and whether the
- *  capability that reported it is still the live one. */
-interface Fault {
-  reason: string;
-  stillCurrent: () => boolean;
-}
-
-/** What a connection's grant is doing. `renewing` carries the renewal
- *  running for `cred`, and the fault it answers when a capability reported
- *  the credential rejected. `renewedOnce` is set once a fault has had its
- *  one renewal since the last grant. */
-type Phase =
-  | { tag: "unauthorized" }
-  | { tag: "authorized"; cred: Credential; renewedOnce: boolean }
-  | {
-      tag: "renewing";
-      cred: Credential;
-      renewedOnce: boolean;
-      renewal: Renewal;
-      fault: Fault | undefined;
-    }
-  | { tag: "degraded" }
-  | { tag: "ended" };
-
-/** A renewal of one grant: `answer` settles when the platform answers, and
- *  `done` once that answer is applied, or the renewal is cancelled. */
-interface Renewal {
+/** A renewal running beside the mailbox: `answer` settles when the platform
+ *  answers, and `done` once that answer is applied, or the renewal is
+ *  cancelled. */
+interface RenewalTask {
   answer: Promise<RenewAnswer>;
   done: Promise<void>;
   cancel: () => void;

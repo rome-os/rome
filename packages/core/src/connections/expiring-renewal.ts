@@ -11,8 +11,9 @@ const RENEWAL_WINDOW_MS = 2 * RENEWAL_INTERVAL_MS;
  * Renew expiring credentials on a timer, ahead of their expiry. The first pass
  * runs at once, so a credential expiring right after boot (or one boot couldn't
  * renew) doesn't wait a full interval. Returns a stop function for shutdown.
- * Passes never overlap: a slow pass delays the next one rather than running
- * alongside it.
+ * A pass is a message to each connection and waits for no platform: the next
+ * pass comes on time even while a renewal hangs, and a connection already
+ * renewing ignores it.
  */
 export function startExpiringCredentialRenewal(
   registry: Pick<ConnectionRegistry, "renewExpiring">,
@@ -25,7 +26,8 @@ export function startExpiringCredentialRenewal(
 
   const pass = () => {
     timer = null;
-    void registry.renewExpiring(windowMs).finally(schedule);
+    void registry.renewExpiring(windowMs);
+    schedule();
   };
   const schedule = () => {
     if (stopped) return;

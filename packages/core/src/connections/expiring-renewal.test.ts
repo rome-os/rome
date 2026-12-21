@@ -24,4 +24,17 @@ describe("startExpiringCredentialRenewal", () => {
     await rs.advanceTimersByTimeAsync(5_000);
     expect(renewExpiring).toHaveBeenCalledTimes(2);
   });
+
+  it("runs the next pass on time while a renewal of the last one still waits", async () => {
+    rs.useFakeTimers();
+    const renewExpiring = rs.fn((_withinMs: number) => new Promise<void>(() => {}));
+    const stop = startExpiringCredentialRenewal(
+      { renewExpiring },
+      { intervalMs: 1_000, windowMs: 2_000 },
+    );
+
+    await rs.advanceTimersByTimeAsync(1_000);
+    expect(renewExpiring).toHaveBeenCalledTimes(2);
+    stop();
+  });
 });

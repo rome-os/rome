@@ -208,7 +208,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
   // Rehydration detects expiry at load and renews. DrizzleConnectionsRepository reconstitutes
   // PersistedCredential.expiresAt back into a Date (the credential column is JSON, so
   // SQLite hands back an ISO string) so isExpired() sees the same shape as in-memory.
-  it("expired credential at load: renewable scheme → renewed at load", async () => {
+  it("expired credential at load: working at load, renewed by the first renewal pass", async () => {
     const { db, close } = createTestDb();
     try {
       // Build a descriptor with a renewable scheme (1 success)
@@ -227,7 +227,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       await registryA.giveGrant(connA.connectionKind, connA.id, "user", expiredCred);
       const connAId = connA.id;
 
-      // Registry B: load — should renew expired credential at load
+      // Registry B: load asks no platform; the first renewal pass renews
       const ledgerB = new DrizzleConnectionsRepository(db);
       const {
         descriptor: desc2,
@@ -241,13 +241,15 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       await registryB.load();
 
       const connB = registryB.get(connAId);
-      // After renewal at load, act should be unlocked
-      expect(connB.act).not.toBeNull();
       expect(connB.status().act).toEqual({ state: "unlocked" });
-      // scheme2 must have been called to renew
-      expect(scheme2.renewsRemaining).toBe(0); // was 1, spent 1 on renewal at load
-      // actorFactory should have one instance (built after successful renewal)
+      expect(scheme2.renewsRemaining).toBe(1);
       expect(af2.instances).toHaveLength(1);
+
+      await registryB.renewExpiring(0);
+      expect(scheme2.renewsRemaining).toBe(0);
+      expect(connB.status().act).toEqual({ state: "unlocked" });
+      // Rebuilt on the renewed credential.
+      expect(af2.instances).toHaveLength(2);
       // Suppress unused var for actorFactory (registryA side)
       void actorFactory;
     } finally {
@@ -255,9 +257,9 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
     }
   });
 
-  // A "needs-fix" scheme can't renew a past-expiry credential at load, so it degrades —
+  // A "needs-fix" scheme can't renew a past-expiry credential, so the first pass degrades it —
   // exercising the same DrizzleConnectionsRepository date reconstitution as the renewable case above.
-  it("expired credential at load: fix scheme → degraded at load", async () => {
+  it("expired credential at load: fix scheme → degraded by the first renewal pass", async () => {
     const { db, close } = createTestDb();
     try {
       // renewableAct with successCount=0 → always fix on renew
@@ -282,6 +284,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       const registryB = new ConnectionRegistry({ repository: ledgerB });
       registryB.register(desc2);
       await registryB.load();
+      await registryB.renewExpiring(0);
 
       const connB = registryB.get(connAId);
       expect(connB.act).toBeNull();
@@ -771,8 +774,8 @@ describe("custody follows grant state", () => {
   });
 
   it("clears on degrade (an expired credential that can't renew)", async () => {
-    // A pre-expired credential over a scheme that always answers "needs-fix": at
-    // load the registry renews-once → fix → degrades → custody clears.
+    // A pre-expired credential over a scheme that always answers "needs-fix":
+    // the first pass after load renews → fix → degrades → custody clears.
     const { db, close } = createTestDb();
     try {
       const { descriptor, userScheme } = makeCustodyGrant({ successCount: 0 });
@@ -797,11 +800,12 @@ describe("custody follows grant state", () => {
       });
       registryB.register(desc2);
       await registryB.load();
+      await registryB.renewExpiring(0);
 
       expect(registryB.find("fake-oauth-provider")[0].auth.grants().user).toBe("degraded");
-      // Degrade cleared custody; the boot rehydration never synced (expired).
+      // Boot rehydration synced the held credential; the degrade cleared it.
+      expect(custody2.syncs).toHaveLength(1);
       expect(custody2.clears).toBe(1);
-      expect(custody2.syncs).toHaveLength(0);
     } finally {
       close();
     }
@@ -867,6 +871,13 @@ describe("custody follows grant state", () => {
   });
 });
 
+/** Let an answer the platform just gave reach its group, then wait for the
+ *  group's turns queued before this one. */
+async function answersApplied(registry: ConnectionRegistry, kind: string): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await registry.inGroupTurn(kind, async () => {});
+}
+
 describe("a renewal waiting on the platform holds up nothing", () => {
   function slowRenewal() {
     const { ledger, close } = makeLedger();
@@ -905,6 +916,7 @@ describe("a renewal waiting on the platform holds up nothing", () => {
       await registry.remove(conn.id);
       finish();
       await renewal;
+      await answersApplied(registry, conn.connectionKind);
       expect(custody.syncs.map((sync) => sync.material)).not.toContainEqual({
         accessToken: "renewed-token",
       });
@@ -926,6 +938,73 @@ describe("a renewal waiting on the platform holds up nothing", () => {
       await renewal;
     } finally {
       finish();
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("finishes a renewal pass while a credential that is not due waits on its fault's renewal", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    let renewals = 0;
+    let talker: ReturnType<typeof makeFakeTalker> | undefined;
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      auth: {
+        ...descriptor.auth,
+        renew: () => {
+          renewals += 1;
+          return new Promise<Credential>(() => {});
+        },
+      },
+      capabilities: {
+        talker: {
+          build(cred) {
+            talker = makeFakeTalker(cred);
+            return talker;
+          },
+        },
+      },
+    });
+    try {
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+        material: { accessToken: "old-token" },
+        expiresAt: "never",
+      });
+      talker?.state.fault?.(new CredentialRejected());
+      await rs.waitFor(() => expect(renewals).toBe(1));
+      await registry.renewExpiring(60_000);
+    } finally {
+      await registry.stopAll();
+      close();
+    }
+  });
+
+  it("gives a grant whose credential already expired without asking the platform", async () => {
+    const { ledger, close } = makeLedger();
+    const { descriptor } = makeCustodyGrant();
+    let renewals = 0;
+    const registry = new ConnectionRegistry({ repository: ledger });
+    registry.register({
+      ...descriptor,
+      auth: {
+        ...descriptor.auth,
+        renew: () => {
+          renewals += 1;
+          return new Promise<Credential>(() => {});
+        },
+      },
+    });
+    try {
+      const conn = await registry.giveGrant("fake-oauth-provider", undefined, "user", {
+        material: { accessToken: "expired-token" },
+        expiresAt: new Date(Date.now() - 1_000),
+      });
+      expect(conn.auth.grants().user).toBe("authorized");
+      expect(renewals).toBe(0);
+    } finally {
       await registry.stopAll();
       close();
     }
@@ -1112,6 +1191,7 @@ describe("a renewal waiting on the platform holds up nothing", () => {
       await registry.stopAll();
       finish();
       await renewal;
+      await answersApplied(registry, conn.connectionKind);
       const held = await ledger.grantOf(conn.id);
       expect(held?.credential?.material).toEqual({
         kind: "inline",
@@ -1133,6 +1213,7 @@ describe("a renewal waiting on the platform holds up nothing", () => {
       });
       finish();
       await renewal;
+      await answersApplied(registry, conn.connectionKind);
       const held = await ledger.grantOf(conn.id);
       expect(held?.credential?.material).toEqual({
         kind: "inline",
@@ -1464,7 +1545,7 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  it("keeps a connection whose access it took back broken and stopped when the delete fails", async () => {
+  it("keeps the connection as it was when the delete fails after taking access back", async () => {
     const { ledger, close } = makeLedger();
     const { descriptor, userCredential } = makeCustodyGrant();
     let builds = 0;
@@ -1495,10 +1576,11 @@ describe("disconnect takes back access at the platform", () => {
 
       await expect(registry.disconnect(conn.id)).rejects.toThrow("disk full");
 
-      // The platform no longer honours the credential, so nothing uses it.
-      expect(builds).toBe(1);
-      expect(conn.isUnlocked("chat")).toBe(false);
-      expect(conn.auth.grants().user).not.toBe("authorized");
+      // Nothing was saved, so nothing changed: the capability starts again,
+      // and its first use, refused by the platform, breaks the grant.
+      expect(registry.find("fake-oauth-provider")).toHaveLength(1);
+      expect(conn.auth.grants().user).toBe("authorized");
+      expect(builds).toBe(2);
       // The guardian can disconnect again.
       ledger.remove = remove;
       await registry.disconnect(conn.id);
