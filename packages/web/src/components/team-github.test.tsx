@@ -70,11 +70,12 @@ describe("GitHubPanel", () => {
     expect(screen.queryByRole("button", { name: "Keep my name off commits" })).toBeNull();
   });
 
-  it("shows nothing for the guardian, or on a Rome that cannot check GitHub", () => {
+  it("hides the panel for the guardian but keeps opt-out without a callback", () => {
     const guardian = render(wrap(<GitHubPanel github={{ member: false }} />));
     expect(guardian.container.textContent).toBe("");
     cleanup();
-    const off = render(wrap(<GitHubPanel github={member({ available: false })} />));
-    expect(off.container.textContent).toBe("");
+    render(wrap(<GitHubPanel github={member({ available: false })} />));
+    expect(screen.getByRole("button", { name: "Keep my name off commits" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Put my GitHub name on commits" })).toBeNull();
   });
 });

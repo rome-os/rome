@@ -37,13 +37,6 @@ export type TeamGitHub =
       account: GitHubAccountSeen | null;
     };
 
-/** Taking an account off needs no callback from GitHub. */
-export function showTeamGitHub(
-  github: TeamGitHub | undefined,
-): github is Extract<TeamGitHub, { member: true }> {
-  return !!github?.member && (github.available || github.account !== null);
-}
-
 const BASE = "/api/team/github";
 export const TEAM_GITHUB_QUERY_KEY = ["team-github"] as const;
 
@@ -116,7 +109,7 @@ export function GitHubPanel({ github }: { github: TeamGitHub | undefined }) {
     }
   }
 
-  if (!showTeamGitHub(github)) return null;
+  if (!github?.member) return null;
   const account = github.account;
   let actions: ReactNode;
   if (account) {
@@ -142,13 +135,15 @@ export function GitHubPanel({ github }: { github: TeamGitHub | undefined }) {
   } else {
     actions = (
       <>
-        <IconButton
-          size="sm"
-          label={t("team.github.connect")}
-          icon={<Link2 />}
-          disabled={busy}
-          onClick={() => void connect()}
-        />
+        {github.available && (
+          <IconButton
+            size="sm"
+            label={t("team.github.connect")}
+            icon={<Link2 />}
+            disabled={busy}
+            onClick={() => void connect()}
+          />
+        )}
         {github.choice === "undecided" && (
           <IconButton
             size="sm"

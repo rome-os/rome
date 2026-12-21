@@ -157,6 +157,19 @@ describe("startup restart continuation", () => {
       turnId: "chat-turn",
       state: "consumed",
     });
+    await db.db.insert(sessions).values({
+      id: "chat-runtime",
+      agentName: "assistant:coder",
+      chatId: "chat",
+      createdAt: new Date(),
+      lastActiveAt: new Date(),
+      status: "active",
+    });
+    expect(repo.getRuntimeTurnPromptSenders("chat-runtime", "chat-turn").sort()).toEqual([
+      "guardian",
+      "visitor:acct-v",
+    ]);
+    expect(repo.getRuntimeTurnPromptSenders("other-runtime", "chat-turn")).toEqual([]);
     expect(repo.getTurnPromptSenders({ sessionId: "chat", turnId: "chat-turn" }).sort()).toEqual([
       "guardian",
       "visitor:acct-v",

@@ -18,6 +18,8 @@ export interface CommitCreditToolDeps {
   choices: Pick<CommitCreditChoices, "markAsked" | "declined">;
   /** People who sent this turn's inputs, not the whole team. */
   participants: () => Promise<string[]>;
+  /** A linked login can stand in for a missing display name. */
+  loginOf: (personId: string) => Promise<string | null>;
   /** The name Rome knows a person by, or null. */
   nameOf: (personId: string) => Promise<string | null>;
   /** This Rome's own origin, or null. */
@@ -63,12 +65,14 @@ function askCard(url: string | null) {
 /** How the agent asks the member, where the turn is. */
 function askWords(deps: CommitCreditToolDeps): string {
   const origin = deps.origin();
-  const url = origin ? new URL(TEAM_SETTINGS_PATH, origin).toString() : null;
+  if (!origin)
+    return " Tell them once that they can keep their name off pull requests in Settings → Team.";
+  const url = new URL(TEAM_SETTINGS_PATH, origin).toString();
   if (deps.widgets === "card") {
-    const card = askCard(url?.startsWith("https://") ? url : null);
+    const card = askCard(url.startsWith("https://") ? url : null);
     return ` This is the first time: show them this card once with show_card, as it is: ${JSON.stringify(card)}`;
   }
-  if (deps.threadContext()?.threadType === "private" && url) {
+  if (deps.threadContext()?.threadType === "private") {
     return ` This is the first time: tell them once, in a sentence, that commits you make for them are signed by Rome until they connect their GitHub account at ${url}.`;
   }
   return " This is the first time: tell them once, in a sentence, that commits you make for them are signed by Rome until they connect their GitHub account in Rome, under Settings → Team. Post no link: this chat is not theirs alone.";
@@ -94,7 +98,21 @@ export function commitCreditTools(deps: CommitCreditToolDeps): RomeTool[] {
   ];
 }
 
+/** Dashboard chat labels can be login emails. Never ask the model to guess a name. */
+function publicName(name: string | null): string | null {
+  const value = name?.trim();
+  return value && !/[@\r\n]/.test(value) ? value : null;
+}
+
 async function answer(author: CommitAuthor, deps: CommitCreditToolDeps): Promise<string> {
+  // Someone may have opted out since this turn started.
+  if (
+    author.kind !== "guardian" &&
+    author.personId &&
+    (await deps.choices.declined(author.personId))
+  ) {
+    return 'In a pull request, write only "Requested through Rome." Do not name or assign anyone.';
+  }
   switch (author.kind) {
     case "guardian":
       return "Commits in this turn carry this Rome's own git identity. Write nothing about who asked in a pull request.";
@@ -107,7 +125,7 @@ async function answer(author: CommitAuthor, deps: CommitCreditToolDeps): Promise
         const names: string[] = [];
         for (const id of new Set(await deps.participants())) {
           if (await deps.choices.declined(id)) continue;
-          const name = await deps.nameOf(id);
+          const name = publicName(await deps.nameOf(id)) ?? publicName(await deps.loginOf(id));
           if (name) names.push(name);
         }
         const line = names.length
@@ -115,19 +133,12 @@ async function answer(author: CommitAuthor, deps: CommitCreditToolDeps): Promise
           : "Requested through Rome.";
         return `Commits in this turn name Rome as author: the turn holds several people's messages. ${ROME_IS_AUTHOR} In a pull request, write only ${JSON.stringify(line)} for attribution. Do not add any other names.`;
       }
-      // A member who keeps their name off commits is named nowhere.
-      if (author.why === "declined") {
-        return `Commits in this turn name Rome as author: the person who asked keeps their name off commits. ${ROME_IS_AUTHOR} In a pull request, write "Requested through Rome." in its description, and name no one.`;
-      }
-      const name = author.personId ? await deps.nameOf(author.personId) : null;
-      const who = name ?? "the person who asked, by the name the chat shows";
-      const why =
-        author.why === "undecided"
-          ? "the person who asked has not connected their GitHub account"
-          : "the person who asked has no GitHub account on this Rome";
-      const base = `Commits in this turn name Rome as author: ${why}. ${ROME_IS_AUTHOR} In a pull request, write "Requested by ${who} through Rome." in its description.`;
-      if (author.why !== "undecided" || !author.personId) return base;
-      const asked = await deps.choices.markAsked(author.personId);
+      const undecided = author.why === "undecided" && author.personId;
+      const name = undecided ? publicName(await deps.nameOf(undecided)) : null;
+      const line = name ? `Requested by ${name} through Rome.` : "Requested through Rome.";
+      const base = `Commits in this turn name Rome as author. ${ROME_IS_AUTHOR} In a pull request, write only ${JSON.stringify(line)} for attribution. Do not infer names from the chat.`;
+      if (!undecided) return base;
+      const asked = await deps.choices.markAsked(undecided);
       return asked ? base : base + askWords(deps);
     }
   }

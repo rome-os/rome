@@ -1719,9 +1719,9 @@ async function main() {
       )?.email;
       return email ? ((await visitorPerson(db, email))?.id ?? null) : null;
     },
-    participants: async (sessionId, turnId) => {
+    participants: async (runtimeSessionId, turnId) => {
       const people: string[] = [];
-      for (const sender of webchatRepo.getTurnPromptSenders({ sessionId, turnId })) {
+      for (const sender of webchatRepo.getRuntimeTurnPromptSenders(runtimeSessionId, turnId)) {
         const actor = await actorOfOwner(db, sender);
         const id = actor && (await sessionPerson(db, actor));
         if (id) people.push(id);

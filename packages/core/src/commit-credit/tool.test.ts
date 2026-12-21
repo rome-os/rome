@@ -17,6 +17,7 @@ async function call(author: CommitAuthor, overrides: Partial<Deps> = {}) {
         return before;
       },
     },
+    loginOf: async () => null,
     nameOf: async () => "Mei",
     origin: () => "https://lab.romeos.cc",
     widgets: "card",
@@ -54,6 +55,24 @@ describe("commit_credit", () => {
     expect(second).not.toContain("show_card");
   });
 
+  it("never falls back to a login email or an unknown chat name", async () => {
+    for (const name of [null, "   ", "member@example.com", "Member <member@example.com>"]) {
+      const { first } = await call(undecided, { nameOf: async () => name });
+      expect(first).toContain('"Requested through Rome."');
+      expect(first).not.toContain("@example.com");
+      expect(first).toContain("show_card");
+    }
+    const { first } = await call({ kind: "rome", why: "no_person" });
+    expect(first).toContain('"Requested through Rome."');
+    expect(first).not.toContain("Mei");
+  });
+
+  it("offers only the opt-out when GitHub cannot call back", async () => {
+    const { first } = await call(undecided, { origin: () => null });
+    expect(first).toContain("Settings → Team");
+    expect(first).not.toContain("connect");
+  });
+
   it("gives the link in a chat that is the member's alone, and none in a group", async () => {
     const own = await call(undecided, { widgets: "plain_text" });
     expect(own.first).toContain("https://lab.romeos.cc/settings/team");
@@ -73,11 +92,31 @@ describe("commit_credit", () => {
     expect(first).not.toContain("first time");
   });
 
+  it("honors a member opting out after the turn started", async () => {
+    const { first } = await call(undecided, {
+      choices: { markAsked: async () => false, declined: async () => true },
+    });
+    expect(first).toContain('"Requested through Rome."');
+    expect(first).not.toContain("Mei");
+  });
+
+  it("can credit a linked member in a group without a display name", async () => {
+    const { first } = await call(
+      { kind: "rome", why: "several_people" },
+      {
+        participants: async () => ["mei", "bob"],
+        nameOf: async () => null,
+        loginOf: async (id) => (id === "mei" ? "octocat" : null),
+      },
+    );
+    expect(first).toContain('"Requested by octocat through Rome."');
+  });
+
   it("names only participants who did not decline, including unlinked members", async () => {
     const { first } = await call(
       { kind: "rome", why: "several_people" },
       {
-        participants: async () => ["mei", "bob", "tao", "bob"],
+        participants: async () => ["mei", "bob", "tao", "bob", "member@example.com"],
         choices: { markAsked: async () => false, declined: async (id) => id === "mei" },
         nameOf: async (id) => id,
       },

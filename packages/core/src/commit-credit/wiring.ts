@@ -146,6 +146,7 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
           const turnId = context.getTurnId();
           return turnId ? deps.participants(context.sessionId, turnId) : [];
         },
+        loginOf: async (id) => (await deps.accounts.of(id))?.login ?? null,
         nameOf: deps.nameOf,
         origin: deps.origin,
         widgets: context.widgets,
