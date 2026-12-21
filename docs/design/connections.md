@@ -12,7 +12,9 @@ The guardian **connects** an **account** by picking a **kind** of connection and
 
 **Can the guardian stop Rome using a connection without ending it?** The guardian **disables** a connection and **enables** it again. Today only a device connection can be disabled, through Live access. A disabled connection keeps its access and is not used, and its state does not matter until it is enabled.
 
-Once the guardian connects a new account, Rome posts what its kind declares, by one rule wherever it was connected from: the kind's **suggestion** as a card when it can be turned on, else its **intro** as a message, else nothing. Each goes to the Concierge chat Connect was pressed in, else the main chat of the person who pressed it, and only once per person and account.
+When someone connects a new Gmail or Outlook account, Rome automatically turns on mail alerts for that person alone if the subscription succeeds. Rome sends a message instead of a card. The [mail connection rules](../architecture/concierge-briefs.md#connection-lifecycle) cover retries and reconnections.
+
+For other kinds, Rome shows the **suggestion** card if the person can turn it on. Otherwise Rome sends the **intro** if the kind has one. Rome posts once per person and account in the Concierge chat where the person pressed Connect, or in their main chat otherwise.
 
 Through a working connection Rome hears each **message** that the platform delivers and each **command** that someone runs. Rome sends as the account, and it can send a **private message** to one person. Where the kind allows, Rome also acts on the external system, or **watches** it: the connection reports each **event** at a **source** to the **followers** of that source.
 
@@ -48,7 +50,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Private message | What a connection delivers to one account in a chat so that no other account can read it, such as Slack's "Only visible to you" message. |
 | Watch | What a connection lets Rome hear from an external system without asking, such as a new mail from a person. |
 | Source | One place that can be watched through a connection, such as a mailbox. |
-| Suggestion | The one thing a kind suggests turning on once an account of it is connected: following it, such as Gmail's inbox, or a task that runs each day, such as a health summary. Rome shows it once, as a card in the Concierge chat, and a press turns it on without asking the model. The card lists no examples: its note may name one thing to say once it is on. A device declares its capabilities' suggestions in its report. |
+| Suggestion | A follow or a scheduled task that a kind offers when someone connects an account. For example, a person can turn on a daily health summary with one press on a card, without asking the model. The card lists no examples. Its note may name one thing to say once the task runs. A device declares its capabilities' suggestions in its report. |
 | Intro | Two or three things the guardian can say once an account of a kind is connected, each one Rome can do today. Rome sends them as a message of its own, once per account, when no suggestion card shows. |
 | About | What a kind lets the agent do, one line each, as the kind's page shows it, with a note on how the access is given and taken back where the kind has one, such as Gmail's "Rome never changes, labels or deletes your mail". A bot's lines name its account once the account is known. Core writes it in the reader's language: the one the request's `Accept-Language` names, else the guardian's language, else English. |
 | Event | One thing that happened at a source, in the same shape for every service: who, what, a link, a short excerpt, whether the guardian did it, and how it is addressed to the guardian. |
