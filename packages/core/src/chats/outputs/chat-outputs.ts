@@ -603,6 +603,17 @@ export class ChatOutputs {
     }
   }
 
+  /**
+   * Whether the file at `path` differs from a link's copy (`differsFromCopy`),
+   * hashing it again only once it was written to, as the outputs list does.
+   */
+  changedSinceCopy(
+    path: string,
+    copy: { size: number | null; sourceHash: string | null },
+  ): Promise<boolean> {
+    return differsFromCopy(path, copy, (file, info) => this.hashOf(file, info));
+  }
+
   /** Whether the file at `served` differs from the copy `link` opens (`differsFromCopy`). */
   private async changedSince(served: string | null, link: OutputLiveLink): Promise<boolean> {
     if (!served) return false;

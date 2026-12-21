@@ -205,14 +205,17 @@ describe("FileBrowserPage singleFile", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
   });
 
-  it("saves an edited file before an entry that needs it saved, and runs it only once saved", async () => {
+  it("leaves out an entry that needs the file saved while it has unsaved edits", async () => {
     stubApi();
     const shared = rs.fn();
     let api: ReturnType<typeof useFileBrowserStoreApi> | null = null;
     const useHostActions: HostFileActions = () => {
       api = useFileBrowserStoreApi();
       return {
-        actions: [{ key: "share", label: "Share", icon: null, needsSaved: true, onSelect: shared }],
+        actions: [
+          { key: "share", label: "Share", icon: null, needsSaved: true, onSelect: shared },
+          { key: "stop", label: "Stop sharing", icon: null, onSelect: () => {} },
+        ],
       };
     };
     renderBrowser(false, undefined, useHostActions);
@@ -220,24 +223,28 @@ describe("FileBrowserPage singleFile", () => {
     const menu = await screen.findByRole("button", { name: "Actions for notes.md" });
     if (!api) throw new Error("no store");
     const store: NonNullable<typeof api> = api;
-    // Unsaved: Share saves the editor's text first, then runs.
+    const entries = async () => {
+      await user.click(menu);
+      const labels = menuItems();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      return labels;
+    };
+    // Unsaved edits, then a save under way: no Share, and nothing is saved for it.
     store.setState((state) => ({ file: { ...state.file, content: "# Notes, edited" } }));
-    await user.click(menu);
-    await user.click(screen.getByRole("menuitem", { name: "Share" }));
-    await waitFor(() => expect(shared).toHaveBeenCalledTimes(1));
+    expect(await entries()).toEqual(["Edit", "Copy path", "Download", "Stop sharing", "History"]);
+    store.setState((state) => ({
+      file: { ...state.file, content: state.file.lastDiskContent, saving: true },
+    }));
+    expect(await entries()).not.toContain("Share");
     const puts = (
       fetch as unknown as { mock: { calls: [RequestInfo | URL, RequestInit?][] } }
     ).mock.calls.filter(([, init]) => init?.method === "PUT");
-    expect(JSON.parse(String(puts.at(-1)?.[1]?.body))).toMatchObject({
-      content: "# Notes, edited",
-    });
-    // A save that does not go through: Share does not run.
-    store.setState((state) => ({
-      file: { ...state.file, content: "# Notes, again", saveFile: async () => {} },
-    }));
+    expect(puts).toHaveLength(0);
+    // Saved: Share is back and runs as it is.
+    store.setState((state) => ({ file: { ...state.file, saving: false } }));
     await user.click(menu);
     await user.click(screen.getByRole("menuitem", { name: "Share" }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(shared).toHaveBeenCalledTimes(1);
   });
 

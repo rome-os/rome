@@ -24,7 +24,7 @@ export type FileAction = {
   icon: ReactNode;
   /**
    * It acts on the file as saved, as a share link's copy does, so a host
-   * editing the file saves it first and runs it only once it saved.
+   * editing the file leaves it out while the file has unsaved edits.
    */
   needsSaved?: boolean;
 } & ({ onSelect: () => void } | { href: string; download?: string; newTab?: boolean });

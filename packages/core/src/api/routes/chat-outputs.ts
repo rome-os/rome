@@ -20,7 +20,6 @@ import {
   THUMBNAIL_IMAGE_TYPES,
 } from "../../assets/thumbnails.js";
 import { describeFile, parseRangeHeader } from "../../lib/file-browser-server.js";
-import { differsFromCopy } from "../../lib/file-hash.js";
 import { type FileShareOutcome, parseSharedFile, shareFile } from "../../webchat/shared-files.js";
 import { resolveWebchatProjectPath } from "../../webchat/projects.js";
 import { isChatOnConnection, ownerOf } from "../../webchat/owner.js";
@@ -329,7 +328,7 @@ export function chatOutputsRoutes(
               url: `/share/${live.id}`,
               stale:
                 source.refused === undefined && copy !== null
-                  ? await differsFromCopy(source.path, copy)
+                  ? await outputs.changedSinceCopy(source.path, copy)
                   : false,
             }
           : null,

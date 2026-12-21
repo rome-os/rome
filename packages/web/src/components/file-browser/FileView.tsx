@@ -161,27 +161,12 @@ export function useFileViewHeaderParts(
       },
     );
   }
-  // An entry that acts on the file as saved, such as Share, saves an edited
-  // file first and runs only once it saved, so it never reads the disk's
-  // older bytes while the editor shows newer ones.
-  actions.push(
-    ...hostActions.map((action): FileAction => {
-      if (!action.needsSaved || !("onSelect" in action)) return action;
-      return {
-        ...action,
-        onSelect: () =>
-          void (async () => {
-            const file = store.getState().file;
-            await file._manualSaveInFlight;
-            if (store.getState().file.content !== store.getState().file.lastDiskContent) {
-              await store.getState().file.saveFile();
-            }
-            const after = store.getState().file;
-            if (after.content === after.lastDiskContent) action.onSelect();
-          })(),
-      };
-    }),
-  );
+  // An entry that acts on the file as saved, such as Share, waits for Save
+  // while the editor holds edits the disk does not, or a save is under way:
+  // it never saves on the owner's behalf, and never copies older bytes than
+  // the editor shows.
+  const unsaved = editable && (saving || content !== lastDiskContent);
+  actions.push(...hostActions.filter((action) => !(unsaved && action.needsSaved)));
   if (selectedPath) {
     actions.push({
       key: "history",
