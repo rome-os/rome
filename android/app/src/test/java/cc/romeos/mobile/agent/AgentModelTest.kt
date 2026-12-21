@@ -125,6 +125,8 @@ class AgentModelTest {
         val (pictures, start) = Outputs.gallery(rows[4], rows, origin, 34)!!
         assertEquals(1, start)
         assertEquals(listOf("hotel.jpg", "map.png", "kitchen.webp"), pictures.map { it.name })
+        // Each page shows its file's name at the top, as a file's sheet writes it.
+        assertEquals(listOf("Hotel.jpg", "Map.png", "Kitchen.webp"), pictures.map { it.title })
         assertEquals("/api/chat/sessions/c1/outputs/b/content", pictures[0].link)
         // The row's thumbnail shows while the original loads; without one, the original itself.
         assertEquals("$origin/api/chat/sessions/c1/outputs/b/thumbnail?w=${Outputs.THUMB_WIDTH}", pictures[0].thumb)

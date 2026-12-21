@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -36,6 +37,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -80,6 +82,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -164,7 +167,8 @@ private data class PageState(val drawn: Boolean, val largeSize: Long?)
 
 /**
  * The pictures of one message, full screen on black: pinch or double-tap to zoom,
- * swipe sideways between them, swipe down or Back to close, share at the top.
+ * swipe sideways between them, swipe down or Back to close, share at the top. A file's
+ * picture, such as an output's, shows its name between the two (`Picture.title`).
  * A diagram keeps the code block's fill it was drawn on instead of black, as on iOS.
  * A large still picture of the instance's shows at `Pictures.VIEWER_WIDTH` first,
  * with a button that loads its original; sharing always takes the original.
@@ -272,7 +276,13 @@ internal fun PictureViewer(pictures: List<Picture>, start: Int, download: FilePr
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     ViewerButton(RomeIcons.Close, stringResource(R.string.close), onClose)
-                    Spacer(Modifier.weight(1f))
+                    // A file's name, as its sheet shows it; it follows the page a swipe turns to.
+                    val title = pictures.getOrNull(current)?.title
+                    if (title != null) {
+                        Box(Modifier.weight(1f).padding(horizontal = 12.dp)) { ViewerTitle(title) }
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
                     if (sharing == current) {
                         Surface(shape = CircleShape, color = ButtonFill, modifier = Modifier.size(44.dp)) {
                             Box(contentAlignment = Alignment.Center) {
@@ -281,6 +291,9 @@ internal fun PictureViewer(pictures: List<Picture>, start: Int, download: FilePr
                         }
                     } else if (page?.drawn == true || download != null) {
                         ViewerButton(RomeIcons.Share, stringResource(R.string.share)) { share(current) }
+                    } else {
+                        // Share's place, so a long name does not shorten when it comes.
+                        Spacer(Modifier.size(44.dp))
                     }
                 }
                 Column(
@@ -330,6 +343,19 @@ private fun ViewerButton(icon: ImageVector, label: String, onClick: () -> Unit) 
     Surface(onClick = onClick, shape = CircleShape, color = ButtonFill, modifier = Modifier.size(44.dp)) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
+        }
+    }
+}
+
+/**
+ * A file's name at the viewer's top: the type and one line a file's sheet titles it with,
+ * on the buttons' fill so a light picture under it cannot wash it out.
+ */
+@Composable
+private fun ViewerTitle(text: String) {
+    Surface(shape = CircleShape, color = ButtonFill) {
+        Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+            Text(text, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         }
     }
 }
