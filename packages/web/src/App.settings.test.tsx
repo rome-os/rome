@@ -283,7 +283,7 @@ function startedAccountSetup() {
   });
 }
 
-async function startAddAccount(start: Response | Promise<Response>) {
+async function startAddAccount(start: Response | Promise<Response>, poll?: () => Response) {
   const cancel = rs.fn();
   const platformPage = rs.spyOn(window, "open").mockReturnValue({} as Window);
   const { fetch } = openPhoneSettings("/settings/general?romePrerender=1", {
@@ -296,6 +296,7 @@ async function startAddAccount(start: Response | Promise<Response>) {
         });
       }
       if (url.endsWith("/start")) return start;
+      if (url === "/api/setups/new-account") return poll?.();
       if (url === "/api/setups/new-account/cancel") {
         cancel(screen.getByLabelText("Dashboard location").textContent);
         return Response.json({ state: { status: "cancelled" } });
@@ -337,6 +338,23 @@ it.each(["web", "host"])("cancels a waiting add-account setup on %s dismissal", 
   );
   expect(screen.queryByLabelText("Main Chat")).toBeNull();
   expect(fetch).not.toHaveBeenCalledWith("/api/chat/sessions/concierge/read", expect.anything());
+});
+
+it("cancels the active add-account setup after a transient poll fails", async () => {
+  const polled = Promise.withResolvers<void>();
+  const { fetch, platformPage } = await startAddAccount(startedAccountSetup(), () => {
+    polled.resolve();
+    return new Response(null, { status: 503 });
+  });
+  await waitFor(() => expect(platformPage).toHaveBeenCalledWith(platformUrl, "_blank"));
+  await act(async () => polled.promise);
+  expect(fetch).toHaveBeenCalledWith("/api/setups/new-account");
+
+  act(() => window.dispatchEvent(new Event("rome:host-close-settings")));
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/setups/new-account/cancel",
+    expect.objectContaining({ method: "POST", keepalive: true }),
+  );
 });
 
 it.each([

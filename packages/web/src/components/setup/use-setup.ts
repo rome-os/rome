@@ -8,8 +8,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   cancelSetup,
-  getSetupState,
   isTerminalSetup,
+  readSetupState,
   startSetup,
   startSetupAt,
   submitSetupInput,
@@ -201,10 +201,11 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
     if (state && state.status !== "presenting" && state.status !== "awaiting-redirect") return;
     let cancelled = false;
     const tick = async (): Promise<void> => {
-      const next = await getSetupState(cid);
+      const next = await readSetupState(cid);
       // A restart or reset since this cid was adopted makes its answer stale.
-      if (cancelled || cidGenerationRef.current !== generationRef.current) return;
-      if (!next) {
+      if (cancelled || cidGenerationRef.current !== generationRef.current || next === undefined)
+        return;
+      if (next === null) {
         // The setup is gone (e.g. a server restart lost the in-memory session):
         // drop the stale state so the card can offer a fresh start.
         reset();

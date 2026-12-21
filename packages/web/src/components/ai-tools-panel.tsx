@@ -823,6 +823,7 @@ export function AiToolsPanel({
   const [savingAnthropicProvider, setSavingAnthropicProvider] = useState(false);
   const [anthropicProviderMessage, setAnthropicProviderMessage] = useState("");
   const [loadingStatus, setLoadingStatus] = useState(true);
+  const [statusRefreshFailed, setStatusRefreshFailed] = useState(false);
   const prerendering = useSettingsPrerender();
   const refreshDefaultOnReveal = useRef(prerendering);
   const retryStatusOnReveal = useRef(prerendering);
@@ -877,7 +878,13 @@ export function AiToolsPanel({
   // `shared` takes a read made a moment ago, such as the chat card's probe
   // just before it mounted this panel; every other read asks the instance.
   const fetchStatus = useCallback(
-    async ({ shared = false }: { shared?: boolean } = {}) => {
+    async ({
+      shared = false,
+      reportFailure = false,
+    }: {
+      shared?: boolean;
+      reportFailure?: boolean;
+    } = {}) => {
       const request = ++statusRequest.current;
       setLoadingStatus(true);
       try {
@@ -892,6 +899,7 @@ export function AiToolsPanel({
           ...(data.codex ? { codex: data.codex } : {}),
         });
         setStatusLoaded(true);
+        setStatusRefreshFailed(false);
         // A sign-in or sign-out changes which providers can be the default.
         void invalidateDefaultProvider();
         setConfiguredAnthropicProvider((current) => {
@@ -908,7 +916,7 @@ export function AiToolsPanel({
           return next;
         });
       } catch {
-        /* ignore */
+        if (reportFailure && request === statusRequest.current) setStatusRefreshFailed(true);
       } finally {
         if (request === statusRequest.current) setLoadingStatus(false);
       }
@@ -929,7 +937,7 @@ export function AiToolsPanel({
   }, [fetchStatus, fetchAnthropicProviders, fetchRomeCredits, fetchesRomeCredits]);
 
   useEffect(() => {
-    const refresh = () => void fetchStatus();
+    const refresh = () => void fetchStatus({ reportFailure: true });
     window.addEventListener("rome:ai-tools-changed", refresh);
     return () => window.removeEventListener("rome:ai-tools-changed", refresh);
   }, [fetchStatus]);
@@ -1285,6 +1293,22 @@ export function AiToolsPanel({
       <PanelSection>
         {showHeader && <DefaultProviderNote state={defaultProvider} />}
         <div className="flex flex-col gap-3">
+          {statusRefreshFailed && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-ui text-destructive">
+                {t("aiTools.refreshFailed")}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={loadingStatus}
+                onClick={() => void fetchStatus({ reportFailure: true })}
+              >
+                {t("page.retry")}
+              </Button>
+            </div>
+          )}
           {showRomeCredits && romeCredits && statusLoaded && noAccountLoggedIn && (
             <div className="overflow-hidden rounded-12 border border-border bg-surface py-2">
               <RomeCreditsRow

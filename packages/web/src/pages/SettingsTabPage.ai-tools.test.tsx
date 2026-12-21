@@ -67,7 +67,10 @@ describe("AI Tools refresh", () => {
     expect(reads).toBe(failed ? 2 : 1);
   });
 
-  it("updates an open prepared General page when a native logout finishes", async () => {
+  it.each([
+    false,
+    true,
+  ])("updates open prepared General after native logout with a failed refresh=%s", async (failed) => {
     preparePhoneSettings();
     const logout = Promise.withResolvers<void>();
     let loggedIn = true;
@@ -79,6 +82,7 @@ describe("AI Tools refresh", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       if (String(input) !== "/api/ai-tools/status") return ok({});
       statusReads += 1;
+      if (failed && statusReads === 2) return new Response(null, { status: 503 });
       return ok({ codex: { loggedIn, authMode: "chatgpt" } });
     });
     render(<AiToolsPanel />);
@@ -91,8 +95,15 @@ describe("AI Tools refresh", () => {
       await completed;
     });
 
+    if (failed) {
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Could not refresh AI tools. Please try again.",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    }
     expect(screen.queryByText("Connected")).toBeNull();
-    expect(statusReads).toBe(2);
+    expect(statusReads).toBe(failed ? 3 : 2);
   });
 
   it.each([
