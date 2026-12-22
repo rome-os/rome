@@ -13,12 +13,12 @@
 // The `app` grant comes from the Feishu setup, which probes the pasted app
 // id and secret before it saves them.
 //
-// Fault mapping: a tenant-access-token auth failure
-// (`isFeishuAuthError`) is a CredentialRejected{ grant: "app" }; every other
-// long-connection terminal error is a Disconnected. A bad-credential
-// `channel.connect()` at start rejects out of `adapter.start()`, routed the same
-// way; ongoing `error` events route through the adapter's `onFault` seam.
+// Fault mapping: the running connection is one Effect, which ends by failing:
+// when it cannot open, or once Feishu reports an error. A tenant-access-token
+// auth failure (`isFeishuAuthError`) is a CredentialRejected{ grant: "app" };
+// every other failure is a Disconnected. Stopping the Talker interrupts it.
 
+import { Cause, Data, Effect, Exit, Fiber } from "effect";
 import type {
   CardActionEvent,
   Domain,
@@ -29,12 +29,15 @@ import {
   type CreateLarkChannel,
   createLarkChannel,
   FeishuAdapter,
+  feishuFault,
   type FeishuConfig,
   isFeishuAuthError,
+  type FeishuFault,
 } from "./feishu.js";
 import { z } from "zod";
 import { createFeishuActor, FEISHU_OPERATIONS } from "./actor.js";
 import { feishuAppAccessGuidance } from "./documents.js";
+import { feishuRuntime } from "./run.js";
 import type { FeishuDocumentRequest, FeishuRequest } from "./transport.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { pasted } from "../../schemes.js";
@@ -160,6 +163,21 @@ export interface FeishuPendingMaterial {
   domain: "feishu" | "lark";
 }
 
+/** A setup step that did not work, for the reason in `message`, in words the
+ *  guardian can read. */
+export class FeishuSetupFailed extends Data.TaggedError("FeishuSetupFailed")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+/** `cause` as a setup step's failure, in the SDK's own words. */
+function setupFailure(cause: unknown): FeishuSetupFailed {
+  // The SDK rejects with `{ description }` shapes too.
+  const said = cause as { description?: unknown; message?: unknown } | null;
+  const message = String(said?.description ?? said?.message ?? cause);
+  return new FeishuSetupFailed({ message, cause });
+}
+
 /** A QR handed to the setup while the SDK's registerApp flow waits for the
  *  guardian's scan. `qrDataUrl` may be null when encoding failed — the `url`
  *  link alone stays semantically complete. */
@@ -172,24 +190,24 @@ export interface FeishuAgentReadyQr {
 /** The seams the Feishu setup coroutine runs against. Production defaults hit
  *  the Feishu/Lark SDK; tests inject fakes. */
 export interface FeishuSetupDeps {
-  /** Probe-validate pasted credentials (mint a tenant access token). Throws
-   *  with a guardian-readable message when the pair is refused. */
-  probeCredentials: (material: FeishuPendingMaterial, signal?: AbortSignal) => Promise<void>;
+  /** Probe-validate pasted credentials (mint a tenant access token). */
+  probeCredentials: (material: FeishuPendingMaterial) => Effect.Effect<void, FeishuSetupFailed>;
   /** The bot's name as Feishu shows it, or null when it has none. Setup goes
-   *  on without a name when this rejects: the account then reads as its appId. */
-  fetchBotName: (material: FeishuPendingMaterial, signal: AbortSignal) => Promise<string | null>;
+   *  on without a name when this fails: the account then reads as its appId. */
+  fetchBotName: (
+    material: FeishuPendingMaterial,
+  ) => Effect.Effect<string | null, FeishuSetupFailed>;
   /**
    * The agent-ready dance: drive the SDK's `registerApp` QR flow (which MINTS
    * fresh app credentials — it runs against no adapter and no prior
    * credential) and resolve with the minted pair + the tenant-resolved domain.
    * `onQrCode` fires when the scannable QR is ready so the setup can present
-   * it mid-step. Must honor the abort signal.
+   * it mid-step.
    */
   registerAgentApp: (opts: {
     domain: "feishu" | "lark";
-    signal: AbortSignal;
     onQrCode: (qr: FeishuAgentReadyQr) => void;
-  }) => Promise<FeishuPendingMaterial>;
+  }) => Effect.Effect<FeishuPendingMaterial, FeishuSetupFailed>;
 }
 
 // English fallback copy on id-bearing Feishu setup forms/views below is mirrored
@@ -278,17 +296,6 @@ function agentReadyQrView(qr: FeishuAgentReadyQr): SetupView {
 /** How long setup waits for the bot's name before going on without it. */
 const BOT_NAME_TIMEOUT_MS = 5_000;
 
-/** `work`, or a rejection once `signal` aborts, whichever comes first. A
- *  fetcher that ignores its signal still cannot hold the setup past it. */
-function settledBefore<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    if (signal.aborted) return abort();
-    signal.addEventListener("abort", abort, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-  });
-}
-
 export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
   return async (interact, ctx) => {
     // Agent-ready always registers a new app, which would end the connection
@@ -312,7 +319,9 @@ export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
         try {
           // Thread the setup's abort signal into the probe so a cancel
           // interrupts the in-flight validation rather than waiting it out.
-          await deps.probeCredentials({ appId, appSecret, domain }, ctx.signal);
+          await feishuRuntime.runPromise(deps.probeCredentials({ appId, appSecret, domain }), {
+            signal: ctx.signal,
+          });
           pending = { appId, appSecret, domain };
           break;
         } catch (err) {
@@ -325,13 +334,15 @@ export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
       appType = "agent_ready";
       interact.show(agentReadyPreparingView());
       pending = await ctx.step("agent-ready", (signal) =>
-        deps.registerAgentApp({
-          domain,
-          signal,
-          // The QR arrives while the coroutine is parked inside the step;
-          // showing it replaces the presented snapshot for every poller.
-          onQrCode: (qr) => interact.show(agentReadyQrView(qr)),
-        }),
+        feishuRuntime.runPromise(
+          deps.registerAgentApp({
+            domain,
+            // The QR arrives while the coroutine is parked inside the step;
+            // showing it replaces the presented snapshot for every poller.
+            onQrCode: (qr) => interact.show(agentReadyQrView(qr)),
+          }),
+          { signal },
+        ),
       );
     }
 
@@ -343,27 +354,28 @@ export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
       domain: pending.domain,
       appType,
     };
-    let botName: string | undefined;
     interact.show({
       id: "feishu.finishing",
       title: "Finishing setup",
       body: [{ id: "finishing", text: "Reading the bot's name…" }],
       progress: true,
     });
-    try {
-      botName =
-        (await ctx.step("bot-name", (signal) => {
-          const bounded = AbortSignal.any([signal, AbortSignal.timeout(BOT_NAME_TIMEOUT_MS)]);
-          return settledBefore(bounded, deps.fetchBotName(pending, bounded));
-        })) ?? undefined;
-    } catch (err) {
-      // A cancel unwinds the setup; any other failure only costs the name.
-      if (ctx.signal.aborted) throw err;
-      log.warn("feishu_setup.bot_name_unread", {
-        appId: pending.appId,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    // Failing to read the name only costs the name.
+    const readBotName = deps.fetchBotName(pending).pipe(
+      Effect.timeout(BOT_NAME_TIMEOUT_MS),
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          log.warn("feishu_setup.bot_name_unread", {
+            appId: pending.appId,
+            error: error.message,
+          });
+          return null;
+        }),
+      ),
+    );
+    const botName =
+      (await ctx.step("bot-name", (signal) => feishuRuntime.runPromise(readBotName, { signal }))) ??
+      undefined;
     const profile =
       feishuProfileFromSettings({
         appId: pending.appId,
@@ -392,20 +404,21 @@ export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
 /** Default credentials probe: mint a tenant access token via the SDK client
  *  (targets the right host for the chosen domain). A non-zero response code
  *  means the pair is refused. */
-async function probeFeishuCredentials(material: FeishuPendingMaterial): Promise<void> {
-  const client = await feishuClient(material);
-  let res: { code?: number; msg?: string };
-  try {
-    res = await client.auth.v3.tenantAccessToken.internal({
-      data: { app_id: material.appId, app_secret: material.appSecret },
-    });
-  } catch {
-    throw new Error("Failed to connect to the Feishu API.");
-  }
+const probeFeishuCredentials = Effect.fnUntraced(function* (material: FeishuPendingMaterial) {
+  const res: { code?: number; msg?: string } = yield* Effect.tryPromise({
+    try: async () => {
+      const client = await feishuClient(material);
+      return client.auth.v3.tenantAccessToken.internal({
+        data: { app_id: material.appId, app_secret: material.appSecret },
+      });
+    },
+    catch: (cause) =>
+      new FeishuSetupFailed({ message: "Failed to connect to the Feishu API.", cause }),
+  });
   if (res.code !== 0) {
-    throw new Error(res.msg || "Invalid App ID or App Secret");
+    return yield* new FeishuSetupFailed({ message: res.msg || "Invalid App ID or App Secret" });
   }
-}
+});
 
 /** Discards the SDK's own logging. Its default logs a failed request's whole
  *  error, whose headers carry the tenant access token; callers report the
@@ -431,17 +444,19 @@ async function feishuClient(material: FeishuPendingMaterial) {
 
 /** Default bot-name read: `GET /open-apis/bot/v3/info` through the SDK client,
  *  which mints the tenant access token it needs. */
-async function fetchFeishuBotName(
-  material: FeishuPendingMaterial,
-  signal: AbortSignal,
-): Promise<string | null> {
-  const client = await feishuClient(material);
-  const res = await client.request<{ bot?: { app_name?: string } }>({
-    method: "GET",
-    url: "/open-apis/bot/v3/info",
-    signal,
+function fetchFeishuBotName(material: FeishuPendingMaterial) {
+  return Effect.tryPromise({
+    try: async (signal) => {
+      const client = await feishuClient(material);
+      const res = await client.request<{ bot?: { app_name?: string } }>({
+        method: "GET",
+        url: "/open-apis/bot/v3/info",
+        signal,
+      });
+      return res.bot?.app_name?.trim() || null;
+    },
+    catch: setupFailure,
   });
-  return res.bot?.app_name?.trim() || null;
 }
 
 function feishuAccountDomain(domain: "feishu" | "lark"): string {
@@ -477,46 +492,49 @@ export function feishuRegistrationAddons() {
 
 /** Default agent-ready dance: the SDK's `registerApp` QR flow. Runs against no
  *  adapter and no prior credential — the scan MINTS the app pair. */
-export async function registerFeishuAgentApp(opts: {
-  domain: "feishu" | "lark";
-  signal: AbortSignal;
-  onQrCode: (qr: FeishuAgentReadyQr) => void;
-}): Promise<FeishuPendingMaterial> {
-  const { registerApp } = await import("@larksuiteoapi/node-sdk");
-  let result: Awaited<ReturnType<typeof registerApp>>;
-  try {
-    result = await registerApp({
-      domain: feishuAccountDomain(opts.domain),
-      larkDomain: feishuAccountDomain("lark"),
-      source: "rome",
-      createOnly: true,
-      signal: opts.signal,
-      appPreset: { name: "Rome", desc: "Rome agent for Feishu/Lark chat." },
-      addons: feishuRegistrationAddons(),
-      onQRCodeReady(info) {
-        const expiresAt = new Date(Date.now() + info.expireIn * 1000).toISOString();
-        // QR encoding is best-effort: the url link alone keeps the view complete.
-        void import("qrcode").then(
-          (QRCode) =>
-            QRCode.default
-              .toDataURL(info.url)
-              .then((qrDataUrl) => opts.onQrCode({ url: info.url, qrDataUrl, expiresAt }))
-              .catch(() => opts.onQrCode({ url: info.url, qrDataUrl: null, expiresAt })),
-          () => opts.onQrCode({ url: info.url, qrDataUrl: null, expiresAt }),
-        );
+export const registerFeishuAgentApp: FeishuSetupDeps["registerAgentApp"] = Effect.fnUntraced(
+  function* (opts) {
+    const result = yield* Effect.tryPromise({
+      try: async (signal) => {
+        const { registerApp } = await import("@larksuiteoapi/node-sdk");
+        return registerApp({
+          domain: feishuAccountDomain(opts.domain),
+          larkDomain: feishuAccountDomain("lark"),
+          source: "rome",
+          createOnly: true,
+          signal,
+          appPreset: { name: "Rome", desc: "Rome agent for Feishu/Lark chat." },
+          addons: feishuRegistrationAddons(),
+          onQRCodeReady(info) {
+            const expiresAt = new Date(Date.now() + info.expireIn * 1000).toISOString();
+            // QR encoding is best-effort: the url link alone keeps the view complete.
+            void import("qrcode").then(
+              (QRCode) =>
+                QRCode.default
+                  .toDataURL(info.url)
+                  .then((qrDataUrl) => opts.onQrCode({ url: info.url, qrDataUrl, expiresAt }))
+                  .catch(() => opts.onQrCode({ url: info.url, qrDataUrl: null, expiresAt })),
+              () => opts.onQrCode({ url: info.url, qrDataUrl: null, expiresAt }),
+            );
+          },
+        });
       },
+      catch: setupFailure,
     });
-  } catch (err) {
-    // The SDK rejects with `{ description }` shapes; surface a guardian-readable
-    // reason (the setup runtime renders it on the failed state).
-    if (err && typeof err === "object" && "description" in err) {
-      throw new Error(String((err as { description?: unknown }).description));
-    }
-    throw err instanceof Error ? err : new Error(String(err));
-  }
-  const domain =
-    result.user_info?.tenant_brand === "lark" || opts.domain === "lark" ? "lark" : "feishu";
-  return { appId: result.client_id, appSecret: result.client_secret, domain };
+    const domain =
+      result.user_info?.tenant_brand === "lark" || opts.domain === "lark" ? "lark" : "feishu";
+    return { appId: result.client_id, appSecret: result.client_secret, domain };
+  },
+);
+
+/** What the framework is told about a connection that ended, or null when it
+ *  was stopped. */
+function faultOf(cause: Cause.Cause<FeishuFault>): CredentialRejected | Disconnected | null {
+  if (Cause.hasInterruptsOnly(cause)) return null;
+  const error = Cause.squash(cause);
+  return error instanceof CredentialRejected || error instanceof Disconnected
+    ? error
+    : feishuFault(error);
 }
 
 /**
@@ -565,15 +583,6 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
           // Inline material for the `app` grant (never an external resolver for
           // a Talk grant); the setup packs these fields.
           const app = cred.material as unknown as FeishuAppMaterial;
-          let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
-          const routeFault = (err: unknown): void => {
-            faultSink?.(
-              isFeishuAuthError(err)
-                ? new CredentialRejected({ grant: "app", cause: err })
-                : new Disconnected(err),
-            );
-          };
-
           const config: FeishuConfig = {
             appId: app.appId,
             appSecret: app.appSecret,
@@ -584,9 +593,10 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
             listAgents: deps.listAgents,
             accountAgent: () => deps.accountAgentOf?.(kit.connectionId),
             hasAgent: deps.hasAgent,
-            onFault: routeFault,
           };
           const adapter = new FeishuAdapter(config, createChannel);
+          const connection = Effect.scoped(Effect.flatten(adapter.open));
+          let running: Fiber.Fiber<never, FeishuFault> | null = null;
 
           const activity: ChannelActivity = {
             async begin(input) {
@@ -645,15 +655,18 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
           };
           return {
             start(deliver, fault): void {
-              faultSink = fault;
               adapter.onInbound(async (msg) => deliver(msg));
-              // start() awaits channel.connect(), which rejects on bad
-              // credentials, so a refused `app` grant surfaces here; ongoing
-              // long-connection errors route through the adapter's onFault seam.
-              adapter.start().catch(routeFault);
+              running = feishuRuntime.runFork(connection);
+              // Told once the connection has ended, never from inside it: the
+              // registry answers a fault by stopping this Talker, which waits
+              // for the connection.
+              running.addObserver((exit) => {
+                const failed = Exit.isFailure(exit) ? faultOf(exit.cause) : null;
+                if (failed) fault(failed);
+              });
             },
-            stop(): Promise<void> {
-              return adapter.stop();
+            async stop(): Promise<void> {
+              if (running) await feishuRuntime.runPromise(Fiber.interrupt(running));
             },
             async send(chatId, msg) {
               try {

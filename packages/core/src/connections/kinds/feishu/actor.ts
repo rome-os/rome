@@ -1,18 +1,20 @@
+import { Deferred, Effect } from "effect";
 import { z } from "zod";
 import type { Actor } from "../../types.js";
-import { ProviderOperationError } from "../../errors.js";
 import type { FeishuAppMaterial } from "./descriptor.js";
 import { documentOperations, FEISHU_DOCUMENT_READ } from "./documents.js";
 import { dataOperations, scopesList } from "./data-operations.js";
 import { calendarOperations, messagesList } from "./calendar-im.js";
-import type { RequestData } from "./operation.js";
+import { failed, type RequestData } from "./operation.js";
 import {
   createFeishuRequest,
-  mapRequestError,
+  requestFailure,
   responseError,
+  type FeishuCallError,
   type FeishuDocumentRequest,
   type FeishuRequest,
 } from "./transport.js";
+import { feishuRuntime } from "./run.js";
 
 const operations = [
   scopesList,
@@ -28,54 +30,49 @@ const documentEnvelope = z.object({
   data: z.object({ content: z.string() }).optional(),
 });
 
+/** How long an operation may take, every request it makes included. */
+const OPERATION_TIMEOUT_MS = 15_000;
+
 export function createFeishuActor(
   material: FeishuAppMaterial,
   documentRequest?: FeishuDocumentRequest,
   request: FeishuRequest = createFeishuRequest(),
 ): Actor {
-  const stopped = new AbortController();
+  /** Fails once the grant ends, which ends every call still running. */
+  const ended = Deferred.makeUnsafe<never, FeishuCallError>();
   return {
     operations: () => FEISHU_OPERATIONS,
-    stop: () => stopped.abort(),
+    stop: () => {
+      Deferred.doneUnsafe(ended, failed("provider_unavailable", true));
+    },
     async invoke(call) {
       const op = operations.find(({ descriptor }) => descriptor.name === call.operation);
       if (!op) throw new Error("operation_not_found");
-      const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(15_000)]);
       const documentRead = call.operation === FEISHU_DOCUMENT_READ;
-      const requestData: RequestData = async (endpoint, schema) => {
-        signal.throwIfAborted();
-        let raw: unknown;
-        try {
-          raw =
-            documentRead && documentRequest
-              ? await documentRequest(
-                  material,
-                  (call.input as { documentId: string }).documentId,
-                  signal,
-                )
-              : await request(material, endpoint, signal);
-        } catch (error) {
-          mapRequestError(error, documentRead);
-        }
-        signal.throwIfAborted();
+      const requestData: RequestData = Effect.fnUntraced(function* (endpoint, schema) {
+        const raw = yield* (
+          documentRead && documentRequest
+            ? documentRequest(material, (call.input as { documentId: string }).documentId)
+            : request(material, endpoint)
+        ).pipe(Effect.mapError((error) => requestFailure(error, documentRead)));
         const parsed = (documentRead ? documentEnvelope : envelope).safeParse(raw);
-        if (!parsed.success) throw new ProviderOperationError("provider_response_invalid");
-        if (parsed.data.code !== 0) throw responseError(parsed.data, documentRead);
+        if (!parsed.success) return yield* failed("provider_response_invalid");
+        if (parsed.data.code !== 0)
+          return yield* Effect.fail(responseError(parsed.data, documentRead));
         const result = schema.safeParse(parsed.data.data);
-        if (!result.success) throw new ProviderOperationError("provider_response_invalid");
+        if (!result.success) return yield* failed("provider_response_invalid");
         return result.data;
-      };
-      signal.throwIfAborted();
-      let rejectAbort!: () => void;
-      const aborted = new Promise<never>((_, reject) => {
-        rejectAbort = () => reject(new ProviderOperationError("provider_unavailable", true));
-        signal.addEventListener("abort", rejectAbort, { once: true });
       });
-      try {
-        return await Promise.race([op.invoke(call.input, requestData), aborted]);
-      } finally {
-        signal.removeEventListener("abort", rejectAbort);
-      }
+      return feishuRuntime.runPromise(
+        op.invoke(call.input, requestData).pipe(
+          Effect.timeoutOrElse({
+            duration: OPERATION_TIMEOUT_MS,
+            orElse: () => failed("provider_unavailable", true),
+          }),
+          // First, so a call made after the grant ended asks Feishu nothing.
+          (running) => Effect.raceFirst(Deferred.await(ended), running),
+        ),
+      );
     },
   };
 }

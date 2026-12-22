@@ -49,6 +49,13 @@ class FakeLarkChannel {
   connected = false;
   botIdentity = { openId: "ou_bot", name: "Rome" };
   connectError: Error | null = null;
+  /** The SDK's socket client, which keeps trying after connect() fails. */
+  rawWsClient = {
+    trying: true,
+    close(): void {
+      this.trying = false;
+    },
+  };
 
   on(name: string, handler: (arg: unknown) => unknown): () => void {
     this.handlers.set(name, handler);
@@ -339,6 +346,7 @@ describe("feishu Talker fault mapping", () => {
     const h = buildTalker(channel);
     await flush();
     channel.emitError(new LarkChannelError("not_connected", "ws dropped"));
+    await flush();
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(Disconnected);
     expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
@@ -349,9 +357,62 @@ describe("feishu Talker fault mapping", () => {
     const h = buildTalker(channel);
     await flush();
     channel.emitError(new LarkChannelError("permission_denied", "revoked"));
+    await flush();
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
     expect((h.faults[0] as CredentialRejected).grant).toBe("app");
+  });
+});
+
+describe("feishu Talker stop", () => {
+  it("closes the long connection and reports no fault", async () => {
+    const channel = new FakeLarkChannel();
+    const h = buildTalker(channel);
+    await flush();
+    expect(channel.connected).toBe(true);
+    await h.talker.stop();
+    expect(channel.connected).toBe(false);
+    expect(channel.handlers.size).toBe(0);
+    expect(h.faults).toEqual([]);
+  });
+
+  it("closes a connection that opens only after the stop, without waiting for it", async () => {
+    const channel = new FakeLarkChannel();
+    let opened!: () => void;
+    const opening = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    channel.connect = async () => {
+      await opening;
+      channel.connected = true;
+    };
+    const h = buildTalker(channel);
+    await flush();
+    await h.talker.stop();
+    opened();
+    await flush();
+    expect(channel.connected).toBe(false);
+    expect(h.faults).toEqual([]);
+  });
+
+  it("tells a fault once, without waiting for messages still being handled", async () => {
+    const channel = new FakeLarkChannel();
+    channel.disconnect = () => new Promise(() => {});
+    const h = buildTalker(channel);
+    await flush();
+    channel.emitError(new Error("socket hung up"));
+    await flush();
+    expect(h.faults).toHaveLength(1);
+    expect(h.faults[0]).toBeInstanceOf(Disconnected);
+  });
+
+  it("stops the SDK from connecting again once opening has failed", async () => {
+    const channel = new FakeLarkChannel();
+    channel.connectError = new Error("WebSocket handshake did not complete within 15000ms");
+    const h = buildTalker(channel);
+    await flush();
+    expect(h.faults).toHaveLength(1);
+    expect(channel.rawWsClient.trying).toBe(false);
   });
 });
 

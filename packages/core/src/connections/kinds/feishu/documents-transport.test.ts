@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { once } from "node:events";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { defaultHttpInstance } from "@larksuiteoapi/node-sdk";
-import { CredentialRejected } from "../../errors.js";
+import { CredentialRejected, ProviderOperationError } from "../../errors.js";
 import { createFeishuActor } from "./actor.js";
 import { FEISHU_DOCUMENT_READ } from "./documents.js";
 
@@ -156,29 +156,32 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
   });
 
   it("the operation deadline also closes a cold-token socket", async () => {
-    const timeout = AbortSignal.timeout.bind(AbortSignal);
-    rs.spyOn(AbortSignal, "timeout").mockImplementationOnce((milliseconds) => {
-      expect(milliseconds).toBe(15000);
-      return timeout(1500);
-    });
+    // Only the deadline's timer is faked: the SDK's own timeout runs on the socket.
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let started!: () => void;
     let closed!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     const disconnected = new Promise<void>((resolve) => {
       closed = resolve;
     });
     const h = await fixture((_request, response) => {
       response.on("close", closed);
+      started();
     });
     const actor = createFeishuActor({ ...material, appId: "cli_deadline_fixture" });
     try {
-      await expect(actor.invoke(call)).rejects.toThrow();
-      await Promise.race([
-        disconnected,
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("Deadline left the token socket open")), 2000),
-        ),
-      ]);
+      const rejected = expect(actor.invoke(call)).rejects.toEqual(
+        new ProviderOperationError("provider_unavailable", true),
+      );
+      await ready;
+      rs.advanceTimersByTime(15_000);
+      await rejected;
+      await disconnected;
       expect(h.requests).toHaveLength(1);
     } finally {
+      rs.useRealTimers();
       actor.stop?.();
       await h.close();
     }

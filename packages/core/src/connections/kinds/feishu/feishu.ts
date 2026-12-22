@@ -1,6 +1,9 @@
+import { Cache, Deferred, Effect, Exit, Fiber, type Scope } from "effect";
 import { platformOf } from "../../platform.js";
 import type {
   CardActionEvent,
+  EventMap,
+  EventName,
   LarkChannel,
   LarkChannelError,
   NormalizedMessage as LarkMessage,
@@ -15,6 +18,7 @@ import { preserveMentionOnlyText } from "../../../participation/mention-only.js"
 import type { OutgoingMessage } from "../../../types.js";
 import { createLogger } from "../../../logger.js";
 import { KeyedMutex } from "../../../lib/keyed-mutex.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
 import type * as connections from "../../message.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
 import type {
@@ -26,6 +30,7 @@ import type {
   SettingsActor,
 } from "@rome-os/app-runtime";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
+import { feishuRuntime } from "./run.js";
 
 // The Lark SDK loads when a Feishu connection first needs it, not with every boot.
 const larkSdk =
@@ -69,15 +74,21 @@ export interface FeishuConfig {
   /** Whether an agent is loaded, aliases included. Absent, every agent counts
    *  as loaded. */
   hasAgent?: (name: string) => boolean;
-  /**
-   * Optional fault seam the Talker wires in. Fires on a terminal
-   * `error` event from the long connection so the Talker maps it (auth →
-   * CredentialRejected via {@link isFeishuAuthError}, else Disconnected). A
-   * bad-credential `connect()` at start rejects out of {@link FeishuAdapter.start}
-   * instead, which the Talker routes the same way. ChannelManager passes no
-   * callback, so its behavior (error logged, swallowed) is unchanged.
-   */
-  onFault?: (err: unknown) => void;
+}
+
+/** How the long connection fails: Feishu refused the app's credential, or
+ *  anything else. */
+export type FeishuFault = CredentialRejected | Disconnected;
+
+/** What the Lark SDK threw or reported, as the failure it is. */
+export function feishuFault(cause: unknown): FeishuFault {
+  return isFeishuAuthError(cause)
+    ? new CredentialRejected({ grant: "app", cause })
+    : new Disconnected(cause);
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -174,7 +185,7 @@ export function createLarkChannel(config: FeishuConfig): LarkChannel {
  * Media attachments remain out of scope (text/post only).
  */
 export class FeishuAdapter {
-  private channel: LarkChannel;
+  private readonly channel: LarkChannel;
   private handler?: (msg: connections.Message) => Promise<void>;
   /** Holds each chat's messages in arrival order until they are delivered. */
   private readonly hearing = new KeyedMutex();
@@ -186,17 +197,19 @@ export class FeishuAdapter {
   private readonly listAgents?: () => string[];
   private readonly accountAgent?: () => string | null | undefined;
   private readonly hasAgent?: (name: string) => boolean;
-  private readonly onFault?: (err: unknown) => void;
   private readonly observedConversations = new Map<
     string,
     { id: string; displayName: string; kind: "group" | "channel" }
   >();
-  /** Group names fetched from Feishu, keyed by chat id. A failed lookup
-   *  stands for {@link CHAT_NAME_RETRY_MS} before a message retries it. */
-  private readonly chatNames = new Map<string, Promise<string | undefined>>();
-  /** Unsubscribe callbacks from channel.on(), cleared on stop() so handlers
-   *  don't accumulate if the adapter is ever started again. */
-  private unsubscribes: Array<() => void> = [];
+  /** Group names fetched from Feishu, by chat id. A failed lookup stands for
+   *  {@link CHAT_NAME_RETRY_MS} before a message retries it. */
+  private readonly chatNames = feishuRuntime.runSync(
+    Cache.makeWith((chatId: string) => this.lookUpChatName(chatId), {
+      capacity: Number.POSITIVE_INFINITY,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && exit.value ? Number.POSITIVE_INFINITY : CHAT_NAME_RETRY_MS,
+    }),
+  );
   /** The platform this app's senders are accounts on: Lark for a Lark app,
    *  Feishu otherwise. */
   private readonly platform: string;
@@ -210,40 +223,69 @@ export class FeishuAdapter {
     this.listAgents = config.listAgents;
     this.accountAgent = config.accountAgent;
     this.hasAgent = config.hasAgent;
-    this.onFault = config.onFault;
   }
 
-  async start(): Promise<void> {
-    this.unsubscribes.push(
-      // Handling a message waits on its chat's settings and name, so each
-      // chat's messages are handled one after another and delivered in the
-      // order they arrived (the Talker order contract, connections/types.ts).
-      this.channel.on("message", (msg) =>
+  /**
+   * Opens the long connection for as long as the scope is open. Succeeds once
+   * it is up, with an Effect that fails when the connection reports an error.
+   *
+   * A message being handled when the scope closes is still delivered.
+   */
+  readonly open: Effect.Effect<Effect.Effect<never, FeishuFault>, FeishuFault, Scope.Scope> =
+    Effect.gen({ self: this }, function* () {
+      const failed = yield* Deferred.make<never, FeishuFault>();
+      const connecting = yield* this.connection;
+      // The listeners are on before Feishu can answer, and off before the
+      // connection closes.
+      yield* this.hear("message", (msg) =>
+        // Handling a message waits on its chat's settings and name, so each
+        // chat's messages are handled one after another and delivered in the
+        // order they arrived (the Talker order contract, connections/types.ts).
         this.hearing.runExclusive(msg.chatId, () => this.handleMessage(msg)),
+      );
+      yield* this.hear("cardAction", (evt) => this.handleCardAction(evt));
+      yield* this.hear("error", (err) => {
+        log.error("lark channel error", { error: describe(err) });
+        Deferred.doneUnsafe(failed, Effect.fail(feishuFault(err)));
+      });
+      // Awaited, so bad credentials fail here rather than silently dropping
+      // events.
+      yield* Fiber.join(connecting);
+      log.info("feishu adapter started");
+      return Deferred.await(failed);
+    });
+
+  /** The long connection being opened, ended with the scope. The SDK can't
+   *  give up on opening one, so one still being opened then is ended as soon
+   *  as it is up, with nobody waiting on it. Nor does a failure wait: ending
+   *  waits for the messages being handled, and one that hangs would keep the
+   *  failure from being told. */
+  private readonly connection = Effect.acquireRelease(
+    Effect.forkDetach(
+      Effect.tryPromise({ try: () => this.channel.connect(), catch: feishuFault }).pipe(
+        // The SDK keeps trying after connect() fails, and disconnect() does
+        // nothing for a channel that never connected.
+        Effect.onError(() => Effect.sync(() => this.channel.rawWsClient?.close())),
       ),
-      this.channel.on("cardAction", async (evt) => {
-        await this.handleCardAction(evt);
-      }),
-      this.channel.on("error", (err) => {
-        log.error("lark channel error", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-        // Surface terminal long-connection errors to the Talker; it maps
-        // auth failures to CredentialRejected and everything else to Disconnected.
-        this.onFault?.(err);
-      }),
+    ),
+    (connecting, exit) => {
+      const ended = Fiber.await(connecting).pipe(
+        Effect.andThen(Effect.promise(() => this.channel.disconnect())),
+        Effect.andThen(Effect.sync(() => log.info("feishu adapter stopped"))),
+      );
+      const failed = Exit.isFailure(exit) && !Exit.hasInterrupts(exit);
+      return failed || !connecting.pollUnsafe() ? Effect.forkDetach(ended) : ended;
+    },
+  );
+
+  private hear<K extends EventName>(
+    event: K,
+    handler: EventMap[K],
+  ): Effect.Effect<void, never, Scope.Scope> {
+    return Effect.acquireRelease(
+      Effect.sync(() => this.channel.on(event, handler)),
+      (off) => Effect.sync(off),
     );
-
-    // connect() resolves once the long connection is established, so awaiting it
-    // surfaces bad credentials at boot rather than silently dropping events.
-    await this.channel.connect();
-    log.info("feishu adapter started");
-  }
-
-  async stop(): Promise<void> {
-    this.unsubscribes.splice(0).forEach((fn) => fn());
-    await this.channel.disconnect();
-    log.info("feishu adapter stopped");
   }
 
   async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
@@ -390,47 +432,43 @@ export class FeishuAdapter {
 
   /** The group's human-facing name, or undefined when Feishu cannot return one. */
   private resolveChatName(chatId: string): Promise<string | undefined> {
-    const cached = this.chatNames.get(chatId);
-    if (cached) return cached;
-    const lookup = this.channel.getChatInfo(chatId).then((info) => {
-      const name = info.name?.trim();
-      // The SDK reports some failed calls as a chat with no name.
-      if (!name) throw new Error("Feishu returned no chat name");
-      this.observedConversations.set(chatId, { id: chatId, displayName: name, kind: "group" });
-      return name;
-    });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error("chat name lookup timed out")),
-        CHAT_NAME_TIMEOUT_MS,
-      );
-    });
-    const pending: Promise<string | undefined> = Promise.race([lookup, timeout])
-      .catch((err) => {
-        log.warn("failed to fetch Feishu chat name", {
-          chatId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        // A missing permission fails every lookup, so wait before asking again.
-        setTimeout(() => {
-          if (this.chatNames.get(chatId) === pending) this.chatNames.delete(chatId);
-        }, CHAT_NAME_RETRY_MS).unref?.();
-        // A lookup that answers after the timeout still names later messages.
-        lookup.then(
-          (name) => {
-            if (this.chatNames.get(chatId) === pending) {
-              this.chatNames.set(chatId, Promise.resolve(name));
-            }
-          },
-          () => {},
-        );
-        return undefined;
-      })
-      .finally(() => clearTimeout(timer));
-    this.chatNames.set(chatId, pending);
-    return pending;
+    return feishuRuntime.runPromise(Cache.get(this.chatNames, chatId));
   }
+
+  private readonly lookUpChatName = Effect.fnUntraced(function* (
+    this: FeishuAdapter,
+    chatId: string,
+  ) {
+    // Apart from the wait: a lookup that answers after the timeout still
+    // names later messages.
+    const asked = yield* Effect.forkDetach(this.askForChatName(chatId));
+    return yield* Fiber.join(asked).pipe(
+      Effect.timeout(CHAT_NAME_TIMEOUT_MS),
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          log.warn("failed to fetch Feishu chat name", {
+            chatId,
+            error: describe(error.cause ?? error),
+          });
+          return undefined;
+        }),
+      ),
+    );
+  });
+
+  private readonly askForChatName = Effect.fnUntraced(function* (
+    this: FeishuAdapter,
+    chatId: string,
+  ) {
+    const name = yield* Effect.tryPromise(async () =>
+      (await this.channel.getChatInfo(chatId)).name?.trim(),
+    );
+    // The SDK reports some failed calls as a chat with no name.
+    if (!name) return yield* Effect.fail(new Error("Feishu returned no chat name"));
+    this.observedConversations.set(chatId, { id: chatId, displayName: name, kind: "group" });
+    yield* Cache.set(this.chatNames, chatId, name);
+    return name;
+  });
 
   listObservedConversations() {
     return [...this.observedConversations.values()];

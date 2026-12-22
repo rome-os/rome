@@ -82,8 +82,8 @@ export const calendarOperations = [
           ].filter(Boolean).length <= 1,
         { message: "Use a time window, an anchor time, or a page token." },
       ),
-    async (input, request) => {
-      const page = await request(
+    function* (input, request) {
+      const page = yield* request(
         {
           method: "GET",
           url: events(input.calendarId),
@@ -114,8 +114,8 @@ export const calendarOperations = [
     "calendar.event.get",
     "Read one calendar event.",
     z.strictObject({ calendarId, eventId }),
-    async ({ calendarId, eventId }, request) => {
-      const { event } = await request(
+    function* ({ calendarId, eventId }, request) {
+      const { event } = yield* request(
         { method: "GET", url: `${events(calendarId)}/${eventId}` },
         z.object({ event: eventDetails }),
       );
@@ -140,8 +140,8 @@ export const calendarOperations = [
     "calendar.events.search",
     "Search events in a calendar.",
     z.strictObject({ ...list, query: z.string().min(1).max(200) }).refine(orderedWindow),
-    async (input, request) => {
-      const page = await request(
+    function* (input, request) {
+      const page = yield* request(
         {
           method: "POST",
           url: events(input.calendarId) + "/search",
@@ -196,9 +196,9 @@ export const calendarOperations = [
       .refine((v) => Number(seconds(v.endTime)) > Number(seconds(v.startTime)), {
         message: "End must follow start.",
       }),
-    async (input, request) => {
+    function* (input, request) {
       const url = events(input.calendarId);
-      const { event } = await request(
+      const { event } = yield* request(
         {
           method: "POST",
           url,
@@ -214,7 +214,7 @@ export const calendarOperations = [
       const ids = input.attendeeOpenIds;
       let attendeesAdded: number | undefined;
       if (ids?.length) {
-        const result = await request(
+        const result = yield* request(
           {
             method: "POST",
             url: `${url}/${event.event_id}/attendees`,
@@ -289,8 +289,8 @@ export const messagesList = operation(
       ...pagination(50),
     })
     .refine(orderedWindow),
-  async (input, request) => {
-    const page = await request(
+  function* (input, request) {
+    const page = yield* request(
       {
         method: "GET",
         url: "/open-apis/im/v1/messages",

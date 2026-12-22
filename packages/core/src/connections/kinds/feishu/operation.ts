@@ -1,12 +1,16 @@
 import { feishuOperationScopes } from "@rome/api-types/app-connection-access";
+import { Effect } from "effect";
 import { z } from "zod";
+import { ProviderOperationError } from "../../errors.js";
 import type { OperationDescriptor } from "../../types.js";
-import type { Endpoint } from "./transport.js";
+import type { Endpoint, FeishuCallError } from "./transport.js";
 
 export type RequestData = <S extends z.ZodType>(
   endpoint: Endpoint,
   schema: S,
-) => Promise<z.output<S>>;
+) => Effect.Effect<z.output<S>, FeishuCallError>;
+export const failed = (...failure: ConstructorParameters<typeof ProviderOperationError>) =>
+  Effect.fail(new ProviderOperationError(...failure));
 export const token = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 export const documentId = z.string().regex(/^[a-zA-Z0-9]{1,128}$/);
 export const text = z.string().optional();
@@ -37,7 +41,7 @@ export function operation<S extends z.ZodType>(
   name: Parameters<typeof feishuOperationScopes>[0],
   description: string,
   input: S,
-  run: (input: z.output<S>, request: RequestData) => Promise<unknown>,
+  run: (input: z.output<S>, request: RequestData) => Effect.fn.Return<unknown, FeishuCallError>,
   access: Partial<NonNullable<OperationDescriptor["appAccess"]>> = {},
 ) {
   const { $schema: _, ...inputSchema } = z.toJSONSchema(input, { io: "input" });
@@ -54,6 +58,8 @@ export function operation<S extends z.ZodType>(
   };
   return {
     descriptor,
-    invoke: (value: unknown, request: RequestData) => run(input.parse(value), request),
+    invoke: Effect.fn(descriptor.name)((value: unknown, request: RequestData) =>
+      run(input.parse(value), request),
+    ),
   };
 }
