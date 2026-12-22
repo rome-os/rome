@@ -142,6 +142,9 @@ enum TaskListItem: Decodable, Hashable, Sendable, Identifiable {
         /// When its owner's next digest comes, epoch ms. Older instances leave it out.
         var nextAt: Double?
         var createdAt: Double?
+
+        /// What it follows, or its service when that has no name, as iPhone Calendar's.
+        var title: String { target.isEmpty ? label : target }
     }
 
     /// A routine that works for this chat.

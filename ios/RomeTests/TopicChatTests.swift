@@ -687,7 +687,7 @@ import Testing
 @Suite struct TopicDeletePromptTests {
     @Test func listsFiveThenCountsTheRestAndAsks() {
         let work = ConciergeChatWork(
-            follows: [.init(source: "github", label: "GitHub", target: "rome-os/rome"), .init(source: "gmail", label: "Gmail", target: "inbox")],
+            follows: [.init(source: "github", label: "GitHub", target: "rome-os/rome"), .init(source: "calendar", label: "iPhone Calendar", target: "")],
             openTasks: (1...5).map { .init(id: "t\($0)", title: "Task \($0)") }
         )
         let prompt = TopicDeletePrompt(id: "topic-1", name: "Trip", work: work)
@@ -696,7 +696,7 @@ import Testing
         #expect(prompt.message == """
         This chat is deleted permanently. It has:
         • Following GitHub · rome-os/rome
-        • Following Gmail · inbox
+        • Following iPhone Calendar
         • Open task: Task 1
         • Open task: Task 2
         • Open task: Task 3

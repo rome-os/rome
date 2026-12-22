@@ -31,6 +31,7 @@
     "more": "更多",
     "moreRecentApps": "更多最近應用程式",
     "notOpened": "尚未在此裝置開啟",
+    "resizeChatList": "調整對話清單寬度",
     "search": "搜尋",
     "showNames": "顯示名稱"
   },
@@ -61,7 +62,7 @@
     "topicChatDeleteEmpty": "這個對話會被永久刪除。",
     "topicChatDeleteWithWork": "這個對話會被永久刪除。其中有：",
     "topicChatDeleteMoves": "這個對話會被永久刪除。它的關注和未完成的任務會轉到 {{name}} 主對話。",
-    "topicChatDeleteFollow": "關注 {{source}} · {{target}}",
+    "topicChatDeleteFollow": "關注 {{name}}",
     "topicChatDeleteTask": "未完成的任務：{{title}}",
     "topicChatDeleteMore": "另有 {{count}} 項",
     "topicChatDeleteChoice": "如何處理它們？",

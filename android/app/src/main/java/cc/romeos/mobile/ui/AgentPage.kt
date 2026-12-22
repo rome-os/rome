@@ -266,7 +266,7 @@ private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
     LaunchedEffect(failedNotice) { failedNotice?.let { notices.showSnackbar(it) } }
     confirm?.let { (row, action) ->
         val (title, body) = when (row) {
-            is TaskRow.Follow -> stringResource(R.string.confirm_unfollow, row.target) to stringResource(R.string.confirm_unfollow_body)
+            is TaskRow.Follow -> stringResource(R.string.confirm_unfollow, rowTitle(row)) to stringResource(R.string.confirm_unfollow_body)
             is TaskRow.Routine -> stringResource(R.string.confirm_delete, row.name) to stringResource(R.string.confirm_delete_body)
             else -> "" to ""
         }
@@ -328,15 +328,15 @@ private fun TaskRowItem(row: TaskRow, pending: TaskAction?, onOpenChat: (String)
     }
     val more = stringResource(R.string.more_options)
     val canAct = actions.isNotEmpty() && pending == null
+    val line = pending?.let { stringResource(pendingText(it)) } ?: rowLine(row)
     // A tap opens the task's chat; a row with no chat opens its actions. Its actions are also
     // behind ⋮ at its end and a long press.
     ListItem(
         onClick = { chatId?.let(onOpenChat) ?: run { if (canAct) menu = true } },
         onLongClick = if (canAct) ({ menu = true }) else null,
         onLongClickLabel = more,
-        supportingContent = {
-            val line = pending?.let { stringResource(pendingText(it)) } ?: rowLine(row)
-            if (line.isNotEmpty()) {
+        supportingContent = if (line.isEmpty()) null else {
+            {
                 Text(
                     line,
                     maxLines = 2,
@@ -447,8 +447,8 @@ private fun rowLine(row: TaskRow): String {
             }
         }
         is TaskRow.Follow -> {
-            // The service leads the line; the row is named by what it follows.
-            parts += row.label
+            // The service leads the line, unless it names the row already.
+            if (row.target.isNotEmpty()) parts += row.label
             when (row.state) {
                 "unavailable" -> parts += stringResource(R.string.not_available)
                 "off" -> parts += stringResource(R.string.off)

@@ -786,7 +786,10 @@ describe("RecentChats", () => {
 
     it("lists the follows and open tasks, moves them by default, and stops them only when asked", async () => {
       work.answer = {
-        follows: [{ source: "github", label: "GitHub", target: "rome-os/rome" }],
+        follows: [
+          { source: "github", label: "GitHub", target: "rome-os/rome" },
+          { source: "calendar", label: "iPhone Calendar", target: "" },
+        ],
         openTasks: [
           { id: "t-1", title: "Fix login redirect" },
           { id: "t-2", title: "Draft release notes" },
@@ -797,6 +800,7 @@ describe("RecentChats", () => {
       const dialog = await openDialog(user);
       await within(dialog).findByText("This chat is deleted permanently. It has:");
       expect(within(dialog).getByText("Following GitHub · rome-os/rome")).toBeTruthy();
+      expect(within(dialog).getByText("Following iPhone Calendar")).toBeTruthy();
       expect(within(dialog).getByText("Open task: Fix login redirect")).toBeTruthy();
       expect(within(dialog).getByText("Open task: Draft release notes")).toBeTruthy();
       const move = within(dialog).getByRole("radio", { name: /Move to the main chat/ });

@@ -96,6 +96,24 @@ describe("useChatPeek", () => {
     expect(result.current.open).toBe(false);
   });
 
+  it("stays open past its edge while that edge is dragged", () => {
+    const { result } = renderHook(() => useChatPeek(true, "/chat", panel));
+    pointerMove(0);
+    const edge = document.createElement("div");
+    edge.setAttribute("data-chat-list-edge", "");
+    edge.setAttribute("data-resizing", "true");
+    document.body.append(edge);
+
+    pointerMove(600);
+    advance(PEEK_CLOSE_DELAY_MS * 2);
+    expect(result.current.open).toBe(true);
+
+    edge.remove();
+    pointerMove(600);
+    advance(PEEK_CLOSE_DELAY_MS);
+    expect(result.current.open).toBe(false);
+  });
+
   it("closes when a chat is opened from it", () => {
     const { result, rerender } = renderHook(({ path }) => useChatPeek(true, path, panel), {
       initialProps: { path: "/chat" },

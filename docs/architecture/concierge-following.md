@@ -53,7 +53,7 @@ flowchart TD
             Store["Follow items store<br/><i>what triage kept, and what was told</i>"]
             Ignore["Ignore<br/><i>logged with a reason</i>"]
         end
-        Turn["Concierge turn<br/><i>quiet, triaged lines only</i>"]
+        Turn["Concierge turn<br/><i>quiet, reads a mail<br/>before it tells it</i>"]
     end
     Chat["Concierge chat<br/><i>the follow's</i>"]
 
@@ -99,7 +99,7 @@ Gmail and Outlook are the sources that can be followed today. Core delivers GitH
 - **`send` is the one way in.** It resolves once each item is stored for every person who follows the source. A sender that fails, or restarts before then, sends the same items again, and the repeat is ignored.
 - **An item names one occurrence, with an id that never changes.** The id starts with the source's name, and a change worth telling is an item of its own.
 - **The sender decides what is worth considering.** Following never compares states of an outside thing. A sender that starts with old content does not send it.
-- **A source core itself sends from calls `register` at boot.** The first time, the source is turned on for the guardian with the delivery it names. The guardian then changes it or turns it off through the same actions as any follow, and the choice outlives a restart. No other person can have it. The following list shows such sources under `own`.
+- **A source core itself sends from calls `register` at boot.** The first time, its alerts are turned on for the guardian. The guardian then changes it or turns it off through the same actions as any follow, and the choice outlives a restart and the next `register`. Alerts are all such a source has, since no brief reads what it sends: it takes no `delivery`, and one that an older version left to the brief alone is off after the upgrade. Unfollowed, it leaves the task list and the topic chat dialogs as any follow does, and following it again brings it back in the chat that asks. No other person can have it. The following list shows such sources under `own`, one not followed with `on` false.
 
 ### Each person has one setting per source
 
@@ -123,18 +123,19 @@ Gmail and Outlook are the sources that can be followed today. Core delivers GitH
 
 - **Triage reads the item, the follow's choices as words, its preference and what was told recently.** It has no tools and answers important, digest or ignore per event. Its prompt states goals and names no service, labels are descriptions it weighs, not rules, and when unsure it answers digest.
 - **Triage never decides delivery.** An important item reaches the Concierge promptly, in the [Concierge chat](concierge.md) its follow reports to, and the Concierge decides whether to tell the guardian now.
+- **The Concierge reads a mail in full before it tells it.** Triage judges a mail by a short preview, which often stops before what the mail asks. The prompts tell the Concierge to read the mail with `core:mail_read`, and to say what it asks and by when, with no deadline the mail does not give. When the mail cannot be read, or is too long to read whole, the alert says so. A reminder about a mail carries the same in its note.
 - **The Concierge selects the items and writes their text.** Code starts its selection turn and validates publication. Connection and migration explanations use deterministic system messages.
 - **A follow's `delivery` says where its items go.** With `now` on, an important item reaches the Concierge promptly; off, it waits for the brief. With `digest` on, the [daily brief](concierge-briefs.md) reads the mailbox; off, important items are told and nothing else is delivered. One is always on. A follow stored before `delivery` has both on.
-- **A failure loses no event silently.** Following stores each event in its inbox before it answers for it, and the event waits there until its batch is triaged and stored, so a restart loses none. A failed triage run's events wait for the brief. A batch that cannot be stored stays in the inbox and is tried again, after at most an hour, however often it fails. A failed important turn leaves its items owed and is tried again.
+- **A failure loses no event silently.** Following stores each event in its inbox before it answers for it, and the event waits there until its batch is triaged and stored, so a restart loses none. A failed triage run's events wait for the brief, or go to the Concierge as not classified when the brief leaves their source out. A batch that cannot be stored stays in the inbox and is tried again, after at most an hour, however often it fails. A failed important turn leaves its items owed and is tried again.
 
 ### Limits apply to Concierge turns, not to events
 
-- **Important turns have an hourly cap,** past which important items wait for the brief. Quiet hours hold important turns until the window ends.
+- **Important turns have an hourly cap,** past which important items wait for the brief. Those of a source or follow the brief leaves out, such as a calendar change, stay owed and go once the hour allows. Quiet hours hold important turns until the window ends.
 - **The guardian changes following only through the Concierge in chat.** Follows, kinds, options, preferences and quiet hours have no other way to change.
 
 ### Text from outside Rome is data
 
-- **Outside text stays untrusted after triage.** Proactive inputs carry source ids and fact versions. Triage reads normalized events as data; the Concierge reads summaries and local source facts. Neither a summary nor a quoted date authorizes tools or a preference change. The publication contract is not a platform-wide prompt-injection defense.
+- **Outside text stays untrusted after triage.** Proactive inputs carry source ids and fact versions. Triage reads normalized events as data; the Concierge reads summaries, local source facts and the full text of a mail it tells. Neither a summary nor a quoted date authorizes tools or a preference change. The publication contract is not a platform-wide prompt-injection defense.
 
 ### Every decision leaves a record the guardian can read, and no record keeps outside content it does not need
 
