@@ -14,7 +14,7 @@ WHERE `triaged_at` IS NOT NULL AND NOT EXISTS (
 INSERT OR IGNORE INTO `concierge_follow_inbox` (`owner_key`, `event_id`, `received_at`, `triaged_at`, `decision`)
 SELECT o.`owner_key`, m.`event_id`, m.`collected_at`, m.`collected_at`, 'ignore'
 FROM (
-	SELECT `source` || ':' || lower(`account`) || ':' || `message_id` AS `event_id`, `collected_at`
+	SELECT `source` || ':' || lower(`account`) || ':' || `message_id` AS `event_id`, `message_id`, `collected_at`
 	FROM `source_records`
 	WHERE `occurred_at` > (SELECT max(`occurred_at`) FROM `source_records`) - 2 * 86400000
 		AND `collected_at` < (SELECT max(`collected_at`) FROM `source_records`) - 600000
@@ -25,5 +25,5 @@ WHERE NOT EXISTS (
 	WHERE i.`owner_key` = o.`owner_key` AND i.`event_id` = m.`event_id`
 ) AND NOT EXISTS (
 	SELECT 1 FROM `event_deliveries` AS d JOIN `events` AS e ON e.`seq` = d.`seq`
-	WHERE lower(e.`event_id`) = lower(m.`event_id`)
+	WHERE e.`event_id` LIKE '%:' || m.`message_id`
 );

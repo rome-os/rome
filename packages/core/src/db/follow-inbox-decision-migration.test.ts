@@ -23,8 +23,9 @@ it("marks what triage ignored before the decision was kept, for each owner", () 
       CREATE TABLE concierge_follow_items (owner_key text, event_id text);
       CREATE TABLE events (seq integer, event_id text);
       CREATE TABLE event_deliveries (seq integer);
-      INSERT INTO events VALUES (1, 'google:me@x.io:ignored'), (2, 'google:Me@x.io:owed');
-      INSERT INTO event_deliveries VALUES (2);
+      INSERT INTO events VALUES (1, 'google:me@x.io:ignored'), (2, 'google:Me@x.io:owed'),
+        (3, 'microsoft:graph-mailbox-id:owed-outlook');
+      INSERT INTO event_deliveries VALUES (2), (3);
     `);
     sqlite.exec(
       readFileSync(join(dirname(MIGRATION), "0186_follow_inbox.sql"), "utf8").replaceAll(
@@ -45,6 +46,9 @@ it("marks what triage ignored before the decision was kept, for each owner", () 
       ["too-old", 3 * DAY],
     ] as const)
       record.run(id, NOW - age, NOW - age);
+    sqlite.exec(
+      `INSERT INTO source_records VALUES ('microsoft', 'me@y.io', 'owed-outlook', ${NOW - 60 * MINUTE}, ${NOW - 60 * MINUTE})`,
+    );
     const item = sqlite.prepare("INSERT INTO concierge_follow_items VALUES (?, ?)");
     item.run("guardian", "google:me@x.io:kept");
     item.run("visitor:ann", "google:me@x.io:ignored");

@@ -198,6 +198,21 @@ describe("the mail of a scheduled brief", () => {
     expect(mail.mails.map(({ id }) => id)).toEqual(["new"]);
   });
 
+  it("leaves out what came in while the mailbox was out of the owner's briefs", async () => {
+    const box = mailbox([[]]);
+    const s = setup({ google: box.pull });
+    const brief = async (now: number) =>
+      briefMailSettled(s.deps, "guardian", await readBriefMail(s.deps, { ...context, now }));
+    await brief(NOW);
+    const on = s.follow.current;
+    s.follow.current = undefined;
+    await brief(NOW + 9 * HOUR);
+    s.follow.current = on;
+    await brief(NOW + DAY);
+    expect(box.asks).toHaveLength(2);
+    expect(box.asks.at(-1)?.since).toBe(NOW + 9 * HOUR - 5 * 60_000);
+  });
+
   it("leaves the new day to the next brief when an evening one is held past midnight", async () => {
     const box = mailbox([[]]);
     const s = setup({ google: box.pull });

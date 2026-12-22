@@ -152,12 +152,17 @@ export async function readBriefMail(
       starts[connectionId] = { from, address };
       mail.next[connectionId] = { from: since, address };
     };
+    /** Out of the owner's briefs for now: what comes in meanwhile is not for a later one. */
+    const passBy = () => {
+      const kept = last[connectionId];
+      if (kept) mail.next[connectionId] = { ...kept, from: Math.max(kept.from, until) };
+    };
     try {
       const pull = await deps.pull(connectionId);
       const mailbox = await pull?.address(AbortSignal.timeout(CALL_MS));
       address = mailbox ?? address;
       const follow = await deps.follow(context.owner, kind, address);
-      if (!follow) return;
+      if (!follow) return passBy();
       startFor(follow);
       if (!pull || !mailbox) return void gap("reconnect");
 
@@ -198,7 +203,7 @@ export async function readBriefMail(
         error: error instanceof Error ? error.message : String(error),
       });
       const follow = await deps.follow(context.owner, kind, address);
-      if (!follow) return;
+      if (!follow) return passBy();
       startFor(follow);
       gap("unread");
     }
