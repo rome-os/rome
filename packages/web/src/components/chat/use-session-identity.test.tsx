@@ -1,5 +1,5 @@
 // @rstest-environment jsdom
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { AgentCatalogGroup, ChatSession } from "@/lib/chat-types";
 import { emitSessionsChanged } from "@/lib/session-events";
@@ -39,6 +39,11 @@ const groups: AgentCatalogGroup[] = [
     agents: [{ name: "replay", description: "" }],
   },
 ];
+
+beforeEach(() => {
+  // The same server answers both; only `getSession` shares a pending read.
+  rs.mocked(readSession).mockImplementation((id) => getSession(id));
+});
 
 afterEach(() => {
   window.localStorage.clear();
@@ -197,6 +202,33 @@ describe("useSessionIdentity's models from several sources", () => {
     await act(async () => answer(on("read")));
     expect(result.current.nextModel).toBe("saved");
   });
+});
+
+it("keeps a refresh's models when the chat's first read fails after it", async () => {
+  let fail!: (error: Error) => void;
+  rs.mocked(getSession).mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      fail = reject;
+    }),
+  );
+  rs.mocked(listChatAgents).mockResolvedValue(groups);
+  const { result } = renderHook(() => useSessionIdentity("s1"));
+  rs.mocked(readSession).mockResolvedValueOnce({ ...session, nextModel: "claude-sonnet-5-5" });
+  await act(async () => result.current.refreshModels());
+  await act(async () => fail(new Error("offline")));
+  expect(result.current.loading).toBe(false);
+  expect(result.current.nextModel).toBe("claude-sonnet-5-5");
+});
+
+it("reads the chat anew for each change, not a read an earlier one still waits for", async () => {
+  rs.mocked(getSession).mockResolvedValue(session);
+  rs.mocked(listChatAgents).mockResolvedValue(groups);
+  const { result } = renderHook(() => useSessionIdentity("s1"));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  rs.mocked(readSession).mockClear();
+  act(() => emitSessionsChanged());
+  act(() => emitSessionsChanged());
+  expect(readSession).toHaveBeenCalledTimes(2);
 });
 
 it("ignores an old session's pending model refresh after navigation", async () => {

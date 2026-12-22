@@ -236,14 +236,9 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
       } catch {
         if (!cancelled) {
           setSettledSessionId(sessionId);
-          setModel(null);
-          setLargeModelSelection(null);
-          setNextModel(undefined);
-          setAutoModel(undefined);
+          showModels(null, asked);
           setIsForkChat(false);
           setReasoningEffort(null);
-          setSavedReasoningEffort(null);
-          setTaskDepth(null);
           setSessionName(null);
           setPinnedAgentMention(null);
           setArchivedAt(null);
@@ -252,7 +247,6 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
           setIsTaskChat(false);
           setTaskOf(null);
           setKind(null);
-          setPinnedModel(null);
           setCanChangeSettings(false);
         }
       }
@@ -275,7 +269,9 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     const asked = askModels();
     void (async () => {
       try {
-        const session = await getSession(sessionId);
+        // A read of its own: one shared with an earlier asker may be older
+        // than what this event reports.
+        const session = await readSession(sessionId);
         if (generation !== sessionGeneration.current) return;
         setSessionName(session?.name ?? null);
         showModels(session, asked);
