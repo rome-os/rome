@@ -114,7 +114,7 @@ export interface ApiConnection extends ConnectionAccountFields {
   id: string | null;
   /** The kind of connection, such as `telegram_user`. */
   connectionKind: string;
-  /** The kind's name, as core gives it, such as "Discord (legacy)". */
+  /** The kind's name, as core gives it, such as "Telegram bot". */
   kindLabel: string;
   label: string;
   /** Working or broken. Null for a placeholder, and for a connection a
