@@ -42,7 +42,10 @@ export function fileOfChatLink(href: string | undefined, host?: string): string 
   }
   const loaded = FILE_API.exec(path);
   if (loaded) path = `/${decodeSegment(loaded[1]).split("/").map(encodeURIComponent).join("/")}`;
-  path = path.replace(/[?#].*$/, "").replace(/\/+$/, "");
+  const cut = path.search(/[?#]/);
+  let end = cut === -1 ? path.length : cut;
+  while (end > 0 && path[end - 1] === "/") end--;
+  path = path.slice(0, end);
   if (!path.startsWith("/") || path.startsWith("//")) return null;
   const segments = path.split("/").slice(1).map(decodeSegment);
   if (segments.some((name) => name === "" || name === "." || name === ".." || /[/\\\0]/.test(name)))

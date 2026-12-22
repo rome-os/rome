@@ -115,12 +115,13 @@ describe("shared chat pages through buildApp", () => {
 
 describe("shared chat cards through buildApp", () => {
   const share = async (deps: ApiDeps, id: string, title: string) => {
-    await deps.webchatRepo.createSession("chat-1", "Lisbon");
+    const chat = `chat-${id}`;
+    await deps.webchatRepo.createSession(chat, "Lisbon");
     return deps.webchatRepo.createSharedChat({
       id,
-      sessionId: "chat-1",
+      sessionId: chat,
       title,
-      snapshot: JSON.stringify({ mainSessionId: "chat-1", messages: [], traces: {} }),
+      snapshot: JSON.stringify({ mainSessionId: chat, messages: [], traces: {} }),
       layout: "[]",
     });
   };
