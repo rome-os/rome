@@ -11,7 +11,6 @@ import { BRIEF_SETTINGS_KEY, managedBriefOwners } from "./brief-schedules.js";
 // each batch, and digest ones at the guardian's digest times, each in the
 // Concierge chat its follow reports to (alerts.ts).
 
-import { withoutSessionActor } from "../access/session-actor.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   CONCIERGE_FOLLOW_DEFAULT_RULES,
@@ -42,9 +41,6 @@ import type { RoutineEngine } from "../routines/engine.js";
 // Digest keys are `concierge-digest:<HH:mm>`; follow keys are
 // `concierge-follow:<source>:<target>:<eventName>`.
 import { DIGEST_KEY_PREFIX, FOLLOW_KEY_PREFIX } from "../routines/synced-routine-key.js";
-import type { DeliveryAnswer } from "../events/deliveries.js";
-import type { Event } from "../events/events.js";
-import type { MailSubscriptions } from "./mail-subscriptions.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
 import { createLogger } from "../logger.js";
 import {
@@ -56,15 +52,19 @@ import {
   renderDigestTurn,
   renderImportantTurn,
 } from "./alerts.js";
-import {
-  agentViewOf,
-  mergeConnectors,
-  type ProviderService,
-  type ProviderWatchSection,
-} from "./connectors.js";
+import { agentViewOf, mergeConnectors, type ProviderService } from "./connectors.js";
 import { addressedToOf, cleanLabels } from "./event-shape.js";
 import { optionValue, renderOptions } from "./follow-options.js";
 import type { ConciergeService, DigestTaskNotes } from "./service.js";
+import {
+  failure,
+  withArmed,
+  type SourcesRead,
+  type WatchProvider,
+  type WatchSource,
+  type WatchSources,
+  type WatchTrigger,
+} from "./watch-sources.js";
 import { type ConciergeOwner, GUARDIAN_OWNER, storedChatId } from "../webchat/owner.js";
 import { MAIN_CHAT_NAME, mainChatIdOf } from "./main-chat.js";
 import {
@@ -104,99 +104,8 @@ export const CONCIERGE_FOLLOWING_ACTIONS = {
 } as const;
 /** The guardian setting that holds the rules and the follows. */
 export const CONCIERGE_FOLLOWING_SETTING_KEY = "conciergeFollowing";
-/**
- * The mail event types read from the sources so far, kept so that mail
- * published after a restart, before the sources are read again, is taken.
- */
-export const MAIL_TOPICS_SETTING_KEY = "mailCollectionTopics";
 /** Who claims a shared subscription, for the connector's release (rome-os/rome#1658). */
 const CONSUMER = "core:concierge";
-/** Sources change with connections, so their list is reused for at most this long. */
-const SOURCES_TTL_MS = 30_000;
-/** How old the sources a turn's `<connections>` header lists may be before it starts a read. */
-const HEADER_SOURCES_TTL_MS = 10 * 60_000;
-
-type ActionOutcome = { status: string; data?: unknown; error?: string };
-
-type WatchTrigger = { eventName: string; filter?: { field: string; equals: string }[] };
-
-/** The actions one app provides watch through, qualified by the app's id. */
-export interface WatchProvider {
-  appId: string;
-  actions: { sources: string; ensure: string; normalize: string; release: string };
-  /** Shipped with Rome. Only such a provider may take over a gone source's follows. */
-  firstParty?: boolean;
-}
-
-/**
- * The watch providers among the enabled apps: each app that declares
- * `watchProvider` in its manifest, with its action names qualified by its id.
- * Core never names a provider. Core runs these actions as the Concierge, so an
- * app whose four names are not all its own actions provides nothing.
- */
-export function watchProvidersOf(
-  apps: readonly {
-    appId: string;
-    firstParty?: boolean;
-    manifest: { watchProvider?: WatchProvider["actions"] };
-  }[],
-  /** Who registered an action, as the action registry says. */
-  ownerOf: (action: string) => { ownerType: string; ownerId: string } | undefined,
-): WatchProvider[] {
-  return apps.flatMap((app) => {
-    const declared = app.manifest.watchProvider;
-    if (!declared) return [];
-    const isOwn = (name: string) => {
-      const owner = ownerOf(name);
-      return owner?.ownerType === "app" && owner.ownerId === app.appId;
-    };
-    const actions = {
-      sources: `${app.appId}:${declared.sources}`,
-      ensure: `${app.appId}:${declared.ensure}`,
-      normalize: `${app.appId}:${declared.normalize}`,
-      release: `${app.appId}:${declared.release}`,
-    };
-    const foreign = Object.values(actions).filter((name) => !isOwn(name));
-    if (foreign.length > 0) {
-      log.warn("watch provider names actions it does not have", { appId: app.appId, foreign });
-      return [];
-    }
-    return [{ appId: app.appId, actions, ...(app.firstParty ? { firstParty: true } : {}) }];
-  });
-}
-
-/**
- * What a provider's `sources` action answers: the services it connects itself,
- * and the watch section of each service it watches, with the raw events behind
- * each kind.
- */
-export interface ProviderSources {
-  services: ProviderService[];
-  watch: ProviderWatchSectionWithTriggers[];
-  /**
-   * Sources it no longer lets anyone follow, each with its name as people
-   * read it. Their follows end, once, with a notice (`retireFollows`). Only a
-   * provider shipped with Rome may retire a source.
-   */
-  retires?: RetiredSource[];
-}
-
-/** A source a provider retired. */
-export interface RetiredSource {
-  source: string;
-  label: string;
-}
-
-/** A provider's watch section, with the raw events behind each kind. */
-export interface ProviderWatchSectionWithTriggers extends Omit<ProviderWatchSection, "kinds"> {
-  kinds: (ConciergeFollowKindDto & { triggers: WatchTrigger[] })[];
-}
-
-/** A watch section, for following: its service is the follow's source. */
-export interface WatchSource extends ProviderWatchSectionWithTriggers {
-  source: string;
-  provider: WatchProvider;
-}
 
 /** The kind of events `items` are, as their replies' label names it, when they are all one kind. */
 function oneKind(
@@ -265,40 +174,19 @@ interface StoredFollowing extends ConciergeFollowRules {
 }
 
 export interface ConciergeFollowingDeps {
-  onCollectorReady?(reconcile: () => void): void;
+  /** What can be followed, as the watch providers answer it. */
+  sources: WatchSources;
   /**
-   * Stores a mail's metadata and answers its record key, or null when the
-   * mail was published before its connection was made: an earlier connection's,
-   * whose records went when it was disconnected.
+   * Whether a source's events are handed over with `receiveMail`, so its
+   * follows listen to no event themselves.
    */
-  collectMail?(
-    source: string,
-    account: string,
-    event: Record<string, unknown>,
-    publishedAt?: Date,
-  ): string | null;
-  /** Where mail is taken from the bus: each mail event is owed to the mail subscription until stored. */
-  deliveries?: Pick<MailSubscriptions, "register" | "add" | "retryNow">;
-  /** The mail event types kept under {@link MAIL_TOPICS_SETTING_KEY} before this boot. */
-  mailTopics?: readonly string[];
-
+  collects?(source: WatchSource): boolean;
   routines: Pick<
     RoutinesRepository,
     "create" | "findByKey" | "findById" | "listRoutines" | "deleteIfNoActiveRuns" | "update"
   >;
   routineEngine: Pick<RoutineEngine, "activate" | "deactivate">;
   actions: { register(action: Action): void };
-  /** The apps that declare `watchProvider` in their manifest, read live. */
-  providers(): WatchProvider[];
-  /**
-   * Runs an action as the Concierge. `omitFromRecord` names arguments whose
-   * values the execution record leaves out, such as an event's payload.
-   */
-  runAction(
-    name: string,
-    args: Record<string, unknown>,
-    options?: { omitFromRecord?: readonly string[]; whenWorkersBusy?: "queue" },
-  ): Promise<ActionOutcome>;
   settings: Pick<SettingsRepository, "get" | "set">;
   /** Rome's connections and placeholders, as `GET /connections` lists them. */
   connections(): Promise<ConnectionView[]>;
@@ -332,6 +220,20 @@ export interface ConciergeFollowingDeps {
    * action's own context unless a test gives it.
    */
   callingChat?: () => string | null;
+}
+
+/** What only the wiring reaches of Following. */
+export interface FollowingHandle {
+  /** Stores a collected mail for each person who follows its mailbox. Safe to repeat. */
+  receiveMail(
+    source: WatchSource,
+    account: string,
+    mail: Record<string, unknown>,
+    recordKey: string,
+  ): Promise<void>;
+  /** Ends, moves and subscribes the follows as the sources just read say. */
+  reconcile(read: SourcesRead): Promise<void>;
+  stop(): void;
 }
 
 /**
@@ -384,8 +286,8 @@ export interface ConciergeFollowing {
   setTimezone(owner: ConciergeOwner, timezone: string): Promise<void>;
   /** Where an owner is: their time zone, else the guardian's. */
   timezone(owner: ConciergeOwner): Promise<string>;
-  /** Subscribes every follow again, for one whose subscription another app removed. */
-  reconcile(): Promise<void>;
+  /** Ends, moves and subscribes the follows as the sources just read say. */
+  reconcile(read: SourcesRead): Promise<void>;
   /**
    * Moves the follows and owed events of Concierge chat `chatId` to its
    * owner's main chat `to` (null for the guardian's). Answers how many follows
@@ -593,15 +495,8 @@ export function validateDelivery(input: unknown): Partial<ConciergeFollowDeliver
   return out;
 }
 
-/** How long after boot the follows are subscribed again, and how often after. */
-const RECONCILE_DELAY_MS = 60_000;
-const RECONCILE_INTERVAL_MS = 6 * 60 * 60_000;
-
 const routineKey = (source: string, target: string, eventName: string) =>
   `${FOLLOW_KEY_PREFIX}${source}:${target}:${eventName}`;
-
-const failure = (name: string, outcome: ActionOutcome) =>
-  outcome.error ?? `${name} returned ${outcome.status}`;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -644,66 +539,43 @@ export function retiredNotice(
   return lines.join("\n");
 }
 
-/** Starts delivery of followed events and registers the follow actions. Returns the stop. */
+/** Starts delivery of followed events and registers the follow actions. */
 export function startConciergeFollowing(
   service: ConciergeService,
   deps: ConciergeFollowingDeps,
-): () => void {
+): FollowingHandle {
   const now = deps.now ?? (() => Date.now());
   const callingChat = deps.callingChat ?? callingChatOfAction;
-  // The actions run in main, inside their execution's async context, which may
-  // not call other actions. The connector's watch actions, and the queue's
-  // timer that starts a Concierge turn, run in the context of boot instead.
+  // The follow actions run in main, inside their execution's async context,
+  // which may not call other actions. The queue's timer that starts a
+  // Concierge turn runs in the context of boot instead.
   const outsideAction = AsyncLocalStorage.snapshot();
-  const run = (
-    provider: WatchProvider,
-    action: keyof WatchProvider["actions"],
-    args: Record<string, unknown>,
-    options?: { omitFromRecord?: readonly string[]; whenWorkersBusy?: "queue" },
-  ) => outsideAction(() => deps.runAction(provider.actions[action], args, options));
-
-  /** A mailbox source Rome collects: one a provider shipped with Rome declares for collection. */
-  const mailSource = (source: WatchSource) =>
-    deps.collectMail !== undefined &&
-    deps.deliveries !== undefined &&
-    source.provider.firstParty === true &&
-    source.collection === "mail";
+  const { sources: watchSources } = deps;
+  const { run } = watchSources;
+  const readSources = watchSources.watched;
   /**
-   * The event types of mail sources. They only grow: a provider that fails to
-   * answer lists no sources, and mail published meanwhile must still be taken.
+   * The gone sources whose follows this source takes over. Only a provider
+   * shipped with Rome may claim them: another app's claim would take the
+   * guardian's follows, with their preferences, into that app.
    */
-  const mailTopics = new Set(deps.mailTopics ?? []);
-  const learnMailTopics = (watch: WatchSource[]) => {
-    const before = mailTopics.size;
-    for (const source of watch.filter(mailSource)) {
-      for (const kind of source.kinds) {
-        for (const trigger of kind.triggers) {
-          try {
-            deps.deliveries?.add(trigger.eventName);
-            mailTopics.add(trigger.eventName);
-          } catch (error) {
-            // A watch can advance its cursor on startup. Keep this source
-            // visible but prevent catch-up until a fresh read subscribes it.
-            if (source.status === "ready") {
-              source.status = "error";
-              source.statusReason = "Mail collection could not subscribe to all events.";
-            }
-            log.warn("could not subscribe to mail topic", {
-              topic: trigger.eventName,
-              error: messageOf(error),
-            });
-          }
-        }
-      }
-    }
-    if (mailTopics.size === before) return;
-    void deps.settings
-      .set(MAIL_TOPICS_SETTING_KEY, [...mailTopics])
-      .catch((error: unknown) =>
-        log.warn("mail event types not kept", { error: messageOf(error) }),
+  const replacedBy = (source: WatchSource) =>
+    source.provider.firstParty ? (source.replaces ?? []) : [];
+
+  const sourceOf = async (name: string, fresh = false) => {
+    const sources = await readSources(fresh);
+    // A source that is gone (`gmail`) follows through the one that replaced it.
+    const found =
+      sources.find((s) => s.source === name) ?? sources.find((s) => replacedBy(s).includes(name));
+    if (!found) {
+      const names = sources.map((s) => s.source).join(", ") || "none";
+      throw new Error(
+        `Rome cannot follow "${name}". Sources that can be followed: ${names}. ${CONCIERGE_FOLLOWING_ACTIONS.list} says what each one needs.`,
       );
+    }
+    return found;
   };
 
+  const mailSource = deps.collects ?? (() => false);
   const readStored = async (): Promise<StoredFollowing> => {
     const value = await deps.settings.get(CONCIERGE_FOLLOWING_SETTING_KEY);
     const people = (value as { people?: unknown } | null)?.people;
@@ -761,69 +633,6 @@ export function startConciergeFollowing(
     return owner;
   };
 
-  type SourcesRead = {
-    at: number;
-    services: ProviderService[];
-    watch: WatchSource[];
-    retired: RetiredSource[];
-  };
-  let sourcesCache: SourcesRead | null = null;
-  /** The services of the last read every provider answered, which a turn's header lists. */
-  let lastGoodServices: ProviderService[] | null = null;
-  /** Every provider's services and watch sections, the first provider winning a shared service. */
-  const readProviders = async (fresh = false, waitForWorker = false) => {
-    if (!fresh && sourcesCache && now() - sourcesCache.at < SOURCES_TTL_MS) return sourcesCache;
-    const services: ProviderService[] = [];
-    const watch: WatchSource[] = [];
-    const retired: RetiredSource[] = [];
-    let failed = false;
-    for (const provider of deps.providers()) {
-      // Only a caller outside any action may wait for a worker, as the mail collector is.
-      const options = waitForWorker ? { whenWorkersBusy: "queue" as const } : undefined;
-      const outcome = await run(provider, "sources", {}, options).catch((error: unknown) => ({
-        status: "error",
-        error: messageOf(error),
-      }));
-      if (outcome.status !== "ok") {
-        failed = true;
-        log.warn("watch provider unavailable", {
-          appId: provider.appId,
-          error: (outcome as ActionOutcome).error,
-        });
-        continue;
-      }
-      const data = ((outcome as ActionOutcome).data ?? {}) as Partial<ProviderSources>;
-      for (const service of Array.isArray(data.services) ? data.services : []) {
-        if (!services.some((s) => s.service === service.service)) services.push(service);
-      }
-      for (const section of Array.isArray(data.watch) ? data.watch : []) {
-        if (watch.some((s) => s.source === section.service)) continue;
-        watch.push({ ...section, source: section.service, provider });
-      }
-      // Only a provider shipped with Rome may end the guardian's follows.
-      for (const entry of provider.firstParty && Array.isArray(data.retires) ? data.retires : []) {
-        if (typeof entry?.source !== "string" || retired.some((r) => r.source === entry.source)) {
-          continue;
-        }
-        retired.push({
-          source: entry.source,
-          label: typeof entry.label === "string" && entry.label ? entry.label : entry.source,
-        });
-      }
-    }
-    learnMailTopics(watch);
-    const previous = sourcesCache;
-    // Only a read every provider answered is what the header lists: one that
-    // could not answer, such as while the action workers are busy, would read
-    // its toolkits as not connected. A read itself, which a connect checks,
-    // answers only what this read found.
-    if (!failed) lastGoodServices = services;
-    sourcesCache = { at: now(), services, watch, retired };
-    void tellIfFollowsChanged(previous, sourcesCache).catch((error: unknown) =>
-      log.warn("follow change check failed", { error: messageOf(error) }),
-    );
-    return sourcesCache;
-  };
   /**
    * A follow as the task list shows it, from sources read: its source's label,
    * and its state. `unavailable` while its source cannot deliver it, else
@@ -855,39 +664,11 @@ export function startConciergeFollowing(
     });
     if (changed) tellChanged();
   };
-  /** The sources read again in the background while their read is stale, one read at a time. */
-  let refreshing: Promise<unknown> | null = null;
-  const refreshSourcesIfStale = (maxAgeMs = SOURCES_TTL_MS) => {
-    if (refreshing || (sourcesCache && now() - sourcesCache.at < maxAgeMs)) return;
-    refreshing = readProviders(true)
-      .catch((error: unknown) => log.warn("watch sources not read", { error: messageOf(error) }))
-      .finally(() => {
-        refreshing = null;
-      });
-  };
-  const readSources = async (fresh = false): Promise<WatchSource[]> =>
-    (await readProviders(fresh)).watch;
-  /**
-   * The gone sources whose follows this source takes over. Only a provider
-   * shipped with Rome may claim them: another app's claim would take the
-   * guardian's follows, with their preferences, into that app.
-   */
-  const replacedBy = (source: WatchSource) =>
-    source.provider.firstParty ? (source.replaces ?? []) : [];
-
-  const sourceOf = async (name: string, fresh = false) => {
-    const sources = await readSources(fresh);
-    // A source that is gone (`gmail`) follows through the one that replaced it.
-    const found =
-      sources.find((s) => s.source === name) ?? sources.find((s) => replacedBy(s).includes(name));
-    if (!found) {
-      const names = sources.map((s) => s.source).join(", ") || "none";
-      throw new Error(
-        `Rome cannot follow "${name}". Sources that can be followed: ${names}. ${CONCIERGE_FOLLOWING_ACTIONS.list} says what each one needs.`,
-      );
-    }
-    return found;
-  };
+  watchSources.onRead((before, after) => {
+    void tellIfFollowsChanged(before, after).catch((error: unknown) =>
+      log.warn("follow change check failed", { error: messageOf(error) }),
+    );
+  });
 
   const quietUntil = async (at: number, owner: ConciergeOwner) => {
     const stored = await readStored();
@@ -1694,34 +1475,6 @@ export function startConciergeFollowing(
     };
   };
 
-  /** The source as it is once these kinds were just subscribed: none of them is undelivered. */
-  const withArmed = (source: WatchSource, kinds: string[]): WatchSource =>
-    source.undelivered
-      ? {
-          ...source,
-          undelivered: {
-            ...source.undelivered,
-            kinds: source.undelivered.kinds.filter((k) => !kinds.includes(k)),
-          },
-        }
-      : source;
-
-  /**
-   * Marks these kinds of a source subscribed in the sources read last, and
-   * tells the task lists if a follow now shows delivered.
-   */
-  const armCached = (source: WatchSource, kinds: string[]) => {
-    if (!sourcesCache || kinds.length === 0) return;
-    const previous = sourcesCache;
-    sourcesCache = {
-      ...previous,
-      watch: previous.watch.map((s) => (s.source === source.source ? withArmed(s, kinds) : s)),
-    };
-    void tellIfFollowsChanged(previous, sourcesCache).catch((error: unknown) =>
-      log.warn("follow change check failed", { error: messageOf(error) }),
-    );
-  };
-
   /** Applies a change to a follow record, checked against its source. */
   const applyChange = (
     source: WatchSource,
@@ -1823,7 +1576,7 @@ export function startConciergeFollowing(
   const unserialized: ConciergeFollowing = {
     async list(owner = GUARDIAN_OWNER) {
       const [{ services, watch }, stored, connections] = await Promise.all([
-        readProviders(true),
+        watchSources.read(true),
         readStored(),
         deps.connections(),
       ]);
@@ -1905,7 +1658,7 @@ export function startConciergeFollowing(
       // Check first, so a refusal (no admin rights for a webhook) leaves nothing behind.
       await ensure(source.provider, next, true);
       await ensure(source.provider, next, false);
-      armCached(source, next.kinds);
+      watchSources.markArmed(source, next.kinds);
       await syncRoutines(source, next, [...othersOn(stored, source.source, target, owner), next]);
       await writeStored({
         ...stored,
@@ -1934,7 +1687,7 @@ export function startConciergeFollowing(
       const added = next.kinds.filter((k) => !existing.kinds.includes(k));
       if (added.length > 0 && source.status === "ready") {
         await ensure(source.provider, { ...next, kinds: added }, false);
-        armCached(source, added);
+        watchSources.markArmed(source, added);
       }
       await syncRoutines(source, next, [...othersOn(stored, source.source, target, owner), next]);
       await writeStored({
@@ -2139,32 +1892,14 @@ export function startConciergeFollowing(
       return moved;
     },
 
-    async reconcile() {
+    async reconcile(read) {
       await syncDigest();
       await keepNoPayloads();
-      if ((await readStored()).follows.length === 0 && !deps.collectMail) return;
-      const read = await readProviders(true);
       const sources = read.watch;
-      // Mail owed while a connection was broken is asked for again now.
-      if (deps.deliveries) deps.deliveries.retryNow();
       for (const source of sources.filter(mailSource)) {
-        if (source.status !== "ready" || !source.account) continue;
-        try {
-          await exclusive(() => removeMailFollowRoutines(source));
-          const outcome = await run(source.provider, "ensure", {
-            source: source.source,
-            target: source.account,
-            kinds: source.kinds.map((k) => k.kind),
-            dryRun: false,
-          });
-          if (outcome.status !== "ok")
-            throw new Error(failure(source.provider.actions.ensure, outcome));
-        } catch (error) {
-          log.warn("mail collection not restored", {
-            source: source.source,
-            error: messageOf(error),
-          });
-        }
+        await exclusive(() => removeMailFollowRoutines(source)).catch((error: unknown) =>
+          log.warn("old mail follow routines not removed", { error: messageOf(error) }),
+        );
       }
       await exclusive(() => retireFollows(read)).catch((error: unknown) =>
         log.warn("retired follows not ended", { error: messageOf(error) }),
@@ -2178,9 +1913,10 @@ export function startConciergeFollowing(
       const { follows } = await readStored();
       for (const follow of follows) {
         const source = sources.find((s) => s.source === follow.source);
-        if (source?.status !== "ready") continue;
+        // The mail collector subscribes a mailbox, followed or not.
+        if (source?.status !== "ready" || mailSource(source)) continue;
         await ensure(source.provider, follow, false).then(
-          () => armCached(source, follow.kinds),
+          () => watchSources.markArmed(source, follow.kinds),
           (error: unknown) =>
             log.warn("follow subscription not restored", {
               source: follow.source,
@@ -2193,13 +1929,7 @@ export function startConciergeFollowing(
   };
   const following: ConciergeFollowing = {
     ...unserialized,
-    connectedServices() {
-      // Every turn's header reads this, so it asks the providers again far
-      // less often than a read of the sources does: the paths where a
-      // service gets connected read them fresh themselves.
-      refreshSourcesIfStale(HEADER_SOURCES_TTL_MS);
-      return lastGoodServices ? lastGoodServices.filter((service) => service.state !== null) : null;
-    },
+    connectedServices: watchSources.connectedServices,
 
     async followsIn(chatId, owner) {
       // The panel answers at once from the sources read last: asking the
@@ -2230,7 +1960,7 @@ export function startConciergeFollowing(
       const items: TaskListFollowItem[] = [];
       for (const follow of followsOf(stored, owner)) {
         if ((await chatRefOf(follow.chat, owner)).id !== chatId) continue;
-        const { label, state } = followShownWith(sourcesCache, follow);
+        const { label, state } = followShownWith(watchSources.last(), follow);
         items.push({
           kind: "follow",
           source: follow.source,
@@ -2243,7 +1973,7 @@ export function startConciergeFollowing(
         });
       }
       // A chat with no follows shows nothing the sources decide.
-      if (items.length > 0) refreshSourcesIfStale();
+      if (items.length > 0) watchSources.refreshIfStale();
       return items;
     },
     onChange(listener) {
@@ -2295,87 +2025,6 @@ export function startConciergeFollowing(
     outsideAction(() => batcher.arm());
     return queued ? { queued: event.kind } : { ignored: "already received" };
   };
-
-  /** The mailbox a mail event names, in lower case. */
-  const mailboxOf = (event: Event) =>
-    typeof event.data.emailAddress === "string" ? event.data.emailAddress.toLowerCase() : "";
-  /** A mailbox that must be connected or reconnected, in the words core's mail reads use. */
-  const NEEDS_CONNECTION = /\b[a-z_]+_(not_connected|connection_broken):/;
-
-  /**
-   * Collects one mail: the connection normalizes it, its metadata is stored,
-   * then each follow of the mailbox gets it. Taken only once stored; a failure
-   * throws, and the event is delivered again later.
-   */
-  const collectMailEvent = async (event: Event): Promise<DeliveryAnswer> => {
-    const readsIt = (s: WatchSource) =>
-      mailSource(s) && s.kinds.some((k) => k.triggers.some((t) => t.eventName === event.topic));
-    const read = async (fresh: boolean) => (await readProviders(fresh, true)).watch.find(readsIt);
-    const source = (await read(false)) ?? (await read(true));
-    // Also when the provider did not answer: the event waits for it.
-    if (!source) throw new Error(`No mail source reads ${event.topic} now`);
-    // Not connected: the mail waits without reading anything, and a
-    // connection change asks again (reconcile's kick).
-    if (source.status === "not_connected") return "not_yet";
-    const account = source.account ?? mailboxOf(event);
-    if (!account) return source.status === "ready" ? "rejected" : "not_yet";
-    // A read that fails throws out of the connection's action, or answers an error.
-    const outcome = await run(
-      source.provider,
-      "normalize",
-      {
-        source: source.source,
-        eventName: event.topic,
-        payload: event.data,
-        account,
-        kinds: source.kinds.map((k) => k.kind),
-      },
-      // Delivered outside any action, one message per topic at a time, so it may wait for a worker.
-      { omitFromRecord: ["payload"], whenWorkersBusy: "queue" },
-    ).catch((error: unknown): ActionOutcome => ({ status: "error", error: messageOf(error) }));
-    if (outcome.status !== "ok") {
-      const error = failure(source.provider.actions.normalize, outcome);
-      // The mailbox's mail waits until it is connected again, without counting a failure.
-      if (NEEDS_CONNECTION.test(error)) {
-        log.info("mail waits for its connection", { source: source.source });
-        return "not_yet";
-      }
-      throw new Error(error);
-    }
-    const normalized = outcome.data as
-      | { keep: false; reason: string }
-      | { keep: true; event: NormalizedEvent }
-      | undefined;
-    if (!normalized?.keep) {
-      log.info("mail not collected", {
-        source: source.source,
-        reason: normalized?.reason ?? "dropped",
-      });
-      return "rejected";
-    }
-    const recordKey = deps.collectMail!(
-      source.source,
-      account,
-      normalized.event,
-      event.publishedAt,
-    );
-    if (recordKey === null) {
-      log.info("mail of an earlier connection not collected", { source: source.source });
-      return "rejected";
-    }
-    const kind = String(normalized.event.kind);
-    // Each person who follows the mailbox hears it once, through their own follow.
-    for (const follow of (await readStored()).follows) {
-      if (follow.source !== source.source) continue;
-      if (follow.target.toLowerCase() !== account.toLowerCase()) continue;
-      if (!follow.kinds.includes(kind)) continue;
-      queueForFollow(follow, normalized.event, recordKey);
-    }
-    return "taken";
-  };
-  if (deps.deliveries && deps.collectMail) {
-    deps.deliveries.register(collectMailEvent);
-  }
 
   deps.actions.register({
     config: followingActionConfig(
@@ -2457,30 +2106,27 @@ export function startConciergeFollowing(
   });
   registerFollowingActions(deps.actions, following, callingChat, callingOwner);
 
-  // Another app may remove a subscription it shares with these routines (a
-  // repo's webhook), which stops them without a word. Subscribing again
-  // restores it.
-  const runReconcile = () =>
-    void following
-      .reconcile()
-      .catch((error: unknown) => log.warn("follow reconcile failed", { error: messageOf(error) }));
-  deps.onCollectorReady?.(runReconcile);
-  const firstReconcile = withoutSessionActor(() => setTimeout(runReconcile, RECONCILE_DELAY_MS));
-  const reconcileTimer = withoutSessionActor(() =>
-    setInterval(runReconcile, RECONCILE_INTERVAL_MS),
-  );
-  firstReconcile.unref?.();
-  reconcileTimer.unref?.();
   // Events and important items owed from before a restart.
   batcher.resumeIn(BOOT_DELIVERY_DELAY_MS);
   delivery.deliverIn(BOOT_DELIVERY_DELAY_MS);
 
-  return () => {
-    stopped = true;
-    clearTimeout(firstReconcile);
-    clearInterval(reconcileTimer);
-    batcher.stop();
-    delivery.stop();
+  return {
+    reconcile: following.reconcile,
+    async receiveMail(source, account, mail, recordKey) {
+      const kind = String(mail.kind);
+      // Each person who follows the mailbox hears it once, through their own follow.
+      for (const follow of (await readStored()).follows) {
+        if (follow.source !== source.source) continue;
+        if (follow.target.toLowerCase() !== account.toLowerCase()) continue;
+        if (!follow.kinds.includes(kind)) continue;
+        queueForFollow(follow, mail as NormalizedEvent, recordKey);
+      }
+    },
+    stop() {
+      stopped = true;
+      batcher.stop();
+      delivery.stop();
+    },
   };
 }
 
