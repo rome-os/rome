@@ -49,7 +49,6 @@
     <string name="message_in">Message in %1$s</string>
     <string name="reply_to_task">Reply to this task</string>
     <string name="message_in_thread">Message in thread</string>
-    <!-- An empty composer in a topic chat: the chat's name. -->
     <string name="close_reply_chain">Close reply chain</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>

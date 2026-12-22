@@ -18,9 +18,9 @@ Each download gets its own folder so opening a new revision leaves shared copies
 
 ## Sharing to Rome
 
-Rome is in the system share sheet for files, photos, links and text (`chat/IncomingShare.kt`). The app opens on a list of the chats a message can go to (`ui/SendToPage.kt`), and the one picked opens with the files and text in its composer after its draft, unsent. New chat makes its chat with the first message, as from the drawer. Close and Back drop the share and return to the other app.
+Rome is in the system share sheet for files, photos, links and text (`chat/IncomingShare.kt`). The app opens on a list of the chats a message can go to (`ui/SendToPage.kt`), and the one picked opens with the files and text in its composer after its draft, unsent. New chat makes its chat with the first message, as from the drawer. The list is a window of its own over whatever Rome has open. Close and Back drop the share and return to the other app, with everything under the list as it was. Picking a chat closes what was open over the chats.
 
-A share waits for the sign-in, the AI data consent and the Rome's open, and a newer one takes its place. The files are read once a chat takes them, under the composer's own limits, so a share dropped or lost with the process leaves nothing on the phone. Rome takes only `content://` files of other apps, never one of its own, and leaves itself out of its own share sheets.
+A share waits for the sign-in, the AI data consent and the Rome's open. A newer one takes its place, and signing out drops it. The files are read once a chat takes them, under the composer's own limits, so a share dropped or lost with the process leaves nothing on the phone. Rome takes only `content://` files of other apps, never one of its own, and leaves itself out of its own share sheets.
 
 ## Apps
 

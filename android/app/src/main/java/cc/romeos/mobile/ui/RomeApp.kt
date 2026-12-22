@@ -42,8 +42,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -66,6 +71,14 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
     val phase by model.phase.collectAsStateWithLifecycle()
     val romeUpdate by model.romeUpdate.status.collectAsStateWithLifecycle()
+    // Once the closed list is off the screen: the system keeps what the app last showed for the way back.
+    val leaving by model.leaving.collectAsStateWithLifecycle()
+    val host = LocalActivity.current
+    LaunchedEffect(leaving) {
+        if (!leaving) return@LaunchedEffect
+        repeat(3) { withFrameNanos {} }
+        if (host?.moveTaskToBack(true) != true) model.stays()
+    }
     // Use the activity window for both chat and its dialogs.
     val info = currentWindowAdaptiveInfoV2()
     val fold = foldPanes(
@@ -82,17 +95,16 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                 if (shown != null) {
                     // Before Chat, once per account: nothing reaches the AI companies until the guardian agrees.
                     val agreed by model.aiConsent.given.collectAsStateWithLifecycle()
-                    // A share from another app picks its chat first. It takes the chat's place, with every sheet
-                    // and viewer open over it: a page only drawn over them would come up under a sheet.
-                    val share by model.share.collectAsStateWithLifecycle()
-                    val page = if (!agreed) RomePage.Consent else if (share != null) RomePage.SendTo else RomePage.Chat
-                    AnimatedContent(targetState = page, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page") {
-                        when (it) {
-                            RomePage.Consent -> AiConsentPage(shown, model)
-                            RomePage.SendTo -> SendToPage(shown, model)
-                            RomePage.Chat -> PictureViewerHost { ChatShell(shown, app = model) }
-                        }
+                    // The chat list beside the page on a wide window: kept as a share starts the shell anew.
+                    val listShown = rememberSaveable { mutableStateOf(true) }
+                    val taken by model.sharesTaken.collectAsStateWithLifecycle()
+                    AnimatedContent(targetState = agreed, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "ai-consent") { given ->
+                        // Anew for each share a chat takes: whatever was open over the chats closes.
+                        if (given) key(taken) { PictureViewerHost { ChatShell(shown, app = model, listShown) } } else AiConsentPage(shown, model)
                     }
+                    // A share from another app picks its chat first, over everything the shell has open.
+                    val share by model.share.collectAsStateWithLifecycle()
+                    if (agreed && share != null && !romeUpdate.blocking) key(share) { SendToPage(shown, model) }
                 } else when (val current = phase) {
                     Phase.Starting, is Phase.Connecting -> Opening()
                     is Phase.SignedOut -> SignIn(error = current.error, busy = false, onSignIn = onSignIn)
@@ -124,8 +136,6 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
         model.update?.let { UpdateSheet(it) }
     }
 }
-
-private enum class RomePage { Consent, SendTo, Chat }
 
 @StringRes
 fun errorText(error: AuthError?): Int = when (error) {

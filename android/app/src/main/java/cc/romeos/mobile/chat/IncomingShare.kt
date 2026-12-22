@@ -9,21 +9,25 @@ import androidx.core.content.IntentCompat
 import cc.romeos.mobile.MainActivity
 
 /** What another app shared with Rome from the system's share sheet. The files are read once a chat takes them. */
-class IncomingShare(val text: String?, val photos: List<Uri>, val files: List<Uri>) {
+class IncomingShare(val text: String?, val uris: List<Uri>) {
+    /** The photos, then the other files. It asks each file's own app for its type, so not on the main thread. */
+    fun photosAndFiles(context: Context): Pair<List<Uri>, List<Uri>> = uris.partition { uri ->
+        runCatching { context.contentResolver.getType(uri) }.getOrNull()?.startsWith("image/") == true
+    }
+
     companion object {
-        /** Null when `intent` shares nothing Rome can take. It asks each file's own app for its type, so not on the main thread. */
-        fun of(context: Context, intent: Intent): IncomingShare? {
+        /** Null when `intent` shares nothing Rome can take, or holds what the phone cannot unpack: an app can put anything in it. */
+        fun of(context: Context, intent: Intent): IncomingShare? = runCatching { read(context, intent) }.getOrNull()
+
+        private fun read(context: Context, intent: Intent): IncomingShare? {
             val streams = when (intent.action) {
                 Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
                 Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
                 else -> return null
             }
-            val (photos, files) = streams.filter { takes(context, it) }.partition { uri ->
-                runCatching { context.contentResolver.getType(uri) }.getOrNull()?.startsWith("image/") == true
-            }
+            val uris = streams.filter { takes(context, it) }
             val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
-            if (text == null && photos.isEmpty() && files.isEmpty()) return null
-            return IncomingShare(text, photos, files)
+            return if (text == null && uris.isEmpty()) null else IncomingShare(text, uris)
         }
 
         /**

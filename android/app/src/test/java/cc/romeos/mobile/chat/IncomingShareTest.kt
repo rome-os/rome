@@ -6,9 +6,13 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.net.Uri
+import android.os.BadParcelableException
+import android.os.Parcel
+import android.os.Parcelable
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,25 +48,45 @@ class IncomingShareTest {
     private fun send(uri: Uri?, text: String? = null) =
         IncomingShare.of(app, Intent(Intent.ACTION_SEND).setType("*/*").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TEXT, text))
 
+    /** Of a class Rome does not have, once it has gone from one app to the other. */
+    class Note : Parcelable {
+        override fun describeContents() = 0
+        override fun writeToParcel(dest: Parcel, flags: Int) = Unit
+        companion object CREATOR : Parcelable.Creator<Note> {
+            override fun createFromParcel(source: Parcel) = Note()
+            override fun newArray(size: Int) = arrayOfNulls<Note>(size)
+        }
+    }
+
+    // Android 12L and older unpack every extra to read one.
+    @Config(sdk = [32])
+    @Test fun aShareThePhoneCannotUnpackIsNone() {
+        val parcel = Parcel.obtain()
+        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "look").putExtra("note", Note()).writeToParcel(parcel, 0)
+        parcel.setDataPosition(0)
+        val arrived = Intent.CREATOR.createFromParcel(parcel).apply { setExtrasClassLoader(object : ClassLoader(null) {}) }
+        assertThrows(BadParcelableException::class.java) { arrived.getCharSequenceExtra(Intent.EXTRA_TEXT) }
+        assertNull(IncomingShare.of(app, arrived))
+    }
+
     @Test fun severalFilesSplitIntoPhotosAndFilesByTheirOwnTypes() {
         val unreadable = Uri.parse("content://photos/3")
         val shared = IncomingShare.of(
             app,
             Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(paper, photo, unreadable)),
         )!!
-        assertEquals(listOf(photo), shared.photos)
         // The composer says why a file could not be read.
-        assertEquals(listOf(paper, unreadable), shared.files)
+        assertEquals(listOf(photo) to listOf(paper, unreadable), shared.photosAndFiles(app))
         assertNull(shared.text)
     }
 
     @Test fun aLinkIsTextAndAFileCanBringItsOwn() {
         val link = send(null, "https://example.com")!!
         assertEquals("https://example.com", link.text)
-        assertEquals(emptyList<Uri>(), link.photos + link.files)
+        assertEquals(emptyList<Uri>(), link.uris)
         val both = send(paper, "for you")!!
         assertEquals("for you", both.text)
-        assertEquals(listOf(paper), both.files)
+        assertEquals(listOf(paper), both.uris)
     }
 
     @Test fun romesOwnFilesAreNeverTaken() {
@@ -70,7 +94,7 @@ class IncomingShareTest {
         assertNull(send(Uri.parse("file:///data/data/${app.packageName}/no_backup/Drafts/a")))
         assertNull(send(Uri.parse("content://$own/outputs/a.pdf")))
         assertNull(send(Uri.parse("content://0@$own/outputs/a.pdf")))
-        assertEquals("look", send(Uri.parse("content://$own/outputs/a.pdf"), "look")!!.let { assertEquals(0, it.files.size); it.text })
+        assertEquals("look", send(Uri.parse("content://$own/outputs/a.pdf"), "look")!!.let { assertEquals(0, it.uris.size); it.text })
     }
 
     @Test fun anotherIntentOrAnEmptyShareIsNone() {

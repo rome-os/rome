@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
         // Back in front without the sign-in callback (it arrives in onNewIntent, before this):
         // a sign-in page left open is left. The model holds the sign-in, so it holds across a restart.
         model.signInLeft()
+        model.stays()
     }
 
     override fun onStop() {
@@ -95,8 +96,11 @@ class MainActivity : ComponentActivity() {
             model.completeSignIn(data)
             return
         }
-        // Opened again from Recents, the task still has the share that started it.
-        if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) model.receiveShare(intent)
+        if (intent?.action == Intent.ACTION_SEND || intent?.action == Intent.ACTION_SEND_MULTIPLE) {
+            // Opened again from Recents, the task still has the share that started it.
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) model.receiveShare(intent)
+            return
+        }
         // Debug builds: `adb shell am start ... --es localOrigin <url> --es localUser <id> --es localPassword <pw>`
         // opens a local Rome with its test guardian, agreed to the AI data consent unless `--es aiConsent ask`.
         if (BuildConfig.DEBUG) {

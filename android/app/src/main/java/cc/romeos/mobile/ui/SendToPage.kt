@@ -1,7 +1,9 @@
 package cc.romeos.mobile.ui
 
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
+import android.os.Build
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,11 +12,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,13 +31,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -42,6 +55,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.AppModel
 import cc.romeos.mobile.R
@@ -49,26 +66,74 @@ import cc.romeos.mobile.chat.TopicList
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.ConciergeChat
 
-/** Picks the chat for what another app shared. Close and Back drop the share and return to that app. */
+/** The frames an activity started again takes to open the shell's windows: a sheet, and a dialog over it. */
+private const val SHELL_FRAMES = 4
+
+/**
+ * Picks the chat for what another app shared. It is a window of its own, opened last, so it comes
+ * over the sheets, dialogs and viewers the chat has open, and they are as they were once it goes.
+ * Close and Back drop the share and return to that app.
+ */
 @Composable
 fun SendToPage(workspace: Workspace, app: AppModel) {
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val several by app.severalRomes.collectAsStateWithLifecycle()
     val name by workspace.name.collectAsStateWithLifecycle()
-    val activity = LocalActivity.current
-    val close: () -> Unit = {
-        app.dropShare()
-        activity?.moveTaskToBack(true)
-    }
-    BackHandler(onBack = close)
     LaunchedEffect(workspace) { workspace.watchChatList() }
-    SendToList(
-        workspace = workspace,
-        chats = chats,
-        title = if (several) stringResource(R.string.send_to_rome, name) else stringResource(R.string.send_to),
-        onClose = close,
-        onPick = { app.sendShareTo(workspace, it) },
-    )
+    var last by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        repeat(SHELL_FRAMES) { withFrameNanos {} }
+        last = true
+    }
+    if (!last) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        return
+    }
+    Dialog(
+        onDismissRequest = app::dropShare,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        ListWindow()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !WindowInsets.isImeVisible) BackFirst(app::dropShare)
+        SendToList(
+            workspace = workspace,
+            chats = chats,
+            title = if (several) stringResource(R.string.send_to_rome, name) else stringResource(R.string.send_to),
+            onClose = app::dropShare,
+            onPick = { app.sendShareTo(workspace, it) },
+        )
+    }
+}
+
+/** The list's window comes and goes at once, and its system bars' icons follow the page's background: a window's own are light. */
+@Composable
+private fun ListWindow() {
+    val view = LocalView.current
+    val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        window.setWindowAnimations(0)
+        WindowCompat.getInsetsController(window, view).run {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+    }
+}
+
+/**
+ * Back closes the list at the first press. When the app was left with its keyboard up, the keyboard's
+ * own Back stays on the window opened next, hidden as it is, and would take that press.
+ */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+private fun BackFirst(onBack: () -> Unit) {
+    val dispatcher = (LocalView.current.parent as? DialogWindowProvider)?.window?.onBackInvokedDispatcher ?: return
+    val back by rememberUpdatedState(onBack)
+    DisposableEffect(dispatcher) {
+        val callback = OnBackInvokedCallback { back() }
+        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+        onDispose { dispatcher.unregisterOnBackInvokedCallback(callback) }
+    }
 }
 
 @Composable
