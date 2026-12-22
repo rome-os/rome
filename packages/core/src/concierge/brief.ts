@@ -125,7 +125,7 @@ export interface BriefDraft {
 }
 
 const REFUSED_LINK =
-  "Write no URLs, email addresses, images, HTML, < or square brackets; link words only as [words](item:N), or [words](item:N,item:M) for several";
+  "Write no URLs, email addresses other than a candidate's account, images, HTML, < or square brackets; link words only as [words](item:N), or [words](item:N,item:M) for several";
 
 /** The one link form the Concierge writes: refs on words with no brackets. */
 const ITEM_LINK = /\[([^[\]\n]*)\]\((item:\d+(?:, ?item:\d+)*)\)/g;
@@ -140,9 +140,33 @@ const linkRefs = (href: string): string[] => href.split(/, ?/);
  */
 const LINK_SYNTAX = /[[\]]|<[^\s>]|[a-z][a-z\d+.-]*:\/\/|www\.|[^\s@]+@[^\s@]+\.[a-z]/i;
 
-/** The item refs of `text`, after checking that its words can form no other link. */
-function itemLinks(text: string): { raw: string; label: string; href: string }[] {
-  if (/!\[/.test(text) || LINK_SYNTAX.test(text.replace(ITEM_LINK, "$1")))
+/** `text` without the owner's own accounts, which a message may name. An
+ *  address that only starts or ends as one of theirs is another address. */
+const withoutAccounts = (text: string, candidates: readonly BriefCandidate[]): string =>
+  candidates.reduce(
+    (left, { account }) =>
+      account
+        ? left.replace(
+            new RegExp(
+              `(?<![\\w.%+@/-])${account.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w@/-]|\\.\\w)`,
+              "gi",
+            ),
+            " ",
+          )
+        : left,
+    text,
+  );
+
+/** The item refs of `text`, after checking that its words can form no link
+ *  but those, and the addresses of the candidates' accounts. */
+function itemLinks(
+  text: string,
+  candidates: readonly BriefCandidate[],
+): { raw: string; label: string; href: string }[] {
+  if (
+    /!\[/.test(text) ||
+    LINK_SYNTAX.test(withoutAccounts(text.replace(ITEM_LINK, "$1"), candidates))
+  )
     throw new Error(REFUSED_LINK);
   const links = [...text.matchAll(ITEM_LINK)].map(([raw, label, href]) => ({
     raw,
@@ -197,7 +221,7 @@ export function validateBriefDraft(
   const published = new Map(
     candidates.filter((item) => item.ref && seen.has(item.id)).map((item) => [item.ref, item]),
   );
-  const linked = new Set(itemLinks(text).flatMap((link) => linkRefs(link.href)));
+  const linked = new Set(itemLinks(text, candidates).flatMap((link) => linkRefs(link.href)));
   for (const ref of linked)
     if (!published.has(ref))
       throw new Error(`${ref} is not an item you publish: list it in items, or leave it out`);
@@ -303,7 +327,7 @@ export function renderBrief(
   const byId = new Map(current.map((item) => [item.id, item]));
   // itemLinks checked the words with every ref unwrapped, so a ref to no
   // source leaves words that form no link: only the sources' links are added.
-  itemLinks(draft.text);
+  itemLinks(draft.text, refs);
   return draft.text.replace(ITEM_LINK, (_raw, label: string, href: string) => {
     const refs = linkRefs(href);
     if (refs.length > 1) return label;

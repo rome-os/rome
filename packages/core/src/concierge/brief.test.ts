@@ -190,6 +190,16 @@ describe("brief publication validation", () => {
       ).toThrow("Write no URLs");
     }
   });
+  it("names the account a mail came to, and no other address", () => {
+    const mine = pool.map((item) => ({ ...item, account: "yu@acme.example" }));
+    const publish = (text: string) => validateBriefDraft(say([draft("0")], text), mine).text;
+    expect(publish("New mail to yu@acme.example: [sign](item:1).")).toContain("yu@acme.example");
+    for (const other of ["xyu@acme.example", "yu@acme.example.evil.test", "a@evil.test"])
+      expect(() => publish(`New mail to ${other}: [sign](item:1).`)).toThrow("Write no URLs");
+    expect(() =>
+      validateBriefDraft(say([draft("0")], "To yu@acme.example: [sign](item:1)."), pool),
+    ).toThrow("Write no URLs");
+  });
   it("keeps a source link with parentheses whole", () => {
     const message = { text: "Alex [wrote](item:1).", items: [draft("0")] };
     const current = [{ ...pool[0]!, url: "https://example.test/a_(b)" }];
