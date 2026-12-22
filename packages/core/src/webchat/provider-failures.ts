@@ -577,14 +577,14 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
   };
 
   /**
-   * The model a switch to each of `providers` runs the chat on, for its
-   * button, as `moveChat` moves this chat alone. A provider whose model is
-   * not known yet is left out.
+   * A provider whose model is unknown gets a button without a model name.
+   * One that cannot run the chosen model or any stand-in gets no button.
    */
-  const switchModels = async (
+  const switchOptions = async (
     chat: { id: string; largeModelSelection: string | null; largeModelSelectionBy?: string | null },
     providers: DefaultModelProvider[],
   ) => {
+    const ways: DefaultModelProvider[] = [];
     const models: Partial<Record<AccountedProviderId, string>> = {};
     for (const provider of providers) {
       if (provider === "rome_credits") continue;
@@ -592,16 +592,21 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         ownerPicked(chat) && isModelSelectionId(chat.largeModelSelection)
           ? ownersPickOn(chat.largeModelSelection, provider)
           : await deps.chats.keptOn(chat.id, provider).catch(() => null);
-      if (!selection) continue;
+      if (!selection) {
+        ways.push(provider);
+        continue;
+      }
       const { model } = MODEL_SELECTIONS[selection];
       if (provider === "anthropic") {
         const run = await deps.models
           .preview({ kind: "exact", providerId: provider, model })
           .catch(() => null);
-        if (run) models[provider] = run.model;
+        if (!run) continue;
+        models[provider] = run.model;
       } else models[provider] = model;
+      ways.push(provider);
     }
-    return models;
+    return { ways, models };
   };
 
   const cardPart = async (
@@ -612,8 +617,10 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     const chat = await deps.webchatRepo.getSession(chatId);
     if (!chat) return null;
     const card = cardKindOf(failed.reason);
-    const ways = card === "model" ? [] : alternatives(failed.provider);
-    const wayModels = await switchModels({ ...chat, id: chatId }, ways);
+    const { ways, models: wayModels } = await switchOptions(
+      { ...chat, id: chatId },
+      card === "model" ? [] : alternatives(failed.provider),
+    );
     const replacement =
       card === "model" && failed.model
         ? sameProviderTarget(deps.accounts.read(), failed.provider, failed.model)
@@ -949,16 +956,15 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     // refreshes the card to name it. Making the provider the default instead
     // lets the chat follow it, on whatever a chat that follows it runs.
     const advertised = card.part.alternativeModels?.[change.provider];
-    if (advertised && !change.makeDefault) {
-      const runs = await switchModels({ ...chat, id: chatId }, [change.provider]);
-      if (runs[change.provider] !== advertised) throw new StaleOption();
-    }
+    const { ways, models } = await switchOptions({ ...chat, id: chatId }, [change.provider]);
+    if (!ways.includes(change.provider)) throw new StaleOption();
+    const current = models[change.provider];
+    if (advertised && !change.makeDefault && current !== advertised) throw new StaleOption();
     if (change.makeDefault) await choose(change.provider, change.moveExisting !== false);
     const provider = providerOfDefault(change.provider);
     if (ownerPicked(chat) && isModelSelectionId(chat.largeModelSelection)) {
       const stored = chat.largeModelSelection;
-      const accepted =
-        advertised && !change.makeDefault ? selectionOfModel(advertised, provider) : null;
+      const accepted = current && !change.makeDefault ? selectionOfModel(current, provider) : null;
       const selection = accepted ?? ownersPickOn(stored, provider);
       // Still the owner's, in one transition with its hold, so its subagents follow.
       if (selection !== stored) await deps.chats.pick(chatId, selection);

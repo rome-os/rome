@@ -1058,6 +1058,32 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     expect(chat.largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
   });
 
+  it("removes Claude when no stand-in can run and rejects a switch without a model label", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("available"),
+      openai: reportOf("usage_limit_reached"),
+    };
+    const chat: Row = {
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    };
+    const h = harness({ chat }, reports, { defaultProvider: "openai" });
+    await h.fail("chat", { ...quota, provider: "openai", message: "ChatGPT usage limit reached" });
+    const [card] = await h.failures.cards();
+    reports.anthropic = reportOf("available", {
+      modelsDenied: ["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5"],
+    });
+    const change = { kind: "provider", provider: "anthropic" } as const;
+    expect(await h.failures.switchCard(card!.messageId, change)).toBe("refreshed");
+    const [fresh] = await h.failures.cards();
+    expect(fresh?.part.alternatives).toEqual([]);
+    expect(fresh?.part.alternativeModels).toBeUndefined();
+    expect(await h.failures.switchCard(fresh!.messageId, change)).toBe("refreshed");
+    expect(h.picked).toEqual([]);
+    expect(h.runs).toEqual([]);
+    expect(chat.largeModelSelection).toBe("openai/gpt-6.3-astra");
+  });
+
   it("making the provider the default goes ahead whatever model the button named", async () => {
     const reports: ModelAccountReports = {
       anthropic: reportOf("usage_limit_reached"),
