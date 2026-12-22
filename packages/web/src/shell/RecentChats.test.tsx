@@ -789,7 +789,7 @@ describe("RecentChats", () => {
       work.answer = {
         follows: [
           { source: "github", label: "GitHub", target: "rome-os/rome" },
-          { source: "calendar", label: "Calendar", target: "" },
+          { source: "calendar", label: "iPhone Calendar", target: "" },
         ],
         openTasks: [
           { id: "t-1", title: "Fix login redirect" },
@@ -801,7 +801,7 @@ describe("RecentChats", () => {
       const dialog = await openDialog(user);
       await within(dialog).findByText("This chat is deleted permanently. It has:");
       expect(within(dialog).getByText("Following GitHub · rome-os/rome")).toBeTruthy();
-      expect(within(dialog).getByText("Following Calendar")).toBeTruthy();
+      expect(within(dialog).getByText("Following iPhone Calendar")).toBeTruthy();
       expect(within(dialog).getByText("Open task: Fix login redirect")).toBeTruthy();
       expect(within(dialog).getByText("Open task: Draft release notes")).toBeTruthy();
       const move = within(dialog).getByRole("radio", { name: /Move to the main chat/ });

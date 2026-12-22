@@ -742,7 +742,7 @@ final class DemoBackend: RomeBackend {
             .routine(.init(id: "r-passport", name: demoText("提醒续签护照", "Remind me to renew my passport"), trigger: .init(type: "schedule", localTime: "10:00", rrule: nil, date: oneOffDate), enabled: true, nextRunAt: nowMs + 2 * 24 * hour, lastRun: nil, createdAt: made)),
             .routine(.init(id: "r-summary", name: demoText("每日总结", "Daily summary"), trigger: .init(type: "schedule", localTime: "21:00", rrule: "FREQ=DAILY"), enabled: true, nextRunAt: nowMs + 5 * hour, lastRun: nil, createdAt: made)),
             .follow(.init(source: "github", label: "GitHub", target: "rome-os/rome", state: "active", digestTimes: ["09:00", "18:00"], nextAt: nowMs + 7 * hour, createdAt: made)),
-            .follow(.init(source: "calendar", label: "Calendar", target: "", state: "active", digestTimes: [], createdAt: made)),
+            .follow(.init(source: "calendar", label: "iPhone Calendar", target: "", state: "active", digestTimes: [], createdAt: made)),
             .brief(.init(times: ["09:00", "18:00"], enabled: true, nextAt: nowMs + 4 * hour)),
             .routine(.init(id: "r-weekly", name: demoText("周报提醒", "Weekly report reminder"), trigger: .init(type: "schedule", localTime: "17:00", rrule: "FREQ=WEEKLY;BYDAY=FR"), enabled: false, nextRunAt: nil, lastRun: .init(status: "error", firedAt: made), createdAt: made)),
         ]

@@ -182,7 +182,7 @@ function fixture(): TaskListParts {
       {
         kind: "follow",
         source: "calendar",
-        label: "Calendar",
+        label: "iPhone Calendar",
         target: "",
         state: "active",
         digestTimes: [],

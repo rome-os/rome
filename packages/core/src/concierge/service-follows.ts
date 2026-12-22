@@ -398,8 +398,12 @@ export function startServiceFollows(
   const writeStored = store.write;
 
   /** The follows of one owner. */
+  /** What `owner` follows. A source core itself sends from keeps its setting once unfollowed, and is not followed then. */
   const followsOf = (stored: StoredFollowing, owner: ConciergeOwner) =>
-    followsIn(stored).filter((follow) => follow.owner === owner);
+    followsIn(stored).filter(
+      (follow) =>
+        follow.owner === owner && !(follow.setting.off && core.registered.has(follow.source)),
+    );
 
   /**
    * The owner of the chat whose turn called a follow action; the guardian for
@@ -421,7 +425,7 @@ export function startServiceFollows(
    */
   const followShownWith = (read: SourcesRead | null, follow: Follow) => {
     const own = core.registered.get(follow.source);
-    if (own) return { label: own, state: follow.setting.off ? "off" : "active" } as const;
+    if (own) return { label: own, state: "active" } as const;
     if (!read) {
       return { label: follow.source, state: follow.setting.off ? "off" : "active" } as const;
     }
@@ -931,6 +935,8 @@ export function startServiceFollows(
   /**
    * Changes a source core itself sends from. It has no target, kinds or
    * options. What it sends is the guardian's, so no one else may have it.
+   * Unfollowed, its setting stays as off, so that the next `register` does not
+   * follow it again. It belongs to no chat then, and a new follow picks one.
    */
   const changeOwn = async (
     change: ConciergeFollowChange,
@@ -945,8 +951,12 @@ export function startServiceFollows(
     const { off, ...rest } = keepMovedFrom(setting, {
       ...applyWishes(setting, change),
       ...(change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
+      ...(on && setting.off
+        ? { chat: await chatForNewFollow(change.chatId, owner), createdAt: Date.now() }
+        : {}),
     });
-    const next: FollowSetting = (on ?? !off) ? rest : { ...rest, off: true };
+    const { movedFrom: _, ...unfollowed } = rest;
+    const next: FollowSetting = (on ?? !off) ? rest : { ...unfollowed, chat: null, off: true };
     await writeStored(
       withChanges(await readStored(), [{ owner, key: change.source, setting: next }]),
     );
@@ -1481,7 +1491,7 @@ function registerFollowingActions(
   actions.register({
     config: followingActionConfig(
       CONCIERGE_FOLLOWING_ACTIONS.list,
-      "Everything about what the Concierge follows for the guardian, in one structure: every service (connected or not, with what is missing), its account, what is followed there with its current settings, and the rules. Pass service for that service's watch catalog too: its target format, kinds and options, which a follow card is built from. `own`, when there, lists what Rome itself sends rather than a service; it is changed by its `source` like any follow, with preference, delivery and chatId only.",
+      "Everything about what the Concierge follows for the guardian, in one structure: every service (connected or not, with what is missing), its account, what is followed there with its current settings, and the rules. Pass service for that service's watch catalog too: its target format, kinds and options, which a follow card is built from. `own`, when there, lists what Rome itself sends rather than a service; it is changed by its `source` like any follow, with preference, delivery and chatId only. One with `on` false is not followed; following its `source` starts it again.",
       "read-only",
     ),
     inputSchema: {

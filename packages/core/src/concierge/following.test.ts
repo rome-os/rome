@@ -2615,6 +2615,40 @@ describe("a source that core sends from", () => {
     s.stop();
   });
 
+  it("leaves the lists once unfollowed, stays out when registered again, and is followed again where asked", async () => {
+    const s = await start();
+    const label = { source: "calendar", label: "Calendar", target: "" };
+    const main = () => s.following().followsIn!("concierge", GUARDIAN_OWNER);
+    // An archive moved it to the main chat before it was unfollowed there.
+    await s.following().configure({ source: "calendar", chatId: "calendar" });
+    expect(await s.following().moveToMainChat("calendar", null, true)).toBe(1);
+    expect(await main()).toMatchObject([{ ...label, state: "active" }]);
+    expect(await s.following().followsOfChat("concierge", GUARDIAN_OWNER)).toEqual([]);
+
+    await s.following().unfollow("calendar", "");
+    // Each sync of the phone registers it again.
+    await s.core.register("calendar", "Calendar", { now: true, digest: false });
+    expect(await main()).toEqual([]);
+    expect(await s.following().followsMovedFrom("calendar", null, GUARDIAN_OWNER)).toEqual([]);
+    expect(await s.following().restoreToChat("calendar", null, GUARDIAN_OWNER, true)).toBe(0);
+    expect(await s.core.send("calendar", [meeting("10:00")])).toBe(0);
+    // The Concierge still finds it, to follow it again.
+    expect(await s.following().ownSources(GUARDIAN_OWNER)).toMatchObject([
+      { source: "calendar", on: false },
+    ]);
+
+    s.calling.chat = "calendar";
+    expect(
+      await s.action("core:concierge_follow").execute({ source: "calendar" }, {} as never),
+    ).toMatchObject({ status: "ok", data: { state: "active", chat: { id: "calendar" } } });
+    s.calling.chat = null;
+    expect(await s.following().followsIn!("calendar", GUARDIAN_OWNER)).toMatchObject([label]);
+    expect(await s.following().followsOfChat("calendar", GUARDIAN_OWNER)).toEqual([label]);
+    expect(await main()).toEqual([]);
+    expect(await s.core.send("calendar", [meeting("10:00")])).toBe(1);
+    s.stop();
+  });
+
   it("is the guardian's alone", async () => {
     const s = await start();
     await expect(s.following().follow({ source: "calendar" }, "visitor:ann")).rejects.toThrow(

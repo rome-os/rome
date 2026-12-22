@@ -187,7 +187,7 @@ describe("TaskList", () => {
     const calendar = {
       kind: "follow" as const,
       source: "calendar",
-      label: "Calendar",
+      label: "iPhone Calendar",
       target: "",
       state: "active" as const,
       digestTimes: [],
@@ -195,11 +195,11 @@ describe("TaskList", () => {
     parts = { tasks: [], checks: [], follows: [calendar], routines: [] };
     renderList();
 
-    expect((await screen.findAllByText("Calendar")).length).toBe(1);
-    expect(screen.getByText("Calendar").className).toContain("text-foreground");
-    await openMenu("Calendar");
+    expect((await screen.findAllByText("iPhone Calendar")).length).toBe(1);
+    expect(screen.getByText("iPhone Calendar").className).toContain("text-foreground");
+    await openMenu("iPhone Calendar");
     choose("Unfollow");
-    const dialog = await screen.findByRole("dialog", { name: "Unfollow Calendar?" });
+    const dialog = await screen.findByRole("dialog", { name: "Unfollow iPhone Calendar?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Unfollow" }));
     await waitFor(() =>
       expect(posts()).toEqual(["POST /api/chats/concierge/tasks/follows/unfollow"]),
