@@ -12,7 +12,7 @@ struct SettledCard<Full: View>: View {
     var onOpen: (() -> Void)? = nil
     let full: Full?
 
-    @State private var open = false
+    @RowOpen("card") private var open
 
     init(title: String?, outcome: String, chevron: Bool = false, onOpen: (() -> Void)? = nil, @ViewBuilder full: () -> Full) {
         self.title = title

@@ -86,6 +86,16 @@ private final class OwnSurface {
 @MainActor
 final class WidgetSurfaces {
     private var surfaces: [String: WidgetSurface] = [:]
+    private var opened: [String: OpenPart] = [:]
+
+    /// Whether a part of a row, such as a card's details, is open.
+    func opened(row: String, part: String, at first: Bool) -> OpenPart {
+        let key = "\(row)/\(part)"
+        if let open = opened[key] { return open }
+        let open = OpenPart(first)
+        opened[key] = open
+        return open
+    }
 
     /// A tool use id repeats across turns, so a card is known by its row too.
     /// A new surface is built from `part` at once, so the row's first layout
@@ -107,7 +117,41 @@ final class WidgetSurfaces {
         let id: String
 
         func surface(for card: WidgetUIPart) -> WidgetSurface { surfaces.surface(row: id, card: card) }
+        func opened(_ part: String, at first: Bool) -> OpenPart { surfaces.opened(row: id, part: part, at: first) }
     }
+}
+
+@MainActor
+@Observable
+final class OpenPart {
+    var isOpen: Bool
+    init(_ isOpen: Bool) { self.isOpen = isOpen }
+}
+
+/// Whether a part of a transcript row is open, kept by the list and not by
+/// the view: a reused cell opens it again, and a reply chain's copy of the
+/// row draws the same. `part` names it inside its row.
+@MainActor
+@propertyWrapper
+struct RowOpen: DynamicProperty {
+    private let part: String
+    private let first: Bool
+    /// Used where no list keeps it.
+    @State private var own: OpenPart
+    @Environment(\.widgetSurfaces) private var kept
+
+    init(_ part: String, at first: Bool = false) {
+        self.part = part
+        self.first = first
+        _own = State(initialValue: OpenPart(first))
+    }
+
+    private var open: OpenPart { kept?.opened(part, at: first) ?? own }
+    var wrappedValue: Bool {
+        get { open.isOpen }
+        nonmutating set { open.isOpen = newValue }
+    }
+    var projectedValue: Binding<Bool> { Bindable(open).isOpen }
 }
 
 extension EnvironmentValues {

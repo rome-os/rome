@@ -196,11 +196,17 @@ struct ElementPickCard: View {
     #else
     static let startsOpen = false
     #endif
-    @State private var open = ElementPickCard.startsOpen
+    @RowOpen private var open: Bool
     @State private var viewer: PhotoViewerStart?
     @Environment(\.rowTopHold) private var rowTopHold
     @Environment(\.transcriptRowID) private var rowID
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    init(pick: ElementPick, picture: UserImage? = nil) {
+        self.pick = pick
+        self.picture = picture
+        _open = RowOpen("pick \(pick.title) \(pick.source)", at: Self.startsOpen)
+    }
 
     /// As wide as the web's card, at phone scale.
     static let width: CGFloat = 260

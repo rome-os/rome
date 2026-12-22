@@ -9,7 +9,7 @@ struct ProviderFailureCardView: View {
     let messageId: String
     let store: TranscriptStore
     @Environment(AppModel.self) private var model
-    @State private var showsDetail = false
+    @RowOpen("details") private var showsDetail
     /// Read again when a quota's reset passes, so Continue comes then.
     @State private var now = Date.now
 

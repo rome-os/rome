@@ -15,7 +15,7 @@ struct RoutineDraftCardView: View {
     var error: String? = nil
     var onTurnOn: () -> Void = {}
 
-    @State private var showsAction = false
+    @RowOpen("details") private var showsAction
     @Environment(AppModel.self) private var model
     @Environment(\.openInstancePage) private var openInstancePage
 
