@@ -480,7 +480,10 @@ final class Workspace {
 
     /// Renames a topic chat. Returns whether the server took it.
     func renameTopic(_ chatId: String, to name: String) async -> Bool {
-        (try? await saveChatSettings(chatId, ChatSettingsUpdate(name: name))) != nil
+        guard (try? await saveChatSettings(chatId, ChatSettingsUpdate(name: name))) != nil else { return false }
+        // A list read asked for before the rename still holds the old name.
+        topics.refresh()
+        return true
     }
 
     /// Pins or unpins a topic chat atop the drawer's list. Returns whether the

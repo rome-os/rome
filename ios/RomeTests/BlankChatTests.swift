@@ -176,8 +176,16 @@ import Testing
         backend.settingsError = APIError.server(status: 409, message: "archived")
         #expect(await space.renameTopic("topic-1", to: "Kyoto trip") == false)
         #expect(space.topics.chat("topic-1")?.name == "Trip")
-        #expect(await space.renameTopic("topic-1", to: "Kyoto trip"))
-        #expect(backend.calls.last == "save topic-1 name=Kyoto trip folders=- expected=- notes=- expectedNotes=- remove=-")
+        // The drawer is reading its list, with the old name, as the rename goes through.
+        backend.duringChatsFetch = {
+            backend.duringChatsFetch = nil
+            #expect(await space.renameTopic("topic-1", to: "Kyoto trip"))
+            #expect(space.topics.chat("topic-1")?.name == "Kyoto trip")
+            backend.topicChats[0].name = "Kyoto trip"
+        }
+        space.topics.refresh()
+        await settle()
+        #expect(backend.calls.contains("save topic-1 name=Kyoto trip folders=- expected=- notes=- expectedNotes=- remove=-"))
         #expect(space.topics.chat("topic-1")?.name == "Kyoto trip")
     }
 
