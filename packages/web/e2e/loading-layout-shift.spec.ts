@@ -8,6 +8,8 @@ const ROUTES = [
   "/settings/devices",
   "/settings/advanced",
   "/apps",
+  "/routines",
+  "/memory",
 ];
 
 /**

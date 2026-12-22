@@ -11,6 +11,7 @@ import {
 import { Spinner } from "@rome-os/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   getSyncStatus,
@@ -113,9 +114,19 @@ export function SyncStatusPanel({ path, className }: SyncStatusPanelProps) {
 
   if (loading && !status) {
     return (
-      <div className={`flex items-center gap-2 text-ui text-subtle-foreground ${className ?? ""}`}>
-        <Spinner label="Loading sync status" /> <span aria-hidden>Loading sync status…</span>
-      </div>
+      <Card className={className}>
+        <CardContent>
+          <div role="status" aria-label="Loading sync status" className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-section">Sync</p>
+              <p className="text-aux">
+                <Skeleton className="inline-block h-3 w-40 max-w-full align-middle" />
+              </p>
+            </div>
+            <Skeleton className="h-[var(--control-h-sm)] w-24" />
+          </div>
+        </CardContent>
+      </Card>
     );
   }
 

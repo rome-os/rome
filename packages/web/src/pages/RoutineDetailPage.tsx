@@ -5,6 +5,7 @@ import type { TFunction } from "i18next";
 import { ArrowLeft, Check, ChevronRight, Clock, Radio, X } from "lucide-react";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { List, ListRow } from "@/components/ui/list-row";
 import { formatDuration } from "@/components/agent-trace/CollapsedTraceSummary";
 import { ActionExecutionTree } from "@/components/agent-trace/ActionExecutionTree";
@@ -50,7 +51,7 @@ export default function RoutineDetailPage() {
         </Link>
 
         {isResolving && !routine ? (
-          <p className="text-ui text-subtle-foreground">{t("loading")}</p>
+          <RoutineDetailSkeleton label={t("loading")} t={t} />
         ) : !routine ? (
           <p className="text-ui text-subtle-foreground">{t("detail.notFound")}</p>
         ) : (
@@ -65,6 +66,57 @@ export default function RoutineDetailPage() {
         )}
       </PageBody>
     </PageShell>
+  );
+}
+
+function RoutineDetailSkeleton({ label, t }: { label: string; t: TFunction }) {
+  return (
+    <>
+      <span role="status" className="sr-only">
+        {label}
+      </span>
+      <div aria-hidden>
+        <div className="text-title">
+          <Skeleton className="inline-block h-5 w-48 max-w-full align-middle" />
+        </div>
+        <div className="mt-1 text-aux">
+          <Skeleton className="inline-block h-3 w-64 max-w-full align-middle" />
+        </div>
+      </div>
+      <section className="space-y-3">
+        <h2 className="text-section text-foreground">{t("detail.whatItRuns")}</h2>
+        <dl className="space-y-2 text-aux">
+          <div className="flex gap-3">
+            <dt className="w-24 shrink-0 text-subtle-foreground">{t("detail.action")}</dt>
+            <dd>
+              <Skeleton className="inline-block h-3 w-40 align-middle" />
+            </dd>
+          </div>
+        </dl>
+      </section>
+      <section className="space-y-3">
+        <h2 className="text-section text-foreground">{t("detail.runHistory")}</h2>
+        <RunHistorySkeleton />
+      </section>
+    </>
+  );
+}
+
+/** `label` tells a screen reader the runs are loading; the page's own skeleton says so once. */
+function RunHistorySkeleton({ label }: { label?: string }) {
+  return (
+    <List
+      role={label ? "status" : undefined}
+      aria-label={label}
+      className="overflow-hidden rounded-12 border border-border"
+    >
+      {[0, 1, 2].map((row) => (
+        <ListRow key={row}>
+          <Skeleton className="size-4 rounded-full" />
+          <Skeleton className="h-3.5 w-40" />
+        </ListRow>
+      ))}
+    </List>
   );
 }
 
@@ -159,7 +211,7 @@ function RunHistoryList({ routineId }: { routineId: string }) {
   const { runs, isLoading, error } = useRoutineRuns(routineId, true, 25);
 
   if (isLoading) {
-    return <p className="text-aux text-subtle-foreground">{t("history.loading")}</p>;
+    return <RunHistorySkeleton label={t("history.loading")} />;
   }
   if (error) {
     return <p className="text-aux text-destructive-fg">{t("history.error")}</p>;
