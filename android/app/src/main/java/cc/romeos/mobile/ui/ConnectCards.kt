@@ -205,18 +205,18 @@ fun AiToolsCard(row: TranscriptRow.AiTools, workspace: Workspace, store: ChatSto
     val loggedIn = AiAccount.entries.any { ai.status?.provider(it)?.loggedIn == true }
     // An account is logged in, or Rome credits were chosen: Chat can run.
     val connected = loggedIn || ai.defaultProvider == ROME_CREDITS
-    val answering = row.toolUseId in state.answering
-    val failed = row.toolUseId in state.failed && !row.done && !answering
-    val answer = { cards.answer(row.toolUseId, row.sessionId, credits = !loggedIn, then = store::refresh) }
+    val answering = row.key in state.answering
+    val failed = row.key in state.failed && !row.done && !answering
+    val answer = { cards.answer(row.key, row.toolUseId, row.sessionId, credits = !loggedIn, then = store::refresh) }
     // The status is read when the card shows, and a login in Settings updates it. Until that read
     // is in, a status from before (a logged-out account still shown as in) does not answer.
-    var read by remember(row.toolUseId) { mutableStateOf(false) }
+    var read by remember(row.key) { mutableStateOf(false) }
     LaunchedEffect(row.done) {
         if (row.done) return@LaunchedEffect
         workspace.aiModel.refresh()
         read = true
     }
-    LaunchedEffect(row.done, connected, read) { if (read && !row.done && connected && !answering && row.toolUseId !in state.failed) answer() }
+    LaunchedEffect(row.done, connected, read) { if (read && !row.done && connected && !answering && row.key !in state.failed) answer() }
     ConnectCardFrame(
         lead = {
             Box(

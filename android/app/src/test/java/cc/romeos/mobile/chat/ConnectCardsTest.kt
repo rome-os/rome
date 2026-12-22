@@ -66,7 +66,7 @@ class ConnectCardsTest {
                     }
                     "/api/oauth/github/start" -> """{"redirectUrl":"https://cloud.example/oauth/github?state=s"}"""
                     "/api/apps/connector/connect" -> """{"authorizationUrl":"https://notion.example/authorize"}"""
-                    "/api/chat/sessions/c1/turns", "/api/concierge/chats/c1/service-connected" -> "{}"
+                    "/api/chat/sessions/c1/turns", "/api/chat/sessions/c2/turns", "/api/concierge/chats/c1/service-connected" -> "{}"
                     else -> return MockResponse.Builder().code(404).body("{}").build()
                 }
                 return MockResponse.Builder().code(200).body(body).build()
@@ -180,13 +180,26 @@ class ConnectCardsTest {
 
     @Test fun theAiCardAnswersWithAnInteractionResult() = runOn { cards ->
         var refreshed = 0
-        cards.answer("tu1", "c1", credits = true) { refreshed++ }
+        cards.answer("a1:0", "tu1", "c1", credits = true) { refreshed++ }
         withTimeout(5_000) { while (refreshed == 0) delay(10) }
         val sent = calls.single { it.startsWith("POST /api/chat/sessions/c1/turns") }.substringAfter(' ').substringAfter(' ')
         val parts = (Json.parseToJsonElement(sent) as JsonObject)["parts"].toString()
         assertEquals("""[{"type":"interaction_result","toolUseId":"tu1","output":{"connected":true,"credits":true}}]""", parts)
-        assertTrue("tu1" in cards.state.value.answering)
-        assertFalse("tu1" in cards.state.value.failed)
+        assertTrue("a1:0" in cards.state.value.answering)
+        assertFalse("a1:0" in cards.state.value.failed)
+    }
+
+    @Test fun aiCardsInTwoChatsWithTheSameToolUseAnswerApart() = runOn { cards ->
+        var refreshed = 0
+        cards.answer("a1:0", "tu1", "c1", credits = false) { refreshed++ }
+        withTimeout(5_000) { while (refreshed < 1) delay(10) }
+        // The other chat's card has not answered: it neither shows Connected nor skips its own answer.
+        assertFalse("b1:0" in cards.state.value.answering)
+        cards.answer("b1:0", "tu1", "c2", credits = false) { refreshed++ }
+        withTimeout(5_000) { while (refreshed < 2) delay(10) }
+        assertEquals(1, calls.count { it.startsWith("POST /api/chat/sessions/c1/turns") })
+        assertEquals(1, calls.count { it.startsWith("POST /api/chat/sessions/c2/turns") })
+        assertEquals(setOf("a1:0", "b1:0"), cards.state.value.answering)
     }
 
     @Test fun cardLinksStayOnTheWeb() {

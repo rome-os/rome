@@ -120,7 +120,7 @@ sealed interface CardConnect {
 
 /**
  * The connect and AI cards of the chats of one open Rome: each connect card's run, by its row's
- * key, and the AI cards' answers, by their tool use. Kept by the workspace, so a run goes on
+ * key, and the AI cards' answers, by theirs. Kept by the workspace, so a run goes on
  * while the guardian switches chats, and the Activity's recreation keeps what a card shows.
  */
 class ChatCards(
@@ -134,9 +134,12 @@ class ChatCards(
     data class State(
         /** Each connect card's run or outcome, by row key; a card with none is idle. */
         val connects: Map<String, CardConnect> = emptyMap(),
-        /** AI cards whose answer is on its way, by tool use: each is sent once. */
+        /**
+         * AI cards whose answer is on its way, by row key: each is sent once. The key names the
+         * card's message, so a card in another chat with the same tool use id is its own.
+         */
         val answering: Set<String> = emptySet(),
-        /** AI cards whose answer did not go through, by tool use: they offer Retry. */
+        /** AI cards whose answer did not go through, by row key: they offer Retry. */
         val failed: Set<String> = emptySet(),
     )
 
@@ -338,9 +341,9 @@ class ChatCards(
      * Answers an AI card the turn waits on, once an account is logged in; `then` reads the chat
      * again so the answer shows.
      */
-    fun answer(toolUseId: String, sessionId: String, credits: Boolean, then: () -> Unit) {
-        if (toolUseId in _state.value.answering) return
-        _state.update { it.copy(answering = it.answering + toolUseId, failed = it.failed - toolUseId) }
+    fun answer(key: String, toolUseId: String, sessionId: String, credits: Boolean, then: () -> Unit) {
+        if (key in _state.value.answering) return
+        _state.update { it.copy(answering = it.answering + key, failed = it.failed - key) }
         scope.launch {
             val sent = try {
                 api.answerCard(sessionId, toolUseId, aiAnswer(credits))
@@ -351,7 +354,7 @@ class ChatCards(
                 false
             }
             // A sent answer stays "answering" until the chat's read shows it answered.
-            if (!sent) _state.update { it.copy(answering = it.answering - toolUseId, failed = it.failed + toolUseId) }
+            if (!sent) _state.update { it.copy(answering = it.answering - key, failed = it.failed + key) }
             then()
         }
     }
