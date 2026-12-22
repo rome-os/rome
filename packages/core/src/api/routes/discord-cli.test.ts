@@ -285,7 +285,10 @@ describe("Discord CLI loopback broker routes", () => {
     });
 
     // A stored channel of the removed `discord` kind names no bot of today's.
-    it("acts as Rome's bot for a channel the guardian's own Discord bot left", async () => {
+    it.each([
+      ["conn-old"],
+      [null],
+    ])("acts as Rome's bot for a channel the guardian's own Discord bot left (%s)", async (connectionId) => {
       const invoked: string[] = [];
       const response = await discordCliRoutes(
         {
@@ -293,7 +296,7 @@ describe("Discord CLI loopback broker routes", () => {
             find: (kind: string) => (kind === "discord_app" ? [bot("app-1", invoked)] : []),
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
           channelRecords: {
-            byId: () => ({ connectionKind: "discord", connectionId: "conn-old" }) as never,
+            byId: () => ({ connectionKind: "discord", connectionId }) as never,
           },
         },
         "127.0.0.1",

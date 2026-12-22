@@ -1908,6 +1908,7 @@ const projectFileHandlers = fileBrowserHandlers({
 });
 
 const conversationDefaults: ChatSettings = CHAT_RULE_DEFAULTS;
+const feishuDefaults: ChatSettings = chatRuleDefaultsOf("feishu");
 
 const FEISHU_FIELDS: ChatSettingField[] = [
   "enabled",
@@ -1938,7 +1939,7 @@ function feishuGroup(
         containerName,
       },
       supportedFields: FEISHU_FIELDS,
-      effective: mergeSettings(structuredClone(conversationDefaults), overrides),
+      effective: mergeSettings(structuredClone(feishuDefaults), overrides),
       overrides: structuredClone(overrides),
       ...(configured
         ? {
@@ -1971,7 +1972,7 @@ const conversationSettings: { items: ChatSettingsListItem[] } = {
           "routing.agentName",
           "session.reset",
         ],
-        effective: { ...conversationDefaults, activation: { ...conversationDefaults.activation } },
+        effective: structuredClone(feishuDefaults),
         overrides: { activation: { mode: "mention" } },
         updatedAt: "2026-08-04T14:02:00.000Z",
         updatedBy: { kind: "guardian", displayName: "Mock Guardian" },
