@@ -2,6 +2,10 @@ import { and, eq, isNotNull, max, min } from "drizzle-orm";
 import type { AppDbContext, DrizzleDb } from "@rome-os/app-runtime";
 import { createAppDbSchema } from "../schema.js";
 
+/** The run id for where a skipped dream would have started. It has no run, and
+ *  no agent learns from it. */
+export const SKIPPED_RUN = "skipped";
+
 /** Where each dream started in each mailbox, and how far it read. */
 export class MailReadsRepository {
   private readonly table;
