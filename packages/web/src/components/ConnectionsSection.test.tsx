@@ -208,6 +208,12 @@ describe("ConnectionsSection — tiles", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("draws Discord's Connect with no arrow in the list, as every other tile", () => {
+    renderSection([], { kinds: [kindOf("google"), kindOf("discord_app")] });
+    const [gmail, discord] = within(addList()).getAllByRole("button", { name: /^Connect / });
+    expect(discord.innerHTML).toBe(gmail.innerHTML);
+  });
+
   it("offers no Connect where core says none can be added, and says why in the detail where the host cannot", () => {
     renderSection([], {
       kinds: [
