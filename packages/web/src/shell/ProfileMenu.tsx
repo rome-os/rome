@@ -5,7 +5,14 @@ import { invalidateNewChatDrafts } from "@/lib/new-chat-draft-storage";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeftRight, LogOut, MessageSquarePlus, Settings, UserRound } from "lucide-react";
+import {
+  ArrowLeftRight,
+  LayoutDashboard,
+  LogOut,
+  MessageSquarePlus,
+  Settings,
+  UserRound,
+} from "lucide-react";
 import { toast } from "sonner";
 import { ShareFeedbackDialog } from "@/components/share-feedback";
 import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -39,7 +46,7 @@ const DOT_CLASS: Record<Exclude<NodeThisDeviceState, "disabled">, string> = {
 
 // The signed-in identity anchor at the sidebar bottom: the Rome Cloud avatar
 // when available, with initials as the local/password fallback. It opens the
-// account menu (Settings, Feedback, Log out). Password and cloud guardians
+// account menu (Settings, Rome Cloud dashboard, Feedback, Log out). Password and cloud guardians
 // still resolve to the same guardian identity; only the bound Cloud profile
 // supplies a picture. In the Mac app it also carries this computer: its state
 // beside the avatar, a dot on the bare rail and words under the name on the
@@ -102,6 +109,10 @@ export function ProfileMenu({
     !macAccount &&
     (identity?.kind === "guardian" || identity?.kind === "visitor") &&
     identity.canSwitchAccount === true;
+  const cloudDashboardUrl =
+    identity?.kind === "guardian" || identity?.kind === "visitor"
+      ? identity.cloudDashboardUrl
+      : undefined;
   const initial = title?.trim().charAt(0).toUpperCase() ?? "";
   const avatarUrl =
     identity?.kind === "guardian" || identity?.kind === "visitor" ? identity.avatarUrl : null;
@@ -322,6 +333,14 @@ export function ProfileMenu({
               <Settings aria-hidden />
               {t("nav.settings")}
             </DropdownMenuItem>
+            {cloudDashboardUrl ? (
+              <DropdownMenuItem asChild>
+                <a href={cloudDashboardUrl} target="_blank" rel="noopener noreferrer">
+                  <LayoutDashboard aria-hidden />
+                  {t("profile.cloudDashboard")}
+                </a>
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem onSelect={() => setFeedbackOpen(true)}>
               <MessageSquarePlus aria-hidden />
               {t("feedback.open")}

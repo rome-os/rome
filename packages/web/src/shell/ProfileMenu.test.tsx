@@ -208,6 +208,31 @@ describe("ProfileMenu", () => {
     });
   });
 
+  it("opens the Rome Cloud dashboard in a new tab", async () => {
+    mockIdentity({
+      kind: "guardian",
+      userId: "u1",
+      displayName: "Evan",
+      avatarUrl: null,
+      cloudDashboardUrl: "https://cloud.example.com/dashboard",
+    });
+    renderMenu();
+
+    await userEvent.click(screen.getByRole("button", { name: "Account" }));
+    const item = await screen.findByRole("menuitem", { name: "Rome Cloud dashboard" });
+    expect(item.getAttribute("href")).toBe("https://cloud.example.com/dashboard");
+    expect(item.getAttribute("target")).toBe("_blank");
+  });
+
+  it("offers no Rome Cloud dashboard to a session with no Rome Cloud account", async () => {
+    mockIdentity({ kind: "guardian", userId: "u1", displayName: "Evan", avatarUrl: null });
+    renderMenu();
+
+    await userEvent.click(screen.getByRole("button", { name: "Account" }));
+    await screen.findByRole("menuitem", { name: "Log out" });
+    expect(screen.queryByRole("menuitem", { name: "Rome Cloud dashboard" })).toBeNull();
+  });
+
   it("shows the email of a guardian with no name, once", async () => {
     mockIdentity({
       kind: "guardian",
