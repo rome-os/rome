@@ -32,7 +32,7 @@ import {
 
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import { addAbortSignal } from "node:stream";
+import { addAbortSignal, type Readable } from "node:stream";
 import { createLogger } from "../../../logger.js";
 import {
   ALL_ATTACHMENT_TYPES,
@@ -441,7 +441,9 @@ export class WhatsAppAdapter {
     const data = yield* Effect.tryPromise({
       try: async (signal) => {
         const media = await baileys().downloadMediaMessage(raw, "stream", {});
-        // Baileys takes no signal, so an ended download is ended at its stream.
+        // Baileys takes no signal and answers a decrypting stream that the HTTP
+        // response is piped into, so ending the download ends both here.
+        media.once("unpipe", (response: Readable) => response.destroy());
         return readAttachmentByteStream(addAbortSignal(signal, media));
       },
       catch: (error) => error,
