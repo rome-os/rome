@@ -147,7 +147,7 @@ function callingChatOfAction(): string | null {
 }
 
 /** A source core itself sends from, and what its items go by. */
-export interface OwnSource extends ConciergeFollowDelivery {
+export interface OwnSource {
   source: string;
   label: string;
   on: boolean;
@@ -922,8 +922,6 @@ export function startServiceFollows(
     source,
     label: core.registered.get(source) ?? source,
     on: !setting.off,
-    now: setting.now,
-    digest: setting.digest,
     preference: setting.preference,
     chat: await chatRefOf(setting.chat, GUARDIAN_OWNER),
   });
@@ -942,22 +940,27 @@ export function startServiceFollows(
       throw new Error(`Rome cannot follow "${change.source}" for this person.`);
     if (change.target || change.kinds || change.options)
       throw new Error(`${change.source} has no target, kinds or options. Say it in preference.`);
+    if (change.delivery)
+      throw new Error(
+        `${change.source} has no delivery: it has alerts alone. ${CONCIERGE_FOLLOWING_ACTIONS.follow} turns them on, ${CONCIERGE_FOLLOWING_ACTIONS.unfollow} off.`,
+      );
     const { off, ...rest } = keepMovedFrom(setting, {
       ...applyWishes(setting, change),
       ...(change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
     });
-    const next: FollowSetting = (on ?? !off) ? rest : { ...rest, off: true };
+    const next: FollowSetting =
+      (on ?? !off) ? { ...rest, now: true, digest: false } : { ...rest, off: true };
     await writeStored(
       withChanges(await readStored(), [{ owner, key: change.source, setting: next }]),
     );
-    const { now, digest, preference, chat } = await ownSource(change.source, next);
+    const { on: active, preference, chat } = await ownSource(change.source, next);
     return {
       target: "",
-      state: next.off ? "off" : "active",
+      state: active ? "active" : "off",
       kinds: [],
       options: {},
       preference,
-      delivery: { now, digest },
+      delivery: { now: active, digest: false },
       chat,
     };
   };
@@ -1481,7 +1484,7 @@ function registerFollowingActions(
   actions.register({
     config: followingActionConfig(
       CONCIERGE_FOLLOWING_ACTIONS.list,
-      "Everything about what the Concierge follows for the guardian, in one structure: every service (connected or not, with what is missing), its account, what is followed there with its current settings, and the rules. Pass service for that service's watch catalog too: its target format, kinds and options, which a follow card is built from. `own`, when there, lists what Rome itself sends rather than a service; it is changed by its `source` like any follow, with preference, delivery and chatId only.",
+      "Everything about what the Concierge follows for the guardian, in one structure: every service (connected or not, with what is missing), its account, what is followed there with its current settings, and the rules. Pass service for that service's watch catalog too: its target format, kinds and options, which a follow card is built from. `own`, when there, lists what Rome itself sends rather than a service; it is changed by its `source` like any follow, with preference and chatId only; following and unfollowing it turn its alerts on and off.",
       "read-only",
     ),
     inputSchema: {

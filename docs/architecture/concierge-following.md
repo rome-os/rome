@@ -99,7 +99,7 @@ Gmail and Outlook are the sources that can be followed today. Core delivers GitH
 - **`send` is the one way in.** It resolves once each item is stored for every person who follows the source. A sender that fails, or restarts before then, sends the same items again, and the repeat is ignored.
 - **An item names one occurrence, with an id that never changes.** The id starts with the source's name, and a change worth telling is an item of its own.
 - **The sender decides what is worth considering.** Following never compares states of an outside thing. A sender that starts with old content does not send it.
-- **A source core itself sends from calls `register` at boot.** The first time, the source is turned on for the guardian with the delivery it names. The guardian then changes it or turns it off through the same actions as any follow, and the choice outlives a restart. No other person can have it. The following list shows such sources under `own`.
+- **A source core itself sends from calls `register` at boot.** The first time, its alerts are turned on for the guardian, who then turns them off and on through the same actions as any follow, and the choice outlives a restart. Alerts are all such a source has, since no brief reads what it sends: it takes no `delivery`, and one that an older version left to the brief alone is off after the upgrade. No other person can have it. The following list shows such sources under `own`.
 
 ### Each person has one setting per source
 
@@ -125,11 +125,11 @@ Gmail and Outlook are the sources that can be followed today. Core delivers GitH
 - **Triage never decides delivery.** An important item reaches the Concierge promptly, in the [Concierge chat](concierge.md) its follow reports to, and the Concierge decides whether to tell the guardian now.
 - **The Concierge selects the items and writes their text.** Code starts its selection turn and validates publication. Connection and migration explanations use deterministic system messages.
 - **A follow's `delivery` says where its items go.** With `now` on, an important item reaches the Concierge promptly; off, it waits for the brief. With `digest` on, the [daily brief](concierge-briefs.md) reads the mailbox; off, important items are told and nothing else is delivered. One is always on. A follow stored before `delivery` has both on.
-- **A failure loses no event silently.** Following stores each event in its inbox before it answers for it, and the event waits there until its batch is triaged and stored, so a restart loses none. A failed triage run's events wait for the brief. A batch that cannot be stored stays in the inbox and is tried again, after at most an hour, however often it fails. A failed important turn leaves its items owed and is tried again.
+- **A failure loses no event silently.** Following stores each event in its inbox before it answers for it, and the event waits there until its batch is triaged and stored, so a restart loses none. A failed triage run's events wait for the brief, or go to the Concierge as not classified when the brief leaves their source out. A batch that cannot be stored stays in the inbox and is tried again, after at most an hour, however often it fails. A failed important turn leaves its items owed and is tried again.
 
 ### Limits apply to Concierge turns, not to events
 
-- **Important turns have an hourly cap,** past which important items wait for the brief. Quiet hours hold important turns until the window ends.
+- **Important turns have an hourly cap,** past which important items wait for the brief. Those of a source or follow the brief leaves out, such as a calendar change, stay owed and go once the hour allows. Quiet hours hold important turns until the window ends.
 - **The guardian changes following only through the Concierge in chat.** Follows, kinds, options, preferences and quiet hours have no other way to change.
 
 ### Text from outside Rome is data

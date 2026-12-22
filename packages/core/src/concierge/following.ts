@@ -7,7 +7,7 @@
 // Contract: docs/architecture/concierge-following.md.
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { ConciergeFollowDelivery, ConciergeFollowRules } from "@rome/api-types/concierge";
+import type { ConciergeFollowRules } from "@rome/api-types/concierge";
 import type { AgentRunnerInterface } from "../core/types.js";
 import type {
   ConciergeFollowItemRow,
@@ -110,11 +110,11 @@ export interface Following {
   followed(source: string, target: string): Promise<boolean>;
   /**
    * Names a source that core itself sends from, which no service lists. The
-   * first time, it is turned on for the guardian, told as `first` says, so
-   * they can change it or turn it off as any follow. Call it at each boot,
-   * before the first `send`.
+   * first time, its alerts are turned on for the guardian, who can turn them
+   * off as any follow. Alerts are all it has: no brief reads what it sends.
+   * Call it at each boot, before the first `send`.
    */
-  register(source: string, label: string, first: ConciergeFollowDelivery): Promise<void>;
+  register(source: string, label: string): Promise<void>;
   /** The labels of the sources `register` named. */
   registered: ReadonlyMap<string, string>;
   store: FollowStore;
@@ -592,13 +592,21 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     return received;
   };
 
-  const register: Following["register"] = async (source, label, first) => {
+  const register: Following["register"] = async (source, label) => {
     registered.set(source, label);
     await store.exclusive(async () => {
       const stored = await readStored();
       const mine = stored.follows[GUARDIAN_OWNER];
-      if (mine?.[source] && !mine[source].ended) return;
-      const setting: FollowSetting = { ...first, preference: null, chat: null, createdAt: now() };
+      const was = mine?.[source]?.ended ? undefined : mine?.[source];
+      if (was && (!was.digest || (was.off && !was.now))) return;
+      // No brief reads what such a source sends, so its alerts are all it has.
+      // An older version could leave them to the brief alone: that told nothing,
+      // so it is off now. `now` stays false for what triage still holds.
+      const setting: FollowSetting = was
+        ? was.now
+          ? { ...was, digest: false }
+          : { ...was, off: true }
+        : { now: true, digest: false, preference: null, chat: null, createdAt: now() };
       await writeStored({
         ...stored,
         follows: { ...stored.follows, [GUARDIAN_OWNER]: { ...mine, [source]: setting } },

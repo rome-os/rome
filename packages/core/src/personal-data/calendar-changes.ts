@@ -64,10 +64,7 @@ export async function sendCalendarChanges(
 
 /** Names the calendar as a source. Call it at boot once a phone has synced one. */
 export function registerCalendar(following: Pick<Following, "register">): Promise<void> {
-  return following.register(APPLE_CALENDAR.source, APPLE_CALENDAR.title, {
-    now: true,
-    digest: false,
-  });
+  return following.register(APPLE_CALENDAR.source, APPLE_CALENDAR.title);
 }
 
 /** One change Rome made to an event on a phone. */
