@@ -96,6 +96,27 @@ describe("createLinkPreviews", () => {
     expect(asked).toHaveLength(read);
   });
 
+  it("asks again a moment later while GitHub works out whether a pull request can merge", async () => {
+    let at = 0;
+    let mergeStateStatus = "UNKNOWN";
+    const previews = createLinkPreviews({
+      readGithubToken: async () => "t",
+      fetchImpl: (async (input: string | URL | Request) =>
+        String(input).endsWith("/graphql")
+          ? Response.json({ data: { repository: { pullRequest: { mergeStateStatus } } } })
+          : Response.json({ ...issue("open"), additions: 1, deletions: 0 })) as typeof fetch,
+      now: () => at,
+    });
+    const link = "https://github.com/rome-os/rome/pull/7";
+    expect(await previews.read(link)).toMatchObject({ merge: "checking" });
+    mergeStateStatus = "DIRTY";
+    at = 2_000;
+    expect(await previews.read(link)).toMatchObject({ merge: "conflicts" });
+    mergeStateStatus = "CLEAN";
+    at = 60_000;
+    expect(await previews.read(link)).toMatchObject({ merge: "conflicts" });
+  });
+
   it("keeps a commit too large to count for a day, without its line counts", async () => {
     let at = 0;
     const { asked, fetchImpl } = github(() => Response.json({}, { status: 422 }));

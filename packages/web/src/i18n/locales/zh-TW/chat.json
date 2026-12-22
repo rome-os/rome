@@ -1024,6 +1024,20 @@
       "completed": "已關閉",
       "not_planned": "不計劃處理"
     },
+    "checks": {
+      "passed": "CI 通過",
+      "failed": "CI 失敗",
+      "running": "CI 執行中"
+    },
+    "merge": {
+      "ready": "可以合併",
+      "conflicts": "有衝突",
+      "changes_requested": "需要修改",
+      "review_required": "需要審查",
+      "behind": "落後於目標分支",
+      "blocked": "合併受阻",
+      "checking": "正在檢查能否合併"
+    },
     "private": "私有",
     "stars_one": "{{count}} 個星標",
     "stars_other": "{{count}} 個星標"

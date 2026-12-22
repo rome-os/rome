@@ -12,6 +12,8 @@ const log = createLogger("link-previews");
  *  change for long, and a pull request missing its line counts briefly. A refusal, such as a rate limit or a token GitHub no
  *  longer takes, is kept briefly too; a read with no answer is not kept. */
 const KEEP_OPEN_MS = 60_000;
+/** For a pull request GitHub is still working out whether it can merge. */
+const KEEP_CHECKING_MS = 1_000;
 const KEEP_SETTLED_MS = 10 * 60_000;
 const KEEP_COMMIT_MS = 24 * 60 * 60_000;
 const KEEP_GONE_MS = 5 * 60_000;
@@ -34,6 +36,7 @@ function keepFor(read: GithubRead): number {
   if (read.result === "gone") return KEEP_GONE_MS;
   if (read.result === "failed") return read.status ? KEEP_OPEN_MS : 0;
   const { preview } = read;
+  if (preview.kind === "github_pull" && preview.merge === "checking") return KEEP_CHECKING_MS;
   // A pull request read without its line counts is read again soon. A commit
   // without them is one too large for GitHub to count, which stays so.
   if (preview.kind === "github_pull" && !preview.changes) return KEEP_OPEN_MS;
