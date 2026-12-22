@@ -1317,6 +1317,13 @@
       "when": 1797965226404,
       "tag": "0188_drop_source_records",
       "breakpoints": true
+    },
+    {
+      "idx": 189,
+      "version": "6",
+      "when": 1797972968573,
+      "tag": "0189_drop_follow_routines",
+      "breakpoints": true
     }
   ]
 }

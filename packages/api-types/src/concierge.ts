@@ -536,9 +536,9 @@ export interface ConciergeFollowDelivery {
 }
 
 /**
- * The watch capability of a service, filled by the app that provides watch for
- * it: its status, and when it can be watched, the target format, the kinds
- * and options, and what the Concierge follows there.
+ * The watch capability of a service: its status, and when it can be followed,
+ * the target format, the kinds and options, and what the Concierge follows
+ * there.
  */
 export type ConciergeWatchCapability = ConciergeCapabilityStatus & {
   /** Who events are judged for: the GitHub login, the mailbox address. */

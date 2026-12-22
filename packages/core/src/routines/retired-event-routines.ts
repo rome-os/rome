@@ -1,7 +1,6 @@
 import { retiredEventService } from "../events/retired-events.js";
 import { createLogger } from "../logger.js";
 import { isDeferWait } from "./defer.js";
-import { systemRoutineOf } from "./system-routine.js";
 import type { Trigger } from "./types.js";
 
 const log = createLogger("retired-event-routines");
@@ -9,7 +8,6 @@ const log = createLogger("retired-event-routines");
 interface RetiredRoutineRow {
   id: string;
   name: string;
-  key: string | null;
   trigger: unknown;
   actionName: string;
 }
@@ -19,9 +17,8 @@ interface RetiredRoutineRow {
  * told its owner. One whose owner could not be told stays on for the next boot,
  * so `tell` must be safe to repeat. Call before the routine engine starts.
  *
- * Two kinds are left out: a `defer` wait, which its trigger ends by waking the
- * chat (event-bus-trigger-provider.ts), and Rome's own follow routines, which
- * end with their follow.
+ * A `defer` wait is left out: its trigger ends it by waking the chat
+ * (event-bus-trigger-provider.ts).
  */
 export async function pauseRetiredEventRoutines<Row extends RetiredRoutineRow>(deps: {
   routines: {
@@ -34,8 +31,7 @@ export async function pauseRetiredEventRoutines<Row extends RetiredRoutineRow>(d
     const trigger = routine.trigger as Trigger;
     if (trigger.type !== "event-bus") continue;
     const service = retiredEventService(trigger.eventName);
-    if (!service || systemRoutineOf(routine.key)) continue;
-    if (isDeferWait(routine)) continue;
+    if (!service || isDeferWait(routine)) continue;
     try {
       await deps.tell(routine, service);
       await deps.routines.update(routine.id, { enabled: false });

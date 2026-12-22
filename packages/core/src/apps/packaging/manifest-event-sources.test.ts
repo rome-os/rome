@@ -65,44 +65,9 @@ describe("AppManifestSchema eventSources", () => {
 });
 
 describe("AppManifestSchema watchProvider", () => {
-  const provider = {
-    sources: "watch_sources",
-    ensure: "watch_ensure",
-    normalize: "watch_normalize",
-    release: "watch_release",
-  };
-
-  it("accepts the four actions an app provides watch through", () => {
-    expect(AppManifestSchema.parse({ ...base, watchProvider: provider }).watchProvider).toEqual(
-      provider,
-    );
-  });
-
-  it("rejects a missing action and unknown fields", () => {
-    const { release: _release, ...missing } = provider;
-    expect(() => AppManifestSchema.parse({ ...base, watchProvider: missing })).toThrow();
-    expect(() =>
-      AppManifestSchema.parse({ ...base, watchProvider: { ...provider, extra: "x" } }),
-    ).toThrow();
-    // Only its own actions: a namespaced name could point at another app's.
-    expect(() =>
-      AppManifestSchema.parse({
-        ...base,
-        watchProvider: { ...provider, release: "connector:connector_github_unsubscribe" },
-      }),
-    ).toThrow();
-  });
-
-  it("is declared by the connector app", async () => {
-    const path = fileURLToPath(
-      new URL("../../../../../rome_apps/connector/app.yaml", import.meta.url),
-    );
-    const manifest = AppManifestSchema.parse(parseYaml(await readFile(path, "utf-8")));
-    expect(manifest.watchProvider).toEqual({
-      sources: "connector_watch_sources",
-      ensure: "connector_watch_ensure",
-      normalize: "connector_watch_normalize",
-      release: "connector_watch_release",
-    });
+  it("still accepts the field, whatever it holds, so an app that declares it installs", () => {
+    for (const watchProvider of [{ sources: "watch_sources" }, "anything"]) {
+      expect(AppManifestSchema.safeParse({ ...base, watchProvider }).success).toBe(true);
+    }
   });
 });

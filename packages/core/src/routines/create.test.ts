@@ -1532,7 +1532,6 @@ describe("create_routine — key dedup", () => {
   });
 
   it.each([
-    "concierge-follow:github:repo:push",
     "concierge-brief:x",
     "concierge-brief-held:x",
   ])("refuses the key %s, which would make it one of Rome's own routines", async (key) => {

@@ -7,6 +7,7 @@ import type { Import, ImportRule } from "../import-rules.js";
 const FOLLOWING = ["concierge/following.ts", "concierge/follow-settings.ts"];
 const SENDER_FOLDERS = ["connections", "personal-data"];
 const SENDER_FILES = [
+  "concierge/composio-services.ts",
   "concierge/connectors.ts",
   "concierge/mail-collector.ts",
   "concierge/service-follows.ts",

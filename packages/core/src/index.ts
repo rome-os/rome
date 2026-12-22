@@ -336,7 +336,7 @@ import { notionPages } from "./connections/notion/pages.js";
 import { connectCardLabel, isOAuthProvider } from "./connections/oauth/oauth-providers.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
-import { ComposioConnections } from "./composio/index.js";
+import { COMPOSIO_SERVICES, ComposioConnections } from "./composio/index.js";
 import { composioGateway } from "./composio/gateway.js";
 import { composioSource } from "./api/routes/composio-connections.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
@@ -371,14 +371,10 @@ import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startFollowing } from "./concierge/following.js";
-import { mailWatchProvider } from "./concierge/mail-source.js";
+import { createComposioServices } from "./concierge/composio-services.js";
 import { timezoneOfOwner } from "./concierge/follow-settings.js";
 import { startServiceFollows } from "./concierge/service-follows.js";
-import {
-  createWatchSources,
-  startSourceRestore,
-  watchProvidersOf,
-} from "./concierge/watch-sources.js";
+import { createWatchSources } from "./concierge/watch-sources.js";
 import { ConnectionIntros } from "./concierge/connection-intros.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
 import {
@@ -1870,7 +1866,7 @@ async function main() {
       stickyHeaders: STICKY_HEADERS,
       // The Concierge and the main agent open each turn with the services
       // Rome is connected to, read from Rome's own records and the
-      // connector's toolkits as last read: a hint for planning, read again by
+      // Composio services as last read: a hint for planning, read again by
       // the thread only when it changes.
       turnHeaders: async ({ agentName }) =>
         agentName === CONCIERGE_AGENT_ID ||
@@ -2370,7 +2366,6 @@ async function main() {
         .find(kind)
         .some((conn) => conn.id === connectionId && conn.state() !== null),
   });
-  // The Concierge reaches the connector's watch actions as itself.
   const briefs = await prepareConciergeBriefs(concierge, {
     settings: settingsRepo,
     routines: routinesRepo,
@@ -2398,17 +2393,6 @@ async function main() {
   });
   registerMailActions(actionRegistry, connectionRegistry);
   registerPullActions(actionRegistry, connectionRegistry);
-  const ownMail = mailWatchProvider(mailWatches);
-  const watchSources = createWatchSources({
-    // Core's own mail, then every enabled app that declares `watchProvider`, read live so an
-    // install or disable takes effect without a restart. Core names no app.
-    providers: () => [
-      ownMail,
-      ...watchProvidersOf(appCatalog.listResolved(), (name) => actionRegistry.getMetadata(name)),
-    ],
-    runAction: (name, args, options) =>
-      actionEngine.run(name, args, { initiator: "agent:core:concierge", ...options }),
-  });
   const following = startFollowing(concierge, {
     timezoneMoved: async (owner, timezone) => {
       await taskSchedules.rezone(owner, timezone);
@@ -2424,9 +2408,11 @@ async function main() {
   if (personalDataRepo.catalog().some((entry) => entry.source === APPLE_CALENDAR.source))
     await registerCalendar(following);
   const serviceFollows = startServiceFollows(concierge, following, {
-    sources: watchSources,
-    routines: routinesRepo,
-    routineEngine,
+    sources: createWatchSources(mailWatches),
+    composio: createComposioServices({
+      services: COMPOSIO_SERVICES,
+      accounts: () => composioConnections.accounts(),
+    }),
     actions: actionRegistry,
     // The same projection `GET /connections` serves, so both read one model.
     connections: () =>
@@ -2437,13 +2423,12 @@ async function main() {
         githubAppInstall: readGithubAppInstall,
       }),
   });
-  const sourceRestore = startSourceRestore(watchSources, serviceFollows.reconcile);
   mailCollectionChanged = () => {
     for (const watch of mailWatches) void watch.check();
     // Mail that waited for the connection is asked for again now.
     mailSubscriptions.retryNow();
-    void sourceRestore
-      .restore()
+    void serviceFollows
+      .refresh()
       .catch((error: unknown) => log.warn("mailbox change not taken up", { error }));
   };
 
@@ -4004,7 +3989,7 @@ async function main() {
     routineEngine.stop();
     shutdownLog.info("routine engine stopped");
     // Before the model providers close, so a triage they cut off is not taken for a failed one.
-    sourceRestore.stop();
+    serviceFollows.stop();
     following.stop();
     nodeDevices.close();
 

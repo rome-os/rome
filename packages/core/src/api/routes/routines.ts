@@ -18,11 +18,7 @@ import { createRoutine } from "../../routines/create.js";
 import { listRoutinesWithLastRun } from "../../routines/list.js";
 import { listRoutineRuns, readRoutineRun } from "../../routines/runs.js";
 import { updateRoutine } from "../../routines/update.js";
-import {
-  listedOnRoutinesPage,
-  systemRoutineOf,
-  systemRoutineRefusal,
-} from "../../routines/system-routine.js";
+import { systemRoutineOf, systemRoutineRefusal } from "../../routines/system-routine.js";
 
 interface CreateRoutineBody {
   name?: string;
@@ -65,8 +61,7 @@ export function routinesRoutes(deps: ApiDeps): Hono {
   // Enriches each routine with its latest run so the dashboard can render the
   // status badge (Active / Running / Failed) and the "last run failed" line
   // without a per-card request. Rome's own daily briefs come marked with
-  // `system`, which the page shows read-only; a follow's routines are left
-  // out, since each shows where its record is, such as a chat's Tasks.
+  // `system`, which the page shows read-only.
   app.get("/routines", async (c) => {
     const viewer = sessionOwnerKey(await currentSessionActor());
     const listed = await listRoutinesWithLastRun({
@@ -76,7 +71,6 @@ export function routinesRoutes(deps: ApiDeps): Hono {
     return c.json(
       listed.flatMap(({ row, lastRun }) => {
         const system = systemRoutineOf(row.key);
-        if (system && !listedOnRoutinesPage(system)) return [];
         // Each person sees only their own briefs. A routine kept with no
         // creator is the guardian's.
         if (system && routineOwnerKey(row) !== viewer) return [];

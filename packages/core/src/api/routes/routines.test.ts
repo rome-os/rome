@@ -894,13 +894,8 @@ describe("Routines API", () => {
     expect(row).toBeDefined();
   });
 
-  it("lists the daily briefs read-only and leaves a follow's routines off, refuses to pause, rename or delete either", async () => {
+  it("lists the daily briefs read-only, and refuses to pause, rename or delete one", async () => {
     const own = [
-      {
-        id: "follow",
-        key: "concierge-follow:github:rome-os/rome:push",
-        name: "Follow rome-os/rome (GitHub)",
-      },
       { id: "brief", key: "concierge-brief:daily", name: "Daily briefs" },
       {
         id: "visitor-brief",

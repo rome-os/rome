@@ -427,7 +427,7 @@ describe("remixApp", () => {
     ).toMatch(/^---\nname: calendar_help\n/mu);
   });
 
-  it("points a format 2 event source's qualified ensureAction at the remixed action", async () => {
+  it("points a format 2 event source's qualified ensureAction at the remixed action, and drops watchProvider", async () => {
     const f = await fixture();
     const manifest = [
       "formatVersion: 2",
@@ -441,6 +441,8 @@ describe("remixApp", () => {
       "eventSources:",
       "  - events: calendar.*",
       "    ensureAction: calendar:calendar_ensure",
+      "watchProvider:",
+      "  sources: calendar_sources",
       "",
     ].join("\n");
     const actionConfig = [
@@ -468,11 +470,14 @@ describe("remixApp", () => {
       f,
     );
 
-    expect(parseYaml(await readFile(join(result.rootPath, "app.yaml"), "utf-8"))).toMatchObject({
+    const remixed = parseYaml(await readFile(join(result.rootPath, "app.yaml"), "utf-8"));
+    expect(remixed).toMatchObject({
       eventSources: [
         { events: "calendar.*", ensureAction: "ray-calendar:ray_calendar__calendar_ensure" },
       ],
     });
+    // It has no effect, and its names are the source app's.
+    expect(remixed).not.toHaveProperty("watchProvider");
   });
 
   it("uses only the local installed manifest to grant remixability", async () => {

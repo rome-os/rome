@@ -17,6 +17,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { extract as tarExtract } from "tar";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { createLogger } from "../logger.js";
 import { getProfileInstalledAppsDir } from "../paths.js";
 import {
   appIdToPathSegment,
@@ -41,6 +42,8 @@ import type {
 } from "./types.js";
 import { fetchVerifiedStoreBundle, type BundleFetcher } from "./store-bundle.js";
 import { createEmptyLegacyArtifactBindings, resolveArtifactId } from "./artifact-id.js";
+
+const log = createLogger("app-installer");
 
 const ACTIVE_NAME = "active";
 
@@ -476,6 +479,9 @@ export class AppInstaller {
         `Manifest id "${data.id}" at ${manifestPath} does not match installed app "${expectedAppId}"`,
       );
     }
+    if (data.watchProvider !== undefined) {
+      log.info("app declares watchProvider, which has no effect", { appId: data.id });
+    }
     return {
       formatVersion: data.formatVersion,
       id: data.id,
@@ -513,7 +519,6 @@ export class AppInstaller {
         types: source.types ?? [],
         ensureAction: source.ensureAction,
       })),
-      ...(data.watchProvider ? { watchProvider: data.watchProvider } : {}),
     };
   }
 

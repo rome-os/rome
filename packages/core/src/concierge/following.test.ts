@@ -7,7 +7,6 @@ import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.j
 import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
 import { conciergeFollowInbox, conciergeFollowItems } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
-import type { Routine } from "../routines/types.js";
 import { type FollowingDeps, type FollowItem, startFollowing } from "./following.js";
 import { FOLLOW_SETTINGS_KEY, type FollowSetting, type FollowSettings } from "./follow-settings.js";
 import {
@@ -20,55 +19,48 @@ import type { ConnectionView } from "../api/routes/connections.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService } from "./service.js";
-import { MAIL_TOPICS, type MailWatchStatus } from "../connections/mail-watch.js";
-import { mailWatchProvider } from "./mail-source.js";
-import {
-  createWatchSources,
-  startSourceRestore,
-  type ProviderSources,
-  type WatchSource,
-} from "./watch-sources.js";
+import type { MailKind, MailWatchStatus } from "../connections/mail-watch.js";
+import { createComposioServices } from "./composio-services.js";
+import { createWatchSources } from "./watch-sources.js";
 
 const DAY = 24 * 60 * 60_000;
 
-const repoTrigger = (type: string) => ({
-  eventName: `provider:event:github.${type}`,
-  filter: [{ field: "repository.full_name", equals: "{target}" }],
-});
-
-/** A Composio service as the connector lists it. */
-const composio = (
-  service: string,
-  label: string,
-  working: boolean,
-  glyph: string | null = service,
-) => ({
-  service,
-  label,
-  ...(glyph === null ? {} : { glyph }),
-  state: working ? ("working" as const) : null,
-  connect: working
-    ? null
-    : {
-        kind: "composio" as const,
-        method: "POST" as const,
-        path: "/api/apps/connector/connectors",
-        body: { provider: service },
-      },
-});
+/** The addresses of the connected mailboxes. */
+const ME = "me@example.com";
+const WORK = "me@work.example";
+const ready = (account = ME): MailWatchStatus => ({ status: "ready", account });
+const NOT_CONNECTED: MailWatchStatus = {
+  status: "not_connected",
+  reason: "Gmail is not connected.",
+};
 
 /** Rome's connections as `GET /connections` lists them, trimmed to what the merge reads. */
 const connectionViews = (): ConnectionView[] =>
   [
     {
       id: "c1",
-      connectionKind: "github",
-      label: "github",
-      kindLabel: "GitHub",
+      connectionKind: "google",
+      label: "google",
+      kindLabel: "Gmail",
       state: "working",
-      display: { github: { displayName: null, handle: "octo-me", email: null, avatarUrl: null } },
+      display: { google: { displayName: null, handle: null, email: ME, avatarUrl: null } },
       account: null,
-      connect: { url: "https://cloud/oauth/github", available: true, unavailableReason: null },
+      connect: { url: "https://cloud/oauth/google", available: true, unavailableReason: null },
+      capabilities: {
+        chat: { state: "unsupported" },
+        act: { state: "unsupported" },
+        watch: { state: "unsupported" },
+      },
+    },
+    {
+      id: "c2",
+      connectionKind: "microsoft",
+      label: "microsoft",
+      kindLabel: "Outlook",
+      state: "working",
+      display: { microsoft: { displayName: null, handle: null, email: WORK, avatarUrl: null } },
+      account: null,
+      connect: { url: "https://cloud/oauth/microsoft", available: true, unavailableReason: null },
       capabilities: {
         chat: { state: "unsupported" },
         act: { state: "unsupported" },
@@ -92,132 +84,24 @@ const connectionViews = (): ConnectionView[] =>
     },
   ] as unknown as ConnectionView[];
 
-/** What the connector's `sources` answers, trimmed to what the tests need. */
-const sources = (
-  gmailStatus: WatchSource["status"] = "ready",
-  undelivered?: WatchSource["undelivered"],
-): ProviderSources => ({
-  services: [
-    composio("gmail", "Gmail", gmailStatus !== "not_connected"),
-    composio("notion", "Notion", true),
-  ],
-  watch: [
-    {
-      service: "github",
-      label: "GitHub",
-      status: "ready",
-      account: "octo-me",
-      target: { format: "A repository as owner/name", example: "rome-os/rome" },
-      kinds: [
-        {
-          kind: "review_requested",
-          label: "Review requests",
-          default: true,
-          triggers: [repoTrigger("pull_request")],
-        },
-        {
-          kind: "your_pr_closed",
-          label: "Pull requests merged or closed",
-          default: true,
-          triggers: [repoTrigger("pull_request")],
-        },
-        {
-          kind: "your_ci_failed",
-          label: "Failed CI runs",
-          default: true,
-          triggers: [repoTrigger("workflow_run")],
-        },
-        {
-          kind: "new_pr_or_issue",
-          label: "New PRs and issues",
-          default: false,
-          requires: { option: "scope", value: "whole_repo" },
-          triggers: [repoTrigger("issues"), repoTrigger("pull_request")],
-        },
-      ],
-      options: [
-        {
-          key: "scope",
-          label: "What to hear about",
-          type: "enum",
-          values: [
-            { value: "about_me", label: "Only what concerns me" },
-            { value: "whole_repo", label: "Also the whole repository" },
-          ],
-          default: "about_me",
-        },
-        {
-          key: "ignorePeople",
-          label: "Ignore these people",
-          type: "list",
-          default: [],
-        },
-      ],
-    },
-    {
-      service: "gmail",
-      label: "Gmail",
-      status: gmailStatus,
-      ...(gmailStatus === "ready"
-        ? { account: "me@example.com" }
-        : { statusReason: "Gmail is not connected." }),
-      ...(undelivered ? { undelivered } : {}),
-      target: null,
-      kinds: [
-        {
-          kind: "new_mail",
-          label: "New mail from people",
-          default: true,
-          triggers: [{ eventName: "provider:event:gmail.gmail_new_gmail_message" }],
-        },
-      ],
-      options: [
-        {
-          key: "recipients",
-          label: "Mail sent to",
-          type: "enum",
-          values: [
-            { value: "to_and_cc", label: "Me, or with me in cc" },
-            { value: "to", label: "Me directly" },
-          ],
-          default: "to_and_cc",
-        },
-      ],
-    },
-  ],
-});
-
 function setup(
   options: {
+    /** Why no mailbox's watch can start. */
     refuse?: string;
-    /** The source whose subscription check `refuse` fails; GitHub when not named. */
-    refuseSource?: string;
-    gmailStatus?: WatchSource["status"];
-    /** The Gmail kinds the connector says are not delivered. */
-    gmailUndelivered?: WatchSource["undelivered"];
-    /** The connectors a second provider app lists. */
-    second?: ProviderSources;
     /** Triage's decision per event id; important when not named. */
     triage?: Record<string, "important" | "digest" | "ignore">;
     triageLine?: string;
     triageUncertain?: string[];
     triageMissing?: string[];
     triageFails?: boolean;
-    catalog?: ProviderSources;
-    /** What the connector answers now, read at each call: a test may change it. */
-    catalogRef?: { current: ProviderSources };
-    /** Holds every read of the sources until it settles, as a slow provider does. */
+    /** Holds every read of the mailboxes until it settles, as a slow service does. */
     sourcesHeld?: Promise<void>;
-    /** While on, the connector cannot answer a read of its sources. */
-    sourcesFail?: { on: boolean };
-    /** While on, making a routine fails. */
-    routineCreateFails?: { on: boolean };
     /** The guardian's language setting. */
     language?: string;
-    /** What the Gmail connection says of its mailbox now: a test may change it. */
+    /** What Gmail says of its mailbox now: a test may change it. */
     mailbox?: { current: MailWatchStatus };
-    /** The run before a restart, stopped with `crash`: this one starts on its database, settings and routines. */
-    after?: { testDb: TestDb; settings: Map<string, unknown>; routines: Map<string, Routine> };
+    /** The run before a restart, stopped with `crash`: this one starts on its database and settings. */
+    after?: { testDb: TestDb; settings: Map<string, unknown> };
     /** Holds every triage run until it settles. */
     triageHeld?: Promise<void>;
   } = {},
@@ -238,16 +122,9 @@ function setup(
   >();
   /** The chat each Concierge turn ran in, in order. */
   const turnChats: string[] = [];
-  const routines = options.after?.routines ?? new Map<string, Routine>();
-  /** Who each routine was created to act for, by routine key. */
-  const creators = new Map<string | undefined, unknown>();
-  const active = new Set<string>();
   const settings = options.after?.settings ?? new Map<string, unknown>();
   const actions: Action[] = [];
   const calls: [string, Record<string, unknown>][] = [];
-  /** The actions run that may wait for a worker. */
-  const queued: string[] = [];
-  const omitted: [string, string[]][] = [];
   const turns: string[] = [];
   /** While on, every Concierge turn fails to run to its end. */
   const turnFails = { on: false };
@@ -287,165 +164,34 @@ function setup(
       })(),
   };
   let following: ConciergeFollowing | null = null;
-  let nextId = 0;
-  const failedReads = new Set<string>();
   const movedZones: Array<[string, string]> = [];
   const settingsStore = {
     get: (async (key: string) => settings.get(key) ?? null) as FollowingDeps["settings"]["get"],
     set: async (key: string, value: unknown) => void settings.set(key, value),
   };
-  const { mailbox } = options;
-  const watchSources = createWatchSources({
-    providers: () => [
-      ...(mailbox
-        ? [
-            mailWatchProvider([
-              {
-                kind: "google",
-                label: "Gmail",
-                topic: MAIL_TOPICS.google,
-                status: async () => {
-                  calls.push(["mail_status", {}]);
-                  return mailbox.current;
-                },
-                ensure: async (dryRun) => {
-                  calls.push(["mail_ensure", { dryRun }]);
-                  return { ok: true, subscription: dryRun ? "inactive" : "created" };
-                },
-              },
-            ]),
-          ]
-        : []),
-      {
-        appId: "connector",
-        firstParty: true,
-        actions: {
-          sources: "connector:connector_watch_sources",
-          ensure: "connector:connector_watch_ensure",
-          normalize: "connector:connector_watch_normalize",
-          release: "connector:connector_watch_release",
-        },
-      },
-      ...(options.second
-        ? [
-            {
-              appId: "second",
-              actions: {
-                sources: "second:list",
-                ensure: "second:ensure",
-                normalize: "second:normalize",
-                release: "second:release",
-              },
-            },
-          ]
-        : []),
-    ],
-    runAction: async (qualified, args, runOptions) => {
-      if (runOptions?.omitFromRecord) omitted.push([qualified, [...runOptions.omitFromRecord]]);
-      if (runOptions?.whenWorkersBusy === "queue") queued.push(qualified);
-      if (qualified === "second:list") {
-        return { status: "ok", data: options.second ?? { services: [], watch: [] } };
-      }
-      const name = qualified.replace("connector:", "");
-      calls.push([name, args]);
-      if (name === "connector_watch_sources") {
-        await options.sourcesHeld;
-        if (options.sourcesFail?.on) return { status: "error", error: "workers busy" };
-        return {
-          status: "ok",
-          data:
-            options.catalogRef?.current ??
-            options.catalog ??
-            sources(options.gmailStatus, options.gmailUndelivered),
-        };
-      }
-      if (name === "connector_watch_ensure") {
-        return options.refuse && args.source === (options.refuseSource ?? "github")
-          ? { status: "error", error: options.refuse }
-          : { status: "ok", data: { subscription: args.dryRun ? "inactive" : "created" } };
-      }
-      if (name === "connector_watch_normalize") {
-        const payload = args.payload as {
-          keep?: boolean;
-          id?: string;
-          kind?: string;
-          actor?: string;
-          byYou?: boolean;
-          addressedTo?: "direct" | "copy" | "other";
-          failOnce?: boolean;
-          /** What the connection answers instead of an event. */
-          failWith?: string;
-          /** What the connection's action throws instead of answering. */
-          throwWith?: string;
-        };
-        if (payload.failWith) return { status: "error", error: payload.failWith };
-        if (payload.throwWith) throw new Error(payload.throwWith);
-        // A read the connector needed fails the first time it is tried.
-        if (payload.failOnce && payload.id && !failedReads.has(payload.id)) {
-          failedReads.add(payload.id);
-          throw new Error("Outlook answered 503");
-        }
-        return payload.keep
-          ? {
-              status: "ok",
-              data: {
-                keep: true,
-                event: {
-                  id: payload.id ?? "github:acme/widgets:pr:7",
-                  source: "github",
-                  kind: payload.kind ?? "review_requested",
-                  actor: payload.actor ?? "alice",
-                  subject: "Fix it",
-                  url: `https://github.com/acme/widgets/pull/${payload.id ?? "7"}`,
-                  byYou: payload.byYou ?? false,
-                  addressedTo: payload.addressedTo ?? "direct",
-                  labels: ["pull-request", "review-requested", "Bad Label!"],
-                },
-              },
-            }
-          : { status: "ok", data: { keep: false, reason: "spam or trash" } };
-      }
-      return { status: "ok", data: { released: false } };
+  const mailbox = options.mailbox ?? { current: ready() };
+  const mailSource = (kind: MailKind, label: string, status: () => MailWatchStatus) => ({
+    kind,
+    label,
+    status: async () => {
+      calls.push(["mail_status", { source: kind }]);
+      await options.sourcesHeld;
+      return status();
+    },
+    ensure: async (dryRun: boolean) => {
+      calls.push(["mail_ensure", { source: kind, dryRun }]);
+      return options.refuse
+        ? { ok: false as const, error: options.refuse }
+        : { ok: true as const, subscription: dryRun ? "inactive" : "created" };
     },
   });
-  const deps: FollowingDeps & Omit<ServiceFollowsDeps, "sources" | "connections" | "callingChat"> =
-    {
-      timezoneMoved: async (owner, timezone) => void movedZones.push([owner, timezone]),
-      routines: {
-        create: async (data) => {
-          if (options.routineCreateFails?.on) throw new Error("routine store unavailable");
-          const id = `r${nextId++}`;
-          const { createdBy, ...stored } = data;
-          creators.set(data.key, createdBy);
-          routines.set(id, { ...stored, id, enabled: data.enabled ?? true, createdAt: new Date() });
-          return id;
-        },
-        findByKey: async (key) => [...routines.values()].find((r) => r.key === key) ?? null,
-        findById: (async (id: string) => {
-          const r = routines.get(id);
-          return r
-            ? { ...r, key: r.key ?? null, managedBy: null, lastFiredAt: null, nextRunAt: null }
-            : null;
-        }) as unknown as ServiceFollowsDeps["routines"]["findById"],
-        listRoutines: async () => [...routines.values()],
-        deleteIfNoActiveRuns: async (id) => {
-          routines.delete(id);
-          return { status: "deleted", name: id };
-        },
-        update: async (id, data) => {
-          const r = routines.get(id);
-          if (r) routines.set(id, { ...r, ...data } as Routine);
-        },
-      },
-      routineEngine: {
-        activate: async (routine) => void active.add(routine.id),
-        deactivate: async (id) => void active.delete(id),
-      },
-      actions: { register: (action) => void actions.push(action) },
-      settings: settingsStore,
-      items,
-      agentRunner,
-    };
+  const deps: FollowingDeps & Pick<ServiceFollowsDeps, "actions"> = {
+    timezoneMoved: async (owner, timezone) => void movedZones.push([owner, timezone]),
+    actions: { register: (action) => void actions.push(action) },
+    settings: settingsStore,
+    items,
+    agentRunner,
+  };
   const ownerOfChat = async (id: string | null | undefined) =>
     (id && chatOwners.get(id)) || GUARDIAN_OWNER;
   const service = {
@@ -483,14 +229,31 @@ function setup(
   } as unknown as ConciergeService;
   const core = startFollowing(service, deps);
   const serviceFollows = startServiceFollows(service, core, {
-    ...deps,
-    sources: watchSources,
+    actions: deps.actions,
+    sources: createWatchSources([
+      mailSource("google", "Gmail", () => mailbox.current),
+      mailSource("microsoft", "Outlook", () => ready(WORK)),
+    ]),
+    composio: createComposioServices({
+      services: [
+        {
+          toolkit: "linear",
+          name: "Linear",
+          glyph: "linear",
+          offered: true,
+          usedThroughComposio: true,
+        },
+      ],
+      accounts: async () => ({
+        ready: true,
+        accounts: [{ toolkit: "linear", status: "ACTIVE" }],
+      }),
+    }),
     connections: async () => connectionViews(),
     callingChat: () => calling.chat,
   });
-  const sourceRestore = startSourceRestore(watchSources, serviceFollows.reconcile);
   const stop = () => {
-    sourceRestore.stop();
+    serviceFollows.stop();
     core.stop();
   };
   const action = (name: string) => actions.find((a) => a.config.name === name)!;
@@ -498,11 +261,7 @@ function setup(
     service,
     movedZones,
     core,
-    routines,
-    creators,
-    active,
     calls,
-    queued,
     settings,
     action,
     turns,
@@ -513,7 +272,6 @@ function setup(
     pushLevels,
     triaged,
     prompts,
-    omitted,
     items,
     liveChats,
     connectionChats,
@@ -522,8 +280,8 @@ function setup(
     turnChats,
     said,
     following: () => following!,
-    /** What runs after boot, every six hours and when a connection changes. */
-    restore: sourceRestore.restore,
+    /** What runs after boot, every six hours and when a mailbox changes. */
+    refresh: serviceFollows.refresh,
     testDb,
     /** Stops as a killed process does: its timers go, and what is on disk stays. */
     crash: stop,
@@ -549,7 +307,6 @@ const guardianFollows = (s: ReturnType<typeof setup>) =>
     (s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings | undefined)?.guardian ?? {},
   ).map(([key, setting]) => ({
     source: key.split(":")[0]!,
-    account: setting.service?.account,
     ...setting,
   }));
 
@@ -561,91 +318,40 @@ const undelivered = async (s: Pick<ReturnType<typeof setup>, "testDb">, owner = 
     .where(and(eq(conciergeFollowItems.ownerKey, owner), isNull(conciergeFollowItems.digestedAt)))
     .orderBy(asc(conciergeFollowItems.createdAt));
 
-/** The keys of the follow routines. */
-const keys = (s: ReturnType<typeof setup>) => [...s.routines.values()].map((r) => r.key).sort();
-
-describe("routine names", () => {
-  it("names the follow routines without the Concierge", async () => {
-    const s = setup({});
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    const names = [...s.routines.values()].map((r) => r.name).sort();
-    expect(names).toEqual(["Follow acme/widgets (GitHub)", "Follow acme/widgets (GitHub)"]);
-  });
-});
+/** Sends one event of a mailbox to Following, as the mail collector does. */
+const fire = (
+  s: Pick<ReturnType<typeof setup>, "core">,
+  id: string,
+  { source = "google", ...more }: Partial<FollowItem> & { source?: MailKind } = {},
+) => {
+  const target = source === "google" ? ME : WORK;
+  return s.core.send(source, [
+    { id, kind: "New mail", title: "Fix it", target, account: target, ...more },
+  ]);
+};
 
 describe("following_list", () => {
-  it("merges two providers, the first winning a shared service", async () => {
-    const s = setup({
-      second: {
-        services: [
-          composio("gmail", "Other Gmail", true),
-          composio("linear", "Linear", true),
-          composio("telegram_user", "Telegram (Composio)", true, null),
-        ],
-        watch: [],
-      },
-    });
-    const { connectors } = await s.following().list();
-    // Telegram the toolkit is listed beside Telegram the channel. A connection
-    // is named by its kind's display label (its own label is the kind id), and
-    // each service's mark id comes from its source: a brand for Rome's own
-    // connections, the provider's glyph for the rest, none when it names none.
-    expect(connectors.map((c) => [c.service, c.label, c.icon])).toEqual([
-      ["github", "GitHub", "brand:github"],
-      ["gmail", "Gmail", "glyph:gmail"],
-      ["telegram_user", "Telegram", "brand:telegram_user"],
-      ["notion", "Notion", "glyph:notion"],
-      ["linear", "Linear", "glyph:linear"],
-      ["telegram_user", "Telegram (Composio)", null],
-    ]);
-    // Each mark's PNG, where this instance has one; a dark one where it differs.
-    const github = connectors.find((c) => c.service === "github");
-    expect(github?.iconUrl).toMatch(/^\/service-icons\/brand-github\.png\?v=[0-9a-f]{12}$/);
-    expect(github?.iconDarkUrl).toMatch(
-      /^\/service-icons\/brand-github-dark\.png\?v=[0-9a-f]{12}$/,
-    );
-    expect(connectors.at(-1)?.iconUrl).toBeNull();
-  });
-
-  it("lists the connected toolkits as read last, keeping them through a read that fails", async () => {
-    const sourcesFail = { on: false };
-    const s = setup({ sourcesFail });
-    // Before any read, the header says the toolkits are not read yet.
-    expect(s.following().connectedServices?.()).toBeNull();
-    await s.following().list();
-    const services = () =>
-      s
-        .following()
-        .connectedServices?.()
-        ?.map((each) => each.service);
-    expect(services()).toEqual(["gmail", "notion"]);
-    sourcesFail.on = true;
-    const failed = await s.following().list();
-    expect(services()).toEqual(["gmail", "notion"]);
-    // A read that failed confirms no toolkit, which a connect relies on.
-    expect(
-      failed.connectors.filter((entry) => entry.origin === "composio" && entry.state === "working"),
-    ).toEqual([]);
-  });
-
-  it("returns every source with status, offer and follows, and the rules, in one structure", async () => {
-    const s = setup({ gmailStatus: "not_connected" });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+  it("returns every service with its state and follows, and the rules, in one structure", async () => {
+    const s = setup();
+    await s.following().follow({ source: "google" });
     const list = await s.following().list();
     expect(list.rules).toEqual({ quietHours: null });
     // Every service, unfiltered, watchable first, in the connection model's words.
     expect(
       list.connectors.map((x) => [x.service, x.origin, x.state, x.capabilities.watch.state]),
     ).toEqual([
-      ["github", "connection", "working", "unlocked"],
-      ["gmail", "composio", null, "needs-auth"],
+      ["google", "connection", "working", "unlocked"],
+      ["microsoft", "connection", "working", "unlocked"],
       ["telegram_user", "connection", null, "unsupported"],
-      ["notion", "composio", "working", "unsupported"],
+      ["linear", "composio", "working", "unsupported"],
     ]);
-    const [github, gmail, telegram, notion] = list.connectors;
-    expect(github?.account).toBe("octo-me");
-    expect(github?.connect).toBeNull();
-    expect(gmail?.connect).toMatchObject({ kind: "composio", body: { provider: "gmail" } });
+    const [gmail, , telegram, linear] = list.connectors;
+    expect(gmail?.account).toBe(ME);
+    expect(gmail?.connect).toBeNull();
+    // Each mark's PNG, where this instance has one.
+    expect(gmail?.icon).toBe("brand:google");
+    expect(gmail?.iconUrl).toMatch(/^\/service-icons\/brand-google\.png\?v=[0-9a-f]{12}$/);
+    expect(linear?.icon).toBe("glyph:linear");
     // A Rome connection names where a client starts its setup.
     expect(telegram?.connect).toEqual({
       kind: "dashboard",
@@ -656,249 +362,163 @@ describe("following_list", () => {
       state: "needs-auth",
       missingGrants: ["telegram"],
     });
-    expect(notion?.capabilities.act).toEqual({ state: "unlocked" });
-    expect(gmail?.capabilities.act).toEqual({ state: "needs-auth", missingGrants: [] });
-    // The raw events behind each kind stay between core and the connector.
-    expect(watchIn(list, "github")?.kinds?.[0]).toEqual({
-      kind: "review_requested",
-      label: "Review requests",
-      default: true,
+    expect(linear?.capabilities.act).toEqual({ state: "unlocked" });
+    expect(watchIn(list, "google")).toEqual({
+      state: "unlocked",
+      account: ME,
+      target: null,
+      kinds: [{ kind: "new_mail", label: "New mail", default: true }],
+      options: [],
+      follows: [
+        {
+          target: ME,
+          state: "active",
+          kinds: [{ kind: "new_mail", on: true }],
+          options: {},
+          preference: null,
+          delivery: { now: true, digest: true },
+          chat: { id: "concierge", name: "Concierge", main: true },
+        },
+      ],
     });
-    expect(watchIn(list, "github")?.follows).toEqual([
-      {
-        target: "acme/widgets",
-        state: "active",
-        kinds: [
-          { kind: "review_requested", on: true },
-          { kind: "your_pr_closed", on: true },
-          { kind: "your_ci_failed", on: true },
-          { kind: "new_pr_or_issue", on: false },
-        ],
-        options: { scope: "about_me", ignorePeople: [] },
-        preference: null,
-        delivery: { now: true, digest: true },
-        chat: { id: "concierge", name: "Concierge", main: true },
-      },
-    ]);
+    s.stop();
+  });
+
+  it("says what keeps a mailbox from being followed", async () => {
+    const mailbox: { current: MailWatchStatus } = { current: NOT_CONNECTED };
+    const s = setup({ mailbox });
+    expect(watchIn(await s.following().list(), "google")).toMatchObject({ state: "needs-auth" });
+    mailbox.current = { status: "no_relay", reason: "No relay mailbox." };
+    expect(watchIn(await s.following().list(), "google")).toMatchObject({
+      state: "unlocked",
+      degradation: { reason: "No relay mailbox." },
+    });
+    s.stop();
   });
 });
 
 describe("follow", () => {
-  it("checks first, then subscribes, and keeps one live routine per raw event of the kinds on", async () => {
+  it("checks first, then starts the mailbox's watch", async () => {
     const s = setup();
-    await s.following().follow({
-      source: "github",
-      target: "acme/widgets",
-      options: { ignorePeople: ["dependabot"] },
-      preference: "Only PRs that touch the billing code matter.",
+    const follow = await s.following().follow({
+      source: "google",
+      preference: "Only mail about invoices.",
     });
-    const ensures = s.calls.filter(([name]) => name === "connector_watch_ensure");
-    expect(ensures.map(([, args]) => args.dryRun)).toEqual([true, false]);
-    expect(keys(s)).toEqual([
-      "concierge-follow:github:acme/widgets:provider:event:github.pull_request",
-      "concierge-follow:github:acme/widgets:provider:event:github.workflow_run",
+    expect(s.calls.filter(([name]) => name === "mail_ensure")).toEqual([
+      ["mail_ensure", { source: "google", dryRun: true }],
+      ["mail_ensure", { source: "google", dryRun: false }],
     ]);
-    const routine = [...s.routines.values()][0]!;
-    expect(routine.actionName).toBe("core:concierge_follow_event");
-    expect(routine.trigger).toEqual({
-      type: "event-bus",
-      eventName: "provider:event:github.pull_request",
-      filter: [{ field: "repository.full_name", equals: "acme/widgets" }],
-    });
-    expect(s.active.size).toBe(2);
-    const [follow] = watchIn(await s.following().list(), "github")!.follows!;
-    expect(follow?.options.ignorePeople).toEqual(["dependabot"]);
-    expect(follow?.preference).toBe("Only PRs that touch the billing code matter.");
-  });
-
-  it("follows a source only by its own name", async () => {
-    const s = setup();
-    await expect(
-      s.following().follow({ source: "github_app", target: "acme/widgets" }),
-    ).rejects.toThrow('Rome cannot follow "github_app"');
+    expect(follow).toMatchObject({ target: ME, preference: "Only mail about invoices." });
     s.stop();
-  });
-
-  it("turns on a kind that needs an option when the option is set, and its routines with it", async () => {
-    const s = setup();
-    await s.following().follow({
-      source: "github",
-      target: "acme/widgets",
-      options: { scope: "whole_repo" },
-    });
-    expect(keys(s)).toContain("concierge-follow:github:acme/widgets:provider:event:github.issues");
-    await s.following().configure({
-      source: "github",
-      target: "acme/widgets",
-      options: { scope: "about_me" },
-    });
-    expect(keys(s)).not.toContain(
-      "concierge-follow:github:acme/widgets:provider:event:github.issues",
-    );
   });
 
   it("follows the connected mailbox with no target, and refuses another one", async () => {
     const s = setup();
-    expect((await s.following().follow({ source: "gmail" })).target).toBe("me@example.com");
+    expect((await s.following().follow({ source: "google" })).target).toBe(ME);
     await expect(
-      s.following().follow({ source: "gmail", target: "boss@example.com" }),
+      s.following().follow({ source: "google", target: "boss@example.com" }),
     ).rejects.toThrow(/connected to Rome, me@example.com, not boss@example.com/);
-  });
-
-  it("says a follow whose kind on is not delivered is unavailable, with the kind and what to do", async () => {
-    const reason = "Its trigger is missing. Ask me to follow it again to fix it.";
-    const options: Parameters<typeof setup>[0] = {};
-    const s = setup(options);
-    await s.following().follow({ source: "gmail" });
-    const followOf = async () => watchIn(await s.following().list(), "gmail")?.follows?.[0];
-    expect(await followOf()).toMatchObject({ state: "active" });
-    expect((await followOf())?.reason).toBeUndefined();
-
-    options.gmailUndelivered = { kinds: ["new_mail"], reason };
-    expect(await followOf()).toMatchObject({
-      state: "unavailable",
-      reason: `New mail from people: ${reason}`,
-    });
-    // Following again subscribes, so its answer is no longer held back by the old list.
-    const again = await s.following().follow({ source: "gmail" });
-    expect(again.state).toBe("active");
-    expect(again.reason).toBeUndefined();
-    // The task list that write starts reads it delivered too.
-    expect((await s.following().followsIn!("concierge", GUARDIAN_OWNER))[0]?.state).toBe("active");
-
-    // A source that is not ready says why itself; the follow adds nothing.
-    options.gmailStatus = "error";
-    const notReady = await followOf();
-    expect(notReady?.state).toBe("unavailable");
-    expect(notReady?.reason).toBeUndefined();
-  });
-
-  it("shows a follow delivered once a restore brings back its subscription, and tells the list", async () => {
-    const options: Parameters<typeof setup>[0] = {};
-    const s = setup(options);
-    await s.following().follow({ source: "gmail" });
-    options.gmailUndelivered = { kinds: ["new_mail"], reason: "Its trigger is missing." };
-    let told = 0;
-    const stop = s.following().onChange!(() => told++);
-    await s.restore();
-    // The read said undelivered, the restore then subscribed it: the list ends active, and was told.
-    expect((await s.following().followsIn!("concierge", GUARDIAN_OWNER))[0]?.state).toBe("active");
-    await rs.waitFor(() => expect(told).toBeGreaterThan(0));
-    stop();
     s.stop();
   });
 
-  it("leaves a follow active when only a kind it has off is not delivered", async () => {
-    const s = setup({ gmailUndelivered: { kinds: ["other_kind"], reason: "missing" } });
-    const follow = await s.following().follow({ source: "gmail" });
-    expect(follow.state).toBe("active");
-    expect(follow.reason).toBeUndefined();
+  it("follows Rome's own Gmail when asked by the name Composio's had", async () => {
+    const s = setup();
+    await s.following().follow({ source: "gmail" });
+    expect(guardianFollows(s).map((f) => [f.source, f.target])).toEqual([["google", ME]]);
+    s.stop();
   });
 
   it("says what a source needs, and leaves nothing behind on a refusal", async () => {
     const s = setup({
-      refuse: "GitHub refused the webhook on acme/widgets: admin access is required",
-      gmailStatus: "not_connected",
+      refuse: "Google refused to announce new mail",
+      mailbox: { current: NOT_CONNECTED },
     });
-    await expect(s.following().follow({ source: "slack" })).rejects.toThrow(
-      'Rome cannot follow "slack". Sources that can be followed: github, gmail.',
-    );
     await expect(s.following().follow({ source: "github" })).rejects.toThrow(
-      /owner\/name, for example rome-os\/rome/,
+      'Rome cannot follow "github". Sources that can be followed: google, microsoft.',
     );
-    await expect(s.following().follow({ source: "gmail" })).rejects.toThrow(
+    await expect(s.following().follow({ source: "google" })).rejects.toThrow(
       "Gmail cannot be followed now: Gmail is not connected.",
     );
-    await expect(s.following().follow({ source: "notion" })).rejects.toThrow(
-      /Rome cannot follow "notion"/,
+    await expect(s.following().follow({ source: "microsoft" })).rejects.toThrow(
+      "Google refused to announce new mail",
     );
-    await expect(
-      s.following().follow({ source: "github", target: "acme/widgets" }),
-    ).rejects.toThrow(/admin access is required/);
-    expect(s.routines.size).toBe(0);
-    expect(s.settings.get("conciergeFollowing")).toBeUndefined();
+    expect(s.settings.size).toBe(0);
+    s.stop();
   });
 
-  it("refuses unknown kinds and options, and bad values, naming what fits", async () => {
+  it("refuses kinds and options a mailbox does not have", async () => {
     const s = setup();
     await expect(
-      s.following().follow({ source: "github", target: "acme/widgets", kinds: { pushes: true } }),
-    ).rejects.toThrow(
-      'github has no kind "pushes". Its kinds: review_requested, your_pr_closed, your_ci_failed, new_pr_or_issue.',
-    );
+      s.following().follow({ source: "google", kinds: { pushes: true } }),
+    ).rejects.toThrow('google has no kind "pushes". Its kinds: new_mail.');
     await expect(
-      s.following().follow({ source: "gmail", options: { recipients: "bcc" } }),
-    ).rejects.toThrow("recipients must be one of: to_and_cc, to");
-    await expect(s.following().follow({ source: "gmail", options: { vip: [] } })).rejects.toThrow(
-      'gmail has no option "vip". Its options: recipients.',
-    );
+      s.following().follow({ source: "google", options: { recipients: "to" } }),
+    ).rejects.toThrow('google has no option "recipients". Say it in preference.');
+    s.stop();
   });
 });
 
 describe("configure and unfollow", () => {
-  it("changes a kind, an option and the preference, and drops the routines a kind no longer needs", async () => {
+  it("turns a follow off and on by its kind, and changes the preference", async () => {
     const s = setup();
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    const updated = await s.following().configure({
-      source: "github",
-      target: "acme/widgets",
-      kinds: { your_ci_failed: false },
-      preference: "Skip docs PRs",
+    await s.following().follow({ source: "google" });
+    expect(
+      await s.following().configure({
+        source: "google",
+        kinds: { new_mail: false },
+        preference: "Skip newsletters",
+      }),
+    ).toMatchObject({
+      state: "off",
+      kinds: [{ kind: "new_mail", on: false }],
+      preference: "Skip newsletters",
     });
-    expect(updated?.kinds.find((k) => k.kind === "your_ci_failed")?.on).toBe(false);
-    expect(updated?.preference).toBe("Skip docs PRs");
-    expect(keys(s)).toEqual([
-      "concierge-follow:github:acme/widgets:provider:event:github.pull_request",
-    ]);
-    expect(await s.following().configure({ source: "github", target: "acme/other" })).toBeNull();
-  });
-
-  it("changes the mailbox's option with no target", async () => {
-    const s = setup();
-    await s.following().follow({ source: "gmail" });
-    const updated = await s.following().configure({
-      source: "gmail",
-      options: { recipients: "to" },
-    });
-    expect(updated?.options.recipients).toBe("to");
+    expect(await fire(s, "m1")).toBe(0);
+    s.calls.length = 0;
+    // On again, its mailbox's watch is started again.
+    expect(
+      await s.following().configure({ source: "google", kinds: { new_mail: true } }),
+    ).toMatchObject({ state: "active", preference: "Skip newsletters" });
+    expect(s.calls).toContainEqual(["mail_ensure", { source: "google", dryRun: false }]);
+    expect(await fire(s, "m1")).toBe(1);
+    expect(await s.following().configure({ source: "microsoft" })).toBeNull();
+    s.stop();
   });
 
   it("keeps both of two follows started at once", async () => {
     const s = setup();
     // Without taking turns, both read the setting before either writes it back.
     await Promise.all([
-      s.following().follow({ source: "github", target: "acme/widgets" }),
-      s.following().follow({ source: "github", target: "acme/gadgets" }),
-      s.following().follow({ source: "gmail" }),
+      s.following().follow({ source: "google" }),
+      s.following().follow({ source: "microsoft" }),
     ]);
-    const list = await s.following().list();
     expect(
-      watchIn(list, "github")
-        ?.follows?.map((f) => f.target)
+      guardianFollows(s)
+        .map((f) => f.target)
         .sort(),
-    ).toEqual(["acme/gadgets", "acme/widgets"]);
-    expect(watchIn(list, "gmail")?.follows?.map((f) => f.target)).toEqual(["me@example.com"]);
+    ).toEqual([ME, WORK].sort());
+    s.stop();
   });
 
   it("keeps a follow and a rules change made at once", async () => {
     const s = setup();
     await Promise.all([
-      s.following().follow({ source: "github", target: "acme/widgets" }),
+      s.following().follow({ source: "google" }),
       s.following().setRules({ quietHours: { start: "22:00", end: "08:00" } }),
     ]);
     const list = await s.following().list();
     expect(list.rules.quietHours).toEqual({ start: "22:00", end: "08:00" });
-    expect(watchIn(list, "github")?.follows?.map((f) => f.target)).toEqual(["acme/widgets"]);
+    expect(watchIn(list, "google")?.follows?.map((f) => f.target)).toEqual([ME]);
+    s.stop();
   });
 
-  it("unfollows: routines and the follow go, and the connector is told", async () => {
+  it("unfollows once", async () => {
     const s = setup();
-    await s.following().follow({ source: "gmail" });
-    expect(await s.following().unfollow("gmail", "")).toEqual({ removed: true });
-    expect(s.routines.size).toBe(0);
-    expect(watchIn(await s.following().list(), "gmail")?.follows).toEqual([]);
-    expect(s.calls.some(([name]) => name === "connector_watch_release")).toBe(true);
-    expect(await s.following().unfollow("gmail", "")).toEqual({ removed: false });
+    await s.following().follow({ source: "google" });
+    expect(await s.following().unfollow("google", "")).toEqual({ removed: true });
+    expect(watchIn(await s.following().list(), "google")?.follows).toEqual([]);
+    expect(await s.following().unfollow("google", "")).toEqual({ removed: false });
+    s.stop();
   });
 
   it("keeps the rules with defaults, and refuses rules out of bounds", async () => {
@@ -923,7 +543,6 @@ describe("the follow actions", () => {
       "core:concierge_unfollow",
       "core:concierge_following_list",
       "core:concierge_following_configure",
-      "core:concierge_follow_event",
     ]) {
       expect(s.action(name).config.visibility).toBe("explicit");
     }
@@ -931,31 +550,23 @@ describe("the follow actions", () => {
 
   it("follow and configure take the names the list gives, and answer errors as text", async () => {
     const s = setup();
-    const follow = s.action("core:concierge_follow");
-    expect(await follow.execute({ source: "slack" }, {} as never)).toMatchObject({
+    expect(
+      await s.action("core:concierge_follow").execute({ source: "slack" }, {} as never),
+    ).toMatchObject({
       status: "error",
       error: expect.stringContaining('Rome cannot follow "slack"'),
     });
     expect(
-      await follow.execute(
-        {
-          source: "github",
-          target: "acme/widgets",
-          options: { ignorePeople: "dependabot, renovate" },
-        },
-        {} as never,
-      ),
-    ).toMatchObject({
-      status: "ok",
-      data: { options: { ignorePeople: ["dependabot", "renovate"] } },
-    });
+      await s
+        .action("core:concierge_follow")
+        .execute({ source: "google", kinds: { new_mail: true } }, {} as never),
+    ).toMatchObject({ status: "ok", data: { target: ME } });
     const configure = s.action("core:concierge_following_configure");
     expect(
       await configure.execute(
         {
-          source: "github",
-          target: "acme/widgets",
-          kinds: { your_pr_closed: false },
+          source: "google",
+          kinds: { new_mail: false },
           quietHours: { start: "22:00", end: "08:00" },
         },
         {} as never,
@@ -964,88 +575,10 @@ describe("the follow actions", () => {
       status: "ok",
       data: {
         rules: { quietHours: { start: "22:00", end: "08:00" } },
-        follow: { target: "acme/widgets" },
+        follow: { target: ME, state: "off" },
       },
     });
     expect(await configure.execute({}, {} as never)).toMatchObject({ status: "error" });
-  });
-
-  it("the event action reads the event through the connector and queues it", async () => {
-    const s = setup();
-    await s.following().follow({
-      source: "github",
-      target: "acme/widgets",
-      options: { ignorePeople: ["bob"] },
-    });
-    const event = s.action("core:concierge_follow_event");
-    const run = (keep: boolean) =>
-      event.execute(
-        {
-          source: "github",
-          target: "acme/widgets",
-          eventName: "provider:event:github.pull_request",
-          __triggerPayload: { keep },
-        },
-        {} as never,
-      );
-    expect(await run(false)).toEqual({ status: "ok", data: { ignored: "spam or trash" } });
-    expect(await run(true)).toEqual({ status: "ok", data: { queued: "review_requested" } });
-    expect(await run(true)).toEqual({ status: "ok", data: { ignored: "already received" } });
-    const normalize = s.calls.find(([name]) => name === "connector_watch_normalize")!;
-    // The options are no filter in code: the connector gets the kinds alone.
-    expect(normalize[1]).toMatchObject({
-      account: "octo-me",
-      kinds: ["review_requested", "your_pr_closed", "your_ci_failed"],
-    });
-    expect(normalize[1]).not.toHaveProperty("options");
-    expect(
-      await event.execute(
-        { source: "github", target: "acme/other", eventName: "x", __triggerPayload: {} },
-        {} as never,
-      ),
-    ).toEqual({ status: "ok", data: { ignored: "not followed" } });
-    s.stop();
-  });
-});
-
-describe("payloads in records", () => {
-  it("keeps no trigger payload in follow runs, and leaves the event out of normalize's record", async () => {
-    const s = setup();
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    const follows = [...s.routines.values()].filter((r) => r.key?.startsWith("concierge-follow:"));
-    expect(follows.length).toBeGreaterThan(0);
-    expect(follows.every((r) => r.keepTriggerPayload === false)).toBe(true);
-    await s.action("core:concierge_follow_event").execute(
-      {
-        source: "github",
-        target: "acme/widgets",
-        eventName: "provider:event:github.pull_request",
-        __triggerPayload: { keep: true },
-      },
-      {} as never,
-    );
-    expect(s.omitted).toEqual([["connector:connector_watch_normalize", ["payload"]]]);
-    s.stop();
-  });
-
-  it("turns it off at a restore for follow routines made before, and leaves other routines alone", async () => {
-    const s = setup();
-    await s.following().follow({ source: "gmail" });
-    const follow = [...s.routines.values()].find((r) => r.key?.startsWith("concierge-follow:"))!;
-    s.routines.set(follow.id, { ...follow, keepTriggerPayload: undefined });
-    s.routines.set("other", {
-      id: "other",
-      name: "someone else's",
-      key: "briefing-1",
-      enabled: true,
-      trigger: { type: "event-bus", eventName: "x" },
-      actionName: "noop",
-      args: {},
-      createdAt: new Date(),
-    });
-    await s.restore();
-    expect(s.routines.get(follow.id)?.keepTriggerPayload).toBe(false);
-    expect(s.routines.get("other")?.keepTriggerPayload).toBeUndefined();
     s.stop();
   });
 });
@@ -1055,55 +588,10 @@ describe("the follow pipeline", () => {
     rs.useRealTimers();
   });
 
-  const fire = (
-    s: ReturnType<typeof setup>,
-    id: string,
-    more: {
-      kind?: string;
-      actor?: string;
-      byYou?: boolean;
-      addressedTo?: "direct" | "copy" | "other";
-    } = {},
-  ) =>
-    s.action("core:concierge_follow_event").execute(
-      {
-        source: "github",
-        target: "acme/widgets",
-        eventName: "provider:event:github.pull_request",
-        __triggerPayload: { keep: true, id, ...more },
-      },
-      {} as never,
-    );
-
-  it("lets a failed read reach the routine, and delivers the event its retry reads", async () => {
-    rs.useFakeTimers();
-    const s = setup();
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    const run = () =>
-      s.action("core:concierge_follow_event").execute(
-        {
-          source: "github",
-          target: "acme/widgets",
-          eventName: "provider:event:github.pull_request",
-          __triggerPayload: { keep: true, id: "e1", failOnce: true },
-        },
-        {} as never,
-      );
-    // The failure is thrown, not answered, so the routine engine retries the run.
-    await expect(run()).rejects.toThrow("503");
-    expect(await run()).toEqual({ status: "ok", data: { queued: "review_requested" } });
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    expect(s.triaged).toEqual([["e1"]]);
-    expect(s.turns[0]).toContain("line for e1");
-    s.stop();
-  });
-
   it("batches for five minutes, triages, tells important items and stores the others", async () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e2: "digest", e3: "ignore" } });
-    await s
-      .following()
-      .follow({ source: "github", target: "acme/widgets", preference: "Billing only" });
+    await s.following().follow({ source: "google", preference: "Billing only" });
     await fire(s, "e1");
     await rs.advanceTimersByTimeAsync(60_000);
     await fire(s, "e2");
@@ -1131,131 +619,35 @@ describe("the follow pipeline", () => {
   it("triages a large batch in runs of 50 and omits nothing", async () => {
     rs.useFakeTimers();
     const s = setup();
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     for (let i = 0; i < 120; i++) await fire(s, `e${i}`);
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.triaged.map((run) => run.length)).toEqual([50, 50, 20]);
     s.stop();
   });
 
-  it("gives the triage the guardian's preference and options, and only clean labels", async () => {
+  it("gives the triage the guardian's preference and each event whole, with only clean labels", async () => {
     rs.useFakeTimers();
     const s = setup();
-    await s.following().follow({
-      source: "github",
-      target: "acme/widgets",
-      options: { ignorePeople: ["bob"] },
-      preference: "Billing only",
-    });
-    await fire(s, "e1");
+    await s.following().follow({ source: "google", preference: "Billing only" });
+    // What the guardian did, and how an event is addressed, are triage's to weigh.
+    await fire(s, "own", { byYou: true, addressedTo: "other", labels: ["inbox", "Bad Label!"] });
     await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.triaged).toEqual([["own"]]);
     const [prompt] = s.prompts;
     expect(prompt).toContain('"preference": "Billing only"');
-    expect(prompt).toContain('"Ignore these people: bob"');
-    expect(prompt).toContain('"account": "octo-me"');
-    expect(prompt).toContain('"addressedTo": "direct"');
-    expect(prompt).toContain('"review-requested"');
-    expect(prompt).not.toContain("Bad Label");
-    s.stop();
-  });
-
-  it("names kinds by their catalog labels, in triage, kept items and turns", async () => {
-    rs.useFakeTimers();
-    const catalog = sources();
-    const github = catalog.watch[0]!;
-    catalog.watch.unshift({
-      ...github,
-      service: "another-source",
-      kinds: [{ ...github.kinds[1]!, label: "A different source's label" }],
-    });
-    const s = setup({ catalog, triageLine: "" });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    expect(await fire(s, "closed", { kind: "your_pr_closed", addressedTo: "other" })).toEqual({
-      status: "ok",
-      data: { queued: "your_pr_closed" },
-    });
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    const prompt = s.prompts[0]!;
-    const context = JSON.parse(prompt.split("\n\n")[2]!);
-    expect(context.follows[0].options[0]).toBe(
-      "Kinds: Review requests, Pull requests merged or closed, Failed CI runs",
-    );
-    expect(prompt).toContain('"kind": "Pull requests merged or closed"');
-    expect(prompt).toContain('"addressedTo": "other"');
-    expect(prompt).toContain('"byYou": false');
-    expect(prompt).toContain('"What to hear about: Only what concerns me"');
-    expect(prompt).not.toContain("your_pr_closed");
-    expect(prompt).not.toContain("your");
-    expect(prompt).not.toContain("A different source's label");
-    expect(await undelivered(s)).toMatchObject([
-      {
-        kind: "Pull requests merged or closed",
-        line: "Pull requests merged or closed: Fix it",
-      },
-    ]);
-    expect(s.turns[0]).toContain("Pull requests merged or closed: Fix it");
-    expect(s.turns[0]).toContain('kind="Pull requests merged or closed"');
-    expect(s.turns[0]).not.toContain("your_pr_closed");
-    s.stop();
-  });
-
-  it.each([
-    "missing kind",
-    "missing label",
-  ])("falls back to the kind id for an event of a %s", async (missing) => {
-    rs.useFakeTimers();
-    const catalog = sources();
-    const s = setup({ catalog, triageLine: "" });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    const github = catalog.watch[0]!;
-    if (missing === "missing kind") {
-      github.kinds.splice(
-        github.kinds.findIndex((kind) => kind.kind === "your_pr_closed"),
-        1,
-      );
-    } else {
-      Reflect.deleteProperty(github.kinds.find((kind) => kind.kind === "your_pr_closed")!, "label");
-    }
-    await fire(s, "closed", { kind: "your_pr_closed", addressedTo: "other" });
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    const prompt = s.prompts[0]!;
-    expect(prompt).toContain('"kind": "your_pr_closed"');
-    expect(await undelivered(s)).toMatchObject([
-      { kind: "your_pr_closed", line: "your_pr_closed: Fix it" },
-    ]);
-    expect(s.turns[0]).toContain('kind="your_pr_closed"');
-    s.stop();
-  });
-
-  it("drops nothing in code: options, the guardian's own actions and anyone's events go to triage", async () => {
-    rs.useFakeTimers();
-    const s = setup();
-    await s.following().follow({
-      source: "github",
-      target: "acme/widgets",
-      options: { ignorePeople: ["dependabot"] },
-    });
-    expect(await fire(s, "own", { byYou: true })).toEqual({
-      status: "ok",
-      data: { queued: "review_requested" },
-    });
-    await fire(s, "bot", { actor: "dependabot[bot]" });
-    await fire(s, "run", { byYou: true, kind: "your_ci_failed" });
-    await rs.advanceTimersByTimeAsync(5 * 60_000);
-    // The model sees all three, and the options as the guardian's wishes in words.
-    expect(s.triaged).toEqual([["own", "bot", "run"]]);
-    const prompt = s.prompts[0]!;
+    expect(prompt).toContain('"kind": "New mail"');
     expect(prompt).toContain('"byYou": true');
-    expect(prompt).toContain('"What to hear about: Only what concerns me"');
-    expect(prompt).toContain('"Ignore these people: dependabot"');
-    expect(prompt).not.toContain('"ignorePeople"');
+    expect(prompt).toContain('"addressedTo": "other"');
+    expect(prompt).toContain('"inbox"');
+    expect(prompt).not.toContain("Bad Label");
     s.stop();
   });
 
   it("marks nothing when the Concierge's turn does not run to its end, and tries again", async () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e2: "digest" } });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     s.turnFails.on = true;
     await fire(s, "e1");
     await fire(s, "e2");
@@ -1275,7 +667,7 @@ describe("the follow pipeline", () => {
   it("labels an important turn's input and replies, and pushes with an alert", async () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e2: "digest" } });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     await fire(s, "e1");
     await fire(s, "e2");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
@@ -1289,7 +681,7 @@ describe("the follow pipeline", () => {
   it("sends no alert for mail that a brief told before triage kept it", async () => {
     rs.useFakeTimers();
     const s = setup();
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     await fire(s, "e1");
     await fire(s, "e2");
     const briefs = new ConciergeBriefsRepository(s.testDb.db);
@@ -1314,35 +706,22 @@ describe("follows in several Concierge chats", () => {
     rs.useRealTimers();
   });
 
-  const fire = (s: ReturnType<typeof setup>, id: string, target = "acme/widgets") =>
-    s.action("core:concierge_follow_event").execute(
-      {
-        source: "github",
-        target,
-        eventName: "provider:event:github.pull_request",
-        __triggerPayload: { keep: true, id },
-      },
-      {} as never,
-    );
-
-  const chatOf = async (s: ReturnType<typeof setup>, target: string) => {
-    const list = await s.following().list();
-    const watch = list.connectors.find((c) => c.service === "github")?.capabilities.watch;
-    return watch?.follows?.find((f) => f.target === target)?.chat;
-  };
+  /** The chat the guardian's follow of `source` reports to, as the list shows it. */
+  const chatOf = async (s: ReturnType<typeof setup>, source: MailKind = "google") =>
+    watchIn(await s.following().list(), source)?.follows?.[0]?.chat;
 
   it("reports a new follow to the chat that asked, and the main chat when none did", async () => {
     const s = setup();
     s.calling.chat = "calendar";
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     s.calling.chat = null;
-    await s.following().follow({ source: "github", target: "acme/other" });
-    expect(await chatOf(s, "acme/widgets")).toEqual({
+    await s.following().follow({ source: "microsoft" });
+    expect(await chatOf(s)).toEqual({
       id: "calendar",
       name: "Calendar",
       main: false,
     });
-    expect(await chatOf(s, "acme/other")).toEqual({
+    expect(await chatOf(s, "microsoft")).toEqual({
       id: "concierge",
       name: "Concierge",
       main: true,
@@ -1359,8 +738,8 @@ describe("follows in several Concierge chats", () => {
       name: "#team",
     });
     s.calling.chat = "discord-900";
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    expect(await chatOf(s, "acme/widgets")).toEqual({
+    await s.following().follow({ source: "google" });
+    expect(await chatOf(s)).toEqual({
       id: "discord-900",
       name: "#team",
       main: false,
@@ -1371,34 +750,32 @@ describe("follows in several Concierge chats", () => {
   it("keeps a follow's chat when another chat follows it again, and says where it reports", async () => {
     const s = setup();
     s.calling.chat = "calendar";
-    await s
-      .action("core:concierge_follow")
-      .execute({ source: "github", target: "acme/widgets" }, {} as never);
+    await s.action("core:concierge_follow").execute({ source: "google" }, {} as never);
     s.calling.chat = "concierge";
     const again = await s
       .action("core:concierge_follow")
-      .execute({ source: "github", target: "acme/widgets" }, {} as never);
+      .execute({ source: "google" }, {} as never);
     expect(again).toMatchObject({
       status: "ok",
       data: { chat: { id: "calendar" }, note: expect.stringContaining('chatId "concierge"') },
     });
-    expect(await chatOf(s, "acme/widgets")).toMatchObject({ id: "calendar" });
+    expect(await chatOf(s)).toMatchObject({ id: "calendar" });
     s.stop();
   });
 
   it("moves a follow's alerts to another chat with chatId, and refuses a chat that is not a Concierge chat", async () => {
     const s = setup();
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     const moved = await s
       .action("core:concierge_following_configure")
-      .execute({ source: "github", target: "acme/widgets", chatId: "calendar" }, {} as never);
+      .execute({ source: "google", chatId: "calendar" }, {} as never);
     expect(moved.status).toBe("ok");
-    expect(await chatOf(s, "acme/widgets")).toMatchObject({ id: "calendar" });
+    expect(await chatOf(s)).toMatchObject({ id: "calendar" });
     const refused = await s
       .action("core:concierge_following_configure")
-      .execute({ source: "github", target: "acme/widgets", chatId: "task-1" }, {} as never);
+      .execute({ source: "google", chatId: "task-1" }, {} as never);
     expect(refused).toMatchObject({ status: "error" });
-    expect(await chatOf(s, "acme/widgets")).toMatchObject({ id: "calendar" });
+    expect(await chatOf(s)).toMatchObject({ id: "calendar" });
     s.stop();
   });
 
@@ -1412,13 +789,13 @@ describe("follows in several Concierge chats", () => {
       name: "#team",
     });
     s.calling.chat = "discord-900";
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     let durableCalls = 0;
     s.service.deliverImportant = async () => {
       durableCalls++;
       throw new Error("must not call durable local publisher");
     };
-    await fire(s, "external", "acme/widgets");
+    await fire(s, "external");
     await rs.advanceTimersByTimeAsync(5 * 60000);
     expect(durableCalls).toBe(0);
     expect(s.turnChats).toEqual(["discord-900"]);
@@ -1431,11 +808,11 @@ describe("follows in several Concierge chats", () => {
     rs.useFakeTimers();
     const s = setup();
     s.calling.chat = "calendar";
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     s.calling.chat = null;
-    await s.following().follow({ source: "github", target: "acme/other" });
-    await fire(s, "e1", "acme/widgets");
-    await fire(s, "e2", "acme/other");
+    await s.following().follow({ source: "microsoft" });
+    await fire(s, "e1");
+    await fire(s, "e2", { source: "microsoft" });
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.turnChats.sort()).toEqual(["calendar", "concierge"]);
     const calendarTurn = s.turns[s.turnChats.indexOf("calendar")];
@@ -1444,7 +821,7 @@ describe("follows in several Concierge chats", () => {
     // Archived: what still reports to it goes to the main chat.
     s.liveChats.delete("calendar");
     s.turnChats.length = 0;
-    await fire(s, "e3", "acme/widgets");
+    await fire(s, "e3");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.turnChats).toEqual(["concierge"]);
     s.stop();
@@ -1454,53 +831,45 @@ describe("follows in several Concierge chats", () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e1: "digest" } });
     s.calling.chat = "calendar";
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    await fire(s, "e1", "acme/widgets");
+    await s.following().follow({ source: "google" });
+    await fire(s, "e1");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect((await undelivered(s)).map((i) => i.chatId)).toEqual(["calendar"]);
     expect(await s.following().moveToMainChat("calendar")).toBe(1);
-    expect(await chatOf(s, "acme/widgets")).toMatchObject({ id: "concierge", main: true });
+    expect(await chatOf(s)).toMatchObject({ id: "concierge", main: true });
     expect((await undelivered(s)).map((i) => i.chatId)).toEqual([null]);
     s.stop();
   });
 
-  it("lists a chat's follows for the Tasks panel from what is stored, asking no provider", async () => {
+  it("lists a chat's follows for the Tasks panel from what is stored, asking no service", async () => {
     const s = setup();
     s.calling.chat = "calendar";
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    await s.following().follow({ source: "github", target: "acme/gadgets" });
+    await s.following().follow({ source: "google" });
+    await s.following().follow({ source: "microsoft" });
     s.calling.chat = null;
-    await s.following().configure({
-      source: "github",
-      target: "acme/gadgets",
-      kinds: {
-        review_requested: false,
-        your_pr_closed: false,
-        your_ci_failed: false,
-        new_pr_or_issue: false,
-      },
-    });
-    const asked = () => s.calls.filter(([name]) => name === "connector_watch_sources").length;
-    const before = asked();
+    await s.following().configure({ source: "microsoft", kinds: { new_mail: false } });
+    s.calls.length = 0;
     const rows = await s.following().followsIn!("calendar", GUARDIAN_OWNER);
-    expect(asked()).toBe(before);
+    expect(s.calls).toEqual([]);
     expect(rows.map((r) => [r.label, r.target, r.state])).toEqual([
-      ["GitHub", "acme/widgets", "active"],
-      ["GitHub", "acme/gadgets", "off"],
+      ["Gmail", ME, "active"],
+      ["Outlook", WORK, "off"],
     ]);
     s.stop();
   });
 
-  it("answers a follow's state from the sources read last, and tells the list when a fresh read changes it or its label", async () => {
-    const options: Parameters<typeof setup>[0] = {};
+  it("answers a follow's state from the mailboxes read last, and tells the list when a fresh read changes it", async () => {
+    const mailbox: { current: MailWatchStatus } = { current: ready() };
+    const options: Parameters<typeof setup>[0] = { mailbox };
     const s = setup(options);
     s.calling.chat = "calendar";
-    await s.following().follow({ source: "gmail" });
+    await s.following().follow({ source: "google" });
     s.calling.chat = null;
-    options.gmailStatus = "error";
-    // `list` reads the sources, as the connector list does: they are warm now.
+    mailbox.current = NOT_CONNECTED;
+    // `list` reads the mailboxes, as the connector list does: they are warm now.
     await s.following().list();
-    const asked = () => s.calls.filter(([name]) => name === "connector_watch_sources").length;
+    const asked = () =>
+      s.calls.filter(([name, { source }]) => name === "mail_status" && source === "google").length;
     const before = asked();
     let told = 0;
     const stop = s.following().onChange!(() => told++);
@@ -1508,8 +877,8 @@ describe("follows in several Concierge chats", () => {
       (await s.following().followsIn!("calendar", GUARDIAN_OWNER)).map((r) => r.state);
     expect(await stateIn()).toEqual(["unavailable"]);
     expect(asked()).toBe(before);
-    // Past the TTL it answers at once from the last read, and reads the sources again.
-    options.gmailStatus = "ready";
+    // Past the TTL it answers at once from the last read, and reads the mailboxes again.
+    mailbox.current = ready();
     let answer = () => {};
     options.sourcesHeld = new Promise<void>((resolve) => {
       answer = resolve;
@@ -1526,19 +895,7 @@ describe("follows in several Concierge chats", () => {
     // A read that changes no follow tells nobody.
     await s.following().list();
     expect(told).toBe(1);
-    // A read that renames the follow's source tells the list too.
-    const renamed = sources("ready");
-    options.catalog = {
-      ...renamed,
-      watch: renamed.watch.map((w) => (w.service === "gmail" ? { ...w, label: "Google Mail" } : w)),
-    };
-    rs.setSystemTime(Date.now() + 31_000);
-    await stateIn();
-    await rs.waitFor(() => expect(told).toBe(2));
-    expect((await s.following().followsIn!("calendar", GUARDIAN_OWNER))[0]?.label).toBe(
-      "Google Mail",
-    );
-    // A chat with no follows reads no source, however old the last read.
+    // A chat with no follows reads no mailbox, however old the last read.
     rs.setSystemTime(Date.now() + 31_000);
     const asking = asked();
     expect(await s.following().followsIn!("concierge", GUARDIAN_OWNER)).toEqual([]);
@@ -1551,33 +908,37 @@ describe("follows in several Concierge chats", () => {
     const s = setup();
     s.liveChats.set("trips", { id: "trips", name: "Trips", main: false });
     s.calling.chat = "calendar";
-    for (const target of ["acme/widgets", "acme/gadgets", "acme/gizmos"]) {
-      await s.following().follow({ source: "github", target });
-    }
+    await s.following().follow({ source: "google" });
+    await s.following().follow({ source: "microsoft" });
+    await s.core.register("meetings", "Meetings", { now: true, digest: true });
+    await s.following().configure({ source: "meetings", chatId: "calendar" });
     s.calling.chat = null;
     // A delete's move marks nothing; an archive's marks each follow it moves.
     expect(await s.following().moveToMainChat("calendar", null, true)).toBe(3);
     s.liveChats.delete("calendar");
     const moved = async () =>
-      (await s.following().followsMovedFrom("calendar", null, GUARDIAN_OWNER)).map((f) => f.target);
-    expect(await moved()).toEqual(["acme/widgets", "acme/gadgets", "acme/gizmos"]);
+      (await s.following().followsMovedFrom("calendar", null, GUARDIAN_OWNER))
+        .map((f) => f.source)
+        .sort();
+    expect(await moved()).toEqual(["google", "meetings", "microsoft"]);
     // Another owner has none of them.
     expect(await s.following().followsMovedFrom("calendar", null, "visitor:acct-ann")).toEqual([]);
     // Ended in the main chat, moved to another chat, or changed where it is: only the last stays.
-    await s.following().unfollow("github", "acme/gizmos", GUARDIAN_OWNER);
-    await s.following().configure({ source: "github", target: "acme/gadgets", chatId: "trips" });
+    await s.following().unfollow("microsoft", WORK, GUARDIAN_OWNER);
+    await s.following().configure({ source: "meetings", chatId: "trips" });
     await s.following().configure({
-      source: "github",
-      target: "acme/widgets",
+      source: "google",
       chatId: "concierge",
       preference: "only failures",
     });
-    expect(await moved()).toEqual(["acme/widgets"]);
+    expect(await moved()).toEqual(["google"]);
 
     s.liveChats.set("calendar", { id: "calendar", name: "Calendar", main: false });
     expect(await s.following().restoreToChat("calendar", null, GUARDIAN_OWNER, true)).toBe(1);
-    expect(await chatOf(s, "acme/widgets")).toMatchObject({ id: "calendar" });
-    expect(await chatOf(s, "acme/gadgets")).toMatchObject({ id: "trips" });
+    expect(await chatOf(s)).toMatchObject({ id: "calendar" });
+    expect(await s.following().ownSources(GUARDIAN_OWNER)).toMatchObject([
+      { source: "meetings", chat: { id: "trips" } },
+    ]);
     expect(await moved()).toEqual([]);
     s.stop();
   });
@@ -1586,10 +947,10 @@ describe("follows in several Concierge chats", () => {
     const options: Parameters<typeof setup>[0] = {};
     const s = setup(options);
     s.calling.chat = "calendar";
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     s.calling.chat = null;
     expect(await s.following().moveToMainChat("calendar", null, true)).toBe(1);
-    // Past the sources' TTL, a provider that does not answer yet.
+    // Past the mailboxes' TTL, a service that does not answer yet.
     rs.useFakeTimers({ toFake: ["Date"] });
     rs.setSystemTime(Date.now() + 31_000);
     let answer = () => {};
@@ -1601,7 +962,7 @@ describe("follows in several Concierge chats", () => {
     // The unarchive's own change goes through while those lists still wait.
     expect(await s.following().restoreToChat("calendar", null, GUARDIAN_OWNER, false)).toBe(0);
     answer();
-    expect(await moved).toEqual([{ source: "github", label: "GitHub", target: "acme/widgets" }]);
+    expect(await moved).toEqual([{ source: "google", label: "Gmail", target: ME }]);
     await inChat;
     s.stop();
   });
@@ -1609,55 +970,43 @@ describe("follows in several Concierge chats", () => {
   it("keeps an archive's follows in the main chat when the restore says so, and forgets they moved", async () => {
     const s = setup();
     s.calling.chat = "calendar";
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     s.calling.chat = null;
     expect(await s.following().moveToMainChat("calendar", null)).toBe(1);
     // Moved by a delete: nothing to move back.
     expect(await s.following().followsMovedFrom("calendar", null, GUARDIAN_OWNER)).toEqual([]);
-    await s.following().configure({ source: "github", target: "acme/widgets", chatId: "calendar" });
+    await s.following().configure({ source: "google", chatId: "calendar" });
     expect(await s.following().moveToMainChat("calendar", null, true)).toBe(1);
     expect(await s.following().restoreToChat("calendar", null, GUARDIAN_OWNER, false)).toBe(0);
-    expect(await chatOf(s, "acme/widgets")).toMatchObject({ id: "concierge", main: true });
+    expect(await chatOf(s)).toMatchObject({ id: "concierge", main: true });
     expect(await s.following().followsMovedFrom("calendar", null, GUARDIAN_OWNER)).toEqual([]);
     s.stop();
   });
 
-  it("lists only one chat's follows of one owner, and ending them keeps another person's routines", async () => {
+  it("lists only one chat's follows of one owner, and ending them keeps another person's", async () => {
     const s = setup();
     const ann = "visitor:acct-ann";
     const annMainChat = mainChatIdOf(ann);
     s.liveChats.set(annMainChat, { id: annMainChat, name: "Concierge", main: true });
     s.chatOwners.set(annMainChat, ann);
-    // The guardian follows two repositories from two chats; Ann follows one of them.
+    // The guardian follows two mailboxes from two chats; Ann follows one of them.
     s.calling.chat = "calendar";
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     s.calling.chat = null;
-    await s.following().follow({ source: "github", target: "acme/gadgets" });
+    await s.following().follow({ source: "microsoft" });
     s.calling.chat = annMainChat;
-    await s
-      .action("core:concierge_follow")
-      .execute({ source: "github", target: "acme/widgets" }, {} as never);
+    await s.action("core:concierge_follow").execute({ source: "google" }, {} as never);
     s.calling.chat = null;
     expect(await s.following().followsOfChat("calendar", GUARDIAN_OWNER)).toEqual([
-      { source: "github", label: "GitHub", target: "acme/widgets" },
+      { source: "google", label: "Gmail", target: ME },
     ]);
-    // Another owner's follow of the same target is not this chat's.
+    // Another owner's follow of the same mailbox is not this chat's.
     expect(await s.following().followsOfChat("calendar", ann)).toEqual([]);
 
-    expect(await s.following().unfollow("github", "acme/widgets", GUARDIAN_OWNER)).toEqual({
-      removed: true,
-    });
+    expect(await s.following().unfollow("google", ME, GUARDIAN_OWNER)).toEqual({ removed: true });
     expect(await s.following().followsOfChat("calendar", GUARDIAN_OWNER)).toEqual([]);
-    // Ann still follows it, so its routines stay; the guardian's other follow is untouched.
-    expect(keys(s)).toContain(
-      "concierge-follow:github:acme/widgets:provider:event:github.pull_request",
-    );
-    expect(keys(s)).toContain(
-      "concierge-follow:github:acme/gadgets:provider:event:github.pull_request",
-    );
-    // Once Ann ends hers too, the routines go.
-    await s.following().unfollow("github", "acme/widgets", ann);
-    expect(keys(s).some((key) => key?.includes("acme/widgets"))).toBe(false);
+    expect(await s.following().followsOfChat(annMainChat, ann)).toHaveLength(1);
+    expect(guardianFollows(s).map((f) => f.source)).toEqual(["microsoft"]);
     s.stop();
   });
 
@@ -1674,12 +1023,10 @@ describe("follows in several Concierge chats", () => {
     rs.useFakeTimers();
     const s = withAnn(setup({ triage: { e1: "important", e2: "digest" } }));
     s.calling.chat = annMain;
-    await s
-      .action("core:concierge_follow")
-      .execute({ source: "github", target: "acme/widgets" }, {} as never);
+    await s.action("core:concierge_follow").execute({ source: "google" }, {} as never);
     s.calling.chat = null;
     // The guardian follows nothing, and Ann's follow is not in their list.
-    expect(await chatOf(s, "acme/widgets")).toBeUndefined();
+    expect(await chatOf(s)).toBeUndefined();
     await fire(s, "e1");
     await fire(s, "e2");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
@@ -1691,25 +1038,19 @@ describe("follows in several Concierge chats", () => {
     s.stop();
   });
 
-  it("tells one event to each person who follows it, and keeps the routine while anyone does", async () => {
+  it("tells one event to each person who follows it, while they do", async () => {
     rs.useFakeTimers();
     const s = withAnn(setup());
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     s.calling.chat = annMain;
-    await s.following().follow({ source: "github", target: "acme/widgets" }, ANN);
+    await s.following().follow({ source: "google" }, ANN);
     s.calling.chat = null;
     await fire(s, "e1");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect([...s.turnChats].sort()).toEqual([annMain, "concierge"].sort());
     for (const turn of s.turns) expect(turn).toContain("line for e1");
 
-    // Ann stops following; the guardian's follow keeps the routine and still hears.
-    await s.following().unfollow("github", "acme/widgets", ANN);
-    expect(
-      [...s.routines.values()].some((r) =>
-        r.key?.startsWith("concierge-follow:github:acme/widgets:"),
-      ),
-    ).toBe(true);
+    await s.following().unfollow("google", ME, ANN);
     s.turnChats.length = 0;
     await fire(s, "e2");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
@@ -1719,9 +1060,9 @@ describe("follows in several Concierge chats", () => {
 
   it("moves a visitor's schedules with their zone", async () => {
     const s = withAnn(setup());
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     s.calling.chat = annMain;
-    await s.following().follow({ source: "github", target: "acme/widgets" }, ANN);
+    await s.following().follow({ source: "google" }, ANN);
     s.calling.chat = null;
     await s.following().setTimezone(ANN, "Asia/Shanghai");
     await s.following().setTimezone(ANN, "Asia/Shanghai");
@@ -1734,25 +1075,13 @@ describe("follows in several Concierge chats", () => {
     s.stop();
   });
 
-  it("makes a follow watcher act for no one", async () => {
-    const s = withAnn(setup());
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    s.calling.chat = annMain;
-    await s.following().follow({ source: "github", target: "acme/widgets" }, ANN);
-    s.calling.chat = null;
-    const watchers = [...s.creators].filter(([key]) => key?.startsWith("concierge-follow:"));
-    expect(watchers.length).toBeGreaterThan(0);
-    for (const [, creator] of watchers) expect(creator).toEqual({ kind: "anonymous" });
-    s.stop();
-  });
-
   it("keeps a follow its owner's when its chat is gone and nothing else remembers whose it was", async () => {
     rs.useFakeTimers();
     const s = withAnn(setup({ triage: { e1: "important" } }));
     s.liveChats.set("ann-topic", { id: "ann-topic", name: "Trips", main: false });
     s.chatOwners.set("ann-topic", ANN);
     s.calling.chat = "ann-topic";
-    await s.following().follow({ source: "github", target: "acme/widgets" }, ANN);
+    await s.following().follow({ source: "google" }, ANN);
     s.calling.chat = null;
     // The topic chat is gone, and with it every record of whose it was.
     s.liveChats.delete("ann-topic");
@@ -1768,11 +1097,11 @@ describe("follows in several Concierge chats", () => {
     rs.useFakeTimers();
     const s = withAnn(setup({ triage: { e1: "important" } }));
     s.calling.chat = annMain;
-    await s.following().follow({ source: "github", target: "acme/widgets" }, ANN);
+    await s.following().follow({ source: "google" }, ANN);
     s.calling.chat = null;
     await fire(s, "e1");
     // Ann stops following while the event waits in the batch.
-    await s.following().unfollow("github", "acme/widgets", ANN);
+    await s.following().unfollow("google", ME, ANN);
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.turnChats).toEqual([annMain]);
     expect((await undelivered(s, ANN)).map((i) => i.chatId)).toEqual([annMain]);
@@ -1784,9 +1113,9 @@ describe("follows in several Concierge chats", () => {
     rs.useFakeTimers();
     rs.setSystemTime(new Date("2029-01-01T23:00:00.000Z"));
     const s = withAnn(setup());
-    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s.following().follow({ source: "google" });
     s.calling.chat = annMain;
-    await s.following().follow({ source: "github", target: "acme/widgets" }, ANN);
+    await s.following().follow({ source: "google" }, ANN);
     await s.following().setRules({ quietHours: { start: "22:00", end: "08:00" } }, ANN);
     await s.following().setTimezone(ANN, "UTC");
     s.calling.chat = null;
@@ -1799,189 +1128,149 @@ describe("follows in several Concierge chats", () => {
   });
 });
 
-describe("a source that replaces another", () => {
-  /** The catalog once Gmail moved from the `gmail` source to `google`, reading `account`. */
-  const movedToGoogle = (account: string | null = "me@example.com"): ProviderSources => {
-    const base = sources();
-    const { account: _old, ...gmail } = base.watch.find((w) => w.service === "gmail")!;
-    return {
-      services: base.services.filter((service) => service.service !== "gmail"),
-      watch: [
-        ...base.watch.filter((w) => w.service !== "gmail"),
-        {
-          ...gmail,
-          service: "google",
-          ...(account
-            ? { account }
-            : { status: "not_connected" as const, statusReason: "Gmail is not connected." }),
-          replaces: ["gmail"],
-          kinds: gmail.kinds.map((kind) => ({
-            ...kind,
-            triggers: [{ eventName: "provider:event:google.gmail_new_message" }],
-          })),
-        },
-      ],
-    };
-  };
-  const follows = guardianFollows;
-  /** Adds a follow of the old source like the guardian's of the new one, as a restore could leave. */
-  const addStale = (s: ReturnType<typeof setup>, change: Partial<FollowSetting>) => {
+describe("the follows of an older version", () => {
+  /** A follow of a service, as a version that could follow it kept it. */
+  const older = (change: Partial<FollowSetting> = {}, account = "acct"): FollowSetting => ({
+    now: true,
+    digest: true,
+    preference: null,
+    chat: null,
+    service: { account, kinds: ["any"], options: {} },
+    ...change,
+  });
+  const seed = (s: ReturnType<typeof setup>, follows: FollowSettings) =>
+    s.settings.set(FOLLOW_SETTINGS_KEY, follows);
+  const saidIn = (s: ReturnType<typeof setup>, chat: string) =>
+    s.said.filter(([to]) => to === chat).map(([, part]) => (part as { content: string }).content);
+
+  it("ends those of every service that can no longer be followed, and tells each owner once per chat", async () => {
+    const s = setup({ language: "zh-CN" });
+    const ann = "visitor:acct-ann";
+    const annMain = mainChatIdOf(ann);
+    s.liveChats.set(annMain, { id: annMain, name: "Concierge", main: true });
+    s.chatOwners.set(annMain, ann);
+    await s.following().follow({ source: "google" });
     const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
-    s.settings.set(FOLLOW_SETTINGS_KEY, {
-      guardian: { ...guardian, gmail: { ...guardian!.google!, ...change } },
+    seed(s, {
+      guardian: {
+        ...guardian,
+        "github:acme/widgets": older({ target: "acme/widgets" }),
+        "github:acme/tools": older({ target: "acme/tools", chat: "calendar" }),
+        googlecalendar: older({ target: "acct" }),
+        linear: older({ target: "acct" }),
+        notion: older({ target: "acct" }),
+        stripe: older({ target: "acct" }),
+        // From an app outside Rome, known by its id alone.
+        "acme-crm:deals": older({ target: "deals" }),
+      },
+      [ann]: { notion: older({ target: "acct", chat: annMain }) },
     });
-  };
-
-  it("moves its follows at a restore, with their settings, and remakes their routines", async () => {
-    const options: Parameters<typeof setup>[0] = {};
-    const s = setup(options);
-    await s.following().follow({
-      source: "gmail",
-      options: { recipients: "to" },
-      preference: "Only my landlord.",
-    });
-    const before = follows(s)[0]!;
-    expect(keys(s)).toEqual([
-      "concierge-follow:gmail:me@example.com:provider:event:gmail.gmail_new_gmail_message",
+    await s.refresh();
+    expect(
+      guardianFollows(s)
+        .filter((f) => !f.ended)
+        .map((f) => f.source),
+    ).toEqual(["google"]);
+    expect(guardianFollows(s)).toHaveLength(8);
+    expect(await s.following().followsOfChat("calendar", GUARDIAN_OWNER)).toEqual([]);
+    expect(saidIn(s, "calendar")).toEqual([
+      expect.stringContaining("Rome 不再关注这些了：GitHub acme/tools。"),
     ]);
-
-    options.catalog = movedToGoogle();
-    await s.restore();
-
-    expect(follows(s)).toEqual([{ ...before, source: "google" }]);
-    expect(keys(s)).toEqual([
-      "concierge-follow:google:me@example.com:provider:event:google.gmail_new_message",
-    ]);
-    // The new source is subscribed at once.
-    expect(s.calls).toContainEqual([
-      "connector_watch_ensure",
-      expect.objectContaining({ source: "google", target: "me@example.com", dryRun: false }),
-    ]);
-    s.stop();
-  });
-
-  it("keeps a follow the owner already has at the new source, and drops the old one", async () => {
-    const options: Parameters<typeof setup>[0] = {};
-    const s = setup(options);
-    await s.following().follow({ source: "gmail", preference: "Old wish." });
-    options.catalog = movedToGoogle();
-    await s.restore();
-    await s.following().configure({
-      source: "google",
-      target: "me@example.com",
-      preference: "New wish.",
-    });
-    // A stale record of the old source, as a second Rome or a restore could leave.
-    addStale(s, {});
-
-    await s.restore();
-
-    expect(follows(s).map((f) => [f.source, f.preference])).toEqual([["google", "New wish."]]);
-    s.stop();
-  });
-
-  it("leaves the follows alone while the old source is still listed", async () => {
-    const options: Parameters<typeof setup>[0] = {};
-    const s = setup(options);
-    await s.following().follow({ source: "gmail" });
-    const both = movedToGoogle();
-    options.catalog = { ...both, watch: [...sources().watch, ...both.watch.slice(-1)] };
-
-    await s.restore();
-
-    expect(follows(s).map((f) => f.source)).toEqual(["gmail"]);
-    s.stop();
-  });
-
-  it("moves nothing when the new routines cannot be made, and moves them on the next check", async () => {
-    const options: Parameters<typeof setup>[0] = { routineCreateFails: { on: false } };
-    const s = setup(options);
-    await s.following().follow({ source: "gmail", preference: "Only my landlord." });
-    options.catalog = movedToGoogle();
-    options.routineCreateFails!.on = true;
-
-    await s.restore();
-    expect(follows(s).map((f) => f.source)).toEqual(["gmail"]);
-    expect(keys(s)).toEqual([
-      "concierge-follow:gmail:me@example.com:provider:event:gmail.gmail_new_gmail_message",
-    ]);
-
-    options.routineCreateFails!.on = false;
-    await s.restore();
-    expect(follows(s).map((f) => [f.source, f.preference])).toEqual([
-      ["google", "Only my landlord."],
-    ]);
-    expect(keys(s)).toEqual([
-      "concierge-follow:google:me@example.com:provider:event:google.gmail_new_message",
-    ]);
-    s.stop();
-  });
-
-  it("follows the mailbox the new source reads, and keeps one follow of it per owner", async () => {
-    const options: Parameters<typeof setup>[0] = {};
-    const s = setup(options);
-    await s.following().follow({ source: "gmail", preference: "Old wish." });
-    options.catalog = movedToGoogle("new@example.com");
-
-    await s.restore();
-    expect(follows(s).map((f) => [f.source, f.target, f.account, f.preference])).toEqual([
-      ["google", "new@example.com", "new@example.com", "Old wish."],
-    ]);
-    expect(keys(s)).toEqual([
-      "concierge-follow:google:new@example.com:provider:event:google.gmail_new_message",
-    ]);
-
-    // A stale record of the old mailbox's follow is dropped, not added as a second follow.
-    addStale(s, { target: "me@example.com", preference: "Stale." });
-    await s.restore();
-    expect(follows(s).map((f) => [f.source, f.target, f.preference])).toEqual([
-      ["google", "new@example.com", "Old wish."],
-    ]);
-    expect(keys(s)).toEqual([
-      "concierge-follow:google:new@example.com:provider:event:google.gmail_new_message",
-    ]);
-    s.stop();
-  });
-
-  it("waits for the new source to read a mailbox before moving a follow to it", async () => {
-    const options: Parameters<typeof setup>[0] = {};
-    const s = setup(options);
-    await s.following().follow({ source: "gmail", preference: "Only my landlord." });
-    options.catalog = movedToGoogle(null);
-
-    await s.restore();
-    expect(follows(s).map((f) => [f.source, f.target])).toEqual([["gmail", "me@example.com"]]);
-
-    options.catalog = movedToGoogle("new@example.com");
-    await s.restore();
-    expect(follows(s).map((f) => [f.source, f.target, f.account, f.preference])).toEqual([
-      ["google", "new@example.com", "new@example.com", "Only my landlord."],
-    ]);
-    s.stop();
-  });
-
-  it("follows the source that replaced a gone one when asked by the old name", async () => {
-    const options: Parameters<typeof setup>[0] = { catalog: movedToGoogle() };
-    const s = setup(options);
-    await s.following().follow({ source: "gmail" });
-    expect(follows(s).map((f) => [f.source, f.target])).toEqual([["google", "me@example.com"]]);
-    s.stop();
-  });
-
-  it("lets only a provider shipped with Rome take over a gone source's follows", async () => {
-    const options: Parameters<typeof setup>[0] = {};
-    const s = setup(options);
-    await s.following().follow({ source: "gmail", preference: "Only my landlord." });
-    const google = movedToGoogle().watch.find((w) => w.service === "google")!;
-    // Gmail's source is gone, and another app claims to replace it.
-    options.catalog = { ...sources(), watch: sources().watch.filter((w) => w.service !== "gmail") };
-    options.second = { services: [], watch: [{ ...google, service: "other" }] };
-
-    await s.restore();
-    expect(follows(s).map((f) => f.source)).toEqual(["gmail"]);
-    await expect(s.following().follow({ source: "gmail" })).rejects.toThrow(
-      /cannot follow "gmail"/,
+    const [main, ...more] = saidIn(s, "concierge");
+    expect(more).toEqual([]);
+    expect(main).toContain(
+      "Rome 不再关注这些了：GitHub acme/widgets、Google Calendar、Linear、Notion、Stripe、acme-crm deals。",
     );
+    expect(main).toContain("每天早上汇总我的 PR 和 issue");
+    expect(saidIn(s, annMain)).toEqual(["Rome 不再关注这些了：Notion。"]);
+    // A second check finds nothing left to end, and says nothing again.
+    await s.refresh();
+    expect(s.said).toHaveLength(3);
+    s.stop();
+  });
+
+  it("ends them in the form kept before the settings too", async () => {
+    const s = setup();
+    s.settings.set("conciergeFollowing", {
+      follows: [
+        { source: "github", target: "acme/widgets", account: "acct", kinds: ["any"], options: {} },
+      ],
+    });
+    await s.refresh();
+    expect(guardianFollows(s)).toMatchObject([{ source: "github", ended: true }]);
+    expect(saidIn(s, "concierge")).toEqual([
+      expect.stringContaining("Rome no longer follows these: GitHub acme/widgets."),
+    ]);
+    s.stop();
+  });
+
+  it("ends them some time after boot, without being asked", async () => {
+    rs.useFakeTimers();
+    const s = setup();
+    seed(s, { guardian: { notion: older() } });
+    await rs.advanceTimersByTimeAsync(2 * 60_000);
+    expect(saidIn(s, "concierge")).toEqual(["Rome no longer follows these: Notion."]);
+    s.stop();
+    rs.useRealTimers();
+  });
+
+  it("leaves a source core sends from alone, whatever a service was called", async () => {
+    const s = setup();
+    await s.core.register("calendar", "Calendar", { now: true, digest: true });
+    const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    seed(s, { guardian: { calendar: { ...older(), ...guardian!.calendar } } });
+    await s.refresh();
+    expect(s.said).toEqual([]);
+    expect(await s.core.send("calendar", [{ id: "e", kind: "Moved", title: "Standup" }])).toBe(1);
+    s.stop();
+  });
+
+  it("moves those of Composio's Gmail once Gmail reads a mailbox, with their words and chat", async () => {
+    const mailbox: { current: MailWatchStatus } = { current: NOT_CONNECTED };
+    const s = setup({ mailbox });
+    seed(s, {
+      guardian: {
+        gmail: older({
+          target: "old@example.com",
+          preference: "Only my landlord.",
+          chat: "calendar",
+          service: {
+            account: "old@example.com",
+            kinds: ["new_mail"],
+            options: { recipients: "to" },
+          },
+        }),
+      },
+    });
+    await s.refresh();
+    expect(guardianFollows(s).map((f) => f.source)).toEqual(["gmail"]);
+
+    mailbox.current = ready();
+    await s.refresh();
+    expect(guardianFollows(s)).toEqual([
+      {
+        source: "google",
+        target: ME,
+        now: true,
+        digest: true,
+        preference: "Only my landlord.\nMail sent to: Me directly",
+        chat: "calendar",
+      },
+    ]);
+    expect(s.said).toEqual([]);
+    expect(await fire(s, "m1")).toBe(1);
+    s.stop();
+  });
+
+  it("keeps the Gmail follow its owner has, and drops Composio's", async () => {
+    const s = setup();
+    await s.following().follow({ source: "google", preference: "New wish." });
+    const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    seed(s, { guardian: { ...guardian, gmail: older({ preference: "Old wish." }) } });
+    await s.refresh();
+    expect(guardianFollows(s).map((f) => [f.source, f.preference])).toEqual([
+      ["google", "New wish."],
+    ]);
     s.stop();
   });
 });
@@ -1991,37 +1280,26 @@ describe("delivery", () => {
     rs.useRealTimers();
   });
 
-  const fire = (s: ReturnType<typeof setup>, id: string) =>
-    s.action("core:concierge_follow_event").execute(
-      {
-        source: "github",
-        target: "acme/widgets",
-        eventName: "provider:event:github.pull_request",
-        __triggerPayload: { keep: true, id },
-      },
-      {} as never,
-    );
-
   it("has both on for a follow that names none, and changes one switch at a time", async () => {
     const s = setup();
-    const made = await s.following().follow({ source: "gmail" });
+    const made = await s.following().follow({ source: "google" });
     expect(made.delivery).toEqual({ now: true, digest: true });
-    const changed = await s.following().configure({ source: "gmail", delivery: { now: false } });
+    const changed = await s.following().configure({ source: "google", delivery: { now: false } });
     expect(changed?.delivery).toEqual({ now: false, digest: true });
     const list = await s.following().list();
-    expect(watchIn(list, "gmail")?.follows?.[0]?.delivery).toEqual({ now: false, digest: true });
+    expect(watchIn(list, "google")?.follows?.[0]?.delivery).toEqual({ now: false, digest: true });
     s.stop();
   });
 
   it("refuses both off, and a switch it does not know", async () => {
     const s = setup();
-    await s.following().follow({ source: "gmail", delivery: { now: false } });
+    await s.following().follow({ source: "google", delivery: { now: false } });
     await expect(
-      s.following().configure({ source: "gmail", delivery: { digest: false } }),
+      s.following().configure({ source: "google", delivery: { digest: false } }),
     ).rejects.toThrow("now or digest on");
     await expect(
       s.following().configure({
-        source: "gmail",
+        source: "google",
         delivery: { later: true } as unknown as { now: boolean },
       }),
     ).rejects.toThrow('no "later"');
@@ -2032,8 +1310,7 @@ describe("delivery", () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e2: "digest" } });
     await s.following().follow({
-      source: "github",
-      target: "acme/widgets",
+      source: "google",
       delivery: { now: false, digest: true },
     });
     await fire(s, "e1");
@@ -2059,8 +1336,7 @@ describe("delivery", () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e2: "digest" } });
     await s.following().follow({
-      source: "github",
-      target: "acme/widgets",
+      source: "google",
       delivery: { now: true, digest: false },
     });
     await fire(s, "e1");
@@ -2085,9 +1361,7 @@ describe("delivery", () => {
       triageMissing: mode === "missing" ? ["e1"] : [],
       triageUncertain: mode === "unsure" ? ["e1"] : [],
     });
-    await s
-      .following()
-      .follow({ source: "github", target: "acme/widgets", delivery: { now: true, digest: false } });
+    await s.following().follow({ source: "google", delivery: { now: true, digest: false } });
     await fire(s, "e1");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.turns).toHaveLength(1);
@@ -2097,93 +1371,23 @@ describe("delivery", () => {
   });
 });
 
-describe("a retired source", () => {
-  /** The connector's answer once GitHub is retired. */
-  const retired = (retires?: ProviderSources["retires"]): ProviderSources => {
-    const all = sources();
-    return {
-      ...all,
-      watch: all.watch.filter((w) => w.service !== "github"),
-      ...(retires ? { retires } : {}),
-    };
-  };
-  const githubKeys = (s: ReturnType<typeof setup>) =>
-    keys(s).filter((key) => key?.includes(":github:"));
-
-  it("ends its follows and routines, and tells each owner once per chat", async () => {
-    const catalog = { current: sources() };
-    const s = setup({ language: "zh-CN", catalogRef: catalog });
-    // The follows are made while GitHub can still be followed.
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    await s.following().follow({ source: "github", target: "acme/gadgets" });
-    await s.following().follow({ source: "gmail" });
-    s.calling.chat = "calendar";
-    await s.following().follow({ source: "github", target: "acme/tools" });
-    s.calling.chat = null;
-    expect(githubKeys(s).length).toBeGreaterThan(0);
-    catalog.current = retired([{ source: "github", label: "GitHub" }]);
-    await s.restore();
-    expect(githubKeys(s)).toEqual([]);
-    expect(guardianFollows(s).filter((f) => f.ended)).toHaveLength(3);
-    const list = await s.following().list();
-    expect(watchIn(list, "gmail")?.follows).toHaveLength(1);
-    // One notice for the main chat's two follows, one for the topic chat's.
-    expect(s.said.map(([chat]) => chat).sort()).toEqual(["calendar", "concierge"]);
-    const main = s.said.find(([chat]) => chat === "concierge")?.[1] as { content: string };
-    expect(main.content).toContain(
-      "Rome 不再关注这些了：GitHub acme/widgets、GitHub acme/gadgets。",
-    );
-    expect(main.content).toContain("每天早上汇总我的 PR 和 issue");
-    // A second check finds nothing left to end, and says nothing again.
-    await s.restore();
-    expect(s.said).toHaveLength(2);
-    s.stop();
-  });
-
-  it("ends nothing for a source a provider only left out", async () => {
-    const catalog = { current: sources() };
-    const s = setup({ catalogRef: catalog });
-    await s.following().follow({ source: "github", target: "acme/widgets" });
-    catalog.current = retired();
-    await s.restore();
-    expect(githubKeys(s).length).toBeGreaterThan(0);
-    expect(s.said).toEqual([]);
-    s.stop();
-  });
-
-  it("lets only a provider shipped with Rome retire a source", async () => {
-    const catalog = { current: sources() };
-    const s = setup({
-      catalogRef: catalog,
-      second: { services: [], watch: [], retires: [{ source: "gmail", label: "Gmail" }] },
-    });
-    await s.following().follow({ source: "gmail" });
-    const all = sources();
-    catalog.current = { ...all, watch: all.watch.filter((w) => w.service !== "gmail") };
-    await s.restore();
-    expect(guardianFollows(s).map((f) => [f.source, f.ended])).toEqual([["gmail", undefined]]);
-    expect(s.said).toEqual([]);
-    s.stop();
-  });
-});
-
 describe("whether a source can be followed now", () => {
-  it("is ready once the provider says so and its subscription check passes", async () => {
+  it("is ready once its mailbox is and its watch could start", async () => {
     const s = setup();
-    expect(await s.following().sourceStatus("gmail")).toBe("ready");
+    expect(await s.following().sourceStatus("google")).toBe("ready");
     expect(await s.following().sourceStatus("nowhere")).toBe("none");
     s.stop();
   });
 
-  it("waits while the subscription check fails, as when the mailbox cannot be notified yet", async () => {
-    const s = setup({ refuse: "the gateway is not configured", refuseSource: "gmail" });
-    expect(await s.following().sourceStatus("gmail")).toBe("waiting");
+  it("waits while the watch cannot start, as when the mailbox cannot be notified yet", async () => {
+    const s = setup({ refuse: "the gateway is not configured" });
+    expect(await s.following().sourceStatus("google")).toBe("waiting");
     s.stop();
   });
 
-  it("waits while the source is not ready", async () => {
-    const s = setup({ gmailStatus: "no_relay" });
-    expect(await s.following().sourceStatus("gmail")).toBe("waiting");
+  it("waits while the mailbox is not ready", async () => {
+    const s = setup({ mailbox: { current: { status: "no_relay", reason: "No relay." } } });
+    expect(await s.following().sourceStatus("google")).toBe("waiting");
     s.stop();
   });
 });
@@ -2205,47 +1409,27 @@ it("explicitly revokes a retired backlog permission without touching another own
 });
 
 describe("collected mail", () => {
-  const NOTHING: ProviderSources = { services: [], watch: [] };
-  const ME = "me@example.com";
-  const ready = (account = ME): MailWatchStatus => ({ status: "ready", account });
-  const start = (options: Parameters<typeof setup>[0] = {}) =>
-    setup({ catalog: NOTHING, mailbox: { current: ready() }, ...options });
   /** Hands on one collected mail, as the collector does. */
   const mail = (s: ReturnType<typeof setup>, id: string, account = ME) =>
     s.core.send("google", [{ id, kind: "New mail", title: "Fix it", target: account, account }]);
 
   it("leaves the mailbox's subscription to its own watch", async () => {
-    const s = start();
+    const s = setup();
     await s.following().follow({ source: "google" });
     s.calls.length = 0;
-    await s.restore();
-    expect(s.calls.map(([name]) => name)).toEqual(["mail_status", "connector_watch_sources"]);
+    await s.refresh();
+    expect(s.calls.map(([name]) => name)).toEqual(["mail_status", "mail_status"]);
     s.stop();
   });
 
-  it("reaches each follow with no routine, and none once unfollowed", async () => {
+  it("reaches each follow, and none once unfollowed", async () => {
     rs.useFakeTimers();
-    const s = start();
+    const s = setup();
     await s.following().follow({ source: "google", target: ME });
     await s.following().follow({ source: "google", target: ME }, "visitor:other");
-    expect(keys(s)).toEqual([]);
-    // A follow routine of the mailbox from before is removed.
-    s.routines.set("legacy-mail", {
-      id: "legacy-mail",
-      name: "Follow (Gmail)",
-      key: `concierge-follow:google:${ME}:legacy`,
-      trigger: { type: "event-bus", eventName: MAIL_TOPICS.google },
-      actionName: "core:concierge_follow_event",
-      args: {},
-      enabled: true,
-      createdAt: new Date(),
-    } as Routine);
-    await s.restore();
-    expect(s.routines.has("legacy-mail")).toBe(false);
     await mail(s, "email");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.triaged.flat()).toEqual(["email", "email"]);
-    expect(keys(s)).toEqual([]);
     await s.following().unfollow("google", ME);
     // One person's follow is enough for the mailbox's mail to be read.
     expect(await s.core.followed("google", ME)).toBe(true);
@@ -2259,8 +1443,8 @@ describe("collected mail", () => {
 
   it("goes on with a mailbox followed in the older form, and leaves another mailbox's mail out", async () => {
     rs.useFakeTimers();
-    const mailbox = { current: ready() };
-    const s = start({ mailbox });
+    const mailbox: { current: MailWatchStatus } = { current: ready() };
+    const s = setup({ mailbox });
     s.settings.set("conciergeFollowing", {
       digestTimes: ["09:00", "18:00"],
       quietHours: null,
@@ -2292,7 +1476,7 @@ describe("collected mail", () => {
 
     // Connecting another mailbox tells nothing of it until it is followed, which keeps the words.
     mailbox.current = ready("new@example.com");
-    await s.restore();
+    await s.refresh();
     const other = (id: string) => mail(s, id, "new@example.com");
     await other("n1");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
@@ -2323,8 +1507,8 @@ describe("collected mail", () => {
   });
 
   it("changes and unfollows mailboxes followed in the older form", async () => {
-    const mailbox = { current: ready() };
-    const s = start({ mailbox });
+    const mailbox: { current: MailWatchStatus } = { current: ready() };
+    const s = setup({ mailbox });
     const older = (target: string, createdAt: number) => ({
       source: "google",
       target,
@@ -2352,7 +1536,7 @@ describe("collected mail", () => {
     // With no mailbox named, the connected one goes, whichever of the two it is.
     const both = s.settings.get(FOLLOW_SETTINGS_KEY);
     mailbox.current = ready("old@example.com");
-    await s.restore();
+    await s.refresh();
     expect(await s.following().unfollow("google", "")).toMatchObject({ removed: true });
     expect(guardianFollows(s)).toMatchObject([{ target: "me@example.com" }]);
 
@@ -2367,7 +1551,7 @@ describe("collected mail", () => {
       removed: true,
     });
     mailbox.current = ready("third@example.com");
-    await s.restore();
+    await s.refresh();
     expect(await s.following().follow({ source: "google" })).toMatchObject({
       target: "third@example.com",
       preference: "Only my landlord.",
@@ -2384,11 +1568,11 @@ describe("collected mail", () => {
 
   it("still delivers what a mailbox is owed as its follow said, after another one is followed", async () => {
     rs.useFakeTimers();
-    const mailbox = { current: ready() };
-    const s = start({ mailbox });
+    const mailbox: { current: MailWatchStatus } = { current: ready() };
+    const s = setup({ mailbox });
     const connect = async (account: string) => {
       mailbox.current = ready(account);
-      await s.restore();
+      await s.refresh();
       await s.following().follow({ source: "google" });
     };
     await s.following().follow({ source: "google", chatId: "calendar" });
@@ -2414,7 +1598,7 @@ describe("collected mail", () => {
   });
 
   it("has no options for a collected source, and turns it off by its kind", async () => {
-    const s = start();
+    const s = setup();
     await s.following().follow({ source: "google" });
     await expect(
       s.following().configure({ source: "google", options: { recipients: "to" } }),
@@ -2435,20 +1619,20 @@ describe("collected mail", () => {
     const options = { triage: { noise: "ignore" as const } };
 
     it("tells the mail once, after the boot delay", async () => {
-      const before = start(options);
+      const before = setup(options);
       await before.following().follow({ source: "google" });
       await mail(before, "m1");
       await rs.advanceTimersByTimeAsync(4 * 60_000);
       before.crash();
 
-      const s = start({ ...options, after: before });
+      const s = setup({ ...options, after: before });
       await rs.advanceTimersByTimeAsync(5 * 60_000);
       expect(before.triaged).toEqual([]);
       expect(s.triaged).toEqual([["m1"]]);
       expect(s.turns.join().match(/line for m1/g)).toHaveLength(1);
       // Nothing is told again by the next batch or the next restart.
       s.crash();
-      const third = start({ ...options, after: before });
+      const third = setup({ ...options, after: before });
       await rs.advanceTimersByTimeAsync(30 * 60_000);
       expect(third.triaged).toEqual([]);
       expect(third.turns).toEqual([]);
@@ -2456,7 +1640,7 @@ describe("collected mail", () => {
     });
 
     it("triages again a batch whose run the restart cut off, and stores it once", async () => {
-      const before = start({ ...options, triageHeld: new Promise(() => {}) });
+      const before = setup({ ...options, triageHeld: new Promise(() => {}) });
       await before.following().follow({ source: "google" });
       await mail(before, "m1");
       await rs.advanceTimersByTimeAsync(5 * 60_000);
@@ -2464,7 +1648,7 @@ describe("collected mail", () => {
       expect(await undelivered(before)).toEqual([]);
       before.crash();
 
-      const s = start({ ...options, after: before });
+      const s = setup({ ...options, after: before });
       await rs.advanceTimersByTimeAsync(5 * 60_000);
       expect(s.triaged).toEqual([["m1"]]);
       expect((await undelivered(s)).map((item) => item.eventId)).toEqual(["m1"]);
@@ -2473,7 +1657,7 @@ describe("collected mail", () => {
 
     it("triages again a batch whose model the shutdown closed", async () => {
       let closeModel = (_: Error) => {};
-      const before = start({
+      const before = setup({
         ...options,
         triageHeld: new Promise((_, reject) => {
           closeModel = reject;
@@ -2487,7 +1671,7 @@ describe("collected mail", () => {
       await rs.advanceTimersByTimeAsync(0);
       expect(await undelivered(before)).toEqual([]);
 
-      const s = start({ ...options, after: before });
+      const s = setup({ ...options, after: before });
       await rs.advanceTimersByTimeAsync(5 * 60_000);
       expect(s.triaged).toEqual([["m1"]]);
       expect(s.turns.join().match(/line for m1/g)).toHaveLength(1);
@@ -2495,7 +1679,7 @@ describe("collected mail", () => {
     });
 
     it("forgets an ignored mail after 30 days, even when nothing else came", async () => {
-      const s = start(options);
+      const s = setup(options);
       await s.following().follow({ source: "google" });
       await mail(s, "noise");
       await rs.advanceTimersByTimeAsync(5 * 60_000);
@@ -2511,7 +1695,7 @@ describe("collected mail", () => {
     });
 
     it("takes a mail delivered again after it, told, ignored or still waiting, without triaging it twice", async () => {
-      const before = start(options);
+      const before = setup(options);
       await before.following().follow({ source: "google" });
       await mail(before, "told");
       await mail(before, "noise");
@@ -2519,7 +1703,7 @@ describe("collected mail", () => {
       await mail(before, "waiting");
       before.crash();
 
-      const s = start({ ...options, after: before });
+      const s = setup({ ...options, after: before });
       for (const id of ["told", "noise", "waiting"]) await mail(s, id);
       await rs.advanceTimersByTimeAsync(10 * 60_000);
       expect(s.triaged).toEqual([["waiting"]]);
@@ -2539,23 +1723,9 @@ describe("collected mail", () => {
       s.stop();
     });
   });
-
-  it("leaves mail to the collector when an old mail follow routine fires", async () => {
-    const s = start();
-    await s.following().follow({ source: "google", target: ME });
-    const outcome = await s.action("core:concierge_follow_event").execute({
-      source: "google",
-      target: ME,
-      eventName: MAIL_TOPICS.google,
-      __triggerPayload: { keep: true, id: "email", kind: "new_mail" },
-    });
-    expect(outcome).toMatchObject({ status: "ok", data: { ignored: expect.any(String) } });
-    expect(s.calls.some(([n]) => n === "connector_watch_normalize")).toBe(false);
-    s.stop();
-  });
 });
 
-/** What a source in core, such as the phone's calendar, needs: no service, connection or mail is set up. */
+/** What a source in core, such as the phone's calendar, needs: no mailbox is followed. */
 describe("a source that core sends from", () => {
   beforeEach(() => {
     rs.useFakeTimers();
@@ -2563,12 +1733,11 @@ describe("a source that core sends from", () => {
   afterEach(() => {
     rs.useRealTimers();
   });
-  const NOTHING: ProviderSources = { services: [], watch: [] };
   const start = async (
     options: Parameters<typeof setup>[0] = {},
     first = { now: true, digest: true },
   ) => {
-    const s = setup({ catalog: NOTHING, ...options });
+    const s = setup(options);
     await s.core.register("calendar", "Calendar", first);
     return s;
   };
@@ -2626,15 +1795,6 @@ describe("a source that core sends from", () => {
     s.settings.set(FOLLOW_SETTINGS_KEY, { guardian, "visitor:ann": guardian });
     expect(await s.core.send("calendar", [meeting("10:00")])).toBe(1);
     expect(await s.core.send("calendar", [meeting("10:00")], "visitor:ann")).toBe(0);
-    s.stop();
-  });
-
-  it("goes on when a provider retires a source of the same name", async () => {
-    const retires = [{ source: "calendar", label: "Old calendar" }];
-    const s = await start({ catalog: { ...NOTHING, retires } });
-    await s.restore();
-    expect(s.said).toEqual([]);
-    expect(await s.core.send("calendar", [meeting("10:00")])).toBe(1);
     s.stop();
   });
 });

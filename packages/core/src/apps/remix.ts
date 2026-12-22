@@ -515,7 +515,7 @@ async function rewriteRemixManifest(
       })),
     );
   }
-  if (sourceManifest.eventSources || sourceManifest.watchProvider) {
+  if (sourceManifest.eventSources) {
     // A local name (format 1) maps to the new local name, a qualified ID
     // (format 2, "<appId>:<name>") to the new app's qualified ID.
     const actionNames = new Map<string, string>();
@@ -527,25 +527,16 @@ async function rewriteRemixManifest(
       actionNames.set(`${sourceManifest.id}:${rename.sourcePublicName}`, qualified);
     }
     const renamed = (name: string) => actionNames.get(name) ?? name;
-    if (sourceManifest.eventSources) {
-      document.set(
-        "eventSources",
-        sourceManifest.eventSources.map((source) => ({
-          ...source,
-          ensureAction: renamed(source.ensureAction),
-        })),
-      );
-    }
-    if (sourceManifest.watchProvider) {
-      const { sources, ensure, normalize, release } = sourceManifest.watchProvider;
-      document.set("watchProvider", {
-        sources: renamed(sources),
-        ensure: renamed(ensure),
-        normalize: renamed(normalize),
-        release: renamed(release),
-      });
-    }
+    document.set(
+      "eventSources",
+      sourceManifest.eventSources.map((source) => ({
+        ...source,
+        ensureAction: renamed(source.ensureAction),
+      })),
+    );
   }
+  // The field has no effect, and its action names are the source app's.
+  document.delete("watchProvider");
   if (sourceManifest.db) {
     document.set("db", {
       ...sourceManifest.db,

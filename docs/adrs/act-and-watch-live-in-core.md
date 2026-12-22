@@ -16,8 +16,9 @@ Everything a connection does, Talk, Act and Watch, lives in core's Connections. 
 
 Each service's differences stay inside its kind, followers read one common event shape, and the event bus keeps the raw event, as the watch decision says. This decision replaces three parts of it:
 
-- No app declares a watch provider for a connection. Following and `defer` ask Connections for what a connection can watch. The manifest fields `watchProvider` and `eventSources` stay in the SDK, deprecated and counted, so an app made outside Rome keeps working, and no app shipped with Rome declares either. Connections answers for connection events beside them: an app's declaration works as before, and `apps.md` marks both fields deprecated. Only Connections' own providers count as shipped with Rome, so only they may retire a source or take over a gone source's follows.
-- The rule "a watch provider names only its own app's actions" holds only for an app that declares `watchProvider`, whose actions run as the Concierge: core still refuses such a provider unless the app owns all four actions. A provider inside Connections runs no app action and needs no such check.
+- No app declares a watch provider, and no app made outside Rome adds something to follow. Following asks core's own mailbox watches, and `defer` asks Connections, for what a connection can watch. The manifest field `watchProvider` has no effect: an app that still declares it installs and runs, and Rome logs one line about it. The manifest field `eventSources` stays in the SDK, deprecated and counted, so an app made outside Rome that delivers events keeps working, and no app shipped with Rome declares it. Connections answers for connection events beside it, and `apps.md` marks it deprecated.
+- The rule "a watch provider names only its own app's actions" goes with the provider: Following runs no app action.
+- Core lists the services whose follows ended, and tells each person which of theirs did. No follow waits for an app to provide its source.
 - The watch decision rejected a per-service adapter in core because adding a service would change core. Adding a service now changes core by design, inside the service's kind and nowhere else.
 
 ## Alternatives

@@ -28,7 +28,6 @@ import { buildTestDeps } from "../../test/helpers.js";
 import type { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { routinesRoutes } from "./routines.js";
 import { approvalWaits } from "../../test/open-waits.js";
-import { CONCIERGE_FOLLOW_ACTION } from "../../concierge/service-follows.js";
 import { CONCIERGE_TASK_RUN_ACTION } from "../../concierge/task-schedule.js";
 import { chatTaskListRoutes } from "./task-list.js";
 import { mainChatIdOf } from "../../concierge/main-chat.js";
@@ -799,15 +798,8 @@ describe("/chats/:chatId/tasks", () => {
       });
     });
 
-    it("leaves out a follow's watcher and digest, a routine of no chat, a spent one-off and an archived task", async () => {
+    it("leaves out a routine of no chat, a spent one-off and an archived task", async () => {
       const shown = await summary("concierge", "Daily summary");
-      await routines.create({
-        name: "Watch rome-os/rome",
-        trigger: { type: "event-bus", eventName: "github.push" },
-        actionName: CONCIERGE_FOLLOW_ACTION,
-        args: { source: "github" },
-        chatId: "concierge",
-      });
       await routines.create({
         name: "Nobody's",
         trigger: {
@@ -958,20 +950,20 @@ describe("/chats/:chatId/tasks", () => {
       expect(await routines.findById(hers)).not.toBeNull();
     });
 
-    it("acts on no routine the list leaves out, such as a follow's watcher", async () => {
-      const watcher = await routines.create({
-        name: "Watch",
-        trigger: { type: "event-bus", eventName: "github.push" },
-        actionName: CONCIERGE_FOLLOW_ACTION,
+    it("acts on no routine the list leaves out, such as one that runs a task", async () => {
+      const taskRun = await routines.create({
+        name: "Task run",
+        trigger: { type: "manual" },
+        actionName: CONCIERGE_TASK_RUN_ACTION,
         args: {},
         chatId: "concierge",
       });
-      const res = await app().request(`/chats/concierge/tasks/routines/${watcher}`, {
+      const res = await app().request(`/chats/concierge/tasks/routines/${taskRun}`, {
         ...guardian,
         method: "DELETE",
       });
       expect(res.status).toBe(404);
-      expect(await routines.findById(watcher)).not.toBeNull();
+      expect(await routines.findById(taskRun)).not.toBeNull();
     });
   });
 });

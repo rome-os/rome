@@ -14,19 +14,6 @@ export const EVENT_ADAPTERS: readonly WaitAdapter[] = [
   stripeAdapter,
 ];
 
-/** Followed through this app once, and not any more. They stay listed so that a
- *  Rome which still has such follows ends them with a notice. */
-const REMOVED_SOURCES = [
-  { source: "github", label: "GitHub" },
-  { source: "notion", label: "Notion" },
-];
-
-/** None of them can be followed any more: Following ends the follows of each with a notice. */
-export const retiredSources = () => [
-  ...EVENT_ADAPTERS.map(({ source, label }) => ({ source, label })),
-  ...REMOVED_SOURCES,
-];
-
 /** The adapter that delivers a bus event, for a `defer` waiting on it. */
 export const adapterForEvent = (eventName: string) =>
   EVENT_ADAPTERS.find((a) => a.events.includes(eventName));

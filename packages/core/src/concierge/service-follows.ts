@@ -1,12 +1,9 @@
-// What the Concierge follows at the services: the ones it can be asked to
-// follow, the follows with what their providers need, and the routines that
-// hear their events. What can be followed belongs to the connections: a watch
-// provider answers which services it connects and, for each one it can watch,
-// its status, kinds and options, subscribes at the source, and puts each raw
-// event in the common shape (watch-sources.ts). Core never names a source.
-// Each event goes to Following (following.ts) as an item, which knows none of
-// this. A collected source, which is core's own mail, sends its items itself
-// (concierge/mail-collector.ts), so its follows need no routines here.
+// What the Concierge follows: the mailboxes, and the sources core itself sends
+// from, such as the phone's calendar. This module lists and changes the
+// follows; their items come from the mail collector
+// (concierge/mail-collector.ts) and from core, and go to Following
+// (following.ts), which knows none of this. It also ends the follows that
+// older versions kept of other services.
 
 import {
   CONCIERGE_FOLLOW_PREFERENCE_MAX_LENGTH,
@@ -18,37 +15,32 @@ import {
   type ConciergeFollowRules,
 } from "@rome/api-types/concierge";
 import type { TaskListFollowItem } from "@rome/api-types/task-list";
+import { withoutSessionActor } from "../access/session-actor.js";
 import type { ConnectionView } from "../api/routes/connections.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { Action } from "../apps/actions/types.js";
-import { type RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
 import { createLogger } from "../logger.js";
-import type { RoutineEngine } from "../routines/engine.js";
-// Follow keys are `concierge-follow:<source>:<target>:<eventName>`.
-import { FOLLOW_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { type ConciergeOwner, GUARDIAN_OWNER, storedChatId } from "../webchat/owner.js";
 import { parseQuietHours } from "./alerts.js";
-import { agentViewOf, mergeConnectors, type ProviderService } from "./connectors.js";
-import type { AddressedTo } from "./event-shape.js";
-import { optionValue, renderOptions } from "./follow-options.js";
-import { type FollowSetting, type StoredFollowing } from "./follow-settings.js";
-import { type Following, type FollowItem } from "./following.js";
+import type { ComposioServices } from "./composio-services.js";
+import { agentViewOf, mergeConnectors, NEW_MAIL, type ProviderService } from "./connectors.js";
+import {
+  type FollowSetting,
+  MAIL_GUIDANCE,
+  type StoredFollowing,
+  wordsOfMailOptions,
+} from "./follow-settings.js";
+import { type Following } from "./following.js";
 import { MAIN_CHAT_NAME, mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService } from "./service.js";
-import {
-  failure,
-  type SourcesRead,
-  type WatchProvider,
-  type WatchSource,
-  type WatchSources,
-  type WatchTrigger,
-  withArmed,
-} from "./watch-sources.js";
+import type { WatchSource, WatchSources } from "./watch-sources.js";
 
 const log = createLogger("concierge-service-follows");
 
-/** The action each follow routine fires. */
-export const CONCIERGE_FOLLOW_ACTION = "core:concierge_follow_event";
+/** How long after boot the follows of older versions are moved or ended, and how often after. */
+const UPGRADE_DELAY_MS = 60_000;
+const UPGRADE_INTERVAL_MS = 6 * 60 * 60_000;
+
 /**
  * The Concierge's own actions for what it follows. Explicit, so only an agent
  * that lists them (the Concierge) may call them. The model reaches them through
@@ -61,8 +53,21 @@ export const CONCIERGE_FOLLOWING_ACTIONS = {
   list: "core:concierge_following_list",
   configure: "core:concierge_following_configure",
 } as const;
-/** Who claims a shared subscription, for the connector's release (rome-os/rome#1658). */
-const CONSUMER = "core:concierge";
+/** The Gmail source older versions had through Composio, which Rome's own Gmail replaced. */
+const COMPOSIO_GMAIL = "gmail";
+
+/**
+ * The services older versions could follow, by the name their follows have,
+ * with the name people read. A service stays here so that a Rome upgraded from
+ * such a version tells its people which follows ended.
+ */
+const RETIRED_SERVICES: Readonly<Record<string, string>> = {
+  github: "GitHub",
+  googlecalendar: "Google Calendar",
+  linear: "Linear",
+  notion: "Notion",
+  stripe: "Stripe",
+};
 
 /** One person's follow of one target, with the setting Following keeps for it. */
 interface Follow {
@@ -97,14 +102,6 @@ function withChanges(
   return { ...stored, follows };
 }
 
-/** Whether a source is followed at several targets, each with a setting of its own. */
-const keyOf = (source: WatchSource, target: string) =>
-  source.target === null ? source.source : `${source.source}:${target}`;
-
-/** The kinds a follow has on: a source that keeps none for it has all or none. */
-const kindsOn = (source: WatchSource, { off, service }: FollowSetting): string[] =>
-  off ? [] : (service?.kinds ?? source.kinds.map((k) => k.kind));
-
 /** `next`, without where an archive moved it from once it reports to another chat than `before`. */
 const keepMovedFrom = (before: FollowSetting, next: FollowSetting): FollowSetting => {
   if (next.chat === before.chat || next.movedFrom === undefined) return next;
@@ -113,13 +110,10 @@ const keepMovedFrom = (before: FollowSetting, next: FollowSetting): FollowSettin
 };
 
 export interface ServiceFollowsDeps {
-  /** What can be followed, as the watch providers answer it. */
+  /** The mailboxes that can be followed. */
   sources: WatchSources;
-  routines: Pick<
-    RoutinesRepository,
-    "create" | "findByKey" | "findById" | "listRoutines" | "deleteIfNoActiveRuns" | "update"
-  >;
-  routineEngine: Pick<RoutineEngine, "activate" | "deactivate">;
+  /** The services Composio connects, listed beside Rome's own connections. */
+  composio: ComposioServices;
   actions: { register(action: Action): void };
   /** Rome's connections and placeholders, as `GET /connections` lists them. */
   connections(): Promise<ConnectionView[]>;
@@ -132,8 +126,13 @@ export interface ServiceFollowsDeps {
 
 /** What only the wiring reaches of the follows. */
 export interface ServiceFollows {
-  /** Ends, moves and subscribes the follows as the sources just read say. */
-  reconcile(read: SourcesRead): Promise<void>;
+  /**
+   * Reads the mailboxes again, and moves or ends the follows of older
+   * versions. It runs by itself after boot and periodically. Call it when a
+   * mailbox is connected or disconnected.
+   */
+  refresh(): Promise<void>;
+  stop(): void;
 }
 
 /**
@@ -179,16 +178,12 @@ export interface ConciergeFollowing
     change: ConciergeFollowChange,
     owner?: ConciergeOwner,
   ): Promise<ConciergeFollowDto | null>;
-  /**
-   * Stops following. The subscription at the source stays: a GitHub webhook or
-   * a Gmail trigger may serve other apps too (rome-os/rome#1658).
-   */
+  /** Stops following. The mailbox's watch goes on: its new mail serves routines and apps too. */
   unfollow(source: string, target: string, owner?: ConciergeOwner): Promise<{ removed: boolean }>;
   /**
-   * Whether `source` can be followed now, read fresh: `ready` once its
-   * provider says so and, for a source with no target, its subscription
-   * check passes; `waiting` while a provider lists it but it is not ready
-   * yet; `none` when no provider lists it.
+   * Whether `source` can be followed now, read fresh: `ready` once its mailbox
+   * is and its watch could start; `waiting` while it is not ready yet; `none`
+   * for anything but a mailbox.
    */
   sourceStatus(source: string): Promise<"ready" | "waiting" | "none">;
   /** The sources core itself sends from, as `owner` has them. They are the guardian's alone. */
@@ -205,21 +200,19 @@ export interface ConciergeFollowing
   ): Promise<{ source: string; label: string; target: string }[]>;
   /**
    * The owner's follows whose alerts go to Concierge chat `chatId`. Each
-   * follow's label and state come from the sources read last, without waiting for them; when that read is stale another
-   * starts, and `onChange` tells when it changes a follow's label or state. A follow of a
+   * follow's state comes from the mailboxes read last, without waiting for them; when that read is stale another
+   * starts, and `onChange` tells when it changes a follow's state. A follow of a
    * chat that is archived or gone counts as its owner's main chat's.
    */
   followsIn?(chatId: string, owner: ConciergeOwner): Promise<TaskListFollowItem[]>;
   /**
-   * The services providers connect themselves (the connector's Composio
-   * toolkits) that are connected, working or broken, from the sources read
-   * last, without waiting for them; null before the first read ends. A read
-   * older than ten minutes starts another in the background.
+   * The Composio services that are connected, working or broken, as read last
+   * ({@link ComposioServices.connected}).
    */
   connectedServices?(): ProviderService[] | null;
   /**
    * Calls `listener` whenever a follow or the rules are written, or a read of
-   * the sources changes a follow's label or state. Returns the unsubscribe.
+   * the mailboxes changes a follow's state. Returns the unsubscribe.
    */
   onChange?(listener: () => void): () => void;
   /** What `owner` follows that reports to Concierge chat `chatId`, with each source's label. */
@@ -244,42 +237,6 @@ export function validateRulesChange(input: Record<string, unknown>): Partial<Con
   return change;
 }
 
-/** Checks option values against the source's options. Throws naming what fits. */
-export function validateOptions(
-  source: Pick<WatchSource, "source" | "options">,
-  input: Record<string, unknown>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(input)) {
-    const option = source.options.find((o) => o.key === key);
-    if (!option) {
-      const keys = source.options.map((o) => o.key).join(", ") || "none";
-      throw new Error(`${source.source} has no option "${key}". Its options: ${keys}.`);
-    }
-    if (option.type === "boolean") {
-      if (typeof value !== "boolean") throw new Error(`${key} must be true or false`);
-      out[key] = value;
-    } else if (option.type === "list") {
-      const items = Array.isArray(value)
-        ? value
-        : typeof value === "string"
-          ? value.split(",")
-          : null;
-      if (!items || items.some((item) => typeof item !== "string")) {
-        throw new Error(`${key} must be a list of ${option.itemHint ?? "strings"}`);
-      }
-      out[key] = [...new Set(items.map((item) => (item as string).trim()).filter(Boolean))];
-    } else {
-      const values = option.values?.map((v) => v.value) ?? [];
-      if (typeof value !== "string" || !values.includes(value)) {
-        throw new Error(`${key} must be one of: ${values.join(", ")}`);
-      }
-      out[key] = value;
-    }
-  }
-  return out;
-}
-
 /** Checks a change of where a follow's items go. Throws with what is wrong. */
 export function validateDelivery(input: unknown): Partial<ConciergeFollowDelivery> {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
@@ -296,37 +253,10 @@ export function validateDelivery(input: unknown): Partial<ConciergeFollowDeliver
   return out;
 }
 
-const routineKey = (source: string, target: string, eventName: string) =>
-  `${FOLLOW_KEY_PREFIX}${source}:${target}:${eventName}`;
-
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** An event as its connection put it in the common shape, as an item of `account`. */
-const itemOf = (
-  event: Record<string, unknown>,
-  source: WatchSource,
-  account: string,
-  target: string,
-): FollowItem => {
-  const words = (value: unknown) => (typeof value === "string" ? value : undefined);
-  const kind = String(event.kind);
-  return {
-    id: String(event.id),
-    kind: source.kinds.find((k) => k.kind === kind)?.label ?? kind,
-    title: words(event.subject),
-    summary: words(event.excerpt),
-    url: words(event.url),
-    from: words(event.actor),
-    target,
-    account,
-    addressedTo: event.addressedTo as AddressedTo,
-    byYou: event.byYou === true,
-    labels: event.labels as string[],
-  };
-};
-
 /**
- * What an owner reads once the follows of retired sources end: what is no
+ * What an owner reads once the follows of retired services end: what is no
  * longer followed, and for GitHub, what to ask for instead. Rome's own words,
  * in the guardian's language.
  */
@@ -356,34 +286,18 @@ export function retiredNotice(
   return lines.join("\n");
 }
 
-/** Starts the follows at the services and registers the follow actions. */
+/** Lists and changes the follows, and registers the follow actions. */
 export function startServiceFollows(
   service: ConciergeService,
   core: Following,
   deps: ServiceFollowsDeps,
 ): ServiceFollows {
   const callingChat = deps.callingChat ?? callingChatOfAction;
-  const { sources: watchSources } = deps;
-  const { run } = watchSources;
-  /** Its follows listen to no event themselves, and keep neither kinds nor options:
-   *  what those would say goes in the person's words. */
-  const collected = (source: WatchSource) => source.provider.call !== undefined;
-  const offered = (source: WatchSource): WatchSource =>
-    collected(source) ? { ...source, options: [] } : source;
-  const readSources = watchSources.watched;
-  /**
-   * The gone sources whose follows this source takes over. Only a provider
-   * shipped with Rome may claim them: another app's claim would take the
-   * guardian's follows, with their preferences, into that app.
-   */
-  const replacedBy = (source: WatchSource) =>
-    source.provider.firstParty ? (source.replaces ?? []) : [];
+  const { sources: watchSources, composio } = deps;
 
-  const sourceOf = async (name: string, fresh = false) => {
-    const sources = await readSources(fresh);
-    // A source that is gone (`gmail`) follows through the one that replaced it.
-    const found =
-      sources.find((s) => s.source === name) ?? sources.find((s) => replacedBy(s).includes(name));
+  const sourceOf = async (name: string, fresh = false): Promise<WatchSource> => {
+    const sources = await watchSources.read(fresh);
+    const found = sources.find((s) => s.source === (name === COMPOSIO_GMAIL ? "google" : name));
     if (!found) {
       const names = sources.map((s) => s.source).join(", ") || "none";
       throw new Error(
@@ -392,6 +306,13 @@ export function startServiceFollows(
     }
     return found;
   };
+
+  /** A source's name as people read it; one Rome does not know keeps its id. */
+  const labelOf = (source: string): string =>
+    core.registered.get(source) ??
+    watchSources.labels.get(source) ??
+    RETIRED_SERVICES[source] ??
+    source;
 
   const { store } = core;
   const readStored = store.read;
@@ -414,42 +335,31 @@ export function startServiceFollows(
   };
 
   /**
-   * A follow as the task list shows it, from sources read: its source's label,
-   * and its state. `unavailable` while its source cannot deliver it, else
-   * `off` with no kind on, else `active`. Before the first read, the stored
-   * source and only `off` or `active`.
+   * A follow's state from the mailboxes read. Before the first read, only what
+   * is stored decides it.
    */
-  const followShownWith = (read: SourcesRead | null, follow: Follow) => {
-    const own = core.registered.get(follow.source);
-    if (own) return { label: own, state: follow.setting.off ? "off" : "active" } as const;
-    if (!read) {
-      return { label: follow.source, state: follow.setting.off ? "off" : "active" } as const;
-    }
-    const source = read.watch.find((s) => s.source === follow.source);
-    if (!source) return { label: follow.source, state: "unavailable" } as const;
-    return {
-      label: source.label,
-      state: toDto(source, follow.setting, { id: "", name: "", main: false }).state,
-    };
+  const stateWith = (
+    sources: readonly WatchSource[] | null,
+    { source, setting }: Follow,
+  ): ConciergeFollowDto["state"] => {
+    const stored = setting.off ? "off" : "active";
+    if (!sources || core.registered.has(source)) return stored;
+    const mailbox = sources.find((s) => s.source === source);
+    return mailbox?.status === "ready" ? stored : "unavailable";
   };
-  /**
-   * Tells the task lists when a new read of the sources changes how a follow
-   * shows, so a client never works out from the connector list whether a
-   * follow is delivered.
-   */
-  const tellIfFollowsChanged = async (before: SourcesRead | null, after: SourcesRead) => {
-    const follows = await readStored().then(followsIn, () => []);
-    const changed = follows.some((follow) => {
-      const was = followShownWith(before, follow);
-      const is = followShownWith(after, follow);
-      return was.label !== is.label || was.state !== is.state;
-    });
-    if (changed) store.tellChanged();
-  };
+  // Tells the task lists when a new read changes a follow's state, so a client
+  // never works out from the connector list whether a follow is delivered.
   watchSources.onRead((before, after) => {
-    void tellIfFollowsChanged(before, after).catch((error: unknown) =>
-      log.warn("follow change check failed", { error: messageOf(error) }),
-    );
+    void readStored()
+      .then((stored) => {
+        const changed = followsIn(stored).some(
+          (follow) => stateWith(before, follow) !== stateWith(after, follow),
+        );
+        if (changed) store.tellChanged();
+      })
+      .catch((error: unknown) =>
+        log.warn("follow change check failed", { error: messageOf(error) }),
+      );
   });
 
   /** A chat a follow reports to, a live Concierge chat or a chat on a connection, or null. */
@@ -496,263 +406,58 @@ export function startServiceFollows(
     return storedChatId(mainChatIdOf(owner));
   };
 
-  /** Follow routines made before they kept no payload stop keeping it. */
-  const keepNoPayloads = async () => {
-    for (const routine of await deps.routines.listRoutines()) {
-      if (!routine.key?.startsWith(FOLLOW_KEY_PREFIX) || routine.keepTriggerPayload === false) {
-        continue;
-      }
-      await deps.routines.update(routine.id, { keepTriggerPayload: false });
-      if (routine.enabled) await reactivate(routine.id);
-    }
-  };
-
-  const reactivate = async (id: string) => {
-    await deps.routineEngine.deactivate(id);
-    const row = await deps.routines.findById(id);
-    if (row?.enabled) await deps.routineEngine.activate(toRoutine(row));
-  };
-
-  const removeRoutine = async (id: string) => {
-    const result = await deps.routines.deleteIfNoActiveRuns(id);
-    if (result.status === "active-runs") {
-      // A run is in flight; turn it off now, so it is gone for every later event.
-      await deps.routines.update(id, { enabled: false });
-    }
-    await deps.routineEngine.deactivate(id);
-  };
-
-  /** Follows of a collected source have no routines. Removes the ones made before it was collected. */
-  const removeCollectedRoutines = async (source: WatchSource) => {
-    for (const routine of await deps.routines.listRoutines()) {
-      if (routine.key?.startsWith(FOLLOW_KEY_PREFIX + source.source + ":"))
-        await removeRoutine(routine.id);
-    }
-  };
-
   /**
-   * Makes a target's routines match the kinds its follows have on: one per raw
-   * event any of them listens on. Two people following one target share its
-   * routines, and the event action hands each event to each follow.
+   * Moves the follows of Composio's Gmail to Rome's own, keeping each follow's
+   * chat, owner and words. They wait until Gmail reads an account, which they
+   * then follow. An owner who follows Gmail already keeps that follow alone.
    */
-  const syncRoutines = async (
-    source: WatchSource,
-    target: string,
-    follows: readonly Pick<Follow, "setting">[],
-  ) => {
-    if (collected(source)) return;
-    const listened = new Set(follows.flatMap((f) => kindsOn(source, f.setting)));
-    const wanted = new Map<string, WatchTrigger>();
-    for (const kind of source.kinds) {
-      if (!listened.has(kind.kind)) continue;
-      for (const trigger of kind.triggers) {
-        const filter = trigger.filter?.map((c) => ({
-          field: c.field,
-          equals: c.equals.replaceAll("{target}", target),
-        }));
-        wanted.set(trigger.eventName, {
-          eventName: trigger.eventName,
-          ...(filter ? { filter } : {}),
-        });
-      }
-    }
-    const prefix = `${FOLLOW_KEY_PREFIX}${source.source}:${target}:`;
-    for (const routine of await deps.routines.listRoutines()) {
-      if (!routine.key?.startsWith(prefix)) continue;
-      if (!wanted.has(routine.key.slice(prefix.length))) await removeRoutine(routine.id);
-    }
-    for (const trigger of wanted.values()) {
-      const key = routineKey(source.source, target, trigger.eventName);
-      const args = { source: source.source, target, eventName: trigger.eventName };
-      const routineTrigger = { type: "event-bus" as const, ...trigger };
-      const existing = await deps.routines.findByKey(key);
-      let id: string;
-      if (existing) {
-        id = existing.id;
-        await deps.routines.update(id, {
-          args,
-          trigger: routineTrigger,
-          enabled: true,
-          keepTriggerPayload: false,
-        });
-      } else {
-        // An event's payload (a whole mail, say) stays out of the run history.
-        id = await deps.routines.create({
-          name: `Follow ${target} (${source.label})`,
-          key,
-          // Shared by every owner who follows the target.
-          chatId: null,
-          trigger: routineTrigger,
-          actionName: CONCIERGE_FOLLOW_ACTION,
-          args,
-          keepTriggerPayload: false,
-          // One watcher serves every owner who follows this target, so it
-          // acts for no one person. What it finds goes to each owner's own
-          // Concierge chat, which is private to them.
-          createdBy: { kind: "anonymous" },
-        });
-      }
-      await reactivate(id);
-    }
-  };
-
-  /** A follow with these kinds on and these option values, and what they say to triage. */
-  const withChoices = (
-    source: WatchSource,
-    { off: _off, service, ...setting }: FollowSetting,
-    kinds: string[],
-    options: Record<string, unknown>,
-  ): FollowSetting => {
-    const state = kinds.length === 0 ? { off: true as const } : {};
-    if (collected(source)) return { ...setting, ...state };
-    const labels = source.kinds.filter((k) => kinds.includes(k.kind)).map((k) => k.label);
-    return {
-      ...setting,
-      ...state,
-      guidance: [`Kinds: ${labels.join(", ")}`, ...renderOptions(source.options, options)],
-      service: { account: service?.account ?? source.account ?? "", kinds, options },
-    };
-  };
-
-  /**
-   * Moves the follows of a source that is gone to the source that names it in
-   * `replaces`, keeping each follow's chat, owner and preference, and the kinds
-   * and options the new source has. A source with no target follows the
-   * account it reads now, so its follows wait until it names one, the moved
-   * follow takes that account, and an owner keeps one follow of it: one they
-   * already have stays as it is. A collected source keeps no options, so the
-   * ones chosen go into the person's words. The
-   * new routines are made before anything is stored, so a failure leaves the
-   * follows where they were for the next check to move again. The periodic
-   * check then subscribes at the source.
-   */
-  const moveReplacedFollows = async (sources: WatchSource[]) => {
+  const moveComposioGmail = async () => {
+    const account = watchSources.last()?.find((s) => s.source === "google")?.account;
+    if (!account) return;
     const stored = await readStored();
-    const moved: { from: Follow; source: WatchSource; target: string }[] = [];
+    const old = followsIn(stored).filter((follow) => follow.source === COMPOSIO_GMAIL);
+    if (old.length === 0) return;
     let next = stored;
-    for (const old of followsIn(stored)) {
-      if (core.registered.has(old.source) || sources.some((s) => s.source === old.source)) continue;
-      const source = sources.find((s) => replacedBy(s).includes(old.source));
-      // Until it reads an account, a source with no target cannot say which one to follow.
-      if (!source || (source.target === null && !source.account)) continue;
-      const target = source.target === null ? (source.account ?? "") : old.target;
-      const { owner, setting } = old;
-      const key = keyOf(source, target);
-      const taken = next.follows[owner]?.[key];
-      const kept = taken !== undefined && !taken.ended;
-      const changes = [{ owner, key: old.key, setting: null as FollowSetting | null }];
-      if (!kept) {
-        const kinds = kindsOn(source, setting).filter((kind) =>
-          source.kinds.some((k) => k.kind === kind),
-        );
-        const options = Object.fromEntries(
-          Object.entries(setting.service?.options ?? {}).filter(([name]) =>
-            source.options.some((option) => option.key === name),
-          ),
-        );
-        const chosen = source.options.filter(
-          (option) =>
-            JSON.stringify(optionValue(option, options[option.key])) !==
-            JSON.stringify(option.default),
-        );
-        changes.push({
-          owner,
-          key,
-          setting: withChoices(
-            source,
-            {
-              ...setting,
-              target,
-              ...(source.target === null && setting.service
-                ? { service: { ...setting.service, account: target } }
-                : {}),
-              ...(collected(source)
-                ? {
-                    preference:
-                      [setting.preference, ...renderOptions(chosen, options)]
-                        .filter(Boolean)
-                        .join("\n") || null,
-                    guidance: renderOptions(
-                      source.options.filter((option) => !chosen.includes(option)),
-                      {},
-                    ),
-                  }
-                : {}),
-            },
-            kinds,
-            options,
-          ),
-        });
-      }
-      next = withChanges(next, changes);
-      moved.push({ from: old, source, target });
-      log.info("follow moved to the source that replaced its own", {
-        from: old.source,
-        to: source.source,
-        target,
-        kept,
-      });
-    }
-    if (moved.length === 0) return;
-    for (const { source, target } of moved) {
-      await syncRoutines(source, target, followsAt(next, source.source, target));
+    for (const { owner, key, setting } of old) {
+      const taken = next.follows[owner]?.google;
+      const { service: kept, guidance: _, ...rest } = setting;
+      next = withChanges(next, [
+        { owner, key, setting: null },
+        ...(taken && !taken.ended
+          ? []
+          : [
+              {
+                owner,
+                key: "google",
+                setting: {
+                  ...rest,
+                  ...wordsOfMailOptions(setting.preference, kept?.options ?? {}),
+                  target: account,
+                },
+              },
+            ]),
+      ]);
     }
     await writeStored(next);
-    // The old routines go last: one left behind finds no follow and does nothing.
-    for (const { from } of moved) await removeRoutinesOf(from.source, from.target);
-  };
-
-  /** Says each follow's choices to triage as its service names them now. */
-  const refreshGuidance = async (sources: WatchSource[]) => {
-    const stored = await readStored();
-    const changes = followsIn(stored).flatMap(({ owner, key, source: name, setting }) => {
-      const source = sources.find((s) => s.source === name);
-      if (!source || !setting.service || collected(source)) return [];
-      const next = withChoices(source, setting, setting.service.kinds, setting.service.options);
-      return JSON.stringify(next.guidance) === JSON.stringify(setting.guidance)
-        ? []
-        : [{ owner, key, setting: next }];
-    });
-    if (changes.length > 0) await writeStored(withChanges(stored, changes));
-  };
-
-  /** The follows of one target at a source, whoever's they are: they share its routines. */
-  const followsAt = (stored: StoredFollowing, source: string, target: string) =>
-    followsIn(stored).filter((f) => f.source === source && f.target === target);
-
-  /** Removes a target's routines. One left behind finds no follow and does nothing. */
-  const removeRoutinesOf = async (source: string, target: string): Promise<boolean> => {
-    let removed = false;
-    for (const routine of await deps.routines.listRoutines()) {
-      if (!routine.key?.startsWith(`${FOLLOW_KEY_PREFIX}${source}:${target}:`)) continue;
-      try {
-        await removeRoutine(routine.id);
-        removed = true;
-      } catch (error) {
-        log.warn("follow routine not removed", { key: routine.key, error: messageOf(error) });
-      }
-    }
-    return removed;
+    log.info("follows of Composio's Gmail moved", { follows: old.length });
   };
 
   /**
-   * Ends the follows of each source a provider retired, with their routines,
-   * and tells each owner once per chat they reported to. A source only
-   * missing from the list is never retired: a provider that failed to answer
-   * lists none. One a provider lists again is followed as before.
+   * Ends the follows of services that can no longer be followed, and tells
+   * each owner once per chat they reported to. Only such a follow kept what
+   * its `service` took.
    */
-  const retireFollows = async (read: SourcesRead) => {
-    const retiredOf = (follow: Follow) =>
-      read.watch.some((s) => s.source === follow.source)
-        ? undefined
-        : read.retired.find((r) => r.source === follow.source);
+  const endRetiredFollows = async () => {
     const stored = await readStored();
     const ending = followsIn(stored).filter(
-      (follow) => !core.registered.has(follow.source) && retiredOf(follow),
+      ({ source, setting }) =>
+        setting.service &&
+        source !== COMPOSIO_GMAIL &&
+        !watchSources.labels.has(source) &&
+        !core.registered.has(source),
     );
     if (ending.length === 0) return;
-    // An ended follow still says where the items it already kept go. Stored
-    // first: a routine left behind finds no follow and does nothing.
+    // An ended follow still says where the items it already kept go.
     await writeStored(
       withChanges(
         stored,
@@ -763,7 +468,6 @@ export function startServiceFollows(
         })),
       ),
     );
-    for (const follow of ending) await removeRoutinesOf(follow.source, follow.target);
     // One notice per owner and chat the follows reported to.
     const notices = new Map<
       string,
@@ -778,7 +482,7 @@ export function startServiceFollows(
         ended: [],
         sources: new Set(),
       };
-      const label = retiredOf(follow)?.label ?? follow.source;
+      const label = labelOf(follow.source);
       // A source that follows the connected account names no target of its own.
       notice.ended.push(
         target && target !== setting.service?.account ? `${label} ${target}` : label,
@@ -803,37 +507,18 @@ export function startServiceFollows(
   };
 
   const toDto = (
-    raw: WatchSource,
+    source: WatchSource,
     setting: FollowSetting,
     chat: ConciergeChatRef,
-  ): ConciergeFollowDto => {
-    const source = offered(raw);
-    const options: Record<string, string | boolean | string[]> = {};
-    for (const option of source.options) {
-      options[option.key] = optionValue(option, setting.service?.options[option.key]);
-    }
-    const on = kindsOn(source, setting);
-    const kinds = source.kinds.map((k) => ({ kind: k.kind, on: on.includes(k.kind) }));
-    // A kind on whose subscription at the source is missing gets no events, whatever the source's status.
-    const undelivered = source.kinds.filter(
-      (k) => on.includes(k.kind) && source.undelivered?.kinds.includes(k.kind),
-    );
-    const ready = source.status === "ready" && undelivered.length === 0;
-    return {
-      target: setting.target ?? "",
-      state: !ready ? "unavailable" : kinds.some((k) => k.on) ? "active" : "off",
-      ...(source.status === "ready" && undelivered.length > 0 && source.undelivered
-        ? {
-            reason: `${undelivered.map((k) => k.label).join(", ")}: ${source.undelivered.reason}`,
-          }
-        : {}),
-      kinds,
-      options,
-      preference: setting.preference,
-      delivery: { now: setting.now, digest: setting.digest },
-      chat,
-    };
-  };
+  ): ConciergeFollowDto => ({
+    target: setting.target ?? "",
+    state: source.status !== "ready" ? "unavailable" : setting.off ? "off" : "active",
+    kinds: [{ kind: NEW_MAIL.kind, on: !setting.off }],
+    options: {},
+    preference: setting.preference,
+    delivery: { now: setting.now, digest: setting.digest },
+    chat,
+  });
 
   /** A setting with the preference and delivery a change gives, checked. */
   const applyWishes = (before: FollowSetting, change: ConciergeFollowChange): FollowSetting => {
@@ -869,58 +554,35 @@ export function startServiceFollows(
     return next;
   };
 
-  /** Applies a change to a follow with `kindsBefore` on, checked against its source. */
+  /** Applies a change to a mailbox's follow. Its one kind says whether it is on. */
   const applyChange = (
-    raw: WatchSource,
+    { source }: WatchSource,
     before: FollowSetting,
-    kindsBefore: string[],
     change: ConciergeFollowChange,
   ): FollowSetting => {
-    const source = offered(raw);
-    let kinds = [...kindsBefore];
-    const options = { ...before.service?.options };
-    if (change.options) Object.assign(options, validateOptions(source, change.options));
-    // An option that a kind requires turns the kind on with it, unless the change says otherwise.
-    for (const kind of source.kinds) {
-      const requires = kind.requires;
-      if (!requires || change.options?.[requires.option] !== requires.value) continue;
-      if (change.kinds?.[kind.kind] === undefined && !kinds.includes(kind.kind)) {
-        kinds.push(kind.kind);
-      }
+    const [option] = Object.keys(change.options ?? {});
+    if (option) {
+      throw new Error(`${source} has no option "${option}". Say it in preference.`);
     }
     for (const [kind, on] of Object.entries(change.kinds ?? {})) {
-      if (!source.kinds.some((k) => k.kind === kind)) {
-        const names = source.kinds.map((k) => k.kind).join(", ");
-        throw new Error(`${source.source} has no kind "${kind}". Its kinds: ${names}.`);
+      if (kind !== NEW_MAIL.kind) {
+        throw new Error(`${source} has no kind "${kind}". Its kinds: ${NEW_MAIL.kind}.`);
       }
       if (typeof on !== "boolean") throw new Error(`kinds.${kind} must be true or false`);
-      kinds = on ? [...new Set([...kinds, kind])] : kinds.filter((k) => k !== kind);
     }
-    // A kind that needs an option value the follow does not have is off.
-    kinds = kinds.filter((kind) => {
-      const requires = source.kinds.find((k) => k.kind === kind)?.requires;
-      if (!requires) return true;
-      const option = source.options.find((o) => o.key === requires.option);
-      return option ? optionValue(option, options[requires.option]) === requires.value : false;
-    });
-    return withChoices(raw, applyWishes(before, change), kinds, options);
+    const { off, ...next } = applyWishes(before, change);
+    return (change.kinds?.[NEW_MAIL.kind] ?? !off) ? next : { ...next, off: true };
   };
 
-  const ensure = async (
-    provider: WatchProvider,
-    source: string,
-    target: string,
-    kinds: string[],
-    dryRun: boolean,
-  ) => {
-    if (kinds.length === 0) return;
-    const outcome = await run(provider, "ensure", { source, target, kinds, dryRun });
-    if (outcome.status !== "ok") throw new Error(failure("ensure", outcome));
+  /** Starts the mailbox's watch, or with `dryRun` only checks that it could. */
+  const ensure = async (source: WatchSource, dryRun: boolean) => {
+    const answer = await source.ensure(dryRun);
+    if (!answer.ok) throw new Error(answer.error);
   };
 
   const ownSource = async (source: string, setting: FollowSetting): Promise<OwnSource> => ({
     source,
-    label: core.registered.get(source) ?? source,
+    label: labelOf(source),
     on: !setting.off,
     now: setting.now,
     digest: setting.digest,
@@ -964,7 +626,8 @@ export function startServiceFollows(
 
   const unserialized = {
     async list(owner = GUARDIAN_OWNER): Promise<ConciergeConnectorsResponse> {
-      const [{ services, watch }, stored, connections, rules] = await Promise.all([
+      const [services, sources, stored, connections, rules] = await Promise.all([
+        composio.list(),
         watchSources.read(true),
         readStored(),
         deps.connections(),
@@ -980,20 +643,13 @@ export function startServiceFollows(
         connectors: mergeConnectors({
           connections,
           services,
-          watch: watch.map(offered).map(({ provider: _provider, source: _source, ...section }) => ({
-            ...section,
-            kinds: section.kinds.map(({ triggers: _triggers, ...kind }) => kind),
-          })),
-          followsOf: (service) => {
-            const source = watch.find((s) => s.source === service);
-            return source
-              ? mine
-                  .filter((f) => f.source === service)
-                  .map(({ setting }) =>
-                    toDto(source, setting, chats.get(setting.chat ?? "") as ConciergeChatRef),
-                  )
-              : [];
-          },
+          sources,
+          followsOf: (source) =>
+            mine
+              .filter((f) => f.source === source.source)
+              .map(({ setting }) =>
+                toDto(source, setting, chats.get(setting.chat ?? "") as ConciergeChatRef),
+              ),
         }),
         rules,
       };
@@ -1002,114 +658,87 @@ export function startServiceFollows(
     async follow(change: ConciergeFollowChange, owner = GUARDIAN_OWNER) {
       if (core.registered.has(change.source)) return changeOwn(change, owner, true);
       const source = await sourceOf(change.source, true);
-      if (source.status !== "ready") {
+      if (source.status !== "ready" || !source.account) {
         throw new Error(
           `${source.label} cannot be followed now: ${source.statusReason ?? source.status}`,
         );
       }
-      const account = source.account ?? "";
-      let target = change.target?.trim() ?? "";
-      if (source.target) {
-        if (!target) {
-          throw new Error(
-            `${source.label} needs a target: ${source.target.format}, for example ${source.target.example}.`,
-          );
-        }
-      } else {
+      const target = source.account;
+      const asked = change.target?.trim();
+      if (asked && asked.toLowerCase() !== target.toLowerCase()) {
         // The connected account itself; naming another one is a mistake to say out loud.
-        if (target && target.toLowerCase() !== account.toLowerCase()) {
-          throw new Error(
-            `${source.label} follows the account connected to Rome, ${account}, not ${target}. Leave target out.`,
-          );
-        }
-        target = account;
+        throw new Error(
+          `${source.label} follows the account connected to Rome, ${target}, not ${asked}. Leave target out.`,
+        );
       }
       const stored = await readStored();
-      const mine = followsOf(stored, owner);
-      // A source with no target has one follow, which moves to the account connected now.
+      const mine = followsOf(stored, owner).filter((f) => f.source === source.source);
+      // A mailbox has one follow, which moves to the account connected now.
       const existing =
-        mine.find((f) => f.source === source.source && f.target === target) ??
-        mine.find((f) => f.key === keyOf(source, target)) ??
+        mine.find((f) => f.target === target) ??
+        mine.find((f) => f.key === source.source) ??
         // A mailbox followed beside another kept its address as its key.
-        mine.find((f) => f.source === source.source && !f.setting.service && !source.target);
+        mine[0];
       const base: FollowSetting = existing?.setting ?? {
         now: true,
         digest: true,
         preference: null,
-        guidance: renderOptions(source.options, {}),
+        guidance: MAIL_GUIDANCE,
         chat: await chatForNewFollow(change.chatId, owner),
         createdAt: Date.now(),
       };
-      const kindsBefore = existing
-        ? kindsOn(source, base)
-        : source.kinds.filter((k) => k.default).map((k) => k.kind);
       const next = keepMovedFrom(base, {
-        ...applyChange(source, base, kindsBefore, change),
+        ...applyChange(source, base, change),
         target,
         // One that exists moves only when the change names a chat.
         ...(existing && change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
       });
-      if (next.service) next.service.account = account;
-      const kinds = kindsOn(source, next);
-      // Check first, so a refusal (no admin rights for a webhook) leaves nothing behind.
-      await ensure(source.provider, source.source, target, kinds, true);
-      await ensure(source.provider, source.source, target, kinds, false);
-      watchSources.markArmed(source, kinds);
-      const written = withChanges(stored, [
-        // The one the account before left ended, when this goes back to that account.
-        { owner, key: `${source.source}:${target}`, setting: null },
-        // What the account before is still owed goes where its follow said.
-        ...(existing && existing.target !== target
-          ? [
-              {
-                owner,
-                key: `${source.source}:${existing.target}`,
-                setting: { ...existing.setting, ended: true as const },
-              },
-            ]
-          : []),
-        {
-          owner,
-          key: existing?.target === target ? existing.key : keyOf(source, target),
-          setting: next,
-        },
-      ]);
-      await syncRoutines(source, target, followsAt(written, source.source, target));
-      await writeStored(written);
-      if (existing && existing.target !== target)
-        await syncRoutines(
-          source,
-          existing.target,
-          followsAt(written, source.source, existing.target),
-        );
-      return toDto(withArmed(source, kinds), next, await chatRefOf(next.chat, owner));
+      if (!next.off) {
+        // Check first, so a refusal leaves nothing behind.
+        await ensure(source, true);
+        await ensure(source, false);
+      }
+      await writeStored(
+        withChanges(stored, [
+          // The one the account before left ended, when this goes back to that account.
+          { owner, key: `${source.source}:${target}`, setting: null },
+          // What the account before is still owed goes where its follow said.
+          ...(existing && existing.target !== target
+            ? [
+                {
+                  owner,
+                  key: `${source.source}:${existing.target}`,
+                  setting: { ...existing.setting, ended: true as const },
+                },
+              ]
+            : []),
+          {
+            owner,
+            key: existing?.target === target ? existing.key : source.source,
+            setting: next,
+          },
+        ]),
+      );
+      return toDto(source, next, await chatRefOf(next.chat, owner));
     },
 
     async configure(change: ConciergeFollowChange, owner = GUARDIAN_OWNER) {
       if (core.registered.has(change.source)) return changeOwn(change, owner);
       const source = await sourceOf(change.source);
       const stored = await readStored();
-      const target = change.target?.trim() || (source.target ? "" : (source.account ?? ""));
-      const existing = followsAt(stored, source.source, target).find((f) => f.owner === owner);
+      const target = change.target?.trim() || (source.account ?? "");
+      const existing = followsOf(stored, owner).find(
+        (f) => f.source === source.source && f.target === target,
+      );
       if (!existing) return null;
-      const before = kindsOn(source, existing.setting);
-      const next = keepMovedFrom(existing.setting, {
-        ...applyChange(source, existing.setting, before, change),
+      const before = existing.setting;
+      const next = keepMovedFrom(before, {
+        ...applyChange(source, before, change),
         ...(change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
       });
-      const added = kindsOn(source, next).filter((k) => !before.includes(k));
-      if (added.length > 0 && source.status === "ready") {
-        await ensure(source.provider, source.source, target, added, false);
-        watchSources.markArmed(source, added);
-      }
-      const written = withChanges(stored, [{ owner, key: existing.key, setting: next }]);
-      await syncRoutines(source, target, followsAt(written, source.source, target));
-      await writeStored(written);
-      return toDto(
-        withArmed(source, source.status === "ready" ? added : []),
-        next,
-        await chatRefOf(next.chat, owner),
-      );
+      if (before.off && !next.off && source.status === "ready") await ensure(source, false);
+      await writeStored(withChanges(stored, [{ owner, key: existing.key, setting: next }]));
+      return toDto(source, next, await chatRefOf(next.chat, owner));
     },
 
     async unfollow(sourceName: string, rawTarget: string, owner = GUARDIAN_OWNER) {
@@ -1125,14 +754,14 @@ export function startServiceFollows(
       const mailboxes = mine.filter((f) => !f.setting.service);
       const account =
         !target && mailboxes.length > 1
-          ? (await readSources().catch(() => [])).find((s) => s.source === sourceName)?.account
+          ? (await watchSources.read().catch(() => [])).find((s) => s.source === sourceName)
+              ?.account
           : null;
       const existing = target
         ? mine.find((f) => f.target === target)
         : (mailboxes.find((f) => account && f.target === account) ??
           mine.find((f) => f.key === sourceName) ??
           mailboxes[0]);
-      const followed = existing?.target ?? target;
       // What an ended follow kept is delivered no more either.
       const ended = Object.entries(stored.follows[owner] ?? {}).filter(
         ([key, setting]) =>
@@ -1141,91 +770,29 @@ export function startServiceFollows(
           (!target || setting.target === target),
       );
       const gone = [...(existing ? [existing.key] : []), ...ended.map(([key]) => key)];
-      const left = withChanges(
-        stored,
-        gone.map((key) => ({ owner, key, setting: null })),
+      if (gone.length === 0) return { removed: false };
+      await writeStored(
+        withChanges(
+          stored,
+          gone.map((key) => ({ owner, key, setting: null })),
+        ),
       );
-      // Another person's follow of the same target keeps the routines it needs.
-      const others = followsAt(left, sourceName, followed);
-      let removed = gone.length > 0;
-      if (others.length > 0) {
-        const source = (await readSources().catch(() => [])).find((s) => s.source === sourceName);
-        if (source) await syncRoutines(source, followed, others);
-      } else if (await removeRoutinesOf(sourceName, followed)) {
-        removed = true;
-      }
-      if (gone.length > 0) await writeStored(left);
-      if (existing) {
-        // Nothing is released yet; the connector answers so (rome-os/rome#1658).
-        const provider = (await readSources().catch(() => [])).find(
-          (s) => s.source === sourceName,
-        )?.provider;
-        if (provider && others.length === 0) {
-          await run(provider, "release", {
-            source: sourceName,
-            target: followed,
-            consumer: CONSUMER,
-          }).catch(() => undefined);
-        }
-      }
-      return { removed };
+      return { removed: true };
     },
   };
 
-  /** These follows with each source's label. One that cannot be read now is named by its id. */
-  const labelled = async (follows: Follow[]) => {
-    if (follows.length === 0) return [];
-    const sources = await readSources().catch(() => [] as WatchSource[]);
-    return follows.map(({ source, target }) => ({
-      source,
-      label:
-        core.registered.get(source) ?? sources.find((s) => s.source === source)?.label ?? source,
-      target,
-    }));
-  };
+  const labelled = (follows: Follow[]) =>
+    follows.map(({ source, target }) => ({ source, label: labelOf(source), target }));
 
-  const reconcile = async (read: SourcesRead) => {
-    await keepNoPayloads();
-    const sources = read.watch;
-    for (const source of sources.filter(collected)) {
+  const refresh = async () => {
+    await watchSources.read(true);
+    for (const upgrade of [endRetiredFollows, moveComposioGmail]) {
+      // One that fails leaves the follows as they were, for the next refresh.
       await store
-        .exclusive(() => removeCollectedRoutines(source))
+        .exclusive(upgrade)
         .catch((error: unknown) =>
-          log.warn("old follow routines not removed", { error: messageOf(error) }),
+          log.warn("follows of an older version not taken up", { error: messageOf(error) }),
         );
-    }
-    await store
-      .exclusive(() => retireFollows(read))
-      .catch((error: unknown) =>
-        log.warn("retired follows not ended", { error: messageOf(error) }),
-      );
-    // A failed move leaves the follows where they were; the rest still runs.
-    await store
-      .exclusive(() => moveReplacedFollows(sources))
-      .catch((error: unknown) =>
-        log.warn("follows not moved to the source that replaced theirs", {
-          error: messageOf(error),
-        }),
-      );
-    await store
-      .exclusive(() => refreshGuidance(sources))
-      .catch((error: unknown) =>
-        log.warn("follow guidance not refreshed", { error: messageOf(error) }),
-      );
-    for (const { source: name, target, setting } of followsIn(await readStored())) {
-      const source = sources.find((s) => s.source === name);
-      // A collected source is watched, followed or not.
-      if (source?.status !== "ready" || collected(source)) continue;
-      const kinds = kindsOn(source, setting);
-      await ensure(source.provider, name, target, kinds, false).then(
-        () => watchSources.markArmed(source, kinds),
-        (error: unknown) =>
-          log.warn("follow subscription not restored", {
-            source: name,
-            target,
-            error: messageOf(error),
-          }),
-      );
     }
   };
 
@@ -1238,27 +805,17 @@ export function startServiceFollows(
     moveToMainChat: core.moveToMainChat,
     restoreToChat: core.restoreToChat,
     onChange: store.onChange,
-    connectedServices: watchSources.connectedServices,
+    connectedServices: composio.connected,
     list: unserialized.list,
     follow: (change, owner) => store.exclusive(() => unserialized.follow(change, owner)),
     configure: (change, owner) => store.exclusive(() => unserialized.configure(change, owner)),
     unfollow: (source, target, owner) =>
       store.exclusive(() => unserialized.unfollow(source, target, owner)),
     async sourceStatus(name) {
-      const source = (await readSources(true)).find((s) => s.source === name);
+      const source = (await watchSources.read(true)).find((s) => s.source === name);
       if (!source) return "none";
       if (source.status !== "ready") return "waiting";
-      // Ready once a follow could subscribe there now: the check a follow
-      // runs first, such as whether the mailbox's notifications can start.
-      // A source that needs a target cannot be asked without one.
-      if (source.target !== null) return "ready";
-      const outcome = await run(source.provider, "ensure", {
-        source: source.source,
-        target: source.account ?? "",
-        kinds: source.kinds.filter((k) => k.default).map((k) => k.kind),
-        dryRun: true,
-      }).catch((error: unknown) => ({ status: "error", error: messageOf(error) }));
-      return outcome.status === "ok" ? "ready" : "waiting";
+      return (await source.ensure(true)).ok ? "ready" : "waiting";
     },
 
     async ownSources(owner) {
@@ -1271,8 +828,6 @@ export function startServiceFollows(
       );
     },
 
-    // Read outside the write queue: the labels may ask the providers, and a
-    // slow one must not hold up an archive, unarchive or delete behind it.
     followsOfChat: async (chatId, owner) =>
       labelled(followsOf(await readStored(), owner).filter((f) => f.setting.chat === chatId)),
     followsMovedFrom: async (chatId, mainChat, owner) =>
@@ -1283,108 +838,49 @@ export function startServiceFollows(
       ),
 
     async followsIn(chatId, owner) {
-      // The panel answers at once from the sources read last: asking the
-      // providers costs a round trip to each service. When that read is
-      // stale it starts another, and tells the list if a follow shows otherwise.
+      // The panel answers at once from the mailboxes read last: asking them
+      // costs a round trip to each service. When that read is stale it starts
+      // another, and tells the list if a follow shows otherwise.
       const stored = await readStored();
       const items: TaskListFollowItem[] = [];
       for (const follow of followsOf(stored, owner)) {
         const { chat, createdAt } = follow.setting;
         if ((await chatRefOf(chat, owner)).id !== chatId) continue;
-        const { label, state } = followShownWith(watchSources.last(), follow);
         items.push({
           kind: "follow",
           source: follow.source,
-          label,
+          label: labelOf(follow.source),
           target: follow.target,
-          state,
+          state: stateWith(watchSources.last(), follow),
           digestTimes: [],
           nextAt: null,
           ...(createdAt !== undefined ? { createdAt } : {}),
         });
       }
-      // A chat with no follows shows nothing the sources decide.
+      // A chat with no follows shows nothing the mailboxes decide.
       if (items.length > 0) watchSources.refreshIfStale();
       return items;
     },
   };
   service.attachFollowing(following);
 
-  deps.actions.register({
-    config: followingActionConfig(
-      CONCIERGE_FOLLOW_ACTION,
-      "Internal: hands an event from something the Concierge follows to its queue. Fired by its follow routines; not agent-callable.",
-      "write",
-    ),
-    execute: async (args) => {
-      const payload = args.__triggerPayload;
-      const { source, target, eventName } = args as Record<string, unknown>;
-      if (
-        typeof source !== "string" ||
-        typeof target !== "string" ||
-        typeof eventName !== "string" ||
-        !payload ||
-        typeof payload !== "object"
-      ) {
-        return {
-          status: "error",
-          error: "concierge_follow_event needs source, target, eventName and an event payload",
-        };
-      }
-      // Each person who follows the target hears it once, through their own follow.
-      const follows = followsAt(await readStored(), source, target);
-      if (follows.length === 0) return { status: "ok", data: { ignored: "not followed" } };
-      const watchedSource = (await readSources()).find((s) => s.source === source);
-      const provider = watchedSource?.provider;
-      if (!provider) return { status: "ok", data: { ignored: "no provider watches it now" } };
-      // A routine made before its source was collected.
-      if (collected(watchedSource)) {
-        return { status: "ok", data: { ignored: "it reaches its follows when collected" } };
-      }
-      const results: Record<string, string>[] = [];
-      for (const follow of follows) {
-        // The event itself (a whole mail, say) stays out of the execution record.
-        const outcome = await run(
-          provider,
-          "normalize",
-          {
-            source,
-            eventName,
-            payload,
-            account: follow.setting.service?.account ?? "",
-            kinds: kindsOn(watchedSource, follow.setting),
-          },
-          { omitFromRecord: ["payload"] },
-        );
-        if (outcome.status !== "ok") {
-          return { status: "error", error: failure("normalize", outcome) };
-        }
-        const normalized = outcome.data as
-          | { keep: false; reason: string }
-          | { keep: true; event: Record<string, unknown> }
-          | undefined;
-        if (!normalized?.keep) {
-          results.push({ ignored: normalized?.reason ?? "dropped" });
-          continue;
-        }
-        const item = itemOf(
-          normalized.event,
-          watchedSource,
-          follow.setting.service?.account ?? "",
-          target,
-        );
-        results.push(
-          (await core.send(source, [item], follow.owner)) > 0
-            ? { queued: String(normalized.event.kind) }
-            : { ignored: "already received" },
-        );
-      }
-      return { status: "ok", data: results.length === 1 ? results[0] : { results } };
-    },
-  });
   registerFollowingActions(deps.actions, following, callingChat, callingOwner);
 
-  return { reconcile };
+  const run = () =>
+    void refresh().catch((error: unknown) =>
+      log.warn("mailboxes not read", { error: messageOf(error) }),
+    );
+  const first = withoutSessionActor(() => setTimeout(run, UPGRADE_DELAY_MS));
+  const timer = withoutSessionActor(() => setInterval(run, UPGRADE_INTERVAL_MS));
+  first.unref?.();
+  timer.unref?.();
+  return {
+    refresh,
+    stop() {
+      clearTimeout(first);
+      clearInterval(timer);
+    },
+  };
 }
 
 function followingActionConfig(
@@ -1469,8 +965,7 @@ const CHANGE_SCHEMA_PROPERTIES = {
 
 /**
  * The four follow operations as actions. They run in main (the coordination
- * list in apps/actions/engine.ts); every call to the connector goes through
- * `run`, outside the action's own async context.
+ * list in apps/actions/engine.ts).
  */
 function registerFollowingActions(
   actions: { register(action: Action): void },
