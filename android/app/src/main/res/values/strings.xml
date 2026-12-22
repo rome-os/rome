@@ -346,7 +346,7 @@
     <string name="archive_chat_has">This chat will be archived. It has:</string>
     <string name="unarchive_chat_title">Unarchive “%1$s”?</string>
     <string name="unarchive_chat_moved">When this chat was archived, these follows moved to Chat:</string>
-    <string name="following_item">Following %1$s · %2$s</string>
+    <string name="following_item">Following %1$s</string>
     <string name="open_task_item">Open task: %1$s</string>
     <plurals name="and_more">
         <item quantity="one">and %d more</item>

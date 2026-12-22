@@ -1,8 +1,9 @@
-import type {
-  ActionConfig,
-  AppActionRuntimeDeps,
-  AppStartedEvent,
-  AppStartedHookDeps,
+import {
+  type ActionConfig,
+  ActionInvocationError,
+  type AppActionRuntimeDeps,
+  type AppStartedEvent,
+  type AppStartedHookDeps,
 } from "@rome-os/app-runtime";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { EventsRepo } from "../../api/events-repo.js";
@@ -45,7 +46,7 @@ describe("connector app-started hook", () => {
       log,
       runAction: async (name: string, args: { id: string }) => {
         if (name === "connector:connector_publish_owed") {
-          if (!on) throw new Error(`Action "${name}" not found`);
+          if (!on) throw new ActionInvocationError(name, "not_found", "no such action");
           return createAction(
             { name } as ActionConfig,
             { appContext } as unknown as AppActionRuntimeDeps,
@@ -92,6 +93,7 @@ describe("connector app-started hook", () => {
     on = false;
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(published).toEqual([]);
+    expect(rs.getTimerCount()).toBe(0);
     on = true;
     await start();
     expect(published).toEqual(["e1"]);

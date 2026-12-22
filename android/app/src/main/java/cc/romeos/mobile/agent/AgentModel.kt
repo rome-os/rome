@@ -92,11 +92,11 @@ enum class OutputType { Document, Spreadsheet, Page, Picture, Audio, Video, Code
 
 /** What a task list row is called. */
 object TaskRows {
-    /** A follow is named by what it follows; its service's name leads its line instead. */
+    /** A follow is named by what it follows, or by its service when that has no name, as iPhone Calendar's. */
     fun title(row: cc.romeos.mobile.net.TaskRow): String = when (row) {
         is cc.romeos.mobile.net.TaskRow.Task -> row.task.title
         is cc.romeos.mobile.net.TaskRow.Check -> row.check.name
-        is cc.romeos.mobile.net.TaskRow.Follow -> row.target
+        is cc.romeos.mobile.net.TaskRow.Follow -> row.target.ifEmpty { row.label }
         is cc.romeos.mobile.net.TaskRow.Routine -> row.name
     }
 }

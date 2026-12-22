@@ -521,6 +521,9 @@ struct ConciergeChatWork: Codable, Hashable, Sendable {
         /// The source's name, as the connectors list shows it.
         var label: String
         var target: String
+
+        /// "Gmail · me@example.com", or the source alone when it has no target, as iPhone Calendar.
+        var name: String { target.isEmpty ? label : "\(label) · \(target)" }
     }
 
     struct OpenTask: Codable, Hashable, Sendable {

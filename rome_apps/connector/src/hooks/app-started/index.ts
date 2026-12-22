@@ -14,7 +14,8 @@ const timers = globalThis as { [TIMER_KEY]?: ReturnType<typeof setInterval> };
  * publish the next one may be long in coming.
  *
  * It publishes through the app's own action. The timer outlives a disabled
- * app, whose actions are gone, so an owed event waits until the app is on.
+ * app, whose actions are gone. It stops then, and an owed event waits for the
+ * next start.
  */
 export function createHook({ appContext, logger }: AppStartedHookDeps): AppStartedHook {
   return {
@@ -25,6 +26,10 @@ export function createHook({ appContext, logger }: AppStartedHookDeps): AppStart
           if (await events.hasOwed(new Date()))
             await appContext.runAction("connector:connector_publish_owed", {});
         } catch (error) {
+          if ((error as { code?: unknown })?.code === "not_found") {
+            clearInterval(timers[TIMER_KEY]);
+            return;
+          }
           logger.warn("owed events not published", {
             error: error instanceof Error ? error.message : String(error),
           });
