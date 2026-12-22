@@ -7,6 +7,8 @@ import {
   readCachedChatMessages,
 } from "./chat-message-cache";
 
+const chat = (n: number) => ({ messages: [message(n)], pinnedModel: null });
+
 const message = (n: number) => ({
   id: `m-${n}`,
   sessionId: "chat",
@@ -26,21 +28,21 @@ describe("chat message cache", () => {
     const client = new QueryClient();
     for (let n = 0; n <= CACHED_CHATS; n += 1) {
       rs.advanceTimersByTime(1);
-      cacheChatMessages(client, `chat-${n}`, [message(n)]);
+      cacheChatMessages(client, `chat-${n}`, chat(n));
     }
 
     expect(readCachedChatMessages(client, "chat-0")).toBeUndefined();
-    expect(readCachedChatMessages(client, "chat-1")).toEqual([message(1)]);
-    expect(readCachedChatMessages(client, `chat-${CACHED_CHATS}`)).toEqual([message(CACHED_CHATS)]);
+    expect(readCachedChatMessages(client, "chat-1")).toEqual(chat(1));
+    expect(readCachedChatMessages(client, `chat-${CACHED_CHATS}`)).toEqual(chat(CACHED_CHATS));
   });
 
   it("keeps a chat however long it was closed, and forgets it on request", () => {
     rs.useFakeTimers();
     const client = new QueryClient();
-    cacheChatMessages(client, "chat", [message(1)]);
+    cacheChatMessages(client, "chat", chat(1));
 
     rs.advanceTimersByTime(24 * 60 * 60_000);
-    expect(readCachedChatMessages(client, "chat")).toEqual([message(1)]);
+    expect(readCachedChatMessages(client, "chat")).toEqual(chat(1));
 
     forgetCachedChatMessages(client, "chat");
     expect(readCachedChatMessages(client, "chat")).toBeUndefined();

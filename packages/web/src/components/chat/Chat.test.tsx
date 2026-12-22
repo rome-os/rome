@@ -64,6 +64,7 @@ import {
 let agentRoleLabel = enChat.roles.agent;
 const t = (key: string) => (key === "roles.agent" ? agentRoleLabel : key);
 const mockUseSessionIdentity = rs.hoisted(() => rs.fn());
+const mockReadSessionIdentity = rs.hoisted(() => rs.fn(async () => [null, []] as unknown));
 const appsPanel = rs.hoisted(() => ({ collapsed: true, setCollapsed: rs.fn() }));
 const mockUseChatTabStatus = rs.hoisted(() => rs.fn());
 const conciergeInsertText = rs.hoisted(() => rs.fn());
@@ -121,6 +122,7 @@ rs.mock("@/hooks/use-dashboard-identity", () => ({
 
 rs.mock("@/components/chat/use-session-identity", () => ({
   useSessionIdentity: mockUseSessionIdentity,
+  readSessionIdentity: mockReadSessionIdentity,
 }));
 
 // The activity and the task list are tested on their own; here only what the
@@ -1717,6 +1719,61 @@ describe("Chat history paging", () => {
       answerReopen({ messages: [userMessage(1), userMessage(3)], nextCursor: null }),
     );
     await waitFor(() => expect(shownKeys()).toEqual(["user-1", "user-3"]));
+  });
+
+  it("draws the pinned hint with the messages when a pinned chat opens again", async () => {
+    const identity = { sessionName: null, pinnedAgentMention: null, archivedAt: null };
+    const pinnedModel = {
+      by: "owner",
+      providerId: "anthropic",
+      selection: null,
+      model: "claude-opus-5-6",
+    };
+    let session1: Record<string, unknown> = { ...identity, pinnedModel };
+    mockUseSessionIdentity.mockImplementation((id: string) =>
+      id === "session-1" ? session1 : identity,
+    );
+    rs.mocked(listSessionMessagePage)
+      .mockResolvedValueOnce({ messages: [userMessage(1)], nextCursor: null })
+      .mockResolvedValueOnce({
+        messages: [{ ...userMessage(9), sessionId: "session-2" }],
+        nextCursor: null,
+      })
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const view = renderChat(<Chat key="first" sessionId="session-1" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-1"]));
+    switchTo(view, <Chat key="other" sessionId="session-2" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-9"]));
+    expect(screen.queryByTestId("pinned-model-hint")).toBeNull();
+
+    // The chat's own read has not answered yet.
+    session1 = { ...identity, loading: true, pinnedModel: null };
+    switchTo(view, <Chat key="again" sessionId="session-1" />);
+    expect(shownKeys()).toEqual(["user-1"]);
+    expect(screen.getByTestId("pinned-model-hint")).toBeTruthy();
+
+    // It follows the default by now: what the server says wins.
+    session1 = { ...identity, loading: false, pinnedModel: null };
+    switchTo(view, <Chat key="again" sessionId="session-1" />);
+    expect(screen.queryByTestId("pinned-model-hint")).toBeNull();
+  });
+
+  it("holds a first opening's messages until the chat's own read settles, failed or not", async () => {
+    let failRead!: (error: Error) => void;
+    mockReadSessionIdentity.mockImplementationOnce(
+      () => new Promise((_, reject) => (failRead = reject)),
+    );
+    rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
+      messages: [userMessage(1)],
+      nextCursor: null,
+    });
+    renderChat(<Chat sessionId="session-1" />);
+    await act(async () => {});
+    expect(listSessionMessagePage).toHaveBeenCalledTimes(1);
+    expect(screen.queryAllByTestId("user-row")).toEqual([]);
+
+    await act(async () => failRead(new Error("offline")));
+    await waitFor(() => expect(shownKeys()).toEqual(["user-1"]));
   });
 
   it("replaces the cached messages, older pages too, with the newest page and its cursor", async () => {
@@ -4303,7 +4360,10 @@ describe("Chat Concierge jump to a message", () => {
 
     it("waits for the newest page when the chat opens on cached messages without the match", async () => {
       const client = queries();
-      cacheChatMessages(client, "concierge", [message(1), message(2)]);
+      cacheChatMessages(client, "concierge", {
+        messages: [message(1), message(2)],
+        pinnedModel: null,
+      });
       let answer!: (page: { messages: ReturnType<typeof message>[]; nextCursor: null }) => void;
       rs.mocked(listSessionMessagePage).mockImplementationOnce(
         () => new Promise((resolve) => (answer = resolve)),

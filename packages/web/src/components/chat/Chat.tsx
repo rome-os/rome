@@ -66,7 +66,7 @@ import { modelDisplayName } from "@/lib/model-display";
 import { senderFromIdentity } from "@/components/chat/SenderAvatar";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { PinnedModelHint } from "@/components/chat/PinnedModelHint";
-import { useSessionIdentity } from "@/components/chat/use-session-identity";
+import { readSessionIdentity, useSessionIdentity } from "@/components/chat/use-session-identity";
 import { TaskChatContext } from "@/components/chat/task-chat";
 import { TaskLinksScope } from "@/components/chat/task-link/task-links";
 import {
@@ -635,13 +635,13 @@ export function Chat({
   const mainSessionId = sessionId || createdSessionId;
   const mainSessionIdRef = useRef(mainSessionId);
   const queryClient = useQueryClient();
-  // What this chat had loaded when it was last closed. It draws at once, and
-  // the newest page read on open takes its place.
+  // What this chat drew when it was last closed. It draws at once, and what is
+  // read on open takes its place.
   const [cachedAtOpen] = useState(() =>
     sessionId ? readCachedChatMessages(queryClient, sessionId) : undefined,
   );
   const [messages, setMessages] = useState<Map<string, ChatMessage[]>>(() =>
-    sessionId && cachedAtOpen ? new Map([[sessionId, cachedAtOpen]]) : new Map(),
+    sessionId && cachedAtOpen ? new Map([[sessionId, cachedAtOpen.messages]]) : new Map(),
   );
   // Whether the newest page has come from the server, rather than only the
   // cached messages drawn while it was on its way.
@@ -920,12 +920,25 @@ export function Chat({
     pinned: isAtBottom,
     setMessages,
   });
-  // On close, the chat keeps what it loaded for its next opening.
+  // The pin the transcript's last row names. An archived chat names none.
+  // Until the chat is read it is the one the row named at the last close, so
+  // the row draws with the cached messages instead of after them.
+  const shownPin = sessionLoading
+    ? (cachedAtOpen?.pinnedModel ?? null)
+    : isArchived
+      ? null
+      : (pinnedModel ?? null);
+  const shownPinRef = useRef(shownPin);
+  shownPinRef.current = shownPin;
+  // On close, the chat keeps what it draws for its next opening.
   useEffect(
     () => () => {
       const id = mainSessionIdRef.current;
       if (!id || !loadedSessionsRef.current.has(id)) return;
-      cacheChatMessages(queryClient, id, messagesRef.current.get(id) ?? []);
+      cacheChatMessages(queryClient, id, {
+        messages: messagesRef.current.get(id) ?? [],
+        pinnedModel: shownPinRef.current,
+      });
     },
     [queryClient],
   );
@@ -1597,8 +1610,14 @@ export function Chat({
       // as the history read on a first opening, so none stays stale.
       const cachedBeforeFetch =
         id === sessionId && cachedAtOpen && !loadedSessionsRef.current.has(id)
-          ? new Set(cachedAtOpen.map((message) => message.id))
+          ? new Set(cachedAtOpen.messages.map((message) => message.id))
           : undefined;
+      // With nothing drawn yet, the messages wait for the chat's own read, so
+      // the transcript's last row, which names its pin, draws with them. When
+      // that read fails they draw without it.
+      const identityRead = messagesRef.current.has(id)
+        ? undefined
+        : readSessionIdentity(id).catch(() => undefined);
       try {
         const fetchPage = () => listSessionMessagePage(id, { limit: pageSize });
         let page = await fetchPage();
@@ -1612,6 +1631,7 @@ export function Chat({
           onSessionNotFoundRef.current?.(id);
           return;
         }
+        await identityRead;
         if (id === mainSessionIdRef.current) chain.onPage(page.messages);
         const newestMessages = page.messages;
         const restart =
@@ -2750,10 +2770,10 @@ export function Chat({
   // A pinned chat always says so in its last row, with one way back, an empty one too.
   const pinnedHint =
     // A chat on a connection changes its model in its Settings, by its owner.
-    mainSessionId && pinnedModel && !isArchived && !onConnection ? (
+    mainSessionId && shownPin && !onConnection ? (
       <PinnedModelHint
         sessionId={mainSessionId}
-        pinnedModel={pinnedModel}
+        pinnedModel={shownPin}
         onFollowed={followedDefault}
       />
     ) : null;

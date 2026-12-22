@@ -85,6 +85,15 @@ function pinnedModelOf(session: ChatSession | null | undefined) {
 }
 
 /**
+ * What {@link useSessionIdentity} reads to know chat `sessionId`. A second
+ * caller while the read is in flight shares it, so a chat that waits for it
+ * draws its messages together with what the hook answers.
+ */
+export function readSessionIdentity(sessionId: string) {
+  return Promise.all([getSession(sessionId), listChatAgents().catch(() => [])]);
+}
+
+/**
  * Resolve a chat session's display identity — its name and the locked agent's
  * app label / icon. The session row only stores the global agent name, so we hit
  * /api/chat/agents to recover the app's display label; failures fall back to the
@@ -156,10 +165,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     let cancelled = false;
     (async () => {
       try {
-        const [session, groups] = await Promise.all([
-          getSession(sessionId),
-          listChatAgents().catch(() => []),
-        ]);
+        const [session, groups] = await readSessionIdentity(sessionId);
         if (cancelled) return;
         setSettledSessionId(sessionId);
         setSessionName(session?.name ?? null);
