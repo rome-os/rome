@@ -117,8 +117,11 @@ final class DrawerEdgeTests: XCTestCase {
     @MainActor
     func testADragUpOrDownAtTheEdgeScrollsTheMessages() throws {
         let app = try launch(demo: "long-chat")
-        let cell = app.collectionViews["transcript"].cells.allElementsBoundByIndex.last { $0.isHittable }
-        let message = try XCTUnwrap(cell, "no message on screen")
+        let cells = app.collectionViews["transcript"].cells
+        let id = try XCTUnwrap(cells.allElementsBoundByIndex.last { $0.isHittable }?.identifier, "no message on screen")
+        XCTAssertFalse(id.isEmpty)
+        // By its id: its place among the cells changes as older ones come in.
+        let message = cells[id].firstMatch
         let before = message.frame.minY
         swipe(app, from: CGPoint(x: 8, y: app.frame.height * 0.35), to: CGPoint(x: 8, y: app.frame.height * 0.6))
         Thread.sleep(forTimeInterval: 1)
