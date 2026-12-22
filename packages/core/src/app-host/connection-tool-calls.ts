@@ -106,7 +106,7 @@ export async function findConnectorTool(
 /** Only an action's own body reaches its credential-bearing main implementation. */
 export function connectionToolWorkerCalls(
   actions: Pick<ActionRegistry, "get">,
-  connectors?: Pick<Connectors, "actionNames" | "longestCallMs">,
+  connectors?: Pick<Connectors, "actionNames" | "callMs">,
 ): Record<string, WorkerRpcHandler> {
   const connectorAction = (name: string) =>
     connectors?.actionNames.has(name) ? actions.get(name) : undefined;
@@ -116,7 +116,7 @@ export function connectionToolWorkerCalls(
       const action = connectorAction(name);
       if (!action || !connectors) return null;
       const { config, inputSchema } = action;
-      return { config, inputSchema, timeoutMs: connectors.longestCallMs(name) };
+      return { config, inputSchema, timeoutMs: connectors.callMs(name) };
     },
     [PREVIEW]: async (params) => {
       const { name, args } = parseWorkerCallParams(PREVIEW, previewSchema, params);

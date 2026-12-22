@@ -314,8 +314,7 @@ import { SERVICE_TOOLS } from "./connections/service-tools.js";
 import { registerConnectionTools } from "./connections/tool.js";
 import { Connectors } from "./connections/connectors/connectors.js";
 import { ConnectorNames } from "./connections/connectors/names.js";
-import { registerOldNames } from "./connections/connectors/old-names.js";
-import { GMAIL_OLD_NAMES } from "./connections/gmail/actions.js";
+import { gmailCallOf } from "./connections/gmail/old-calls.js";
 import { GMAIL_TOOLS } from "./connections/gmail/tools.js";
 import { gmailWatch } from "./connections/gmail/watch.js";
 import {
@@ -1245,11 +1244,6 @@ async function main() {
       approvalsRepo.claimApprovedEffect(id, action, argsHash),
     publish: (event) => void eventService.publishNow({ ...event, source: MAIL_PUBLISHER }),
   });
-  registerOldNames(
-    actionRegistry,
-    connectors,
-    GMAIL_OLD_NAMES.map((old) => ({ ...old, tools: GMAIL_TOOLS })),
-  );
   const actionEngine = new ActionEngine(
     actionRegistry,
     { executions: actionExecutionsRepo, approvals: approvalsRepo, journal: executionJournalRepo },
@@ -3242,6 +3236,10 @@ async function main() {
   await recordGrantAccounts(connectionRegistry);
   connectionsChanged = () => connectors.sync();
   await connectors.sync();
+  const rewritten = await routinesRepo.deprecatedRewriteCalls((name, args) =>
+    gmailCallOf(connectors.list(), name, args),
+  );
+  if (rewritten) log.info("routines call the account's own tools", { rewritten });
   // The account profile cache learns each held chat grant's account name, as
   // a connect does, so an account connected before it learned from grants
   // keeps its name after a disconnect.

@@ -276,7 +276,7 @@ export function createGmailActor(
       },
       {
         name: "send",
-        description: "Send an exact message approved through core:gmail_send.",
+        description: "Send an exact message the guardian approved.",
         inputSchema: z.toJSONSchema(gmailSendSchema),
       },
       {

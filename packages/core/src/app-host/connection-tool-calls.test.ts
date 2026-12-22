@@ -11,11 +11,6 @@ import {
 import { WorkerRpcServer, type WorkerRpcServices } from "../apps/actions/worker-rpc.js";
 import { callAction } from "../apps/actions/call-action.js";
 import {
-  GMAIL_DOWNLOAD_ACTION,
-  GMAIL_READ_ACTION,
-  GMAIL_SEND_ACTION,
-} from "../connections/gmail/actions.js";
-import {
   OUTLOOK_READ_ACTION,
   OUTLOOK_SEND_ACTION,
   OUTLOOK_TOOLS,
@@ -138,38 +133,22 @@ async function setup() {
   };
 }
 
-/** An old call as the account's tool gets it. */
-const sentOf = ({
-  connectionId: _connection,
-  from: _from,
-  ...rest
-}: {
-  connectionId: string;
-  from: string;
-}) => rest;
-
 it("uses worker registrations and the real IPC boundary for Gmail reads and approved nested sends", async () => {
   const { callTool, worker, connectors, setConnected } = await setup();
   const read = { path: "/gmail/v1/users/me/profile" };
-  expect(await rome.actionEngine.run(GMAIL_READ_ACTION, read)).toMatchObject({
+  expect(await rome.actionEngine.run("gmail:read", read)).toMatchObject({
     status: "ok",
-    data: { connectionId: "google-1" },
   });
-  const part = { connectionId: "google-1", messageId: "m1", partId: "1" };
-  expect(await rome.actionEngine.run(GMAIL_DOWNLOAD_ACTION, part)).toMatchObject({ status: "ok" });
+  const part = { messageId: "m1", partId: "1" };
+  expect(await rome.actionEngine.run("gmail:download", part)).toMatchObject({ status: "ok" });
   expect(callTool).toHaveBeenCalledWith("download", { messageId: "m1", partId: "1" });
   setConnected(false);
   await connectors.sync();
-  expect(await rome.actionEngine.run(GMAIL_READ_ACTION, read)).toMatchObject({
-    status: "error",
-    error: expect.stringContaining("gmail_not_connected:"),
-  });
+  await expect(rome.actionEngine.run("gmail:read", read)).rejects.toThrow("not found");
   setConnected(true);
   await connectors.sync();
   callTool.mockClear();
   const message = {
-    connectionId: "google-1",
-    from: "guardian@example.com",
     to: ["friend@example.com"],
     subject: "Approved subject",
     body: "Approved body",
@@ -184,7 +163,7 @@ it("uses worker registrations and the real IPC boundary for Gmail reads and appr
       reliability: "high",
       sideEffects: "write",
     },
-    execute: () => callAction(GMAIL_SEND_ACTION, message),
+    execute: () => callAction("gmail:send", message),
   });
   const pending = await rome.actionEngine.run("test:workflow", {}, { initiator: "routine:test" });
   expect(pending.status).toBe("pending_approval");
@@ -194,18 +173,16 @@ it("uses worker registrations and the real IPC boundary for Gmail reads and appr
   await rome.approvalHandler.onApproved(pending.approval.approvalId);
   await rome.approvalHandler.onApproved(pending.approval.approvalId);
   expect(callTool).toHaveBeenCalledTimes(1);
-  expect(callTool).toHaveBeenCalledWith("send", sentOf(message));
+  expect(callTool).toHaveBeenCalledWith("send", message);
 
   // A bare worker RPC is not a native action body, and cannot send mail.
   expect(
-    await worker.call("connectionTool.execute", { name: GMAIL_SEND_ACTION, args: message }),
+    await worker.call("connectionTool.execute", { name: "gmail:send", args: message }),
   ).toMatchObject({ status: "error" });
   expect(callTool).toHaveBeenCalledTimes(1);
 });
 
 const approvedMessage = {
-  connectionId: "google-1",
-  from: "guardian@example.com",
   to: ["friend@example.com"],
   subject: "Approved",
   body: "Exact approved body",
@@ -227,8 +204,8 @@ it("approving only B never sends rejected A from the same replay snapshot", asyn
   rome.actionRegistry.register({
     config: workflowConfig,
     execute: async () => {
-      await callAction(GMAIL_SEND_ACTION, first);
-      return callAction(GMAIL_SEND_ACTION, second);
+      await callAction("gmail:send", first);
+      return callAction("gmail:send", second);
     },
   });
   expect(await rome.actionEngine.run(workflowConfig.name, {})).toMatchObject({
@@ -247,7 +224,7 @@ it("approving only B never sends rejected A from the same replay snapshot", asyn
   // B's card authorizes B's exact effect independently. The rejected A entry
   // is refused, never sent, and does not consume or duplicate B's approval.
   expect(callTool).toHaveBeenCalledTimes(1);
-  expect(callTool).toHaveBeenCalledWith("send", sentOf(second));
+  expect(callTool).toHaveBeenCalledWith("send", second);
   expect(
     (await rome.repos.approvals.list("pending")).find(
       (row) => (row.payload as { args: typeof second }).args.subject === second.subject,
@@ -262,8 +239,8 @@ it("one approval sends once when two identical nested calls replay concurrently"
     execute: async () => ({
       status: "ok",
       data: await Promise.all([
-        callAction(GMAIL_SEND_ACTION, approvedMessage),
-        callAction(GMAIL_SEND_ACTION, approvedMessage),
+        callAction("gmail:send", approvedMessage),
+        callAction("gmail:send", approvedMessage),
       ]),
     }),
   });
@@ -283,17 +260,17 @@ it("forging the native IPC caller does not replace an exact, resolved, unused ma
     type: "action_execution",
     requestedBy: "test",
     description: "fake approval",
-    payload: { actionName: GMAIL_SEND_ACTION, args: approvedMessage },
+    payload: { actionName: "gmail:send", args: approvedMessage },
   });
   const forged = (approvalId: string, args: Record<string, unknown>) =>
     actionExecutionContext.run(
       {
-        actionName: GMAIL_SEND_ACTION,
+        actionName: "gmail:send",
         executionId: "forged",
         rootExecutionId: "forged",
         initiator: `approval:${approvalId}`,
       },
-      () => worker.call("connectionTool.execute", { name: GMAIL_SEND_ACTION, args, approvalId }),
+      () => worker.call("connectionTool.execute", { name: "gmail:send", args, approvalId }),
     );
   expect(await forged("missing", approvedMessage)).toMatchObject({ status: "error" });
   expect(await forged(id, approvedMessage)).toMatchObject({ status: "error" });
@@ -324,7 +301,11 @@ it("carries Outlook reads and approved sends over the same IPC boundary", async 
     data: { connectionId: "microsoft-1" },
   });
   invoke.mockClear();
-  const message = { ...approvedMessage, connectionId: "microsoft-1" };
+  const message = {
+    ...approvedMessage,
+    connectionId: "microsoft-1",
+    from: "guardian@example.com",
+  };
   rome.actionRegistry.register({
     config: workflowConfig,
     execute: () => callAction(OUTLOOK_SEND_ACTION, message),
@@ -349,8 +330,8 @@ it("carries Outlook reads and approved sends over the same IPC boundary", async 
 
 it("allows the profile read and upload to finish before the Gmail worker times out", async () => {
   const { connectors } = await setup();
-  expect(connectors.longestCallMs("gmail:read")).toBe(65_000);
-  expect(connectors.longestCallMs("gmail:send")).toBe(195_000);
+  expect(connectors.callMs("gmail:read")).toBe(65_000);
+  expect(connectors.callMs("gmail:send")).toBe(195_000);
 });
 
 const PAGE_ID = "0123456789abcdef0123456789abcdef";

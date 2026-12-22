@@ -2,18 +2,14 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { oneGmail } from "../connectors/test-fixtures.js";
 import { toolData, toolError } from "../connectors/tool.js";
-import { GMAIL_READ_ACTION, GMAIL_SEND_ACTION } from "./actions.js";
 import { callGmailTool } from "./tools.js";
 import { withForwardedApprovalId } from "../approved-send.js";
 
 const message = {
-  connectionId: "google-1",
-  from: "guardian@example.com",
   to: ["friend@example.com"],
   subject: "Hello",
   body: "Exact body",
 };
-const { connectionId: _connection, from: _from, ...sent } = message;
 const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.send",
@@ -32,12 +28,12 @@ async function harness({ scopes = GMAIL_SCOPES, connected = true, broken = false
 describe("Gmail actions", () => {
   it("requires approval for every send and previews the exact typed message", async () => {
     const { actions, callTool } = await harness();
-    const send = actions.get(GMAIL_SEND_ACTION)!;
+    const send = actions.get("gmail:send")!;
     expect(send.config.requiresApproval).toBe(true);
     expect(await send.preview!(message)).toMatchObject({
       kind: "generic",
       fields: [
-        { label: "From", value: message.from },
+        { label: "From", value: "guardian@example.com" },
         { label: "To", value: message.to[0] },
         { label: "Subject", value: message.subject },
         { label: "Body", value: message.body },
@@ -53,14 +49,14 @@ describe("Gmail actions", () => {
     ).toMatchObject({
       status: "ok",
     });
-    expect(callTool).toHaveBeenCalledWith("send", sent);
+    expect(callTool).toHaveBeenCalledWith("send", message);
   });
 
-  it("refuses an approval for a removed/replaced connection and invalid message inputs", async () => {
+  it("refuses arguments that name another account, and invalid message inputs", async () => {
     const { actions, callTool } = await harness();
-    const send = actions.get(GMAIL_SEND_ACTION)!;
+    const send = actions.get("gmail:send")!;
     for (const input of [
-      { ...message, connectionId: "old-account" },
+      { ...message, from: "someone@example.com" },
       { ...message, bcc: "hidden@example.com" },
     ]) {
       expect(await send.execute(input)).toMatchObject({ status: "error" });
@@ -68,18 +64,11 @@ describe("Gmail actions", () => {
     expect(callTool).not.toHaveBeenCalled();
   });
 
-  it("reads as not connected only when no Gmail account is, not when a grant is broken", async () => {
-    expect(
-      await (await harness({ connected: false })).actions
-        .get(GMAIL_READ_ACTION)!
-        .execute({ path: "/anything" }),
-    ).toMatchObject({
-      status: "error",
-      error: expect.stringMatching(/^gmail_not_connected: .*"kind":"google"/),
-    });
+  it("has its tools while the account is connected, and says to fix a broken one", async () => {
+    expect((await harness({ connected: false })).actions.get("gmail:read")).toBeUndefined();
     expect(
       await (await harness({ broken: true })).actions
-        .get(GMAIL_READ_ACTION)!
+        .get("gmail:read")!
         .execute({ path: "/gmail/v1/users/me/profile" }),
     ).toMatchObject({
       status: "error",
@@ -91,18 +80,18 @@ describe("Gmail actions", () => {
     for (const scopes of [[], ["openid", "email", "profile"], [GMAIL_SCOPES[1]]]) {
       const { actions, callTool } = await harness({ scopes });
       expect(
-        await actions.get(GMAIL_READ_ACTION)!.execute({ path: "/gmail/v1/users/me/profile" }),
+        await actions.get("gmail:read")!.execute({ path: "/gmail/v1/users/me/profile" }),
       ).toMatchObject({ status: "error", error: expect.stringContaining("permission_missing:") });
       expect(callTool).not.toHaveBeenCalled();
     }
     const { actions, callTool } = await harness({ scopes: [GMAIL_SCOPES[0]] });
     expect(
-      await actions.get(GMAIL_READ_ACTION)!.execute({ path: "/gmail/v1/users/me/profile" }),
+      await actions.get("gmail:read")!.execute({ path: "/gmail/v1/users/me/profile" }),
     ).toMatchObject({ status: "ok" });
     callTool.mockClear();
     expect(
       await withForwardedApprovalId("test-approved", () =>
-        actions.get(GMAIL_SEND_ACTION)!.execute(message),
+        actions.get("gmail:send")!.execute(message),
       ),
     ).toMatchObject({
       status: "error",
@@ -111,10 +100,10 @@ describe("Gmail actions", () => {
     expect(callTool).not.toHaveBeenCalled();
   });
 
-  it("names a missing send grant and a stale connectionId apart from a missing connection", async () => {
-    const send = (scopes: string[], input = message) =>
+  it("names a missing send grant", async () => {
+    const send = (scopes: string[]) =>
       withForwardedApprovalId("test-approved", async () =>
-        (await harness({ scopes })).actions.get(GMAIL_SEND_ACTION)!.execute(input),
+        (await harness({ scopes })).actions.get("gmail:send")!.execute(message),
       );
     for (const scopes of [[GMAIL_SCOPES[0]], [GMAIL_SCOPES[1]], []]) {
       expect(await send(scopes)).toMatchObject({
@@ -122,10 +111,6 @@ describe("Gmail actions", () => {
         error: expect.stringMatching(/^permission_missing: /),
       });
     }
-    expect(await send(GMAIL_SCOPES, { ...message, connectionId: "no-such" })).toMatchObject({
-      status: "error",
-      error: expect.stringMatching(/gmail:send \(guardian@example.com\)/),
-    });
   });
 
   it("reads several headers as a list, and names the argument it refuses", async () => {
@@ -165,7 +150,7 @@ describe("Gmail actions", () => {
     callTool.mockRejectedValue(new Error("timeout"));
     expect(
       await withForwardedApprovalId("test-approved", () =>
-        actions.get(GMAIL_SEND_ACTION)!.execute(message),
+        actions.get("gmail:send")!.execute(message),
       ),
     ).toMatchObject({
       status: "error",
@@ -174,7 +159,7 @@ describe("Gmail actions", () => {
     expect(callTool).toHaveBeenCalledTimes(1);
     callTool.mockResolvedValue(toolError("Gmail API returned HTTP 403."));
     expect(
-      await actions.get(GMAIL_READ_ACTION)!.execute({ path: "/gmail/v1/users/me/profile" }),
+      await actions.get("gmail:read")!.execute({ path: "/gmail/v1/users/me/profile" }),
     ).toMatchObject({ status: "error", error: expect.stringContaining("403") });
   });
 });

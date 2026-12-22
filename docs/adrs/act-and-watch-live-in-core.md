@@ -23,7 +23,7 @@ Each service's differences stay inside its kind, followers read one common event
 ## Alternatives
 
 - **Keep the split, and move only the secret into core.** Rejected because the receipt, the read position and the normalizer would still sit in the app, so a change to one service would still touch both sides.
-- **Make the Connector app the whole owner, credentials included.** Rejected because core needs each grant for the connection's state, for `gh` and `git`, and for sends that ask the guardian first, such as `core:gmail_send`.
+- **Make the Connector app the whole owner, credentials included.** Rejected because core needs each grant for the connection's state, for `gh` and `git`, and for sends that ask the guardian first, such as a mail account's send tool.
 
 ## Consequences
 

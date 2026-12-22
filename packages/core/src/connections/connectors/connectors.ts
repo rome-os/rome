@@ -105,14 +105,11 @@ export class Connectors {
     publish({ name: type.topic, id, payload: { ...data, connectionId } });
   }
 
-  /** How long a caller waits for action `name`. An older name stands for any
-   *  account's tool, so it waits as long as the slowest. */
-  longestCallMs(name: string): number {
-    const own = this.ofAction(name);
-    const tools = own
-      ? own.tools.filter((tool) => actionOf(own, tool) === name)
-      : this.list().flatMap((connector) => connector.tools);
-    return Math.max(CALL_TIMEOUT_MS, ...tools.map((tool) => tool.timeoutMs ?? 0));
+  /** How long a caller waits for action `name`. */
+  callMs(name: string): number {
+    const connector = this.ofAction(name);
+    const tool = connector?.tools.find((each) => actionOf(connector, each) === name);
+    return tool?.timeoutMs ?? CALL_TIMEOUT_MS;
   }
 
   /** Brings the tools in step with the connections. Call it at boot, and after

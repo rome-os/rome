@@ -5,16 +5,14 @@ import { oneGmail } from "../connectors/test-fixtures.js";
 import { toolData } from "../connectors/tool.js";
 import type { Actor } from "../types.js";
 import { createGmailActor } from "./api.js";
-import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION } from "./actions.js";
 
 let rome: TestRome;
 afterEach(async () => {
   rs.unstubAllGlobals();
   await rome?.cleanup();
 });
+const from = "guardian@example.com";
 const message = {
-  connectionId: "google-1",
-  from: "guardian@example.com",
   to: ["recipient@example.com"],
   cc: ["copy@example.org"],
   bcc: ["blind@example.org"],
@@ -25,12 +23,10 @@ const message = {
   body: "Exact body\nSecond line",
 };
 
-const { connectionId: _connection, from: _from, ...sent } = message;
-
 const register = (act: Pick<Actor, "callTool">) =>
   oneGmail(rome.actionRegistry, {
     act,
-    account: message.from,
+    account: from,
     claimApproval: (id, action, argsHash) =>
       rome.repos.approvals.claimApprovedEffect(id, action, argsHash),
   });
@@ -56,11 +52,11 @@ it("parks every direct, nested and scheduled send before Gmail; approving sends 
       reliability: "high",
       sideEffects: "write",
     },
-    execute: () => callAction(GMAIL_SEND_ACTION, message),
+    execute: () => callAction("gmail:send", message),
   });
 
-  for (const name of [GMAIL_SEND_ACTION, "test:scheduled_gmail"]) {
-    const pending = await rome.actionEngine.run(name, name === GMAIL_SEND_ACTION ? message : {}, {
+  for (const name of ["gmail:send", "test:scheduled_gmail"]) {
+    const pending = await rome.actionEngine.run(name, name === "gmail:send" ? message : {}, {
       initiator: "routine:test",
     });
     expect(pending.status).toBe("pending_approval");
@@ -68,11 +64,11 @@ it("parks every direct, nested and scheduled send before Gmail; approving sends 
   }
   expect(cards).toHaveLength(2);
   expect(cards[0]).toMatchObject({
-    actionName: GMAIL_SEND_ACTION,
+    actionName: "gmail:send",
     args: message,
     preview: {
       fields: [
-        { label: "From", value: message.from },
+        { label: "From", value: from },
         { label: "To", value: message.to[0] },
         { label: "Cc", value: message.cc[0] },
         { label: "Bcc", value: message.bcc[0] },
@@ -90,13 +86,13 @@ it("parks every direct, nested and scheduled send before Gmail; approving sends 
   await rome.approvalHandler.onApproved(first.approvalId);
   await rome.approvalHandler.onApproved(first.approvalId);
   expect(callTool).toHaveBeenCalledTimes(1);
-  expect(callTool).toHaveBeenCalledWith("send", sent);
+  expect(callTool).toHaveBeenCalledWith("send", message);
 
   const rejected = cards[1] as { approvalId: string };
   await rome.repos.approvals.resolvePending(rejected.approvalId, "reject", "guardian");
   await rome.approvalHandler.onApproved(rejected.approvalId);
   expect(callTool).toHaveBeenCalledTimes(1);
-  const next = await rome.actionEngine.run(GMAIL_SEND_ACTION, { ...message, body: "Changed body" });
+  const next = await rome.actionEngine.run("gmail:send", { ...message, body: "Changed body" });
   expect(next.status).toBe("pending_approval");
   expect(callTool).toHaveBeenCalledTimes(1);
 });
@@ -131,17 +127,16 @@ it("forwards a downloaded Gmail part only once after approval, without putting b
       }),
     )
     .mockResolvedValueOnce(Response.json({ data, size: bytes.length }))
-    .mockResolvedValueOnce(Response.json({ emailAddress: message.from }))
+    .mockResolvedValueOnce(Response.json({ emailAddress: from }))
     .mockResolvedValueOnce(Response.json({ id: "sent" }));
   rs.stubGlobal("fetch", request);
-  const result = await rome.actionEngine.run(GMAIL_DOWNLOAD_ACTION, {
-    connectionId: message.connectionId,
+  const result = await rome.actionEngine.run("gmail:download", {
     messageId: "m1",
     partId: "1",
   });
   if (result.status !== "ok") throw new Error("Expected a downloaded file");
   const { filename, path, size, sha256 } = result.data as Record<string, unknown>;
-  const pending = await rome.actionEngine.run(GMAIL_SEND_ACTION, {
+  const pending = await rome.actionEngine.run("gmail:send", {
     ...message,
     attachments: [{ filename, path, size, sha256 }],
   });

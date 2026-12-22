@@ -1,10 +1,8 @@
 import type { ActionRegistryImpl } from "../../apps/actions/registry.js";
-import { GMAIL_OLD_NAMES } from "../gmail/actions.js";
 import { GMAIL_TOOLS } from "../gmail/tools.js";
 import type { ConnectionRegistry } from "../registry.js";
 import type { Actor } from "../types.js";
 import { Connectors, type ConnectorsDeps } from "./connectors.js";
-import { registerOldNames } from "./old-names.js";
 
 /** Connectors over one Gmail account that `act` stands for. */
 export async function oneGmail(
@@ -47,11 +45,6 @@ export async function oneGmail(
     publish: () => {},
     claimApproval,
   });
-  registerOldNames(
-    actions,
-    connectors,
-    GMAIL_OLD_NAMES.map((old) => ({ ...old, tools: GMAIL_TOOLS })),
-  );
   await connectors.sync();
   return connectors;
 }

@@ -51,7 +51,7 @@ Gmail allows each person [6,000 units a minute](https://developers.google.com/wo
 
 - Main makes every Gmail call, so it counts the units of the last minute for each connection, whoever asked.
 - `core:pull_read` serves a reader that nobody waits for. It stops when the count would pass 4,000, and answers what is left and how long to wait. The count takes in a group of mails as its read starts, so several such readers at once stop at the same line as one.
-- `Pull.read` itself never waits. A read that somebody waits for, such as a mail that just arrived or a lookup, calls it or `core:gmail_read` and goes at once.
+- `Pull.read` itself never waits. A read that somebody waits for, such as a mail that just arrived or a lookup, calls it or the account's own read tool and goes at once.
 - The caller waits, not main, so no call between processes stays open for a minute.
 
 A second Rome on the same mailbox shares the limit and is not counted. When Gmail refuses a call because of its limit, the answer says `overLimit`, and the reader waits longer each time.

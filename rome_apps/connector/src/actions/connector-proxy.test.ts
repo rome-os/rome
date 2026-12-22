@@ -37,7 +37,7 @@ beforeEach(() => {
       error:
         name === "core:notion_call"
           ? "notion_not_connected: No Rome-managed Notion connection."
-          : "gmail_not_connected: No Google connection.",
+          : "not_expected",
     };
   });
 });
@@ -370,57 +370,12 @@ describe("Shopify through core", () => {
   });
 });
 
-describe("Rome-managed Gmail routing", () => {
-  const input = { toolkit: "gmail", path: "/gmail/v1/users/me/messages", method: "GET" };
-  it("uses Core without Composio sign-in or sharing the Google credential", async () => {
-    const managed = {
-      status: "ok",
-      data: { status: 200, data: { messages: [] }, connectionId: "google-1" },
-    };
-    runAction.mockResolvedValueOnce(managed);
-    expect(await run(input)).toEqual(managed);
-    expect(runAction).toHaveBeenCalledWith("core:gmail_read", {
-      path: input.path,
-      method: "GET",
-      host: "gmail.googleapis.com",
-    });
-    expect(composioProxy).not.toHaveBeenCalled();
-  });
-  it("passes mutations and endpoint overrides to Core's fail-closed gate, never to Composio while connected", async () => {
-    runAction.mockResolvedValue({
-      status: "error",
-      error: "Only Gmail reads are allowed. Send with core:gmail_send.",
-    });
-    expect(
-      await run({
-        ...input,
-        method: "POST",
-        body: { raw: "mime" },
-        headers: { "X-HTTP-Method-Override": "DELETE" },
-      }),
-    ).toMatchObject({ status: "error" });
-    expect(runAction).toHaveBeenCalledWith(
-      "core:gmail_read",
-      expect.objectContaining({
-        method: "POST",
-        body: { raw: "mime" },
-        headers: { "X-HTTP-Method-Override": "DELETE" },
-      }),
-    );
-    expect(composioProxy).not.toHaveBeenCalled();
-  });
-  it("does not silently switch mailboxes on a broken Google grant", async () => {
-    runAction.mockResolvedValueOnce({ status: "error", error: "Gmail connection unavailable." });
-    expect(await run(input)).toMatchObject({ status: "error" });
-    expect(composioProxy).not.toHaveBeenCalled();
-  });
-  it("answers core's not-connected reply when no Gmail is connected, never reaching Composio", async () => {
-    expect(await run(input)).toEqual({
-      status: "error",
-      error: "gmail_not_connected: No Google connection.",
-    });
-    expect(composioProxy).not.toHaveBeenCalled();
-  });
+it("points a Gmail call at the account's own tools, and never reaches Composio", async () => {
+  expect(
+    await run({ toolkit: "gmail", path: "/gmail/v1/users/me/messages", method: "GET" }),
+  ).toMatchObject({ status: "error", error: expect.stringContaining("gmail:read") });
+  expect(runAction).not.toHaveBeenCalled();
+  expect(composioProxy).not.toHaveBeenCalled();
 });
 
 describe("Rome-managed Outlook routing", () => {

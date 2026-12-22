@@ -34,7 +34,7 @@ export type Parsed<Input> = { ok: true; input: Input } | { ok: false; error: str
  */
 export interface ConnectionTool<Input = unknown> {
   service: ToolService;
-  /** The action it is called as, such as `core:gmail_read`. */
+  /** The action it is called as, such as `core:notion_call`. */
   name: string;
   description: string;
   /** May accept more than `parse` does, so that a call without a connection

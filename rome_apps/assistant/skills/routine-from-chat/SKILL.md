@@ -312,9 +312,9 @@ my landlord", have the Concierge follow Gmail (`core:concierge_following_list`
 names it as the `google` service, labelled Gmail) with the guardian's wish as
 the follow's preference: it reads each new message and tells the guardian what
 matters. Its raw event is `provider:event:google.gmail_new_message`, which names
-only the message (`emailAddress`, `messageId`, `threadId`); a `defer` can wait
-on it, and the routine that runs on it reads the message with
-`connector:connector_proxy` (toolkit `gmail`). Rome receives it only while it
+only the message and its mailbox (`emailAddress`, `connectionId`, `messageId`,
+`threadId`); a `defer` can wait on it, and the routine that runs on it reads the
+message with that mailbox's own read tool, such as `gmail:read`. Rome receives it only while it
 watches the mailbox, which a follow of Gmail or a `defer` on that event starts.
 
 ## Example — schedule

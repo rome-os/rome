@@ -30,7 +30,6 @@ const ROME_CONNECTION_KIND: Readonly<Record<string, string>> = {
 
 /** The action that sends mail through a Rome-managed mail toolkit: its proxy only reads. */
 const ROME_MAIL_SEND_ACTION: Readonly<Record<string, string>> = {
-  gmail: "core:gmail_send",
   outlook: "core:outlook_send",
 };
 
@@ -253,6 +252,8 @@ export function romeManagedConnectHint(toolkit: string): string {
  *  for a Rome-managed toolkit. These have no Composio tools — they're driven by
  *  `connector:connector_proxy` against the provider's native API with Rome's OAuth token. */
 export function romeManagedToolExecuteHint(toolkit: string): string {
+  if (toolkit.toLowerCase() === "gmail")
+    return `Each connected Gmail account has tools of its own, named after the account in the <connections> header, such as gmail:read and gmail:send. If none is connected: ${romeManagedConnectHint(toolkit)}`;
   const send = ROME_MAIL_SEND_ACTION[toolkit.toLowerCase()];
   const reads = send
     ? `Read mail with connector:connector_proxy (toolkit "${toolkit}"), and send it with ${send}, which asks the guardian to approve each message.`

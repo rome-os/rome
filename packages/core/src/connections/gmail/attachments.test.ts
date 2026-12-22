@@ -7,16 +7,14 @@ import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { getAssetsDir } from "../../paths.js";
 import { withForwardedApprovalId } from "../approved-send.js";
 import { oneGmail } from "../connectors/test-fixtures.js";
-import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION } from "./actions.js";
 import { createGmailActor, gmailSendSchema } from "./api.js";
 
 let home: string;
 const bytes = Buffer.from([0, 255, 250, 239]);
 const digest = createHash("sha256").update(bytes).digest("hex");
-const download = { connectionId: "google-1", messageId: "m1", partId: "1.2" };
+const download = { messageId: "m1", partId: "1.2" };
+const from = "me@example.org";
 const message = {
-  connectionId: "google-1",
-  from: "me@example.org",
   to: ["you@example.org"],
   cc: ["a@example.org", "b@example.org"],
   bcc: ["c@example.org"],
@@ -41,10 +39,10 @@ async function actions(scopes = ["gmail.readonly", "gmail.send"]) {
       { material: { accessToken: "test-token" }, expiresAt: "never" },
       { connectionId: "gmail" },
     ),
-    account: message.from,
+    account: from,
     scopes: scopes.map((scope) => "https://www.googleapis.com/auth/" + scope),
   });
-  return { send: registry.get(GMAIL_SEND_ACTION)!, save: registry.get(GMAIL_DOWNLOAD_ACTION)! };
+  return { send: registry.get("gmail:send")!, save: registry.get("gmail:download")! };
 }
 
 beforeEach(() => {
@@ -70,7 +68,7 @@ it("sends approved multipart bytes, folded Cc, Bcc and reply headers only after 
   expect(await send.execute(input)).toMatchObject({ status: "error" });
   expect(request).not.toHaveBeenCalled();
   request
-    .mockResolvedValueOnce(Response.json({ emailAddress: message.from }))
+    .mockResolvedValueOnce(Response.json({ emailAddress: from }))
     .mockResolvedValueOnce(Response.json({ id: "sent" }));
   expect(await withForwardedApprovalId("approved", () => send.execute(input))).toMatchObject({
     status: "ok",
@@ -102,7 +100,7 @@ it("sends approved multipart bytes, folded Cc, Bcc and reply headers only after 
 });
 
 it("refuses changed files and links outside projects before posting", async () => {
-  request.mockImplementation(async () => Response.json({ emailAddress: message.from }));
+  request.mockImplementation(async () => Response.json({ emailAddress: from }));
   const { send } = await actions();
   writeFileSync(file().path, Buffer.alloc(bytes.length));
   const outside = join(home, "outside");
@@ -143,7 +141,7 @@ it("uploads 10 MiB once and reports a non-JSON 413 instead of an uncertain send"
   };
   const { send } = await actions();
   request
-    .mockResolvedValueOnce(Response.json({ emailAddress: message.from }))
+    .mockResolvedValueOnce(Response.json({ emailAddress: from }))
     .mockResolvedValueOnce(new Response("Too large", { status: 413 }));
   const { threadId: _thread, ...fresh } = message;
   const result = await withForwardedApprovalId("approved", () =>
@@ -181,7 +179,7 @@ it("saves external and inline parts with readonly scope, safe random names and n
     const result = await save.execute(download);
     expect(result).toMatchObject({
       status: "ok",
-      data: { filename, size: bytes.length, sha256: digest, connectionId: "google-1" },
+      data: { filename, size: bytes.length, sha256: digest },
     });
     if (result.status !== "ok") throw new Error("Expected an asset");
     const asset = result.data as { path: string; url: string };

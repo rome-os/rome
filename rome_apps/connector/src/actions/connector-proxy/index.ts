@@ -20,6 +20,7 @@ import {
   composioActionError,
   isRomeManagedToolkit,
   romeManagedNotConnected,
+  romeManagedToolExecuteHint,
   validateProxyEndpoint,
 } from "../../shared.js";
 
@@ -28,7 +29,6 @@ const log = createAppLogger("connector_proxy");
 const GITHUB_TOOLKIT = "github";
 const SLACK_TOOLKIT = "slack";
 const SHOPIFY_TOOLKIT = "shopify";
-const GMAIL_TOOLKIT = "gmail";
 const NOTION_TOOLKIT = "notion";
 
 // The headers a Rome-managed Notion call may carry: only the API version, under
@@ -91,13 +91,13 @@ const inputSchema = z.object({
     .string()
     .min(1)
     .describe(
-      "Owning toolkit slug whose connected account authenticates the call, e.g. 'gmail', 'slack', 'linear'",
+      "Owning toolkit slug whose connected account authenticates the call, e.g. 'slack', 'linear'",
     ),
   path: z
     .string()
     .min(1)
     .describe(
-      "Relative path of the provider's native API endpoint, beginning with '/', e.g. '/gmail/v1/users/me/messages', '/graphql', '/api/chat.postMessage'. Do NOT include the scheme or host — Rome prepends the toolkit's host (see `host`).",
+      "Relative path of the provider's native API endpoint, beginning with '/', e.g. '/calendar/v3/users/me/calendarList', '/graphql', '/api/chat.postMessage'. Do NOT include the scheme or host — Rome prepends the toolkit's host (see `host`).",
     ),
   host: z
     .string()
@@ -134,6 +134,9 @@ export function createAction(
     config,
     schema: inputSchema,
     execute: async ({ toolkit, path, host, method, body, query, headers }) => {
+      if (toolkit.toLowerCase() === "gmail")
+        return { status: "error", error: romeManagedToolExecuteHint(toolkit) };
+
       // Core holds the store's token, knows which store it opens, and checks the
       // call. Its connectionId is no part of what this action returns.
       if (toolkit.toLowerCase() === SHOPIFY_TOOLKIT) {
@@ -230,19 +233,6 @@ export function createAction(
         if (managed.status !== "error" || !managed.error.startsWith("notion_not_connected:")) {
           return managed;
         }
-      }
-
-      // Gmail runs only on Rome's Google connection, whose credential stays in
-      // core: core reads it, and says how to connect Gmail when it isn't.
-      if (toolkit.toLowerCase() === GMAIL_TOOLKIT) {
-        return await deps.appContext.runAction("core:gmail_read", {
-          path,
-          method,
-          host: new URL(endpoint).host,
-          ...(query ? { query } : {}),
-          ...(body !== undefined ? { body } : {}),
-          ...(headers !== undefined ? { headers } : {}),
-        });
       }
 
       // Outlook runs only on Rome's own Outlook connection, which reads mail.
