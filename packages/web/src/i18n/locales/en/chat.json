@@ -196,7 +196,7 @@
       },
       "unfollowConfirm": {
         "title": "Unfollow {{target}}?",
-        "description": "Its alerts and digest entries stop coming here. To follow it again, ask the Concierge."
+        "description": "Its alerts stop coming here, and your daily briefs leave it out. To follow it again, ask the Concierge."
       },
       "stopScheduled": {
         "title": "Stop “{{name}}”?",

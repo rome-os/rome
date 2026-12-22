@@ -19,6 +19,9 @@ const prefix = (owner: string) =>
   `${BRIEF_KEY_PREFIX}${owner === "guardian" ? "" : `${mainChatIdOf(owner)}:`}`;
 export const briefRoutineKey = (owner: string, _oldSlot?: "morning" | "evening"): string =>
   `${prefix(owner)}daily`;
+/** An old digest routine. Its key alone proves nothing, since a caller may give any routine that prefix. */
+const isOldDigest = (row: { key?: string | null; actionName: string }): boolean =>
+  row.actionName === "core:concierge_digest" && !!row.key?.startsWith(OLD_DIGEST_KEY_PREFIX);
 const DEFAULT_TIMES = ["09:00", "18:00"];
 
 function canResumeBriefTimes(times: readonly string[]): boolean {
@@ -126,35 +129,32 @@ export class ConciergeBriefSchedules {
       old,
     };
     if (!rows.length) return base;
-    const triggers = rows.map((row) => row.trigger as ScheduleTrigger);
-    // Rows of one plain daily schedule keep it; any other falls back to the owner's own zone.
-    const uniform = triggers.every(
-      (t) =>
-        t.type === "schedule" &&
-        !t.date &&
-        t.rrule === "FREQ=DAILY" &&
-        t.tzid === triggers[0]!.tzid &&
-        t.tzMode === triggers[0]!.tzMode,
-    );
-    // Only the enabled times count, or all of them when every one is paused.
+    // Only the enabled rows count, or all of them when every one is paused.
     const enabled = rows.filter((row) => row.enabled);
+    const counted = enabled.length ? enabled : rows;
+    const daily = counted.map(briefRoutineTimes);
     const before = [
       ...new Set(
-        (enabled.length ? enabled : rows).map((row) => (row.trigger as ScheduleTrigger).localTime),
+        counted.flatMap((row, i) => daily[i] ?? [(row.trigger as ScheduleTrigger).localTime]),
       ),
     ].sort();
     const times = fitBriefTimes(before);
+    // Rows of one zone keep it; rows of several fall back to the owner's own.
+    const { tzid, tzMode } = counted[0]!.trigger as ScheduleTrigger;
+    const oneZone = counted.every((row) => {
+      const trigger = row.trigger as ScheduleTrigger;
+      return trigger.tzid === tzid && trigger.tzMode === tzMode;
+    });
+    const same = oneZone && !daily.includes(null) && times.join() === before.join();
     return {
       ...base,
       times,
-      ...(uniform && times.join() === before.join() ? {} : { timesChanged: true as const }),
+      ...(same ? {} : { timesChanged: true as const }),
       enabled: enabled.length > 0,
-      ...(uniform
+      ...(oneZone
         ? {
-            trigger: triggers[0],
-            pinned:
-              triggers[0]!.tzMode === "fixed" &&
-              (owner === "guardian" || triggers[0]!.tzid !== zone),
+            trigger: { type: "schedule" as const, tzid, tzMode, ...dailyRuleForTimes(times) },
+            pinned: tzMode === "fixed" && (owner === "guardian" || tzid !== zone),
           }
         : {}),
     };
@@ -200,7 +200,7 @@ export class ConciergeBriefSchedules {
       }
       const grouped = new Map<string, RoutineRow[]>();
       for (const row of rows) {
-        if (!row.key?.startsWith(OLD_DIGEST_KEY_PREFIX)) continue;
+        if (!isOldDigest(row)) continue;
         const owner = await this.ownerOf(row);
         if (owner) grouped.set(owner, [...(grouped.get(owner) ?? []), row]);
       }
@@ -324,7 +324,7 @@ export class ConciergeBriefSchedules {
       await this.applyState(state);
       // What is left has no owner Rome can find, or a run that outlived the last boot.
       for (const row of await this.deps.routines.findAll()) {
-        if (!row.key?.startsWith(OLD_DIGEST_KEY_PREFIX)) continue;
+        if (!isOldDigest(row)) continue;
         await this.deps.engine.deactivate(row.id);
         await this.deps.routines.update(row.id, { enabled: false });
         await this.deps.routines.deleteIfNoActiveRuns(row.id);
@@ -366,13 +366,15 @@ export class ConciergeBriefSchedules {
       if (!row || row.actionName !== BRIEF_ACTION) throw new Error("No matching brief routine");
       const trigger = row.trigger as ScheduleTrigger;
       const nextEnabled = enabled ?? row.enabled ?? false;
-      const nextTimes = times ?? dailyClockTimes(trigger.rrule!, trigger.localTime)!;
-      if (nextEnabled && !canResumeBriefTimes(nextTimes))
-        throw new Error("Choose one morning occurrence and at most one evening occurrence");
+      const savedTimes = dailyClockTimes(trigger.rrule!, trigger.localTime)!;
+      // An earlier build could leave a paused brief at times that no brief runs at.
+      const nextTimes = times ?? (nextEnabled ? fitBriefTimes(savedTimes) : savedTimes);
       await this.deps.engine.deactivate(row.id);
       await this.deps.routines.update(row.id, {
         enabled: nextEnabled,
-        ...(times ? { trigger: { ...trigger, ...dailyRuleForTimes(times) } } : {}),
+        ...(nextTimes.join() === savedTimes.join()
+          ? {}
+          : { trigger: { ...trigger, ...dailyRuleForTimes(nextTimes) } }),
       });
       const updated = (await this.deps.routines.findById(row.id))!;
       if (updated.enabled) await this.deps.engine.activate(toRoutine(updated));

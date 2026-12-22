@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import {
+  timezoneOfOwner,
   CONCIERGE_FOLLOWING_SETTING_KEY,
   createFollowStore,
   FOLLOW_SETTINGS_KEY,
@@ -141,4 +142,15 @@ describe("the follow store", () => {
     await store.write({ ...(await store.read()), follows: { guardian: {} } });
     expect((await store.read()).follows).toEqual({ guardian: {} });
   });
+});
+
+it("knows a person's zone from what is stored alone, as boot reads it before following starts", async () => {
+  const stored: Record<string, unknown> = {
+    guardianTimezone: "America/Los_Angeles",
+    conciergeFollowing: { people: { "visitor:ann": { timezone: "Asia/Tokyo" } } },
+  };
+  const settings = { get: (async (key: string) => stored[key] ?? null) as never };
+  expect(await timezoneOfOwner(settings, "visitor:ann")).toBe("Asia/Tokyo");
+  expect(await timezoneOfOwner(settings, "visitor:new")).toBe("America/Los_Angeles");
+  expect(await timezoneOfOwner(settings, "guardian")).toBe("America/Los_Angeles");
 });

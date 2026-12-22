@@ -15,7 +15,6 @@ import type {
   InboxRow,
 } from "../db/repositories/concierge-follow-items.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
-import { resolveGuardianTimezone } from "../instance/timezone.js";
 import { createLogger } from "../logger.js";
 import { type ConciergeOwner, GUARDIAN_OWNER, storedChatId } from "../webchat/owner.js";
 import {
@@ -33,6 +32,7 @@ import {
   parseFollowRules,
   settingOfItem,
   type StoredFollowing,
+  timezoneOfOwner,
 } from "./follow-settings.js";
 import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService } from "./service.js";
@@ -220,14 +220,8 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
       ? parseFollowRules(stored)
       : parseFollowRules(stored.people?.[owner] ?? {});
 
-  /** Where an owner is: the guardian's time zone setting, a visitor's reported zone, else the guardian's. */
-  const timezoneOf = async (owner: ConciergeOwner, stored?: StoredFollowing): Promise<string> => {
-    if (owner !== GUARDIAN_OWNER) {
-      const zone = (stored ?? (await readStored())).people?.[owner]?.timezone;
-      if (zone) return zone;
-    }
-    return resolveGuardianTimezone(deps.settings);
-  };
+  const timezoneOf = (owner: ConciergeOwner, stored?: StoredFollowing) =>
+    timezoneOfOwner(deps.settings, owner, stored);
 
   const quietUntil = async (at: number, owner: ConciergeOwner) => {
     const stored = await readStored();

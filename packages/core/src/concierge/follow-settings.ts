@@ -4,6 +4,7 @@
 
 import { type ConciergeFollowDelivery, type ConciergeFollowRules } from "@rome/api-types/concierge";
 import type { SettingsRepository } from "../db/repositories/settings.js";
+import { resolveGuardianTimezone } from "../instance/timezone.js";
 import { createLogger } from "../logger.js";
 import { type ConciergeOwner, GUARDIAN_OWNER } from "../webchat/owner.js";
 import { parseQuietHours } from "./alerts.js";
@@ -216,6 +217,19 @@ export async function readFollowing(
       ? parseSettings(follows)
       : settingsOfLegacyFollows(following, await settings.get<unknown>(RETIRED_KEY)),
   };
+}
+
+/** Where an owner is: the guardian's time zone setting, a visitor's reported zone, else the guardian's. */
+export async function timezoneOfOwner(
+  settings: Pick<SettingsRepository, "get">,
+  owner: ConciergeOwner,
+  stored?: StoredFollowing,
+): Promise<string> {
+  if (owner !== GUARDIAN_OWNER) {
+    const zone = (stored ?? (await readFollowing(settings))).people?.[owner]?.timezone;
+    if (zone) return zone;
+  }
+  return resolveGuardianTimezone(settings);
 }
 
 export type FollowStore = ReturnType<typeof createFollowStore>;

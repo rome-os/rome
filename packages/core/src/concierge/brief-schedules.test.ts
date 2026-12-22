@@ -388,6 +388,85 @@ describe("a digest whose times fit no brief", () => {
     });
   });
 
+  it("keeps the zone of a schedule that is not daily", async () => {
+    const s = setup();
+    await s.digest("08:00", true, {
+      rrule: "FREQ=WEEKLY;BYDAY=MO",
+      tzid: "Asia/Tokyo",
+      tzMode: "fixed",
+    });
+    await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+    await s.schedules.apply();
+    expect((await daily(s)).trigger).toMatchObject({
+      tzid: "Asia/Tokyo",
+      tzMode: "fixed",
+      rrule: "FREQ=DAILY;BYHOUR=8",
+    });
+  });
+
+  it("does not count the zone of a paused time", async () => {
+    const s = setup();
+    await s.digest("08:00", true, { tzid: "Asia/Tokyo", tzMode: "fixed" });
+    await s.digest("18:00", false, { tzid: "UTC", tzMode: "fixed" });
+    const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+    await s.schedules.apply();
+    expect(state.owners.guardian!.timesChanged).toBeUndefined();
+    expect((await daily(s)).trigger).toMatchObject({ localTime: "08:00", tzid: "Asia/Tokyo" });
+  });
+
+  it("reads every time of a rule with several hours", async () => {
+    const s = setup();
+    await s.digest("08:00", true, { rrule: "FREQ=DAILY;BYHOUR=8,18" });
+    const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+    expect(state.owners.guardian).toMatchObject({ times: ["08:00", "18:00"] });
+    expect(state.owners.guardian!.timesChanged).toBeUndefined();
+  });
+
+  it("turns on a brief an earlier build left paused at an evening time alone", async () => {
+    const s = setup();
+    await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+    await s.schedules.apply();
+    const row = await s.routines.findByKey(briefRoutineKey("guardian"));
+    await s.routines.update(row!.id, {
+      trigger: {
+        ...(row!.trigger as import("../routines/types.js").ScheduleTrigger),
+        localTime: "18:00",
+        rrule: "FREQ=DAILY;BYHOUR=18",
+      },
+    });
+    expect(await s.schedules.configure("guardian", undefined)).toMatchObject({ times: ["18:00"] });
+    expect(await s.schedules.configure("guardian", true)).toEqual({
+      enabled: true,
+      times: ["09:00", "18:00"],
+    });
+  });
+
+  it("leaves another action's routine alone, whatever its key", async () => {
+    const s = setup();
+    const id = await s.routines.create({
+      name: "Mine",
+      key: "concierge-digest:09:00",
+      actionName: "system:summon",
+      args: {},
+      enabled: true,
+      createdBy: { kind: "guardian", userId: "test-guardian", via: "loopback" },
+      chatId: null,
+      trigger: {
+        type: "schedule",
+        localTime: "09:00",
+        rrule: "FREQ=DAILY",
+        tzid: "UTC",
+        tzMode: "fixed",
+      },
+    });
+    for (let boot = 0; boot < 2; boot++) {
+      const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+      await s.schedules.apply();
+      expect(state.owners.guardian!.old).toEqual([]);
+    }
+    expect(await s.routines.findById(id)).toMatchObject({ enabled: true });
+  });
+
   it("reads times of different zones in the owner's own", async () => {
     const s = setup();
     await s.digest("08:00", true, { tzid: "Asia/Tokyo", tzMode: "fixed" });

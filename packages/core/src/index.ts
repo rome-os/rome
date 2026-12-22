@@ -363,6 +363,7 @@ import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startFollowing } from "./concierge/following.js";
 import { mailWatchProvider } from "./concierge/mail-source.js";
+import { timezoneOfOwner } from "./concierge/follow-settings.js";
 import { startServiceFollows } from "./concierge/service-follows.js";
 import {
   createWatchSources,
@@ -1545,15 +1546,7 @@ async function main() {
   // Whether the guardian is at a web dashboard, from the same socket; while
   // they are, the Concierge pushes nothing to the phone.
   const dashboardActivity = new DashboardActivity();
-  // An owner's zone, which following keeps; before following starts it is
-  // the guardian's.
-  const ownerTimezone = async (owner: ConciergeOwner): Promise<string> => {
-    try {
-      return await concierge.following.timezone(owner);
-    } catch {
-      return resolveGuardianTimezone(settingsRepo);
-    }
-  };
+  const ownerTimezone = (owner: ConciergeOwner) => timezoneOfOwner(settingsRepo, owner);
   // Each task's repeating schedule. A run acts in its owner's zone.
   const taskSchedules = new TaskSchedules({
     routines: routinesRepo,
