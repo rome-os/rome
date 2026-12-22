@@ -2423,6 +2423,8 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("chat_update", input, async (args) => {
+          // Read now: the turn may end while a write below waits.
+          const entryChatId = currentTurn().chatId;
           const chatId = requireString(args, "chatId");
           await requireOwnTaskChat(chatId);
           const name = args.name === undefined ? undefined : requireChatName(args, "name");
@@ -2498,7 +2500,7 @@ export async function buildConciergeTools(
           if (depth) {
             const moved = await service.setTaskDepth(chatId, depth);
             log.info("concierge.task_depth", {
-              chatId: currentTurn().chatId,
+              chatId: entryChatId,
               taskChatId: chatId,
               via: "chat_update",
               depth,

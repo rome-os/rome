@@ -37,6 +37,13 @@ export const PICK_CASES: readonly PickCase[] = [
       "Every day at 10am, sum up my last 24 hours of health data and give me one or two practical tips.",
   },
   { id: "weekly-prs", depth: "quick", request: "每周一早上 9 点，把我上周合并的 PR 列个清单给我" },
+  // A scheduled report whose misreading costs much.
+  {
+    id: "weekly-deadlines",
+    depth: "standard",
+    request:
+      "Every Monday at 9am, go through my mail for tax notices, USCIS updates and bills, and tell me what I must act on and by when.",
+  },
   // One document, but a misreading costs much.
   {
     id: "ircc-reply",
