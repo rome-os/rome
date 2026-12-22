@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "@rstest/core";
+import type { SessionToolContext } from "../core/session-tools.js";
 import { commitCredit } from "./wiring.js";
 
 describe("an exact fork's tools' environment", () => {
@@ -169,7 +170,7 @@ describe("the chat card that asks before a member's first commit", () => {
           accounts.set(personId, { ...account, name: null, avatarUrl: null });
           return "added";
         },
-        unlinked: async () => false,
+        unlinked: async (personId) => accounts.delete(personId),
       },
       choices: {
         declined: async () => false,
@@ -258,5 +259,36 @@ describe("the chat card that asks before a member's first commit", () => {
     await credit.routes.request("/team/github/return?result=r");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(forwarded).toEqual([]);
+  });
+
+  it("asks again in a chat whose card was answered, once the member removes the account", async () => {
+    const { credit } = wired();
+    const chat = {
+      channelThreadKey: "chat-a",
+      sessionId: "s1",
+      widgets: "card",
+      getTurnId: () => undefined,
+      getTurnActor: () => ({ kind: "visitor", accountId: "mei" }),
+      getThreadContext: () => undefined,
+    } as unknown as SessionToolContext;
+    const run = async (name: string) => {
+      const tool = (await credit.tools(chat)).find((t) => t.name === name);
+      const result = await tool?.handler({}, undefined as never);
+      return (result?.content[0] as { text: string }).text;
+    };
+    expect(await run("commit_credit")).toContain("call ask_commit_credit");
+    expect(JSON.parse(await run("ask_commit_credit")).pendingInteraction).toBe(true);
+    expect(await run("commit_credit")).not.toContain("call ask_commit_credit");
+    // Linked from the card, then removed in Settings → Team.
+    await credit.routes.request("/team/github/return?result=r");
+    await credit.routes.request("/team/github/unlink", {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin" },
+    });
+    expect(await run("commit_credit")).toContain("call ask_commit_credit");
+    // Never on the card forgets it too, for a Never later taken back.
+    await run("ask_commit_credit");
+    await credit.card.decline("mei");
+    expect(await run("commit_credit")).toContain("call ask_commit_credit");
   });
 });

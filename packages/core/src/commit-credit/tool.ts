@@ -123,11 +123,12 @@ function publicName(name: string | null): string | null {
 }
 
 async function answer(author: CommitAuthor, deps: CommitCreditToolDeps): Promise<string> {
-  // Someone may have opted out since this turn started.
+  // Someone may have opted out, or removed the account this turn names, since it started.
   if (
-    author.kind !== "guardian" &&
-    author.personId &&
-    (await deps.choices.declined(author.personId))
+    (author.kind !== "guardian" &&
+      author.personId &&
+      (await deps.choices.declined(author.personId))) ||
+    (author.kind === "person" && (await deps.loginOf(author.personId)) !== author.login)
   ) {
     return 'In a pull request, write only "Requested through Rome." Do not name or assign anyone.';
   }

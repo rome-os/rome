@@ -127,7 +127,10 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     async linked(personId) {
       return !!(await deps.accounts.of(personId));
     },
-    decline: (personId) => deps.choices.decline(personId),
+    decline: async (personId) => {
+      askedInChats.delete(personId);
+      await deps.choices.decline(personId);
+    },
     settings(personId, widgetId) {
       const origin = deps.origin();
       if (!origin) return null;
@@ -136,10 +139,13 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
       return new URL(TEAM_SETTINGS_PATH, origin).toString();
     },
   };
-  // The members each chat's card asked, so "Not this time" holds for the
-  // rest of the chat. Lost on a restart, when the next commit asks again.
-  const askedInChat = new Set<string>();
+  // The chats each member's card asked in, so "Not this time" holds for the
+  // rest of the chat. A link or a Never forgets them, so a later removal, or
+  // a Never taken back, asks again. Lost on a restart, when the next commit
+  // asks again.
+  const askedInChats = new Map<string, Set<string>>();
   const linkedBack = async (personId: string, request: Request, env: unknown) => {
+    askedInChats.delete(personId);
     const widgetId = waiting.get(personId);
     if (!widgetId || !forward) return;
     waiting.delete(personId);
@@ -211,10 +217,12 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
           authorOf(context.getTurnActor?.() as TurnActor | undefined, false),
         choices: deps.choices,
         askedHere: {
-          has: (personId) => askedInChat.has(`${context.channelThreadKey}\n${personId}`),
+          has: (personId) => !!askedInChats.get(personId)?.has(context.channelThreadKey),
           add: (personId) => {
-            if (askedInChat.size >= 10_000) askedInChat.clear();
-            askedInChat.add(`${context.channelThreadKey}\n${personId}`);
+            if (askedInChats.size >= 1_000) askedInChats.clear();
+            const chats = askedInChats.get(personId) ?? new Set<string>();
+            if (chats.size >= 1_000) chats.clear();
+            askedInChats.set(personId, chats.add(context.channelThreadKey));
           },
         },
         participants: async () => {

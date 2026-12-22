@@ -50,13 +50,10 @@ const undecided: CommitAuthor = { kind: "rome", why: "undecided", personId: "mei
 
 describe("commit_credit", () => {
   it("tells the agent to name the member in the pull request and assign them", async () => {
-    const { first } = await call({
-      kind: "person",
-      personId: "mei",
-      userId: "583231",
-      login: "octocat",
-      name: null,
-    });
+    const { first } = await call(
+      { kind: "person", personId: "mei", userId: "583231", login: "octocat", name: null },
+      { loginOf: async () => "octocat" },
+    );
     expect(first).toContain('"Requested by @octocat through Rome."');
     expect(first).toContain("--assignee octocat");
     expect(first).toContain("Do not request them as a reviewer");
@@ -148,6 +145,15 @@ describe("commit_credit", () => {
     expect(first).toContain('"Requested through Rome."');
     expect(first).not.toContain("Mei");
     expect(first).not.toContain("first time");
+  });
+
+  it("names nobody once the account the turn names was removed", async () => {
+    const { first } = await call(
+      { kind: "person", personId: "mei", userId: "583231", login: "octocat", name: null },
+      { loginOf: async () => null },
+    );
+    expect(first).toContain('"Requested through Rome."');
+    expect(first).not.toContain("octocat");
   });
 
   it("honors a member opting out after the turn started", async () => {
