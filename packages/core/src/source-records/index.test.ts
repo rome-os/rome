@@ -4,12 +4,8 @@ import type { Action } from "../apps/actions/types.js";
 import type { ConnectionRegistry } from "../connections/index.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { SourceRecordsRepository } from "../db/repositories/source-records.js";
-import {
-  collectMailRecord,
-  gmailBody,
-  mailHtmlToText,
-  registerSourceRecordActions,
-} from "./index.js";
+import { gmailBody, mailHtmlToText } from "../connections/mail-body.js";
+import { collectMailRecord, registerSourceRecordActions } from "./index.js";
 
 describe("unified mail reads", () => {
   let db: TestDb;
