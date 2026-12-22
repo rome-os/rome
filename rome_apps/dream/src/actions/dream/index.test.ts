@@ -173,6 +173,46 @@ describe("dream", () => {
     expect(result).toMatchObject({ status: "ok", data: { skipped: true } });
   });
 
+  it.each([
+    ["answers an error", { status: "error", error: "Gmail could not be read: HTTP 403" }, true],
+    ["needs reconnecting", { status: "ok", data: { refs: [] } }, false],
+  ] as const)("still reads the window it skipped because the mailbox %s", async (_why, listed, working) => {
+    clearChats();
+    const HOUR = 3_600_000;
+    const skippedAt = Date.now();
+    const received = skippedAt - 24 * HOUR;
+    let recovered = false;
+    const runAction = async (name: unknown, args: unknown): Promise<ActionResult> => {
+      if (name === "core:pull_sources") {
+        const box = { connectionId: "g", kind: "google", label: "Gmail" };
+        return {
+          status: "ok",
+          data: { sources: [{ ...box, working: recovered || working }] },
+        };
+      }
+      if (!recovered) return listed;
+      const { since, until } = args as { since: string; until: string };
+      const inWindow = Date.parse(since) <= received && received < Date.parse(until);
+      return { status: "ok", data: { refs: inWindow ? [{ id: "m1", state: [] }] : [] } };
+    };
+    const dream = () =>
+      createAction(
+        actionConfig,
+        makeDeps([{ type: "result", content: "Mail reviewed." }], {
+          runAction: runAction as (...args: unknown[]) => Promise<ActionResult>,
+        }),
+      ).execute({});
+    expect(await dream()).toMatchObject({ data: { skipped: true } });
+
+    recovered = true;
+    rs.useFakeTimers({ toFake: ["Date"], now: skippedAt + 48 * HOUR });
+    try {
+      expect(await dream()).toMatchObject({ data: { summary: "Mail reviewed." } });
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   it("starts the next dream where a failed one did, until one has learned from the mail", async () => {
     const reads = createMailReadsRepository(appDb());
     const HOUR = 3_600_000;

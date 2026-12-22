@@ -51,7 +51,7 @@ describe("connector_event_ensure action", () => {
     expect(result).toEqual({
       status: "error",
       error: expect.stringMatching(
-        /^connector_event_ensure handles provider:event:github\.\* and provider:event:googlecalendar\.googlecalendar_event_starting_soon_trigger, .*provider:event:google\.gmail_new_message, provider:event:microsoft\.outlook_new_message events only, not "provider:event:slack\.message"$/,
+        /^connector_event_ensure handles provider:event:github\.\* and provider:event:googlecalendar\.googlecalendar_event_starting_soon_trigger, .*provider:event:stripe\.\w+ events only, not "provider:event:slack\.message"$/,
       ),
     });
   });

@@ -1038,6 +1038,29 @@ export const conciergeFollowItems = sqliteTable(
   ],
 );
 
+/**
+ * Every event Following received, one row per owner. It waits for triage until
+ * `triagedAt` is set, so a restart loses none. After that the row only marks
+ * the event as seen, and `event` is cleared.
+ */
+export const conciergeFollowInbox = sqliteTable(
+  "concierge_follow_inbox",
+  {
+    seq: integer("seq").primaryKey({ autoIncrement: true }),
+    ownerKey: text("owner_key").notNull(),
+    eventId: text("event_id").notNull(),
+    event: text("event", { mode: "json" }).$type<Record<string, unknown>>(),
+    receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
+    triagedAt: integer("triaged_at", { mode: "timestamp_ms" }),
+    /** What triage decided. A brief leaves out what it ignored. Null while the event waits. */
+    decision: text("decision", { enum: ["important", "digest", "ignore"] }),
+  },
+  (table) => [
+    uniqueIndex("idx_concierge_follow_inbox_owner_event").on(table.ownerKey, table.eventId),
+    index("idx_concierge_follow_inbox_triaged").on(table.triagedAt, table.receivedAt),
+  ],
+);
+
 export const webchatWorkspaceLayouts = sqliteTable("webchat_workspace_layouts", {
   sessionId: text("session_id")
     .primaryKey()

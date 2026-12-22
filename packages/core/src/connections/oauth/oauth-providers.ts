@@ -1,7 +1,7 @@
 import type { FinishesOn } from "@rome/api-types/connection-kinds";
 import { GITHUB_APP_INTRO, GITHUB_INTRO } from "../github/intro.js";
 import type { AutoFollow, ConnectionIntro } from "../intro.js";
-import { MAIL_AUTO_FOLLOW, MAIL_INTRO } from "../mail-intro.js";
+import { MAIL_AUTO_FOLLOW } from "../mail-intro.js";
 
 export const OAUTH_PROVIDERS = [
   "google",
@@ -35,7 +35,6 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     description:
       "Find and read your mail, send mail and replies you approve, and tell you when important mail arrives.",
     autoFollow: MAIL_AUTO_FOLLOW,
-    intro: MAIL_INTRO,
   },
   github: {
     id: "github",
@@ -65,7 +64,6 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     description:
       "Find and read your mail, send new mail you approve, and tell you when important mail arrives.",
     autoFollow: MAIL_AUTO_FOLLOW,
-    intro: MAIL_INTRO,
   },
   notion: {
     id: "notion",

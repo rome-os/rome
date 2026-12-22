@@ -14,21 +14,8 @@ import {
   renderDigestTurn,
   renderImportantTurn,
 } from "./alerts.js";
-import type { FollowEvent } from "./triage.js";
 
 const START = new Date("2026-11-03T12:00:00.000Z").getTime();
-
-const event = (id: string, at = Date.now()): FollowEvent => ({
-  id,
-  source: "github",
-  kind: "review_requested",
-  target: "acme/widgets",
-  account: "octo-me",
-  byYou: false,
-  addressedTo: "direct",
-  labels: [],
-  at,
-});
 
 let nextItem = 0;
 const item = (over: Partial<ConciergeFollowItemRow> = {}): ConciergeFollowItemRow => ({
@@ -60,83 +47,91 @@ describe("FollowBatcher", () => {
     rs.useRealTimers();
   });
 
-  const setup = () => {
-    const batches: FollowEvent[][] = [];
+  /** An inbox in memory: what waits, and each batch taken. */
+  const setup = (waiting: number[] = []) => {
+    const batches: number[][] = [];
+    const fail = { on: false, read: false };
     const batcher = new FollowBatcher({
       now: () => Date.now(),
-      flush: async (events) => void batches.push(events),
+      oldest: () => {
+        if (fail.read) throw new Error("disk I/O error");
+        return waiting[0] ?? null;
+      },
+      flush: async () => {
+        batches.push([...waiting]);
+        if (fail.on) throw new Error("no such table");
+        waiting.length = 0;
+      },
     });
-    return { batcher, batches };
+    const receive = () => {
+      waiting.push(Date.now());
+      batcher.arm();
+    };
+    return { batcher, batches, fail, receive };
   };
 
-  it("closes a batch five minutes after its first event, whatever its size", async () => {
+  it("closes a batch five minutes after its oldest event, whatever its size", async () => {
     const s = setup();
-    s.batcher.add(event("a"));
+    s.receive();
     await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS - 60_000);
-    for (let i = 0; i < 120; i++) s.batcher.add(event(`b${i}`));
+    for (let i = 0; i < 120; i++) s.receive();
     await rs.advanceTimersByTimeAsync(59_999);
     expect(s.batches).toEqual([]);
     await rs.advanceTimersByTimeAsync(1);
-    // Nothing is omitted or counted: every event is in the batch.
     expect(s.batches.map((b) => b.length)).toEqual([121]);
   });
 
-  it("tries a failed batch again with the next window, and gives up after three tries", async () => {
-    const tries: string[][] = [];
-    let fail = true;
-    const batcher = new FollowBatcher({
-      now: () => Date.now(),
-      flush: async (events) => {
-        tries.push(events.map((e) => e.id));
-        if (fail) throw new Error("no such table");
-      },
-    });
-    batcher.add(event("a"));
-    await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS);
-    expect(tries).toEqual([["a"]]);
-    // Not at once: a whole window later, with what came meanwhile.
-    batcher.add(event("b"));
-    await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS - 1);
-    expect(tries).toHaveLength(1);
-    await rs.advanceTimersByTimeAsync(1);
-    expect(tries[1]).toEqual(["a", "b"]);
-    await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS);
-    // "a" failed three times and is given up; "b" has one try left.
-    expect(tries[2]).toEqual(["a", "b"]);
-    fail = false;
-    await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS);
-    expect(tries[3]).toEqual(["b"]);
-    await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS);
-    expect(tries).toHaveLength(4);
-  });
-
-  it("counts a failed batch's tries per owner, so one event followed by three people keeps all three", async () => {
-    const tries: string[][] = [];
-    let fails = 1;
-    const batcher = new FollowBatcher({
-      now: () => Date.now(),
-      flush: async (events) => {
-        tries.push(events.map((e) => `${e.owner}:${e.id}`));
-        if (fails-- > 0) throw new Error("no such table");
-      },
-    });
-    for (const owner of ["guardian", "visitor:a", "visitor:b"]) {
-      batcher.add({ ...event("a"), owner });
-    }
-    await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS);
-    await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS);
-    // One failure is one try for each owner's copy: all three come back.
-    expect(tries[1]).toEqual(["guardian:a", "visitor:a:a", "visitor:b:a"]);
-  });
-
-  it("drops a repeat, and starts the next batch with the next event", async () => {
+  it("starts the next batch with the next event", async () => {
     const s = setup();
-    expect(s.batcher.add(event("a"))).toBe(true);
-    expect(s.batcher.add(event("a"))).toBe(false);
+    s.receive();
+    await rs.advanceTimersByTimeAsync(2 * BATCH_WINDOW_MS);
+    s.receive();
+    await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS - 1);
+    expect(s.batches).toHaveLength(1);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(s.batches).toHaveLength(2);
+  });
+
+  it("tries a failed batch again, waiting longer each time up to an hour, and never gives it up", async () => {
+    const s = setup();
+    s.fail.on = true;
+    s.receive();
     await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS);
-    s.batcher.add(event("b"));
+    expect(s.batches).toHaveLength(1);
+    // What comes meanwhile does not bring the next try forward.
+    s.receive();
+    for (const wait of [5, 10, 20, 40, 60, 60]) {
+      const before = s.batches.length;
+      await rs.advanceTimersByTimeAsync(wait * 60_000 - 1);
+      expect(s.batches).toHaveLength(before);
+      await rs.advanceTimersByTimeAsync(1);
+      expect(s.batches).toHaveLength(before + 1);
+    }
+    s.fail.on = false;
+    await rs.advanceTimersByTimeAsync(HOUR_MS);
+    expect(s.batches.at(-1)).toHaveLength(2);
+    await rs.advanceTimersByTimeAsync(HOUR_MS);
+    expect(s.batches).toHaveLength(8);
+  });
+
+  it("tries again when the inbox itself cannot be read", async () => {
+    const s = setup();
+    s.receive();
+    s.fail.on = s.fail.read = true;
     await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS);
-    expect(s.batches.map((b) => b.map((e) => e.id))).toEqual([["a"], ["b"]]);
+    expect(s.batches).toHaveLength(1);
+    s.fail.on = s.fail.read = false;
+    await rs.advanceTimersByTimeAsync(BATCH_WINDOW_MS);
+    expect(s.batches).toHaveLength(2);
+  });
+
+  it("picks up what waited out a restart once the boot delay ends", async () => {
+    const s = setup([Date.now() - 60 * 60_000]);
+    s.batcher.resumeIn(60_000);
+    await rs.advanceTimersByTimeAsync(59_999);
+    expect(s.batches).toEqual([]);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(s.batches).toHaveLength(1);
   });
 });
 
@@ -378,60 +373,13 @@ describe("renderImportantTurn and renderDigestTurn", () => {
     expect(prompt.match(/<\/external_events>/g)).toHaveLength(1);
   });
 
-  const closedLabel = "Pull requests merged or closed";
-  const kindLabel = (source: string, kind: string) =>
-    source === "github" && kind === "your_pr_closed" ? closedLabel : undefined;
-
-  it("uses a catalog kind label in important items without changing stored rows", () => {
-    const row = item({ kind: "your_pr_closed" });
-    const stored = structuredClone(row);
-    const turn = renderImportantTurn([row], false, NOW, kindLabel);
-    expect(turn).toContain(`kind="${closedLabel}"`);
-    expect(turn).not.toContain("your_pr_closed");
-    expect(row).toEqual(stored);
-  });
-
-  it("uses catalog kind labels in digest items and overflow counts", () => {
-    const rows = Array.from({ length: 41 }, () =>
-      item({ kind: "your_pr_closed", decision: "digest" }),
-    );
-    const turn = renderDigestTurn(rows, NOW, kindLabel);
-    expect(turn).toContain(`<item source="github" target="acme/widgets" kind="${closedLabel}"`);
-    expect(turn).toContain(`<more source="github" kind="${closedLabel}" count="36"/>`);
-    expect(turn).not.toContain("your_pr_closed");
-    const important = renderDigestTurn([item({ kind: "your_pr_closed" })], NOW, kindLabel);
-    expect(important).toContain(`kind="${closedLabel}" important="true"`);
-    expect(rows.every((row) => row.kind === "your_pr_closed")).toBe(true);
-  });
-
-  it.each([
-    ["github", "unknown_kind"],
-    ["unknown-source", "your_pr_closed"],
-  ])("falls back to the id for an unknown kind or source: %s, %s", (source, kind) => {
-    const row = item({ source, kind, decision: "digest" });
-    expect(renderImportantTurn([row], false, NOW, kindLabel)).toContain(`kind="${kind}"`);
-    const turn = renderDigestTurn(Array(41).fill(row), NOW, kindLabel);
-    expect(turn).toContain(`<more source="${source}" kind="${kind}" count="36"/>`);
-  });
-
-  it("escapes catalog labels in item and overflow attributes", () => {
-    const label = () => 'Pull <requests> & "closed"';
-    const escaped = "Pull &lt;requests&gt; &amp; &quot;closed&quot;";
-    expect(renderImportantTurn([item()], false, NOW, label)).toContain(`kind="${escaped}"`);
-    const turn = renderDigestTurn(
-      Array.from({ length: 41 }, () => item({ decision: "digest" })),
-      NOW,
-      label,
-    );
-    expect(turn).toContain(`<more source="github" kind="${escaped}" count="36"/>`);
-  });
-
-  it("keeps digest groups separate by kind id when their labels match", () => {
-    const rows = ["first_kind", "second_kind"].flatMap((kind) =>
+  it("shows a few of each kind and counts the rest", () => {
+    const rows = ["Failed CI runs", "New <PRs>"].flatMap((kind) =>
       Array.from({ length: 21 }, () => item({ kind, decision: "digest" })),
     );
-    const turn = renderDigestTurn(rows, NOW, () => "Shared label");
-    expect(turn.match(/<more source="github" kind="Shared label" count="16"\//g)).toHaveLength(2);
+    const turn = renderDigestTurn(rows, NOW);
+    expect(turn).toContain('<more source="github" kind="Failed CI runs" count="16"/>');
+    expect(turn).toContain('<more source="github" kind="New &lt;PRs&gt;" count="16"/>');
     expect(turn.match(/<item /g)).toHaveLength(10);
   });
 

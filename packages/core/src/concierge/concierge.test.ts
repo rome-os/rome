@@ -29,7 +29,7 @@ import type { SessionActor } from "../access/session-actor.js";
 import type { SessionToolContext } from "../core/session-tools.js";
 import { AgentInputQueue, type AgentTurnHandle, type SendTurnOptions } from "../agent/index.js";
 import type { NotifyLevel, SendOutcome, SystemNotifyContent } from "../instance/notify-client.js";
-import type { ConciergeFollowing } from "./following.js";
+import type { ConciergeFollowing } from "./service-follows.js";
 import { ChatRepository as StoredChats } from "../chats/storage/chat-repository.js";
 import { MessageRepository as StoredMessages } from "../chats/storage/message-repository.js";
 import { placeIn } from "../chats/storage/place.js";

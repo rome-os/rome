@@ -1,6 +1,7 @@
 package cc.romeos.mobile.apps
 
 import cc.romeos.mobile.net.AppUpgrade
+import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.RomeJson
 import kotlinx.serialization.json.JsonObject
@@ -36,6 +37,27 @@ class AppLinksTest {
             InstalledApp("old"),
         )
         assertEquals(listOf("habits"), AppLinks.mine(apps).map { it.id })
+    }
+
+    @Test fun anAppChatGoesByItsAppElsewhereTheAgent() {
+        val apps = listOf(app(), InstalledApp("notes", displayName = "Notes"))
+        assertNull(ChatApps.of(null, apps))
+        assertNull(ChatApps.of(ConciergeChat("concierge", main = true), apps))
+        assertNull(ChatApps.of(ConciergeChat("t", name = "Hi"), apps))
+        // A topic chat with the app: the app's name, not the topic's.
+        val topic = ConciergeChat("t", name = "Today's list", appId = "habits")
+        assertEquals("Habits", ChatApps.of(topic, apps)?.name)
+        // The apps are not read yet: its main chat has the app's name, a topic only the app's id.
+        assertEquals("habits", ChatApps.of(topic, null)?.name)
+        assertEquals("Habits", ChatApps.of(ConciergeChat("am", name = "Habits", appId = "habits", appMain = true), null)?.name)
+    }
+
+    @Test fun anAvatarOpensItsAppUnlessItIsStopped() {
+        val habits = InstalledApp("habits")
+        assertTrue(ChatApps.opens(habits, listOf(app())))
+        assertTrue(ChatApps.opens(habits, null))
+        assertTrue(ChatApps.opens(habits, listOf(app("notes"))))
+        assertFalse(ChatApps.opens(app(), listOf(InstalledApp("habits", displayName = "Habits"))))
     }
 
     @Test fun theFullPageIsTheServersOrBuiltTheSameWay() {

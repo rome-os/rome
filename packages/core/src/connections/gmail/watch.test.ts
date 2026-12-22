@@ -1,234 +1,70 @@
 import { describe, expect, it, rs } from "@rstest/core";
-import type { Action } from "../../apps/actions/types.js";
-import type { ConnectionState } from "../types.js";
-import { GMAIL_WATCH_ACTION, type GmailWatch, registerGmailWatchAction } from "./watch.js";
+import type { MailChanges } from "../mail-watch.js";
+import { PullFailed } from "../pull.js";
+import { gmailWatch } from "./watch.js";
 
-const GATEWAY = "https://google.gateway.test";
-const MAILBOX = "https://relay.test/h/mailbox.signature";
-const SECRET = "s".repeat(64);
-const READ = "https://www.googleapis.com/auth/gmail.readonly";
-const WATCHED = {
-  ok: true,
-  emailAddress: "mei@example.com",
-  topicName: "projects/p/topics/gmail",
-  historyId: "4321",
-  expiration: "1765900000000",
-};
+const added = (id: string, labelIds = ["INBOX", "UNREAD"], at = "11") => ({
+  id: at,
+  messagesAdded: [{ message: { id, threadId: `t-${id}`, labelIds } }],
+});
 
-function setup(
-  options: {
-    state?: ConnectionState | null;
-    connections?: number;
-    scopes?: readonly string[];
-    answer?: unknown;
-    kept?: GmailWatch[];
-    bearer?: string | null;
-  } = {},
-) {
-  let action: Action | undefined;
-  let kept: GmailWatch[] = options.kept ?? [];
-  const invoke = rs.fn(async (call: { operation: string; input: Record<string, unknown> }) => {
-    if (options.answer instanceof Error) throw options.answer;
-    if (options.answer !== undefined) return options.answer;
-    const { ok: _ok, historyId: _h, expiration: _e, ...checked } = WATCHED;
-    return call.input.dryRun ? { ok: true, ...checked } : WATCHED;
-  });
-  const fetchImpl = rs.fn(async (_url: URL, _init?: RequestInit) =>
-    Response.json({ removed: true }),
-  );
-  const state = options.state === undefined ? "working" : options.state;
-  const connection = { id: "google-1", state: () => state, act: { invoke } };
-  const { renew } = registerGmailWatchAction(
-    { register: (registered) => void (action = registered) },
-    {
-      find: (kind) =>
-        (kind === "google" ? Array(options.connections ?? 1).fill(connection) : []) as never,
-      grantOf: async () => ({ profile: { scopes: options.scopes ?? [READ] } }) as never,
-    },
-    {
-      gatewayUrl: GATEWAY,
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-      bearer: async () => (options.bearer === undefined ? "instance-jwt" : options.bearer),
-      watches: {
-        get: async () => kept,
-        set: async (watches) => {
-          kept = watches;
-        },
-      },
-    },
-  );
-  const run = (args: Record<string, unknown>) =>
-    action!.execute(args, {} as never) as Promise<{
-      status: string;
-      error?: string;
-      data?: Record<string, unknown>;
-    }>;
-  return {
-    run,
-    invoke,
-    fetchImpl,
-    renew,
-    kept: () => kept,
-    name: action!.config.name,
-    config: action!.config,
-  };
+async function changes(answers: { status?: number; data?: Record<string, unknown> }[]) {
+  const read = rs.fn(async (_path: string, _query?: Record<string, string | number>) => ({
+    status: 200,
+    data: {},
+    ...answers.shift(),
+  }));
+  const pages: MailChanges<{ historyId: string }>[] = [];
+  for await (const page of gmailWatch.changes(read, { historyId: "10" }, 0)) pages.push(page);
+  return { pages, read };
 }
 
-describe(GMAIL_WATCH_ACTION, () => {
-  it("keeps the deposit secret out of the action history", () => {
-    expect(setup().config).toMatchObject({ secretArgs: ["depositSecret"] });
-  });
-
-  it("watches the mailbox through the connection's Actor, and keeps the watch to renew", async () => {
-    const { run, invoke, kept, name } = setup();
-    expect(name).toBe("core:gmail_watch");
-    const result = await run({ depositUrl: MAILBOX, depositSecret: SECRET });
-    expect(result).toEqual({
-      status: "ok",
-      data: {
-        emailAddress: "mei@example.com",
-        topicName: "projects/p/topics/gmail",
-        historyId: "4321",
-        expiration: "1765900000000",
-        connectionId: "google-1",
+describe("Gmail's changes", () => {
+  it("are the messages added to the inbox since the place kept", async () => {
+    const { pages, read } = await changes([
+      {
+        data: {
+          history: [added("m1"), added("sent", ["SENT"]), added("m2", ["INBOX"], "12")],
+          historyId: "15",
+        },
       },
-    });
-    expect(invoke).toHaveBeenCalledWith({
-      operation: "watch",
-      input: {
-        gatewayUrl: GATEWAY,
-        instanceToken: "instance-jwt",
-        depositUrl: MAILBOX,
-        depositSecret: SECRET,
+    ]);
+    expect(read.mock.calls).toEqual([
+      [
+        "/gmail/v1/users/me/history",
+        { startHistoryId: "10", historyTypes: "messageAdded", labelId: "INBOX", maxResults: 500 },
+      ],
+    ]);
+    expect(pages).toEqual([
+      {
+        mails: [
+          { messageId: "m1", threadId: "t-m1", labelIds: ["INBOX", "UNREAD"], historyId: "11" },
+          { messageId: "m2", threadId: "t-m2", labelIds: ["INBOX"], historyId: "12" },
+        ],
+        position: { historyId: "15" },
       },
-    });
-    expect(kept()).toEqual([
-      { emailAddress: "mei@example.com", depositUrl: MAILBOX, depositSecret: SECRET },
     ]);
   });
 
-  it("only checks on a dry run, and says whether the mailbox is already watched", async () => {
-    const { run, invoke, kept } = setup();
-    const first = await run({ dryRun: true });
-    expect(first.data).toMatchObject({ emailAddress: "mei@example.com", watching: false });
-    expect(invoke.mock.calls[0][0].input).toEqual({
-      gatewayUrl: GATEWAY,
-      instanceToken: "instance-jwt",
-      dryRun: true,
-    });
-    expect(kept()).toEqual([]);
-    await run({ depositUrl: MAILBOX, depositSecret: SECRET });
-    expect((await run({ dryRun: true })).data).toMatchObject({ watching: true });
+  it("move the place to the last record of a page, and to the mailbox's newest only at the end", async () => {
+    const { pages, read } = await changes([
+      { data: { history: [added("m1", ["INBOX"], "12")], historyId: "90", nextPageToken: "p2" } },
+      // A page whose records are all of other labels.
+      { data: { historyId: "90", nextPageToken: "p3" } },
+      { data: { history: [added("m2", ["INBOX"], "40")], historyId: "90" } },
+    ]);
+    expect(pages.map(({ position }) => position.historyId)).toEqual(["12", "12", "90"]);
+    expect(read.mock.calls.map(([, query]) => query?.pageToken)).toEqual([undefined, "p2", "p3"]);
+    expect(read.mock.calls.every(([, query]) => query?.startHistoryId === "10")).toBe(true);
   });
 
-  it("says what is missing before it asks anyone", async () => {
-    for (const [options, error] of [
-      [{ state: null }, /^gmail_not_connected:/],
-      [{ connections: 0 }, /^gmail_not_connected:/],
-      [{ state: "broken" as ConnectionState }, /^gmail_connection_broken:/],
-      [{ connections: 2 }, /^gmail_connection_broken:/],
-      [{ scopes: ["openid"] }, /^gmail_not_connected: Gmail is connected without read permission/],
-      [{ bearer: null }, /^gmail_watch_unavailable: This Rome is not linked/],
-    ] as const) {
-      const { run, invoke } = setup(options);
-      const result = await run({ depositUrl: MAILBOX, depositSecret: SECRET });
-      expect(result.status).toBe("error");
-      expect(result.error).toMatch(error);
-      expect(invoke).not.toHaveBeenCalled();
-    }
+  it("go on from now when Gmail keeps no history that old", async () => {
+    const { pages } = await changes([{ status: 404 }, { data: { historyId: "900" } }]);
+    expect(pages).toEqual([{ mails: [], position: { historyId: "900" } }]);
   });
 
-  it("turns the gateway's and Gmail's refusals into words an agent can act on", async () => {
-    for (const [body, status, error] of [
-      [{ error: "bad_user_token" }, 401, /^gmail_connection_broken:/],
-      [{ error: "no_gmail_access" }, 403, /^gmail_not_connected:/],
-      [{ error: "gateway_unconfigured" }, 503, /has not set up Gmail announcements yet/],
-      [{ error: "invalid_token" }, 401, /did not accept this Rome/],
-      [{ error: "gmail_watch_refused" }, 400, /Gmail refused to announce/],
-      [null, 502, /answered 502/],
-    ] as const) {
-      const { run, kept } = setup({ answer: { ok: false, status, body } });
-      const result = await run({ depositUrl: MAILBOX, depositSecret: SECRET });
-      expect(result.error).toMatch(error);
-      expect(kept()).toEqual([]);
-    }
-    const thrown = setup({ answer: new Error("network") });
-    expect((await thrown.run({ dryRun: true })).error).toMatch(/^gmail_watch_unavailable:/);
-  });
-
-  it("refuses a watch without the mailbox to deposit in", async () => {
-    const { run } = setup();
-    expect((await run({ depositUrl: MAILBOX })).status).toBe("error");
-  });
-
-  it("stops at the gateway only, leaving Gmail's watch to lapse for other Romes on the mailbox", async () => {
-    const kept = [{ emailAddress: "mei@example.com", depositUrl: MAILBOX, depositSecret: SECRET }];
-    const { run, invoke, fetchImpl, kept: after } = setup({ kept });
-    expect(await run({ stop: true })).toEqual({
-      status: "ok",
-      data: { stopped: ["mei@example.com"] },
-    });
-    const [url, init] = fetchImpl.mock.calls[0];
-    expect(String(url)).toBe(`${GATEWAY}/v1/watch`);
-    expect(init?.method).toBe("DELETE");
-    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer instance-jwt");
-    expect(JSON.parse(String(init?.body))).toEqual({ emailAddress: "mei@example.com" });
-    expect(invoke).not.toHaveBeenCalled();
-    expect(after()).toEqual([]);
-  });
-
-  it("stops the former mailbox when the connection now reads another", async () => {
-    const kept = [{ emailAddress: "old@example.com", depositUrl: MAILBOX, depositSecret: SECRET }];
-    const { run, fetchImpl, kept: after } = setup({ kept });
-    await run({ depositUrl: MAILBOX, depositSecret: SECRET });
-    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
-      emailAddress: "old@example.com",
-    });
-    expect(after().map((w) => w.emailAddress)).toEqual(["mei@example.com"]);
-  });
-
-  describe("renew", () => {
-    const kept = [{ emailAddress: "mei@example.com", depositUrl: MAILBOX, depositSecret: SECRET }];
-
-    it("sends the kept watch again", async () => {
-      const { renew, invoke, kept: after } = setup({ kept });
-      await renew();
-      expect(invoke.mock.calls[0][0].input).toMatchObject({
-        depositUrl: MAILBOX,
-        depositSecret: SECRET,
-      });
-      expect(after()).toEqual(kept);
-    });
-
-    it("does nothing without a kept watch", async () => {
-      const { renew, invoke, fetchImpl } = setup();
-      await renew();
-      expect(invoke).not.toHaveBeenCalled();
-      expect(fetchImpl).not.toHaveBeenCalled();
-    });
-
-    it("stops at the gateway and forgets the watch once Google is disconnected", async () => {
-      const { renew, fetchImpl, kept: after } = setup({ kept, connections: 0 });
-      await renew();
-      expect(new URL(String(fetchImpl.mock.calls[0][0])).pathname).toBe("/v1/watch");
-      expect(after()).toEqual([]);
-    });
-
-    it("keeps the watch of a broken connection for when it is reconnected", async () => {
-      const { renew, invoke, fetchImpl, kept: after } = setup({ kept, state: "broken" });
-      await renew();
-      expect(invoke).not.toHaveBeenCalled();
-      expect(fetchImpl).not.toHaveBeenCalled();
-      expect(after()).toEqual(kept);
-    });
-
-    it("keeps the watch when a renewal fails, to try again next time", async () => {
-      const { renew, kept: after } = setup({
-        kept,
-        answer: { ok: false, status: 503, body: { error: "gmail_unavailable" } },
-      });
-      await renew();
-      expect(after()).toEqual(kept);
-    });
+  it("fail without a new place when Gmail cannot be read", async () => {
+    await expect(changes([{ status: 503 }])).rejects.toBeInstanceOf(PullFailed);
+    await expect(changes([{ status: 404 }, { status: 503 }])).rejects.toBeInstanceOf(PullFailed);
   });
 });

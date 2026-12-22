@@ -90,6 +90,7 @@ import cc.romeos.mobile.agent.Outputs
 import cc.romeos.mobile.agent.OutputsStore
 import cc.romeos.mobile.agent.TaskAction
 import cc.romeos.mobile.agent.TaskListStore
+import cc.romeos.mobile.chat.Screen
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.ChatOutput
 import cc.romeos.mobile.net.RoutineTrigger
@@ -110,18 +111,25 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.launch
 
 /**
- * The Agent page: the mascot and the Concierge's name, over the chat's Tasks and Outputs. The
+ * The Agent page of the Concierge chat on screen, or of an app's main chat over its app ([appAgent]):
+ * the mascot and the Concierge's name, over the chat's Tasks and Outputs. An app chat's shows its
+ * app's icon and name instead, as its header does. The
  * mascot's top is level with the close button's, as on iOS; scrolling a tab's list up folds the
  * mascot and the name into one row beside the close button, and scrolling back to the top opens
  * them again.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}) {
-    val chat by workspace.current.collectAsStateWithLifecycle()
+fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}, appAgent: Screen.AppAgent? = null) {
+    val current by workspace.current.collectAsStateWithLifecycle()
+    val chat = appAgent?.over?.store ?: current
+    val app = chat?.let { chatApp(workspace, it) } ?: appAgent?.over?.app
     val name by workspace.agentName.collectAsStateWithLifecycle()
-    val tasks by workspace.tasks.collectAsStateWithLifecycle()
-    val outputs by workspace.outputs.collectAsStateWithLifecycle()
+    val currentTasks by workspace.tasks.collectAsStateWithLifecycle()
+    val currentOutputs by workspace.outputs.collectAsStateWithLifecycle()
+    val tasks = appAgent?.over?.lists?.tasks ?: currentTasks
+    val outputs = appAgent?.over?.lists?.outputs ?: currentOutputs
+    val onTab: (AgentTab) -> Unit = { if (appAgent == null) workspace.openAgentPage(it) else workspace.openAppAgent(appAgent.over, it) }
     val notices = LocalNotices.current
     val fold = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     // A tap pokes it: the next reaction, as on iOS. Ten quick ones open the stacking game.
@@ -134,20 +142,25 @@ fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}
         topBar = {
             AgentHeader(
                 state = fold.state,
-                name = shownName,
-                onClose = workspace::closeAgentPage,
-                mascot = {
-                    MascotAvatar(
-                        AgentHeaderSize.Disc,
-                        busy = false,
-                        pokes = pokes,
-                        modifier = Modifier.agentAvatar(chat).pointerInput(Unit) {
-                            detectTapGestures {
-                                pokes += 1
-                                if (streak.tap(System.nanoTime() / 1e9)) onGame(currentName)
-                            }
-                        },
-                    )
+                name = app?.name ?: shownName,
+                onClose = { if (appAgent == null) workspace.closeAgentPage() else workspace.closeAppAgent(appAgent) },
+                avatar = {
+                    val shared = Modifier.agentAvatar(chat)
+                    if (app != null) {
+                        AppAvatar(AgentHeaderSize.Disc, shared) { AppIcon(workspace, app.id, app.name, it) }
+                    } else {
+                        MascotAvatar(
+                            AgentHeaderSize.Disc,
+                            busy = false,
+                            pokes = pokes,
+                            modifier = shared.pointerInput(Unit) {
+                                detectTapGestures {
+                                    pokes += 1
+                                    if (streak.tap(System.nanoTime() / 1e9)) onGame(currentName)
+                                }
+                            },
+                        )
+                    }
                 },
             )
         },
@@ -159,8 +172,8 @@ fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}
             val scope = rememberCoroutineScope()
             LaunchedEffect(tab) { if (pager.targetPage != tab.ordinal) pager.animateScrollToPage(tab.ordinal) }
             LaunchedEffect(pager) {
-                snapshotFlow { pager.settledPage }.collect { page ->
-                    if (page != shown.ordinal) workspace.openAgentPage(AgentTab.entries[page])
+                snapshotFlow { pager.settledPage }.collect { settled ->
+                    if (settled != shown.ordinal) onTab(AgentTab.entries[settled])
                 }
             }
             PrimaryTabRow(selectedTabIndex = pager.targetPage) {
@@ -963,14 +976,14 @@ private object AgentHeaderSize {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AgentHeader(state: TopAppBarState, name: String, onClose: () -> Unit, mascot: @Composable () -> Unit) {
+private fun AgentHeader(state: TopAppBarState, name: String, onClose: () -> Unit, avatar: @Composable () -> Unit) {
     val nameStyle = MaterialTheme.typography.headlineSmall
     // Folded, the name is a top bar's title.
     val nameScale = MaterialTheme.typography.titleLarge.fontSize.value / nameStyle.fontSize.value
     Layout(
         content = {
             IconButton(onClick = onClose) { Icon(RomeIcons.Close, contentDescription = stringResource(R.string.close)) }
-            mascot()
+            avatar()
             Text(
                 name,
                 style = nameStyle,

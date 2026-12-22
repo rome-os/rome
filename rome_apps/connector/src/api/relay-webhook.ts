@@ -20,7 +20,7 @@ export async function resolveRelayDepositUrl(
 
 /** The services that post to this app through the mailbox, each on its own
  *  path so one service's trouble holds up no other (design issue #3322, W5). */
-export const RELAY_SERVICES = ["github", "composio", "google", "microsoft"] as const;
+export const RELAY_SERVICES = ["github", "composio"] as const;
 export type RelayService = (typeof RELAY_SERVICES)[number];
 
 export function isRelayService(name: string | undefined): name is RelayService {

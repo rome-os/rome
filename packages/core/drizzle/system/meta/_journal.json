@@ -1296,6 +1296,20 @@
       "when": 1797904590526,
       "tag": "0185_retire_old_models",
       "breakpoints": true
+    },
+    {
+      "idx": 186,
+      "version": "6",
+      "when": 1797924680935,
+      "tag": "0186_follow_inbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 187,
+      "version": "6",
+      "when": 1797931460565,
+      "tag": "0187_follow_inbox_decision",
+      "breakpoints": true
     }
   ]
 }
