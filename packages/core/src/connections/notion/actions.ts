@@ -128,7 +128,7 @@ const callTool: ConnectionTool<NotionCallInput> = {
       ok: false,
       error:
         check?.ok === false && check.reason === "approval_required"
-          ? "notion_approval_required: Trashing, erasing and comments need the guardian's approval. Use core:notion_write with this call's connectionId."
+          ? "notion_approval_required: Trashing, erasing and comments need the guardian's approval. Read the page or block for its connectionId and its title or text, then use core:notion_write."
           : `This Notion call is not allowed. ${ALLOWED_SUMMARY}`,
     };
   },
@@ -137,7 +137,7 @@ const callTool: ConnectionTool<NotionCallInput> = {
     if (error instanceof CredentialRejected)
       return "Notion refused the connection's token. Rome is renewing it: retry once, and if it fails again ask the guardian to reconnect Notion.";
     if (error instanceof NotionApprovalNeeded)
-      return `notion_approval_required: ${error.message} Nothing was changed. Use core:notion_write (operation change_columns) with this call's connectionId.`;
+      return `notion_approval_required: ${error.message} Nothing was changed. Read the database for its connectionId, title and column types, then use core:notion_write (operation change_columns).`;
     if (error instanceof NotionPrecheckFailed) return `${error.message} Nothing was changed.`;
     const check = checkNotionCall(input);
     return check.ok && check.kind === "read"

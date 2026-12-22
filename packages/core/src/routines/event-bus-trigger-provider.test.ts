@@ -129,8 +129,10 @@ describe("EventBusTriggerProvider", () => {
         eventName: "provider:event:notion.notion_comment_created",
         once: true,
       },
+      args: { deadline: new Date(Date.now() - 1000).toISOString() },
     });
     await provider.activate(routine, async (payload) => void fired.push(payload));
+    publish(bus, { name: "provider:event:notion.notion_comment_created" });
     await flush();
     expect(fired).toEqual([]);
     expect(repo.updates).toEqual([]);

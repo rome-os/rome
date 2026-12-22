@@ -63,13 +63,17 @@ export class EventBusTriggerProvider implements TriggerProvider {
   ): Promise<void> {
     this.deactivate(routine.id);
     const trigger = routine.trigger as EventBusTrigger;
+    const retired = retiredEventService(trigger.eventName);
+    if (retired && !isDeferWait(routine)) {
+      log.warn("event-bus routine waits for a retired event", { routineId: routine.id, retired });
+      return;
+    }
     const registration: Registration = {
       routine,
       fire,
       stopListening: this.listen(routine, trigger.eventName),
     };
     this.registrations.set(routine.id, registration);
-    const retired = isDeferWait(routine) ? retiredEventService(trigger.eventName) : null;
     const deadline = trigger.once && !retired ? deadlineOf(routine) : null;
     if (retired) {
       setImmediate(() => {
