@@ -21,6 +21,7 @@ import {
 } from "@rome-os/ui/layout-form";
 import type { AppArtifactDetails, AppReadmeResponse, InstalledAppCard } from "@rome/api-types/apps";
 import Markdown from "@/components/markdown";
+import { FormRowSkeleton } from "@/components/form-row-skeleton";
 import { AppRemixDialog } from "@/components/app-remix-dialog";
 import { TileIcon, getStatusDot } from "@/components/app-tile-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -462,15 +463,30 @@ export default function AppDetailPage() {
             <div className="flex items-start gap-4">
               <Skeleton className="size-14 rounded-16 sm:size-16" />
               <div className="min-w-0 flex-1 space-y-2 pt-1">
-                <Skeleton className="h-6 w-48" />
+                <Skeleton className="h-6 w-48 max-w-full" />
                 <Skeleton className="h-4 w-32" />
-                <Skeleton className="h-4 w-full max-w-3xl" />
+                <Skeleton className="h-4 w-full max-w-md" />
               </div>
             </div>
-            <div className="@container">
+            <div className="@container" aria-hidden>
               <div className={BODY_GRID}>
-                <Skeleton className="h-64 w-full rounded-12 @4xl:col-start-2 @4xl:row-start-1" />
-                <Skeleton className="h-64 w-full rounded-12 @4xl:col-start-1 @4xl:row-start-1" />
+                <div className="divide-y divide-border-subtle overflow-hidden rounded-12 border border-border bg-surface @4xl:col-start-2 @4xl:row-start-1">
+                  <div className="flex min-h-12 items-center px-4 py-2">
+                    <h2 className="text-section text-foreground">{t("detail.manage")}</h2>
+                  </div>
+                  {[0, 1, 2].map((row) => (
+                    <FormRowSkeleton key={row} description />
+                  ))}
+                </div>
+                <div className="flex min-w-0 flex-col gap-4 @4xl:col-start-1 @4xl:row-start-1">
+                  {CAPABILITY_KEYS.map((key) => (
+                    <Panel
+                      key={key}
+                      title={t(`capabilities.${key}`)}
+                      aside={<Skeleton className="h-5 w-6 rounded-full" />}
+                    />
+                  ))}
+                </div>
               </div>
             </div>
           </div>

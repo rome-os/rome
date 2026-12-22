@@ -1095,10 +1095,28 @@ describe("AppsIndexPage ghost tiles", () => {
     const storeSection = screen.getByRole("region", { name: "Installed apps" });
     expect(within(storeSection).getByRole("button", { name: "Browse store" })).toBeTruthy();
     // A zero count renders no pill; the non-empty built-in section keeps its.
+    const builtinSection = screen.getByRole("region", { name: "Built-in apps" });
+    // The ghost tiles show before the list loads; the counts come with it.
+    expect(await within(builtinSection).findByText("1")).toBeTruthy();
     expect(within(mySection).queryByText("0")).toBeNull();
     expect(within(storeSection).queryByText("0")).toBeNull();
-    const builtinSection = screen.getByRole("region", { name: "Built-in apps" });
-    expect(within(builtinSection).getByText("1")).toBeTruthy();
+  });
+
+  it("draws as many loading tiles as the section last held", async () => {
+    mockBackend({
+      installed: [1, 2, 3].map((n) =>
+        installedCard({ id: `mine-${n}`, displayName: `Mine ${n}`, origin: "local" }),
+      ),
+    });
+    const first = renderPage();
+    await screen.findByText("Mine 3");
+    first.unmount();
+
+    rs.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}));
+    renderPage();
+    const mySection = screen.getByRole("region", { name: "My apps" });
+    // Each loading tile draws its icon and its name.
+    expect(mySection.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3 * 2);
   });
 
   it("seeds a chat draft from the New app ghost tile", async () => {
