@@ -1,7 +1,8 @@
 // @rstest-environment jsdom
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render as renderView,
@@ -13,6 +14,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import i18n from "@/i18n";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
+import { useReadAiToolsStatus } from "@/hooks/use-ai-tools-status";
 
 function render(ui: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -226,10 +228,11 @@ describe("AI Tools refresh", () => {
     const refreshResponse = new Promise<Response>((resolve) => {
       resolveRefresh = resolve;
     });
+    let status: unknown = { claude: { loggedIn: false }, codex: { loggedIn: false } };
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
       const url = String(input);
       if (url === "/api/ai-tools/status") {
-        return ok({ claude: { loggedIn: false }, codex: { loggedIn: false } });
+        return ok(status);
       }
       if (url === "/api/ai-tools/anthropic-compatible-providers") {
         return ok({ providers: [], configured: null });
@@ -249,18 +252,17 @@ describe("AI Tools refresh", () => {
       ((await screen.findByRole("button", { name: "Refreshing…" })) as HTMLButtonElement).disabled,
     ).toBe(true);
 
-    resolveRefresh(
-      ok({
-        claude: { loggedIn: false, quotaExhausted: false },
-        codex: {
-          loggedIn: true,
-          quotaExhausted: false,
-          solAccess: true,
-          lunaAccess: true,
-          authMethod: "ChatGPT",
-        },
-      }),
-    );
+    status = {
+      claude: { loggedIn: false, quotaExhausted: false },
+      codex: {
+        loggedIn: true,
+        quotaExhausted: false,
+        solAccess: true,
+        lunaAccess: true,
+        authMethod: "ChatGPT",
+      },
+    };
+    resolveRefresh(ok(status));
 
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement).disabled).toBe(
@@ -276,14 +278,15 @@ describe("AI Tools refresh", () => {
       sevenDay: { usedPercent },
     });
     const codex = { loggedIn: true, usage: snapshot(29) };
+    let status: unknown = { claude: { loggedIn: true, usage: snapshot(100) }, codex };
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input) => {
       const url = String(input);
       if (url === "/api/ai-tools/status") {
-        return ok({ claude: { loggedIn: true, usage: snapshot(100) }, codex });
+        return ok(status);
       }
       if (url === "/api/ai-tools/refresh") {
         refreshCount += 1;
-        return ok({
+        status = {
           claude: {
             loggedIn: true,
             usage:
@@ -292,7 +295,8 @@ describe("AI Tools refresh", () => {
                 : snapshot(2),
           },
           codex,
-        });
+        };
+        return ok(status);
       }
       return ok({});
     }) as typeof fetch);
@@ -310,6 +314,179 @@ describe("AI Tools refresh", () => {
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("2%")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps an account logged out when a Refresh from before the logout answers late", async () => {
+    const refresh = Promise.withResolvers<Response>();
+    const before = { claude: { loggedIn: false }, codex: { loggedIn: true, authMode: "chatgpt" } };
+    let status = before;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") return ok(status);
+      if (url === "/api/ai-tools/refresh") return refresh.promise;
+      if (url === "/api/ai-tools/codex/logout") {
+        status = { ...before, codex: { loggedIn: false, authMode: "chatgpt" } };
+        return ok({ ok: true });
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    await screen.findByText("Connected");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: "Log out" }));
+    await waitFor(() => expect(screen.queryByText("Connected")).toBeNull());
+
+    await act(async () => refresh.resolve(ok(before)));
+    await screen.findByRole("button", { name: "Refresh" });
+    expect(screen.queryByText("Connected")).toBeNull();
+  });
+
+  it("keeps an account logged out when the chat card's older read answers late", async () => {
+    const probe = Promise.withResolvers<Response>();
+    const connected = { claude: { loggedIn: false }, codex: { loggedIn: true } };
+    let reads = 0;
+    let loggedOut = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/codex/logout") loggedOut = true;
+      if (url !== "/api/ai-tools/status") return ok({ defaultProvider: null });
+      reads += 1;
+      if (reads === 2) return probe.promise;
+      return ok(loggedOut ? { ...connected, codex: { loggedIn: false } } : connected);
+    });
+    function ChatCard() {
+      const read = useReadAiToolsStatus();
+      return (
+        <button type="button" onClick={() => void read().catch(() => {})}>
+          Probe
+        </button>
+      );
+    }
+    render(
+      <>
+        <AiToolsPanel />
+        <ChatCard />
+      </>,
+    );
+    await screen.findByText("Connected");
+    fireEvent.click(screen.getByRole("button", { name: "Probe" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Log out" }));
+    await waitFor(() => expect(screen.queryByText("Connected")).toBeNull());
+    expect(await screen.findAllByText("Not connected")).toHaveLength(2);
+
+    await act(async () => {
+      probe.resolve(ok(connected));
+      // The answer passes through several promises before a panel would show it.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByText("Connected")).toBeNull();
+  });
+
+  it("ends Refresh while Rome Cloud still holds the credits read", async () => {
+    let refreshed = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/refresh") refreshed = true;
+      if (url === "/api/ai-tools/rome-credits" && refreshed) return new Promise<Response>(() => {});
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel showRomeCredits />);
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(refreshed).toBe(true));
+    expect(await screen.findByRole("button", { name: "Refresh" })).toBeTruthy();
+  });
+
+  it("follows a logout made elsewhere while the tab was hidden", async () => {
+    let reads = 0;
+    let loggedIn = true;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) !== "/api/ai-tools/status") return ok({ defaultProvider: null });
+      reads += 1;
+      return ok({ claude: { loggedIn: false }, codex: { loggedIn } });
+    });
+    rs.useFakeTimers();
+    try {
+      render(<AiToolsPanel />);
+      await act(() => rs.advanceTimersByTimeAsync(1_000));
+      expect(screen.getByText("Connected")).toBeTruthy();
+      expect(reads).toBe(1);
+
+      focusManager.setFocused(false);
+      loggedIn = false;
+      await act(() => rs.advanceTimersByTimeAsync(31 * 60_000));
+      expect(reads).toBe(2);
+      expect(screen.queryByText("Connected")).toBeNull();
+    } finally {
+      focusManager.setFocused(undefined);
+      rs.useRealTimers();
+    }
+  });
+
+  it("says so when the status cannot be read after a Refresh", async () => {
+    let refreshed = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/refresh") refreshed = true;
+      if (url === "/api/ai-tools/status" && refreshed) return new Response(null, { status: 503 });
+      return ok({ codex: { loggedIn: true } });
+    });
+    render(<AiToolsPanel />);
+    await screen.findByText("Connected");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not refresh AI tools.");
+  });
+
+  it("keeps the first provider an open key dialog showed when another is saved elsewhere", async () => {
+    const list = Promise.withResolvers<Response>();
+    const saved: unknown[] = [];
+    const deepseek = {
+      provider: "deepseek",
+      providerName: "DeepSeek",
+      hasApiKey: true,
+      updatedAt: "2",
+    };
+    let configured: unknown = null;
+    let reads = 0;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        reads += 1;
+        return ok({
+          claude: { loggedIn: false },
+          codex: { loggedIn: true },
+          anthropicCompatible: configured,
+        });
+      }
+      if (url === "/api/ai-tools/anthropic-compatible-providers") return list.promise;
+      if (url === "/api/ai-tools/anthropic-compatible-credentials")
+        saved.push(JSON.parse(String(init?.body)));
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "API key" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await act(async () =>
+      list.resolve(
+        ok({
+          providers: [
+            { id: "minimax", name: "MiniMax", kind: "preset" },
+            { id: "deepseek", name: "DeepSeek", kind: "preset" },
+          ],
+          configured: null,
+        }),
+      ),
+    );
+    fireEvent.change(await dialog.findByLabelText("API key"), { target: { value: "typed" } });
+    configured = deepseek;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh", hidden: true }));
+    await waitFor(() => expect(reads).toBe(2));
+    await screen.findByRole("button", { name: "Refresh", hidden: true });
+
+    fireEvent.click(dialog.getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(saved).toEqual([{ provider: "minimax", apiKey: "typed" }]));
   });
 
   it("says when Claude's quota is used up, and when that can't be confirmed", async () => {
@@ -497,7 +674,7 @@ describe("AI Tools provider presentation", () => {
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
     const claudeLogin = screen.getByRole("button", { name: "Log in" });
     const apiKey = screen.getByRole("button", { name: "API key" });
-    expect(screen.getByRole("button", { name: "Log out" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Log out" })).toBeTruthy();
     expect(screen.getByText("ChatGPT").closest(".bg-surface")).toBeTruthy();
     expect(claudeLogin.parentElement).toBe(apiKey.parentElement);
     expect(claudeLogin.parentElement?.getAttribute("role")).toBe("group");
@@ -794,6 +971,162 @@ describe("AI Tools provider presentation", () => {
         ANTHROPIC_MODEL: "ep-two",
       },
     });
+  });
+
+  it.each([
+    "provider list",
+    "status",
+  ])("edits the environment just saved when the %s cannot be read again", async (failing) => {
+    const custom = { provider: "custom", providerName: "Custom", hasApiKey: true };
+    let updatedAt = "1";
+    let env = { ANTHROPIC_MODEL: "ep-one" };
+    let saved = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        if (saved && failing === "status") return new Response(null, { status: 503 });
+        return ok({
+          claude: { loggedIn: true, authMethod: "stored-compatible" },
+          codex: { loggedIn: false },
+          anthropicCompatible: { ...custom, updatedAt },
+        });
+      }
+      if (url === "/api/ai-tools/anthropic-compatible-providers") {
+        if (saved && failing === "provider list") return new Response(null, { status: 503 });
+        return ok({
+          providers: [{ id: "custom", name: "Custom", kind: "custom" }],
+          configured: { ...custom, updatedAt, env },
+        });
+      }
+      if (url === "/api/ai-tools/anthropic-compatible-credentials") {
+        saved = true;
+        updatedAt = "2";
+        env = JSON.parse(String(init?.body)).env;
+        return ok({ configured: { ...custom, updatedAt, env } });
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    const openEditor = async () => {
+      const change = await screen.findByRole("button", { name: "Change" });
+      await waitFor(() => expect(change.hasAttribute("disabled")).toBe(false));
+      fireEvent.click(change);
+      return screen.getByRole("textbox", {
+        name: "Custom environment JSON",
+      }) as HTMLTextAreaElement;
+    };
+    const editor = await openEditor();
+    fireEvent.change(editor, { target: { value: editor.value.replace("ep-one", "ep-two") } });
+    fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    expect((await openEditor()).value).toContain("ep-two");
+  });
+
+  it("fills the editor of a dialog opened before the saved environment is read", async () => {
+    const custom = { provider: "custom", providerName: "Custom", hasApiKey: true, updatedAt: "1" };
+    const status = Promise.withResolvers<Response>();
+    const list = Promise.withResolvers<Response>();
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") return status.promise;
+      if (url === "/api/ai-tools/anthropic-compatible-providers") return list.promise;
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "API key" }));
+    await act(async () =>
+      status.resolve(
+        ok({
+          claude: { loggedIn: true, authMethod: "stored-compatible" },
+          anthropicCompatible: custom,
+        }),
+      ),
+    );
+    const save = within(screen.getByRole("dialog")).getByRole("button", { name: /^Save/ });
+    expect(save.hasAttribute("disabled")).toBe(true);
+
+    await act(async () =>
+      list.resolve(
+        ok({
+          providers: [{ id: "custom", name: "Custom", kind: "custom" }],
+          configured: { ...custom, env: { ANTHROPIC_MODEL: "ep-one" } },
+        }),
+      ),
+    );
+    const editor = await screen.findByRole("textbox", { name: "Custom environment JSON" });
+    expect((editor as HTMLTextAreaElement).value).toContain("ep-one");
+  });
+
+  it("waits for the environment before it offers to change a custom provider", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/anthropic-compatible-providers")
+        return new Response(null, { status: 503 });
+      return ok({
+        claude: { loggedIn: true, authMethod: "stored-compatible" },
+        anthropicCompatible: {
+          provider: "custom",
+          providerName: "Custom",
+          hasApiKey: true,
+          updatedAt: "1",
+        },
+      });
+    });
+    render(<AiToolsPanel />);
+    const change = await screen.findByRole("button", { name: "Change" });
+    expect(change.hasAttribute("disabled")).toBe(true);
+  });
+
+  it.each([
+    "saved",
+    "removed",
+  ])("shows that a key was %s when the status cannot be read again", async (change) => {
+    const minimax = {
+      provider: "minimax",
+      providerName: "MiniMax",
+      hasApiKey: true,
+      updatedAt: "1",
+    };
+    const atStart = change === "removed" ? minimax : null;
+    let changed = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") {
+        if (changed) return new Response(null, { status: 503 });
+        return ok({
+          claude: atStart
+            ? { loggedIn: true, authMethod: "stored-compatible" }
+            : { loggedIn: false },
+          codex: { loggedIn: false },
+          anthropicCompatible: atStart,
+        });
+      }
+      if (url === "/api/ai-tools/anthropic-compatible-providers") {
+        return ok({
+          providers: [{ id: "minimax", name: "MiniMax", kind: "preset" }],
+          configured: changed === (change === "saved") ? minimax : null,
+        });
+      }
+      if (url === "/api/ai-tools/anthropic-compatible-credentials") {
+        changed = true;
+        return ok(change === "saved" ? { configured: minimax } : {});
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    if (change === "saved") {
+      fireEvent.click(await screen.findByRole("button", { name: "API key" }));
+      const dialog = within(screen.getByRole("dialog"));
+      await dialog.findByText("MiniMax");
+      fireEvent.change(dialog.getByLabelText("API key"), { target: { value: "typed" } });
+      fireEvent.click(dialog.getByRole("button", { name: /^Save/ }));
+      expect(await screen.findByRole("button", { name: "Remove" })).toBeTruthy();
+    } else {
+      fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Remove" })).toBeNull());
+    }
   });
 
   it("explains that an environment API key must be removed from runtime configuration", async () => {
