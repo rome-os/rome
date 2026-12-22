@@ -16,6 +16,12 @@ If Rome cannot preview a picture or PDF, or the device cannot play an audio or v
 
 Each download gets its own folder so opening a new revision leaves shared copies unchanged. When the workspace opens, Rome clears downloads older than 24 hours. Signing out clears them all.
 
+## Sharing to Rome
+
+Rome is in the system share sheet for files, photos, links and text (`chat/IncomingShare.kt`). The app opens on a list of the chats a message can go to (`ui/SendToPage.kt`), and the one picked opens with the files and text in its composer after its draft, unsent. New chat makes its chat with the first message, as from the drawer. The list is a window of its own over whatever Rome has open. Close and Back drop the share and return to the other app, with everything under the list as it was. Picking a chat closes what was open over the chats.
+
+A share waits for the sign-in, the AI data consent and the Rome's open. A newer one takes its place, and signing out drops it. The files are read once a chat takes them, under the composer's own limits, so a share dropped or lost with the process leaves nothing on the phone. Rome takes only `content://` files of other apps, never one of its own, and leaves itself out of its own share sheets.
+
 ## Apps
 
 The guardian's drawer has an Apps row under Chat, as on iOS (`ui/AppsPage.kt`). It opens the apps the guardian made or installed as a home screen: rows of four icons, more on a wide window, with the apps last opened on this phone under Recent and "New app" at the end, whose ideas put a prompt in Chat's composer. With no apps yet, a short guide offers the same ideas. A long press opens the web's app menu (Upgrade, View details, Pin to sidebar, Disable or Enable, Uninstall), and the entries whose dialog only the dashboard has (Remix, Access, Publish) open the app's details page (`apps/AppActionsStore.kt`).

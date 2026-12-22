@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.Workspace
+import cc.romeos.mobile.chat.shareSheet
 import cc.romeos.mobile.net.ChatShareLink
 import cc.romeos.mobile.settings.SharedLinksStore
 import java.time.Instant
@@ -101,7 +102,7 @@ internal fun SharedLinksPage(workspace: Workspace) {
                             onShare = {
                                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
                                 link.title?.takeIf { it.isNotBlank() }?.let { send.putExtra(Intent.EXTRA_SUBJECT, it) }
-                                runCatching { context.startActivity(Intent.createChooser(send, null)) }
+                                runCatching { context.startActivity(shareSheet(context, send)) }
                             },
                             onCopy = { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("link", url))) } },
                             onStop = { scope.launch { store.revoke(link) } },

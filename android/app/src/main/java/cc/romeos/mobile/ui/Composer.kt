@@ -4,10 +4,8 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.ExifInterface
 import android.net.Uri
 import android.os.SystemClock
-import android.provider.OpenableColumns
 import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
 import android.view.WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -104,7 +102,6 @@ import cc.romeos.mobile.chat.PickedFile
 import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.Upload
 import cc.romeos.mobile.chat.Workspace
-import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.voice.Dictation
 import cc.romeos.mobile.voice.VoiceStop
 import coil3.compose.AsyncImage
@@ -112,7 +109,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -121,10 +117,6 @@ import kotlinx.coroutines.withContext
 
 /** Up to this many photos go with one message. */
 private const val PHOTO_LIMIT = DraftStore.PHOTO_LIMIT
-/** A photo larger than this does not go. */
-private const val IMAGE_BYTES = 20 * 1024 * 1024
-/** A file larger than this does not go: the instance takes about 90 MB in one message. */
-private const val FILE_BYTES = 80 * 1024 * 1024
 /** The field grows to this many lines, as on iOS; past them, Expand lets it grow to [EXPANDED_LINES]. */
 internal const val FOLDED_LINES = 6
 internal const val EXPANDED_LINES = 12
@@ -186,22 +178,9 @@ fun Composer(
         outcome.refused?.let { notice = it }
         if (outcome.dropped > 0) tell(R.string.photo_limit)
     }
-    val app = context.applicationContext
-    val drafts = workspace.drafts
-    suspend fun load(uri: Uri, photo: Boolean): Picked {
-        val target = drafts?.workingFile() ?: return Picked.Refused(R.string.file_unreadable)
-        return try {
-            withContext(Dispatchers.IO) {
-                read(app, uri, photo, target).also { if (it is Picked.Refused) target.delete() }
-            }
-        } catch (e: CancellationException) {
-            // Cancellation can arrive after the last byte, before the file reaches the editor.
-            withContext(NonCancellable + Dispatchers.IO) { target.delete() }
-            throw e
-        }
-    }
+    val attachments = remember(context, workspace) { AttachmentReader(context, workspace.drafts) }
     val add: (List<Uri>, Boolean) -> Unit = { uris, photos ->
-        composer.pick(uris, photos) { load(it, photos) }
+        composer.pick(uris, photos) { attachments.read(it, photos) }
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PHOTO_LIMIT)) { add(it, true) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it, false) }
@@ -221,7 +200,7 @@ fun Composer(
                 read = { uri ->
                     // The original, GPS and all, goes however the read ends.
                     try {
-                        load(uri, photo = true)
+                        attachments.read(uri, photo = true)
                     } finally {
                         withContext(NonCancellable + Dispatchers.IO) { file.delete() }
                     }
@@ -700,48 +679,6 @@ private fun DraftRecovery(onRetry: () -> Unit, onContinue: () -> Unit) {
     }
 }
 
-/**
- * A picked file's bytes, with its name and type. A file over its limit is refused before
- * it is read, as is one the phone cannot read. A JPEG photo loses its location before it
- * goes, as on iOS.
- */
-private suspend fun read(context: Context, uri: Uri, photo: Boolean, target: File): Picked = try {
-    val resolver = context.contentResolver
-    val type = resolver.getType(uri) ?: "application/octet-stream"
-    val image = photo || type.startsWith("image/")
-    val limit = if (image) IMAGE_BYTES else FILE_BYTES
-    var name = if (image) "image" else "file"
-    var size = -1L
-    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) {
-            cursor.getString(0)?.let { name = it }
-            if (!cursor.isNull(1)) size = cursor.getLong(1)
-        }
-    }
-    if (photo && !type.startsWith("image/")) {
-        // A pasted clip can hold other files beside its pictures.
-        Picked.Refused(R.string.file_unreadable)
-    } else if (size > limit) {
-        Picked.Refused(R.string.too_large)
-    } else {
-        val copied = resolver.openInputStream(uri)?.use { copyAttachment(it, target, limit.toLong()) }
-        when {
-            copied == null || copied == 0L -> Picked.Refused(R.string.file_unreadable)
-            copied > limit -> Picked.Refused(R.string.too_large)
-            else -> {
-                if (image && type == "image/jpeg") removeLocation(target)
-                if (image && '.' !in name) name += "." + type.substringAfter('/')
-                Picked.Ok(PickedFile(OutgoingFile(name, type, target), "file://" + target.absolutePath))
-            }
-        }
-    }
-} catch (e: CancellationException) {
-    throw e
-} catch (_: Exception) {
-    target.delete()
-    Picked.Refused(R.string.file_unreadable)
-}
-
 /** A new file for the camera's photo, in place of any an earlier shot left behind. */
 private fun newCameraFile(context: Context): File {
     val folder = File(context.cacheDir, "camera")
@@ -759,18 +696,6 @@ private fun TextFieldBuffer.pasteAtSelection(text: String) {
     replace(start, selection.max, text)
     selection = TextRange(start + text.length)
 }
-
-private fun removeLocation(file: File) {
-    val exif = ExifInterface(file.absolutePath)
-    for (tag in GPS_TAGS) exif.setAttribute(tag, null)
-    exif.saveAttributes()
-}
-
-private val GPS_TAGS = listOf(
-    ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE,
-    ExifInterface.TAG_GPS_LONGITUDE_REF, ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
-    ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP, ExifInterface.TAG_GPS_PROCESSING_METHOD,
-)
 
 private fun voiceNotice(stop: VoiceStop): Int = when (stop) {
     VoiceStop.TimeLimit -> R.string.voice_time_limit

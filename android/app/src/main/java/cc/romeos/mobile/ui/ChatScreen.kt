@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -105,11 +106,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.runtime.saveable.rememberSaveable
 
 /** The open Rome: a drawer of its chats beside the chat on screen, and a task chat over it once opened. */
 @Composable
-fun ChatShell(workspace: Workspace, app: AppModel) {
+fun ChatShell(workspace: Workspace, app: AppModel, listShown: MutableState<Boolean>) {
     // A drawer action may finish with the drawer still covering the chat or after it closes.
     val drawerNotices = remember(workspace) { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -120,7 +120,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
         }
     }
     Box(Modifier.fillMaxSize()) {
-        ChatPanes(workspace, app, actions)
+        ChatPanes(workspace, app, actions, listShown)
         TopicActionDialogs(actions)
         val page = LocalFold.current?.page ?: PaddingValues()
         SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).inPane(page).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
@@ -128,7 +128,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
 }
 
 @Composable
-private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions) {
+private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions, listShownState: MutableState<Boolean>) {
     // What this phone kept, shown while the Rome opens: readable, its requests waiting for the open.
     val opening = app.preview.collectAsStateWithLifecycle().value === workspace
     val chats by workspace.chats.collectAsStateWithLifecycle()
@@ -166,7 +166,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     // The app's Settings, over everything while open; the workspace keeps their pages.
     val appSettings by workspace.settings.collectAsStateWithLifecycle()
     // A fold fixes the two panes. Keep the user's choice for when the window is flat again.
-    var listShown by rememberSaveable { mutableStateOf(true) }
+    var listShown by listShownState
     val pinnedShown = fold != null || (wide && listShown && agentPage == null && pages.none { it is Screen.AppAgent })
     // The list is on screen: pinned, or the drawer open. Showing reads it again.
     val listOpen = if (wide) pinnedShown else drawer.settledValue == DrawerValue.Open

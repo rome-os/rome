@@ -100,6 +100,7 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
+import cc.romeos.mobile.chat.shareSheet
 import cc.romeos.mobile.net.Http
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -674,6 +675,6 @@ private object PictureFiles {
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = ClipData.newRawUri(file.name, uri)
-        context.startActivity(Intent.createChooser(send, null))
+        context.startActivity(shareSheet(context, send))
     }
 }

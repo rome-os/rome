@@ -896,6 +896,26 @@ class ChatStoreTest {
         assertFalse(file.exists())
     }
 
+    @Test fun whatAnotherAppSharedWaitsForTheDraftAndGoesAfterIt() = runBlocking {
+        val drafts = drafts()
+        drafts.save("c1", Draft("look", listOf(PickedFile(dir.upload("kept.pdf", "application/pdf", byteArrayOf(1)), ""))))
+        drafts.flush()
+        val composer = store(drafts).composer
+        val read: suspend (String, Boolean) -> Picked = { name, photo ->
+            Picked.Ok(PickedFile(dir.upload(name, if (photo) "image/jpeg" else "application/pdf", byteArrayOf(2)), ""))
+        }
+        // The chat just opened: its draft is not read yet.
+        assertFalse(composer.canEdit)
+        composer.receive("https://example.com", photos = (1..5).map { "$it.jpg" }, files = listOf("new.pdf"), read = read)
+        assertTrue(composer.draft.isEmpty)
+        composer.open()
+        waitFor { composer.ready && !composer.files.preparing && composer.draft.files.size == 6 }
+        assertEquals("look\nhttps://example.com", composer.text)
+        // Photos keep their own limit, so the fifth stays out.
+        assertEquals(setOf("kept.pdf", "new.pdf", "1.jpg", "2.jpg", "3.jpg", "4.jpg"), composer.draft.files.map { it.file.name }.toSet())
+        assertTrue(sends().isEmpty())
+    }
+
     @Test fun aRestoredDraftIsReadOnceEvenAcrossMultipleRecreations() = runBlocking {
         val drafts = drafts()
         val file = PickedFile(dir.upload("photo.jpg", "image/jpeg", byteArrayOf(1)), "")

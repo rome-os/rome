@@ -692,6 +692,9 @@
     <string name="search_none">没有找到相关消息</string>
     <string name="search_none_hint">换个词再试试。</string>
     <string name="search_failed">搜索失败</string>
+    <string name="send_to">发送到</string>
+    <string name="send_to_rome">发送到 %1$s</string>
+    <string name="no_matching_chats">没有找到聊天</string>
 
     <!-- Routine card (iOS RoutineDraftCardView) -->
     <string name="routine_kind_schedule">定时例程</string>

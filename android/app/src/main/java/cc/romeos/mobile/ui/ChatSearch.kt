@@ -123,6 +123,7 @@ fun SearchPage(
         Column(Modifier.fillMaxSize().readableColumn()) {
             SearchCapsule(
                 field = field,
+                label = stringResource(R.string.search_messages),
                 onSearch = {
                     search.type(field.text.toString())
                     search.submit()
@@ -169,10 +170,7 @@ fun SearchPage(
 /** The drawer button at the left and the page's title in the middle, as iOS's `DrawerPageHeader`. */
 @Composable
 internal fun PageHeader(onMenu: () -> Unit, menuDot: Boolean, title: String = stringResource(R.string.search)) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 12.dp, top = 4.dp),
-    ) {
+    TitleBar(title) {
         val label = stringResource(R.string.open_menu)
         val unread = stringResource(R.string.unread_elsewhere)
         GlassCircleButton(onClick = onMenu, label = if (menuDot) "$label, $unread" else label) {
@@ -180,12 +178,24 @@ internal fun PageHeader(onMenu: () -> Unit, menuDot: Boolean, title: String = st
                 Icon(RomeIcons.Menu, contentDescription = null)
             }
         }
+    }
+}
+
+/** A page's round button at the left and its title in the middle. */
+@Composable
+internal fun TitleBar(title: String, button: @Composable () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 12.dp, top = 4.dp),
+    ) {
+        button()
         Text(
             title,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp).semantics { heading() },
         )
@@ -196,7 +206,7 @@ internal fun PageHeader(onMenu: () -> Unit, menuDot: Boolean, title: String = st
 
 /** The search field: a raised capsule with the magnifier, the words, and a clear button while it holds any. */
 @Composable
-private fun SearchCapsule(field: TextFieldState, onSearch: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SearchCapsule(field: TextFieldState, label: String, onSearch: () -> Unit, modifier: Modifier = Modifier) {
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val colors = drawerColors()
     Row(
@@ -212,7 +222,6 @@ private fun SearchCapsule(field: TextFieldState, onSearch: () -> Unit, modifier:
     ) {
         Icon(RomeIcons.Search, contentDescription = null, tint = sub, modifier = Modifier.size(20.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            val label = stringResource(R.string.search_messages)
             if (field.text.isEmpty()) Text(label, color = sub, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
                 state = field,
