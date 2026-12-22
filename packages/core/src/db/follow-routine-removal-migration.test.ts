@@ -23,6 +23,8 @@ it("deletes the follow routines and their runs, and nothing else", () => {
     for (const [id, key] of [
       ["follow", "concierge-follow:github:acme/widgets:provider:event:github.push"],
       ["brief", "concierge-brief:daily"],
+      // A key someone chose: the reserved prefix is in lower case.
+      ["chosen", "Concierge-Follow:weekly"],
       ["mine", null],
     ]) {
       sqlite.prepare("INSERT INTO routines (id, key) VALUES (?, ?)").run(id, key);
@@ -30,7 +32,7 @@ it("deletes the follow routines and their runs, and nothing else", () => {
     }
     for (const statement of readFileSync(MIGRATION, "utf8").split("--> statement-breakpoint"))
       sqlite.exec(statement);
-    const left = [{ id: "brief" }, { id: "mine" }];
+    const left = [{ id: "brief" }, { id: "chosen" }, { id: "mine" }];
     expect(sqlite.prepare("SELECT id FROM routines ORDER BY id").all()).toEqual(left);
     expect(sqlite.prepare("SELECT id FROM routine_runs ORDER BY id").all()).toEqual(left);
   } finally {

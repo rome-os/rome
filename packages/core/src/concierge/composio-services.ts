@@ -42,6 +42,8 @@ function serviceOf(
 export function createComposioServices(composio: {
   services: readonly ComposioServiceSource[];
   accounts(): Promise<ComposioAccountsSource>;
+  /** Whether the app that connects and calls the services is on. None is listed while it is off. */
+  usable(): boolean;
 }) {
   const offered = composio.services.filter((service) => service.usedThroughComposio);
   /** The services of the last read that Composio answered. */
@@ -57,6 +59,7 @@ export function createComposioServices(composio: {
   return {
     /** Every service, read now. None reads as connected when Composio cannot answer. */
     async list(): Promise<ProviderService[]> {
+      if (!composio.usable()) return [];
       try {
         return await read();
       } catch (error) {
@@ -70,6 +73,7 @@ export function createComposioServices(composio: {
      * than ten minutes starts another in the background.
      */
     connected(): ProviderService[] | null {
+      if (!composio.usable()) return [];
       if (!refreshing && (!last || Date.now() - last.at >= HEADER_TTL_MS)) {
         refreshing = read()
           .catch((error: unknown) =>

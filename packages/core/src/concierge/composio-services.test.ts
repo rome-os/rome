@@ -39,6 +39,7 @@ function setup() {
       ],
     },
   };
+  const app = { on: true };
   let reads = 0;
   const services = createComposioServices({
     services: SERVICES,
@@ -47,8 +48,9 @@ function setup() {
       if (!answer.now) throw new Error("Composio is down");
       return answer.now;
     },
+    usable: () => app.on,
   });
-  return { answer, services, reads: () => reads };
+  return { answer, app, services, reads: () => reads };
 }
 const states = (list: { service: string; state: string | null }[] | null) =>
   list?.map((s) => [s.service, s.state]);
@@ -83,6 +85,16 @@ describe("the services Composio connects", () => {
     expect(states(await services.list())).toEqual(none);
     answer.now = null;
     expect(states(await services.list())).toEqual(none);
+  });
+
+  it("lists none while the Connector app is off, since nothing can connect or call them", async () => {
+    const { app, services } = setup();
+    await services.list();
+    app.on = false;
+    expect(await services.list()).toEqual([]);
+    expect(services.connected()).toEqual([]);
+    app.on = true;
+    expect(services.connected()).toHaveLength(2);
   });
 
   it("keeps the connected ones without waiting, reads again when stale, and keeps the last list through a failure", async () => {

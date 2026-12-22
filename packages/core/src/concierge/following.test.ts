@@ -248,6 +248,7 @@ function setup(
         ready: true,
         accounts: [{ toolkit: "linear", status: "ACTIVE" }],
       }),
+      usable: () => true,
     }),
     connections: async () => connectionViews(),
     callingChat: () => calling.chat,

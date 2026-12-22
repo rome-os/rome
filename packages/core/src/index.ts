@@ -2412,6 +2412,11 @@ async function main() {
     composio: createComposioServices({
       services: COMPOSIO_SERVICES,
       accounts: () => composioConnections.accounts(),
+      // The Connector app connects them and calls them for agents.
+      usable: () => {
+        const connector = appCatalog.get("connector");
+        return isResolvedApp(connector) && connector.enabled;
+      },
     }),
     actions: actionRegistry,
     // The same projection `GET /connections` serves, so both read one model.

@@ -1,7 +1,13 @@
-import type { AppStartedEvent, AppStartedHookDeps } from "@rome-os/app-runtime";
+import type {
+  ActionConfig,
+  AppActionRuntimeDeps,
+  AppStartedEvent,
+  AppStartedHookDeps,
+} from "@rome-os/app-runtime";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { EventsRepo } from "../../api/events-repo.js";
 import { connectorDb } from "../../testing/db.js";
+import { createAction } from "../../actions/connector-publish-owed/index.js";
 import { createHook } from "./index.js";
 
 const started: AppStartedEvent = {
@@ -15,12 +21,15 @@ describe("connector app-started hook", () => {
   let opened: ReturnType<typeof connectorDb>;
   const published: unknown[] = [];
   let failing = false;
+  /** Whether the app is on: its actions are gone while it is off. */
+  let on = true;
 
   beforeEach(() => {
     rs.useFakeTimers();
     opened = connectorDb();
     published.length = 0;
     failing = false;
+    on = true;
   });
   afterEach(() => {
     // The hook's timer goes on past a test, on a database that is closed.
@@ -31,19 +40,24 @@ describe("connector app-started hook", () => {
 
   const start = () => {
     const log = { info() {}, warn() {}, error() {}, debug() {} };
-    const deps = {
-      appId: "connector",
-      logger: log,
-      appContext: {
-        db: opened.db,
-        runAction: async (_name: string, args: { id: string }) => {
-          if (failing) return { status: "error", error: "bus closed" };
-          published.push(args.id);
-          return { status: "ok" };
-        },
+    const appContext = {
+      db: opened.db,
+      log,
+      runAction: async (name: string, args: { id: string }) => {
+        if (name === "connector:connector_publish_owed") {
+          if (!on) throw new Error(`Action "${name}" not found`);
+          return createAction(
+            { name } as ActionConfig,
+            { appContext } as unknown as AppActionRuntimeDeps,
+          ).execute({}, {} as never);
+        }
+        if (failing) return { status: "error", error: "bus closed" };
+        published.push(args.id);
+        return { status: "ok" };
       },
-    } as unknown as AppStartedHookDeps;
-    return createHook(deps).onAppStarted(started);
+    };
+    const deps = { appId: "connector", logger: log, appContext };
+    return createHook(deps as unknown as AppStartedHookDeps).onAppStarted(started);
   };
   const owe = (eventId: string) =>
     new EventsRepo(opened.db).insertEventIfAbsent({
@@ -67,6 +81,19 @@ describe("connector app-started hook", () => {
     await start();
     failing = false;
     await rs.advanceTimersByTimeAsync(2 * 60_000);
+    expect(published).toEqual(["e1"]);
+  });
+
+  it("holds an owed event while the app is off, and publishes it once the app is on", async () => {
+    await owe("e1");
+    failing = true;
+    await start();
+    failing = false;
+    on = false;
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(published).toEqual([]);
+    on = true;
+    await start();
     expect(published).toEqual(["e1"]);
   });
 

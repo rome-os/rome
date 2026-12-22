@@ -535,8 +535,6 @@ async function rewriteRemixManifest(
       })),
     );
   }
-  // The field has no effect, and its action names are the source app's.
-  document.delete("watchProvider");
   if (sourceManifest.db) {
     document.set("db", {
       ...sourceManifest.db,

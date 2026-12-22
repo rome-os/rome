@@ -210,9 +210,6 @@ export const AppManifestSchema = z
     db: DbDeclarationSchema.optional(),
     suggestedChannelBindings: z.array(SuggestedChannelBindingSchema).optional(),
     eventSources: z.array(EventSourceDeclarationSchema).optional(),
-    // Has no effect. Store bundles are immutable and the schema is strict, so
-    // the field stays accepted for the apps that declare it.
-    watchProvider: z.unknown().optional(),
   })
   .strict()
   .superRefine((manifest, ctx) => {

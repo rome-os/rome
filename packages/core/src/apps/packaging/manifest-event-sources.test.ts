@@ -63,11 +63,3 @@ describe("AppManifestSchema eventSources", () => {
     }
   });
 });
-
-describe("AppManifestSchema watchProvider", () => {
-  it("still accepts the field, whatever it holds, so an app that declares it installs", () => {
-    for (const watchProvider of [{ sources: "watch_sources" }, "anything"]) {
-      expect(AppManifestSchema.safeParse({ ...base, watchProvider }).success).toBe(true);
-    }
-  });
-});
