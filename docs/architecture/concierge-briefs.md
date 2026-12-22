@@ -87,7 +87,7 @@ Outside text remains untrusted in summaries, task titles, calendar notes, error 
 
 The publication contract prevents invented source ids, cross-owner publication, duplicate facts, injected output URLs and oversized briefs. It is not a universal prompt-injection defense, and it does not prove semantic claims in a model's text. Model evaluations must check hostile sources against actual tools and publication, not treat a prompt warning as proof of safety.
 
-Mail collection follows the [source-record contract](source-records.md), and briefs do not read those records. A mailbox is read only when a scheduled brief runs. No mail read/replied state is inferred.
+The [mail collector](mail-collection.md) serves alerts, not briefs. A mailbox is read only when a scheduled brief runs. No mail read/replied state is inferred.
 
 
 ## Review hardening
@@ -96,7 +96,7 @@ Private publications reconcile owner-wide staged outbox receipts before selectio
 
 Slack/Discord immediate notifications keep their original destination and legacy sending path. Their platform message IDs are not compared with private-webchat staged IDs. Third-party receipts, ambiguous crash recovery and external exactly-once delivery are explicitly outside this feature.
 
-A scheduled brief sees every candidate its sources return; the runtime drops none. Stale ordinary or already offered follow items expire after 14 days; unoffered important ones do not. When a question is postponed, mail told since then is read again from the mailbox, as permission-gated supporting evidence only. Terminal run traces expire after 30 days, staged uncertain drafts remain, and the ledger retains current active source keys plus recent history. Calendar observation timestamps live in this feature's small active observation map, not repeated full run snapshots. Mail metadata retention follows the separate [source-record contract](source-records.md).
+A scheduled brief sees every candidate its sources return; the runtime drops none. Stale ordinary or already offered follow items expire after 14 days; unoffered important ones do not. When a question is postponed, mail told since then is read again from the mailbox, as permission-gated supporting evidence only. Terminal run traces expire after 30 days, staged uncertain drafts remain, and the ledger retains current active source keys plus recent history. Calendar observation timestamps live in this feature's small active observation map, not repeated full run snapshots.
 
 
 Brief configuration requires a morning occurrence; an evening-only request is rejected rather than silently losing overnight items or changing the agreed daytime-only evening policy. Existing paused evening-only plans cannot be resumed without choosing a morning occurrence. Immediate runs never infer that non-mail facts have become inactive; scheduled pruning also skips ledger expiration when a source read fails. Postponement state has its own publication version, and a send attempt fences same-turn retries until owner-wide recovery. Owner-wide receipt reconciliation is the sole recovery policy; the journal stores no candidate-pool snapshot. Spent quiet-hours one-offs are swept on subsequent runs/startup, only when no run remains active.

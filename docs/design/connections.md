@@ -142,4 +142,4 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **An approval to trash or comment in Notion names a page by its title, or a block by its text.** Rome checks that the title or text still matches before it changes anything, but not the rest of the page.
 
 
-**Connected Gmail and Outlook mailboxes collect metadata independently of Following.** Turning alerts off keeps collection. Mail lookups read the mailbox itself ([Pull](../architecture/pull.md)). Disconnecting deletes that connection's collected mail metadata. The [source-record contract](../architecture/source-records.md) defines retention and reading.
+**Rome reads the new mail of a connected Gmail or Outlook mailbox only while someone follows it, and stores no copy.** Mail lookups and Dream read the mailbox itself, followed or not ([Pull](../architecture/pull.md), [Mail collection](../architecture/mail-collection.md)).

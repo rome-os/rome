@@ -35,6 +35,7 @@ import { BRIEF_SETTINGS_KEY, managedBriefOwners } from "./brief-schedules.js";
 import {
   createFollowStore,
   type FollowSetting,
+  type FollowSettings,
   type FollowStore,
   parseFollowRules,
   settingOfItem,
@@ -101,7 +102,7 @@ export interface FollowItem {
   /** The person did it themselves. */
   byYou?: boolean;
   labels?: string[];
-  /** Its record, when Rome keeps one, so a brief can link to it. */
+  /** The key that reads it in full, when it has one, such as a mail's. */
   recordKey?: string;
 }
 
@@ -113,6 +114,8 @@ export interface Following {
    * safe to send again. Answers how many were new to someone.
    */
   send(source: string, items: readonly FollowItem[], owner?: ConciergeOwner): Promise<number>;
+  /** Whether `send` would keep an item from `target` for anyone, so a sender can skip the work of making one. */
+  followed(source: string, target: string): Promise<boolean>;
   /**
    * Names a source that core itself sends from, which no service lists. The
    * first time, it is turned on for the guardian, told as `first` says, so
@@ -812,18 +815,30 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
   };
 
   const registered = new Map<string, string>();
+  /** Whether `person` gets what comes from `target` at `source`. */
+  const hears = (
+    follows: FollowSettings,
+    person: ConciergeOwner,
+    item: { source: string; target: string },
+  ): boolean => {
+    // What core itself sends is the guardian's, whoever else has a setting by that name.
+    if (registered.has(item.source) && person !== GUARDIAN_OWNER) return false;
+    const setting = settingOfItem(follows, person, item);
+    return setting !== undefined && !setting.off && !setting.ended;
+  };
+  const followed: Following["followed"] = async (source, target) => {
+    const { follows } = await readStored();
+    return Object.keys(follows).some((person) => hears(follows, person, { source, target }));
+  };
   const send: Following["send"] = async (source, items, owner) => {
     const { follows } = await readStored();
     // Before the items are looked up, so one forgotten by now counts as new.
     deps.items.forgetTriaged(new Date(now() - KEEP_DELIVERED_MS));
     let received = 0;
     for (const person of owner ? [owner] : Object.keys(follows)) {
-      // What core itself sends is the guardian's, whoever else has a setting by that name.
-      if (registered.has(source) && person !== GUARDIAN_OWNER) continue;
       for (const item of items) {
         const target = item.target ?? "";
-        const setting = settingOfItem(follows, person, { source, target });
-        if (!setting || setting.off || setting.ended) continue;
+        if (!hears(follows, person, { source, target })) continue;
         const event: FollowEvent = {
           id: item.id,
           ...(item.recordKey ? { recordKey: item.recordKey } : {}),
@@ -869,6 +884,7 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
 
   return {
     send,
+    followed,
     register,
     registered,
     store,

@@ -1,4 +1,3 @@
-import { SourceRecordsRepository } from "./db/repositories/source-records.js";
 import { prepareConciergeBriefs } from "./concierge/brief-install.js";
 import { collectBriefCalendar } from "./concierge/brief-calendar.js";
 import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
@@ -402,8 +401,8 @@ import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { Events } from "./events/events.js";
 import { EventService } from "./events/event-service.js";
-import { MailSubscriptions } from "./source-records/mail-subscriptions.js";
-import { collectMail } from "./source-records/collector.js";
+import { MailSubscriptions } from "./concierge/mail-subscriptions.js";
+import { collectMail } from "./concierge/mail-collector.js";
 import { EventSources } from "./events/event-sources.js";
 import { RoutinesRepository } from "./db/repositories/routines.js";
 import { RoutineRunsRepository } from "./db/repositories/routine-runs.js";
@@ -852,7 +851,6 @@ async function main() {
   };
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
-  const sourceRecords = new SourceRecordsRepository(db);
   let mailCollectionChanged = () => {};
   const accounts = romeAccounts(connectionsRepository);
   const connectionRegistry: ConnectionRegistry = new ConnectionRegistry({
@@ -860,7 +858,6 @@ async function main() {
     onEvent: (tx, event) => {
       const { connection } = event;
       if (connection.connectionKind === "google" || connection.connectionKind === "microsoft") {
-        if (event.kind === "disconnected") sourceRecords.deleteConnection(connection.id, tx);
         if (event.kind === "connected" || event.kind === "fixed" || event.kind === "disconnected")
           queueMicrotask(() => mailCollectionChanged());
       }
@@ -2393,11 +2390,7 @@ async function main() {
     agentRunner,
     triageRecord: webchatRepo,
   });
-  const collecting = {
-    connections: connectionRegistry,
-    records: sourceRecords,
-    send: following.send,
-  };
+  const collecting = { connections: connectionRegistry, following };
   mailSubscriptions.register((event) => collectMail(collecting, event));
   if (personalDataRepo.catalog().some((entry) => entry.source === APPLE_CALENDAR.source))
     await registerCalendar(following);
