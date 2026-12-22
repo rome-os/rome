@@ -1,14 +1,19 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
-import { WhatsAppAdapter } from "./whatsapp.js";
+import { Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
+import { createWhatsAppAuthState } from "./auth-state.js";
+import { whatsappRuntime } from "./run.js";
+import { fakeWhatsApp, noSync } from "./test-fakes.js";
+import { WhatsAppAdapter, type WhatsAppLinkEvents } from "./whatsapp.js";
 import * as firstUseModule from "../../../lib/require-on-first-use.js" with {
   rstest: "importActual",
 };
-import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
+import type { ChannelMessage, ChatId, OutgoingMessage } from "@rome-os/app-runtime";
 import type {
   WhatsAppSyncSink,
   WaContactInput,
@@ -16,34 +21,12 @@ import type {
   WaMessageInput,
 } from "./whatsapp-sync.js";
 
-const mockSendMessage = rs.fn();
-const mockEnd = rs.fn();
 const mockDownloadMediaMessage = rs.hoisted(() => rs.fn());
 const profileMemoryDir = rs.hoisted(() => ({ value: "" }));
 
 rs.mock("../../../paths.js", () => ({
   getProfileMemoryDir: () => profileMemoryDir.value,
 }));
-
-// Event handlers registered via sock.ev.on()
-const eventHandlers: Record<string, (...args: unknown[]) => void> = {};
-
-const mockSock = {
-  ev: {
-    on: rs.fn((event: string, handler: (...args: unknown[]) => void) => {
-      eventHandlers[event] = handler;
-    }),
-  },
-  sendMessage: mockSendMessage,
-  end: mockEnd,
-  user: { id: "1234567890@s.whatsapp.net" } as {
-    id: string;
-    lid?: string;
-    name?: string;
-  },
-};
-
-const mockSaveCreds = rs.fn();
 
 // Faithful re-implementations of Baileys' JID helpers (the real module pulls in
 // libsignal + native deps, so we don't importActual it). These mirror
@@ -57,13 +40,8 @@ function decodeUser(jid?: string): string | undefined {
 // for Baileys there and every other package loads for real.
 rs.mock("../../../lib/require-on-first-use.js", () => {
   const baileys = {
-    default: rs.fn(() => mockSock),
-    useMultiFileAuthState: rs.fn(() =>
-      Promise.resolve({
-        state: { creds: {}, keys: {} },
-        saveCreds: mockSaveCreds,
-      }),
-    ),
+    initAuthCreds: () => ({}),
+    BufferJSON: {},
     DisconnectReason: { loggedOut: 401 },
     downloadMediaMessage: mockDownloadMediaMessage,
     jidNormalizedUser: (jid?: string) => {
@@ -108,22 +86,37 @@ function makeWAMessage(overrides: Record<string, unknown> = {}) {
 // Tests
 
 describe("WhatsAppAdapter", () => {
+  const SELF = { id: "1234567890@s.whatsapp.net" };
+  let whatsapp: ReturnType<typeof fakeWhatsApp>;
   let adapter: WhatsAppAdapter;
+  let links: Array<Fiber.Fiber<never, unknown>>;
 
   beforeEach(async () => {
     rs.clearAllMocks();
-    // Clear event handlers
-    for (const key of Object.keys(eventHandlers)) {
-      delete eventHandlers[key];
-    }
     profileMemoryDir.value = await mkdtemp(join(tmpdir(), "rome-whatsapp-"));
-    adapter = new WhatsAppAdapter({ authStatePath: "/tmp/auth" });
+    links = [];
+    connectAs(SELF);
   });
 
   afterEach(async () => {
-    rs.useRealTimers();
+    await whatsappRuntime.runPromise(Fiber.interruptAll(links));
     await rm(profileMemoryDir.value, { recursive: true, force: true });
   });
+
+  /** An adapter whose sockets are signed in as `user`, syncing to `syncSink`. */
+  function connectAs(user: typeof SELF & { lid?: string; name?: string }, syncSink = noSync) {
+    whatsapp = fakeWhatsApp(user);
+    adapter = new WhatsAppAdapter({ syncSink, openSocket: whatsapp.openSocket });
+  }
+
+  /** Links the adapter and answers its socket. */
+  function link(events?: WhatsAppLinkEvents) {
+    const auth = createWhatsAppAuthState(null, () => Effect.void);
+    links.push(whatsappRuntime.runFork(adapter.run(auth, events)));
+    const [socket] = whatsapp.sockets;
+    if (!socket) throw new Error("no socket was opened");
+    return socket;
+  }
 
   describe("inbound messages", () => {
     it("emits a private message as the channel's record, with the WAMessage as raw", async () => {
@@ -131,11 +124,11 @@ describe("WhatsAppAdapter", () => {
       adapter.onInbound(async (msg) => {
         captured = channelMessageOf(msg, "whatsapp");
       });
-      await adapter.start();
+      const socket = link();
       const waMsg = makeWAMessage();
 
       // Trigger the messages.upsert event
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [waMsg],
       });
 
@@ -159,9 +152,9 @@ describe("WhatsAppAdapter", () => {
       adapter.onInbound(async (msg) => {
         captured = channelMessageOf(msg, "whatsapp");
       });
-      await adapter.start();
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [
           makeWAMessage({
             key: {
@@ -184,9 +177,9 @@ describe("WhatsAppAdapter", () => {
       adapter.onInbound(async (msg) => {
         captured = channelMessageOf(msg, "whatsapp");
       });
-      await adapter.start();
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [
           makeWAMessage({
             message: {
@@ -212,9 +205,9 @@ describe("WhatsAppAdapter", () => {
       adapter.onInbound(async (msg) => {
         captured = channelMessageOf(msg, "whatsapp");
       });
-      await adapter.start();
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [
           makeWAMessage({
             message: {
@@ -242,9 +235,9 @@ describe("WhatsAppAdapter", () => {
       adapter.onInbound(async (msg) => {
         captured = channelMessageOf(msg, "whatsapp");
       });
-      await adapter.start();
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [
           makeWAMessage({
             key: {
@@ -265,9 +258,9 @@ describe("WhatsAppAdapter", () => {
       adapter.onInbound(async (msg) => {
         captured = channelMessageOf(msg, "whatsapp");
       });
-      await adapter.start();
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [{ ...makeWAMessage(), pushName: undefined }],
       });
 
@@ -298,10 +291,10 @@ describe("WhatsAppAdapter", () => {
 
     it("persists contacts, chats, and messages from the initial history sync", async () => {
       const { sink, calls } = makeSink();
-      adapter.onSync(sink);
-      await adapter.start();
+      connectAs(SELF, sink);
+      const socket = link();
 
-      eventHandlers["messaging-history.set"]({
+      socket.emit("messaging-history.set", {
         contacts: [{ id: "111@s.whatsapp.net", name: "Alice", notify: "Ali", phoneNumber: "111" }],
         chats: [{ id: "111@s.whatsapp.net", name: "Alice", conversationTimestamp: 1700000000 }],
         messages: [
@@ -327,13 +320,13 @@ describe("WhatsAppAdapter", () => {
     it("mirrors our own outbound messages even though the agent pipeline skips them", async () => {
       const { sink, calls } = makeSink();
       let handled = false;
-      adapter.onSync(sink);
+      connectAs(SELF, sink);
       adapter.onInbound(async () => {
         handled = true;
       });
-      await adapter.start();
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [
           makeWAMessage({ key: { remoteJid: "111@s.whatsapp.net", id: "own1", fromMe: true } }),
         ],
@@ -347,13 +340,13 @@ describe("WhatsAppAdapter", () => {
     it("stores a reaction as an emoji pinned to its target, off the agent pipeline", async () => {
       const { sink, calls } = makeSink();
       let handled = false;
-      adapter.onSync(sink);
+      connectAs(SELF, sink);
       adapter.onInbound(async () => {
         handled = true;
       });
-      await adapter.start();
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [
           makeWAMessage({
             key: { remoteJid: "111@s.whatsapp.net", id: "r1", fromMe: false },
@@ -380,13 +373,13 @@ describe("WhatsAppAdapter", () => {
     it("drops contentless protocol frames instead of mirroring empty bubbles", async () => {
       const { sink, calls } = makeSink();
       const handledIds: string[] = [];
-      adapter.onSync(sink);
+      connectAs(SELF, sink);
       adapter.onInbound(async (m) => {
         handledIds.push(channelMessageOf(m, "whatsapp").messageId);
       });
-      await adapter.start();
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [
           // A real text turn is mirrored and handled as usual.
           makeWAMessage({
@@ -413,13 +406,13 @@ describe("WhatsAppAdapter", () => {
     it("keeps visible WhatsApp payloads that do not have first-class renderers yet", async () => {
       const { sink, calls } = makeSink();
       const handled: ChannelMessage[] = [];
-      adapter.onSync(sink);
+      connectAs(SELF, sink);
       adapter.onInbound(async (m) => {
         handled.push(channelMessageOf(m, "whatsapp"));
       });
-      await adapter.start();
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [
           makeWAMessage({
             key: { remoteJid: "111@s.whatsapp.net", id: "loc1", fromMe: false },
@@ -469,13 +462,13 @@ describe("WhatsAppAdapter", () => {
     it("unwraps view-once and ephemeral containers before summarizing content", async () => {
       const { sink, calls } = makeSink();
       let handled: ChannelMessage | undefined;
-      adapter.onSync(sink);
+      connectAs(SELF, sink);
       adapter.onInbound(async (m) => {
         handled = channelMessageOf(m, "whatsapp");
       });
-      await adapter.start();
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [
           makeWAMessage({
             key: { remoteJid: "111@s.whatsapp.net", id: "wrapped1", fromMe: false },
@@ -508,10 +501,10 @@ describe("WhatsAppAdapter", () => {
 
     it("upserts contacts from contacts.upsert", async () => {
       const { sink, calls } = makeSink();
-      adapter.onSync(sink);
-      await adapter.start();
+      connectAs(SELF, sink);
+      const socket = link();
 
-      eventHandlers["contacts.upsert"]([
+      socket.emit("contacts.upsert", [
         { id: "222@s.whatsapp.net", name: "Bob" },
         { id: "lid-contact@lid", phoneNumber: "15551234567@s.whatsapp.net" },
       ]);
@@ -525,10 +518,10 @@ describe("WhatsAppAdapter", () => {
     });
 
     it("does not persist when no sync sink is registered", async () => {
-      await adapter.start();
+      const socket = link();
       // Should not throw without a sink wired.
       expect(() =>
-        eventHandlers["contacts.upsert"]([{ id: "222@s.whatsapp.net", name: "Bob" }]),
+        socket.emit("contacts.upsert", [{ id: "222@s.whatsapp.net", name: "Bob" }]),
       ).not.toThrow();
     });
   });
@@ -536,42 +529,95 @@ describe("WhatsAppAdapter", () => {
   describe("connection handling", () => {
     it("hands each linking QR to the onQr sink", async () => {
       const qrs: string[] = [];
-      adapter.onQr((qr) => qrs.push(qr));
-      await adapter.start();
+      const socket = link({ onQr: (qr) => qrs.push(qr) });
 
-      eventHandlers["connection.update"]({ qr: "qr-1" });
-      eventHandlers["connection.update"]({ connection: "connecting" });
-      eventHandlers["connection.update"]({ qr: "qr-2" });
+      socket.emit("connection.update", { qr: "qr-1" });
+      socket.emit("connection.update", { connection: "connecting" });
+      socket.emit("connection.update", { qr: "qr-2" });
 
       expect(qrs).toEqual(["qr-1", "qr-2"]);
-      expect(adapter.getConnectionState().qr).toBe("qr-2");
     });
 
-    it("reconnects on non-logout disconnect", async () => {
-      rs.useFakeTimers();
-      const socketFactory = rs.fn(() => mockSock);
-      const reconnecting = new WhatsAppAdapter(
-        { authStatePath: "/tmp/auth" },
-        socketFactory as never,
+    const close = (statusCode: number) => ({
+      connection: "close",
+      lastDisconnect: { error: { output: { statusCode }, message: "connection lost" } },
+    });
+
+    /** Runs `test` beside a link, on a clock only `TestClock.adjust` moves. */
+    function whileLinked(test: (linked: Fiber.Fiber<never, unknown>) => Effect.Effect<void>) {
+      const auth = createWhatsAppAuthState(null, () => Effect.void);
+      return whatsappRuntime.runPromise(
+        Effect.gen(function* () {
+          const linked = yield* Effect.forkScoped(adapter.run(auth), { startImmediately: true });
+          yield* test(linked);
+        }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
       );
-      await reconnecting.start();
+    }
 
-      eventHandlers["connection.update"]({
-        connection: "close",
-        lastDisconnect: {
-          error: {
-            output: { statusCode: 500 },
-            message: "connection lost",
-          },
-        },
-      });
+    it("opens a new socket a second after one drops, waiting longer each time", () =>
+      whileLinked(() =>
+        Effect.gen(function* () {
+          const { sockets } = whatsapp;
+          sockets[0]!.emit("connection.update", close(500));
+          yield* TestClock.adjust(999);
+          expect(sockets).toHaveLength(1);
+          yield* TestClock.adjust(1);
+          expect(sockets).toHaveLength(2);
+          expect(sockets.map((socket) => socket.ended)).toEqual([true, false]);
 
-      await rs.advanceTimersByTimeAsync(999);
-      expect(socketFactory).toHaveBeenCalledTimes(1);
-      await rs.advanceTimersByTimeAsync(1);
-      expect(mockEnd).toHaveBeenCalledTimes(1);
-      expect(socketFactory).toHaveBeenCalledTimes(2);
+          sockets[1]!.emit("connection.update", close(500));
+          yield* TestClock.adjust(1_999);
+          expect(sockets).toHaveLength(2);
+          yield* TestClock.adjust(1);
+          expect(sockets).toHaveLength(3);
+
+          // A socket that opened starts the waits over.
+          sockets[2]!.emit("connection.update", { connection: "open" });
+          sockets[2]!.emit("connection.update", close(500));
+          yield* TestClock.adjust(1_000);
+          expect(sockets).toHaveLength(4);
+        }),
+      ));
+
+    it("still hears a dropped socket until the next one opens", () => {
+      const heard: string[] = [];
+      adapter.onInbound((msg) => heard.push(msg.id));
+      return whileLinked(() =>
+        Effect.gen(function* () {
+          const [dropped] = whatsapp.sockets;
+          dropped!.emit("connection.update", close(500));
+          yield* TestClock.adjust(500);
+          dropped!.emit("messages.upsert", { messages: [makeWAMessage()] });
+          yield* TestClock.adjust(500);
+          dropped!.emit("messages.upsert", { messages: [makeWAMessage({ key: { id: "late" } })] });
+          expect(heard).toEqual(["wa-msg-001"]);
+        }),
+      );
     });
+
+    it("ends as logged out once WhatsApp unlinks the device", () =>
+      whileLinked((linked) =>
+        Effect.gen(function* () {
+          whatsapp.sockets[0]!.emit("connection.update", close(401));
+          const error = yield* Effect.flip(Fiber.join(linked));
+          expect(error).toMatchObject({ _tag: "WhatsAppLoggedOut" });
+          expect(whatsapp.sockets[0]!.ended).toBe(true);
+          yield* TestClock.adjust("1 hour");
+          expect(whatsapp.sockets).toHaveLength(1);
+        }),
+      ));
+
+    it("opens no socket after it is stopped while waiting to reconnect", () =>
+      whileLinked((linked) =>
+        Effect.gen(function* () {
+          whatsapp.sockets[0]!.emit("connection.update", close(500));
+          yield* TestClock.adjust(500);
+          yield* Fiber.interrupt(linked);
+          expect(whatsapp.sockets[0]!.ended).toBe(true);
+          yield* TestClock.adjust("1 hour");
+          expect(whatsapp.sockets).toHaveLength(1);
+        }),
+      ));
   });
 
   describe("own message filtering", () => {
@@ -580,9 +626,9 @@ describe("WhatsAppAdapter", () => {
       adapter.onInbound(async (msg) => {
         captured = channelMessageOf(msg, "whatsapp");
       });
-      await adapter.start();
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [
           makeWAMessage({
             key: {
@@ -598,72 +644,78 @@ describe("WhatsAppAdapter", () => {
     });
   });
 
-  describe("onConnected()", () => {
-    it("fires callback with authenticated JID on connection open", async () => {
-      const callback = rs.fn();
-      adapter.onConnected(callback);
-      await adapter.start();
-
-      const connectionHandler = eventHandlers["connection.update"];
-      connectionHandler({ connection: "open" });
-
-      expect(callback).toHaveBeenCalledWith("1234567890@s.whatsapp.net");
+  describe("onLinked", () => {
+    it("names the authenticated JID once the connection opens", () => {
+      const onLinked = rs.fn();
+      link({ onLinked }).emit("connection.update", { connection: "open" });
+      expect(onLinked).toHaveBeenCalledWith("1234567890@s.whatsapp.net");
     });
 
-    it("strips the device suffix so the guardian maps onto the canonical self JID", async () => {
-      const originalUser = mockSock.user;
-      mockSock.user = { id: "1234567890:8@s.whatsapp.net" };
-      try {
-        const callback = rs.fn();
-        adapter.onConnected(callback);
-        await adapter.start();
-
-        eventHandlers["connection.update"]({ connection: "open" });
-
-        expect(callback).toHaveBeenCalledWith("1234567890@s.whatsapp.net");
-      } finally {
-        mockSock.user = originalUser;
-      }
-    });
-
-    it("does not crash if no callback registered", async () => {
-      await adapter.start();
-
-      const connectionHandler = eventHandlers["connection.update"];
-      expect(() => connectionHandler({ connection: "open" })).not.toThrow();
+    it("strips the device suffix so the guardian maps onto the canonical self JID", () => {
+      connectAs({ id: "1234567890:8@s.whatsapp.net" });
+      const onLinked = rs.fn();
+      link({ onLinked }).emit("connection.update", { connection: "open" });
+      expect(onLinked).toHaveBeenCalledWith("1234567890@s.whatsapp.net");
     });
   });
+
+  const send = (chatId: ChatId, message: OutgoingMessage) =>
+    whatsappRuntime.runPromise(adapter.send(chatId, message));
 
   describe("send()", () => {
     const CHAT = "jid@s.whatsapp.net" as ChatId;
 
     it("sends a text message via the socket and returns its receipt", async () => {
-      mockSendMessage.mockResolvedValueOnce({ key: { id: "sent-1" } });
-      await adapter.start();
-      const receipt = await adapter.send(CHAT, {
-        text: "hi from bot",
-      });
+      const socket = link();
+      const receipt = await send(CHAT, { text: "hi from bot" });
 
-      expect(mockSendMessage).toHaveBeenCalledWith("jid@s.whatsapp.net", {
-        text: "hi from bot",
-      });
+      expect(socket.sent).toEqual([{ jid: CHAT, content: { text: "hi from bot" } }]);
       expect(receipt).toStrictEqual({ chatId: CHAT, messageId: "sent-1" });
     });
 
     it("leaves messageId out of the receipt when the socket returns none", async () => {
-      await adapter.start();
-      const receipt = await adapter.send(CHAT, { text: "hi" });
+      Object.assign(link(), { sendMessage: async () => undefined });
+      expect(await send(CHAT, { text: "hi" })).toStrictEqual({ chatId: CHAT });
+    });
 
-      expect(receipt).toStrictEqual({ chatId: CHAT });
+    it("sends each attachment after the text, as its own kind of media", async () => {
+      const socket = link();
+      const source = join(profileMemoryDir.value, "report.pdf");
+      await writeFile(source, "pdf");
+      await send(CHAT, {
+        text: "see these",
+        attachments: [
+          { type: "image", source, caption: "a picture" },
+          { type: "audio", source },
+          { type: "document", source },
+        ],
+      });
+
+      const file = Buffer.from("pdf");
+      expect(socket.sent.map(({ content }) => content)).toEqual([
+        { text: "see these" },
+        { image: file, caption: "a picture" },
+        { audio: file, mimetype: "audio/mpeg" },
+        { document: file, mimetype: "application/octet-stream", fileName: "report.pdf" },
+      ]);
+    });
+
+    it("says why WhatsApp did not take a message", async () => {
+      const cause = new Error("Connection Closed");
+      Object.assign(link(), {
+        sendMessage: async () => {
+          throw cause;
+        },
+      });
+      await expect(send(CHAT, { text: "hi" })).rejects.toMatchObject({
+        _tag: "WhatsAppSendFailed",
+        message: "Connection Closed",
+        cause,
+      });
     });
 
     it("throws if socket is not connected", async () => {
-      // Don't call start(), so sock is null
-      await expect(
-        adapter.send(CHAT, {
-          text: "fail",
-        }),
-      ).rejects.toThrow("WhatsApp not connected");
+      await expect(send(CHAT, { text: "fail" })).rejects.toThrow("WhatsApp not connected");
     });
   });
 
@@ -673,7 +725,7 @@ describe("WhatsAppAdapter", () => {
     const SELF_PHONE = "15550101000";
     const SELF_PN = `${SELF_PHONE}@s.whatsapp.net`;
     const SELF_DEVICE_PN = `${SELF_PHONE}:7@s.whatsapp.net`;
-    const originalUser = mockSock.user;
+    const ME = { id: SELF_DEVICE_PN, lid: "267645534388423:7@lid", name: "Yunfan" };
 
     function makeSink() {
       const calls = {
@@ -695,43 +747,32 @@ describe("WhatsAppAdapter", () => {
       return { sink, calls };
     }
 
-    beforeEach(() => {
-      mockSock.user = {
-        id: SELF_DEVICE_PN,
-        lid: "267645534388423:7@lid",
-        name: "Yunfan",
-      };
-    });
-
-    afterEach(() => {
-      mockSock.user = originalUser;
-    });
-
     it("strips the device suffix from a non-self send target", async () => {
-      await adapter.start();
-      await adapter.send("5551234:9@s.whatsapp.net" as ChatId, { text: "hi" });
-      expect(mockSendMessage).toHaveBeenCalledWith("5551234@s.whatsapp.net", { text: "hi" });
+      connectAs(ME);
+      const socket = link();
+      await send("5551234:9@s.whatsapp.net" as ChatId, { text: "hi" });
+      expect(socket.sent).toEqual([{ jid: "5551234@s.whatsapp.net", content: { text: "hi" } }]);
     });
 
     it("routes a send to any self form onto the canonical phone-number JID", async () => {
-      await adapter.start();
+      connectAs(ME);
+      const socket = link();
       for (const form of [
         SELF_PN, // bare phone
         SELF_DEVICE_PN, // device-suffixed
         "267645534388423@lid", // LID
       ]) {
-        mockSendMessage.mockClear();
-        await adapter.send(form as ChatId, { text: "note" });
-        expect(mockSendMessage).toHaveBeenCalledWith(SELF_PN, { text: "note" });
+        await send(form as ChatId, { text: "note" });
       }
+      expect(socket.sent.map(({ jid }) => jid)).toEqual([SELF_PN, SELF_PN, SELF_PN]);
     });
 
     it("folds self-chat messages from phone, device, and LID JIDs onto one chatJid", async () => {
       const { sink, calls } = makeSink();
-      adapter.onSync(sink);
-      await adapter.start();
+      connectAs(ME, sink);
+      const socket = link();
 
-      await eventHandlers["messages.upsert"]({
+      socket.emit("messages.upsert", {
         messages: [
           makeWAMessage({
             key: { remoteJid: SELF_PN, id: "s1", fromMe: true },
@@ -748,10 +789,10 @@ describe("WhatsAppAdapter", () => {
 
     it("seeds the self contact with the push name on connection open", async () => {
       const { sink, calls } = makeSink();
-      adapter.onSync(sink);
-      await adapter.start();
+      connectAs(ME, sink);
+      const socket = link();
 
-      eventHandlers["connection.update"]({ connection: "open" });
+      socket.emit("connection.update", { connection: "open" });
 
       expect(calls.contacts).toContainEqual(
         expect.objectContaining({ jid: SELF_PN, name: "Yunfan" }),
@@ -775,7 +816,9 @@ describe("WhatsAppAdapter", () => {
           },
         },
       });
-      const attachments = await adapter.saveIncomingAttachments(imageMessage({ raw }));
+      const attachments = await whatsappRuntime.runPromise(
+        adapter.saveIncomingAttachments(imageMessage({ raw })),
+      );
 
       expect(mockDownloadMediaMessage).toHaveBeenCalledWith(raw, "stream", {});
       expect(attachments[0].localPath).toBeTruthy();
@@ -793,7 +836,9 @@ describe("WhatsAppAdapter", () => {
 
     it("keeps the attachments unsaved when the message carries no raw", async () => {
       const message = imageMessage({});
-      const attachments = await adapter.saveIncomingAttachments(message);
+      const attachments = await whatsappRuntime.runPromise(
+        adapter.saveIncomingAttachments(message),
+      );
 
       expect(mockDownloadMediaMessage).not.toHaveBeenCalled();
       expect(attachments).toBe(message.attachments);
@@ -801,7 +846,9 @@ describe("WhatsAppAdapter", () => {
 
     it("keeps the attachments unsaved when raw is not a WAMessage", async () => {
       const message = imageMessage({ raw: { channel: "whatsapp", rawEvent: null } });
-      const attachments = await adapter.saveIncomingAttachments(message);
+      const attachments = await whatsappRuntime.runPromise(
+        adapter.saveIncomingAttachments(message),
+      );
 
       expect(mockDownloadMediaMessage).not.toHaveBeenCalled();
       expect(attachments).toBe(message.attachments);

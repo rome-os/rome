@@ -1,25 +1,23 @@
-// The WhatsApp descriptor. The transport (WhatsAppAdapter)
-// is injected as a fake through `deps.createAdapter`, so these tests exercise
-// the descriptor's wiring — write-through to the capability's own state, fault mapping, deps
-// threading — without a real Baileys socket.
+// The WhatsApp descriptor over the real adapter and a fake socket: write-through
+// to the capability's own state, fault mapping, starting and stopping.
 
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
-import type { ChatId, ChannelMessage, MessageReceipt } from "@rome-os/app-runtime";
-import {
-  WhatsAppAdapter,
-  type WhatsAppAuthProvider,
-  type WhatsAppSocketFactory,
-} from "./whatsapp.js";
-import type { WhatsAppSyncSink } from "./whatsapp-sync.js";
+import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
+import type { AuthenticationState } from "@whiskeysockets/baileys";
+import { Effect } from "effect";
 import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
+import type { Message } from "../../message.js";
 import type { Credential, RuntimeKit, SecretRecord, StreamFault } from "../../types.js";
 import { createWhatsAppDescriptor } from "./descriptor.js";
 import { createWhatsAppAuthState } from "./auth-state.js";
+import { WhatsAppUnavailable } from "./errors.js";
+import type { OpenWhatsAppSocket } from "./socket.js";
+import { fakeWhatsApp, noSync } from "./test-fakes.js";
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -34,66 +32,6 @@ function makeLedger(): DrizzleConnectionsRepository {
   const { db, close } = createTestDb();
   openDbs.push(close);
   return new DrizzleConnectionsRepository(db);
-}
-
-/**
- * A fake WhatsAppAdapter. Records the injected deps + captures every callback so
- * a test can drive `onFault` / `onConnected` / inbound delivery, and threads the
- * auth provider so `saveCreds` write-through can be exercised.
- */
-class FakeWhatsAppAdapter {
-  authProvider!: WhatsAppAuthProvider;
-  sync: WhatsAppSyncSink | null = null;
-  connectedCb: ((jid: string) => void) | null = null;
-  faultCb: ((f: { kind: "loggedOut" | "terminal"; cause?: unknown }) => void) | null = null;
-  messageCb: ((m: ChannelMessage) => Promise<void>) | null = null;
-  started = false;
-  stopped = false;
-  startError: unknown = null;
-  readonly sent: Array<{ chatId: ChatId; msg: unknown }> = [];
-
-  onSync(sink: WhatsAppSyncSink): void {
-    this.sync = sink;
-  }
-  onConnected(cb: (jid: string) => void): void {
-    this.connectedCb = cb;
-  }
-  onFault(cb: (f: { kind: "loggedOut" | "terminal"; cause?: unknown }) => void): void {
-    this.faultCb = cb;
-  }
-  onInbound(cb: (m: ChannelMessage) => Promise<void>): void {
-    this.messageCb = cb;
-  }
-  async start(): Promise<void> {
-    if (this.startError) throw this.startError;
-    this.started = true;
-  }
-  async stop(): Promise<void> {
-    this.stopped = true;
-  }
-  async send(chatId: ChatId, msg: unknown): Promise<MessageReceipt> {
-    this.sent.push({ chatId, msg });
-    return { chatId, messageId: "sent-1" };
-  }
-  async saveIncomingAttachments(m: ChannelMessage) {
-    return m.attachments;
-  }
-}
-
-function makeDeps(fake: FakeWhatsAppAdapter) {
-  const sync: WhatsAppSyncSink = {
-    async upsertContacts() {},
-    async upsertChats() {},
-    async upsertMessages() {},
-  };
-  const deps = {
-    syncSink: sync,
-    createAdapter: (authProvider: WhatsAppAuthProvider) => {
-      fake.authProvider = authProvider;
-      return fake as unknown as WhatsAppAdapter;
-    },
-  };
-  return { deps, sync };
 }
 
 const runtimeKit = (
@@ -113,110 +51,126 @@ const sessionCred = (): Credential => ({
   expiresAt: "never",
 });
 
+/** A started Talker over a fake WhatsApp, or over `openSocket`, with the auth
+ *  state its latest socket was opened over. */
+function startTalker(kit = runtimeKit(), openSocket?: OpenWhatsAppSocket) {
+  const { sockets, openSocket: open } = fakeWhatsApp();
+  const auths: AuthenticationState[] = [];
+  const talker = createWhatsAppDescriptor({
+    syncSink: noSync,
+    openSocket: (auth) => {
+      auths.push(auth);
+      return (openSocket ?? open)(auth);
+    },
+  }).capabilities.talker!.build(sessionCred(), kit);
+  const delivered: Message[] = [];
+  const faults: StreamFault[] = [];
+  talker.start(
+    (msg) => void delivered.push(msg),
+    (err) => faults.push(err),
+  );
+  const socket = async () => {
+    await rs.waitFor(() => expect(sockets.length).toBeGreaterThan(0));
+    return { socket: sockets.at(-1)!, auth: auths.at(-1)! };
+  };
+  return { talker, delivered, faults, sockets, socket };
+}
+
+const closed = (statusCode: number) => ({
+  connection: "close",
+  lastDisconnect: { error: Object.assign(new Error("closed"), { output: { statusCode } }) },
+});
+
 describe("whatsapp descriptor shape", () => {
   it("setup-driven scheme: renew is fix", async () => {
-    const { deps } = makeDeps(new FakeWhatsAppAdapter());
-    const scheme = createWhatsAppDescriptor(deps).auth;
+    const scheme = createWhatsAppDescriptor({ syncSink: noSync }).auth;
     await expect(scheme.renew(sessionCred())).resolves.toBe("needs-fix");
   });
 
-  it("threads the store sink into the adapter", () => {
-    const fake = new FakeWhatsAppAdapter();
-    const { deps, sync } = makeDeps(fake);
-    const desc = createWhatsAppDescriptor(deps);
-    desc.capabilities.talker!.build(sessionCred(), runtimeKit());
-
-    expect(fake.sync).toBe(sync);
-  });
-
-  it("forwards saveIncomingAttachments and awaits stop()", async () => {
-    const fake = new FakeWhatsAppAdapter();
-    const { deps } = makeDeps(fake);
-    const talker = createWhatsAppDescriptor(deps).capabilities.talker!.build(
-      sessionCred(),
-      runtimeKit(),
-    );
+  it("feeds the store sink from the socket", async () => {
+    const whatsapp = fakeWhatsApp();
+    const upsertContacts = rs.fn(async () => {});
+    const talker = createWhatsAppDescriptor({
+      syncSink: { ...noSync, upsertContacts },
+      openSocket: whatsapp.openSocket,
+    }).capabilities.talker!.build(sessionCred(), runtimeKit());
     talker.start(
       () => {},
       () => {},
     );
-    const message = {
-      channel: "whatsapp",
-      direction: "inbound",
-      messageId: "message-1",
-      chatId: "chat-1@s.whatsapp.net" as ChatId,
-      senderId: "user-1",
-      text: "hi",
-      attachments: [],
-      timestamp: new Date(),
-    } satisfies ChannelMessage;
-    await expect(talker.inboundMedia?.materialize(message)).resolves.toEqual([]);
+    await rs.waitFor(() => expect(whatsapp.sockets).toHaveLength(1));
+    whatsapp.sockets[0]!.emit("contacts.upsert", [{ id: "222@s.whatsapp.net", name: "Bob" }]);
+
+    expect(upsertContacts).toHaveBeenCalledWith([
+      expect.objectContaining({ jid: "222@s.whatsapp.net", name: "Bob" }),
+    ]);
     await talker.stop();
-    expect(fake.stopped).toBe(true);
+  });
+
+  it("has ended the socket once stop() resolves", async () => {
+    const { talker, socket } = startTalker();
+    const { socket: open } = await socket();
+    await talker.stop();
+    expect(open.ended).toBe(true);
+  });
+
+  it("opens no socket when stopped while it still loads its session", async () => {
+    let load!: (kept: SecretRecord | null) => void;
+    const kit = runtimeKit();
+    const { talker, sockets, faults } = startTalker({
+      ...kit,
+      privateState: {
+        ...kit.privateState,
+        load: () =>
+          new Promise((resolve) => {
+            load = resolve;
+          }),
+      },
+    });
+    const stopped = talker.stop();
+    load(null);
+    await stopped;
+    await flush();
+    expect(sockets).toHaveLength(0);
+    expect(faults).toEqual([]);
   });
 });
 
 describe("whatsapp descriptor — the session as the capability's own state", () => {
   it("starts from the session it kept, not the one it was paired with", async () => {
-    const kept = createWhatsAppAuthState(null, async () => {});
+    const kept = createWhatsAppAuthState(null, () => Effect.void);
     await kept.state.keys.set({ session: { "u@s.whatsapp.net": new Uint8Array([7]) } });
-    await kept.flush();
-    const fake = new FakeWhatsAppAdapter();
-    const { deps } = makeDeps(fake);
-    const talker = createWhatsAppDescriptor(deps).capabilities.talker!.build(
-      sessionCred(),
-      runtimeKit(async () => {}, kept.serialize()),
-    );
-    talker.start(
-      () => {},
-      () => {},
-    );
+    const { talker, socket } = startTalker(runtimeKit(async () => {}, kept.serialize()));
 
-    const { state } = await fake.authProvider();
-    const found = await state.keys.get("session", ["u@s.whatsapp.net"]);
+    const { auth } = await socket();
+    const found = await auth.keys.get("session", ["u@s.whatsapp.net"]);
     expect(found["u@s.whatsapp.net"]).toBeTruthy();
     await talker.stop();
   });
 
-  it("persists the session material when the adapter's auth state mutates", async () => {
-    const fake = new FakeWhatsAppAdapter();
-    const { deps } = makeDeps(fake);
+  it("persists the session material when Baileys changes a key or the credentials", async () => {
     const persist = rs.fn(async (_material: SecretRecord) => {});
-    const kit = runtimeKit(persist);
-    const talker = createWhatsAppDescriptor(deps).capabilities.talker!.build(sessionCred(), kit);
-    talker.start(
-      () => {},
-      () => {},
-    );
+    const { talker, socket } = startTalker(runtimeKit(persist));
 
-    // Simulate Baileys rotating a key via the injected auth provider's state.
-    const { state, saveCreds } = await fake.authProvider();
-    await state.keys.set({ session: { "u@s.whatsapp.net": new Uint8Array([1, 2]) } });
-    await saveCreds();
-    await flush();
-
-    expect(persist).toHaveBeenCalled();
+    const { auth, socket: open } = await socket();
+    await auth.keys.set({ session: { "u@s.whatsapp.net": new Uint8Array([1, 2]) } });
+    expect(persist).toHaveBeenCalledTimes(1);
     const [material] = persist.mock.calls[0];
     expect(
       JSON.parse((material as { keys: string }).keys).session["u@s.whatsapp.net"],
     ).toBeTruthy();
+
+    open.emit("creds.update", {});
+    await rs.waitFor(() => expect(persist).toHaveBeenCalledTimes(2));
+    await talker.stop();
   });
 
-  it("flush()es the final rotation on stop (no loss)", async () => {
-    const fake = new FakeWhatsAppAdapter();
-    const { deps } = makeDeps(fake);
+  it("saves the final rotation on stop (no loss)", async () => {
     const persist = rs.fn(async (_material: SecretRecord) => {});
-    const talker = createWhatsAppDescriptor(deps).capabilities.talker!.build(
-      sessionCred(),
-      runtimeKit(persist),
-    );
-    talker.start(
-      () => {},
-      () => {},
-    );
-    const { state } = await fake.authProvider();
-    // A rotation lands, then stop() runs before the debounce fires on its own.
-    void state.keys.set({ session: { last: new Uint8Array([9]) } });
+    const { talker, socket } = startTalker(runtimeKit(persist));
+    const { auth } = await socket();
+    // A rotation lands, then stop() runs before it is saved on its own.
+    void auth.keys.set({ session: { last: new Uint8Array([9]) } });
     await talker.stop();
     expect(persist).toHaveBeenCalledTimes(1);
     expect(JSON.parse(persist.mock.calls[0]![0].keys).session.last).toBeTruthy();
@@ -224,112 +178,84 @@ describe("whatsapp descriptor — the session as the capability's own state", ()
 });
 
 describe("whatsapp Talker fault mapping", () => {
-  function buildTalker(fake: FakeWhatsAppAdapter): { faults: StreamFault[] } {
-    const { deps } = makeDeps(fake);
-    const talker = createWhatsAppDescriptor(deps).capabilities.talker!.build(
-      sessionCred(),
-      runtimeKit(),
-    );
-    const faults: StreamFault[] = [];
-    talker.start(
-      () => {},
-      (err) => faults.push(err),
-    );
-    return { faults };
-  }
-
-  it("maps loggedOut to CredentialRejected{ grant: 'session' }", () => {
-    const fake = new FakeWhatsAppAdapter();
-    const { faults } = buildTalker(fake);
-    fake.faultCb?.({ kind: "loggedOut", cause: new Error("device unlinked") });
-    expect(faults).toHaveLength(1);
+  it("maps an unlinked device to CredentialRejected{ grant: 'session' }", async () => {
+    const { faults, socket } = startTalker();
+    (await socket()).socket.emit("connection.update", closed(401));
+    await rs.waitFor(() => expect(faults).toHaveLength(1));
     expect(faults[0]).toBeInstanceOf(CredentialRejected);
     expect((faults[0] as CredentialRejected).grant).toBe("session");
   });
 
-  it("maps a non-loggedOut terminal to Disconnected (not a credential fault)", () => {
-    const fake = new FakeWhatsAppAdapter();
-    const { faults } = buildTalker(fake);
-    fake.faultCb?.({ kind: "terminal", cause: new Error("stream errored") });
-    expect(faults).toHaveLength(1);
+  it("can be stopped from its own fault, as the registry does", async () => {
+    const whatsapp = fakeWhatsApp();
+    const talker = createWhatsAppDescriptor({
+      syncSink: noSync,
+      openSocket: whatsapp.openSocket,
+    }).capabilities.talker!.build(sessionCred(), runtimeKit());
+    const stopped = new Promise<void>((resolve) => {
+      talker.start(
+        () => {},
+        () => resolve(talker.stop()),
+      );
+    });
+    await rs.waitFor(() => expect(whatsapp.sockets).toHaveLength(1));
+    whatsapp.sockets[0]!.emit("connection.update", closed(401));
+    await expect(stopped).resolves.toBeUndefined();
+  });
+
+  it("maps a socket that cannot be opened to Disconnected (not a credential fault)", async () => {
+    const { faults } = startTalker(runtimeKit(), () =>
+      Effect.fail(new WhatsAppUnavailable({ message: "socket build failed", cause: null })),
+    );
+    await rs.waitFor(() => expect(faults).toHaveLength(1));
     expect(faults[0]).toBeInstanceOf(Disconnected);
     expect(faults[0]).not.toBeInstanceOf(CredentialRejected);
   });
 
-  it("maps a fatal start() error to Disconnected", async () => {
-    const fake = new FakeWhatsAppAdapter();
-    fake.startError = new Error("socket build failed");
-    const { faults } = buildTalker(fake);
-    await flush();
-    expect(faults).toHaveLength(1);
-    expect(faults[0]).toBeInstanceOf(Disconnected);
+  it("reports no fault when it is stopped", async () => {
+    const { talker, faults, socket } = startTalker();
+    await socket();
+    await talker.stop();
+    expect(faults).toEqual([]);
   });
 });
 
 describe("whatsapp descriptor over a real registry", () => {
-  function setup(fake: FakeWhatsAppAdapter): ConnectionRegistry {
-    const { deps } = makeDeps(fake);
+  function setup() {
+    const whatsapp = fakeWhatsApp({ id: "1234567890@s.whatsapp.net" });
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(createWhatsAppDescriptor(deps));
-    return registry;
+    registry.register(
+      createWhatsAppDescriptor({ syncSink: noSync, openSocket: whatsapp.openSocket }),
+    );
+    return { registry, sockets: whatsapp.sockets };
   }
 
   it("reports needs-auth before the session grant is granted", async () => {
-    const registry = setup(new FakeWhatsAppAdapter());
+    const { registry } = setup();
     const conn = await registry.connect("whatsapp");
     expect(conn.status().chat).toEqual({ state: "needs-auth", missingGrants: ["session"] });
     expect(conn.isUnlocked("chat")).toBe(false);
   });
 
   it("unlocks talk once the session is imported and round-trips send()", async () => {
-    const fake = new FakeWhatsAppAdapter();
-    const registry = setup(fake);
+    const { registry, sockets } = setup();
     const conn = await registry.connect("whatsapp");
     await registry.giveGrant(conn.connectionKind, conn.id, "session", sessionCred());
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
-    // WhatsAppAdapter.send addresses by the conversation (the chat JID), and
+    await rs.waitFor(() => expect(sockets).toHaveLength(1));
+    // A send addresses the conversation (the chat JID), and
     // its receipt is the Talk's as it is.
     const receipt = await sendThrough(conn, "120@g.us" as ChatId, { text: "hi" });
-    expect(fake.sent).toEqual([{ chatId: "120@g.us", msg: { text: "hi" } }]);
+    expect(sockets[0]!.sent).toEqual([{ jid: "120@g.us", content: { text: "hi" } }]);
     expect(receipt).toStrictEqual({ chatId: "120@g.us", messageId: "sent-1" });
   });
 });
 
-// A real WhatsAppAdapter over a fake Baileys socket, so the delivered message
-// is the transport's own record rather than a fake's.
 describe("whatsapp inbound delivery", () => {
-  function realTalker() {
-    const handlers = new Map<string, (payload: unknown) => unknown>();
-    const socketFactory = (() => ({
-      ev: {
-        on(event: string, handler: (payload: unknown) => unknown) {
-          handlers.set(event, handler);
-        },
-      },
-      end: () => {},
-      sendMessage: async () => undefined,
-      user: undefined,
-    })) as unknown as WhatsAppSocketFactory;
-    const talker = createWhatsAppDescriptor({
-      syncSink: {
-        async upsertContacts() {},
-        async upsertChats() {},
-        async upsertMessages() {},
-      },
-      createAdapter: (authProvider) => new WhatsAppAdapter({ authProvider }, socketFactory),
-    }).capabilities.talker!.build(sessionCred(), runtimeKit());
-    return { talker, handlers };
-  }
-
   it("delivers the transport's message as apps receive it, field for field", async () => {
-    const { talker, handlers } = realTalker();
-    const delivered: unknown[] = [];
-    talker.start(
-      (msg) => void delivered.push(channelMessageOf(msg, "whatsapp")),
-      () => {},
-    );
-    await rs.waitFor(() => expect(handlers.has("messages.upsert")).toBe(true));
+    const { talker, delivered, socket } = startTalker();
+    const { socket: open } = await socket();
 
     // A group message from a device-suffixed participant carrying a document,
     // so the sender is canonicalized and an attachment is extracted.
@@ -350,9 +276,9 @@ describe("whatsapp inbound delivery", () => {
         },
       },
     };
-    await handlers.get("messages.upsert")!({ messages: [waMsg] });
+    open.emit("messages.upsert", { messages: [waMsg] });
 
-    expect(delivered).toStrictEqual([
+    expect(delivered.map((msg) => channelMessageOf(msg, "whatsapp"))).toStrictEqual([
       {
         channel: "whatsapp",
         direction: "inbound",
@@ -378,7 +304,7 @@ describe("whatsapp inbound delivery", () => {
   });
 
   it("materialize keeps the attachments unsaved when the message carries no raw", async () => {
-    const { talker } = realTalker();
+    const { talker } = startTalker();
     const message = {
       channel: "whatsapp",
       direction: "inbound",
@@ -391,5 +317,6 @@ describe("whatsapp inbound delivery", () => {
     } satisfies ChannelMessage;
 
     await expect(talker.inboundMedia?.materialize(message)).resolves.toBe(message.attachments);
+    await talker.stop();
   });
 });
