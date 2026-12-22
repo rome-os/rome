@@ -362,6 +362,7 @@
     <string name="guardian">Guardian</string>
     <string name="blank_main_headline">What should we get done?</string>
     <string name="blank_topic_headline">What\'s this topic about?</string>
+    <string name="blank_app_headline">What should we do with %1$s?</string>
     <string name="add_working_folder">Add working folder</string>
     <string name="rome_cloud">Rome Cloud</string>
     <string name="remove_item">Remove %1$s</string>

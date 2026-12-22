@@ -272,6 +272,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         ChatScreen(
                                             store = current,
                                             workspace = workspace,
+                                            mainChatApp = shownApp?.takeIf { chat?.appMain == true },
                                             drawerVisible = drawerVisible,
                                             header = { modifier, onCloseThread ->
                                                 FloatingChatHeader(
@@ -355,6 +356,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         ChatScreen(
                                             store = chat,
                                             workspace = workspace,
+                                            mainChatApp = shownApp,
                                             // The same header as from the drawer, with Back; its avatar goes back to the app under it.
                                             header = { modifier, onCloseThread ->
                                                 FloatingChatHeader(
@@ -444,6 +446,8 @@ fun ChatScreen(
     footer: (@Composable () -> Unit)? = null,
     /** A line just above the composer, part of its bar: the "updated" notice. */
     notice: (@Composable () -> Unit)? = null,
+    /** The app whose main chat this is: its blank page names the app, with the app's icon. */
+    mainChatApp: InstalledApp? = null,
 ) {
     val page = MaterialTheme.colorScheme.background
     val state by store.state.collectAsStateWithLifecycle()
@@ -501,8 +505,13 @@ fun ChatScreen(
                     // Before its first message a Concierge chat shows its blank page, resting on the composer.
                     // A chat that reads only has no composer to rest on: none.
                     footer == null && BlankChat.shows(state, store.concierge) -> BlankChatGreeting(
-                        headline = stringResource(if (main) R.string.blank_main_headline else R.string.blank_topic_headline),
+                        headline = when {
+                            mainChatApp != null -> stringResource(R.string.blank_app_headline, mainChatApp.name)
+                            main -> stringResource(R.string.blank_main_headline)
+                            else -> stringResource(R.string.blank_topic_headline)
+                        },
                         account = account,
+                        mark = mainChatApp?.let { { size -> AppIcon(workspace, it.id, it.name, size) } },
                         modifier = Modifier
                             .fillMaxSize()
                             .readableColumn()
