@@ -8,10 +8,11 @@ import { autoRowModel, useSessionIdentity } from "./use-session-identity";
 
 rs.mock("@/lib/chat-api", () => ({
   getSession: rs.fn(),
+  readSession: rs.fn(),
   listChatAgents: rs.fn(),
 }));
 
-import { getSession, listChatAgents } from "@/lib/chat-api";
+import { getSession, listChatAgents, readSession } from "@/lib/chat-api";
 
 const session: ChatSession = {
   id: "s1",
@@ -155,6 +156,46 @@ describe("useSessionIdentity model", () => {
     rs.mocked(getSession).mockResolvedValue({ ...session, id: "s2" });
     rerender({ id: "s2" });
     await waitFor(() => expect(result.current.model).toBeNull());
+  });
+});
+
+describe("useSessionIdentity's models from several sources", () => {
+  const on = (nextModel: string): ChatSession => ({ ...session, nextModel });
+  const opened = async () => {
+    rs.mocked(getSession).mockResolvedValue(on("opened"));
+    rs.mocked(listChatAgents).mockResolvedValue(groups);
+    const { result } = renderHook(() => useSessionIdentity("s1"));
+    await waitFor(() => expect(result.current.nextModel).toBe("opened"));
+    let answer!: (read: ChatSession) => void;
+    rs.mocked(readSession).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    act(() => void result.current.refreshModels());
+    return { result, answer };
+  };
+
+  it("shows what a refresh reads", async () => {
+    const { result, answer } = await opened();
+    await act(async () => answer(on("read")));
+    expect(result.current.nextModel).toBe("read");
+  });
+
+  it("drops a refresh from before a pick or Back to default that answered first", async () => {
+    const { result, answer } = await opened();
+    act(() => result.current.applySession(on("picked")));
+    await act(async () => answer(on("read")));
+    expect(result.current.nextModel).toBe("picked");
+  });
+
+  it("drops a refresh from before a later read, as after Chat settings saves a model", async () => {
+    const { result, answer } = await opened();
+    rs.mocked(getSession).mockResolvedValue(on("saved"));
+    act(() => emitSessionsChanged());
+    await waitFor(() => expect(result.current.nextModel).toBe("saved"));
+    await act(async () => answer(on("read")));
+    expect(result.current.nextModel).toBe("saved");
   });
 });
 

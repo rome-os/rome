@@ -247,7 +247,6 @@ import {
   type PostTurnResult,
   pinSession,
   renameSession,
-  readSession,
   updateSessionModel,
 } from "@/lib/chat-api";
 import { emitChatReconnected, emitSessionsChanged, useArchiveSession } from "@/lib/session-events";
@@ -688,7 +687,8 @@ export function Chat({
     end: endSessionStream,
   } = useStreamingSessions();
   const [streamError, setStreamError] = useState<string | ChatErrorNotice | null>(null);
-  // Turns in this chat the server reported finished (a terminal stream event).
+  // Turns in this chat the server reported finished (a terminal stream event,
+  // or a 404 for a stream it no longer keeps).
   // A dropped connection ends the local stream but not the turn, so it never
   // counts here.
   const [turnEnds, setTurnEnds] = useState(0);
@@ -757,6 +757,7 @@ export function Chat({
     pinnedModel,
     canChangeSettings,
     applySession,
+    refreshModels,
     savedReasoningEffort,
     taskDepth,
   } = useSessionIdentity(mainSessionId);
@@ -770,8 +771,7 @@ export function Chat({
     (pickedModel && pickedModel.sessionId === mainSessionId ? pickedModel.value : null) ??
     storedModelSelection ??
     DEFAULT_LARGE_MODEL_SELECTION;
-  // Counts model picks and Back to default, so an answer or a read that a
-  // newer one replaced is ignored.
+  // Counts model picks, so an answer to one a newer pick replaced is ignored.
   const pickGeneration = useRef(0);
   // Settles once the latest pick has been answered and applied.
   const pickSettled = useRef<Promise<void>>(Promise.resolve());
@@ -812,7 +812,6 @@ export function Chat({
   // selector reads Auto and the hint goes.
   const followedDefault = useCallback(
     (session: ChatSession) => {
-      pickGeneration.current += 1;
       applySession(session);
       setPickedModel(null);
     },
@@ -2060,7 +2059,10 @@ export function Chat({
         controller = createTurnStreamController(turnId);
         try {
           const res = await openTurnStream(turnId, controller.signal);
-          if (res.status === 404) break;
+          if (res.status === 404) {
+            if (isReadVisibleSession(sessionId)) setTurnEnds((n) => n + 1);
+            break;
+          }
           if (res.ok && res.body) {
             if (shownError) {
               const cleared = shownError;
@@ -2123,6 +2125,7 @@ export function Chat({
       releaseTurnStreamController,
       loadMessages,
       endSessionStream,
+      isReadVisibleSession,
       streamingSessionsRef,
       t,
     ],
@@ -3000,24 +3003,18 @@ export function Chat({
   }, [turnEnds, outputsChatId, queryClient]);
   // A turn changes what the chat's menus show: a task's may come with a new
   // depth from the Concierge, and any turn moves the model its session last
-  // ran, which Auto keeps. Read the chat again.
+  // ran, which Auto keeps. Read them again, once a model pick under way is
+  // stored: its answer may come from before the turn ended.
   useEffect(() => {
     if (turnEnds === 0 || !mainSessionId) return;
-    // Only the latest read counts: an earlier one may answer after it, and one
-    // that overlaps a model pick would put back what the pick replaced.
     let current = true;
-    void (async () => {
-      // A newer pick's own answer says what this read would.
-      const pick = pickGeneration.current;
-      await pickSettled.current;
-      if (!current || pick !== pickGeneration.current) return;
-      const session = await readSession(mainSessionId).catch(() => null);
-      if (current && session && pick === pickGeneration.current) applySession(session);
-    })();
+    void pickSettled.current.then(() => {
+      if (current) void refreshModels();
+    });
     return () => {
       current = false;
     };
-  }, [turnEnds, mainSessionId, applySession]);
+  }, [turnEnds, mainSessionId, refreshModels]);
   // Read through a ref, so the context stays the same object and the
   // memoized transcript does not draw again when the list or pane changes.
   const outputsLatest = useRef({ chatId: outputsChatId, open: outputsPane.open });
