@@ -2655,6 +2655,22 @@ describe("a source that core sends from", () => {
     later.stop();
   });
 
+  it("tells no change it still owed once an older version had it in the brief alone", async () => {
+    const before = await start();
+    before.turnFails.on = true;
+    await before.core.send("calendar", [meeting("10:00")]);
+    await batch();
+    before.crash();
+    const { guardian } = before.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    const calendar = { ...guardian!.calendar!, now: false, digest: true };
+    before.settings.set(FOLLOW_SETTINGS_KEY, { guardian: { ...guardian, calendar } });
+    const s = await start({ after: before });
+    await s.following().follow({ source: "calendar" });
+    await rs.advanceTimersByTimeAsync(60 * 60_000);
+    expect(s.turns).toEqual([]);
+    s.stop();
+  });
+
   it("stays off when an older version had it off", async () => {
     const s = await upgraded({ now: true, digest: true, off: true });
     expect(await own(s)).toMatchObject({ on: false });

@@ -601,13 +601,20 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
       if (was && !was.digest) return;
       // No brief reads what such a source sends, so its alerts are all it has.
       // An older version could leave them to the brief alone: that told nothing,
-      // so it is off now, and what the inbox still holds is told to no one.
+      // so it is off now, and what is still held of it is told to no one.
       const briefOnly = was?.now === false;
       if (briefOnly) {
         const held = deps.items
-          .waiting(MAX_ROWS_PER_BATCH)
+          .waiting(Number.MAX_SAFE_INTEGER)
           .filter((row) => row.ownerKey === GUARDIAN_OWNER && row.event.source === source);
         deps.items.settle(held, [], new Date(now()));
+        const owed = (await deps.items.owedToConcierge()).filter(
+          (item) => item.ownerKey === GUARDIAN_OWNER && item.source === source,
+        );
+        await deps.items.markOffered(
+          owed.map((item) => item.id),
+          new Date(now()),
+        );
       }
       const setting: FollowSetting = {
         ...(was ?? { preference: null, chat: null, createdAt: now() }),
