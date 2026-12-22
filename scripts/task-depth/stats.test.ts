@@ -66,6 +66,15 @@ describe("depthEventOf", () => {
     expect(depthEventOf({ at: "5", task: "t", via: "chat_start", depth: "" })).toBeNull();
   });
 
+  it("counts a schedule a connection suggested from its start line", () => {
+    const stats = depthStats(
+      [event({ task: "t1", via: "suggestion", depth: "quick", effort: "medium" })],
+      [turn({ thread: "webchat:t1" })],
+      null,
+    );
+    expect(stats.byStart.find((row) => row.depth === "quick")?.tasks).toBe(1);
+  });
+
   it("reads an effort the line left out as none", () => {
     expect(
       depthEventOf({ at: "5", task: "t", via: "chat_send", depth: "deep", effort: "null" })?.effort,

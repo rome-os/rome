@@ -202,12 +202,27 @@ describe("the model a kept chat stays on", () => {
       moveExisting: false,
     });
     // It ran the fast model, so it stays fast: never "strong" because it was kept.
-    expect(await row("plain")).toEqual({ selection: "anthropic/claude-sonnet-5-5", by: "kept" });
+    expect(await row("plain")).toEqual({ selection: "anthropic/claude-sonnet-5-6", by: "kept" });
+  });
+
+  it("keeps the strength of a retired model its session last ran on another provider", async () => {
+    const { providers, row } = await setup({
+      lastModel: { plain: { providerId: "openai", model: "gpt-5.6-luna" } },
+      // Its agent's tier alone would give the strong model.
+      tier: "large",
+    });
+    await providers.beforeDefaultChange({
+      from: "anthropic",
+      to: "openai",
+      by: "guardian",
+      moveExisting: false,
+    });
+    expect(await row("plain")).toEqual({ selection: "anthropic/claude-sonnet-5-6", by: "kept" });
   });
 
   it("is its agent's tier when the session never ran a model", async () => {
     const fast = await setup({ lastModel: {}, tier: "medium" });
-    expect(await fast.providers.keep("plain", "anthropic")).toBe("anthropic/claude-sonnet-5-5");
+    expect(await fast.providers.keep("plain", "anthropic")).toBe("anthropic/claude-sonnet-5-6");
     const strong = await setup({ lastModel: {}, tier: "large" });
     expect(await strong.providers.keep("plain", "anthropic")).toBe("anthropic/claude-opus-5-6[1m]");
   });
@@ -689,11 +704,11 @@ describe("a pinned chat always reports it is pinned", () => {
 });
 
 it("does not match another provider or strip a context suffix when reversing an identity", () => {
-  expect(selectionOfModel("claude-opus-4-8[1m]", "anthropic")).toBe(
-    "anthropic/claude-opus-4-8[1m]",
+  expect(selectionOfModel("claude-opus-5-5[1m]", "anthropic")).toBe(
+    "anthropic/claude-opus-5-5[1m]",
   );
-  expect(selectionOfModel("claude-opus-4-8[1m]", "openai")).toBeNull();
-  expect(selectionOfModel("claude-opus-4-8", "anthropic")).toBeNull();
+  expect(selectionOfModel("claude-opus-5-5[1m]", "openai")).toBeNull();
+  expect(selectionOfModel("claude-opus-5-5", "anthropic")).toBeNull();
 });
 
 it.each([

@@ -8,6 +8,7 @@
 // provider.
 
 import {
+  canonicalModelSelection,
   followingSelection,
   isModelSelectionId,
   MODEL_SELECTIONS,
@@ -231,10 +232,15 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
     const last = isModelSelectionId(stored)
       ? null
       : await deps.lastModel?.(chatId, agentName).catch(() => null);
+    // On another provider, a retired model still gives its strength, through
+    // its successor (docs/adrs/fixed-model-identities.md#retiring-a-model).
     const ran = isModelSelectionId(stored)
       ? stored
       : last
-        ? selectionOfModel(last.model, last.providerId)
+        ? (selectionOfModel(last.model, last.providerId) ??
+          (last.providerId !== provider
+            ? canonicalModelSelection(`${last.providerId}/${last.model}`)
+            : null))
         : null;
     if (last?.providerId === provider && !ran) return null;
     // An Anthropic-compatible Claude serves its own models through the tier

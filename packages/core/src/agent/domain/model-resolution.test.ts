@@ -635,14 +635,20 @@ describe("a Claude model the provider refused to the login", () => {
     });
   });
 
-  it("tries both Opus versions before switching a strong turn to Sonnet", () => {
+  it("tries both versions of a model before switching a turn to the other model", () => {
     const denied = (...modelsDenied: string[]): ModelAccountReport => ({
       ...available,
       account: { ...available.account, modelsDenied },
     });
-    const sonnet = { ok: true, providerId: "anthropic", model: "claude-sonnet-5-5" };
+    const sonnet = { ok: true, providerId: "anthropic", model: "claude-sonnet-5-6" };
     expect(resolveModel(small, onClaude(denied("claude-haiku-5-5")))).toEqual(sonnet);
-    expect(resolveModel(medium, onClaude(denied("claude-sonnet-5-5")))).toEqual(opus);
+    expect(resolveModel(medium, onClaude(denied("claude-sonnet-5-6")))).toEqual({
+      ...sonnet,
+      model: "claude-sonnet-5-5",
+    });
+    expect(
+      resolveModel(medium, onClaude(denied("claude-sonnet-5-6", "claude-sonnet-5-5"))),
+    ).toEqual(opus);
     expect(resolveModel(large, onClaude(denied("claude-opus-5-6[1m]")))).toEqual({
       ...opus,
       model: "claude-opus-5-5[1m]",
@@ -661,6 +667,7 @@ describe("a Claude model the provider refused to the login", () => {
           "claude-fable-5-1[1m]",
           "claude-opus-5-6[1m]",
           "claude-opus-5-5[1m]",
+          "claude-sonnet-5-6",
           "claude-sonnet-5-5",
         ],
       },

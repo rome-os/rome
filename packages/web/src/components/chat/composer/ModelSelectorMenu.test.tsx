@@ -139,7 +139,7 @@ describe("ModelSelectorMenu", () => {
     // Filter down to a non-curated model, then pick it — selection closes the menu.
     await user.type(screen.getByPlaceholderText("Search models…"), "sonnet");
     await waitFor(() => expect(optionNames()).toContain("Sonnet 5.5"));
-    await user.click(screen.getByRole("option", { name: /Sonnet/ }));
+    await user.click(screen.getByRole("option", { name: /Sonnet 5\.5/ }));
     expect(props.onChange).toHaveBeenCalledWith("anthropic/claude-sonnet-5-5");
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
 
@@ -188,8 +188,8 @@ describe("ModelSelectorMenu sign-ins", () => {
 });
 
 it.each([
-  ["en", "anthropic/claude-opus-4-8[1m]", "Opus 4.8"],
-  ["zh-CN", "anthropic/claude-opus-4-8[1m]", "Opus 4.8"],
+  ["en", "anthropic/claude-opus-5-5[1m]", "Opus 5.5"],
+  ["zh-CN", "anthropic/claude-opus-5-5[1m]", "Opus 5.5"],
   ["en", "anthropic/claude-sonnet-5-5", "Sonnet 5.5"],
   ["zh-CN", "anthropic/claude-haiku-5-5", "Haiku 5.5"],
   ["en", "anthropic/claude-fable-5-1[1m]", "Fable 5.1"],

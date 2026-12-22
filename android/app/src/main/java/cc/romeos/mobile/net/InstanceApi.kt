@@ -144,16 +144,23 @@ class InstanceApi(
         return builder.build()
     }
 
-    /** Runs `request`, renewing the session once on a 401. Returns the body text. */
-    suspend fun call(path: String, method: String = "GET", body: JsonElement? = null, query: Map<String, String?> = emptyMap()): String =
-        call(path, method, body?.toString()?.toRequestBody(JSON), query)
+    // An app's install or removal answers once it is done, which can take minutes.
+    private val slowHttp by lazy { http.newBuilder().readTimeout(300, java.util.concurrent.TimeUnit.SECONDS).build() }
+
+    /** Runs `request`, renewing the session once on a 401. Returns the body text. `slow` waits minutes for the answer. */
+    suspend fun call(path: String, method: String = "GET", body: JsonElement? = null, query: Map<String, String?> = emptyMap(), slow: Boolean = false): String =
+        call(path, method, body?.toString()?.toRequestBody(JSON), query, slow)
 
     /** Runs a request with any body, renewing the session once on a 401. Returns the body text. */
-    suspend fun call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?> = emptyMap()): String {
+    suspend fun call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?> = emptyMap(), slow: Boolean = false): String {
         // A preview's session: the call waits here, holding no thread, and takes the open's token after.
         session.ready()
         return withContext(callDispatcher) {
-            val client = if (path == VAULT_GRANTS) noRedirectHttp else http
+            val client = when {
+                path == VAULT_GRANTS -> noRedirectHttp
+                slow -> slowHttp
+                else -> http
+            }
             var token = session.token
             repeat(2) { attempt ->
                 val requestBody = requestBody ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
@@ -518,6 +525,46 @@ class InstanceApi(
 
     /** The instance's apps. */
     suspend fun apps(): List<InstalledApp> = RomeJson.decodeFromString<AppList>(call("/apps")).apps
+
+    /** The apps with a newer release to upgrade to (`GET /apps/updates`). */
+    suspend fun appUpgrades(): List<AppUpgrade> = RomeJson.decodeFromString<AppUpgrades>(call("/apps/updates")).upgradable
+
+    /** Upgrades an app: installs the release `source` names (`POST /apps`), as the web's app menu does. */
+    suspend fun upgradeApp(source: JsonElement) {
+        call("/apps", "POST", JsonObject(mapOf("source" to source)), slow = true)
+    }
+
+    /** Turns an app on or off (`PATCH /apps/:id`). */
+    suspend fun setAppEnabled(appId: String, enabled: Boolean) {
+        call("/apps/${seg(appId)}", "PATCH", JsonObject(mapOf("enabled" to JsonPrimitive(enabled))), slow = true)
+    }
+
+    /** Uninstalls an app (`DELETE /apps/:id`); `purge` erases its data too. */
+    suspend fun uninstallApp(appId: String, purge: Boolean) {
+        call("/apps/${seg(appId)}", "DELETE", JsonObject(mapOf("purge" to JsonPrimitive(purge))), slow = true)
+    }
+
+    /** The ids of the apps pinned to the dashboard's sidebar (`GET /sidebar`). An older server has no such route. */
+    suspend fun appPins(): List<String> =
+        RomeJson.decodeFromString<SidebarPins>(call("/sidebar")).pins.filter { it.type == "app" }.map { it.id }
+
+    /** Pins or unpins an app on the dashboard's sidebar, keeping every other pin; answers the pinned app ids. */
+    suspend fun setAppPinned(appId: String, pinned: Boolean): List<String> =
+        // A PUT takes a body, though the route reads none.
+        RomeJson.decodeFromString<SidebarPins>(call("/sidebar/pins/app/${seg(appId)}", if (pinned) "PUT" else "DELETE", if (pinned) JsonObject(emptyMap()) else null))
+            .pins.filter { it.type == "app" }.map { it.id }
+
+    /** The dashboard's stored sidebar pins, as an older server keeps them in its settings; null when none are stored. */
+    suspend fun sidebarPins(): JsonArray? = ((RomeJson.parseToJsonElement(call("/settings")) as? JsonObject)?.get("sidebarPins") as? JsonArray)
+
+    /** Writes the whole list of sidebar pins, as an older server takes them. */
+    suspend fun saveSidebarPins(pins: JsonArray) {
+        call("/settings", "PUT", JsonObject(mapOf("sidebarPins" to pins)))
+    }
+
+    /** The person's main chat with app `appId`, made at its first open (`POST /concierge/chats` with `main`). */
+    suspend fun openAppMainChat(appId: String): ConciergeChat =
+        RomeJson.decodeFromString(call("/concierge/chats", "POST", JsonObject(mapOf("appId" to JsonPrimitive(appId), "main" to JsonPrimitive(true)))))
 
     /** The release the instance runs (`GET /build-info`), such as "1.1.238"; null for a build that names none. */
     override suspend fun release(): String? =

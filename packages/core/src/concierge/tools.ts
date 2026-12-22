@@ -18,6 +18,7 @@ import { CONCIERGE_TASK_STATUSES } from "@rome/api-types/concierge-task-status";
 import { taskLink } from "@rome/api-types/task-link";
 import {
   MODEL_CATALOG,
+  canonicalModelSelection,
   isModelSelectionId,
   type ModelSelectionId,
   type ReasoningEffort,
@@ -97,6 +98,7 @@ import { GUARDIAN_OWNER, ownerOf } from "../webchat/owner.js";
 import { PRIVATE_CHILD_TRIGGER_KIND } from "../webchat/privacy.js";
 import { getConfiguredInstanceOrigin } from "../instance/rome-cloud-origin.js";
 import { isConciergeOnConnection } from "./on-connection.js";
+import { TASK_DEPTH_DESCRIPTION } from "./task-depth-copy.js";
 import {
   parseTaskSchedule,
   SCHEDULE_REPORTS,
@@ -253,13 +255,6 @@ const LEGACY_STRENGTH_DEPTHS = { fast: "quick", strong: "standard" } as const;
 
 /** What `chat_start` takes as `effort`. */
 const TASK_EFFORTS = ["low", "medium", "high"] as const satisfies readonly ReasoningEffort[];
-
-const DEPTH_DESCRIPTION =
-  "How much the task gets: a model and a reasoning effort Rome picks on the provider the chat runs on. " +
-  "quick: one lookup or one action whose inputs are all given, such as fetching a page or file to summarise it, checking a status, sending, posting, moving or unzipping something, or filing an issue from a settled conclusion. " +
-  "standard: everything else, such as bounded research, debugging, a comparison, code to a clear spec, a script or meeting notes, and whenever you are unsure. " +
-  "deep: the guardian asks for depth, thoroughness or deep work; a design or architecture across several parts; a feature or PR across modules; a broad review or audit; long production such as a video or many images; or a redo because an earlier result fell short. " +
-  "Defaults to standard.";
 
 /** A chat whose latest turn ended in an error, such as on a model it could not use, is failed. */
 function statusOf(
@@ -1670,12 +1665,12 @@ export async function buildConciergeTools(
               "Exact catalog skill name to invoke on the first turn, with brief as its task.",
           },
           agent: { type: "string", description: 'Agent id. Defaults to "main".' },
-          depth: { type: "string", enum: TASK_DEPTHS, description: DEPTH_DESCRIPTION },
+          depth: { type: "string", enum: TASK_DEPTHS, description: TASK_DEPTH_DESCRIPTION },
           model: {
             type: "string",
             enum: TASK_MODELS,
             description:
-              "An exact model ID, such as anthropic/claude-sonnet-5-5, only when the guardian names the model: the task stays on it. Otherwise leave it out: the depth picks the model. With another agent and no depth, the task runs as that agent is set up.",
+              "An exact model ID, such as anthropic/claude-sonnet-5-6, only when the guardian names the model: the task stays on it. Otherwise leave it out: the depth picks the model. With another agent and no depth, the task runs as that agent is set up.",
           },
           effort: {
             type: "string",
@@ -1779,10 +1774,18 @@ export async function buildConciergeTools(
               prompt ? JSON.stringify([prompt, key]) : key,
             );
             // The task chat is the owner's, private to them as their Concierge is.
-            const requestedModel = optionalEnum(args, "model", [
-              ...TASK_MODELS,
-              ...(Object.keys(LEGACY_STRENGTH_DEPTHS) as (keyof typeof LEGACY_STRENGTH_DEPTHS)[]),
-            ]);
+            // A session that read the tool before a model retired may still
+            // name it: the task runs its successor.
+            const named = optionalString(args, "model");
+            const successor = named?.includes("/") ? canonicalModelSelection(named) : null;
+            const requestedModel = optionalEnum(
+              successor ? { ...args, model: successor } : args,
+              "model",
+              [
+                ...TASK_MODELS,
+                ...(Object.keys(LEGACY_STRENGTH_DEPTHS) as (keyof typeof LEGACY_STRENGTH_DEPTHS)[]),
+              ],
+            );
             const requestedDepth = optionalEnum(args, "depth", TASK_DEPTHS);
             const requestedEffort = optionalEnum(args, "effort", TASK_EFFORTS);
             // A depth's model is Rome's choice and follows the default; an
@@ -1796,6 +1799,19 @@ export async function buildConciergeTools(
             // runs as that agent is set up, on its own provider or model.
             const agentName = optionalString(args, "agent");
             const onMain = !agentName || isCoreMainAgentId(agentName);
+            // Every run of a scheduled task runs at the depth it starts with,
+            // so the default would decide it many times over.
+            if (
+              schedule &&
+              onMain &&
+              !requestedDepth &&
+              !legacyDepth &&
+              !(exactModel && requestedEffort)
+            ) {
+              throw new Error(
+                "Not started, nothing made: a scheduled task needs a depth, since every run uses it. Start it again with one.",
+              );
+            }
             const depth: TaskDepth | undefined =
               requestedDepth ?? legacyDepth ?? (onMain ? DEFAULT_TASK_DEPTH : undefined);
             // A Concierge chat pinned off the default keeps the task it starts
@@ -2451,6 +2467,25 @@ export async function buildConciergeTools(
             // A changed schedule keeps the skill its runs were started with.
             if (schedule && kept?.skill) schedule.skill = kept.skill;
           }
+          // Checked before anything is written too, so a refused put-off changes nothing.
+          if (args.putOffUntil !== undefined && args.putOff !== true)
+            throw new Error("putOffUntil requires putOff true");
+          let putOff: { waitingSince: number | null; date: Date | null } | undefined;
+          if (args.putOff === true) {
+            const until = optionalString(args, "putOffUntil");
+            const date = until ? new Date(until) : null;
+            if (
+              date &&
+              (!Number.isFinite(date.getTime()) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(until as string))
+            )
+              throw new Error("putOffUntil must be an ISO date with a timezone");
+            const before = await tasks.repo.getWithChat(chatId);
+            const waiting = before ? (await tasks.statusOf([before.row])).get(chatId) : undefined;
+            if (waiting?.status !== "needs_you") {
+              throw new Error(`Task chat ${chatId} waits on no answer: nothing to put off.`);
+            }
+            putOff = { waitingSince: waiting.waitingSince ?? null, date };
+          }
           // A rename is the chat's: one name.
           if (name !== undefined) await webchatRepo.updateSessionName(chatId, name);
           // Touched even with only a rename, so the Tasks view hears the new name.
@@ -2476,21 +2511,7 @@ export async function buildConciergeTools(
           }
           const now = (await tasks.repo.getWithChat(chatId)) ?? null;
           const status = now ? (await tasks.statusOf([now.row])).get(chatId) : undefined;
-          if (args.putOffUntil !== undefined && args.putOff !== true)
-            throw new Error("putOffUntil requires putOff true");
-          if (args.putOff === true) {
-            if (status?.status !== "needs_you") {
-              throw new Error(`Task chat ${chatId} waits on no answer: nothing to put off.`);
-            }
-            const until = optionalString(args, "putOffUntil");
-            const date = until ? new Date(until) : null;
-            if (
-              date &&
-              (!Number.isFinite(date.getTime()) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(until as string))
-            )
-              throw new Error("putOffUntil must be an ISO date with a timezone");
-            await service.putOff(chatId, status.waitingSince ?? null, date);
-          }
+          if (putOff) await service.putOff(chatId, putOff.waitingSince, putOff.date);
           return {
             chatId,
             title: now?.chat.name ?? name ?? row.title,

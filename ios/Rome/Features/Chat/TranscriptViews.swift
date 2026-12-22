@@ -295,7 +295,7 @@ extension ViewerImage {
     static func gallery(_ images: [UserImage]) -> [ViewerImage] {
         images.compactMap { image in
             switch image {
-            case .local(let photo): return photo.thumbnail == nil ? nil : .local(photo)
+            case .local(let photo): return photo.isVideo || photo.thumbnail == nil ? nil : .local(photo)
             case .stored(let upload): return upload.isImage ? .stored(upload) : nil
             }
         }
@@ -346,13 +346,23 @@ private struct UserImageGrid: View {
         }
     }
 
-    private func tile(_ image: UserImage, shape: UserImageShape, width: Int) -> some View {
-        UserImageTile(image: image, width: width, shape: shape)
-            .contentShape(Rectangle())
-            .onTapGesture { viewer = PhotoViewerStart(id: image.viewerID, in: gallery) }
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint("Opens the photo full screen")
-            .accessibilityIdentifier("user-photo")
+    @ViewBuilder private func tile(_ image: UserImage, shape: UserImageShape, width: Int) -> some View {
+        switch image {
+        case .local(let item) where item.isVideo:
+            VideoThumbnail(frame: item.thumbnail, side: Self.tileSide)
+        case .stored(let upload) where upload.isVideo:
+            let cache = StoredImageCache.shared
+            let key = cache.key(UserImageTile.cacheName(upload, width: width))
+            VideoThumbnail(frame: cache.image(key), side: Self.tileSide)
+                .accessibilityLabel(Text(verbatim: upload.name))
+        default:
+            UserImageTile(image: image, width: width, shape: shape)
+                .contentShape(Rectangle())
+                .onTapGesture { viewer = PhotoViewerStart(id: image.viewerID, in: gallery) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Opens the photo full screen")
+                .accessibilityIdentifier("user-photo")
+        }
     }
 }
 

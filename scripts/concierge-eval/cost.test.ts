@@ -6,7 +6,7 @@ const turn = (over: Partial<CostRow>): CostRow => ({
   trace: "t1",
   name: "model.turn",
   thread: "webchat:c",
-  model: "claude-opus-5-5",
+  model: "claude-opus-5",
   input: 0,
   cacheRead: 0,
   cacheWrite: 0,
@@ -20,7 +20,7 @@ const turn = (over: Partial<CostRow>): CostRow => ({
 
 describe("turnUsd", () => {
   it("prices each token kind at Rome's rates", () => {
-    // Opus 5.5: $5 input, $25 output, cache read 0.1x, cache write 1.25x per million.
+    // Opus 5: $5 input, $25 output, cache read 0.1x, cache write 1.25x per million.
     const usd = turnUsd(
       turn({ input: 1_000_000, cacheRead: 1_000_000, cacheWrite: 1_000_000, output: 1_000_000 }),
     );
@@ -73,7 +73,7 @@ describe("requestCost", () => {
     expect(cost.total.usd?.total).toBeCloseTo(
       (cost.concierge.usd?.total ?? 0) + (cost.task.usd?.total ?? 0),
     );
-    expect(cost.models).toEqual(["claude-haiku-4-5", "claude-opus-5-5"]);
+    expect(cost.models).toEqual(["claude-haiku-4-5", "claude-opus-5"]);
   });
 
   it("leaves out the turns it is told to skip, such as a chat's setup messages", () => {

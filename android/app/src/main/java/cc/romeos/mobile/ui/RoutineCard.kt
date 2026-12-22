@@ -30,7 +30,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -56,9 +55,8 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun RoutineDraftCard(part: RoutineDraftPart, store: ChatStore, api: InstanceApi) {
+fun RoutineDraftCard(part: RoutineDraftPart, store: ChatStore, api: InstanceApi, onOpenPage: (String) -> Unit) {
     val cards by store.routineCards.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(part.toolUseId) { store.loadRoutines() }
     val status = cards.status(part)
@@ -158,7 +156,7 @@ fun RoutineDraftCard(part: RoutineDraftPart, store: ChatStore, api: InstanceApi)
                 if (routineId != null) {
                     // Pausing or deleting it stays on the dashboard.
                     TextButton(
-                        onClick = { openInTab(context, routinePage(api, routineId)) },
+                        onClick = { onOpenPage(routinePage(api, routineId)) },
                         contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
                     ) {
                         Text(stringResource(R.string.routine_open_in_routines))

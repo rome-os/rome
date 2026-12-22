@@ -1,7 +1,15 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { ChatMessage } from "@/lib/chat-types";
+import type { ChatMessage, ChatSession } from "@/lib/chat-types";
 
 const CHAT_MESSAGES_KEY = "chat-messages";
+
+/** What a chat's transcript drew when the chat was last closed. */
+export interface CachedChat {
+  /** The messages it had loaded, in the order the transcript draws them. */
+  messages: ChatMessage[];
+  /** The pin its last row named, or null when it had no such row. */
+  pinnedModel: NonNullable<ChatSession["pinnedModel"]> | null;
+}
 
 /** How many chats keep their messages. Opening one more drops the one closed longest ago. */
 export const CACHED_CHATS = 20;
@@ -11,28 +19,23 @@ function chatMessagesKey(chatId: string) {
 }
 
 /**
- * The messages chat `chatId` had loaded when it was last closed, in the order
- * the transcript draws them. Opening it again draws these at once, until the
- * newest page read on open takes their place.
+ * What chat `chatId` drew when it was last closed. Opening it again draws this
+ * at once, until what is read on open takes its place.
  */
 export function readCachedChatMessages(
   client: QueryClient,
   chatId: string,
-): ChatMessage[] | undefined {
-  return client.getQueryData<ChatMessage[]>(chatMessagesKey(chatId));
+): CachedChat | undefined {
+  return client.getQueryData<CachedChat>(chatMessagesKey(chatId));
 }
 
 /**
- * Keeps what chat `chatId` has loaded for its next opening. Kept until
+ * Keeps what chat `chatId` draws for its next opening. Kept until
  * {@link CACHED_CHATS} chats closed since push it out, not for a set time.
  */
-export function cacheChatMessages(
-  client: QueryClient,
-  chatId: string,
-  messages: ChatMessage[],
-): void {
+export function cacheChatMessages(client: QueryClient, chatId: string, chat: CachedChat): void {
   client.setQueryDefaults([CHAT_MESSAGES_KEY], { gcTime: Number.POSITIVE_INFINITY });
-  client.setQueryData<ChatMessage[]>(chatMessagesKey(chatId), messages);
+  client.setQueryData<CachedChat>(chatMessagesKey(chatId), chat);
   const cached = client
     .getQueryCache()
     .findAll({ queryKey: [CHAT_MESSAGES_KEY] })

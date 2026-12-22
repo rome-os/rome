@@ -66,7 +66,11 @@ const followSuggestion = z.object({
     .optional(),
 });
 
-/** A task the Concierge runs at a time each day, as `chat_start` schedules one. */
+/**
+ * A task the Concierge runs at a time each day, as `chat_start` schedules one:
+ * a recurring report on what the connection brings in, which runs at the quick
+ * task depth. Work that needs judgment each run is no suggestion.
+ */
 const scheduleSuggestion = z.object({
   /** The task's name, which is its chat's. */
   name: text(50),

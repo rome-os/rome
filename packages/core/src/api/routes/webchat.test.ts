@@ -5690,7 +5690,7 @@ describe("Webchat API", () => {
         });
       for (const value of ["claude-opus", "anthropic/claude-opus-4-8[1m]"]) {
         expect(await (await pick(value)).json()).toMatchObject({
-          largeModelSelection: "anthropic/claude-opus-4-8[1m]",
+          largeModelSelection: "anthropic/claude-opus-5-6[1m]",
         });
       }
       expect((await pick("opus")).status).toBe(400);

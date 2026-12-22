@@ -1605,12 +1605,12 @@
         }
       }
     },
-    "Add photos" : {
+    "Add photos or videos" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "添加照片"
+            "value" : "添加照片或视频"
           }
         }
       }
@@ -2491,6 +2491,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "复制代码"
+          }
+        }
+      }
+    },
+    "Couldn’t add all attachments" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分附件未能添加"
           }
         }
       }
@@ -6013,6 +6023,16 @@
         }
       }
     },
+    "Remove video" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除视频"
+          }
+        }
+      }
+    },
     "Removed from your account" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7979,6 +7999,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "换个词再试试。"
+          }
+        }
+      }
+    },
+    "You can send up to four attachments at a time. Remove one to add another." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每次最多发送 4 个附件。请先移除一个，再添加其他附件。"
+          }
+        }
+      }
+    },
+    "Try another photo or a shorter video. Each video must be 20 MB or less after compression." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请换张照片或选择更短的视频。每个视频压缩后不能超过 20 MB。"
           }
         }
       }

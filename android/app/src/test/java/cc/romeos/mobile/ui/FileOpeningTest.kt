@@ -78,7 +78,7 @@ class FileOpeningTest {
                     val links = ChatLinkOpener(context, api(server), this, SnackbarHostState(), {
                         shown += it.file.name
                         opened.complete(Unit)
-                    }) {}
+                    }, openTask = {}, openApp = { _, _, _ -> }) {}
                     try {
                         links.open(LinkedFile("/api/slow", "slow.pdf"))
                         started.await()
@@ -110,7 +110,7 @@ class FileOpeningTest {
             server.start()
             withTimeout(15_000) {
                 coroutineScope {
-                    val links = ChatLinkOpener(context, api(server), this, SnackbarHostState(), { shown += it.file.name }) {}
+                    val links = ChatLinkOpener(context, api(server), this, SnackbarHostState(), { shown += it.file.name }, openTask = {}, openApp = { _, _, _ -> }) {}
                     try {
                         links.open(LinkedFile("/api/slow", "slow.pdf"), "slow", this)
                         started.await()

@@ -151,6 +151,9 @@ class ChatStore(
 
     internal val composer = ComposerState(this, drafts, scope)
 
+    /** Puts `text` in the composer, unsent, after what it holds (`ComposerState.prefill`). */
+    fun prefill(text: String) = composer.prefill(text)
+
     private var messages: List<ChatMessage> = emptyList()
     private var pending: List<PendingSend> = emptyList()
     /** The files of each pending send, by its id, so a failed send goes again whole. */

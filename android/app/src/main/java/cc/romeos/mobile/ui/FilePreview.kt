@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.AndroidUriHandler
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
@@ -160,7 +161,9 @@ private fun FileViewer(item: FilePreview, api: InstanceApi, onClose: () -> Unit)
 
 @Composable
 private fun MarkdownFile(text: String) {
-    val system = LocalUriHandler.current
+    // A web link in a file opens in the browser, never under the file's sheet.
+    val context = LocalContext.current
+    val system = remember(context) { AndroidUriHandler(context) }
     val links = remember(system) {
         object : UriHandler {
             override fun openUri(uri: String) {

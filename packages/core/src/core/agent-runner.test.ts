@@ -9504,7 +9504,7 @@ describe("AgentRunner", () => {
       const manager = createSessions(managerDeps(modelResolver));
       const session = await manager.open(
         { agentName: "test-main", channelThreadKey: "webchat:override-pin" },
-        { selectionId: "anthropic/claude-opus-4-8[1m]" },
+        { selectionId: "anthropic/claude-opus-5-6[1m]" },
       );
       expect(session.sessionId).toBe(pinnedId);
 
@@ -9512,14 +9512,14 @@ describe("AgentRunner", () => {
         (await startAfter(session, { prompt: "switch" })).events(),
       );
       expect(messages.find((message) => message.type === "result")).toMatchObject({
-        content: "claude-opus-4-8[1m]",
+        content: "claude-opus-5-6[1m]",
       });
       expect(claudeOpens).toHaveLength(1);
       expect(codexOpens).toHaveLength(0);
       // The successful turn re-pins the session to the model that actually ran.
       expect(await sessionRepository.session(pinnedId)).toMatchObject({
         provider: "anthropic",
-        model: "claude-opus-4-8[1m]",
+        model: "claude-opus-5-6[1m]",
       });
       await manager.shutdown();
     });
@@ -9628,11 +9628,11 @@ describe("AgentRunner", () => {
       // The resume opens Claude Opus on a fresh model thread (provider changed
       // from Codex), never the stored-provider tier resolution.
       expect(messages.find((message) => message.type === "result")).toMatchObject({
-        content: "claude-opus-4-8[1m]",
+        content: "claude-opus-5-6[1m]",
       });
       expect(claudeOpens).toHaveLength(1);
       expect(claudeOpens[0]).toMatchObject({
-        config: { model: "claude-opus-4-8[1m]" },
+        config: { model: "claude-opus-5-6[1m]" },
         thread: { kind: "new" },
       });
       expect(codexOpens).toHaveLength(0);
@@ -9682,11 +9682,11 @@ describe("AgentRunner", () => {
       // The resume opens Claude Opus on a fresh model thread (provider changed
       // from Codex), never the stored-provider tier resolution.
       expect(messages.find((message) => message.type === "result")).toMatchObject({
-        content: "claude-opus-4-8[1m]",
+        content: "claude-opus-5-6[1m]",
       });
       expect(claudeOpens).toHaveLength(1);
       expect(claudeOpens[0]).toMatchObject({
-        config: { model: "claude-opus-4-8[1m]" },
+        config: { model: "claude-opus-5-6[1m]" },
         thread: { kind: "new" },
       });
       expect(codexOpens).toHaveLength(0);

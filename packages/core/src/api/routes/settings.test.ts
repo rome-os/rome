@@ -92,9 +92,9 @@ describe("Settings API", () => {
 
   it("writes a legacy model preference as its original fixed target and rejects unknown choices", async () => {
     expect((await putSettings(app, { webchatLargeModel: "claude-opus" })).status).toBe(200);
-    expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("anthropic/claude-opus-4-8[1m]");
+    expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("anthropic/claude-opus-5-6[1m]");
     expect((await putSettings(app, { webchatLargeModel: "unknown" })).status).toBe(400);
-    expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("anthropic/claude-opus-4-8[1m]");
+    expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("anthropic/claude-opus-5-6[1m]");
     expect((await putSettings(app, { webchatLargeModel: "auto" })).status).toBe(200);
     expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("auto");
   });
