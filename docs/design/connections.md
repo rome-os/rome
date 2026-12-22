@@ -14,7 +14,7 @@ The guardian **connects** an **account** by picking a **kind** of connection and
 
 For a new Gmail or Outlook connection, Rome automatically turns on mail alerts for the person who started setup if the subscription succeeds. Rome sends a message instead of a card. Refreshing access keeps the person's choice. After an explicit disconnect, connecting again starts a [new connection](../architecture/concierge-briefs.md#connection-lifecycle).
 
-Rome remembers only the latest start for each kind for ten minutes. If Rome loses that record, it assigns the alerts to the guardian.
+A setup keeps who started it. For a connect through Rome Cloud's own pages, Rome remembers only the latest start for each kind for ten minutes. If Rome loses that record, it assigns the alerts to the guardian.
 
 For other kinds, Rome shows the **suggestion** card if the person can turn it on. Otherwise Rome sends the **intro** if the kind has one. Rome posts once per person and account in the Concierge chat where the person pressed Connect, or in their main chat otherwise.
 
