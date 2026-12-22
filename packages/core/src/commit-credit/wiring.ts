@@ -127,10 +127,7 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     async linked(personId) {
       return !!(await deps.accounts.of(personId));
     },
-    decline: async (personId) => {
-      askedInChats.delete(personId);
-      await deps.choices.decline(personId);
-    },
+    decline: (personId) => deps.choices.decline(personId),
     settings(personId, widgetId) {
       const origin = deps.origin();
       if (!origin) return null;
@@ -140,9 +137,8 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     },
   };
   // The chats each member's card asked in, so "Not this time" holds for the
-  // rest of the chat. A link or a Never forgets them, so a later removal, or
-  // a Never taken back, asks again. Lost on a restart, when the next commit
-  // asks again.
+  // rest of the chat. A link, or a Never taken back, forgets them, so a later
+  // removal asks again. Lost on a restart, when the next commit asks again.
   const askedInChats = new Map<string, Set<string>>();
   const linkedBack = async (personId: string, request: Request, env: unknown) => {
     askedInChats.delete(personId);
@@ -203,7 +199,13 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     routes: teamGitHubRoutes({
       cloud: deps.cloud,
       accounts: deps.accounts,
-      choices: deps.choices,
+      choices: {
+        ...deps.choices,
+        undecline: async (personId) => {
+          askedInChats.delete(personId);
+          await deps.choices.undecline(personId);
+        },
+      },
       member: deps.member,
       requester: deps.requester,
       origin: deps.origin,

@@ -86,7 +86,13 @@ export function commitCreditTools(deps: CommitCreditToolDeps): RomeTool[] {
     inputSchema: { type: "object", properties: {} },
     handler: async () => {
       const author = await deps.authorOf();
-      if (!asksFirst(author, deps)) {
+      // The turn's author is read when it starts: the member may have
+      // linked or said never since.
+      if (
+        !asksFirst(author, deps) ||
+        (await deps.choices.declined(author.personId)) ||
+        (await deps.loginOf(author.personId))
+      ) {
         return textResult(`No card is needed. ${await answer(author, deps)}`);
       }
       // Asked once in each chat, whatever they answer.
@@ -159,7 +165,9 @@ async function answer(author: CommitAuthor, deps: CommitCreditToolDeps): Promise
       if (!undecided) return base;
       // Where the card asks, it asks in each chat until they link or say never.
       if (asksFirst(author, deps)) {
-        return deps.askedHere.has(undecided) ? base : base + ASK_FIRST;
+        return deps.askedHere.has(undecided) || (await deps.loginOf(undecided))
+          ? base
+          : base + ASK_FIRST;
       }
       const asked = await deps.choices.markAsked(undecided);
       return asked ? base : base + askWords(deps);

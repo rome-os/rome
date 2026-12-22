@@ -162,6 +162,7 @@ describe("the chat card that asks before a member's first commit", () => {
       string,
       { userId: string; login: string; name: null; avatarUrl: null }
     >();
+    const declined = new Set<string>();
     const credit = commitCredit({
       root,
       accounts: {
@@ -173,10 +174,14 @@ describe("the chat card that asks before a member's first commit", () => {
         unlinked: async (personId) => accounts.delete(personId),
       },
       choices: {
-        declined: async () => false,
+        declined: async (personId) => declined.has(personId),
         removed: async () => false,
-        decline: async () => {},
-        undecline: async () => {},
+        decline: async (personId) => {
+          declined.add(personId);
+        },
+        undecline: async (personId) => {
+          declined.delete(personId);
+        },
         markRemoved: async () => {},
         linked: async () => {},
         markAsked: async () => false,
@@ -286,9 +291,16 @@ describe("the chat card that asks before a member's first commit", () => {
       headers: { "sec-fetch-site": "same-origin" },
     });
     expect(await run("commit_credit")).toContain("call ask_commit_credit");
-    // Never on the card forgets it too, for a Never later taken back.
+    // Never set and taken back in Settings → Team asks again too.
     await run("ask_commit_credit");
-    await credit.card.decline("mei");
+    const settings = (method: string) =>
+      credit.routes.request("/team/github/decline", {
+        method,
+        headers: { "sec-fetch-site": "same-origin" },
+      });
+    await settings("POST");
+    expect(await run("commit_credit")).not.toContain("call ask_commit_credit");
+    await settings("DELETE");
     expect(await run("commit_credit")).toContain("call ask_commit_credit");
   });
 });

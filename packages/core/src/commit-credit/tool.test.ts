@@ -84,6 +84,20 @@ describe("commit_credit", () => {
     expect(await tools({ askedHere: here }).credit()).not.toContain("ask_commit_credit");
   });
 
+  it("shows no card to a member who linked or said never since the turn started", async () => {
+    const linked = tools({ loginOf: async () => "octocat" });
+    expect(await linked.credit()).not.toContain("ask_commit_credit");
+    expect(await linked.ask()).toContain("No card is needed");
+    const never = tools({
+      choices: {
+        declined: async () => true,
+        removed: async () => false,
+        markAsked: async () => false,
+      },
+    });
+    expect(await never.ask()).toContain("No card is needed");
+  });
+
   it("tells the card a member took their GitHub account away", async () => {
     const { ask } = tools({
       choices: {
