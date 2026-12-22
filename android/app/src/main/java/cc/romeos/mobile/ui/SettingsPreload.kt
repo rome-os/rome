@@ -1,88 +1,78 @@
 package cc.romeos.mobile.ui
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
+import android.view.View
 import android.webkit.WebView
-import android.webkit.WebViewClient
-import kotlinx.coroutines.CompletableDeferred
+import cc.romeos.mobile.apps.AppPage
+import cc.romeos.mobile.apps.InstancePages
+import cc.romeos.mobile.chat.Workspace
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Downloads the files the dashboard's Settings pages run on, so a page opened later finds them in
- * WebView's cache (`SettingsPreload` on iOS). The Rome's `static/settings-preload.html` lists and
- * fetches them. They are the same for everyone, so the page needs no session.
+ * Loads the dashboard's Settings once, out of sight, so the files it runs on are in WebView's
+ * cache when the guardian opens it (`SettingsPreload` on iOS). A page asks for some of them only
+ * as it draws, so each loads as if opened, until it asks for no more, and is then thrown away.
  *
- * Only a WebView can fill WebView's cache, so one loads the page off screen and is destroyed with
- * it. The files stay on disk, past this launch, until WebView needs the room.
+ * Only the files stay: the next open reads the accounts and the rest of the data itself. They stay
+ * on disk, past this launch, until WebView needs the room.
  */
 internal object SettingsPreload {
     private const val TAG = "SettingsPreload"
-    private const val LONGEST_WAIT = 60_000L
+    private const val LONGEST_LOAD = 60_000L
+    /** A page that asked for no file this long has them all. */
+    private const val QUIET = 5_000L
 
-    /** The Romes whose files came down since launch, each with its release. */
-    private val filled = mutableSetOf<String>()
+    /** The Romes loaded since launch, each with its release: another release brings other files. */
+    private val loaded = mutableSetOf<String>()
 
-    /** On the main thread. Does nothing when this launch already has the files of `release`. A download that fails is tried again on the next call. */
-    suspend fun run(context: Context, origin: String, release: String) {
+    /** On the main thread. Does nothing when this launch already loaded the Rome's release. A load that fails is tried again on the next call. */
+    suspend fun run(context: Context, workspace: Workspace) {
+        val origin = workspace.api.session.origin
+        val release = try { workspace.api.release() } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
         val key = "$origin $release"
-        if (key in filled) return
-        val done = download(context, page(origin, System.currentTimeMillis()))
-        Log.i(TAG, "Settings files ${if (done) "done" else "failed"}")
-        if (done) filled += key
+        if (key in loaded) return
+        val done = listOf(InstancePages.settings(origin), InstancePages.gitHubSettings(origin)).all { load(context, workspace, it) }
+        Log.i(TAG, "Settings files ${if (done) "loaded" else "not loaded"}")
+        if (done) loaded += key
     }
 
-    /** What the page's title says once its downloads settle; null while they run. */
-    fun outcome(title: String?): Boolean? = when (title) {
-        "rome-settings-preload-done" -> true
-        "rome-settings-preload-failed" -> false
-        else -> null
-    }
-
-    /** `static/` is cached for a year by its address, so each read of the list has its own. */
-    fun page(origin: String, now: Long): String = "${origin.trimEnd('/')}/static/settings-preload.html?t=$now"
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun download(context: Context, page: String): Boolean {
+    private suspend fun load(context: Context, workspace: Workspace, url: String): Boolean {
         // A phone whose WebView is missing or updating throws here.
-        val view = try { WebView(context.applicationContext) } catch (error: RuntimeException) {
+        val view = try { AppWebView(context) } catch (error: RuntimeException) {
             Log.w(TAG, "Could not create WebView", error)
             return false
         }
-        val settled = CompletableDeferred<Boolean>()
-        view.settings.javaScriptEnabled = true
-        view.settings.allowFileAccess = false
-        view.settings.allowContentAccess = false
-        view.webChromeClient = object : WebChromeClient() {
-            override fun onReceivedTitle(view: WebView, title: String?) {
-                outcome(title)?.let(settled::complete)
-            }
-        }
-        view.webViewClient = object : WebViewClient() {
-            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) settled.complete(false)
-            }
-
-            // An older Rome has no list.
-            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                if (request.isForMainFrame) settled.complete(false)
-            }
-
-            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                settled.complete(false)
-                return true
-            }
-        }
+        // A page with no size lays nothing out, and asks for no font.
+        val screen = context.resources.displayMetrics
+        view.measure(exactly(screen.widthPixels), exactly(screen.heightPixels))
+        view.layout(0, 0, screen.widthPixels, screen.heightPixels)
+        val web = AppWeb(AppPage(null, url), view)
         return try {
-            view.loadUrl(page)
-            withTimeoutOrNull(LONGEST_WAIT) { settled.await() } == true
+            view.setUp(web, workspace, hidden = true)
+            withTimeoutOrNull(LONGEST_LOAD) {
+                var files: String? = null
+                var quiet = 0L
+                while (quiet < QUIET && !web.failed) {
+                    delay(500)
+                    val now = view.read(AppScripts.SETTINGS_FILES)
+                    quiet = if (now != "null" && now == files) quiet + 500 else 0
+                    files = now
+                }
+                !web.failed
+            } == true
         } finally {
-            view.destroy()
+            view.destroyQuietly()
         }
+    }
+
+    private fun exactly(pixels: Int) = View.MeasureSpec.makeMeasureSpec(pixels, View.MeasureSpec.EXACTLY)
+
+    private suspend fun WebView.read(script: String): String = suspendCancellableCoroutine { answer ->
+        evaluateJavascript(script) { if (answer.isActive) answer.resume(it) }
     }
 }

@@ -1,80 +1,79 @@
 import OSLog
 import WebKit
 
-/// Downloads the files the dashboard's Settings pages run on, so a page opened
-/// later finds them in the web view's cache. The instance's
-/// `static/settings-preload.html` lists and fetches them. They are the same
-/// for everyone, so the page gets no session and shows no account.
+/// Loads the dashboard's Settings once, out of sight, so the files it runs on
+/// are in the web view's cache when the guardian opens it. A page asks for
+/// some of them only as it draws, so each loads as if opened, until it asks
+/// for no more, and is then thrown away.
 ///
-/// Only a web view can fill a web view's cache, so one loads the page off
-/// screen and goes away with it. The files stay in the instance's store on
-/// disk, past this launch, until WebKit needs the room or the account signs out.
+/// Only the files stay: the next open reads the accounts and the rest of the
+/// data itself. They stay in the instance's store on disk, past this launch,
+/// until WebKit needs the room or the account signs out.
 @MainActor
 enum SettingsPreload {
-    enum Outcome: String { case done, failed }
-
     private static let log = Logger(subsystem: "cc.romeos.mobile", category: "SettingsPreload")
-    private static let longestWait: Duration = .seconds(60)
+    private static let longestLoad: Duration = .seconds(60)
+    /// A page that asked for no file this long has them all.
+    private static let quiet: Duration = .seconds(5)
     /// The stores filled since launch, each with the release its files came from.
     private static var filled: Set<String> = []
 
-    /// Does nothing when this launch already has the files of `release`. A
-    /// download that fails is tried again on the next call.
-    static func run(origin: URL, store: WKWebsiteDataStore, release: String) async {
-        guard let id = store.identifier else { return }
+    /// The dashboard marks nothing read, and nobody as there, in a page out of view.
+    private static let hidden = #"Object.defineProperty(document, "visibilityState", { get: () => "hidden" });"#
+    /// How many files a loaded Settings page has asked for so far; null for
+    /// another page, such as the sign-in.
+    private static let files = """
+    document.readyState === "complete" && location.pathname.startsWith("/settings/")
+      ? performance.getEntriesByType("resource").filter((entry) => !entry.name.includes("/api/")).length
+      : null
+    """
+
+    /// Does nothing when this launch already loaded `release`. A load that
+    /// fails is tried again on the next call.
+    static func run(origin: URL, store: WKWebsiteDataStore, cookie: HTTPCookie?, release: String) async {
+        guard let cookie, let id = store.identifier else { return }
         let key = "\(id) \(release)"
         guard !filled.contains(key) else { return }
-        let outcome = await download(origin: origin, store: store)
-        log.notice("Settings files \(outcome?.rawValue ?? "stopped", privacy: .public)")
-        if outcome == .done { filled.insert(key) }
-    }
-
-    /// What the page's title says once its downloads settle; nil while they run.
-    nonisolated static func outcome(title: String?) -> Outcome? {
-        switch title {
-        case "rome-settings-preload-done": .done
-        case "rome-settings-preload-failed": .failed
-        default: nil
+        await store.httpCookieStore.setCookie(cookie)
+        for page in [InstancePages.settings(origin: origin), InstancePages.gitHubSettings(origin: origin)] {
+            guard await load(page, store: store) else {
+                log.notice("Settings files not loaded")
+                return
+            }
         }
+        log.notice("Settings files loaded")
+        filled.insert(key)
     }
 
-    /// `static/` is cached for a year by its address, so each read of the list has its own.
-    nonisolated static func page(origin: URL, now: Date = .now) -> URL {
-        origin.appending(path: "static/settings-preload.html")
-            .appending(queryItems: [URLQueryItem(name: "t", value: String(Int(now.timeIntervalSince1970)))])
-    }
-
-    private static func download(origin: URL, store: WKWebsiteDataStore) async -> Outcome? {
+    private static func load(_ page: URL, store: WKWebsiteDataStore) async -> Bool {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        let gate = ListGate()
-        view.navigationDelegate = gate
+        configuration.applicationNameForUserAgent = InstancePages.applicationName(
+            webKitDefault: configuration.applicationNameForUserAgent,
+            version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        )
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: hidden, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        // A page with no size lays nothing out, and asks for no font.
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
         defer { view.stopLoading() }
-        var request = URLRequest(url: page(origin: origin))
+        var request = URLRequest(url: page)
         DevAccess.stamp(&request)
         view.load(request)
-        let end = ContinuousClock.now.advanced(by: longestWait)
-        while ContinuousClock.now < end, !gate.refused {
-            if let outcome = outcome(title: view.title) { return outcome }
-            do { try await Task.sleep(for: .milliseconds(250)) } catch { return nil }
+        let end = ContinuousClock.now.advanced(by: longestLoad)
+        var last: Int?
+        var since = ContinuousClock.now
+        while ContinuousClock.now < end {
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return false }
+            let now = (try? await view.evaluateJavaScript(files)) as? Int
+            if now == nil || now != last {
+                last = now
+                since = .now
+            } else if since.duration(to: .now) >= quiet {
+                return true
+            }
         }
-        return .failed
-    }
-
-    /// Stops at an answer that is not the list, such as an older instance's 404.
-    private final class ListGate: NSObject, WKNavigationDelegate {
-        private(set) var refused = false
-
-        func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-            refused = (response.response as? HTTPURLResponse)?.statusCode != 200
-            return refused ? .cancel : .allow
-        }
-
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            refused = true
-        }
-
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { refused = true }
+        return false
     }
 }

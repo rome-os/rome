@@ -153,7 +153,7 @@ struct MainShell: View {
             // Chat's own first reads go before it.
             guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
             let store = AppWebStore.store(origin: origin, account: workspace.backend.account)
-            await SettingsPreload.run(origin: origin, store: store, release: release)
+            await SettingsPreload.run(origin: origin, store: store, cookie: workspace.backend.webSessionCookie(), release: release)
         }
         .onChange(of: path) { Keyboard.dismiss() }
         .onChange(of: appPath) { Keyboard.dismiss() }

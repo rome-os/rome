@@ -85,6 +85,9 @@ object InstancePages {
     /** The dashboard's Settings, for what the app has no page of its own for. */
     fun settings(origin: String): String = origin.trimEnd('/') + "/settings/general"
 
+    /** GitHub's page in Settings, where Chat sends the guardian to pick repositories. */
+    fun gitHubSettings(origin: String): String = origin.trimEnd('/') + "/settings/connections/github"
+
     /** `RomeAndroid/<version>` at the end of the web view's user agent: the dashboard tells its page in this app from a browser by it. */
     fun userAgent(webViewDefault: String?, version: String?): String {
         val rome = "RomeAndroid/${version?.takeIf { it.isNotBlank() } ?: "0"}"

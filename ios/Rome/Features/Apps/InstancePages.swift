@@ -36,6 +36,11 @@ enum InstancePages {
         origin.appending(path: "settings/general")
     }
 
+    /// GitHub's page in Settings, where Chat sends the guardian to pick repositories.
+    static func gitHubSettings(origin: URL) -> URL {
+        connections(origin: origin).appending(path: "github")
+    }
+
     /// A routine's page, or the Routines list when there is no routine yet.
     static func routines(origin: URL, routineId: String? = nil) -> URL {
         let list = origin.appending(path: "routines")

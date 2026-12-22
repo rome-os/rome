@@ -399,7 +399,8 @@ internal class AppWebView(context: Context) : WebView(context) {
     private val main = Handler(Looper.getMainLooper())
     private val endWait = Runnable { web.appShown = true }
 
-    fun setUp(web: AppWeb, workspace: Workspace) {
+    /** `hidden`: the page is never shown (`SettingsPreload`), and takes itself as out of view. */
+    fun setUp(web: AppWeb, workspace: Workspace, hidden: Boolean = false) {
         this.web = web
         val api = workspace.api
         session = api.session
@@ -422,6 +423,7 @@ internal class AppWebView(context: Context) : WebView(context) {
         val rules = setOf(origin)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(this, AppScripts.settings(theme, language), rules)
+            if (hidden) WebViewCompat.addDocumentStartJavaScript(this, AppScripts.HIDDEN, rules)
             // Only an app's page waits for its app, and only when the page can say it shows.
             if (web.page.app != null && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 web.waitsForApp = true
@@ -594,6 +596,16 @@ internal object AppScripts {
 
     /** How long the bar waits for the app after the page loaded, for a page that never says. */
     const val LONGEST_WAIT = 10_000L
+
+    /** The dashboard marks nothing read, and nobody as there, in a page out of view. */
+    const val HIDDEN = """Object.defineProperty(document, "visibilityState", { get: () => "hidden" });"""
+
+    /** How many files a loaded Settings page has asked for so far; null for another page, such as the sign-in. */
+    const val SETTINGS_FILES = """
+        document.readyState === "complete" && location.pathname.startsWith("/settings/")
+          ? performance.getEntriesByType("resource").filter((entry) => !entry.name.includes("/api/")).length
+          : null
+    """
 
     /** Set before the page runs, so it opens in the app's look and language. */
     fun settings(theme: String, language: String) = """

@@ -44,16 +44,9 @@ const DesktopPage = lazy(() => import("./pages/DesktopPage"));
 const DeviceConnectPage = lazy(() => import("./pages/DeviceConnectPage"));
 const ConnectAccountPage = lazy(() => import("./pages/ConnectAccountPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
-// The phone apps download these three ahead of time: settings-preload-plugin.ts reads their names.
-const SettingsDialog = lazy(
-  () => import(/* webpackChunkName: "settings-dialog" */ "./pages/SettingsDialog"),
-);
-const SettingsTabPage = lazy(
-  () => import(/* webpackChunkName: "settings-page" */ "./pages/SettingsTabPage"),
-);
-const ConnectionDetailPage = lazy(
-  () => import(/* webpackChunkName: "settings-connection" */ "./pages/ConnectionDetailPage"),
-);
+const SettingsDialog = lazy(() => import("./pages/SettingsDialog"));
+const SettingsTabPage = lazy(() => import("./pages/SettingsTabPage"));
+const ConnectionDetailPage = lazy(() => import("./pages/ConnectionDetailPage"));
 const DeviceActivityPage = lazy(() => import("./pages/DeviceActivityPage"));
 // Dev-only pages (src/pages/dev/). import.meta.env.DEV is statically false in
 // production builds, so the route entries below are dropped AND — because each

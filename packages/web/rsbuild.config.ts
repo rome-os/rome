@@ -4,7 +4,6 @@ import { pluginSvgr } from "@rsbuild/plugin-svgr";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { createMdxRspackRule } from "./mdx-rspack-rule.js";
-import { pluginSettingsPreload } from "./settings-preload-plugin.js";
 
 const workspaceRoot = fileURLToPath(new URL("../..", import.meta.url));
 const srcDir = fileURLToPath(new URL("./src", import.meta.url));
@@ -50,7 +49,7 @@ const romeCloudOrigin = (() => {
 })();
 
 export default defineConfig({
-  plugins: [pluginReact(), pluginSvgr(), pluginSettingsPreload()],
+  plugins: [pluginReact(), pluginSvgr()],
   resolve: {
     alias: {
       "@": srcDir,

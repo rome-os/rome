@@ -131,18 +131,17 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     }
 }
 
-/** Settings is the guardian's alone, so its files come down for no one else. Another release brings other files. */
+/** Settings is the guardian's alone, so its pages load ahead for no one else. */
 @Composable
 private fun PreloadSettings(workspace: Workspace) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val account by workspace.account.collectAsStateWithLifecycle()
-    val release by workspace.release.collectAsStateWithLifecycle()
-    if (account?.guardian == true) LaunchedEffect(workspace, lifecycle, release) {
+    if (account?.guardian == true) LaunchedEffect(workspace, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             // Chat's own first reads go before it.
             delay(2_000)
-            SettingsPreload.run(context, workspace.api.session.origin, release.orEmpty())
+            SettingsPreload.run(context, workspace)
         }
     }
 }
