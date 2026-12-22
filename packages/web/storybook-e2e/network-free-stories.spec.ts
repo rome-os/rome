@@ -38,13 +38,13 @@ test("network-free stories stay isolated and issue no service requests", async (
   await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
 
   await page.goto("/iframe.html?id=dev-connections-channel-status--not-connected&viewMode=story");
-  await expect(page.getByRole("heading", { name: "Discord" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Telegram bot" })).toBeVisible();
   await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
   await expect(
     page.getByText("This connection will let your agent", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Connect Discord (legacy)", exact: true }),
+    page.getByRole("button", { name: "Connect Telegram bot", exact: true }),
   ).toBeVisible();
 
   await page.goto("/iframe.html?id=dev-connections-channel-status--connected&viewMode=story");
