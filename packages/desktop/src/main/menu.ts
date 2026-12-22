@@ -50,14 +50,17 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): { rebuild
             {
               label: app.name,
               submenu: [
-                { role: "about" as const },
+                // Electron names these two after app.name, which is the package
+                // name. Naming the app instead would move its data folder and
+                // its keychain entry, so only the labels say Rome.
+                { role: "about" as const, label: "About Rome" },
                 { type: "separator" as const },
                 settingsItem,
                 ...romeItems,
                 { type: "separator" as const },
                 { role: "services" as const },
                 { type: "separator" as const },
-                { role: "hide" as const },
+                { role: "hide" as const, label: "Hide Rome" },
                 { role: "hideOthers" as const },
                 { role: "unhide" as const },
                 { type: "separator" as const },

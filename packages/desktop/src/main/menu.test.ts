@@ -71,6 +71,13 @@ it("opens the Rome's Settings on ⌘, and carries the Rome items below it", () =
   expect(setApplicationMenu).toHaveBeenCalled();
 });
 
+it("calls the app Rome in its own menu items, whatever Electron names it", () => {
+  setup();
+  const labels = Object.fromEntries(appMenu().map((item) => [item.role, item.label]));
+  expect(labels.about).toBe("About Rome");
+  expect(labels.hide).toBe("Hide Rome");
+});
+
 it("reads the account when the menu opens, and rebuilds only after it closes", () => {
   const { menu, options, setRomeItems } = setup();
   const before = built.length;
