@@ -100,8 +100,8 @@
     "zhTW": "再顯示 {{count}} 項"
   },
   "chat:concierge.taskList.unfollowConfirm.description": {
-    "zhCN": "它的提醒将不再发到这里，每日简报也不再包含它。要重新关注，请让 Concierge 帮你关注。",
-    "zhTW": "它的提醒將不再傳送到這裡，每日簡報也不再包含它。要重新追蹤，請讓 Concierge 幫你追蹤。"
+    "zhCN": "它的提醒将不再发到这里。要重新关注，请让 Concierge 帮你关注。",
+    "zhTW": "它的提醒將不再傳送到這裡。要重新追蹤，請讓 Concierge 幫你追蹤。"
   },
   "chat:concierge.tasks.findingMessage": {
     "zhCN": "正在查找消息…",

@@ -196,7 +196,7 @@
       },
       "unfollowConfirm": {
         "title": "取消关注 {{target}}？",
-        "description": "它的提醒将不再发到这里，每日简报也不再包含它。要重新关注，请让 Concierge 帮你关注。"
+        "description": "它的提醒将不再发到这里。要重新关注，请让 Concierge 帮你关注。"
       },
       "stopScheduled": {
         "title": "停止「{{name}}」？",

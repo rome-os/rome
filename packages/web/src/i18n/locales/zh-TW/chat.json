@@ -196,7 +196,7 @@
       },
       "unfollowConfirm": {
         "title": "取消追蹤 {{target}}？",
-        "description": "它的提醒將不再傳送到這裡，每日簡報也不再包含它。要重新追蹤，請讓 Concierge 幫你追蹤。"
+        "description": "它的提醒將不再傳送到這裡。要重新追蹤，請讓 Concierge 幫你追蹤。"
       },
       "stopScheduled": {
         "title": "停止「{{name}}」？",
