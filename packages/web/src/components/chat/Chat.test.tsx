@@ -64,7 +64,6 @@ import {
 let agentRoleLabel = enChat.roles.agent;
 const t = (key: string) => (key === "roles.agent" ? agentRoleLabel : key);
 const mockUseSessionIdentity = rs.hoisted(() => rs.fn());
-const mockReadSessionIdentity = rs.hoisted(() => rs.fn(async () => [null, []] as unknown));
 const appsPanel = rs.hoisted(() => ({ collapsed: true, setCollapsed: rs.fn() }));
 const mockUseChatTabStatus = rs.hoisted(() => rs.fn());
 const conciergeInsertText = rs.hoisted(() => rs.fn());
@@ -122,7 +121,6 @@ rs.mock("@/hooks/use-dashboard-identity", () => ({
 
 rs.mock("@/components/chat/use-session-identity", () => ({
   useSessionIdentity: mockUseSessionIdentity,
-  readSessionIdentity: mockReadSessionIdentity,
 }));
 
 // The activity and the task list are tested on their own; here only what the
@@ -1765,58 +1763,31 @@ describe("Chat history paging", () => {
     expect(screen.queryByTestId("pinned-model-hint")).toBeNull();
   });
 
-  it("holds a first opening's messages until the chat's own read settles, failed or not", async () => {
-    let failRead!: (error: Error) => void;
-    mockReadSessionIdentity.mockImplementationOnce(
-      () => new Promise((_, reject) => (failRead = reject)),
-    );
-    rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
-      messages: [userMessage(1)],
-      nextCursor: null,
-    });
-    renderChat(<Chat sessionId="session-1" />);
-    await act(async () => {});
-    expect(listSessionMessagePage).toHaveBeenCalledTimes(1);
-    expect(screen.queryAllByTestId("user-row")).toEqual([]);
-
-    await act(async () => failRead(new Error("offline")));
-    await waitFor(() => expect(shownKeys()).toEqual(["user-1"]));
-  });
-
-  it("keeps a message that arrives live while a first opening waits for the chat's own read", async () => {
-    let settleRead!: (value: unknown) => void;
-    mockReadSessionIdentity.mockImplementationOnce(
-      () => new Promise((resolve) => (settleRead = resolve)),
-    );
+  it("shows a first opening's messages together with the pinned hint, once the chat is read", async () => {
+    const identity = { sessionName: null, pinnedAgentMention: null, archivedAt: null };
+    mockUseSessionIdentity.mockReturnValue({ ...identity, loading: true, pinnedModel: null });
     rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
       messages: [userMessage(1), userMessage(2)],
       nextCursor: "c1",
     });
-    renderChat(<Chat sessionId="session-1" />);
-    await act(async () => {});
+    const view = renderChat(<Chat key="first" sessionId="session-1" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-1", "user-2"]));
+    const visibility = () => getComputedStyle(screen.getAllByTestId("user-row")[0]!).visibility;
+    expect(visibility()).toBe("hidden");
+    // The page is merged already, so a live message lands after it.
     act(() => {
       for (const source of MockEventSource.instances) source.emit("message_insert", userMessage(3));
     });
+    expect(shownKeys()).toEqual(["user-1", "user-2", "user-3"]);
 
-    await act(async () => settleRead([null, []]));
-    await waitFor(() => expect(shownKeys()).toEqual(["user-1", "user-2", "user-3"]));
-  });
-
-  it("does not mark a chat read when it closes before its messages were drawn", async () => {
-    let settleRead!: (value: unknown) => void;
-    mockReadSessionIdentity.mockImplementationOnce(
-      () => new Promise((resolve) => (settleRead = resolve)),
-    );
-    rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
-      messages: [userMessage(1)],
-      nextCursor: null,
+    mockUseSessionIdentity.mockReturnValue({
+      ...identity,
+      loading: false,
+      pinnedModel: { by: "kept", providerId: "openai", selection: null, model: "gpt-6-luna" },
     });
-    const view = renderChat(<Chat sessionId="session-1" />);
-    await act(async () => {});
-    view.unmount();
-
-    await act(async () => settleRead([null, []]));
-    expect(markSessionRead).not.toHaveBeenCalled();
+    switchTo(view, <Chat key="first" sessionId="session-1" />);
+    expect(visibility()).toBe("visible");
+    expect(screen.getByTestId("pinned-model-hint")).toBeTruthy();
   });
 
   it("replaces the cached messages, older pages too, with the newest page and its cursor", async () => {

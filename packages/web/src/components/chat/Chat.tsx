@@ -66,7 +66,7 @@ import { modelDisplayName } from "@/lib/model-display";
 import { senderFromIdentity } from "@/components/chat/SenderAvatar";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { PinnedModelHint } from "@/components/chat/PinnedModelHint";
-import { readSessionIdentity, useSessionIdentity } from "@/components/chat/use-session-identity";
+import { useSessionIdentity } from "@/components/chat/use-session-identity";
 import { TaskChatContext } from "@/components/chat/task-chat";
 import { TaskLinksScope } from "@/components/chat/task-link/task-links";
 import {
@@ -930,11 +930,19 @@ export function Chat({
       : (pinnedModel ?? null);
   const shownPinRef = useRef(shownPin);
   shownPinRef.current = shownPin;
-  // On close, the chat keeps what it draws for its next opening.
+  // A first opening has no pin to draw yet, so its transcript stays out of
+  // sight until the chat is read, and the row shows with the messages. A read
+  // that fails settles too. A chat its draft created is on screen already.
+  const [openedUncached] = useState(Boolean(sessionId) && !cachedAtOpen);
+  const transcriptWaits = openedUncached && sessionLoading;
+  const transcriptWaitsRef = useRef(transcriptWaits);
+  transcriptWaitsRef.current = transcriptWaits;
+  // On close, the chat keeps what it draws for its next opening. One that
+  // never showed its transcript keeps nothing, since its pin is not known.
   useEffect(
     () => () => {
       const id = mainSessionIdRef.current;
-      if (!id || !loadedSessionsRef.current.has(id)) return;
+      if (!id || !loadedSessionsRef.current.has(id) || transcriptWaitsRef.current) return;
       cacheChatMessages(queryClient, id, {
         messages: messagesRef.current.get(id) ?? [],
         pinnedModel: shownPinRef.current,
@@ -1607,20 +1615,11 @@ export function Chat({
         ? new Set(localOptimisticMessageIdsRef.current.get(id) ?? [])
         : undefined;
       // The first page read after drawing the cached messages replaces them,
-      // as the history read on a first opening, so none stays stale. A first
-      // opening drew none, so every row held once its page commits came later.
+      // as the history read on a first opening, so none stays stale.
       const cachedBeforeFetch =
         id === sessionId && cachedAtOpen && !loadedSessionsRef.current.has(id)
           ? new Set(cachedAtOpen.messages.map((message) => message.id))
-          : messagesRef.current.has(id)
-            ? undefined
-            : new Set<string>();
-      // With nothing drawn yet, the messages wait for the chat's own read, so
-      // the transcript's last row, which names its pin, draws with them. When
-      // that read fails they draw without it.
-      const identityRead = messagesRef.current.has(id)
-        ? undefined
-        : readSessionIdentity(id).catch(() => undefined);
+          : undefined;
       try {
         const fetchPage = () => listSessionMessagePage(id, { limit: pageSize });
         let page = await fetchPage();
@@ -1633,11 +1632,6 @@ export function Chat({
           forgetCachedChatMessages(queryClient, id);
           onSessionNotFoundRef.current?.(id);
           return;
-        }
-        if (identityRead) {
-          await identityRead;
-          // A chat closed during the wait never showed its messages, so it is not read.
-          if (!isMountedRef.current) return;
         }
         if (id === mainSessionIdRef.current) chain.onPage(page.messages);
         const newestMessages = page.messages;
@@ -1653,7 +1647,7 @@ export function Chat({
         else traceArchivedSessionsRef.current.delete(id);
         const dropMessageIds = localBeforeFetch;
         // A row sent while the page was on the way stays when the history starts over.
-        // So does one that came in live over the cached messages, or before the first.
+        // So does one that came in live over the cached messages.
         const keepMessageIds = new Set([
           ...[...(localOptimisticMessageIdsRef.current.get(id) ?? [])].filter(
             (messageId) => !localBeforeFetch?.has(messageId),
@@ -2762,7 +2756,7 @@ export function Chat({
   // A topic chat's draft, before its first send, shows the same empty state.
   const conciergeEmpty =
     concierge &&
-    (!mainSessionId || (messages.has(mainSessionId) && rows.length === 0)) &&
+    (!mainSessionId || (messages.has(mainSessionId) && rows.length === 0 && !transcriptWaits)) &&
     !displayedStreaming &&
     !voiceHeard;
   // A draft, or a blank Concierge chat with a greeting: the greeting and the
@@ -3491,10 +3485,13 @@ export function Chat({
                             blankTranscript
                           )
                         ) : (
-                          // The chat under a reply chain in focus stays as it is, out of sight.
+                          // The chat under a reply chain in focus stays as it is, out of
+                          // sight, as does one whose own read is still on its way.
                           <div
                             className="contents"
-                            style={chain.focus ? { visibility: "hidden" } : undefined}
+                            style={
+                              chain.focus || transcriptWaits ? { visibility: "hidden" } : undefined
+                            }
                           >
                             {hasOlder(mainSessionId) ? (
                               <div ref={olderSentinelRef} aria-hidden className="h-px shrink-0" />
@@ -3801,7 +3798,7 @@ export function Chat({
                   />
                 </div>
               ) : null}
-              {concierge ? null : (
+              {concierge || transcriptWaits ? null : (
                 <ChatTimelineRail
                   scroller={scrollerEl}
                   content={contentEl}
