@@ -358,6 +358,7 @@
     <string name="guardian">守护者</string>
     <string name="blank_main_headline">今天要做点什么？</string>
     <string name="blank_topic_headline">这个话题聊什么？</string>
+    <string name="blank_app_headline">和 %1$s 一起做点什么？</string>
     <string name="add_working_folder">添加工作目录</string>
     <string name="rome_cloud">Rome Cloud</string>
     <string name="remove_item">移除 %1$s</string>
