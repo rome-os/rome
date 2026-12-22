@@ -49,6 +49,13 @@ class FakeLarkChannel {
   connected = false;
   botIdentity = { openId: "ou_bot", name: "Rome" };
   connectError: Error | null = null;
+  /** The SDK's socket client, which keeps trying after connect() fails. */
+  rawWsClient = {
+    trying: true,
+    close(): void {
+      this.trying = false;
+    },
+  };
 
   on(name: string, handler: (arg: unknown) => unknown): () => void {
     this.handlers.set(name, handler);
@@ -386,6 +393,26 @@ describe("feishu Talker stop", () => {
     await flush();
     expect(channel.connected).toBe(false);
     expect(h.faults).toEqual([]);
+  });
+
+  it("tells a fault once, without waiting for messages still being handled", async () => {
+    const channel = new FakeLarkChannel();
+    channel.disconnect = () => new Promise(() => {});
+    const h = buildTalker(channel);
+    await flush();
+    channel.emitError(new Error("socket hung up"));
+    await flush();
+    expect(h.faults).toHaveLength(1);
+    expect(h.faults[0]).toBeInstanceOf(Disconnected);
+  });
+
+  it("stops the SDK from connecting again once opening has failed", async () => {
+    const channel = new FakeLarkChannel();
+    channel.connectError = new Error("WebSocket handshake did not complete within 15000ms");
+    const h = buildTalker(channel);
+    await flush();
+    expect(h.faults).toHaveLength(1);
+    expect(channel.rawWsClient.trying).toBe(false);
   });
 });
 
