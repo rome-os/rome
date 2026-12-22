@@ -20,6 +20,7 @@ import {
   type ConciergeChatRef,
   type MessageStatusEvent,
   type ConciergeChatSettings,
+  type ConciergePinMoveRequest,
   type WorkingFolder,
 } from "@rome/api-types/concierge";
 import type {
@@ -121,7 +122,7 @@ import {
 } from "../webchat/privacy.js";
 import { OWNERS_BY_ROLE, type ConciergeOwners, type OwnerProfile } from "./owners.js";
 import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
-import { movePinnedChat, orderTopicChats } from "@rome/api-types/topic-chat-order";
+import { movePinnedChat, orderTopicChats, placePinnedChat } from "@rome/api-types/topic-chat-order";
 import { guardianNow } from "./alerts.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
@@ -1607,14 +1608,14 @@ export class ConciergeService {
   }
 
   /**
-   * Moves one of the owner's pinned chats one place up or down among them, a
-   * pinned chat on a connection included (docs/domains/chats.md#topic-chat).
-   * At that end already, it stays. False when it is no pinned chat of theirs.
+   * Moves one of the owner's pinned chats among them, a pinned chat on a
+   * connection included (docs/domains/chats.md#topic-chat). Already there, it
+   * stays. False when a chat named is no pinned chat of theirs.
    */
   async movePinnedChat(
     chatId: string,
     owner: ConciergeOwner,
-    direction: "up" | "down",
+    move: ConciergePinMoveRequest,
   ): Promise<boolean> {
     const pins = orderTopicChats(
       (await this.listChatRows(owner, false, true)).filter((chat) => !chat.main && chat.pinnedAt),
@@ -1625,8 +1626,14 @@ export class ConciergeService {
       }),
       Date.now(),
     ).flatMap(({ id, pinnedAt }) => (pinnedAt ? [{ id, pinnedAt: pinnedAt.getTime() }] : []));
-    if (!pins.some((pin) => pin.id === chatId)) return false;
-    await this.deps.webchatRepo.setPinTimes(movePinnedChat(pins, chatId, direction));
+    const isPinned = (id: string) => pins.some((pin) => pin.id === id);
+    if (!isPinned(chatId)) return false;
+    if ("after" in move && move.after !== null && !isPinned(move.after)) return false;
+    await this.deps.webchatRepo.setPinTimes(
+      "after" in move
+        ? placePinnedChat(pins, chatId, move.after)
+        : movePinnedChat(pins, chatId, move.direction),
+    );
     return true;
   }
 

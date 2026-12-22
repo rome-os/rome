@@ -29,6 +29,15 @@ function isChatsStatus(value: string): value is (typeof CHATS_STATUSES)[number] 
   return (CHATS_STATUSES as readonly string[]).includes(value);
 }
 
+/** The move a move-pin body asks for, or null when it asks for none. */
+function pinMoveOf(body: unknown): ConciergePinMoveRequest | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { direction, after } = body as Record<string, unknown>;
+  if (direction === "up" || direction === "down") return { direction };
+  if (after === null || typeof after === "string") return { after };
+  return null;
+}
+
 export { CONCIERGE_UNREAD_CAP };
 
 /** An SSE stream of what `subscribe` emits, with a heartbeat, until the client goes. */
@@ -254,22 +263,17 @@ export function conciergeRoutes(
     }
   });
 
-  // Moves one of the caller's pinned chats one place up or down among them.
-  // Already at that end, it stays. 404 without the Concierge service, or when
-  // it is no pinned chat of theirs.
+  // Moves one of the caller's pinned chats among them (ConciergePinMoveRequest).
+  // 404 without the Concierge service, or when a chat named is no pinned chat
+  // of theirs.
   app.post("/concierge/chats/:chatId/move-pin", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
-    const body = await c.req.json<Partial<ConciergePinMoveRequest> | null>().catch(() => null);
-    const direction = body?.direction;
-    if (direction !== "up" && direction !== "down") {
-      return c.json({ error: "direction is up or down" }, 400);
+    const move = pinMoveOf(await c.req.json<unknown>().catch(() => null));
+    if (!move) {
+      return c.json({ error: "Give direction, up or down, or after, a chat id or null" }, 400);
     }
-    const moved = await concierge.movePinnedChat(
-      c.req.param("chatId"),
-      enteredOwnerKey(c),
-      direction,
-    );
+    const moved = await concierge.movePinnedChat(c.req.param("chatId"), enteredOwnerKey(c), move);
     return moved ? c.body(null, 204) : c.json({ error: "No such pinned chat" }, 404);
   });
 

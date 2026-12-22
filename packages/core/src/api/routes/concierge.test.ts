@@ -496,14 +496,16 @@ describe("/concierge/chats", () => {
       const body = (await response.json()) as { chats: { id: string; pinnedAt: string | null }[] };
       return body.chats.filter((chat) => chat.pinnedAt).map((chat) => chat.id);
     };
-    const move = async (id: string, direction: unknown) =>
+    const post = async (id: string, body: unknown) =>
       (
         await routes.request(`/concierge/chats/${id}/move-pin`, {
           method: "POST",
           headers: { ...guardian.headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ direction }),
+          body: JSON.stringify(body),
         })
       ).status;
+    const move = (id: string, direction: unknown) => post(id, { direction });
+    const place = (id: string, after: unknown) => post(id, { after });
     const [first, second, third] = await pins();
     expect(first).toBe("one");
     expect(await move(third, "up")).toBe(204);
@@ -516,6 +518,14 @@ describe("/concierge/chats", () => {
     expect(await move("loose", "up")).toBe(404);
     expect(await move("ann-pin", "up")).toBe(404);
     expect(await move("two", "sideways")).toBe(400);
+    // Several places at once, under another pin or to the top.
+    expect(await place(third, second)).toBe(204);
+    expect(await pins()).toEqual([first, second, third]);
+    expect(await place(third, null)).toBe(204);
+    expect(await pins()).toEqual([third, first, second]);
+    for (const after of ["loose", "ann-pin"]) expect(await place(third, after)).toBe(404);
+    expect(await place(third, 2)).toBe(400);
+    expect(await pins()).toEqual([third, first, second]);
     // The next chat pinned still goes on top.
     await webchatRepo.pinSession("loose");
     expect(await pins()).toEqual(["loose", third, first, second]);

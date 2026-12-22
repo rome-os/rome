@@ -184,11 +184,11 @@ export interface ConciergeChatsResponse {
 
 /**
  * `POST /api/concierge/chats/:id/move-pin`: moves one of the caller's pinned
- * chats one place among them. Answers 204, also when it is already at that end.
+ * chats among them, one place with `direction`, or with `after` right under
+ * another pinned chat of theirs, null for the top. Answers 204, also when it is
+ * already there, and 404 when a chat named is no pinned chat of theirs.
  */
-export interface ConciergePinMoveRequest {
-  direction: "up" | "down";
-}
+export type ConciergePinMoveRequest = { direction: "up" | "down" } | { after: string | null };
 
 /**
  * A topic chat's working folder: a place its tasks can work in. A Rome
