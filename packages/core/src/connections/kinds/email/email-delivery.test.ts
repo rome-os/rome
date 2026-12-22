@@ -1,3 +1,4 @@
+import { emailMailbox } from "./test-fakes.js";
 import { createHmac } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ import {
   type RomeMailEvent,
   type RomeMailListItem,
 } from "./rome-cloud-mail.js";
-import { EmailAdapter } from "./email.js";
+
 import { REPLY_LOOKUP_BUDGET_MS } from "./email-reply-target.js";
 
 const THREAD = "model-thread";
@@ -76,7 +77,7 @@ async function harness(overrides: Partial<MailProvider> = {}) {
     }),
     ...overrides,
   };
-  const adapter = new EmailAdapter({
+  const adapter = emailMailbox({
     provider,
     settingsRepo: {
       get: async () => ({ enabled: true, guardianEmail: GUARDIAN }),
@@ -238,7 +239,6 @@ describe("email delivery through send_message", () => {
       },
       original.deps,
     );
-    await original.adapter.stop();
     const h = await harness({
       listMessages: rs.fn(async () => ({ messages: [listItem("persisted-send")] })),
     });

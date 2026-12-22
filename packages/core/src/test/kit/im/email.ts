@@ -3,6 +3,7 @@
 // person sees. Nothing here is recorded from the provider yet, so every
 // answer is synthetic.
 
+import { emailMailbox } from "../../../connections/kinds/email/test-fakes.js";
 import { createHmac } from "node:crypto";
 import type {
   MailProvider,
@@ -10,7 +11,7 @@ import type {
   RomeMailListItem,
 } from "../../../connections/kinds/email/rome-cloud-mail.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
-import { EmailAdapter } from "../../../connections/kinds/email/email.js";
+
 import { MessageStore, type VisibleMessage } from "./peer.js";
 
 export const EMAIL_MAILBOX = "rome@example.com";
@@ -25,10 +26,10 @@ export class EmailPeer {
   /** The provider refuses the next send, when set. */
   private refusal: string | null = null;
   /** Rome's mail adapter, wired to this provider. */
-  readonly adapter: EmailAdapter;
+  readonly adapter: ReturnType<typeof emailMailbox>;
 
   constructor() {
-    this.adapter = new EmailAdapter({
+    this.adapter = emailMailbox({
       provider: this.provider(),
       settingsRepo: {
         get: async () => ({ enabled: true, guardianEmail: "guardian@example.com" }),

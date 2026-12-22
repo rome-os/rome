@@ -74,7 +74,7 @@ holds<Equals<Addressed, "rome" | "others" | "nobody">>();
 
 // (h) Every kind hands over the connection's message, and so does a Talker.
 holds<Equals<InboundOf<DiscordAdapter>, Message>>();
-holds<Equals<InboundOf<EmailAdapter>, Message>>();
+holds<Equals<Parameters<Parameters<EmailAdapter["ingestInbound"]>[2]>[0], Message>>();
 holds<Equals<InboundOf<FeishuAdapter>, Message>>();
 holds<Equals<InboundOf<TelegramAdapter>, Message>>();
 holds<Equals<InboundOf<TelegramUserAdapter>, Message>>();

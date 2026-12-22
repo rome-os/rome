@@ -36,7 +36,7 @@ import type { MailProvider } from "./rome-cloud-mail.js";
 import { z } from "zod";
 import type { SetupFn } from "../../setup/types.js";
 import { Disconnected, GrantNotWanted } from "../../errors.js";
-import { promised, promisedTransport } from "../../promised.js";
+import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import type {
   AuthScheme,
@@ -306,37 +306,24 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
             },
           };
           return {
-            run: ({ deliver, rejected }) =>
+            run: ({ deliver }) =>
               Effect.gen(function* () {
-                adapter.onInbound(async (msg) => deliver(msg));
-                yield* kit.registerIngress((input) =>
-                  promised(async () => {
-                    const deposit = input as { rawBody?: unknown; signature?: unknown };
-                    if (
-                      typeof deposit.rawBody !== "string" ||
-                      typeof deposit.signature !== "string"
-                    ) {
-                      throw new Error("Invalid email ingress payload");
-                    }
-                    return adapter.ingestInbound(deposit.rawBody, deposit.signature);
-                  }),
-                );
-                return yield* promisedTransport({
-                  rejected,
-                  start(fault) {
-                    // start() only touches the network for the guardian-email best-
-                    // effort resolve (already try/catch'd inside EmailAdapter — never
-                    // rejects) and — defensively, should the grant material ever be
-                    // incomplete — the provisioning fallback. Either way, a rejection
-                    // here is a Rome Cloud connectivity problem, never a credential
-                    // problem: route it to Disconnected so the registry backs off and
-                    // retries instead of degrading the (perfectly valid) inbox grant.
-                    adapter.start().catch((err) => fault(new Disconnected(err)));
-                  },
-                  stop: () => adapter.stop(),
+                yield* kit.registerIngress((input) => {
+                  const deposit = input as { rawBody?: unknown; signature?: unknown };
+                  if (
+                    typeof deposit.rawBody !== "string" ||
+                    typeof deposit.signature !== "string"
+                  ) {
+                    return Effect.fail(new Error("Invalid email ingress payload"));
+                  }
+                  return adapter.ingestInbound(deposit.rawBody, deposit.signature, deliver);
                 });
+                // A start that fails says nothing about the inbox grant, so it
+                // is tried again later.
+                yield* Effect.mapError(adapter.start, (error) => new Disconnected(error));
+                return yield* Effect.never;
               }),
-            send: (chatId, msg) => promised(() => adapter.send(chatId, msg)),
+            send: (chatId, msg) => adapter.send(chatId, msg),
             ...features,
           };
         },
