@@ -36,6 +36,8 @@ import { CONCIERGE_AGENT_ID } from "../../webchat/privacy.js";
 import type { VoiceInputSource } from "../../voice-input/voice-input-source.js";
 import type { SpeakerSource } from "../../voice-output/speaker-source.js";
 import { allowVerifierServer, guardNetwork } from "./network.js";
+import { Effect } from "effect";
+import { SlackUnreachable } from "../../connections/kinds/slack-app/errors.js";
 
 export const GUARDIAN = {
   userId: "acct-guardian",
@@ -129,10 +131,14 @@ function connectionKinds(deps: TestDeps): KindMount[] {
     }),
     slackAppTeam({
       cloud: {
-        workspaces: async () => [],
-        accountLinkUrl: async () => {
-          throw new Error("Rome Cloud is not reachable from the team verifier");
-        },
+        workspaces: () => Effect.succeed([]),
+        accountLinkUrl: () =>
+          Effect.fail(
+            new SlackUnreachable({
+              message: "Rome Cloud is not reachable from the team verifier",
+              cause: null,
+            }),
+          ),
       },
       isOn: () => false,
       isTrusted: async () => false,

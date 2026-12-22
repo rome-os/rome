@@ -21,6 +21,8 @@ import { createIdentity } from "../identity/identity.js";
 import { createTestDb, type TestDb } from "./db.js";
 import { channelMessageOf } from "../chats/connected-accounts/channel-message.js";
 import { drainable } from "../connections/test-fixtures.js";
+import { fakeSlackCloud } from "../connections/kinds/slack-app/test-fakes.js";
+import { Effect } from "effect";
 
 const TEAM = "T_A";
 const BOT = "U_BOT";
@@ -82,17 +84,17 @@ describe("Slack app members who did not sign in (R12)", () => {
         teamId: TEAM,
         botUserId: BOT,
         depositKey: DEPOSIT_KEY,
-        bound: async () => true,
+        cloud: fakeSlackCloud([{ teamId: TEAM, teamName: "Team", botUserId: BOT, boundAt: 1 }]),
         api: {
-          postMessage: async () => ({ ts: "9.0" }),
-          openDirectMessage: async () => "D_NEW",
-          addReaction: async () => {},
-          removeReaction: async () => {},
-          postEphemeral: async () => {},
-          userName: async () => ({}),
-          conversationHistory: async () => ({ messages: [], hasMore: false }),
-          conversationReplies: async () => ({ messages: [] }),
-          memberChannels: async () => ({ channels: [] }),
+          postMessage: () => Effect.succeed({ ts: "9.0" }),
+          openDirectMessage: () => Effect.succeed("D_NEW"),
+          addReaction: () => Effect.void,
+          removeReaction: () => Effect.void,
+          postEphemeral: () => Effect.void,
+          userName: () => Effect.succeed({}),
+          conversationHistory: () => Effect.succeed({ messages: [], hasMore: false }),
+          conversationReplies: () => Effect.succeed({ messages: [] }),
+          memberChannels: () => Effect.succeed({ channels: [] }),
         },
       }),
     );

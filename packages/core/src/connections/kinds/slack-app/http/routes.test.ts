@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@rstest/core";
-import { SlackAppRefused } from "../rome-cloud.js";
+import { SlackRefused, SlackUnreachable } from "../errors.js";
 import { slackAppTeam } from "../index.js";
 import { slackAppRoutes } from "./routes.js";
+import { Effect } from "effect";
 
 const SAME_ORIGIN = { "sec-fetch-site": "same-origin" };
 const JSON_BODY = { ...SAME_ORIGIN, "content-type": "application/json" };
@@ -11,12 +12,15 @@ type Deps = Parameters<typeof slackAppRoutes>[0];
 function slackDeps(unlinked: string[] = []): Deps {
   return {
     cloud: {
-      workspaces: async () => [
-        { teamId: "T1", teamName: "Lab", botUserId: "UB", boundAt: 1, installationId: "inst-1" },
-        { teamId: "T2", teamName: "Old", botUserId: "UB", boundAt: 1 },
-      ],
-      accountLinkUrl: async ({ personId, teamId, byAccountId }) =>
-        `https://slack.com/openid/connect/authorize?person=${personId}&team=${teamId}&by=${byAccountId ?? ""}`,
+      workspaces: () =>
+        Effect.succeed([
+          { teamId: "T1", teamName: "Lab", botUserId: "UB", boundAt: 1, installationId: "inst-1" },
+          { teamId: "T2", teamName: "Old", botUserId: "UB", boundAt: 1 },
+        ]),
+      accountLinkUrl: ({ personId, teamId, byAccountId }) =>
+        Effect.succeed(
+          `https://slack.com/openid/connect/authorize?person=${personId}&team=${teamId}&by=${byAccountId ?? ""}`,
+        ),
     },
     isOn: () => true,
     isTrusted: async (installationId) => installationId === "inst-1",
@@ -86,10 +90,8 @@ describe("the dashboard's routes for Slack accounts in Settings → Team", () =>
     expect(await off.json()).toEqual({ workspaces: [] });
     const down = await app({
       cloud: {
-        workspaces: async () => {
-          throw new Error("down");
-        },
-        accountLinkUrl: async () => "",
+        workspaces: () => Effect.fail(new SlackUnreachable({ message: "down", cause: null })),
+        accountLinkUrl: () => Effect.succeed(""),
       },
     }).routes.request("/connections/slack-app/team");
     expect(await down.json()).toEqual({ workspaces: [] });
@@ -127,10 +129,14 @@ describe("the dashboard's routes for Slack accounts in Settings → Team", () =>
   it("passes on Rome Cloud's refusal in its own words", async () => {
     const response = await app({
       cloud: {
-        workspaces: async () => [],
-        accountLinkUrl: async () => {
-          throw new SlackAppRefused("slack_unavailable", "Slack is unavailable right now.", 503);
-        },
+        workspaces: () => Effect.succeed([]),
+        accountLinkUrl: () =>
+          Effect.fail(
+            new SlackRefused({
+              code: "slack_unavailable",
+              message: "Slack is unavailable right now.",
+            }),
+          ),
       },
     }).routes.request("/connections/slack-app/account-link", linkRequest({ teamId: "T1" }));
     expect(response.status).toBe(502);
@@ -170,9 +176,8 @@ describe("the dashboard's routes for Slack accounts in Settings → Team", () =>
       ...deps,
       cloud: {
         ...deps.cloud,
-        workspaces: async () => {
-          throw new Error("Rome Cloud is down");
-        },
+        workspaces: () =>
+          Effect.fail(new SlackUnreachable({ message: "Rome Cloud is down", cause: null })),
       },
     });
     await expect(down.installations?.()).rejects.toThrow("Rome Cloud is down");

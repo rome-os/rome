@@ -27,6 +27,7 @@ import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import { arrivalOf, entrance } from "../participation/entrance.js";
 import { accountEntryPort } from "../wiring/entry.js";
 import { createTestDb, type TestDb } from "./db.js";
+import { Effect } from "effect";
 
 const TEAM = "T_A";
 const BOT = "U_BOT";
@@ -92,15 +93,15 @@ describe("an account nobody holds, through the Slack app connection", () => {
     registry.register(
       makeSlackAppDescriptor({
         api: {
-          postMessage: async () => ({ ts: "9.0" }),
-          openDirectMessage: async () => "D_NEW",
-          addReaction: async () => {},
-          removeReaction: async () => {},
-          postEphemeral: async () => {},
-          userName: async (_team, user) => slack[user] ?? OF_THE_WORKSPACE,
-          conversationHistory: async () => ({ messages: [], hasMore: false }),
-          conversationReplies: async () => ({ messages: [] }),
-          memberChannels: async () => ({ channels: [] }),
+          postMessage: () => Effect.succeed({ ts: "9.0" }),
+          openDirectMessage: () => Effect.succeed("D_NEW"),
+          addReaction: () => Effect.void,
+          removeReaction: () => Effect.void,
+          postEphemeral: () => Effect.void,
+          userName: (_team, user) => Effect.succeed(slack[user] ?? OF_THE_WORKSPACE),
+          conversationHistory: () => Effect.succeed({ messages: [], hasMore: false }),
+          conversationReplies: () => Effect.succeed({ messages: [] }),
+          memberChannels: () => Effect.succeed({ channels: [] }),
         },
         cloud: {} as never,
         depositUrl: async () => null,

@@ -5,7 +5,9 @@
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../../../lib/mutation-origin.js";
 import { slackAppAccountId } from "../descriptor.js";
-import { type SlackAppCloud, SlackAppRefused } from "../rome-cloud.js";
+import { RomeCloudUnavailable, SlackRefused } from "../errors.js";
+import type { SlackAppCloud } from "../rome-cloud.js";
+import { runSlackEffect } from "../run.js";
 
 /** A Slack account someone connected, with the name and avatar it showed. */
 export interface SlackAccountSeen {
@@ -45,7 +47,10 @@ function refusal(error: unknown) {
   return {
     body: {
       error: error instanceof Error ? error.message : String(error),
-      code: error instanceof SlackAppRefused ? error.code : "failed",
+      code:
+        error instanceof SlackRefused || error instanceof RomeCloudUnavailable
+          ? error.code
+          : "failed",
     },
     status: 502 as const,
   };
@@ -64,7 +69,7 @@ export function slackAppRoutes(deps: SlackAppRoutesDeps): Hono {
     if (!deps.isOn()) return c.json({ workspaces: [] });
     const [personId, held] = await Promise.all([
       deps.person(),
-      deps.cloud.workspaces().catch(() => []),
+      runSlackEffect(deps.cloud.workspaces()).catch(() => []),
     ]);
     const workspaces = await Promise.all(
       held.map(async ({ teamId, teamName, botUserId, installationId }) => {
@@ -105,11 +110,13 @@ export function slackAppRoutes(deps: SlackAppRoutesDeps): Hono {
     try {
       const byAccountId = await deps.requester();
       return c.json({
-        url: await deps.cloud.accountLinkUrl({
-          personId,
-          teamId,
-          ...(byAccountId ? { byAccountId } : {}),
-        }),
+        url: await runSlackEffect(
+          deps.cloud.accountLinkUrl({
+            personId,
+            teamId,
+            ...(byAccountId ? { byAccountId } : {}),
+          }),
+        ),
       });
     } catch (error) {
       const { body: answer, status } = refusal(error);
