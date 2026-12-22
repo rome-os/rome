@@ -28,13 +28,13 @@ function decodeSegment(segment: string): string {
  * The file `href` names on the instance or on a computer, as one absolute path:
  * a project or memory route (`/projects/…`, `/memory/…`), a stored file
  * (`/api/assets/…`), or a local path. Null for a web page, an app, a dashboard
- * page or anything else. A picture's address names the file it loads. The path
- * is the same however the link was escaped.
+ * page or anything else, a `file:` link too, which the chat blocks. A
+ * picture's address names the file it loads. The path is the same however the
+ * link was escaped.
  * `host` is the instance's own, whose absolute links are its paths too.
  */
 export function fileOfChatLink(href: string | undefined, host?: string): string | null {
   let path = href?.trim() ?? "";
-  if (path.startsWith("file://")) path = path.slice("file://".length);
   const origin = /^https?:\/\/([^/?#]*)/i.exec(path);
   if (origin) {
     if (!host || origin[1]?.toLowerCase() !== host.toLowerCase()) return null;

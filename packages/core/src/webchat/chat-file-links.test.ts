@@ -10,7 +10,7 @@ describe("fileOfChatLink", () => {
     ["/projects/a/%E8%AE%A1%E5%88%92%20%26.md?tab=1#x", "/projects/a/计划 &.md"],
     ["/projects/a/100%.md", "/projects/a/100%.md"],
     ["/projects/a/", "/projects/a"],
-    ["file:///Users/me/Makefile", "/Users/me/Makefile"],
+    ["/Users/me/Makefile", "/Users/me/Makefile"],
     ["https://me.romeos.cc/projects/a/b.md", "/projects/a/b.md"],
     [`${ASSET}?w=900`, ASSET],
     ["/api/projects/asset/a%20b.png?path=projects%2Fx%2Fa%20b.png", "/projects/x/a b.png"],
@@ -28,6 +28,7 @@ describe("fileOfChatLink", () => {
     "//evil.test/a.md",
     "#top",
     "report.md",
+    "file:///projects/a/b.md",
   ])("takes %s for no file", (href) => {
     expect(fileOfChatLink(href, "me.romeos.cc")).toBeNull();
   });
@@ -100,6 +101,20 @@ describe("fileLinksIn", () => {
     };
     expect(fileLinksIn(JSON.stringify([comment])).map(({ file }) => file)).toEqual([
       "/projects/a/plan.md",
+    ]);
+  });
+
+  it("reads a character reference once, as the chat does", () => {
+    expect(
+      files(
+        "[a](/projects/a/a&amp;b.md) [b](/projects/a/a&#38;b&#x2d;c.md)",
+        "[c](/projects/a/a&amp;lt;b.md) [d](/projects/a/a%26amp;b.md)",
+      ).map(([, file]) => file),
+    ).toEqual([
+      "/projects/a/a&b.md",
+      "/projects/a/a&b-c.md",
+      "/projects/a/a&lt;b.md",
+      "/projects/a/a&amp;b.md",
     ]);
   });
 

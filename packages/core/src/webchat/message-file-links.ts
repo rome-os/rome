@@ -24,7 +24,7 @@ export function fileLinksIn(content: string, host?: string): MessageFileLink[] {
     for (const token of tokens) {
       if (token.type === "link" || token.type === "image") {
         const link = token as Tokens.Link | Tokens.Image;
-        add(link.text, link.href);
+        add(decodeReferences(link.text), decodeReferences(link.href));
       }
       if (token.type === "code") pictures(token as Tokens.Code);
       // An image's description shows as text.
@@ -47,6 +47,29 @@ export function fileLinksIn(content: string, host?: string): MessageFileLink[] {
     for (const { name, url } of uploads) found.push({ label: name, file: url });
   }
   return found;
+}
+
+const NAMED_REFERENCES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/**
+ * `text` with its character references read, which the lexer leaves as written:
+ * the numeric ones, and the names of the characters Markdown and HTML escape.
+ */
+function decodeReferences(text: string): string {
+  return text.replace(
+    /&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-z]{2,4}));/g,
+    (written, decimal?: string, hex?: string, name?: string) => {
+      if (name) return NAMED_REFERENCES[name] ?? written;
+      const code = decimal ? Number.parseInt(decimal, 10) : Number.parseInt(hex ?? "", 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : written;
+    },
+  );
 }
 
 /** The tokens inside `token`: a table's cells, a list's items, or its own. */
