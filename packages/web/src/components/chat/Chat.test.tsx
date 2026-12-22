@@ -1601,8 +1601,14 @@ describe("Chat session events", () => {
     });
     expect(listSessionMessages).not.toHaveBeenCalled();
 
+    expect(refreshModels).not.toHaveBeenCalled();
+
     act(() => source.emitLifecycle("open", MockEventSource.OPEN));
     await waitFor(() => expect(listSessionMessages).toHaveBeenCalledOnce());
+    // A turn missed meanwhile may have changed what Auto runs, but none is
+    // known to have ended, so the tab says nothing is done.
+    await waitFor(() => expect(refreshModels).toHaveBeenCalledOnce());
+    expect(mockUseChatTabStatus.mock.lastCall?.[3]).toBe(0);
 
     rs.mocked(listSessionMessages).mockClear();
     act(() => source.emitLifecycle("error", MockEventSource.CLOSED));

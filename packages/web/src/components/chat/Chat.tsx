@@ -2214,11 +2214,11 @@ export function Chat({
       emitChatReconnected();
       if (sid === mainSessionIdRef.current) {
         kickTurnPoll();
-        // A turn may have ended meanwhile.
-        setTurnEnds((n) => n + 1);
+        // A turn may have ended meanwhile. `turnEnds` stays: it says one did.
+        void pickSettled.current.then(refreshModels);
       }
     },
-    [resyncSessionMessages, kickTurnPoll],
+    [resyncSessionMessages, kickTurnPoll, refreshModels],
   );
 
   // Shared lifecycle for "post a turn → attach SSE → consume" so both the
