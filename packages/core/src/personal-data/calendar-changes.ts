@@ -314,7 +314,11 @@ function pairMoved(
     const named = groupBy([...after], nameOf);
     const near = [...before]
       .flatMap((was) =>
-        (named.get(nameOf(was)) ?? []).map((is) => ({ was, is, by: apart(was, is) })),
+        (named.get(nameOf(was)) ?? []).map((is) => ({
+          was,
+          is,
+          by: apart({ ...was, startAt: startOf(was) }, is),
+        })),
       )
       .sort((a, b) => a.by - b.by);
     for (const { was, is } of near) {

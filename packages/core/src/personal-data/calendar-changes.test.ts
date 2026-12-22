@@ -263,6 +263,24 @@ describe("calendar changes", () => {
     expect(await sync(weekly("r3", [-24, 144, 312], "Sync"))).toEqual([]);
   });
 
+  it("leaves out a series Rome moved nearer to the next occurrence's old date than to its own", async () => {
+    const weekly = (hours: number[]): Event[] =>
+      hours.map((at) => ({
+        id: "r",
+        at,
+        occurrence: at,
+        content: { occurrence: iso(NOW + at * HOUR) },
+      }));
+    await sync(weekly([24, 192, 360]));
+    edits = update({
+      id: "r",
+      occurrence: "2026-11-18T09:00",
+      future: true,
+      start: "2026-11-22T09:00",
+    });
+    expect(await sync(weekly([120, 288]))).toEqual([]);
+  });
+
   it("tells a series someone else renamed as one change", async () => {
     await sync([{ id: "r", at: 24, occurrence: 24, content: { title: "Standup" } }]);
     const [item, ...rest] = await sync([
