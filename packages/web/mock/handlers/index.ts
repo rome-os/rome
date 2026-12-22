@@ -1654,7 +1654,7 @@ const mockConnectionChats: ChatSession[] = [
     canChangeSettings: true,
   },
   {
-    ...session("channel:discord_app:77", "Direct message", "default", CONCIERGE_AGENT_ID),
+    ...session("channel:discord_app:77", "Ana Reyes", "default", CONCIERGE_AGENT_ID),
     activityAt: "2026-07-21T09:00:00.000Z",
     connection: {
       platform: "discord",

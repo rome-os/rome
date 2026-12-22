@@ -466,6 +466,7 @@ import { entrance as entranceOf } from "./participation/entrance.js";
 import { unknownSenders } from "./participation/unknown-senders.js";
 import { answerUnknownSenders } from "./chats/connected-accounts/unknown-sender-answer.js";
 import { wakeGateLoader } from "./participation/wake-gate/index.js";
+import { directMessageNames } from "./chats/accounts/direct-message-names.js";
 import { ownAccountNames } from "./connections/own-account-name.js";
 import { ensureProfileMemoryInitialized, resolveProfileMemoryPath } from "./profile-memory.js";
 import { ensureProfileExampleAppsSeeded } from "./profile-example-apps.js";
@@ -1639,6 +1640,7 @@ async function main() {
           }
         : null;
     },
+    directMessageNames: (chatIds) => directMessageNames(db, chatIds),
     owners: createConciergeOwners({
       settingsRepo,
       visitorProfiles: new VisitorProfilesRepository(db),
