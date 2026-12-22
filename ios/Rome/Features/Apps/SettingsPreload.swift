@@ -13,17 +13,23 @@ import WebKit
 enum SettingsPreload {
     private static let log = Logger(subsystem: "cc.romeos.mobile", category: "SettingsPreload")
     private static let longestLoad: Duration = .seconds(60)
-    /// A page that asked for no file this long has them all.
+    /// A drawn page that loaded no file this long has them all.
     private static let quiet: Duration = .seconds(5)
     /// The stores filled since launch, each with the release its files came from.
     private static var filled: Set<String> = []
 
-    /// The dashboard marks nothing read, and nobody as there, in a page out of view.
-    private static let hidden = #"Object.defineProperty(document, "visibilityState", { get: () => "hidden" });"#
-    /// How many files a loaded Settings page has asked for so far; null for
-    /// another page, such as the sign-in.
+    /// For a page nobody sees: the dashboard marks nothing read and nobody as
+    /// there in a page out of view, and counts no visit without its runtime
+    /// config, which holds the analytics ID alone.
+    private static let hidden = """
+    Object.defineProperty(document, "visibilityState", { get: () => "hidden" });
+    Object.defineProperty(window, "__ROME_RUNTIME_CONFIG__", { get: () => undefined, set: () => {} });
+    """
+    /// How many files a drawn Settings page has loaded so far. Null until its
+    /// section and fonts show, since a file still on its way is not counted,
+    /// and for another page, such as the sign-in.
     private static let files = """
-    document.readyState === "complete" && location.pathname.startsWith("/settings/")
+    document.querySelector('[role="dialog"] [data-slot="page"]') && document.fonts.status === "loaded"
       ? performance.getEntriesByType("resource").filter((entry) => !entry.name.includes("/api/")).length
       : null
     """
@@ -57,6 +63,8 @@ enum SettingsPreload {
         )
         // A page with no size lays nothing out, and asks for no font.
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
+        let gate = Gate(origin: page)
+        view.navigationDelegate = gate
         defer { view.stopLoading() }
         var request = URLRequest(url: page)
         DevAccess.stamp(&request)
@@ -64,7 +72,7 @@ enum SettingsPreload {
         let end = ContinuousClock.now.advanced(by: longestLoad)
         var last: Int?
         var since = ContinuousClock.now
-        while ContinuousClock.now < end {
+        while ContinuousClock.now < end, !gate.left {
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return false }
             let now = (try? await view.evaluateJavaScript(files)) as? Int
             if now == nil || now != last {
@@ -75,5 +83,21 @@ enum SettingsPreload {
             }
         }
         return false
+    }
+
+    /// Keeps the page on its instance: one that landed on the sign-in heads
+    /// for Rome Cloud by itself.
+    private final class Gate: NSObject, WKNavigationDelegate {
+        let origin: URL
+        private(set) var left = false
+
+        init(origin: URL) { self.origin = origin }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            guard action.targetFrame?.isMainFrame != false, let url = action.request.url,
+                  !AppLinks.staysInApp(url, origin: origin) else { return .allow }
+            left = true
+            return .cancel
+        }
     }
 }

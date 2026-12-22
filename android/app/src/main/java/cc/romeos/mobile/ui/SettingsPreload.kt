@@ -24,7 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal object SettingsPreload {
     private const val TAG = "SettingsPreload"
     private const val LONGEST_LOAD = 60_000L
-    /** A page that asked for no file this long has them all. */
+    /** A drawn page that loaded no file this long has them all. */
     private const val QUIET = 5_000L
 
     /** The Romes loaded since launch, each with its release: another release brings other files. */

@@ -393,6 +393,7 @@ internal class AppWebView(context: Context) : WebView(context) {
     private lateinit var origin: String
     private lateinit var language: String
     private var secure = false
+    private var hidden = false
     /** The view's own work (its loads, what follows an app write from its menu); it ends with the view. */
     val scope = MainScope()
     private var load: Job? = null
@@ -402,6 +403,7 @@ internal class AppWebView(context: Context) : WebView(context) {
     /** `hidden`: the page is never shown (`SettingsPreload`), and takes itself as out of view. */
     fun setUp(web: AppWeb, workspace: Workspace, hidden: Boolean = false) {
         this.web = web
+        this.hidden = hidden
         val api = workspace.api
         session = api.session
         origin = InstanceApi.originOf(api.originUrl)
@@ -460,12 +462,14 @@ internal class AppWebView(context: Context) : WebView(context) {
             manager.setAcceptCookie(true)
             manager.setAcceptThirdPartyCookies(this@AppWebView, false)
             val cookie = "${session.cookieName}=${session.token}; Path=/; HttpOnly; SameSite=Lax" + if (secure) "; Secure" else ""
-            manager.removeAllCookies {
+            val open = {
                 manager.setCookie(origin, cookie) {
                     if (!scope.isActive) return@setCookie
                     if (again) reload() else loadUrl(web.page.url, mapOf("Accept-Language" to if (language == "zh-CN") "zh-CN,zh;q=0.9" else "en"))
                 }
             }
+            // Every web view shares the cookies: a hidden page must not take the session from the one on screen.
+            if (hidden) open() else manager.removeAllCookies { open() }
         }
     }
 
@@ -524,7 +528,8 @@ internal class AppWebView(context: Context) : WebView(context) {
             if (!request.isForMainFrame) return false
             val url = request.url.toString()
             if (AppLinks.staysInApp(url, origin)) return false
-            openOutside(context, url)
+            // A hidden page that landed on the sign-in heads for Rome Cloud by itself: nobody asked for a browser.
+            if (hidden) web.failed = true else openOutside(context, url)
             return true
         }
 
@@ -597,12 +602,21 @@ internal object AppScripts {
     /** How long the bar waits for the app after the page loaded, for a page that never says. */
     const val LONGEST_WAIT = 10_000L
 
-    /** The dashboard marks nothing read, and nobody as there, in a page out of view. */
-    const val HIDDEN = """Object.defineProperty(document, "visibilityState", { get: () => "hidden" });"""
+    /**
+     * For a page nobody sees: the dashboard marks nothing read and nobody as there in a page out
+     * of view, and counts no visit without its runtime config, which holds the analytics ID alone.
+     */
+    const val HIDDEN = """
+        Object.defineProperty(document, "visibilityState", { get: () => "hidden" });
+        Object.defineProperty(window, "__ROME_RUNTIME_CONFIG__", { get: () => undefined, set: () => {} });
+    """
 
-    /** How many files a loaded Settings page has asked for so far; null for another page, such as the sign-in. */
+    /**
+     * How many files a drawn Settings page has loaded so far. Null until its section and fonts
+     * show, since a file still on its way is not counted, and for another page, such as the sign-in.
+     */
     const val SETTINGS_FILES = """
-        document.readyState === "complete" && location.pathname.startsWith("/settings/")
+        document.querySelector('[role="dialog"] [data-slot="page"]') && document.fonts.status === "loaded"
           ? performance.getEntriesByType("resource").filter((entry) => !entry.name.includes("/api/")).length
           : null
     """
