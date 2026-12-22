@@ -47,7 +47,7 @@ Dream does not read source records. It [pulls](pull.md) the mail of its window f
 - It groups mail by thread, or by sender when there is no thread, and reads one mailbox after another.
 - New mail can start a scheduled Dream even when no chats occurred. Mail that cannot be read does not.
 - A mailbox that cannot be read is skipped and named to the agent, and the rest of the dream goes on.
-- Each run records where it starts in each mailbox and how far it read, and what it read counts once the memory agent finishes. The next dream starts where the last one that counted stopped, or where the first try started, at most 14 days back.
+- Each run records where it starts in each mailbox and how far it read, and what it read counts once the memory agent finishes. The next dream starts where the last one that counted stopped, or where the first try started, even a skipped one, at most 14 days back.
 - After an error, or a call that read nothing, it waits 15 seconds, then longer up to four minutes. After the last wait it skips the mailbox. It skips at once when the service answers that the request itself is wrong or not allowed.
 
 Its cadence remains every two days.
