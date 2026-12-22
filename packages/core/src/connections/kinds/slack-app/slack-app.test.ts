@@ -3,10 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, rs } from 
 import { eq } from "drizzle-orm";
 import { depositSignature, SLACK_DEPOSIT_HEADER, SLACK_SIGNATURE_HEADER } from "./deposit.js";
 import { type MailboxFrame, SlackAppAdapter } from "./slack-app.js";
-import { createSlackAppWebApi, ROME_CLOUD_UNAVAILABLE, type SlackAppWebApi } from "./web-api.js";
-import { slackMessage, type SlackWireMessage } from "./message.js";
-import { isSlackCredentialError, SlackApiError } from "../slack/slack.js";
-import { SlackReadGate, SlackTooSoonError } from "./read-gate.js";
+import { Effect } from "effect";
+import { createSlackAppWebApi, type SlackAppWebApi } from "./web-api.js";
+import { type SlackMember, slackMessage, type SlackWireMessage } from "./message.js";
+import {
+  RomeCloudUnavailable,
+  SlackCredentialRefused,
+  SlackTooSoon,
+  SlackUnreachable,
+  slackRefusal,
+  tooSoon,
+} from "./errors.js";
+import { SlackReadGate } from "./read-gate.js";
+import { runSlackEffect } from "./run.js";
+import type { SlackAppCloud } from "./rome-cloud.js";
+import { fakeSlackCloud } from "./test-fakes.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import type { Message } from "../../message.js";
 import { RecordingStopped } from "../../types.js";
@@ -46,22 +57,42 @@ const TIMER_SLACK_MS = 5;
 
 function fakeApi(overrides: Partial<SlackAppWebApi> = {}): SlackAppWebApi {
   return {
-    postMessage: rs.fn(async () => ({ ts: "2.0" })),
-    openDirectMessage: rs.fn(async () => "D_NEW"),
-    addReaction: rs.fn(async () => {}),
-    removeReaction: rs.fn(async () => {}),
-    postEphemeral: rs.fn(async () => {}),
-    userName: rs.fn(async () => ({
-      displayName: "Ouou",
-      username: "ouou",
-      avatarUrl: "https://avatars.slack-edge.com/ouou_72.png",
-      teamId: TEAM,
-    })),
-    conversationHistory: rs.fn(async () => ({ messages: [], hasMore: false })),
-    conversationReplies: rs.fn(async () => ({ messages: [] })),
-    memberChannels: rs.fn(async () => ({ channels: [] })),
+    postMessage: rs.fn(() => Effect.succeed({ ts: "2.0" })),
+    openDirectMessage: rs.fn(() => Effect.succeed("D_NEW")),
+    addReaction: rs.fn(() => Effect.void),
+    removeReaction: rs.fn(() => Effect.void),
+    postEphemeral: rs.fn(() => Effect.void),
+    userName: rs.fn(() =>
+      Effect.succeed({
+        displayName: "Ouou",
+        username: "ouou",
+        avatarUrl: "https://avatars.slack-edge.com/ouou_72.png",
+        teamId: TEAM,
+      }),
+    ),
+    conversationHistory: rs.fn(() => Effect.succeed({ messages: [], hasMore: false })),
+    conversationReplies: rs.fn(() => Effect.succeed({ messages: [] })),
+    memberChannels: rs.fn(() => Effect.succeed({ channels: [] })),
     ...overrides,
   };
+}
+
+/** Runs `effect` as the connection does, on fibers that fake timers leave
+ *  running. */
+const run = <A, E>(effect: Effect.Effect<A, E>) => runSlackEffect(effect);
+
+/** `page` asked in its turn at `gate`, as a caller outside Effect waits for it. */
+function ask<A>(gate: SlackReadGate, page: () => Promise<A>): Promise<A> {
+  return run(gate.run(Effect.tryPromise({ try: page, catch: (error) => error })));
+}
+
+/** Rome Cloud, holding this workspace for this Rome while `workspaces`
+ *  answers it. */
+function fakeCloud(
+  workspaces: SlackAppCloud["workspaces"] = () =>
+    Effect.succeed([{ teamId: TEAM, teamName: "Team", botUserId: BOT, boundAt: 1 }]),
+): SlackAppCloud {
+  return fakeSlackCloud(workspaces);
 }
 
 function dmEvent(i: number, overrides: Record<string, unknown> = {}) {
@@ -147,7 +178,7 @@ function adapter(
   options: {
     chats?: ReturnType<typeof fakeChats>;
     readGate?: SlackReadGate;
-    bound?: () => Promise<boolean>;
+    cloud?: SlackAppCloud;
     accountLinked?: ConstructorParameters<typeof SlackAppAdapter>[0]["accountLinked"];
   } = {},
 ) {
@@ -160,7 +191,7 @@ function adapter(
       botUserId: BOT,
       depositKey: DEPOSIT_KEY,
       api,
-      bound: options.bound ?? (async () => true),
+      cloud: options.cloud ?? fakeCloud(),
       onFault: ({ kind }) => faults.push(kind),
       ...(options.readGate ? { readGate: options.readGate } : {}),
       ...(options.accountLinked ? { accountLinked: options.accountLinked } : {}),
@@ -210,12 +241,11 @@ describe("Slack app account links", () => {
       name: "Mei Lin",
       avatarUrl: "https://avatars.slack-edge.com/2026/mei_512.png",
     });
-    expect(api.openDirectMessage).toHaveBeenCalledWith(TEAM, "U1MEI", expect.anything());
-    expect(api.postMessage).toHaveBeenCalledWith(
-      TEAM,
-      { channel: "D_NEW", markdown: "Connected." },
-      expect.anything(),
-    );
+    expect(api.openDirectMessage).toHaveBeenCalledWith(TEAM, "U1MEI");
+    expect(api.postMessage).toHaveBeenCalledWith(TEAM, {
+      channel: "D_NEW",
+      markdown: "Connected.",
+    });
     expect(delivered).toHaveLength(0);
   });
 
@@ -252,9 +282,9 @@ describe("Slack app account links", () => {
   it("answers 200 when the direct message fails, so the link is not delivered again", async () => {
     const mailbox = fakeMailbox();
     const api = fakeApi({
-      openDirectMessage: rs.fn(async () => {
-        throw new Error("slack down");
-      }),
+      openDirectMessage: rs.fn(() =>
+        Effect.fail(new SlackUnreachable({ message: "slack down", cause: null })),
+      ),
     });
     const { adapter: a } = adapter(mailbox, api, { accountLinked: async () => "Connected." });
     await a.start();
@@ -292,17 +322,17 @@ describe("Slack app direct messages (R4)", () => {
     const { adapter: a, api } = adapter(mailbox);
     await a.start();
     await a.react("C_TEAM" as never, "1700000000.000100:1700000000.000200", "👍");
-    expect(api.addReaction).toHaveBeenCalledWith(
-      TEAM,
-      { channel: "C_TEAM", timestamp: "1700000000.000200", name: "+1" },
-      expect.anything(),
-    );
+    expect(api.addReaction).toHaveBeenCalledWith(TEAM, {
+      channel: "C_TEAM",
+      timestamp: "1700000000.000200",
+      name: "+1",
+    });
     await a.react("D_GUARDIAN" as never, "1.0", "👌");
-    expect(api.addReaction).toHaveBeenCalledWith(
-      TEAM,
-      { channel: "D_GUARDIAN", timestamp: "1.0", name: "ok_hand" },
-      expect.anything(),
-    );
+    expect(api.addReaction).toHaveBeenCalledWith(TEAM, {
+      channel: "D_GUARDIAN",
+      timestamp: "1.0",
+      name: "ok_hand",
+    });
     await expect(a.react("D_GUARDIAN" as never, "1.0", "🦄")).rejects.toThrow("no emoji name");
     await expect(a.react("D_GUARDIAN" as never, "not-a-ts", "👍")).rejects.toThrow(
       "not a Slack message id",
@@ -314,11 +344,11 @@ describe("Slack app direct messages (R4)", () => {
     const { adapter: a, api } = adapter(mailbox);
     await a.start();
     const receipt = await a.send("D_GUARDIAN" as never, { text: "hello" } as never);
-    expect(api.postMessage).toHaveBeenCalledWith(
-      TEAM,
-      { channel: "D_GUARDIAN", markdown: "hello", threadTs: undefined },
-      expect.anything(),
-    );
+    expect(api.postMessage).toHaveBeenCalledWith(TEAM, {
+      channel: "D_GUARDIAN",
+      markdown: "hello",
+      threadTs: undefined,
+    });
     expect(receipt).toMatchObject({ chatId: "D_GUARDIAN", messageId: "2.0" });
   });
 
@@ -339,14 +369,16 @@ describe("Slack app direct messages (R4)", () => {
     const mailbox = fakeMailbox();
     const userName = rs
       .fn<SlackAppWebApi["userName"]>()
-      .mockResolvedValue({ displayName: "Ouou", username: "ouou" });
+      .mockReturnValue(Effect.succeed({ displayName: "Ouou", username: "ouou" }));
     const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }));
     await a.start();
     const base = dmEvent(1);
     await mailbox.deposit(
       frame({ ...base, event_id: "E1", event: { ...base.event, user_team: "T_OTHER" } }),
     );
-    userName.mockResolvedValue({ displayName: "Ann", username: "ann", teamId: "T_EXTERNAL" });
+    userName.mockReturnValue(
+      Effect.succeed({ displayName: "Ann", username: "ann", teamId: "T_EXTERNAL" }),
+    );
     const second = dmEvent(2, {});
     await mailbox.deposit(
       frame({
@@ -361,8 +393,8 @@ describe("Slack app direct messages (R4)", () => {
     const mailbox = fakeMailbox();
     const userName = rs
       .fn<SlackAppWebApi["userName"]>()
-      .mockResolvedValueOnce({ displayName: "Ouou", username: "ouou" })
-      .mockResolvedValue({ displayName: "Ouou", username: "ouou", teamId: "T_GRID" });
+      .mockReturnValueOnce(Effect.succeed({ displayName: "Ouou", username: "ouou" }))
+      .mockReturnValue(Effect.succeed({ displayName: "Ouou", username: "ouou", teamId: "T_GRID" }));
     const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }));
     await a.start();
     const base = dmEvent(1);
@@ -377,12 +409,14 @@ describe("Slack app direct messages (R4)", () => {
   it("names a Grid member of the app's workspace there, whatever their home workspace", async () => {
     const mailbox = fakeMailbox();
     const api = fakeApi({
-      userName: rs.fn(async () => ({
-        displayName: "Ouou",
-        username: "ouou",
-        teamId: "T_HOME",
-        teams: ["T_HOME", TEAM],
-      })),
+      userName: rs.fn(() =>
+        Effect.succeed({
+          displayName: "Ouou",
+          username: "ouou",
+          teamId: "T_HOME",
+          teams: ["T_HOME", TEAM],
+        }),
+      ),
     });
     const { adapter: a, delivered } = adapter(mailbox, api);
     await a.start();
@@ -396,7 +430,7 @@ describe("Slack app direct messages (R4)", () => {
 
   it("holds a message that names another workspace but not its author's", async () => {
     const mailbox = fakeMailbox();
-    const userName = rs.fn(async () => ({ displayName: "Ouou", username: "ouou" }));
+    const userName = rs.fn(() => Effect.succeed({ displayName: "Ouou", username: "ouou" }));
     const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }));
     await a.start();
     const base = dmEvent(1);
@@ -410,7 +444,9 @@ describe("Slack app direct messages (R4)", () => {
   it("names an author Slack places only in an Enterprise Grid org under their own workspace", async () => {
     const mailbox = fakeMailbox();
     const api = fakeApi({
-      userName: rs.fn(async () => ({ displayName: "Ouou", username: "ouou", teamId: "T_GRID" })),
+      userName: rs.fn(() =>
+        Effect.succeed({ displayName: "Ouou", username: "ouou", teamId: "T_GRID" }),
+      ),
     });
     const { adapter: a, delivered } = adapter(mailbox, api);
     await a.start();
@@ -425,8 +461,10 @@ describe("Slack app direct messages (R4)", () => {
     const mailbox = fakeMailbox();
     const userName = rs
       .fn<SlackAppWebApi["userName"]>()
-      .mockRejectedValueOnce(new Error("users.info timed out"))
-      .mockResolvedValue({ displayName: "Ouou", username: "ouou", teamId: "T_GRID" });
+      .mockReturnValueOnce(
+        Effect.fail(new SlackUnreachable({ message: "users.info timed out", cause: null })),
+      )
+      .mockReturnValue(Effect.succeed({ displayName: "Ouou", username: "ouou", teamId: "T_GRID" }));
     const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }));
     await a.start();
     const base = dmEvent(1);
@@ -440,7 +478,9 @@ describe("Slack app direct messages (R4)", () => {
 
   it("reports a removed app as a refused credential once Rome Cloud let go of the workspace", async () => {
     const mailbox = fakeMailbox();
-    const { adapter: a, faults } = adapter(mailbox, fakeApi(), { bound: async () => false });
+    const { adapter: a, faults } = adapter(mailbox, fakeApi(), {
+      cloud: fakeCloud(() => Effect.succeed([])),
+    });
     await a.start();
     await mailbox.deposit(frame({ ...dmEvent(1), event: { type: "app_uninstalled" } }));
     expect(faults).toEqual(["credential"]);
@@ -449,9 +489,9 @@ describe("Slack app direct messages (R4)", () => {
   it("reports the connection down when Rome Cloud cannot say whether it still holds the workspace", async () => {
     const mailbox = fakeMailbox();
     const { adapter: a, faults } = adapter(mailbox, fakeApi(), {
-      bound: async () => {
-        throw new Error("unreachable");
-      },
+      cloud: fakeCloud(() =>
+        Effect.fail(new SlackUnreachable({ message: "unreachable", cause: null })),
+      ),
     });
     await a.start();
     await mailbox.deposit(
@@ -526,11 +566,11 @@ describe("Slack app mentions in a group (R5)", () => {
     const mention = delivered[0];
 
     await a.send(mention.chatId, { text: "answer", replyToMessageId: mention.messageId } as never);
-    expect(api.postMessage).toHaveBeenCalledWith(
-      TEAM,
-      { channel: "C_TEAM", markdown: "answer", threadTs: "1700000100.000001" },
-      expect.anything(),
-    );
+    expect(api.postMessage).toHaveBeenCalledWith(TEAM, {
+      channel: "C_TEAM",
+      markdown: "answer",
+      threadTs: "1700000100.000001",
+    });
   });
 
   it("answers a mention inside an existing thread in that thread", async () => {
@@ -542,11 +582,11 @@ describe("Slack app mentions in a group (R5)", () => {
     expect(mention.replyTo).toEqual({ messageId: "1700000050.000000" });
 
     await a.send(mention.chatId, { text: "answer", replyToMessageId: mention.messageId } as never);
-    expect(api.postMessage).toHaveBeenCalledWith(
-      TEAM,
-      { channel: "C_TEAM", markdown: "answer", threadTs: "1700000050.000000" },
-      expect.anything(),
-    );
+    expect(api.postMessage).toHaveBeenCalledWith(TEAM, {
+      channel: "C_TEAM",
+      markdown: "answer",
+      threadTs: "1700000050.000000",
+    });
   });
 
   it("hears a message that is only its mention, in the group and in a thread", async () => {
@@ -587,13 +627,12 @@ const OF_THE_WORKSPACE = {
  *  the Worker's installation id, when Slack answers `answer` about them. */
 async function reportedFor(
   payload: Record<string, unknown>,
-  answer: Awaited<ReturnType<SlackAppWebApi["userName"]>> | Error,
+  answer: SlackMember | SlackUnreachable,
 ) {
   const mailbox = fakeMailbox();
-  const userName = rs.fn<SlackAppWebApi["userName"]>(async () => {
-    if (answer instanceof Error) throw answer;
-    return answer;
-  });
+  const userName = rs.fn<SlackAppWebApi["userName"]>(() =>
+    answer instanceof SlackUnreachable ? Effect.fail(answer) : Effect.succeed(answer),
+  );
   const { adapter: a, chats } = adapter(mailbox, fakeApi({ userName }));
   await a.start();
   await mailbox.deposit(frame({ ...payload, rome_installation_id: INSTALLATION }));
@@ -635,7 +674,12 @@ describe("Slack app reports the installation its sender belongs to", () => {
   });
 
   it("reports none, and still hands the message over, while Slack has not answered", async () => {
-    expect(await reportedFor(dmEvent(1), new Error("users.info timed out"))).toBeUndefined();
+    expect(
+      await reportedFor(
+        dmEvent(1),
+        new SlackUnreachable({ message: "users.info timed out", cause: null }),
+      ),
+    ).toBeUndefined();
   });
 
   it("reports none when Slack's answer leaves out a mark, never the app's own workspace", async () => {
@@ -664,7 +708,7 @@ describe("Slack app reports the installation its sender belongs to", () => {
 
   it("reports none when the Worker names no installation", async () => {
     const mailbox = fakeMailbox();
-    const userName = rs.fn<SlackAppWebApi["userName"]>(async () => OF_THE_WORKSPACE);
+    const userName = rs.fn<SlackAppWebApi["userName"]>(() => Effect.succeed(OF_THE_WORKSPACE));
     const { adapter: a, chats } = adapter(mailbox, fakeApi({ userName }));
     await a.start();
     await mailbox.deposit(frame(dmEvent(1)), frame({ ...dmEvent(2), rome_installation_id: "" }));
@@ -865,12 +909,12 @@ describe("Slack app Web API", () => {
       fetchImpl,
       async () => "instance-jwt",
     );
-    await api.postMessage(TEAM, { channel: "D1", markdown: "hi" });
-    await api.openDirectMessage(TEAM, "U1");
-    await api.userName(TEAM, "U1");
-    await api.conversationHistory(TEAM, { channel: "C1", limit: 15 });
-    await api.conversationReplies(TEAM, { channel: "C1", ts: "1.0", limit: 15 });
-    await api.memberChannels(TEAM, { limit: 200 });
+    await run(api.postMessage(TEAM, { channel: "D1", markdown: "hi" }));
+    await run(api.openDirectMessage(TEAM, "U1"));
+    await run(api.userName(TEAM, "U1"));
+    await run(api.conversationHistory(TEAM, { channel: "C1", limit: 15 }));
+    await run(api.conversationReplies(TEAM, { channel: "C1", ts: "1.0", limit: 15 }));
+    await run(api.memberChannels(TEAM, { limit: 200 }));
     expect(calls.map((call) => call.url)).toEqual(
       [
         "chat.postMessage",
@@ -894,7 +938,9 @@ describe("Slack app Web API", () => {
         "http://slack-gateway.test",
         (async () => Response.json({ ok: true, user })) as unknown as typeof fetch,
         async () => "instance-jwt",
-      ).userName(TEAM, "U1");
+      )
+        .userName(TEAM, "U1")
+        .pipe(Effect.runPromise);
     expect(
       await member({
         name: "ann",
@@ -943,15 +989,17 @@ describe("Slack app Web API", () => {
   });
 
   it("leaves a mark out when Slack's answer does not carry it", async () => {
-    const answer = await createSlackAppWebApi(
-      "http://slack-gateway.test",
-      (async () =>
-        Response.json({
-          ok: true,
-          user: { name: "ann", is_bot: "yes" },
-        })) as unknown as typeof fetch,
-      async () => "instance-jwt",
-    ).userName(TEAM, "U1");
+    const answer = await run(
+      createSlackAppWebApi(
+        "http://slack-gateway.test",
+        (async () =>
+          Response.json({
+            ok: true,
+            user: { name: "ann", is_bot: "yes" },
+          })) as unknown as typeof fetch,
+        async () => "instance-jwt",
+      ).userName(TEAM, "U1"),
+    );
     expect(answer).toEqual({ username: "ann" });
   });
 
@@ -962,17 +1010,22 @@ describe("Slack app Web API", () => {
         Response.json({ error: "not_bound" }, { status: 403 })) as unknown as typeof fetch,
       async () => "instance-jwt",
     );
-    const refused = await api
-      .postMessage(TEAM, { channel: "D1", markdown: "hi" })
-      .catch((error: unknown) => error);
-    expect(isSlackCredentialError(refused)).toBe(true);
+    const refused = await run(
+      Effect.flip(api.postMessage(TEAM, { channel: "D1", markdown: "hi" })),
+    );
+    expect(refused).toBeInstanceOf(SlackCredentialRefused);
   });
 
   it("reads this Rome not signed in to Rome Cloud as a passing fault, never a refused Slack credential", async () => {
     const send = (fetchImpl: typeof fetch, bearer: () => Promise<string | null>) =>
-      createSlackAppWebApi("http://slack-gateway.test", fetchImpl, bearer)
-        .postMessage(TEAM, { channel: "D1", markdown: "hi" })
-        .catch((error: unknown) => error);
+      run(
+        Effect.flip(
+          createSlackAppWebApi("http://slack-gateway.test", fetchImpl, bearer).postMessage(TEAM, {
+            channel: "D1",
+            markdown: "hi",
+          }),
+        ),
+      );
     const calls: unknown[] = [];
     const noBearer = await send(
       (async () => {
@@ -987,8 +1040,7 @@ describe("Slack app Web API", () => {
       async () => "instance-jwt",
     );
     for (const refused of [noBearer, workerRefused]) {
-      expect(refused).toMatchObject({ code: ROME_CLOUD_UNAVAILABLE });
-      expect(isSlackCredentialError(refused)).toBe(false);
+      expect(refused).toBeInstanceOf(RomeCloudUnavailable);
     }
     expect(calls).toEqual([]);
   });
@@ -1001,7 +1053,7 @@ describe("Slack app Web API", () => {
       async () => "instance-jwt",
     );
     await expect(
-      api.postMessage(TEAM, { channel: "C_GONE", markdown: "hi" }),
+      run(api.postMessage(TEAM, { channel: "C_GONE", markdown: "hi" })),
     ).rejects.toMatchObject({ code: "channel_not_found" });
   });
 });
@@ -1015,12 +1067,14 @@ describe("Slack app messages only one member sees", () => {
     }) as typeof fetch;
     const api = createSlackAppWebApi("http://slack-gateway.test", fetchImpl, async () => "jwt");
 
-    await api.postEphemeral(TEAM, {
-      channel: "C1",
-      user: "U_ALICE",
-      markdown: "Sign in here",
-      threadTs: "1700000000.000001",
-    });
+    await run(
+      api.postEphemeral(TEAM, {
+        channel: "C1",
+        user: "U_ALICE",
+        markdown: "Sign in here",
+        threadTs: "1700000000.000001",
+      }),
+    );
 
     expect(calls).toEqual([
       {
@@ -1044,16 +1098,12 @@ describe("Slack app messages only one member sees", () => {
       replyToMessageId: "1700000000.000001:1700000000.000002",
     });
 
-    expect(api.postEphemeral).toHaveBeenCalledWith(
-      TEAM,
-      {
-        channel: "C1",
-        user: "U_ALICE",
-        markdown: "Sign in here",
-        threadTs: "1700000000.000001",
-      },
-      expect.anything(),
-    );
+    expect(api.postEphemeral).toHaveBeenCalledWith(TEAM, {
+      channel: "C1",
+      user: "U_ALICE",
+      markdown: "Sign in here",
+      threadTs: "1700000000.000001",
+    });
     expect(api.postMessage).not.toHaveBeenCalled();
   });
 
@@ -1066,18 +1116,17 @@ describe("Slack app messages only one member sees", () => {
       replyToMessageId: "1700000000.000001",
     });
 
-    expect(api.postEphemeral).toHaveBeenCalledWith(
-      TEAM,
-      { channel: "C1", user: "U_ALICE", markdown: "Sign in here", threadTs: undefined },
-      expect.anything(),
-    );
+    expect(api.postEphemeral).toHaveBeenCalledWith(TEAM, {
+      channel: "C1",
+      user: "U_ALICE",
+      markdown: "Sign in here",
+      threadTs: undefined,
+    });
   });
 
   it("refuses a member who is not in the chat as a refused private message", async () => {
     const api = fakeApi({
-      postEphemeral: rs.fn(async () => {
-        throw new SlackApiError("user_not_in_channel");
-      }),
+      postEphemeral: rs.fn(() => Effect.fail(slackRefusal("user_not_in_channel"))),
     });
     const { adapter: a } = adapter(fakeMailbox(), api);
     await a.start();
@@ -1098,13 +1147,14 @@ function fakeSlackHistory() {
   const said: SlackWireMessage[] = [];
   const calls: Array<{ channel: string; latest?: string }> = [];
   const conversationHistory = rs.fn(
-    async (_teamId: string, input: { channel: string; latest?: string; limit: number }) => {
-      calls.push({ channel: input.channel, ...(input.latest ? { latest: input.latest } : {}) });
-      const older = said
-        .filter((m) => input.latest === undefined || Number(m.ts) < Number(input.latest))
-        .sort((a, b) => Number(b.ts) - Number(a.ts));
-      return { messages: older.slice(0, input.limit), hasMore: older.length > input.limit };
-    },
+    (_teamId: string, input: { channel: string; latest?: string; limit: number }) =>
+      Effect.sync(() => {
+        calls.push({ channel: input.channel, ...(input.latest ? { latest: input.latest } : {}) });
+        const older = said
+          .filter((m) => input.latest === undefined || Number(m.ts) < Number(input.latest))
+          .sort((a, b) => Number(b.ts) - Number(a.ts));
+        return { messages: older.slice(0, input.limit), hasMore: older.length > input.limit };
+      }),
   );
   return {
     calls,
@@ -1152,12 +1202,14 @@ describe("Slack app reads a direct message (R13)", () => {
   it("reads a Grid member under the workspace they were heard under", async () => {
     const slack = fakeSlackHistory();
     slack.say(1);
-    const userName = rs.fn(async () => ({
-      displayName: "Ouou",
-      username: "ouou",
-      teamId: "T_HOME",
-      teams: ["T_HOME", TEAM],
-    }));
+    const userName = rs.fn(() =>
+      Effect.succeed({
+        displayName: "Ouou",
+        username: "ouou",
+        teamId: "T_HOME",
+        teams: ["T_HOME", TEAM],
+      }),
+    );
     const mailbox = fakeMailbox();
     const { adapter: a, delivered } = historyAdapter(mailbox, slack, { userName });
     await a.start();
@@ -1174,7 +1226,9 @@ describe("Slack app reads a direct message (R13)", () => {
   it("names an author from another workspace the same when read as when heard, while the directory fails", async () => {
     const slack = fakeSlackHistory();
     Object.assign(slack.say(1), { user: "U_EXTERNAL" });
-    const userName = rs.fn<SlackAppWebApi["userName"]>().mockRejectedValue(new Error("timed out"));
+    const userName = rs
+      .fn<SlackAppWebApi["userName"]>()
+      .mockReturnValue(Effect.fail(new SlackUnreachable({ message: "timed out", cause: null })));
     const mailbox = fakeMailbox();
     const { adapter: a, delivered } = historyAdapter(mailbox, slack, { userName });
     await a.start();
@@ -1193,11 +1247,13 @@ describe("Slack app reads a direct message (R13)", () => {
   it("names an author from another workspace the same when read as when heard", async () => {
     const slack = fakeSlackHistory();
     Object.assign(slack.say(1), { user: "U_EXTERNAL" });
-    const userName = rs.fn(async () => ({
-      displayName: "Ann",
-      username: "ann",
-      teamId: "T_OTHER",
-    }));
+    const userName = rs.fn(() =>
+      Effect.succeed({
+        displayName: "Ann",
+        username: "ann",
+        teamId: "T_OTHER",
+      }),
+    );
     const mailbox = fakeMailbox();
     const { adapter: a, delivered } = historyAdapter(mailbox, slack, { userName });
     await a.start();
@@ -1264,7 +1320,7 @@ describe("Slack app reads a direct message (R13)", () => {
     try {
       const slack = fakeSlackHistory();
       for (let i = 1; i <= 7; i++) slack.say(i);
-      const userName = rs.fn(() => new Promise<never>(() => {}));
+      const userName = rs.fn(() => Effect.never);
       const { adapter: a } = adapter(
         fakeMailbox(),
         fakeApi({ conversationHistory: slack.conversationHistory, userName }),
@@ -1289,11 +1345,10 @@ describe("Slack app reads a direct message (R13)", () => {
     });
     const slack = fakeSlackHistory();
     slack.say(1);
-    const userName = rs.fn<SlackAppWebApi["userName"]>(
-      () =>
-        new Promise((resolve) => {
-          setTimeout(resolve, 5_000, { displayName: "Ouou", username: "ouou", teamId: TEAM });
-        }),
+    const userName = rs.fn<SlackAppWebApi["userName"]>(() =>
+      Effect.succeed({ displayName: "Ouou", username: "ouou", teamId: TEAM }).pipe(
+        Effect.delay(5_000),
+      ),
     );
     const { adapter: a } = historyAdapter(fakeMailbox(), slack, { userName });
     await a.start();
@@ -1317,8 +1372,8 @@ describe("Slack app reads a direct message (R13)", () => {
     slack.say(1);
     const userName = rs
       .fn<SlackAppWebApi["userName"]>()
-      .mockResolvedValueOnce({ displayName: "Ouou", username: "ouou", teamId: TEAM })
-      .mockResolvedValue({ displayName: "Ann", username: "ann", teamId: TEAM });
+      .mockReturnValueOnce(Effect.succeed({ displayName: "Ouou", username: "ouou", teamId: TEAM }))
+      .mockReturnValue(Effect.succeed({ displayName: "Ann", username: "ann", teamId: TEAM }));
     const { adapter: a } = historyAdapter(fakeMailbox(), slack, { userName });
     await a.start();
     const nameRead = async () =>
@@ -1341,8 +1396,10 @@ describe("Slack app reads a direct message (R13)", () => {
     });
     const userName = rs
       .fn<SlackAppWebApi["userName"]>()
-      .mockResolvedValueOnce({ displayName: "Ouou", username: "ouou", teamId: TEAM })
-      .mockResolvedValue({ displayName: "Ouou", username: "ouou", teamId: "T_OTHER" });
+      .mockReturnValueOnce(Effect.succeed({ displayName: "Ouou", username: "ouou", teamId: TEAM }))
+      .mockReturnValue(
+        Effect.succeed({ displayName: "Ouou", username: "ouou", teamId: "T_OTHER" }),
+      );
     const mailbox = fakeMailbox();
     const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }));
     await a.start();
@@ -1365,11 +1422,13 @@ describe("Slack app reads a direct message (R13)", () => {
     slack.say(1);
     let answer: (member: { displayName: string; username: string; teamId: string }) => void =
       () => {};
-    const userName = rs.fn<SlackAppWebApi["userName"]>(
-      () =>
-        new Promise((resolve) => {
-          answer = resolve;
-        }),
+    const userName = rs.fn<SlackAppWebApi["userName"]>(() =>
+      Effect.promise(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      ),
     );
     const mailbox = fakeMailbox();
     const { adapter: a, delivered } = historyAdapter(mailbox, slack, { userName });
@@ -1484,9 +1543,7 @@ describe("Slack app reads a direct message (R13)", () => {
   it("refuses a read of a chat the app may not read, naming it", async () => {
     const mailbox = fakeMailbox();
     const api = fakeApi({
-      conversationHistory: rs.fn(async () => {
-        throw new SlackApiError("missing_scope");
-      }),
+      conversationHistory: rs.fn(() => Effect.fail(slackRefusal("missing_scope"))),
     });
     const { adapter: a } = adapter(mailbox, api, { readGate: openGate() });
     await a.start();
@@ -1555,8 +1612,8 @@ describe("Slack app reads Slack refused as too soon", () => {
     );
     const gate = new SlackReadGate({ intervalMs: 300, maxWaitMs: 60_000 });
 
-    const read = await gate.run(() =>
-      api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 }),
+    const read = await run(
+      gate.run(api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 })),
     );
     expect(read.messages.map((m) => m.text)).toEqual(["root"]);
     expect(asked).toHaveLength(2);
@@ -1571,7 +1628,10 @@ describe("Slack app reads Slack refused as too soon", () => {
       return "page";
     };
 
-    await expect(Promise.all([gate.run(page), gate.run(page)])).resolves.toEqual(["page", "page"]);
+    await expect(Promise.all([ask(gate, page), ask(gate, page)])).resolves.toEqual([
+      "page",
+      "page",
+    ]);
     expect(asked[1] - asked[0]).toBeGreaterThanOrEqual(300 - TIMER_SLACK_MS);
   });
 
@@ -1587,16 +1647,16 @@ describe("Slack app reads Slack refused as too soon", () => {
       asked.push(Date.now());
       if (refuse) {
         refuse = false;
-        throw new SlackTooSoonError(5_000);
+        throw tooSoon(5_000);
       }
       return "page";
     };
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
 
-    const first = gate.run(page);
+    const first = ask(gate, page);
     await rs.advanceTimersByTimeAsync(10_000);
     await expect(first).resolves.toBe("page");
-    const next = gate.run(page);
+    const next = ask(gate, page);
     await rs.advanceTimersByTimeAsync(60_000);
     await expect(next).resolves.toBe("page");
     expect(asked).toEqual([0, 5_000, 65_000]);
@@ -1615,17 +1675,17 @@ describe("Slack app reads Slack refused as too soon", () => {
       if (!refuse) return Promise.resolve("page");
       refuse = false;
       return new Promise<string>((_, reject) => {
-        setTimeout(() => reject(new SlackTooSoonError(5_000)), 1_000);
+        setTimeout(() => reject(tooSoon(5_000)), 1_000);
       });
     };
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
 
-    const first = gate.run(page);
-    const queued = gate.run(page);
+    const first = ask(gate, page);
+    const queued = ask(gate, page);
     await rs.advanceTimersByTimeAsync(70_000);
     await expect(Promise.all([first, queued])).resolves.toEqual(["page", "page"]);
     // A read after them waits a turn after the held read's ask.
-    const after = gate.run(page);
+    const after = ask(gate, page);
     await rs.advanceTimersByTimeAsync(60_000);
     await expect(after).resolves.toBe("page");
     expect(asked).toEqual([0, 6_000, 66_000, 126_000]);
@@ -1638,9 +1698,9 @@ describe("Slack app reads Slack refused as too soon", () => {
     });
     rs.setSystemTime(0);
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
-    const refused = gate.run(() => Promise.reject(new SlackTooSoonError(90_000)));
+    const refused = ask(gate, () => Promise.reject(tooSoon(90_000)));
     await expect(refused).rejects.toThrow(/Try again in 90 seconds/);
-    await expect(gate.run(async () => "page")).rejects.toThrow(/Try again in 90 seconds/);
+    await expect(ask(gate, async () => "page")).rejects.toThrow(/Try again in 90 seconds/);
   });
 
   it("keeps Slack's cooldown when the retry is refused too", async () => {
@@ -1653,14 +1713,14 @@ describe("Slack app reads Slack refused as too soon", () => {
     const busy = () => {
       asked.push(Date.now());
       return new Promise<string>((_, reject) => {
-        setTimeout(() => reject(new SlackTooSoonError(asked.length === 1 ? 5_000 : 60_000)), 4_000);
+        setTimeout(() => reject(tooSoon(asked.length === 1 ? 5_000 : 60_000)), 4_000);
       });
     };
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 60_000 });
-    const refused = expect(gate.run(busy)).rejects.toBeInstanceOf(SlackTooSoonError);
+    const refused = expect(ask(gate, busy)).rejects.toBeInstanceOf(SlackTooSoon);
     await rs.advanceTimersByTimeAsync(13_000);
     await refused;
-    const next = gate.run(async () => {
+    const next = ask(gate, async () => {
       asked.push(Date.now());
       return "page";
     });
@@ -1679,12 +1739,12 @@ describe("Slack app reads Slack refused as too soon", () => {
     const page = () => {
       if (!refuse) return Promise.resolve("page");
       refuse = false;
-      return Promise.reject(new SlackTooSoonError(60_000));
+      return Promise.reject(tooSoon(60_000));
     };
     const gate = new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 90_000 });
-    const first = gate.run(page);
+    const first = ask(gate, page);
     await rs.advanceTimersByTimeAsync(1_000);
-    await expect(gate.run(page)).rejects.toThrow(/Try again in 119 seconds/);
+    await expect(ask(gate, page)).rejects.toThrow(/Try again in 119 seconds/);
     await rs.advanceTimersByTimeAsync(60_000);
     await expect(first).resolves.toBe("page");
   });
@@ -1703,7 +1763,7 @@ describe("Slack app reads Slack refused as too soon", () => {
     const gate = new SlackReadGate({ intervalMs: 300, maxWaitMs: 500 });
 
     await expect(
-      gate.run(() => api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 })),
+      run(gate.run(api.conversationReplies("t", { channel: "C1", ts: "1.0", limit: 15 }))),
     ).rejects.toThrow(/Try again in 20 seconds/);
     expect(asked).toHaveLength(1);
   });
@@ -1716,7 +1776,7 @@ describe("Slack app in the channels it is a member of", () => {
   function channelApi(overrides: Partial<SlackAppWebApi> = {}) {
     const history = fakeSlackHistory();
     return fakeApi({
-      memberChannels: rs.fn(async () => ({ channels: [OPS, NEWS] })),
+      memberChannels: rs.fn(() => Effect.succeed({ channels: [OPS, NEWS] })),
       conversationHistory: history.conversationHistory,
       ...overrides,
     });
@@ -1730,18 +1790,16 @@ describe("Slack app in the channels it is a member of", () => {
     const receipt = await a.send("#news" as never, { text: "hello" });
     await a.send("#News:1700000000.000001" as never, { text: "in thread" });
 
-    expect(api.postMessage).toHaveBeenNthCalledWith(
-      1,
-      TEAM,
-      { channel: "C_NEWS", markdown: "hello", threadTs: undefined },
-      expect.anything(),
-    );
-    expect(api.postMessage).toHaveBeenNthCalledWith(
-      2,
-      TEAM,
-      { channel: "C_NEWS", markdown: "in thread", threadTs: "1700000000.000001" },
-      expect.anything(),
-    );
+    expect(api.postMessage).toHaveBeenNthCalledWith(1, TEAM, {
+      channel: "C_NEWS",
+      markdown: "hello",
+      threadTs: undefined,
+    });
+    expect(api.postMessage).toHaveBeenNthCalledWith(2, TEAM, {
+      channel: "C_NEWS",
+      markdown: "in thread",
+      threadTs: "1700000000.000001",
+    });
     expect(receipt.chatId).toBe("C_NEWS");
     // Each send by name reads the listing again.
     expect(api.memberChannels).toHaveBeenCalledTimes(2);
@@ -1749,7 +1807,7 @@ describe("Slack app in the channels it is a member of", () => {
 
   it("sends by a name to the channel that holds it now, after a rename gave it to another", async () => {
     let channels = [OPS, NEWS];
-    const api = channelApi({ memberChannels: rs.fn(async () => ({ channels })) });
+    const api = channelApi({ memberChannels: rs.fn(() => Effect.succeed({ channels })) });
     const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
     await a.start();
     await a.send("#news" as never, { text: "first" });
@@ -1761,12 +1819,11 @@ describe("Slack app in the channels it is a member of", () => {
     ];
     await a.send("#news" as never, { text: "second" });
 
-    expect(api.postMessage).toHaveBeenNthCalledWith(
-      2,
-      TEAM,
-      { channel: "G_OPS", markdown: "second", threadTs: undefined },
-      expect.anything(),
-    );
+    expect(api.postMessage).toHaveBeenNthCalledWith(2, TEAM, {
+      channel: "G_OPS",
+      markdown: "second",
+      threadTs: undefined,
+    });
   });
 
   it("refuses a name no channel it is a member of has, saying so", async () => {
@@ -1787,7 +1844,9 @@ describe("Slack app in the channels it is a member of", () => {
       text: `news ${i}`,
     }));
     const api = channelApi({
-      conversationHistory: rs.fn(async () => ({ messages: [...said].reverse(), hasMore: false })),
+      conversationHistory: rs.fn(() =>
+        Effect.succeed({ messages: [...said].reverse(), hasMore: false }),
+      ),
     });
     const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
     await a.start();
@@ -1799,29 +1858,35 @@ describe("Slack app in the channels it is a member of", () => {
     expect(api.conversationHistory).toHaveBeenCalledWith(
       TEAM,
       expect.objectContaining({ channel: "C_NEWS" }),
-      expect.anything(),
     );
   });
 
   it("reads a thread from Slack's replies, its root included, newest first", async () => {
     const api = channelApi({
-      conversationReplies: rs.fn(async () => ({
-        messages: [
-          {
-            ts: "1700000000.000001",
-            user: "U_MEMBER",
-            text: "root",
-            thread_ts: "1700000000.000001",
-          },
-          {
-            ts: "1700000000.000002",
-            user: "U_GUARDIAN",
-            text: "reply",
-            thread_ts: "1700000000.000001",
-          },
-          { ts: "1700000000.000003", user: BOT, text: "rome says", thread_ts: "1700000000.000001" },
-        ],
-      })),
+      conversationReplies: rs.fn(() =>
+        Effect.succeed({
+          messages: [
+            {
+              ts: "1700000000.000001",
+              user: "U_MEMBER",
+              text: "root",
+              thread_ts: "1700000000.000001",
+            },
+            {
+              ts: "1700000000.000002",
+              user: "U_GUARDIAN",
+              text: "reply",
+              thread_ts: "1700000000.000001",
+            },
+            {
+              ts: "1700000000.000003",
+              user: BOT,
+              text: "rome says",
+              thread_ts: "1700000000.000001",
+            },
+          ],
+        }),
+      ),
     });
     const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
     await a.start();
@@ -1849,14 +1914,14 @@ describe("Slack app in the channels it is a member of", () => {
       thread_ts: root,
     }));
     const conversationReplies = rs.fn(
-      async (_token: string, input: { oldest?: string; limit: number }) => {
+      (_token: string, input: { oldest?: string; limit: number }) => {
         const after = all.filter((wire) => !input.oldest || wire.ts > input.oldest);
         // Slack always answers the root first.
         const page = [all[0], ...after.filter((wire) => wire.ts !== root)].slice(0, input.limit);
-        return {
+        return Effect.succeed({
           messages: page as typeof all,
           ...(after.length > input.limit ? { nextCursor: "more" } : {}),
-        };
+        });
       },
     );
     const api = channelApi({ conversationReplies });
@@ -1899,7 +1964,6 @@ describe("Slack app in the channels it is a member of", () => {
       2,
       TEAM,
       expect.objectContaining({ oldest: "1700000000.000114" }),
-      expect.anything(),
     );
     // With no bound, a thread is read from its start, as Slack reads it.
     expect(texts(fromStart)).toEqual(["message 2", "message 1", "message 0"]);
@@ -1916,7 +1980,7 @@ describe("Slack app in the channels it is a member of", () => {
       thread_ts: root,
     }));
     const api = channelApi({
-      conversationReplies: rs.fn(async () => ({ messages: files, nextCursor: "more" })),
+      conversationReplies: rs.fn(() => Effect.succeed({ messages: files, nextCursor: "more" })),
     });
     const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
     await a.start();
@@ -1929,13 +1993,17 @@ describe("Slack app in the channels it is a member of", () => {
   it("reads a thread in the same minute as a page of history, since Slack paces each method on its own", async () => {
     const root = "1700000000.000005";
     const api = channelApi({
-      conversationHistory: rs.fn(async () => ({
-        messages: [{ ts: "1700000000.000004", user: "U_MEMBER", text: "in the channel" }],
-        hasMore: false,
-      })),
-      conversationReplies: rs.fn(async () => ({
-        messages: [{ ts: root, user: "U_MEMBER", text: "root", thread_ts: root }],
-      })),
+      conversationHistory: rs.fn(() =>
+        Effect.succeed({
+          messages: [{ ts: "1700000000.000004", user: "U_MEMBER", text: "in the channel" }],
+          hasMore: false,
+        }),
+      ),
+      conversationReplies: rs.fn(() =>
+        Effect.succeed({
+          messages: [{ ts: root, user: "U_MEMBER", text: "root", thread_ts: root }],
+        }),
+      ),
     });
     const pace = () => new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 0 });
     const a = drainable(
@@ -1945,7 +2013,7 @@ describe("Slack app in the channels it is a member of", () => {
         botUserId: BOT,
         depositKey: DEPOSIT_KEY,
         api,
-        bound: async () => true,
+        cloud: fakeCloud(),
         readGate: pace(),
         repliesGate: pace(),
       }),
@@ -1962,13 +2030,17 @@ describe("Slack app in the channels it is a member of", () => {
   it("reads a thread and a page of history ending at its root as two calls to Slack", async () => {
     const root = "1700000000.000005";
     const api = channelApi({
-      conversationHistory: rs.fn(async () => ({
-        messages: [{ ts: "1700000000.000004", user: "U_MEMBER", text: "before the root" }],
-        hasMore: false,
-      })),
-      conversationReplies: rs.fn(async () => ({
-        messages: [{ ts: root, user: "U_MEMBER", text: "root", thread_ts: root }],
-      })),
+      conversationHistory: rs.fn(() =>
+        Effect.succeed({
+          messages: [{ ts: "1700000000.000004", user: "U_MEMBER", text: "before the root" }],
+          hasMore: false,
+        }),
+      ),
+      conversationReplies: rs.fn(() =>
+        Effect.succeed({
+          messages: [{ ts: root, user: "U_MEMBER", text: "root", thread_ts: root }],
+        }),
+      ),
     });
     const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
     await a.start();
@@ -1985,9 +2057,7 @@ describe("Slack app in the channels it is a member of", () => {
   });
 
   it("keeps direct messages and mentions working in a workspace connected with the old scopes, and asks for approval for the rest", async () => {
-    const missing = async () => {
-      throw new SlackApiError("missing_scope");
-    };
+    const missing = () => Effect.fail(slackRefusal("missing_scope"));
     const api = channelApi({ memberChannels: rs.fn(missing), conversationHistory: rs.fn(missing) });
     const { adapter: a, delivered } = adapter(fakeMailbox(), api, { readGate: openGate() });
     await a.start();
@@ -2009,9 +2079,7 @@ describe("Slack app in the channels it is a member of", () => {
 
   it("refuses a read of a channel it is not a member of, saying how to add it", async () => {
     const api = channelApi({
-      conversationHistory: rs.fn(async () => {
-        throw new SlackApiError("not_in_channel");
-      }),
+      conversationHistory: rs.fn(() => Effect.fail(slackRefusal("not_in_channel"))),
     });
     const { adapter: a } = adapter(fakeMailbox(), api, { readGate: openGate() });
     await a.start();

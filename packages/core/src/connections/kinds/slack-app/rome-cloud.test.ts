@@ -1,4 +1,8 @@
 import { describe, expect, it, rs } from "@rstest/core";
+import { Effect } from "effect";
+import { RomeCloudRejectedRome, SlackAppRefused } from "./errors.js";
+
+const run = Effect.runPromise;
 
 rs.mock("../../../instance/instance-identity.js", () => ({
   cloudBearer: async () => "instance-jwt",
@@ -7,9 +11,7 @@ rs.mock("../../../instance/rome-cloud-origin.js", () => ({
   getRomeCloudOrigin: () => "https://cloud.test",
 }));
 
-const { isSlackAppCredentialError, romeCloudSlackApp, SlackAppRefused } = await import(
-  "./rome-cloud.js"
-);
+const { romeCloudSlackApp } = await import("./rome-cloud.js");
 
 const WORKER = "https://slack.test";
 
@@ -39,7 +41,7 @@ const WORKSPACE = {
 describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", () => {
   it("connects with the instance's token and the mailbox's address, and lists the workspaces held", async () => {
     const { cloud, calls } = answering(200, { depositKey: "k", workspaces: [WORKSPACE] });
-    expect(await cloud.connect("https://ingest.test/h/abc.sig")).toEqual({
+    expect(await run(cloud.connect("https://ingest.test/h/abc.sig"))).toEqual({
       depositKey: "k",
       workspaces: [WORKSPACE],
     });
@@ -64,29 +66,29 @@ describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", 
       ],
     });
     const { installationId: _none, ...unnamed } = WORKSPACE;
-    expect(await cloud.workspaces()).toEqual([WORKSPACE, { ...unnamed, teamId: "T_C" }]);
+    expect(await run(cloud.workspaces())).toEqual([WORKSPACE, { ...unnamed, teamId: "T_C" }]);
   });
 
   it("disconnects with DELETE on the same address", async () => {
     const { cloud, calls } = answering(200, { released: 1 });
-    await cloud.disconnect();
+    await run(cloud.disconnect());
     expect(calls).toMatchObject([{ url: `${WORKER}/v1/connect`, method: "DELETE" }]);
   });
 
   it("asks Rome Cloud for Slack's approve link, and refuses one that is not Slack's", async () => {
     const { cloud, calls } = answering(200, { url: "https://slack.com/oauth/v2/authorize?x=1" });
-    expect(await cloud.installUrl()).toBe("https://slack.com/oauth/v2/authorize?x=1");
+    expect(await run(cloud.installUrl())).toBe("https://slack.com/oauth/v2/authorize?x=1");
     expect(calls).toMatchObject([
       { url: "https://cloud.test/api/instance/slack/install-url", method: "POST" },
     ]);
     await expect(
-      answering(200, { url: "https://evil.test/oauth" }).cloud.installUrl(),
+      run(answering(200, { url: "https://evil.test/oauth" }).cloud.installUrl()),
     ).rejects.toMatchObject({ code: "invalid_response" });
   });
 
   it("names the person who pressed Connect, so only they finish at Slack", async () => {
     const { cloud, calls } = answering(200, { url: "https://slack.com/oauth/v2/authorize?x=1" });
-    await cloud.installUrl(undefined, "acct-member");
+    await run(cloud.installUrl("acct-member"));
     expect(calls).toMatchObject([
       {
         url: "https://cloud.test/api/instance/slack/install-url",
@@ -94,7 +96,7 @@ describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", 
       },
     ]);
     const unnamed = answering(200, { url: "https://slack.com/oauth/v2/authorize?x=1" });
-    await unnamed.cloud.installUrl();
+    await run(unnamed.cloud.installUrl());
     expect(unnamed.calls[0]?.body).toBeUndefined();
   });
 
@@ -102,7 +104,9 @@ describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", 
     const page = "https://slack.com/openid/connect/authorize?x=1";
     const { cloud, calls } = answering(200, { url: page });
     expect(
-      await cloud.accountLinkUrl({ personId: "person-1", teamId: "T1", byAccountId: "acct-mei" }),
+      await run(
+        cloud.accountLinkUrl({ personId: "person-1", teamId: "T1", byAccountId: "acct-mei" }),
+      ),
     ).toBe(page);
     expect(calls).toMatchObject([
       {
@@ -112,25 +116,28 @@ describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", 
       },
     ]);
     await expect(
-      answering(200, { url: "https://evil.test/openid" }).cloud.accountLinkUrl({
-        personId: "person-1",
-        teamId: "T1",
-      }),
+      run(
+        answering(200, { url: "https://evil.test/openid" }).cloud.accountLinkUrl({
+          personId: "person-1",
+          teamId: "T1",
+        }),
+      ),
     ).rejects.toMatchObject({ code: "invalid_response" });
   });
 
   it("words each refusal for the guardian, and tells a refused token apart", async () => {
-    const refused = await answering(401, { error: "unauthorized" })
-      .cloud.connect("https://ingest.test/h/a.b")
-      .catch((error: unknown) => error);
-    expect(refused).toBeInstanceOf(SlackAppRefused);
-    expect(isSlackAppCredentialError(refused)).toBe(true);
-    const bad = await answering(400, { error: "invalid_deposit_url" })
-      .cloud.connect("https://ingest.test/h/a.b")
-      .catch((error: unknown) => error);
-    expect(isSlackAppCredentialError(bad)).toBe(false);
-    expect((bad as Error).message).toBe(
-      "Rome can't receive Slack messages yet. Try again in a minute.",
+    const refused = await run(
+      Effect.flip(
+        answering(401, { error: "unauthorized" }).cloud.connect("https://ingest.test/h/a.b"),
+      ),
     );
+    expect(refused).toBeInstanceOf(RomeCloudRejectedRome);
+    const bad = await run(
+      Effect.flip(
+        answering(400, { error: "invalid_deposit_url" }).cloud.connect("https://ingest.test/h/a.b"),
+      ),
+    );
+    expect(bad).toBeInstanceOf(SlackAppRefused);
+    expect(bad.message).toBe("Rome can't receive Slack messages yet. Try again in a minute.");
   });
 });

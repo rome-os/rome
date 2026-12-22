@@ -3,28 +3,15 @@
 // workspace's bot token, and to Rome Cloud for the link that adds the app to a
 // workspace. Contract: rome-cloud docs/slack-gateway.md.
 
+import { Context, Effect } from "effect";
 import { getRomeCloudOrigin } from "../../../instance/rome-cloud-origin.js";
-import { romeCloudRequest } from "../../../instance/rome-cloud-request.js";
-
-/** A refusal from the Worker or Rome Cloud, in words the guardian can read. */
-export class SlackAppRefused extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    /** The HTTP status, 0 when nothing answered. */
-    readonly status: number,
-  ) {
-    super(message);
-    this.name = "SlackAppRefused";
-  }
-}
-
-/** Whether a refusal says this instance's token is no good there. */
-export function isSlackAppCredentialError(error: unknown): boolean {
-  return (
-    error instanceof SlackAppRefused && (error.status === 401 || error.code === "not_enrolled")
-  );
-}
+import { type RomeCloudRequest, romeCloudRequest } from "../../../instance/rome-cloud-request.js";
+import {
+  RomeCloudRejectedRome,
+  SlackAppRefused,
+  type SlackCloudError,
+  SlackUnreachable,
+} from "./errors.js";
 
 /** A workspace the Worker holds for this instance. */
 export interface SlackAppWorkspace {
@@ -45,19 +32,20 @@ export interface SlackAppConnected {
   workspaces: SlackAppWorkspace[];
 }
 
+/** Stopping a call's fiber stops its request. */
 export interface SlackAppCloud {
   /** Tells the Worker where this instance's mailbox is. Idempotent: the
    *  deposit key stays the same across connects. */
-  connect(depositUrl: string, signal?: AbortSignal): Promise<SlackAppConnected>;
+  connect(depositUrl: string): Effect.Effect<SlackAppConnected, SlackCloudError>;
   /** Lets go of every workspace of this instance, revoking each token at
    *  Slack, so any Rome may connect them again. Idempotent. */
-  disconnect(signal?: AbortSignal): Promise<void>;
-  workspaces(signal?: AbortSignal): Promise<SlackAppWorkspace[]>;
+  disconnect(): Effect.Effect<void, SlackCloudError>;
+  workspaces(): Effect.Effect<SlackAppWorkspace[], SlackCloudError>;
   /** Slack's page where a person approves the app for a workspace. `byAccountId`
    *  is the Rome Cloud account of the person who pressed Connect: only that
    *  person may finish, and Rome Cloud asks anyone but this Rome's owner to
    *  confirm the Rome first. Without it, only the owner may finish. */
-  installUrl(signal?: AbortSignal, byAccountId?: string): Promise<string>;
+  installUrl(byAccountId?: string): Effect.Effect<string, SlackCloudError>;
   /** Slack's page where one person approves Rome reading which account of
    *  workspace `teamId` is theirs. `personId` is this Rome's id for them,
    *  which comes back with the account; `byAccountId` names their Rome Cloud
@@ -66,8 +54,11 @@ export interface SlackAppCloud {
     personId: string;
     teamId: string;
     byAccountId?: string;
-  }): Promise<string>;
+  }): Effect.Effect<string, SlackCloudError>;
 }
+
+/** The Worker and Rome Cloud, as every Slack app connection reaches them. */
+export class SlackCloud extends Context.Service<SlackCloud, SlackAppCloud>()("SlackCloud") {}
 
 /** What each refusal means for the guardian. */
 function wordsFor(code: string, status: number): string {
@@ -86,7 +77,25 @@ function wordsFor(code: string, status: number): string {
 }
 
 const refuse = (code: string, _message: string | undefined, status: number) =>
-  new SlackAppRefused(code, wordsFor(code, status), status);
+  status === 401 || code === "not_enrolled"
+    ? new RomeCloudRejectedRome({ code, message: wordsFor(code, status), status })
+    : new SlackAppRefused({ code, message: wordsFor(code, status), status });
+
+/** One request, signed with this Rome's token. */
+function request(
+  options: Omit<RomeCloudRequest, "signal">,
+): Effect.Effect<unknown, SlackCloudError> {
+  return Effect.tryPromise({
+    try: (signal) => romeCloudRequest({ ...options, signal }, refuse),
+    catch: (cause) =>
+      cause instanceof SlackAppRefused || cause instanceof RomeCloudRejectedRome
+        ? cause
+        : new SlackUnreachable({
+            message: `Rome's Slack service did not answer (${String(cause)}).`,
+            cause,
+          }),
+  });
+}
 
 function isString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
@@ -115,74 +124,53 @@ export function romeCloudSlackApp(
   workerOrigin: string,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): SlackAppCloud {
-  const worker = (
-    path: string,
-    method: "GET" | "POST" | "DELETE",
-    body?: unknown,
-    signal?: AbortSignal,
-  ) =>
-    romeCloudRequest(
-      {
-        url: new URL(path, workerOrigin),
-        method,
-        fetchImpl,
-        ...(body === undefined ? {} : { body }),
-        ...(signal ? { signal } : {}),
-      },
-      refuse,
-    );
+  const worker = (path: string, method: "GET" | "POST" | "DELETE", body?: unknown) =>
+    request({
+      url: new URL(path, workerOrigin),
+      method,
+      fetchImpl,
+      ...(body === undefined ? {} : { body }),
+    });
 
   // A Slack page Rome Cloud signs a link to for this instance.
-  const slackLink = async (path: string, body?: Record<string, string>, signal?: AbortSignal) => {
-    const origin = getRomeCloudOrigin();
-    if (!origin) throw refuse("not_enrolled", undefined, 0);
-    const data = (await romeCloudRequest(
-      {
+  const slackLink = (path: string, body?: Record<string, string>) =>
+    Effect.gen(function* () {
+      const origin = getRomeCloudOrigin();
+      if (!origin) return yield* refuse("not_enrolled", undefined, 0);
+      const data = (yield* request({
         url: new URL(path, origin),
         method: "POST",
         fetchImpl,
         ...(body ? { body } : {}),
-        ...(signal ? { signal } : {}),
-      },
-      refuse,
-    )) as { url?: unknown } | null;
-    if (!isString(data?.url) || !data.url.startsWith("https://slack.com/")) {
-      throw refuse("invalid_response", undefined, 200);
-    }
-    return data.url;
-  };
+      })) as { url?: unknown } | null;
+      if (!isString(data?.url) || !data.url.startsWith("https://slack.com/")) {
+        return yield* refuse("invalid_response", undefined, 200);
+      }
+      return data.url;
+    });
 
   return {
-    async connect(depositUrl, signal) {
-      const data = (await worker("/v1/connect", "POST", { depositUrl }, signal)) as Record<
-        string,
-        unknown
-      > | null;
-      if (!isString(data?.depositKey)) throw refuse("invalid_response", undefined, 200);
-      return { depositKey: data.depositKey, workspaces: workspacesOf(data.workspaces) };
-    },
-    async disconnect(signal) {
-      await worker("/v1/connect", "DELETE", undefined, signal);
-    },
-    async workspaces(signal) {
-      const data = (await worker("/v1/workspaces", "GET", undefined, signal)) as {
-        workspaces?: unknown;
-      } | null;
-      return workspacesOf(data?.workspaces);
-    },
-    async installUrl(signal, byAccountId) {
-      return slackLink(
-        "/api/instance/slack/install-url",
-        byAccountId ? { byAccountId } : undefined,
-        signal,
-      );
-    },
-    async accountLinkUrl({ personId, teamId, byAccountId }) {
-      return slackLink("/api/instance/slack/link-url", {
+    connect: (depositUrl) =>
+      Effect.gen(function* () {
+        const data = (yield* worker("/v1/connect", "POST", { depositUrl })) as Record<
+          string,
+          unknown
+        > | null;
+        if (!isString(data?.depositKey)) return yield* refuse("invalid_response", undefined, 200);
+        return { depositKey: data.depositKey, workspaces: workspacesOf(data.workspaces) };
+      }),
+    disconnect: () => worker("/v1/connect", "DELETE").pipe(Effect.asVoid),
+    workspaces: () =>
+      worker("/v1/workspaces", "GET").pipe(
+        Effect.map((data) => workspacesOf((data as { workspaces?: unknown } | null)?.workspaces)),
+      ),
+    installUrl: (byAccountId) =>
+      slackLink("/api/instance/slack/install-url", byAccountId ? { byAccountId } : undefined),
+    accountLinkUrl: ({ personId, teamId, byAccountId }) =>
+      slackLink("/api/instance/slack/link-url", {
         personId,
         teamId,
         ...(byAccountId ? { byAccountId } : {}),
-      });
-    },
+      }),
   };
 }

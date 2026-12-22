@@ -14,21 +14,23 @@
 // reads go through the Worker (`kinds/slack-app/web-api.ts`).
 
 import type { ChatId } from "@rome-os/app-runtime";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { z } from "zod";
 import { createLogger } from "../../../logger.js";
-import { makeFiberRuntime } from "../../actor/fibers.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import { isSlackCredentialError, SlackApiError } from "../slack/slack.js";
 import {
-  isSlackAppCredentialError,
-  type SlackAppCloud,
+  cannot,
+  RomeCloudRejectedRome,
+  romeCloudUnavailable,
   SlackAppRefused,
-  type SlackAppWorkspace,
-} from "./rome-cloud.js";
+  SlackCredentialRefused,
+  SlackRefused,
+} from "./errors.js";
+import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
 import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
+import { runSlackEffect } from "./run.js";
 import { SlackAppAdapter, type SlackAppAdapterConfig } from "./slack-app.js";
-import { romeCloudUnavailable, type SlackAppWebApi } from "./web-api.js";
+import type { SlackAppWebApi } from "./web-api.js";
 import type { SetupFn } from "../../setup/types.js";
 import { directoryPage } from "../../directory-page.js";
 import type {
@@ -43,7 +45,6 @@ import type {
 } from "../../types.js";
 
 const log = createLogger("slack-app");
-const runtime = makeFiberRuntime();
 
 export const SLACK_APP_KIND = "slack_app";
 
@@ -138,30 +139,37 @@ export interface SlackAppSetupDeps {
 
 /** The workspace bound to this instance since `before` was listed: a new one,
  *  or one bound again by approving the app once more. */
-async function approved(
+function approved(
   cloud: SlackAppCloud,
   before: SlackAppWorkspace[],
   approval: { pollMs: number; limitMs: number },
-  signal: AbortSignal,
-): Promise<SlackAppWorkspace> {
+) {
   const boundAt = new Map(before.map((workspace) => [workspace.teamId, workspace.boundAt]));
-  const until = Date.now() + approval.limitMs;
-  const poll = Effect.tryPromise(() => cloud.workspaces(signal)).pipe(
-    Effect.map((now) => now.find((w) => w.boundAt > (boundAt.get(w.teamId) ?? 0))),
-    Effect.catch(({ cause }) => {
-      if (isSlackAppCredentialError(cause)) return Effect.fail(cause);
-      log.warn("slack app setup could not list workspaces; asking again", {
-        error: describe(cause),
-      });
-      return Effect.succeed(undefined);
-    }),
-    Effect.delay(approval.pollMs),
-    // A poll asked before the deadline counts, however late it is answered.
-    Effect.repeat({ until: (added) => added !== undefined || Date.now() >= until }),
-  );
-  const added = await runtime.runPromise(poll, { signal });
-  if (!added) throw new Error("Slack was not added. Press Connect again when you are ready.");
-  return added;
+  return Effect.gen(function* () {
+    const until = (yield* Clock.currentTimeMillis) + approval.limitMs;
+    const poll = Effect.suspend(() => cloud.workspaces()).pipe(
+      Effect.map((now) => now.find((w) => w.boundAt > (boundAt.get(w.teamId) ?? 0))),
+      Effect.catchIf(
+        (error) => !(error instanceof RomeCloudRejectedRome),
+        (error) => {
+          log.warn("slack app setup could not list workspaces; asking again", {
+            error: describe(error),
+          });
+          return Effect.succeed(undefined);
+        },
+      ),
+      Effect.delay(approval.pollMs),
+      // A poll asked before the deadline counts, however late it is answered.
+      Effect.flatMap((added) =>
+        Clock.currentTimeMillis.pipe(Effect.map((now) => ({ added, late: now >= until }))),
+      ),
+      Effect.repeat({ until: ({ added, late }) => added !== undefined || late }),
+    );
+    const { added } = yield* poll;
+    if (!added)
+      return yield* cannot("Slack was not added. Press Connect again when you are ready.");
+    return added;
+  });
 }
 
 /**
@@ -181,13 +189,13 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
     let release: (() => void) | undefined;
     try {
       const connected = await ctx.step("slack-app-connect", (signal) =>
-        deps.cloud.connect(depositUrl, signal),
+        runSlackEffect(deps.cloud.connect(depositUrl), signal),
       );
       depositKey = connected.depositKey;
       // From here the Worker may deposit this workspace's events.
       release = deps.holdSlackFrames?.();
       const url = await ctx.step("slack-app-install-url", (signal) =>
-        deps.cloud.installUrl(signal, ctx.startedBy),
+        runSlackEffect(deps.cloud.installUrl(ctx.startedBy), signal),
       );
       interact.show({
         title: "Add Rome to Slack",
@@ -198,10 +206,12 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
         progress: true,
       });
       workspace = await ctx.step("slack-app-approved", (signal) =>
-        approved(
-          deps.cloud,
-          connected.workspaces,
-          deps.approval ?? { pollMs: APPROVAL_POLL_MS, limitMs: APPROVAL_LIMIT_MS },
+        runSlackEffect(
+          approved(
+            deps.cloud,
+            connected.workspaces,
+            deps.approval ?? { pollMs: APPROVAL_POLL_MS, limitMs: APPROVAL_LIMIT_MS },
+          ),
           signal,
         ),
       );
@@ -210,7 +220,9 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
       // take what is held.
       release?.();
       // The Worker's and Rome Cloud's refusals are written for the guardian.
-      if (error instanceof SlackAppRefused) throw new Error(error.message);
+      if (error instanceof SlackAppRefused || error instanceof RomeCloudRejectedRome) {
+        throw new Error(error.message);
+      }
       throw error;
     }
     if (release) setTimeout(release, SETUP_COMMIT_MS).unref?.();
@@ -248,7 +260,9 @@ async function slackCall<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (error) {
-    if (isSlackCredentialError(error)) throw new CredentialRejected({ grant: "bot", cause: error });
+    if (error instanceof SlackCredentialRefused) {
+      throw new CredentialRejected({ grant: "bot", cause: error });
+    }
     throw error;
   }
 }
@@ -330,7 +344,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
         if (failed) log.warn("Slack did not revoke a token Rome held before", { reason: failed });
       }
       try {
-        await deps.cloud.disconnect(signal);
+        await runSlackEffect(deps.cloud.disconnect(), signal);
       } catch (error) {
         throw new Error(`Rome's Slack service did not let go of this Rome (${describe(error)})`);
       }
@@ -347,7 +361,10 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             // approving again.
             const refused = new CredentialRejected({
               grant: "bot",
-              cause: new SlackApiError("not_authed", REAPPROVE_FOR_GATEWAY),
+              cause: new SlackCredentialRefused({
+                code: "not_authed",
+                message: REAPPROVE_FOR_GATEWAY,
+              }),
             });
             return {
               start(_deliver, fault): void {
@@ -361,7 +378,9 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
           }
           let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
           const routeFault = (cause: unknown, kind?: "credential" | "transport"): void => {
-            const credential = kind ? kind === "credential" : isSlackCredentialError(cause);
+            const credential = kind
+              ? kind === "credential"
+              : cause instanceof SlackCredentialRefused;
             faultSink?.(
               credential
                 ? new CredentialRejected({ grant: "bot", cause })
@@ -380,7 +399,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             botUserId: material.botUserId,
             depositKey,
             api: deps.api,
-            bound: async () => holds(await deps.cloud.workspaces()),
+            cloud: deps.cloud,
             ...(deps.accountLinked ? { accountLinked: deps.accountLinked } : {}),
             onFault: ({ kind, cause }) => routeFault(cause, kind),
           });
@@ -409,14 +428,14 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             const depositUrl = await deps.depositUrl();
             if (!depositUrl || life.signal.aborted) return;
             try {
-              const connected = await deps.cloud.connect(depositUrl, life.signal);
+              const connected = await runSlackEffect(deps.cloud.connect(depositUrl), life.signal);
               if (life.signal.aborted) return;
               if (!holds(connected.workspaces)) {
                 routeFault(
-                  new SlackApiError(
-                    "app_uninstalled",
-                    "Rome Cloud no longer holds this Slack workspace for this Rome.",
-                  ),
+                  new SlackCredentialRefused({
+                    code: "app_uninstalled",
+                    message: "Rome Cloud no longer holds this Slack workspace for this Rome.",
+                  }),
                   "credential",
                 );
                 return;
@@ -433,7 +452,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               if (life.signal.aborted) return;
               // This Rome's own token refused, or not linked: its link to
               // Rome Cloud, retried, never Slack needing approval again.
-              if (isSlackAppCredentialError(error)) {
+              if (error instanceof RomeCloudRejectedRome) {
                 log.warn("Rome Cloud did not take this Rome's token for Slack", {
                   error: describe(error),
                 });
@@ -455,7 +474,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             try {
               await slackCall(react);
             } catch (error) {
-              if (error instanceof SlackApiError && REACTIONS_REFUSED.has(error.code)) {
+              if (error instanceof SlackRefused && REACTIONS_REFUSED.has(error.code)) {
                 if (!reactionsRefused) {
                   log.warn(
                     "Slack refused the app's reactions; taking none until it is approved again",
