@@ -875,11 +875,9 @@ async function main() {
     onEvent: (tx, event) => {
       const { connection } = event;
       setImmediate(() => void connectionsChanged());
-      if (connection.connectionKind === "google" || connection.connectionKind === "microsoft") {
-        if (event.kind === "disconnected") sourceRecords.deleteConnection(connection.id, tx);
-        if (event.kind === "connected" || event.kind === "fixed" || event.kind === "disconnected")
-          queueMicrotask(() => mailCollectionChanged());
-      }
+      if (event.kind === "disconnected") sourceRecords.deleteConnection(connection.id, tx);
+      if (event.kind === "connected" || event.kind === "fixed" || event.kind === "disconnected")
+        queueMicrotask(() => mailCollectionChanged());
       switch (event.kind) {
         case "connected": {
           const record = event.connection;

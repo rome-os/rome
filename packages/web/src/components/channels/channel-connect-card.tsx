@@ -207,7 +207,7 @@ export function ChannelConnectCard({
       name={slot.identity}
       disconnect={disconnect}
       disconnecting={disconnecting}
-      cost={disconnectCost(config.service, slot.link)}
+      cost={disconnectCost(slot.keepsMail, slot.link)}
       reconnect={broken ? connect(true, false) : undefined}
     />
   ) : undefined;

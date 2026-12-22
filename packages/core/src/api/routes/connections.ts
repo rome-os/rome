@@ -32,6 +32,7 @@ import {
   disconnectConnection,
   type SetupManager,
 } from "../../connections/index.js";
+import { NEW_MAIL } from "../../connections/mail-watch.js";
 import { actStatusOf } from "../../connections/acts-with-grant.js";
 import {
   type GithubAppInstall,
@@ -300,6 +301,9 @@ function buildConnectionView(
     label: conn.label,
     kindLabel: descriptor?.label ?? conn.connectionKind,
     ...(serviceName ? { serviceName } : {}),
+    ...(descriptor?.capabilities.actor?.events?.some(({ name }) => name === NEW_MAIL)
+      ? { keepsMail: true as const }
+      : {}),
     state: conn.state(),
     grants,
     display,

@@ -231,7 +231,7 @@ export function OAuthConnectionSection({
           name={accountLine}
           disconnect={disconnect}
           disconnecting={disconnecting}
-          cost={disconnectCost(card.service, slot.link)}
+          cost={disconnectCost(slot.keepsMail, slot.link)}
           reconnect={reconnectAction}
         />
       }

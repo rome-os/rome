@@ -11,7 +11,7 @@ export function sourceRecordKey(connectionId: string, messageId: string): string
 }
 
 export interface SourceRecordsQuery {
-  sources?: ("google" | "microsoft")[];
+  sources?: string[];
   since?: Date;
   until?: Date;
   threadId?: string;

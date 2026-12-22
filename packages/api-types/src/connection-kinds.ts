@@ -94,6 +94,9 @@ export interface AccountEntry {
   /** Whether people can reach Rome in chats on the account; absent for one
    *  that brings no messages. PUT `/api/connections/<id>/channel` changes it. */
   channelOpen?: boolean;
+  /** Present when Rome keeps mail it collected from the account, which
+   *  disconnecting deletes. */
+  keepsMail?: true;
   /** What the account lets the agent do, for a kind whose lines name the
    *  account, as "Reply when people message @rome_bot". A client shows it
    *  on the account's page instead of the kind's `about`. */

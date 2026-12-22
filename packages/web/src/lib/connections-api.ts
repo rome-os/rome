@@ -136,6 +136,8 @@ export interface ApiConnection extends ConnectionAccountFields {
   /** The chat rules the connection's kind offers on its group chats. Empty
    *  for a kind that offers none. Absent from a core that predates it. */
   chatRules?: ChatSettingField[];
+  /** Rome keeps mail it collected from the account. */
+  keepsMail?: true;
   /** The values the kind's group chats run on where nobody set one. Null
    *  for a kind with no chats, and absent from a core that predates it. */
   chatRuleDefaults?: ChatSettings | null;

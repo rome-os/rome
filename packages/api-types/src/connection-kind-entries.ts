@@ -26,6 +26,8 @@ export interface KindSource {
   /** The service the connection reaches, for a kind whose connections reach
    *  different ones: each service is a tile of its own. */
   serviceName?: string;
+  /** Rome keeps mail it collected from the account. */
+  keepsMail?: true;
   /** Null for a placeholder, and for a connection with no access. */
   status: ConnectionStatus | null;
   display: Record<
@@ -184,6 +186,7 @@ function accountOf(
     ...(view.settingsToCheck?.length ? { settingsToCheck: view.settingsToCheck } : {}),
     ...(view.chatLink ? { chatLink: view.chatLink } : {}),
     ...(channelOpen !== undefined ? { channelOpen } : {}),
+    ...(view.keepsMail ? { keepsMail: true as const } : {}),
     ...(view.communities?.length ? { communities: view.communities } : {}),
   };
 }

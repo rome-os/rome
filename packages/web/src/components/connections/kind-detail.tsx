@@ -192,7 +192,7 @@ function AccountRow({
         name={name}
         disconnect={disconnect}
         disconnecting={disconnecting}
-        cost={disconnectCost(kind.kind, link)}
+        cost={disconnectCost(account.keepsMail, link)}
         reconnect={
           <>
             <AccountFix

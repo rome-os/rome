@@ -1908,7 +1908,7 @@ export const sourceRecords = sqliteTable(
   "source_records",
   {
     recordKey: text("record_key").primaryKey(),
-    source: text("source", { enum: ["google", "microsoft"] }).notNull(),
+    source: text("source").notNull(),
     connectionId: text("connection_id").notNull(),
     messageId: text("message_id").notNull(),
     threadId: text("thread_id"),

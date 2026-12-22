@@ -57,6 +57,7 @@ export interface ConnectionSlot {
   /** The chat rules this slot's kind offers on its group chats. Empty or
    *  absent where it offers none, and the slot then shows no chat rules. */
   chatRules?: ChatSettingField[];
+  keepsMail?: true;
   /** What the slot lets the agent do, as core writes it: its account's
    *  `about`, else its kind's. Absent where core says nothing of it. */
   about?: KindAbout;
@@ -174,6 +175,7 @@ function toSlots(connection: ApiConnection, about?: KindAbout): ConnectionSlot[]
       link: connection.link ?? null,
       account: connection.account ?? null,
       ...(connection.chatRules ? { chatRules: connection.chatRules } : {}),
+      ...(connection.keepsMail ? { keepsMail: true as const } : {}),
       ...(about ? { about } : {}),
     };
   });
