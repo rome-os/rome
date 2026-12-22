@@ -354,7 +354,8 @@ import { taskChatInstructions } from "./concierge/conclusion.js";
 import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
-import { startConciergeFollowing } from "./concierge/following.js";
+import { startFollowing } from "./concierge/following.js";
+import { startServiceFollows } from "./concierge/service-follows.js";
 import {
   createWatchSources,
   startSourceRestore,
@@ -2367,11 +2368,9 @@ async function main() {
     store: (source, account, mail, publishedAt) =>
       collectMailRecord(sourceRecords, connectionRegistry, source, account, mail, publishedAt),
     hand: (source, account, mail, recordKey) =>
-      following.receiveMail(source, account, mail, recordKey),
+      serviceFollows.receive(source, account, mail, recordKey),
   });
-  const following = startConciergeFollowing(concierge, {
-    sources: watchSources,
-    collects: mailCollector.collects,
+  const following = startFollowing(concierge, {
     timezoneMoved: async (owner, timezone) => {
       await taskSchedules.rezone(owner, timezone);
       await briefs.rezone(owner, timezone);
@@ -2380,6 +2379,16 @@ async function main() {
     routineEngine,
     actions: actionRegistry,
     settings: settingsRepo,
+    items: new ConciergeFollowItemsRepository(db),
+    agentRunner,
+    triageRecord: webchatRepo,
+  });
+  const serviceFollows = startServiceFollows(concierge, following, {
+    sources: watchSources,
+    collects: mailCollector.collects,
+    routines: routinesRepo,
+    routineEngine,
+    actions: actionRegistry,
     // The same projection `GET /connections` serves, so both read one model.
     connections: () =>
       listConnectionViews({
@@ -2388,13 +2397,10 @@ async function main() {
         db,
         githubAppInstall: readGithubAppInstall,
       }),
-    items: new ConciergeFollowItemsRepository(db),
-    agentRunner,
-    triageRecord: webchatRepo,
   });
   const sourceRestore = startSourceRestore(watchSources, [
     mailCollector.restore,
-    following.reconcile,
+    serviceFollows.reconcile,
   ]);
   mailCollectionChanged = () =>
     void sourceRestore

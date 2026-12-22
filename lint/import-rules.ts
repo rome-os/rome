@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { contextCrossings, contextEntryRules, contextRules } from "./rules/contexts.js";
 import { featureCrossings, featureRules } from "./rules/features.js";
+import { followingRules } from "./rules/following.js";
 import { kindCrossings, kindRules } from "./rules/kinds.js";
 import { layerRules, listedCrossings } from "./rules/layers.js";
 import { libraryRules } from "./rules/library.js";
@@ -251,6 +252,7 @@ export function runCli(): number {
   const rules = [
     ...layerRules,
     ...featureRules,
+    ...followingRules,
     ...kindRules,
     ...contextRules,
     ...contextEntryRules,

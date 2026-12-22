@@ -27,11 +27,8 @@ import type { RoutineEngine } from "../routines/engine.js";
 import type { Routine } from "../routines/types.js";
 import { createLogger } from "../logger.js";
 import { BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
-import {
-  CONCIERGE_DIGEST_ACTION,
-  CONCIERGE_FOLLOW_ACTION,
-  type ConciergeFollowing,
-} from "./following.js";
+import { CONCIERGE_DIGEST_ACTION } from "./following.js";
+import { CONCIERGE_FOLLOW_ACTION, type ConciergeFollowing } from "./service-follows.js";
 import type { TaskChecks } from "./task-checks.js";
 import { CONCIERGE_TASK_RUN_ACTION, scheduleOfRoutine } from "./task-schedule.js";
 import { mainChatIdOf } from "./main-chat.js";

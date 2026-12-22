@@ -23,7 +23,10 @@ import { resolveGuardianSession } from "../../access/guardian-session.js";
 import { parseTimeZone } from "../../lib/timezone.js";
 import { APP_PERMISSIONS_SETTING_KEY } from "../../apps/app-permissions.js";
 import { DASHBOARD_ACCESS_SETTING_KEY } from "../../access/dashboard-access-config.js";
-import { CONCIERGE_FOLLOWING_SETTING_KEY } from "../../concierge/following.js";
+import {
+  CONCIERGE_FOLLOWING_SETTING_KEY,
+  FOLLOW_SETTINGS_KEY,
+} from "../../concierge/follow-settings.js";
 import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speech-credentials.js";
 import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings.js";
 import { GITHUB_APP_WATCHES_KEY } from "../../connections/github-app/actions.js";
@@ -53,7 +56,7 @@ const DEDICATED_ROUTE_KEYS: Record<string, string> = {
 // Each person's Concierge state: their follows, rules and time zone. Only
 // owner-scoped Concierge actions read or write it, so no dashboard user reads
 // another's here.
-const CONCIERGE_PRIVATE_KEYS = [CONCIERGE_FOLLOWING_SETTING_KEY];
+const CONCIERGE_PRIVATE_KEYS = [CONCIERGE_FOLLOWING_SETTING_KEY, FOLLOW_SETTINGS_KEY];
 
 // The speech sessions Rome holds, each with a provider credential. Only the
 // speaking module reads or writes them.

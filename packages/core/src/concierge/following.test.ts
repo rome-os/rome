@@ -6,12 +6,13 @@ import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-fol
 import { conciergeFollowInbox } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import type { Routine } from "../routines/types.js";
+import { type FollowingDeps, startFollowing } from "./following.js";
+import { FOLLOW_SETTINGS_KEY, type FollowSetting, type FollowSettings } from "./follow-settings.js";
 import {
   type ConciergeFollowing,
-  type ConciergeFollowingDeps,
-  startConciergeFollowing,
+  startServiceFollows,
   validateRulesChange,
-} from "./following.js";
+} from "./service-follows.js";
 import type { ConnectionView } from "../api/routes/connections.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
@@ -294,8 +295,7 @@ function setup(
   const failedReads = new Set<string>();
   const movedZones: Array<[string, string]> = [];
   const settingsStore = {
-    get: (async (key: string) =>
-      settings.get(key) ?? null) as ConciergeFollowingDeps["settings"]["get"],
+    get: (async (key: string) => settings.get(key) ?? null) as FollowingDeps["settings"]["get"],
     set: async (key: string, value: unknown) => void settings.set(key, value),
   };
   const watchSources = createWatchSources({
@@ -403,10 +403,10 @@ function setup(
         topics: [],
         settings: settingsStore,
         store: options.collectMail,
-        hand: (...mail) => handle.receiveMail(...mail),
+        hand: (...mail) => serviceFollows.receive(...mail),
       })
     : undefined;
-  const deps: ConciergeFollowingDeps = {
+  const deps: FollowingDeps = {
     timezoneMoved: async (owner, timezone) => void movedZones.push([owner, timezone]),
     routines: {
       create: async (data) => {
@@ -423,7 +423,7 @@ function setup(
         return r
           ? { ...r, key: r.key ?? null, managedBy: null, lastFiredAt: null, nextRunAt: null }
           : null;
-      }) as unknown as ConciergeFollowingDeps["routines"]["findById"],
+      }) as unknown as FollowingDeps["routines"]["findById"],
       listRoutines: async () => [...routines.values()],
       deleteIfNoActiveRuns: async (id) => {
         routines.delete(id);
@@ -438,14 +438,10 @@ function setup(
       activate: async (routine) => void active.add(routine.id),
       deactivate: async (id) => void active.delete(id),
     },
-    sources: watchSources,
-    collects: collector?.collects,
     actions: { register: (action) => void actions.push(action) },
     settings: settingsStore,
-    connections: async () => connectionViews(),
     items,
     agentRunner,
-    callingChat: () => calling.chat,
   };
   const ownerOfChat = async (id: string | null | undefined) =>
     (id && chatOwners.get(id)) || GUARDIAN_OWNER;
@@ -487,19 +483,27 @@ function setup(
       return `said-${said.length}`;
     },
   } as unknown as ConciergeService;
-  const handle = startConciergeFollowing(service, deps);
+  const core = startFollowing(service, deps);
+  const serviceFollows = startServiceFollows(service, core, {
+    ...deps,
+    sources: watchSources,
+    collects: collector?.collects,
+    connections: async () => connectionViews(),
+    callingChat: () => calling.chat,
+  });
   const sourceRestore = startSourceRestore(watchSources, [
     ...(collector ? [collector.restore] : []),
-    handle.reconcile,
+    serviceFollows.reconcile,
   ]);
   const stop = () => {
     sourceRestore.stop();
-    handle.stop();
+    core.stop();
   };
   const action = (name: string) => actions.find((a) => a.config.name === name)!;
   return {
     service,
     movedZones,
+    core,
     routines,
     creators,
     active,
@@ -548,6 +552,16 @@ const watchIn = (
   list.connectors.find((c) => c.service === service)?.capabilities.watch as
     | ConciergeWatchCapability
     | undefined;
+
+/** The guardian's stored follows. */
+const guardianFollows = (s: ReturnType<typeof setup>) =>
+  Object.entries(
+    (s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings | undefined)?.guardian ?? {},
+  ).map(([key, setting]) => ({
+    source: key.split(":")[0]!,
+    account: setting.service?.account,
+    ...setting,
+  }));
 
 /** The keys of the follow routines (the digest routines aside). */
 const keys = (s: ReturnType<typeof setup>) =>
@@ -1187,7 +1201,7 @@ describe("the follow pipeline", () => {
     s.stop();
   });
 
-  it("gives triage catalog kind labels, but keeps ids in follows and kept items", async () => {
+  it("names kinds by their catalog labels, in triage, kept items and turns", async () => {
     rs.useFakeTimers();
     const catalog = sources();
     const github = catalog.watch[0]!;
@@ -1198,7 +1212,6 @@ describe("the follow pipeline", () => {
     });
     const s = setup({ catalog, triageLine: "" });
     await s.following().follow({ source: "github", target: "acme/widgets" });
-    const stored = structuredClone(s.settings.get("conciergeFollowing"));
     expect(await fire(s, "closed", { kind: "your_pr_closed", addressedTo: "other" })).toEqual({
       status: "ok",
       data: { queued: "your_pr_closed" },
@@ -1206,11 +1219,9 @@ describe("the follow pipeline", () => {
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     const prompt = s.prompts[0]!;
     const context = JSON.parse(prompt.split("\n\n")[2]!);
-    expect(context.follows[0].kinds).toEqual([
-      "Review requests",
-      "Pull requests merged or closed",
-      "Failed CI runs",
-    ]);
+    expect(context.follows[0].options[0]).toBe(
+      "Kinds: Review requests, Pull requests merged or closed, Failed CI runs",
+    );
     expect(prompt).toContain('"kind": "Pull requests merged or closed"');
     expect(prompt).toContain('"addressedTo": "other"');
     expect(prompt).toContain('"byYou": false');
@@ -1218,9 +1229,11 @@ describe("the follow pipeline", () => {
     expect(prompt).not.toContain("your_pr_closed");
     expect(prompt).not.toContain("your");
     expect(prompt).not.toContain("A different source's label");
-    expect(s.settings.get("conciergeFollowing")).toEqual(stored);
     expect(await s.items.owedToDigest()).toMatchObject([
-      { kind: "your_pr_closed", line: "Pull requests merged or closed: Fix it" },
+      {
+        kind: "Pull requests merged or closed",
+        line: "Pull requests merged or closed: Fix it",
+      },
     ]);
     expect(s.turns[0]).toContain("Pull requests merged or closed: Fix it");
     expect(s.turns[0]).toContain('kind="Pull requests merged or closed"');
@@ -1231,7 +1244,7 @@ describe("the follow pipeline", () => {
     s.stop();
   });
 
-  it("renders catalog labels in digest overflow while keeping stored kind ids", async () => {
+  it("counts a digest's overflow by kind", async () => {
     rs.useFakeTimers();
     const ids = Array.from({ length: 41 }, (_, i) => `closed-${i}`);
     const s = setup({ triage: Object.fromEntries(ids.map((id) => [id, "digest" as const])) });
@@ -1240,7 +1253,6 @@ describe("the follow pipeline", () => {
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     const owed = await s.items.owedToDigest();
     expect(owed).toHaveLength(41);
-    expect(owed.every((row) => row.kind === "your_pr_closed")).toBe(true);
     await s.action("core:concierge_digest").execute({}, {} as never);
     expect(s.turns.at(-1)).toContain(
       '<more source="github" kind="Pull requests merged or closed" count="36"/>',
@@ -1252,25 +1264,23 @@ describe("the follow pipeline", () => {
   it.each([
     "missing kind",
     "missing label",
-    "missing source",
-  ])("falls back to kind ids for triage and its lines with a %s", async (missing) => {
+  ])("falls back to the kind id for an event of a %s", async (missing) => {
     rs.useFakeTimers();
     const catalog = sources();
     const s = setup({ catalog, triageLine: "" });
     await s.following().follow({ source: "github", target: "acme/widgets" });
-    await fire(s, "closed", { kind: "your_pr_closed", addressedTo: "other" });
     const github = catalog.watch[0]!;
     if (missing === "missing kind") {
-      github.kinds = github.kinds.filter((kind) => kind.kind !== "your_pr_closed");
-    } else if (missing === "missing label") {
-      Reflect.deleteProperty(github.kinds.find((kind) => kind.kind === "your_pr_closed")!, "label");
+      github.kinds.splice(
+        github.kinds.findIndex((kind) => kind.kind === "your_pr_closed"),
+        1,
+      );
     } else {
-      catalog.watch = [];
+      Reflect.deleteProperty(github.kinds.find((kind) => kind.kind === "your_pr_closed")!, "label");
     }
+    await fire(s, "closed", { kind: "your_pr_closed", addressedTo: "other" });
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     const prompt = s.prompts[0]!;
-    const context = JSON.parse(prompt.split("\n\n")[2]!);
-    expect(context.follows[0].kinds).toContain("your_pr_closed");
     expect(prompt).toContain('"kind": "your_pr_closed"');
     expect(await s.items.owedToDigest()).toMatchObject([
       { kind: "your_pr_closed", line: "your_pr_closed: Fix it" },
@@ -2115,9 +2125,14 @@ describe("a source that replaces another", () => {
       ],
     };
   };
-  type Stored = { follows: { source: string; target: string; [key: string]: unknown }[] };
-  const follows = (s: ReturnType<typeof setup>) =>
-    (s.settings.get("conciergeFollowing") as Stored).follows;
+  const follows = guardianFollows;
+  /** Adds a follow of the old source like the guardian's of the new one, as a restore could leave. */
+  const addStale = (s: ReturnType<typeof setup>, change: Partial<FollowSetting>) => {
+    const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    s.settings.set(FOLLOW_SETTINGS_KEY, {
+      guardian: { ...guardian, gmail: { ...guardian!.google!, ...change } },
+    });
+  };
 
   it("moves its follows at a restore, with their settings, and remakes their routines", async () => {
     const options: Parameters<typeof setup>[0] = {};
@@ -2159,11 +2174,7 @@ describe("a source that replaces another", () => {
       preference: "New wish.",
     });
     // A stale record of the old source, as a second Rome or a restore could leave.
-    const stored = s.settings.get("conciergeFollowing") as Stored;
-    s.settings.set("conciergeFollowing", {
-      ...stored,
-      follows: [...stored.follows, { ...stored.follows[0]!, source: "gmail" }],
-    });
+    addStale(s, {});
 
     await s.restore();
 
@@ -2223,20 +2234,7 @@ describe("a source that replaces another", () => {
     ]);
 
     // A stale record of the old mailbox's follow is dropped, not added as a second follow.
-    const stored = s.settings.get("conciergeFollowing") as Stored;
-    s.settings.set("conciergeFollowing", {
-      ...stored,
-      follows: [
-        ...stored.follows,
-        {
-          ...stored.follows[0]!,
-          source: "gmail",
-          target: "me@example.com",
-          account: "me@example.com",
-          preference: "Stale.",
-        },
-      ],
-    });
+    addStale(s, { target: "me@example.com", preference: "Stale." });
     await s.restore();
     expect(follows(s).map((f) => [f.source, f.target, f.preference])).toEqual([
       ["google", "new@example.com", "Old wish."],
@@ -2491,9 +2489,7 @@ describe("a retired source", () => {
     catalog.current = retired([{ source: "github", label: "GitHub" }]);
     await s.restore();
     expect(githubKeys(s)).toEqual([]);
-    expect(
-      (s.settings.get("conciergeRetiredDelivery") as { follows: unknown[] }).follows,
-    ).toHaveLength(3);
+    expect(guardianFollows(s).filter((f) => f.ended)).toHaveLength(3);
     const list = await s.following().list();
     expect(watchIn(list, "gmail")?.follows).toHaveLength(1);
     // One notice for the main chat's two follows, one for the topic chat's.
@@ -2559,8 +2555,7 @@ describe("a retired source", () => {
     const all = sources();
     catalog.current = { ...all, watch: all.watch.filter((w) => w.service !== "gmail") };
     await s.restore();
-    const stored = s.settings.get("conciergeFollowing") as { follows: { source: string }[] };
-    expect(stored.follows.map((f) => f.source)).toEqual(["gmail"]);
+    expect(guardianFollows(s).map((f) => [f.source, f.ended])).toEqual([["gmail", undefined]]);
     expect(s.said).toEqual([]);
     s.stop();
   });
@@ -2624,11 +2619,10 @@ it("explicitly revokes a retired backlog permission without touching another own
     ],
   });
   expect(await s.following().unfollow("github", "acme/widgets")).toMatchObject({ removed: true });
-  expect(
-    (s.settings.get("conciergeRetiredDelivery") as { follows: { owner: string }[] }).follows.map(
-      (f) => f.owner,
-    ),
-  ).toEqual(["visitor:ann"]);
+  expect(guardianFollows(s)).toEqual([]);
+  expect(s.settings.get(FOLLOW_SETTINGS_KEY)).toMatchObject({
+    "visitor:ann": { "github:acme/widgets": { ended: true } },
+  });
   s.stop();
 });
 
