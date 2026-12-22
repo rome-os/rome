@@ -212,6 +212,44 @@ describe("calendar changes", () => {
     expect((await sync(renamed)).map((item) => item.kind)).toEqual(["Calendar event changed"]);
   });
 
+  it("gives each occurrence its own new date when a series moves past the window's edge", async () => {
+    // Wednesdays that move to Mondays: the first Monday is before the window.
+    const weekly = (day: number, weeks: number[]) =>
+      weeks.map((week) => {
+        const at = (day + week * 7) * 24;
+        return { id: "r", at, occurrence: at };
+      });
+    await sync(weekly(1, [-1, 0, 1, 2]));
+    const [item, ...rest] = await sync(weekly(-1, [0, 1, 2]));
+    expect(rest).toEqual([]);
+    expect(item.summary).toMatch(/when was Wed, Nov 25.*, now Mon, Nov 23/);
+    expect(item.summary).toMatch(/when was Wed, Dec 2,.*, now Mon, Nov 30/);
+  });
+
+  it("tells nothing of daily all-day events when the phone changes zone overnight", async () => {
+    const daily = (tz: string, midnight: number, from: number): Event[] =>
+      Array.from({ length: 23 }, (_, i) => {
+        const at = midnight + (from + i) * 24;
+        return { id: "d", at, hours: 23.99, occurrence: at, tz, content: { allDay: true } };
+      });
+    await sync(daily(TZ, -9, -7));
+    const nextDay = { at: NOW + DAY, days: 1 };
+    expect(await sync(daily("America/Denver", -10, -6), nextDay)).toEqual([]);
+  });
+
+  it("tells what changed while the only phone did not sync for days", async () => {
+    await sync([{ id: "a", at: 100 }]);
+    expect(await sync([{ id: "a", at: 101 }], { at: NOW + 3 * DAY, days: 3 })).toHaveLength(1);
+  });
+
+  it("tells nothing of a snapshot the store does not take, read ahead of Rome's clock", async () => {
+    await sync([{ id: "a", at: 100 }]);
+    const ahead = envelopeOf([point({ id: "a", at: 101 })], { at: NOW + 2 * DAY });
+    await send(ahead);
+    expect(told).toEqual([]);
+    expect(repo.ingest(APPLE_CALENDAR, ahead, NOW).response.updated).toBe(0);
+  });
+
   it("tells one occurrence taken out of a repeating event as gone", async () => {
     const at = [24, 48, 72].map((hour) => ({ id: "r", at: hour, occurrence: hour }));
     await sync(at);
@@ -302,10 +340,9 @@ describe("calendar changes", () => {
     );
     // The new one was put away: the old one is in use again.
     const later = NOW + 3 * DAY;
-    await sync([{ id: "a", at: 100 }], { origin: "old", at: later, days: 3 });
-    expect(
-      await sync([{ id: "a", at: 101 }], { origin: "old", at: later + 60_000, days: 3 }),
-    ).toHaveLength(1);
+    expect(await sync([{ id: "a", at: 100 }], { origin: "old", at: later, days: 3 })).toHaveLength(
+      1,
+    );
   });
 
   it("reads which events Rome changed from what it ran on a phone", () => {

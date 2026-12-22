@@ -334,14 +334,14 @@ export class PersonalDataRepository {
    * What an origin's last committed snapshot of a type left: its window, and
    * the rows from that window on. Read it before a batch of the snapshot `next`
    * is stored. Undefined when nothing was committed yet, when `next` is what
-   * was, and when `next` is older than one the origin already sent, since such
-   * a batch changes nothing.
+   * was, and when the store will not take `next`, so the batch changes nothing.
    */
   beforeSnapshot(
     source: string,
     origin: string,
     type: string,
     next: { id: string; readAt: number },
+    receivedAt: number,
   ): { window: SnapshotWindow; rows: SnapshotRow[] } | undefined {
     const last = this.db
       .select()
@@ -360,7 +360,7 @@ export class PersonalDataRepository {
       last.snapshotEndAt === null ||
       last.snapshotReadAt === null ||
       last.snapshotId === next.id ||
-      isOlderSnapshot(next, { id: last.snapshotSeenId, readAt: last.snapshotSeenReadAt })
+      isSuperseded(next, { id: last.snapshotSeenId, readAt: last.snapshotSeenReadAt }, receivedAt)
     )
       return undefined;
     const rows = this.db
@@ -395,9 +395,11 @@ export class PersonalDataRepository {
 
   /**
    * The origin that first synced a source last, among those in use at `at`: a
-   * new phone's, or a reinstalled app's. Undefined when none is in use.
+   * new phone's, or a reinstalled app's. `syncing`, the one whose batch is being
+   * read, is in use however long ago it synced before. Undefined when it never
+   * did and no other is in use.
    */
-  newestOrigin(source: string, at: number): string | undefined {
+  newestOrigin(source: string, at: number, syncing: string): string | undefined {
     return this.db
       .select({ origin: personalDataSources.origin })
       .from(personalDataSources)
@@ -405,7 +407,10 @@ export class PersonalDataRepository {
         and(
           eq(personalDataSources.source, source),
           ne(personalDataSources.state, "off"),
-          gte(personalDataSources.lastSyncAt, at - IN_USE_MS),
+          or(
+            eq(personalDataSources.origin, syncing),
+            gte(personalDataSources.lastSyncAt, at - IN_USE_MS),
+          ),
         ),
       )
       .orderBy(desc(personalDataSources.firstSyncAt))
@@ -998,11 +1003,17 @@ interface SnapshotSeen {
   readAt: number;
 }
 
-/** Whether a snapshot was read before the newest seen, or at the same time under another id. */
-function isOlderSnapshot(
+/**
+ * Whether the store takes nothing of a snapshot: one read before the newest
+ * seen, or at the same time under another id, or stamped ahead of Rome's clock,
+ * which would fence every later one.
+ */
+function isSuperseded(
   snapshot: SnapshotSeen,
   newest: { id: string | null; readAt: number | null } | undefined,
+  receivedAt: number,
 ): boolean {
+  if (snapshot.readAt > receivedAt + MAX_CLOCK_AHEAD_MS) return true;
   return (
     newest?.readAt != null &&
     (snapshot.readAt < newest.readAt ||
@@ -1036,11 +1047,6 @@ function fenceSnapshot(
   }
   const readAt = Date.parse(snapshot.readAt);
   for (const type of types) {
-    // A read stamped ahead of Rome's clock would fence every later one.
-    if (readAt > receivedAt + MAX_CLOCK_AHEAD_MS) {
-      superseded.add(type);
-      continue;
-    }
     const newest = tx
       .select({
         id: personalDataTypes.snapshotSeenId,
@@ -1055,7 +1061,7 @@ function fenceSnapshot(
         ),
       )
       .get();
-    if (isOlderSnapshot({ id: snapshot.id, readAt }, newest)) superseded.add(type);
+    if (isSuperseded({ id: snapshot.id, readAt }, newest, receivedAt)) superseded.add(type);
     else seen.set(type, { id: snapshot.id, readAt });
   }
   return { superseded, seen };

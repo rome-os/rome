@@ -122,7 +122,7 @@ export async function prepareConciergeBriefs(
         tierSource: "event",
         inputLabel:
           context.slot === "now"
-            ? "Mail alerts"
+            ? "Alerts"
             : context.slot === "morning"
               ? "Morning brief"
               : "Evening brief",

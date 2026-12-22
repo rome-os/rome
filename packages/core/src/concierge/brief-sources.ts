@@ -189,6 +189,7 @@ export async function collectBriefSources(
             : row.decision === "important"
               ? "important_mail"
               : "mail",
+          kind: row.kind,
           at: row.createdAt.getTime(),
           title: "Open",
           facts: row.line.slice(0, 700),

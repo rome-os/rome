@@ -25,6 +25,8 @@ interface Change {
   after?: SnapshotRow;
 }
 
+type Span = Pick<SnapshotRow, "startAt" | "endAt">;
+
 export interface CalendarChangesDeps {
   personalData: Pick<PersonalDataRepository, "beforeSnapshot" | "newestOrigin">;
   following: Pick<Following, "register" | "send">;
@@ -94,11 +96,14 @@ async function itemsOf(
   if (!spec || !snapshot) return [];
   const origin = envelope.origin.id;
   // Two phones hold the same events under different ids, so only one is told from.
-  if (deps.personalData.newestOrigin(source.source, receivedAt) !== origin) return [];
-  const last = deps.personalData.beforeSnapshot(source.source, origin, TYPE, {
-    id: snapshot.id,
-    readAt: Date.parse(snapshot.readAt),
-  });
+  if (deps.personalData.newestOrigin(source.source, receivedAt, origin) !== origin) return [];
+  const last = deps.personalData.beforeSnapshot(
+    source.source,
+    origin,
+    TYPE,
+    { id: snapshot.id, readAt: Date.parse(snapshot.readAt) },
+    receivedAt,
+  );
   if (!last) return [];
 
   const sent = new Map<string, SnapshotRow>();
@@ -120,7 +125,8 @@ async function itemsOf(
     const before = stored.get(after.key);
     if (before) changes.push({ before, after });
     // One outside the last window was on the calendar all along, for all Rome knows.
-    else if (inside(after, last.window)) added.push(after);
+    // By its middle, since a phone in another time zone moves the edge by hours.
+    else if (inside(middleOf(after), last.window)) added.push(after);
   }
   const gone = commits
     ? last.rows.filter(
@@ -151,9 +157,14 @@ function groupBy<T>(items: readonly T[], nameOf: (item: T) => string): Map<strin
   return groups;
 }
 
-/** Whether the row lies inside the window, not only against its edge. */
-const inside = (row: SnapshotRow, window: { startAt: number; endAt: number }) =>
-  row.startAt < window.endAt && row.endAt > window.startAt;
+/** Whether the span lies inside the window, not only against its edge. */
+const inside = (span: Span, window: Span) =>
+  span.startAt < window.endAt && span.endAt > window.startAt;
+
+const middleOf = ({ startAt, endAt }: Span): Span => {
+  const middle = (startAt + endAt) / 2;
+  return { startAt: middle, endAt: middle };
+};
 
 const shown = (change: Change) => (change.after ?? change.before) as SnapshotRow;
 
@@ -173,30 +184,37 @@ const peopleOf = (row: SnapshotRow): string[] => {
  * A repeating event that moves gets new keys, since a key holds the
  * occurrence's original start, and editing it from one occurrence on gives it a
  * new id too. So an event gone and one added in the same sync are one that
- * moved when they share the id, or else the title and calendar.
+ * moved when they share the id, or else the title and calendar. The closest
+ * starts pair first: by order alone, one occurrence that moved across the
+ * window's edge would give every later one the date of another.
  */
 function pairMoved(gone: SnapshotRow[], added: SnapshotRow[]): Change[] {
-  const byStart = (a: SnapshotRow, b: SnapshotRow) => a.startAt - b.startAt;
-  let before = [...gone].sort(byStart);
-  let after = [...added].sort(byStart);
+  const before = new Set(gone);
+  const after = new Set(added);
   const pairs: Change[] = [];
   const sameName = (row: SnapshotRow) =>
     JSON.stringify([textOf(row, "title"), textOf(row, "calendar")]);
   for (const nameOf of [eventIdOf, sameName]) {
-    const waiting = groupBy(after, nameOf);
-    before = before.filter((row) => {
-      const match = waiting.get(nameOf(row))?.shift();
-      if (match) pairs.push({ before: row, after: match });
-      return !match;
-    });
-    after = [...waiting.values()].flat().sort(byStart);
+    const named = groupBy([...after], nameOf);
+    const near = [...before]
+      .flatMap((was) => (named.get(nameOf(was)) ?? []).map((is) => ({ was, is })))
+      .sort((a, b) => apart(a) - apart(b));
+    for (const { was, is } of near) {
+      if (!before.has(was) || !after.has(is)) continue;
+      before.delete(was);
+      after.delete(is);
+      pairs.push({ before: was, after: is });
+    }
   }
   return [
     ...pairs,
-    ...before.map((row) => ({ before: row })),
-    ...after.map((row) => ({ after: row })),
+    ...[...before].map((row) => ({ before: row })),
+    ...[...after].map((row) => ({ after: row })),
   ];
 }
+
+const apart = ({ was, is }: { was: SnapshotRow; is: SnapshotRow }) =>
+  Math.abs(was.startAt - is.startAt);
 
 const FIELDS = ["when", "title", "location", "status"] as const;
 type Facts = Record<(typeof FIELDS)[number], string>;
