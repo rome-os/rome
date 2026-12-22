@@ -24,6 +24,22 @@ describe("an actor's pull for callers outside Effect", () => {
     expect(ended).toHaveBeenCalledTimes(1);
   });
 
+  it("asks nothing for a caller that gave up already", async () => {
+    const asked = rs.fn();
+    const reason = new Error("the caller gave up");
+    const pull = pullOf({ address: () => Effect.sync(asked).pipe(Effect.as("me@example.com")) });
+    await expect(pull.address(AbortSignal.abort(reason))).rejects.toBe(reason);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("keeps the error of a request that failed before the caller gave up", async () => {
+    const refused = new Error("the credential was refused");
+    const caller = new AbortController();
+    const address = pullOf({ address: () => Effect.fail(refused) }).address(caller.signal);
+    caller.abort(new Error("the caller gave up"));
+    await expect(address).rejects.toBe(refused);
+  });
+
   it("rejects with the error the request failed with", async () => {
     const refused = new Error("over the limit");
     const pull = pullOf({ read: () => Effect.fail(refused) });

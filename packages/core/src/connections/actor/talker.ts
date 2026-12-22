@@ -20,10 +20,17 @@ export type Settled<T> = T extends Effect.Effect<infer A, infer _E> ? Promise<A>
  *  that stopped it. */
 export function settled<T>(answer: T, signal?: AbortSignal): Settled<T> {
   if (!Effect.isEffect(answer)) return answer as Settled<T>;
-  const effect = answer as Effect.Effect<unknown, unknown>;
-  return runtime.runPromise(effect, signal ? { signal } : undefined).catch((error: unknown) => {
-    throw signal?.aborted ? signal.reason : error;
-  }) as Settled<T>;
+  return run(answer as Effect.Effect<unknown, unknown>, signal) as Settled<T>;
+}
+
+async function run(effect: Effect.Effect<unknown, unknown>, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const exit = await runtime.runPromiseExit(effect, signal ? { signal } : undefined);
+  if (Exit.isSuccess(exit)) return exit.value;
+  // A failure from before the abort keeps its error.
+  throw signal?.aborted && Cause.hasInterruptsOnly(exit.cause)
+    ? signal.reason
+    : Cause.squash(exit.cause);
 }
 
 /**

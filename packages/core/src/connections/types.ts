@@ -493,7 +493,8 @@ export type LiveTalker = Omit<Talker, "run">;
 /** Builder-side Act implementation. */
 export interface Actor {
   operations(): readonly OperationDescriptor[];
-  /** Fails with `CredentialRejected` when the platform refuses the credential. */
+  /** Fails with `CredentialRejected` when the platform refuses the credential.
+   *  An interrupt ends the wait, and a request already sent may still finish. */
   invoke(call: OperationCall): Effect.Effect<OperationResult, Error>;
   readonly pull?: Puller;
   /** Ends the calls that must not outlive this credential epoch. Run once,
