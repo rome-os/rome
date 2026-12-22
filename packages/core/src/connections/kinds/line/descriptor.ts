@@ -3,7 +3,7 @@
 // this instance's relay mailbox. Vocabulary: docs/design/connections.md.
 
 import type { ChatId } from "@rome-os/app-runtime";
-import { Clock, Effect, Exit, Schedule, Scope } from "effect";
+import { Cause, Clock, Effect, Exit, Schedule, Scope } from "effect";
 import { z } from "zod";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { createLogger } from "../../../logger.js";
@@ -216,11 +216,15 @@ export const lineSelfCheck = Effect.fn("lineSelfCheck")(function* (api: LineApi,
     const test = endpoint?.active ? yield* api.testWebhook() : null;
     if (test) steps.push({ text: "LINE reaches Rome", done: test.success });
   }).pipe(
-    Effect.catch((error) =>
-      Effect.sync(() => {
-        log.warn("line self-check could not read the webhook", { error: describe(error) });
-        steps.push({ text: "Use webhook is on", done: false });
-      }),
+    Effect.catchCauseIf(
+      (cause) => !Cause.hasInterruptsOnly(cause),
+      (cause) =>
+        Effect.sync(() => {
+          log.warn("line self-check could not read the webhook", {
+            error: describe(Cause.squash(cause)),
+          });
+          steps.push({ text: "Use webhook is on", done: false });
+        }),
     ),
   );
   for (const setting of lineSettingsToCheck(basicId)) {
@@ -374,14 +378,19 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
               webhookOff = current?.active === false;
               if (webhookOff && basicId === null) basicId = (yield* api.botInfo()).basicId;
             }).pipe(
-              Effect.catch((error) =>
-                Effect.sync(() => {
-                  if (error instanceof LineCredentialRefused) {
-                    fault?.(new CredentialRejected({ grant: "bot", cause: error }));
-                    return;
-                  }
-                  log.warn("line webhook check failed", { error: describe(error) });
-                }),
+              // Anything but a stop, a bug in reading LINE's answer included,
+              // is logged, and the next read runs on time.
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                (cause) =>
+                  Effect.sync(() => {
+                    const error = Cause.squash(cause);
+                    if (error instanceof LineCredentialRefused) {
+                      fault?.(new CredentialRejected({ grant: "bot", cause: error }));
+                      return;
+                    }
+                    log.warn("line webhook check failed", { error: describe(error) });
+                  }),
               ),
               Effect.ensuring(Effect.sync(() => (reading = false))),
             );

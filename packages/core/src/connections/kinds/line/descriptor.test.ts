@@ -432,6 +432,48 @@ describe("a running LINE connection", () => {
     await talker?.stop();
   });
 
+  it("keeps reading Use webhook after an answer it could not make sense of", async () => {
+    const clock = testClock();
+    const apis: FakeApi[] = [];
+    let garbled = false;
+    const talker = createLineDescriptor({
+      clock,
+      webhookUrl: async () => "https://relay.test/h/a.b/line",
+      apiOf: (credentials) => {
+        const api = fakeApi(credentials);
+        api.endpoint = "https://relay.test/h/a.b/line/Ubot";
+        api.active = true;
+        const read = api.webhookEndpoint;
+        api.webhookEndpoint = () => (garbled ? Effect.die(new TypeError("not an answer")) : read());
+        apis.push(api);
+        return api;
+      },
+    }).capabilities.talker?.build(
+      {
+        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+        expiresAt: "never",
+      },
+      {
+        connectionId: "c1",
+        privateState: { load: async () => null, save: async () => {} },
+        registerMailboxReader: () => () => {},
+        registerIngress: () => () => {},
+      } as never,
+    );
+    talker?.start(
+      () => {},
+      () => {},
+    );
+    await advance(clock, 0);
+    garbled = true;
+    await advance(clock, WEBHOOK_REREAD_MS);
+    garbled = false;
+    for (const api of apis) api.active = false;
+    await advance(clock, WEBHOOK_REREAD_MS);
+    expect(talker?.neededSettings?.()).toHaveLength(1);
+    await talker?.stop();
+  });
+
   it("keeps going when the mailbox's address cannot be read", async () => {
     const clock = testClock();
     let reads = 0;
