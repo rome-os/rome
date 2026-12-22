@@ -1298,10 +1298,24 @@ private final class TouchDownRecorder: UIGestureRecognizer {
 /// SwiftUI can update a representable while its bounds are still zero. The
 /// first nonzero UIKit layout, not a queued main-thread block, places focus.
 private final class TranscriptCollectionView: UICollectionView {
+    override class var layerClass: AnyClass { UnscaledLayer.self }
     var onLayout: (() -> Void)?
     override func layoutSubviews() {
         super.layoutSubviews()
         onLayout?()
+    }
+}
+
+
+/// Keeps its sublayers at full size. While a zoomed cover is up, such as the
+/// Agent page, the system shrinks the content of the scroll view under it to
+/// about 92% with `sublayerTransform`. The shared rows are drawn outside the
+/// list, at frames converted from its cells, so that scale reached them as a
+/// narrower width and their text wrapped again.
+private final class UnscaledLayer: CALayer {
+    override var sublayerTransform: CATransform3D {
+        get { CATransform3DIdentity }
+        set {}
     }
 }
 
