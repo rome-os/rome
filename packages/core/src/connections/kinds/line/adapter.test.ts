@@ -263,6 +263,18 @@ describe("LineAdapter.send", () => {
     ]);
   });
 
+  it("never pushes after a reply LINE answered, whatever the answer held", async () => {
+    const s = setup();
+    await heardOne(s);
+    s.api.reply = (token, messages) =>
+      Effect.sync(() => {
+        s.api.calls.push({ via: "reply", to: token, messages });
+        return null as never;
+      });
+    await s.adapter.send(USER as ChatId, { text: "hi" });
+    expect(s.api.calls.map((call) => call.via)).toEqual(["reply"]);
+  });
+
   it("sends a long text as several messages, five to a call", async () => {
     const s = setup();
     const text = Array.from({ length: 7 }, (_, i) => `${i}`.repeat(4000)).join("\n");

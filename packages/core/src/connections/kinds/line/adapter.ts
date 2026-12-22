@@ -133,9 +133,9 @@ export class LineAdapter {
     let firstId: string | undefined;
     for (let start = 0; start < outgoing.length; start += MESSAGES_PER_CALL) {
       const sent = yield* this.sendBatch(chatId, outgoing.slice(start, start + MESSAGES_PER_CALL));
-      firstId ??= sent.sentMessages?.[0]?.id;
+      firstId ??= sent?.sentMessages?.[0]?.id;
       // A message Rome sent can be quoted later too.
-      for (const own of sent.sentMessages ?? []) {
+      for (const own of sent?.sentMessages ?? []) {
         if (own.quoteToken) this.keepQuoteToken(own.id, own.quoteToken);
       }
     }
@@ -195,17 +195,16 @@ export class LineAdapter {
     else this.replyTokens.delete(chatId);
     if (held) {
       this.remember(this.spentReplyTokens, held.token, SPENT_REPLY_TOKENS_KEPT);
-      const replied = yield* this.config.api.reply(held.token, messages).pipe(
+      return yield* this.config.api.reply(held.token, messages).pipe(
         // LINE refuses a token that lapsed or was spent: push instead.
         Effect.catchIf(
           (error) => error._tag === "LineRefused" && error.status === 400,
           () => {
             log.info("line reply token refused, pushing instead", { chatId });
-            return Effect.succeed(null);
+            return this.config.api.push(chatId, messages, randomUUID());
           },
         ),
       );
-      if (replied) return replied;
     }
     return yield* this.config.api.push(chatId, messages, randomUUID());
   });
