@@ -1,0 +1,10 @@
+<!-- Three filled four-point stars, drawn for the app so the AI tools card reads as iOS's "sparkles". -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path
+      android:fillColor="@android:color/black"
+      android:pathData="M14.2,7.4Q14.98,14.42 22,15.2Q14.98,15.98 14.2,23Q13.42,15.98 6.4,15.2Q13.42,14.42 14.2,7.4ZM6.4,5.6Q6.8,9.2 10.4,9.6Q6.8,10 6.4,13.6Q6,10 2.4,9.6Q6,9.2 6.4,5.6ZM11,1.8Q11.26,4.14 13.6,4.4Q11.26,4.66 11,7Q10.74,4.66 8.4,4.4Q10.74,4.14 11,1.8Z"/>
+</vector>

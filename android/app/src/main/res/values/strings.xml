@@ -831,4 +831,10 @@
     <string name="chat_with_app">Chat with %1$s</string>
     <string name="ask_rome">Ask Rome</string>
     <string name="open">Open</string>
+    <!-- Connect cards in chat (CHAT-GAPS #13) -->
+    <string name="card_connect_ai">Connect Claude or ChatGPT</string>
+    <string name="card_could_not_continue">Could not continue</string>
+    <string name="connect_connecting">Connecting…</string>
+    <string name="connect_check_failed">Could not check the connection</string>
+    <string name="connect_unavailable">Cannot be connected here</string>
 </resources>

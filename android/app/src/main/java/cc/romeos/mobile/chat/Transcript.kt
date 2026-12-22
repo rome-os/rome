@@ -77,6 +77,10 @@ sealed interface Row {
         override val key = "pinned-hint"
     }
     data class WebOnly(override val key: String) : Row
+    /** A card to connect a service; `sessionId` is the chat its card tells once it connects. */
+    data class Connect(override val key: String, val part: ConnectCardPart, val sessionId: String) : Row
+    /** Chat's card to connect Claude or ChatGPT, answered once an account is in; `done` once its answer is stored. */
+    data class AiTools(override val key: String, val toolUseId: String, val sessionId: String, val done: Boolean) : Row
     /**
      * A task's card: its name, live state and a tap into its task chat. `card` is the question
      * or approval a card from before `show` shows under it; only the newest card of a task
@@ -238,6 +242,10 @@ object Transcript {
                     }
                     is Part.RoutineDraft -> rows += Row.RoutineDraft(key, part.part)
                     Part.WebOnly -> if (rows.lastOrNull() !is Row.WebOnly) rows += Row.WebOnly(key)
+                    is Part.Connect -> rows += Row.Connect(key, part.part, message.sessionId)
+                    is Part.AiTools -> if (!message.isUser) {
+                        rows += Row.AiTools(key, part.toolUseId, message.sessionId, done = (answers[message.id] ?: answers[part.toolUseId]) != null)
+                    }
                     is Part.Answer, is Part.ReplyTo, Part.Hidden -> Unit
                 }
             }
@@ -255,7 +263,7 @@ object Transcript {
         !message.isUser && !message.isTrace && parts.any {
             when (it) {
                 is Part.Text -> it.text.isNotBlank()
-                is Part.TaskChat, is Part.Approval, is Part.Widget, is Part.RoutineDraft, Part.WebOnly -> true
+                is Part.TaskChat, is Part.Approval, is Part.Widget, is Part.RoutineDraft, Part.WebOnly, is Part.Connect, is Part.AiTools -> true
                 is Part.Error, is Part.Notice, is Part.Answer, is Part.ReplyTo, Part.Hidden, is Part.ProviderFailure, is Part.ProviderOutage -> false
             }
         }

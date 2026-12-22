@@ -822,4 +822,10 @@
     <string name="chat_with_app">和 %1$s 聊天</string>
     <string name="ask_rome">问 Rome</string>
     <string name="open">打开</string>
+    <!-- Connect cards in chat (CHAT-GAPS #13) -->
+    <string name="card_connect_ai">连接 Claude 或 ChatGPT</string>
+    <string name="card_could_not_continue">未能继续</string>
+    <string name="connect_connecting">连接中…</string>
+    <string name="connect_check_failed">无法检查连接状态</string>
+    <string name="connect_unavailable">无法在此连接</string>
 </resources>
