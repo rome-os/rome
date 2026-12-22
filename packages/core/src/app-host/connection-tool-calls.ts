@@ -6,11 +6,6 @@ import { parseWorkerCallParams } from "../lib/worker-call-params.js";
 import { withForwardedApprovalId } from "../connections/approved-send.js";
 import { GMAIL_SEND_ACTION } from "../connections/gmail/actions.js";
 import { GMAIL_UPLOAD_TIMEOUT_MS } from "../connections/gmail/attachments.js";
-import { GMAIL_WATCH_ACTION, registerGmailWatchActionProxy } from "../connections/gmail/watch.js";
-import {
-  OUTLOOK_WATCH_ACTION,
-  registerOutlookWatchActionProxy,
-} from "../connections/outlook/watch.js";
 import { MAIL_ACTIONS, registerMailActions } from "../connections/mail-search.js";
 import { PULL_ACTIONS, registerPullActions } from "../connections/pull-actions.js";
 import { SERVICE_TOOLS } from "../connections/service-tools.js";
@@ -19,13 +14,7 @@ import { registerConnectionTools } from "../connections/tool.js";
 const METHOD = "connectionTool.execute";
 const paramsSchema = z
   .object({
-    name: z.enum([
-      ...SERVICE_TOOLS.map((tool) => tool.name),
-      ...MAIL_ACTIONS,
-      ...PULL_ACTIONS,
-      GMAIL_WATCH_ACTION,
-      OUTLOOK_WATCH_ACTION,
-    ]),
+    name: z.enum([...SERVICE_TOOLS.map((tool) => tool.name), ...MAIL_ACTIONS, ...PULL_ACTIONS]),
     args: z.record(z.string(), z.unknown()),
     approvalId: z.string().min(1).optional(),
   })
@@ -69,8 +58,6 @@ export function registerConnectionToolProxies(
   registerConnectionTools(actions, SERVICE_TOOLS, undefined, { forward });
   registerMailActions(actions, undefined, forward);
   registerPullActions(actions, undefined, forward);
-  registerGmailWatchActionProxy(actions, (args) => forward(GMAIL_WATCH_ACTION, args));
-  registerOutlookWatchActionProxy(actions, (args) => forward(OUTLOOK_WATCH_ACTION, args));
 }
 
 /** Only an action's own body reaches its credential-bearing main implementation. */

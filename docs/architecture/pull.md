@@ -7,21 +7,21 @@ How Rome reads what a service holds now, such as the mail of the last two days o
 A connection that can pull has two operations, and every service answers them in one shape.
 
 - `list` answers what came in from one time to another, or what a [search](#a-search-covers-kept-mail-of-any-age) finds: each thing's id, its version and its state.
-- `read` answers the content of each id. A deleted thing is left out.
+- `read` answers the content of each id, and its state as it is now, in its own field. A thing that is gone for good is left out.
 
 A service whose list carries the content, such as Outlook, puts it on the list as well, and its reader needs no `read`. Gmail lists ids only, so each mail is read by itself. A search answers with the content from both.
 
-Announcements of new things are separate. A [watch](../design/connections.md) says which thing arrived, and a connection can pull without one.
+Announcements of new things are separate. A watch, such as the [mail watch](mail-watch.md), says which thing arrived, and a connection can pull without one.
 
 ## Content never changes, and state is apart
 
-What `read` answers for one id and version is the same each time. A cache could keep it without ever being wrong. Anything that can change is state, and only `list` answers it:
+The content of one id and version is the same each time. A cache could keep it without ever being wrong. Anything that can change is state, which both operations answer beside the content:
 
 - `not-in-inbox`: the mail was archived, or a filter kept it out of the inbox.
 - `not-focused`: Outlook put it under Other.
 - `sent`: the person sent it. Only a search lists sent mail.
-
-Gmail's tabs, such as Promotions, are labels that the person can change, so `read` leaves them out.
+- `spam` and `deleted`: only `read` answers them, since no list holds such mail.
+- `promotions`, `social`, `forums` and `updates`: the Gmail tab the mail is under, which the person can change. A list by time does not say it, because Gmail then gives ids only.
 
 ## Which mail is listed
 

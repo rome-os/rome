@@ -7,7 +7,6 @@
       "@/*": ["./src/web/*"]
     }
   },
-  "files": ["src/api/mail-events.test.ts"],
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist", "**/*.test.ts"]
 }

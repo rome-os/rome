@@ -102,7 +102,7 @@ async function read(
     const waitMs = pull.backgroundWaitMs?.(chunk.length, { body }) ?? 0;
     if (waitMs > 0) return answer({ waitMs });
     try {
-      items.push(...(await pull.read(chunk, signal, { body })));
+      for (const { item } of await pull.read(chunk, signal, { body })) items.push(item);
     } catch (error) {
       if (error instanceof PullOverLimit) return answer({ overLimit: true });
       // What was read is kept: the caller asks for the rest again.

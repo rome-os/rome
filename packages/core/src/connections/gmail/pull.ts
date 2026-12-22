@@ -20,6 +20,7 @@ import {
   type Pull,
   type PullAsk,
   type PullPage,
+  type PullRead,
   type PullRef,
   type PullSearch,
 } from "../pull.js";
@@ -39,6 +40,21 @@ const PLACES = {
   inbox: { q: "in:inbox", state: [] },
   elsewhere: { q: "-in:inbox -in:sent -in:drafts -in:chats", state: ["not-in-inbox"] },
 } as const;
+
+/** What Gmail's labels say of a mail's state. */
+const LABEL_STATES: Record<string, string> = {
+  CATEGORY_PROMOTIONS: "promotions",
+  CATEGORY_SOCIAL: "social",
+  CATEGORY_FORUMS: "forums",
+  CATEGORY_UPDATES: "updates",
+  SENT: "sent",
+  SPAM: "spam",
+  TRASH: "deleted",
+};
+const stateOf = (labelIds: string[]) => [
+  ...(labelIds.includes("INBOX") ? [] : ["not-in-inbox"]),
+  ...labelIds.flatMap((label) => LABEL_STATES[label] ?? []),
+];
 
 /** Everything a search looks through. Gmail leaves out spam and deleted mail by itself. */
 const KEPT = "-in:drafts -in:chats";
@@ -134,11 +150,7 @@ export function gmailPull(
     const { id = "", labelIds = [], internalDate } = message;
     if (!inWindow(Number(internalDate), find) || labelIds.some((label) => NOT_KEPT.includes(label)))
       return [];
-    const state = [
-      ...(labelIds.includes("INBOX") ? [] : ["not-in-inbox"]),
-      ...(labelIds.includes("SENT") ? ["sent"] : []),
-    ];
-    return [{ id, version: "1", state, item: itemOf(id, message, mine, false) }];
+    return [{ id, version: "1", state: stateOf(labelIds), item: itemOf(id, message, mine, false) }];
   };
 
   const search = async (
@@ -234,7 +246,7 @@ export function gmailPull(
       // All at once, so that another background read sees the whole of this one.
       usage.add(ids.length * (body ? FULL_MESSAGE_UNITS : MESSAGE_UNITS));
       const mine = (await me(signal)) ?? "";
-      const items: Item[] = [];
+      const found: PullRead[] = [];
       for (const id of ids) {
         const message = await get<Message>(
           `/messages/${encodeURIComponent(id)}`,
@@ -242,9 +254,11 @@ export function gmailPull(
           signal,
           true,
         );
-        if (message) items.push(itemOf(id, message, mine, body));
+        if (!message) continue;
+        const state = stateOf(message.labelIds ?? []);
+        found.push({ id, version: "1", state, item: itemOf(id, message, mine, body) });
       }
-      return items;
+      return found;
     },
 
     backgroundWaitMs: (count, { body = false } = {}) =>

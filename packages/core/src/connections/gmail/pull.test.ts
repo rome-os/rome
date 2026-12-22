@@ -59,7 +59,7 @@ describe("Gmail pull", () => {
     expect(next).toBe("elsewhere:p2");
   });
 
-  it("searches kept mail of any age, and tells sent and archived mail from the inbox", async () => {
+  it("searches kept mail of any age, and tells each mail's state by its labels", async () => {
     const { pull, request } = pullOf({
       "/messages": {
         data: { messages: ["d", "gone", "c", "b"].map((id) => ({ id })), nextPageToken: "p2" },
@@ -74,7 +74,7 @@ describe("Gmail pull", () => {
     expect(refs.map(({ id, state }) => [id, state])).toEqual([
       ["d", ["not-in-inbox"]],
       ["c", ["not-in-inbox", "sent"]],
-      ["b", []],
+      ["b", ["promotions"]],
     ]);
     expect(refs[0]?.item).toMatchObject({ id: "d", title: "Hello there" });
     expect(next).toBe("p2");
@@ -103,12 +103,17 @@ describe("Gmail pull", () => {
     expect(await pull.list({ find: { thread: "none" }, signal })).toEqual({ refs: [] });
   });
 
-  it("reads the same content whatever labels the mail carries now", async () => {
-    const inbox = pullOf({ "/messages/m1": { data: message() } });
-    const archived = pullOf({ "/messages/m1": { data: message({ labelIds: [] }) } });
-    const [item] = await inbox.pull.read(["m1"], signal);
-    expect(await archived.pull.read(["m1"], signal)).toEqual([item]);
-    expect(item).toEqual({
+  it("reads the labels a mail carries now as its state, apart from its content", async () => {
+    const read = async (labelIds: string[]) =>
+      (
+        await pullOf({ "/messages/m1": { data: message({ labelIds }) } }).pull.read(["m1"], signal)
+      )[0];
+    const mail = await read(["INBOX", "UNREAD", "CATEGORY_PROMOTIONS"]);
+    expect(mail).toMatchObject({ id: "m1", version: "1", state: ["promotions"] });
+    const later = await read(["TRASH", "SPAM", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"]);
+    expect(later?.state).toEqual(["not-in-inbox", "deleted", "spam", "social", "forums"]);
+    expect(later?.item).toEqual(mail?.item);
+    expect(mail?.item).toEqual({
       id: "m1",
       version: "1",
       at: 1000,
@@ -127,9 +132,9 @@ describe("Gmail pull", () => {
 
   it("reads the full text only when asked, and leaves out deleted mail", async () => {
     const { pull, request } = pullOf({ "/messages/m1": { data: message() }, "/messages/m2": 404 });
-    const items = await pull.read(["m2", "m1"], signal, { body: true });
-    expect(items).toHaveLength(1);
-    expect(items[0]?.body).toEqual({ text: "full text", truncated: false, attachments: [] });
+    const mails = await pull.read(["m2", "m1"], signal, { body: true });
+    expect(mails).toHaveLength(1);
+    expect(mails[0]?.item.body).toEqual({ text: "full text", truncated: false, attachments: [] });
     expect(request.mock.calls.at(-1)?.[1]).toEqual({ format: "full" });
   });
 

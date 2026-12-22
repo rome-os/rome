@@ -5,8 +5,7 @@ import { join } from "node:path";
 import * as memory from "../../profile-memory.js";
 import { registerAgentNameAction } from "../../app-host/agent-name-action.js";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
-import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
-import { OUTLOOK_WATCHES_KEY } from "../../connections/outlook/watch.js";
+import { OLD_MAIL_WATCH_KEYS } from "../../db/repositories/mail-watches.js";
 import { COMMIT_CREDIT_KEY } from "../../commit-credit/choices.js";
 import { Hono } from "hono";
 import { settingsRoutes } from "./settings.js";
@@ -396,41 +395,18 @@ describe("Settings API", () => {
     expect(await deps.settingsRepo.get(SPEECH_SESSIONS_SETTING_KEY)).toEqual(stored);
   });
 
-  it("keeps the Gmail watch and its deposit secret out of the generic read and write", async () => {
-    const stored = [
-      {
-        emailAddress: "mei@example.com",
-        depositUrl: "https://relay.test/h/m",
-        depositSecret: "gmail-secret",
-      },
-    ];
-    await deps.settingsRepo.set(GMAIL_WATCHES_KEY, stored);
-    const read = await (await app.request("/settings")).text();
-    expect(read).not.toContain(GMAIL_WATCHES_KEY);
-    expect(read).not.toContain("gmail-secret");
+  it("keeps the mail watches' former settings and their secrets out of the generic read and write", async () => {
+    for (const key of Object.values(OLD_MAIL_WATCH_KEYS)) {
+      const stored = [{ emailAddress: "mei@example.com", depositSecret: "mail-secret" }];
+      await deps.settingsRepo.set(key, stored);
+      const read = await (await app.request("/settings")).text();
+      expect(read).not.toContain(key);
+      expect(read).not.toContain("mail-secret");
 
-    const res = await putSettings(app, { [GMAIL_WATCHES_KEY]: [] });
-    expect(res.status).toBe(400);
-    expect(await deps.settingsRepo.get(GMAIL_WATCHES_KEY)).toEqual(stored);
-  });
-
-  it("keeps the Outlook watch and its deposit secret out of the generic read and write", async () => {
-    const stored = [
-      {
-        mailboxId: "6f0e4a2b-8c1d-4e5f-9a0b-1c2d3e4f5a6b",
-        emailAddress: "mei@contoso.com",
-        depositUrl: "https://relay.test/h/m",
-        depositSecret: "outlook-secret",
-      },
-    ];
-    await deps.settingsRepo.set(OUTLOOK_WATCHES_KEY, stored);
-    const read = await (await app.request("/settings")).text();
-    expect(read).not.toContain(OUTLOOK_WATCHES_KEY);
-    expect(read).not.toContain("outlook-secret");
-
-    const res = await putSettings(app, { [OUTLOOK_WATCHES_KEY]: [] });
-    expect(res.status).toBe(400);
-    expect(await deps.settingsRepo.get(OUTLOOK_WATCHES_KEY)).toEqual(stored);
+      const res = await putSettings(app, { [key]: [] });
+      expect(res.status).toBe(400);
+      expect(await deps.settingsRepo.get(key)).toEqual(stored);
+    }
   });
 
   it("keeps the team's commit credit choices out of the generic read and write", async () => {

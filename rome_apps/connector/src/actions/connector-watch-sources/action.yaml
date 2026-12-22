@@ -5,17 +5,12 @@ description: |
   Concierge. `services`: the Composio services, read from the same catalog
   and account list as Settings → Connections (state working, broken when its
   access expired, or null; and, when not working, the call that starts
-  connecting it). `watch`: for each service this app can watch, its status
-  (ready, not_connected, no_relay, error) with a reason saying what is
-  missing, the account events concern, the target format, the kinds of
-  event in guardian-readable words with the raw events behind each, the
-  options that tune them, and `undelivered`: the kinds whose subscription at
-  the source is missing, with what to do. `retires`: the sources no one may
-  follow any more, each with its label; a follower ends their follows.
-  Reads only; changes nothing.
+  connecting it). `watch` is empty: nothing here can be followed. `retires`:
+  the sources no one may follow any more, each with its label; a follower ends
+  their follows. Also publishes stored events that are still owed to the bus.
 entry: ./index.ts
 visibility: explicit
 complexity: simple
 speed: moderate
 reliability: medium
-sideEffects: read-only
+sideEffects: write

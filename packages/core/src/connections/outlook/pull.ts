@@ -12,7 +12,14 @@ import {
   searchTerms,
   summaryOf,
 } from "../mail-item.js";
-import { PullFailed, PullOverLimit, type Item, type Pull, type PullSearch } from "../pull.js";
+import {
+  PullFailed,
+  PullOverLimit,
+  type Item,
+  type Pull,
+  type PullRead,
+  type PullSearch,
+} from "../pull.js";
 import type { OutlookResponse } from "./api.js";
 
 const BASE = "/v1.0/me";
@@ -34,8 +41,8 @@ const SELECT = [
   "inferenceClassification",
   "internetMessageHeaders",
 ].join(",");
-/** Folders whose mail nobody kept. */
-const NOT_KEPT = ["deleteditems", "junkemail"];
+/** What a folder says of its mail's state. */
+const FOLDER_STATES = { sentitems: "sent", deleteditems: "deleted", junkemail: "spam" };
 /** Graph ends a `$search` here, without a word:
  *  https://learn.microsoft.com/en-us/graph/search-query-parameter */
 const SEARCH_MAX = 1000;
@@ -158,28 +165,45 @@ export function outlookPull(
   const me = async (signal: AbortSignal) =>
     (address ??= senderAddress(await get("", {}, signal))) ?? "";
   // A folder's id never changes. One the mailbox lacks has none.
-  let folders: { inbox: string; sent?: string; notKept: (string | undefined)[] } | undefined;
+  let folders: { inbox: string; states: Map<string, string> } | undefined;
   const readFolders = async (signal: AbortSignal) => {
     const idOf = async (name: string) =>
       (await get<{ id: string }>(`/mailFolders/${name}`, { $select: "id" }, signal))?.id;
     // Graph takes four requests at a time from a mailbox, so these go in turn.
     const inbox = await idOf("inbox");
     if (!inbox) throw new PullFailed("Outlook", 404);
-    const sent = await idOf("sentitems");
-    const notKept: (string | undefined)[] = [];
-    for (const name of NOT_KEPT) notKept.push(await idOf(name));
-    return { inbox, sent, notKept };
+    const states = new Map<string, string>();
+    for (const [name, state] of Object.entries(FOLDER_STATES)) {
+      const id = await idOf(name);
+      if (id) states.set(id, state);
+    }
+    return { inbox, states };
+  };
+  const readOf = async (
+    signal: AbortSignal,
+  ): Promise<(message: Message, body: boolean) => PullRead> => {
+    const mine = await me(signal);
+    const { inbox, states } = (folders ??= await readFolders(signal));
+    return (message, body) => {
+      const { id, parentFolderId = "", inferenceClassification } = message;
+      const state = [
+        ...(parentFolderId === inbox ? [] : ["not-in-inbox"]),
+        ...(states.has(parentFolderId) ? [states.get(parentFolderId)!] : []),
+        // Outlook's Focused Inbox put it under Other.
+        ...(inferenceClassification === "other" ? ["not-focused"] : []),
+      ];
+      return { id, version: "1", state, item: itemOf(message, mine, body) };
+    };
   };
 
   return {
     async list(ask) {
       const { limit = PAGE, cursor, signal } = ask;
-      const mine = await me(signal);
-      const { inbox, sent, notKept } = (folders ??= await readFolders(signal));
-      const listed = ({ isDraft, parentFolderId, receivedDateTime }: Message) =>
-        !isDraft &&
-        !notKept.includes(parentFolderId) &&
-        (ask.find ? inWindow(Date.parse(receivedDateTime), ask.find) : parentFolderId !== sent);
+      const toRead = await readOf(signal);
+      const listed = ({ state, item }: PullRead) =>
+        !state.includes("deleted") &&
+        !state.includes("spam") &&
+        (ask.find ? inWindow(item.at, ask.find) : !state.includes("sent"));
       // The cursor is Graph's own, with how many matches the pages before it held.
       const rest = new URLSearchParams(cursor);
       const before = Number(rest.get("seen"));
@@ -203,34 +227,27 @@ export function outlookPull(
       next?.set("seen", String(seen));
       const searched = ask.find?.words || ask.find?.from;
       return {
-        refs: (page.value ?? []).filter(listed).map((message) => ({
-          id: message.id,
-          version: "1",
-          state: [
-            ...(message.parentFolderId === inbox ? [] : ["not-in-inbox"]),
-            ...(sent && message.parentFolderId === sent ? ["sent"] : []),
-            // Outlook's Focused Inbox put it under Other.
-            ...(message.inferenceClassification === "other" ? ["not-focused"] : []),
-          ],
-          item: itemOf(message, mine, false),
-        })),
+        refs: (page.value ?? [])
+          .filter(({ isDraft }) => !isDraft)
+          .map((message) => toRead(message, false))
+          .filter(listed),
         ...(next ? { next: next.toString() } : {}),
         ...(searched && !next && seen >= SEARCH_MAX ? { cutOff: true } : {}),
       };
     },
 
     async read(ids, signal, { body = false } = {}) {
-      const mine = await me(signal);
-      const items: Item[] = [];
+      const toRead = await readOf(signal);
+      const found: PullRead[] = [];
       for (const id of ids) {
         const message = await get<Message>(
           `/messages/${encodeURIComponent(id)}`,
           { $select: body ? `${SELECT},body` : SELECT },
           signal,
         );
-        if (message && !message.isDraft) items.push(itemOf(message, mine, body));
+        if (message && !message.isDraft) found.push(toRead(message, body));
       }
-      return items;
+      return found;
     },
   };
 }

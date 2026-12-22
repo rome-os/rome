@@ -1,204 +1,99 @@
-// Collects every connected mailbox: takes each mail event, reads the mail
-// through its connection, stores its metadata, and hands it on to whoever
-// tells people about mail. Contract: docs/architecture/source-records.md.
+// Collects every connected mailbox: takes each new mail's event, reads the mail
+// through its connection, stores its metadata, and hands it on to Following.
+// Contract: docs/architecture/source-records.md.
 
+import type { Following } from "../concierge/following.js";
+import { MAIL_TOPICS } from "../connections/mail-watch.js";
+import { type Connections, pullOf } from "../connections/pull-actions.js";
 import {
-  type ActionOutcome,
-  failure,
-  type SourcesRead,
-  type WatchSource,
-  type WatchSources,
-} from "../concierge/watch-sources.js";
-import type { SettingsRepository } from "../db/repositories/settings.js";
+  sourceRecordKey,
+  type SourceRecordsRepository,
+} from "../db/repositories/source-records.js";
 import type { DeliveryAnswer } from "../events/deliveries.js";
 import type { Event } from "../events/events.js";
 import { createLogger } from "../logger.js";
-import type { MailSubscriptions } from "./mail-subscriptions.js";
 
 const log = createLogger("mail-collector");
 
-/**
- * The mail event types read from the sources so far, kept so that mail
- * published after a restart, before the sources are read again, is taken.
- */
-export const MAIL_TOPICS_SETTING_KEY = "mailCollectionTopics";
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/** A mail as its connection put it in the common shape. */
-export type CollectedMail = Record<string, unknown>;
+const READ_MS = 30_000;
+/** Mail nobody kept by the time it is read. */
+const NOT_KEPT = ["spam", "deleted"];
 
 export interface MailCollectorDeps {
-  sources: WatchSources;
-  /** Each mail event is owed to the mail subscription until this collector takes it. */
-  subscriptions: Pick<MailSubscriptions, "register" | "add" | "retryNow">;
-  /** The mail event types kept under {@link MAIL_TOPICS_SETTING_KEY} before this boot. */
-  topics: readonly string[];
-  /**
-   * Stores a mail's metadata and answers its record key, or null when the
-   * mail was published before its connection was made: an earlier connection's,
-   * whose records went when it was disconnected.
-   */
-  store(source: string, account: string, mail: CollectedMail, publishedAt?: Date): string | null;
+  connections: Connections;
+  records: Pick<SourceRecordsRepository, "put">;
   /** Hands on a stored mail. When it throws, the mail is delivered, stored and handed on again. */
-  hand(
-    source: WatchSource,
-    account: string,
-    mail: CollectedMail,
-    recordKey: string,
-  ): Promise<void> | void;
-  settings: Pick<SettingsRepository, "set">;
+  send: Following["send"];
 }
 
-export interface MailCollector {
-  /** Whether this source is a mailbox it collects. */
-  collects(source: WatchSource): boolean;
-  /**
-   * Subscribes every mailbox connected in `read` again, which also reads the
-   * mail a lost announcement missed, and asks for the mail that waits.
-   */
-  restore(read: SourcesRead): Promise<void>;
-}
-
-export function startMailCollector(deps: MailCollectorDeps): MailCollector {
-  const { sources } = deps;
-
-  /** A mailbox source Rome collects: one a provider shipped with Rome declares for collection. */
-  const collects = (source: WatchSource) =>
-    source.provider.firstParty === true && source.collection === "mail";
-  /**
-   * The event types of mail sources. They only grow: a provider that fails to
-   * answer lists no sources, and mail published meanwhile must still be taken.
-   */
-  const mailTopics = new Set(deps.topics);
-  const learnMailTopics = (watch: WatchSource[]) => {
-    const before = mailTopics.size;
-    for (const source of watch.filter(collects)) {
-      for (const kind of source.kinds) {
-        for (const trigger of kind.triggers) {
-          try {
-            deps.subscriptions.add(trigger.eventName);
-            mailTopics.add(trigger.eventName);
-          } catch (error) {
-            // A watch can advance its cursor on startup. Keep this source
-            // visible but prevent catch-up until a fresh read subscribes it.
-            if (source.status === "ready") {
-              source.status = "error";
-              source.statusReason = "Mail collection could not subscribe to all events.";
-            }
-            log.warn("could not subscribe to mail topic", {
-              topic: trigger.eventName,
-              error: messageOf(error),
-            });
-          }
-        }
-      }
-    }
-    if (mailTopics.size === before) return;
-    void deps.settings
-      .set(MAIL_TOPICS_SETTING_KEY, [...mailTopics])
-      .catch((error: unknown) =>
-        log.warn("mail event types not kept", { error: messageOf(error) }),
-      );
+/**
+ * Collects the mail that `event` names. Taken only once it is stored and handed
+ * on. A failure throws, and the event is delivered again later.
+ */
+export async function collectMail(
+  { connections, records, send }: MailCollectorDeps,
+  event: Event,
+): Promise<DeliveryAnswer> {
+  const kind = event.topic === MAIL_TOPICS.google ? "google" : "microsoft";
+  const { messageId, emailAddress } = event.data;
+  if (typeof messageId !== "string" || typeof emailAddress !== "string" || !emailAddress.trim())
+    return "rejected";
+  const account = emailAddress.trim().toLowerCase();
+  const connection = connections.all().find((c) => c.connectionKind === kind && c.state());
+  // The mail waits, and a connection that is made or fixed asks for it again.
+  if (!connection) return "not_yet";
+  const notCollected = (reason: string): DeliveryAnswer => {
+    log.info("mail not collected", { kind, reason });
+    return "rejected";
   };
-  sources.inspect(learnMailTopics);
-
-  /** The mailbox a mail event names, in lower case. */
-  const mailboxOf = (event: Event) =>
-    typeof event.data.emailAddress === "string" ? event.data.emailAddress.toLowerCase() : "";
-  /** A mailbox that must be connected or reconnected, in the words core's mail reads use. */
-  const NEEDS_CONNECTION = /\b[a-z_]+_(not_connected|connection_broken):/;
-
-  /**
-   * Collects one mail: the connection normalizes it, its metadata is stored,
-   * then it is handed on. Taken only once both are done; a failure
-   * throws, and the event is delivered again later.
-   */
-  const collectMailEvent = async (event: Event): Promise<DeliveryAnswer> => {
-    const readsIt = (s: WatchSource) =>
-      collects(s) && s.kinds.some((k) => k.triggers.some((t) => t.eventName === event.topic));
-    const read = async (fresh: boolean) => (await sources.read(fresh, true)).watch.find(readsIt);
-    const source = (await read(false)) ?? (await read(true));
-    // Also when the provider did not answer: the event waits for it.
-    if (!source) throw new Error(`No mail source reads ${event.topic} now`);
-    // Not connected: the mail waits without reading anything, and a
-    // connection change asks again (`restore`).
-    if (source.status === "not_connected") return "not_yet";
-    const account = source.account ?? mailboxOf(event);
-    if (!account) return source.status === "ready" ? "rejected" : "not_yet";
-    // A read that fails throws out of the connection's action, or answers an error.
-    const outcome = await sources
-      .run(
-        source.provider,
-        "normalize",
-        {
-          source: source.source,
-          eventName: event.topic,
-          payload: event.data,
-          account,
-          kinds: source.kinds.map((k) => k.kind),
-        },
-        // Delivered outside any action, one message per topic at a time, so it may wait for a worker.
-        { omitFromRecord: ["payload"], whenWorkersBusy: "queue" },
-      )
-      .catch((error: unknown): ActionOutcome => ({ status: "error", error: messageOf(error) }));
-    if (outcome.status !== "ok") {
-      const error = failure(source.provider.actions.normalize, outcome);
-      // The mailbox's mail waits until it is connected again, without counting a failure.
-      if (NEEDS_CONNECTION.test(error)) {
-        log.info("mail waits for its connection", { source: source.source });
-        return "not_yet";
-      }
-      throw new Error(error);
-    }
-    const normalized = outcome.data as
-      | { keep: false; reason: string }
-      | { keep: true; event: CollectedMail }
-      | undefined;
-    if (!normalized?.keep) {
-      log.info("mail not collected", {
-        source: source.source,
-        reason: normalized?.reason ?? "dropped",
-      });
-      return "rejected";
-    }
-    const recordKey = deps.store(source.source, account, normalized.event, event.publishedAt);
-    if (recordKey === null) {
-      log.info("mail of an earlier connection not collected", { source: source.source });
-      return "rejected";
-    }
-    await deps.hand(source, account, normalized.event, recordKey);
-    return "taken";
-  };
-  deps.subscriptions.register(collectMailEvent);
-
-  const restore = async ({ watch }: SourcesRead) => {
-    // Mail owed while a connection was broken is asked for again now.
-    deps.subscriptions.retryNow();
-    for (const source of watch.filter(collects)) {
-      if (source.status !== "ready" || !source.account) continue;
-      const kinds = source.kinds.map((k) => k.kind);
-      try {
-        const outcome = await sources.run(
-          source.provider,
-          "ensure",
-          {
-            source: source.source,
-            target: source.account,
-            kinds,
-            dryRun: false,
-          },
-          { whenWorkersBusy: "queue" },
-        );
-        if (outcome.status !== "ok")
-          throw new Error(failure(source.provider.actions.ensure, outcome));
-        sources.markArmed(source, kinds);
-      } catch (error) {
-        log.warn("mail collection not restored", {
-          source: source.source,
-          error: messageOf(error),
-        });
-      }
-    }
-  };
-  return { collects, restore };
+  // An earlier connection's mail, whose records went when it was disconnected.
+  if (connection.createdAt > event.publishedAt) return notCollected("of an earlier connection");
+  const pull = await pullOf(connections, connection.id);
+  if (!pull) return "not_yet";
+  let mail;
+  try {
+    [mail] = await pull.read([messageId], AbortSignal.timeout(READ_MS));
+  } catch (error) {
+    // Found broken by this read: it waits as above, without counting a failure.
+    if (connection.state() !== "working") return "not_yet";
+    throw error;
+  }
+  if (!mail) return notCollected("gone");
+  const { id, state, item } = mail;
+  if (state.some((is) => NOT_KEPT.includes(is))) return notCollected("spam or deleted");
+  const { at, title, summary, url } = item;
+  const { from, thread, byYou = false, addressedTo = "other" } = item.hints;
+  const labels = [...state, ...item.hints.labels];
+  records.put({
+    source: kind,
+    account,
+    connectionId: connection.id,
+    messageId: id,
+    threadId: thread ?? null,
+    actorName: from ?? "",
+    subject: title,
+    excerpt: summary,
+    url: url ?? null,
+    byYou,
+    addressedTo,
+    labels,
+    occurredAt: new Date(at || event.publishedAt),
+  });
+  await send(kind, [
+    {
+      id: `${kind}:${account}:${id}`,
+      kind: "New mail",
+      ...(title ? { title } : {}),
+      ...(summary ? { summary } : {}),
+      url,
+      from,
+      target: account,
+      account,
+      addressedTo,
+      byYou,
+      labels,
+      recordKey: sourceRecordKey(connection.id, id),
+    },
+  ]);
+  return "taken";
 }

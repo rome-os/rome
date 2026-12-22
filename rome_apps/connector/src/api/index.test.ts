@@ -383,43 +383,6 @@ describe("connector API GitHub webhook outbox", () => {
     sqlite.close();
   });
 
-  it("checks a request on Google's or Microsoft's path as that service's, whatever its headers", async () => {
-    const { db, sqlite } = migratedDb();
-    const ctx = {
-      db,
-      repositories: { settings: { get: async () => null, set: async () => {} } },
-      runAction: rs.fn(async () => ({ status: "ok" })),
-      log: { debug: rs.fn(), warn: rs.fn(), error: rs.fn(), info: rs.fn() },
-    } as unknown as RomeAppContext;
-    const api = createApiHandler(ctx);
-    const unsigned = (service: string, headers: Record<string, string> = {}) =>
-      ({
-        path: ["webhook", service],
-        method: "POST",
-        headers: { host: "rome.test", ...headers },
-        body: new TextEncoder().encode("{}"),
-      }) as unknown as RomeAppApiRequest;
-
-    // Each refused by its own service's signature check.
-    expect((await api.handle(unsigned("google"))).status).toBe(401);
-    expect((await api.handle(unsigned("microsoft"))).status).toBe(401);
-    // Nor taken by another service's check its headers name.
-    expect(
-      (await api.handle(unsigned("google", { "x-rome-mail-source": "agentmail" }))).status,
-    ).toBe(401);
-    expect((await api.handle(unsigned("microsoft", { "x-rome-google": "1" }))).status).toBe(401);
-    expect(ctx.runAction).not.toHaveBeenCalled();
-    // Each was checked by its own service.
-    const checks = (ctx.log.warn as ReturnType<typeof rs.fn>).mock.calls.map((call) => call[0]);
-    expect(checks).toEqual([
-      "google deposit signature failed",
-      "microsoft deposit signature failed",
-      "google deposit signature failed",
-      "microsoft deposit signature failed",
-    ]);
-    sqlite.close();
-  });
-
   it("retries an event left unpublished on a delivery after its backoff", async () => {
     const { db, sqlite } = migratedDb();
     const runAction = rs
