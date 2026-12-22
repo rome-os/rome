@@ -10,7 +10,7 @@
 //      leaves the inbox grant and the connection as they were.
 
 import { Effect } from "effect";
-import { driven, type DrivenTalker } from "../../test-fixtures.js";
+import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChannelMessage } from "@rome-os/app-runtime";
 import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
@@ -179,20 +179,8 @@ function buildTalker(
   ingest: (rawBody: string, signature: string) => Promise<EmailInboundResult>;
 } {
   const desc = makeEmailDescriptor(makeDeps(provider, depsOverride));
-  let ingress: ((input: unknown) => Promise<unknown>) | undefined;
-  const talker = driven(
-    desc.capabilities.talker!.build(validCred(material), {
-      connectionId: "email-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: (handler) => {
-        ingress = handler;
-        return () => {
-          ingress = undefined;
-        };
-      },
-    }),
-  );
+  const { kit, ingress } = fakeKit();
+  const talker = driven(desc.capabilities.talker!.build(validCred(material), kit));
   const faults: StreamFault[] = [];
   return {
     talker,
@@ -203,7 +191,7 @@ function buildTalker(
         (err) => faults.push(err),
       ),
     ingest: async (rawBody, signature) =>
-      (ingress?.({ rawBody, signature }) ??
+      (ingress()?.({ rawBody, signature }) ??
         Promise.reject(new Error("ingress unavailable"))) as Promise<EmailInboundResult>,
   };
 }
@@ -271,18 +259,8 @@ describe("email Talker fault mapping", () => {
   it("delivers inbound messages through ingestInbound into deliver()", async () => {
     const provider = makeProvider();
     const desc = makeEmailDescriptor(makeDeps(provider));
-    let ingress: ((input: unknown) => Promise<unknown>) | undefined;
-    const talker = driven(
-      desc.capabilities.talker!.build(validCred(), {
-        connectionId: "email-test",
-        privateState: { load: async () => null, save: async () => {} },
-        registerMailboxReader: () => () => {},
-        registerIngress: (handler) => {
-          ingress = handler;
-          return () => {};
-        },
-      }),
-    );
+    const { kit, ingress } = fakeKit();
+    const talker = driven(desc.capabilities.talker!.build(validCred(), kit));
     const received: ChannelMessage[] = [];
     talker.start(
       (msg) => void received.push(channelMessageOf(msg, "email")),
@@ -290,7 +268,7 @@ describe("email Talker fault mapping", () => {
     );
 
     const raw = JSON.stringify(buildEvent());
-    await ingress?.({ rawBody: raw, signature: sign(raw) });
+    await ingress()?.({ rawBody: raw, signature: sign(raw) });
 
     expect(received).toHaveLength(1);
     expect(received[0].text).toBe("hello from the full body");
@@ -327,18 +305,8 @@ function buildDeliveringTalker(provider: MailProvider): {
   ingest: (event: RomeMailEvent) => Promise<unknown>;
 } {
   const desc = makeEmailDescriptor(makeDeps(provider));
-  let ingress: ((input: unknown) => Promise<unknown>) | undefined;
-  const talker = driven(
-    desc.capabilities.talker!.build(validCred(), {
-      connectionId: "email-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: (handler) => {
-        ingress = handler;
-        return () => {};
-      },
-    }),
-  );
+  const { kit, ingress } = fakeKit();
+  const talker = driven(desc.capabilities.talker!.build(validCred(), kit));
   const delivered: ChannelMessage[] = [];
   talker.start(
     (msg) => void delivered.push(channelMessageOf(msg, "email")),
@@ -349,7 +317,7 @@ function buildDeliveringTalker(provider: MailProvider): {
     delivered,
     ingest: async (event) => {
       const rawBody = JSON.stringify(event);
-      return ingress?.({ rawBody, signature: sign(rawBody) });
+      return ingress()?.({ rawBody, signature: sign(rawBody) });
     },
   };
 }

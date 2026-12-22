@@ -3,6 +3,8 @@
 // `setup(interact, ctx)` coroutine and observing the poll-able state. No test
 // reaches into the pump's internals.
 
+import { promised } from "../promised.js";
+import { Effect } from "effect";
 import { describe, expect, it, rs } from "@rstest/core";
 import { SetupSession } from "./session.js";
 import type { SetupGrant, SetupFn } from "./types.js";
@@ -26,10 +28,11 @@ function deferred<T>(): {
 
 describe("SetupSession", () => {
   it("suspends at prompt, exposing the awaiting-input form", async () => {
-    const fn: SetupFn = async (interact) => {
-      await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-      return { credential: CRED };
-    };
+    const fn: SetupFn = (interact) =>
+      Effect.gen(function* () {
+        yield* interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
+        return { credential: CRED };
+      });
     const session = new SetupSession({ fn, commit: async () => {} });
     await session.started();
     expect(session.state).toEqual({
@@ -41,13 +44,14 @@ describe("SetupSession", () => {
 
   it("resumes the coroutine with the guardian's answers on provideInput", async () => {
     const seen: Record<string, string>[] = [];
-    const fn: SetupFn = async (interact) => {
-      const answers = await interact.prompt({
-        fields: [{ name: "token", label: "Token", secret: true }],
+    const fn: SetupFn = (interact) =>
+      Effect.gen(function* () {
+        const answers = yield* interact.prompt({
+          fields: [{ name: "token", label: "Token", secret: true }],
+        });
+        seen.push(answers);
+        return { credential: CRED };
       });
-      seen.push(answers);
-      return { credential: CRED };
-    };
     const commit = rs.fn(async () => {});
     const session = new SetupSession({ fn, commit });
     await session.started();
@@ -58,18 +62,19 @@ describe("SetupSession", () => {
   });
 
   it("re-prompts with a validation error, carrying the error on the state", async () => {
-    const fn: SetupFn = async (interact) => {
-      let error: string | undefined;
-      for (;;) {
-        const { token } = await interact.prompt({
-          fields: [{ name: "token", label: "Token", secret: true }],
-          ...(error ? { error } : {}),
-        });
-        if (token === "good") break;
-        error = "That token was rejected.";
-      }
-      return { credential: CRED };
-    };
+    const fn: SetupFn = (interact) =>
+      Effect.gen(function* () {
+        let error: string | undefined;
+        for (;;) {
+          const { token } = yield* interact.prompt({
+            fields: [{ name: "token", label: "Token", secret: true }],
+            ...(error ? { error } : {}),
+          });
+          if (token === "good") break;
+          error = "That token was rejected.";
+        }
+        return { credential: CRED };
+      });
     const session = new SetupSession({ fn, commit: async () => {} });
     await session.started();
 
@@ -88,12 +93,16 @@ describe("SetupSession", () => {
 
   it("presents a shown view non-blocking, then keeps presenting it during a ctx.step wait", async () => {
     const gate = deferred<void>();
-    const fn: SetupFn = async (interact, ctx) => {
-      await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-      interact.show({ title: "Verify", body: ["Message the bot"], progress: true });
-      await ctx.step("guardian-link", () => gate.promise);
-      return { credential: CRED };
-    };
+    const fn: SetupFn = (interact, ctx) =>
+      Effect.gen(function* () {
+        yield* interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
+        interact.show({ title: "Verify", body: ["Message the bot"], progress: true });
+        yield* ctx.step(
+          "guardian-link",
+          promised(() => gate.promise),
+        );
+        return { credential: CRED };
+      });
     const session = new SetupSession({ fn, commit: async () => {} });
     await session.started();
     const outcome = await session.provideInput({ token: "abc" });
@@ -116,10 +125,11 @@ describe("SetupSession", () => {
       connectedBy: { id: "guardian-123" },
       summary: { title: "Connected" },
     };
-    const fn: SetupFn = async (interact) => {
-      await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-      return grant;
-    };
+    const fn: SetupFn = (interact) =>
+      Effect.gen(function* () {
+        yield* interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
+        return grant;
+      });
     const session = new SetupSession({ fn, commit });
 
     await session.started();
@@ -142,15 +152,19 @@ describe("SetupSession", () => {
     const commit = rs.fn(async () => {});
     let stepSignal: AbortSignal | undefined;
     const neverResolves = deferred<void>();
-    const fn: SetupFn = async (interact, ctx) => {
-      await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-      // Takes its signal through a rest parameter, so the step has length 0.
-      await ctx.step("guardian-link", (...[signal]) => {
-        stepSignal = signal;
-        return neverResolves.promise; // ignores the signal on purpose
+    const fn: SetupFn = (interact, ctx) =>
+      Effect.gen(function* () {
+        yield* interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
+        // Takes its signal through a rest parameter, so the step has length 0.
+        yield* ctx.step(
+          "guardian-link",
+          promised((...[signal]) => {
+            stepSignal = signal;
+            return neverResolves.promise; // ignores the signal on purpose
+          }),
+        );
+        return { credential: CRED };
       });
-      return { credential: CRED };
-    };
     const session = new SetupSession({ fn, commit });
     await session.started();
     await session.provideInput({ token: "abc" });
@@ -163,44 +177,45 @@ describe("SetupSession", () => {
     expect(stepSignal?.aborted).toBe(true);
   });
 
-  it("aborts the setup's signal on a cancel that lands while its commit runs", async () => {
-    let setupSignal: AbortSignal | undefined;
-    const committing = deferred<void>();
+  it("aborts the commit's signal on a cancel that lands while it runs", async () => {
+    let commitSignal: AbortSignal | undefined;
     const commitStarted = deferred<void>();
-    const fn: SetupFn = async (_interact, ctx) => {
-      setupSignal = ctx.signal;
-      return { credential: CRED };
-    };
     const session = new SetupSession({
-      fn,
-      commit: async () => {
+      fn: () => Effect.succeed({ credential: CRED }),
+      commit: async (_grant, signal) => {
+        commitSignal = signal;
         commitStarted.resolve();
-        await committing.promise;
+        await new Promise<never>(() => {});
       },
     });
     await commitStarted.promise;
     await session.cancel();
     expect(session.state).toEqual({ status: "cancelled" });
-    expect(setupSignal?.aborted).toBe(true);
+    expect(commitSignal?.aborted).toBe(true);
   });
 
   it("fails the setup with a step's own error when its fn throws before it returns", async () => {
-    const fn: SetupFn = async (_interact, ctx) => {
-      await ctx.step("webhook", () => {
-        throw new Error("bad URL");
+    const fn: SetupFn = (_interact, ctx) =>
+      Effect.gen(function* () {
+        yield* ctx.step(
+          "webhook",
+          promised(() => {
+            throw new Error("bad URL");
+          }),
+        );
+        return { credential: CRED };
       });
-      return { credential: CRED };
-    };
     const session = new SetupSession({ fn, commit: async () => {} });
     await rs.waitFor(() => expect(session.state).toEqual({ status: "failed", reason: "bad URL" }));
   });
 
   it("cancels a coroutine suspended at prompt, running no commit", async () => {
     const commit = rs.fn(async () => {});
-    const fn: SetupFn = async (interact) => {
-      await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-      return { credential: CRED };
-    };
+    const fn: SetupFn = (interact) =>
+      Effect.gen(function* () {
+        yield* interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
+        return { credential: CRED };
+      });
     const session = new SetupSession({ fn, commit });
     await session.started();
     const state = await session.cancel();
@@ -209,10 +224,11 @@ describe("SetupSession", () => {
   });
 
   it("rejects input when not awaiting input (late/double delivery)", async () => {
-    const fn: SetupFn = async (interact) => {
-      await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-      return { credential: CRED };
-    };
+    const fn: SetupFn = (interact) =>
+      Effect.gen(function* () {
+        yield* interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
+        return { credential: CRED };
+      });
     const session = new SetupSession({ fn, commit: async () => {} });
     await session.started();
     await session.provideInput({ token: "abc" }); // consumes the only prompt
@@ -225,10 +241,11 @@ describe("SetupSession", () => {
     const commit = rs.fn(async () => {
       throw new Error("ledger write failed");
     });
-    const fn: SetupFn = async (interact) => {
-      await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-      return { credential: CRED };
-    };
+    const fn: SetupFn = (interact) =>
+      Effect.gen(function* () {
+        yield* interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
+        return { credential: CRED };
+      });
     const session = new SetupSession({ fn, commit });
     await session.started();
     const outcome = await session.provideInput({ token: "abc" });
@@ -237,11 +254,12 @@ describe("SetupSession", () => {
 
   it("suspends at redirect and resumes with the return-leg payload", async () => {
     const seen: Record<string, string>[] = [];
-    const fn: SetupFn = async (interact) => {
-      const payload = await interact.redirect("https://example.com/oauth");
-      seen.push(payload);
-      return { credential: CRED };
-    };
+    const fn: SetupFn = (interact) =>
+      Effect.gen(function* () {
+        const payload = yield* interact.redirect("https://example.com/oauth");
+        seen.push(payload);
+        return { credential: CRED };
+      });
     const session = new SetupSession({ fn, commit: async () => {} });
     await session.started();
     expect(session.state).toEqual({
@@ -251,5 +269,31 @@ describe("SetupSession", () => {
     const outcome = await session.provideReturn({ code: "xyz" });
     expect(outcome.accepted).toBe(true);
     expect(seen).toEqual([{ code: "xyz" }]);
+  });
+
+  it("lets go of what the setup holds once its grant is written", async () => {
+    const seen: string[] = [];
+    const session = new SetupSession({
+      fn: () =>
+        Effect.acquireRelease(Effect.void, () => Effect.sync(() => seen.push("let go"))).pipe(
+          Effect.as({ credential: CRED }),
+        ),
+      commit: async () => void seen.push("written"),
+    });
+    await session.started();
+    await rs.waitFor(() => expect(seen).toEqual(["written", "let go"]));
+  });
+
+  it("ends at once on a cancel, however long the setup takes to let go", async () => {
+    const session = new SetupSession({
+      fn: (interact) =>
+        Effect.acquireRelease(Effect.void, () => Effect.never).pipe(
+          Effect.andThen(interact.prompt({ fields: [] })),
+          Effect.as({ credential: CRED }),
+        ),
+      commit: async () => {},
+    });
+    await session.started();
+    expect(await session.cancel()).toEqual({ status: "cancelled" });
   });
 });

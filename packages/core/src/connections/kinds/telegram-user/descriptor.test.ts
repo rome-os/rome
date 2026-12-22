@@ -17,7 +17,7 @@
 
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { driven, type DrivenTalker } from "../../test-fixtures.js";
+import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId, OutgoingMessage, ChannelMessage } from "@rome-os/app-runtime";
 import { createTestDb } from "../../../test/db.js";
 import { installTestClock } from "../../../test/kit/index.js";
@@ -28,16 +28,16 @@ import type { Credential, ProfileRecord, SecretRecord, StreamFault } from "../..
 import * as telegramUserModule from "./telegram-user.js" with { rstest: "importActual" };
 
 const fakeState: {
-  startError: unknown;
-  sendError: unknown;
+  startError: Error | null;
+  sendError: Error | null;
   stopped: boolean;
   sent: Array<{ chatId: ChatId; message: OutgoingMessage }>;
   /** Error the fake probe() throws on its next tick (null → session healthy). */
-  probeError: unknown;
-  /** Count of probe() ticks, so a test can assert the timer stopped. */
+  probeError: Error | null;
+  /** Count of probes, the one at the start included. */
   probeCalls: number;
-  /** The handler the integration registered through onInbound. */
-  inbound: ((msg: ChannelMessage) => Promise<void>) | null;
+  /** Where the adapter hands its messages, once it listens. */
+  inbound: ((msg: ChannelMessage) => void) | null;
   /** What the fake saveIncomingAttachments was asked to materialize. */
   materialized: ChannelMessage[];
   /** When set, probe() awaits this instead of resolving — lets a test hold a
@@ -60,27 +60,23 @@ rs.mock("./telegram-user.js", () => {
   return {
     ...telegramUserModule,
     TelegramUserAdapter: class {
-      onInbound(handler: (msg: ChannelMessage) => Promise<void>): void {
-        fakeState.inbound = handler;
-      }
-      async start(): Promise<void> {
-        if (fakeState.startError) throw fakeState.startError;
-      }
-      async stop(): Promise<void> {
-        fakeState.stopped = true;
-      }
-      async probe(): Promise<void> {
+      connection = Effect.gen(function* () {
+        yield* Effect.addFinalizer(() => Effect.sync(() => (fakeState.stopped = true)));
+        if (fakeState.startError) yield* Effect.fail(fakeState.startError);
+      });
+      probe = Effect.gen(function* () {
         fakeState.probeCalls += 1;
-        if (fakeState.probeGate) await fakeState.probeGate;
-        if (fakeState.probeError) throw fakeState.probeError;
+        const gate = fakeState.probeGate;
+        if (gate) yield* Effect.promise(() => gate);
+        if (fakeState.probeError) yield* Effect.fail(fakeState.probeError);
+      });
+      listen(deliver: (msg: ChannelMessage) => void): void {
+        fakeState.inbound = deliver;
       }
-      async send(
-        chatId: ChatId,
-        message: OutgoingMessage,
-      ): Promise<{ chatId: ChatId; messageId: string }> {
-        if (fakeState.sendError) throw fakeState.sendError;
+      send(chatId: ChatId, message: OutgoingMessage) {
+        if (fakeState.sendError) return Effect.fail(fakeState.sendError);
         fakeState.sent.push({ chatId, message });
-        return { chatId, messageId: "sent-1" };
+        return Effect.succeed({ chatId, messageId: "sent-1" });
       }
       async saveIncomingAttachments(msg: ChannelMessage): Promise<unknown[]> {
         fakeState.materialized.push(msg);
@@ -129,14 +125,7 @@ function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}
   start: () => void;
 } {
   const desc = makeTelegramUserDescriptor(deps);
-  const talker = driven(
-    desc.capabilities.talker!.build(validCred(), {
-      connectionId: "telegram-user-test",
-      privateState: { load: async () => null, save: async () => {} },
-      registerMailboxReader: () => () => {},
-      registerIngress: () => () => {},
-    }),
-  );
+  const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
   const faults: StreamFault[] = [];
   return {
     talker,
@@ -210,14 +199,7 @@ describe("telegram_user descriptor shape", () => {
 describe("telegram_user inbound delivery", () => {
   it("delivers the transport's ChannelMessage as it is, field for field", async () => {
     const desc = makeTelegramUserDescriptor();
-    const talker = driven(
-      desc.capabilities.talker!.build(validCred(), {
-        connectionId: "telegram-user-test",
-        privateState: { load: async () => null, save: async () => {} },
-        registerMailboxReader: () => () => {},
-        registerIngress: () => () => {},
-      }),
-    );
+    const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(msg),
@@ -238,7 +220,7 @@ describe("telegram_user inbound delivery", () => {
       thread: { kind: "group" },
       raw,
     };
-    await fakeState.inbound!(message);
+    fakeState.inbound!(message);
 
     expect(delivered).toStrictEqual([
       {
@@ -363,7 +345,7 @@ describe("telegram_user in-epoch session probe", () => {
       h.start();
       fakeState.probeError = new Error("ECONNRESET");
       await clock.advance(3000); // three probe intervals, all network failures
-      expect(fakeState.probeCalls).toBeGreaterThanOrEqual(1);
+      expect(fakeState.probeCalls).toBe(4);
       expect(h.faults).toHaveLength(0);
     } finally {
       clock.uninstall();
@@ -377,7 +359,7 @@ describe("telegram_user in-epoch session probe", () => {
       h.start();
       await clock.advance(1000);
       const callsAfterOne = fakeState.probeCalls;
-      expect(callsAfterOne).toBeGreaterThanOrEqual(1);
+      expect(callsAfterOne).toBe(2);
       await h.talker.stop();
       await clock.advance(5000);
       expect(fakeState.probeCalls).toBe(callsAfterOne);
@@ -386,7 +368,7 @@ describe("telegram_user in-epoch session probe", () => {
     }
   });
 
-  it("never runs probes concurrently: ticks are skipped while one is in flight on a stalled client", async () => {
+  it("never runs probes concurrently: a stalled client holds back the next one", async () => {
     const clock = installTestClock();
     try {
       const h = buildTalker({ probeIntervalMs: 1000 });
@@ -396,17 +378,17 @@ describe("telegram_user in-epoch session probe", () => {
       fakeState.probeGate = new Promise<void>((resolve) => {
         releaseProbe = resolve;
       });
-      await clock.advance(1000); // tick 1: probe starts, parks
-      expect(fakeState.probeCalls).toBe(1);
-      await clock.advance(3000); // ticks 2–4: skipped, nothing stacks on the socket
-      expect(fakeState.probeCalls).toBe(1);
+      await clock.advance(1000); // the first probe after the start's parks
+      expect(fakeState.probeCalls).toBe(2);
+      await clock.advance(3000); // nothing stacks on the socket
+      expect(fakeState.probeCalls).toBe(2);
 
-      // The stalled probe settles; the next tick probes again.
+      // The stalled probe settles; the next one comes an interval later.
       fakeState.probeGate = null;
       releaseProbe();
       await clock.advance(0);
       await clock.advance(1000);
-      expect(fakeState.probeCalls).toBe(2);
+      expect(fakeState.probeCalls).toBe(3);
     } finally {
       clock.uninstall();
     }
@@ -480,7 +462,7 @@ describe("telegram_user probe → grant degradation (registry)", () => {
         releaseProbe = resolve;
       });
       await clock.advance(1000); // epoch A's probe tick, now parked on the gate
-      expect(fakeState.probeCalls).toBeGreaterThanOrEqual(1);
+      expect(fakeState.probeCalls).toBe(2);
 
       // A fresh login completes: a NEW session credential rebuilds the epoch.
       fakeState.probeGate = null; // epoch B probes resolve normally

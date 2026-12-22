@@ -2,17 +2,19 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Effect } from "effect";
+import { settled } from "../../actor/talker.js";
+import type { Message } from "../../message.js";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import { Api } from "telegram";
 import { returnBigInt } from "telegram/Helpers.js";
-import { openTelegramUserLogin, TelegramUserAdapter } from "./telegram-user.js";
+import { telegramUserLogin, TelegramUserAdapter } from "./telegram-user.js";
 
 // The GramJS client is the process edge: its signInWithPassword call shape is
 // the outbound contract under test (onError returning false tells GramJS not
-// to retry a static password). The interactive login (openTelegramUserLogin)
-// holds one throwaway client + session; the test swaps a fake client onto the
-// handle so submitPassword runs against it without dialing Telegram. The login
+// to retry a static password). The interactive login (telegramUserLogin) runs
+// over a fake client here, so nothing dials Telegram. The login
 // writes nothing to disk (the connected account is the setup coroutine's
 // terminal return, not a persisted row), so a rejected 2FA
 // password rejects with the GramJS error and never yields an account.
@@ -36,15 +38,13 @@ describe("TelegramUserLogin.submitPassword", () => {
         }),
     };
 
-    // The handle builds its own client in the constructor; swap in the fake so
-    // submitPassword exercises the GramJS call shape without a real connection.
-    const login = openTelegramUserLogin(12345, "hash-secret") as unknown as {
-      client: unknown;
-      submitPassword: (password: string) => Promise<unknown>;
-    };
-    login.client = client;
+    const login = telegramUserLogin(
+      client as unknown as Parameters<typeof telegramUserLogin>[0],
+      { save: () => "" },
+      { apiId: 12345, apiHash: "hash-secret" },
+    );
 
-    await expect(login.submitPassword("bad-password")).rejects.toMatchObject({
+    await expect(Effect.runPromise(login.submitPassword("bad-password"))).rejects.toMatchObject({
       message: "PASSWORD_HASH_INVALID",
     });
 
@@ -53,7 +53,7 @@ describe("TelegramUserLogin.submitPassword", () => {
   });
 });
 
-// The adapter's GramJS client is swapped for a fake the same way, and real
+// The adapter's GramJS client is swapped for a fake, and real
 // `Api.Message` objects stand in for what GramJS hands the NewMessage handler,
 // so the `instanceof Api.Message` guard on `raw` runs for real. Profile paths
 // resolve through HOME/ROME_PROFILE env scoping.
@@ -98,7 +98,6 @@ describe("TelegramUserAdapter", () => {
   let adapter: TelegramUserAdapter;
   let internals: {
     client: unknown;
-    handleNewMessage(event: { message: Api.Message }): Promise<void>;
   };
   let sandboxHome: string;
 
@@ -115,13 +114,19 @@ describe("TelegramUserAdapter", () => {
     await rm(sandboxHome, { recursive: true, force: true });
   });
 
+  /** Has the adapter listen, and gives what GramJS calls with each message. */
+  function listening(deliver: (message: Message) => void) {
+    const addEventHandler = rs.fn();
+    internals.client = { addEventHandler };
+    adapter.listen(deliver);
+    return addEventHandler.mock.calls[0]![0] as (event: { message: Api.Message }) => void;
+  }
+
   it("emits an inbound message as a ChannelMessage, field for field", async () => {
     const delivered: ChannelMessage[] = [];
-    adapter.onInbound(async (msg) => {
-      delivered.push(channelMessageOf(msg, "telegram_user"));
-    });
+    const arrive = listening((msg) => delivered.push(channelMessageOf(msg, "telegram_user")));
     const message = documentMessage();
-    await internals.handleNewMessage({ message });
+    arrive({ message });
 
     expect(delivered).toStrictEqual([
       {
@@ -143,11 +148,9 @@ describe("TelegramUserAdapter", () => {
 
   it("reports a message in a private chat as direct", async () => {
     const delivered: ChannelMessage[] = [];
-    adapter.onInbound(async (msg) => {
-      delivered.push(channelMessageOf(msg, "telegram_user"));
-    });
+    const arrive = listening((msg) => delivered.push(channelMessageOf(msg, "telegram_user")));
     const message = documentMessage({ peerId: new Api.PeerUser({ userId: returnBigInt(111) }) });
-    await internals.handleNewMessage({ message });
+    arrive({ message });
 
     expect(delivered[0]?.thread).toEqual({ kind: "dm" });
   });
@@ -156,7 +159,7 @@ describe("TelegramUserAdapter", () => {
     const sendMessage = rs.fn().mockResolvedValue({ id: 99 });
     internals.client = { sendMessage };
 
-    await expect(adapter.send("123" as ChatId, { text: "hi" })).resolves.toStrictEqual({
+    await expect(settled(adapter.send("123" as ChatId, { text: "hi" }))).resolves.toStrictEqual({
       chatId: "123",
       messageId: "99",
     });
@@ -171,7 +174,7 @@ describe("TelegramUserAdapter", () => {
     const text = [paragraph, paragraph, paragraph, "| A | B |\n| - | - |\n| 1 | 2 |"].join("\n\n");
 
     await expect(
-      adapter.send("123" as ChatId, { text, replyToMessageId: "7" }),
+      settled(adapter.send("123" as ChatId, { text, replyToMessageId: "7" })),
     ).resolves.toStrictEqual({ chatId: "123", messageId: "1" });
     const sent = sendMessage.mock.calls.map(
       ([, options]) => options as { message: string; replyTo?: number },
@@ -188,9 +191,11 @@ describe("TelegramUserAdapter", () => {
     await writeFile(file, "%PDF-1.4");
 
     await expect(
-      adapter.send("123" as ChatId, {
-        attachments: [{ type: "document", source: file }],
-      }),
+      settled(
+        adapter.send("123" as ChatId, {
+          attachments: [{ type: "document", source: file }],
+        }),
+      ),
     ).resolves.toStrictEqual({ chatId: "123" });
   });
 

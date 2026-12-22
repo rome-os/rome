@@ -11,6 +11,8 @@ import { CredentialRejected } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
 import { guardianOnly } from "../../schemes.js";
 import { accountUrlOf, headerOf } from "../../mailbox.js";
+import { promised } from "../../promised.js";
+import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type { ChatLink } from "@rome/api-types/connection-kinds";
@@ -242,14 +244,16 @@ export const lineSelfCheck = Effect.fn("lineSelfCheck")(function* (api: LineApi,
 
 export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
   const apiOf = apiMaker(deps);
-  const run = runner(deps.clock);
-  return async (interact, ctx) => {
-    const webhookUrl = await deps.webhookUrl();
+  const call = calls(deps.clock);
+  return Effect.fnUntraced(function* (interact, ctx) {
+    const webhookUrl = yield* promised(() => deps.webhookUrl());
     if (!webhookUrl)
-      throw new Error("Rome can't receive LINE messages yet. Try again in a minute.");
-    let error: string | undefined;
-    for (;;) {
-      const answers = await interact.prompt({
+      return yield* Effect.fail(
+        new Error("Rome can't receive LINE messages yet. Try again in a minute."),
+      );
+    return yield* askUntil(
+      interact,
+      {
         steps: [
           {
             text: "In LINE Official Account Manager, open Settings › Messaging API and enable it.",
@@ -262,41 +266,40 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
           { name: "channelId", label: "Channel ID", secret: false },
           { name: "channelSecret", label: "Channel secret", secret: true },
         ],
-        ...(error ? { error } : {}),
-      });
-      const credentials = {
-        channelId: (answers.channelId ?? "").trim(),
-        channelSecret: (answers.channelSecret ?? "").trim(),
-      };
-      const api = apiOf(credentials);
-      try {
-        const bot = await ctx.step("line-bot-info", (signal) => run(api.botInfo(), { signal }));
-        await ctx.step("line-webhook", (signal) =>
-          run(api.setWebhookEndpoint(accountUrlOf(webhookUrl, bot.userId)), { signal }),
-        );
-        return {
-          credential: {
-            material: { ...credentials, botUserId: bot.userId } satisfies LineMaterial,
-            expiresAt: "never",
-          },
-          profile: lineGrantProfileSchema.parse({
-            botUserId: bot.userId,
-            basicId: bot.basicId,
-            displayName: bot.displayName,
-          }),
-          summary: await ctx.step("line-self-check", (signal) =>
-            run(lineSelfCheck(api, bot.basicId), { signal }),
-          ),
-        };
-      } catch (err) {
-        if (ctx.signal.aborted) throw err;
-        error =
-          err instanceof CredentialRejected
-            ? "LINE didn't accept this Channel ID and secret."
-            : describe(err);
-      }
-    }
-  };
+      },
+      Effect.fnUntraced(
+        function* (answers) {
+          const credentials = {
+            channelId: (answers.channelId ?? "").trim(),
+            channelSecret: (answers.channelSecret ?? "").trim(),
+          };
+          const api = apiOf(credentials);
+          const bot = yield* ctx.step("line-bot-info", call(api.botInfo()));
+          yield* ctx.step(
+            "line-webhook",
+            call(api.setWebhookEndpoint(accountUrlOf(webhookUrl, bot.userId))),
+          );
+          return {
+            credential: {
+              material: { ...credentials, botUserId: bot.userId } satisfies LineMaterial,
+              expiresAt: "never" as const,
+            },
+            profile: lineGrantProfileSchema.parse({
+              botUserId: bot.userId,
+              basicId: bot.basicId,
+              displayName: bot.displayName,
+            }),
+            summary: yield* ctx.step("line-self-check", call(lineSelfCheck(api, bot.basicId))),
+          };
+        },
+        Effect.mapError((error) =>
+          error instanceof CredentialRejected
+            ? new Error("LINE didn't accept this Channel ID and secret.")
+            : error,
+        ),
+      ),
+    );
+  });
 }
 
 function lineScheme(): AuthScheme {
@@ -401,18 +404,13 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                     Effect.sync(() => deps.claimMailbox?.()),
                     (release) => Effect.sync(() => release?.()),
                   );
-                  yield* Effect.acquireRelease(
-                    Effect.sync(() =>
-                      kit.registerMailboxReader((request) =>
-                        run(
-                          adapter.read(
-                            request.body ?? new Uint8Array(0),
-                            headerOf(request.headers, LINE_SIGNATURE_HEADER) ?? "",
-                          ),
-                        ),
+                  yield* kit.registerMailboxReader((request) =>
+                    call(
+                      adapter.read(
+                        request.body ?? new Uint8Array(0),
+                        headerOf(request.headers, LINE_SIGNATURE_HEADER) ?? "",
                       ),
                     ),
-                    (unregister) => Effect.sync(unregister),
                   );
                   scope = yield* Effect.scope;
                   yield* Effect.addFinalizer(() => Effect.sync(() => (scope = null)));

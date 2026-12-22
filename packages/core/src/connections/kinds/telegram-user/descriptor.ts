@@ -34,24 +34,24 @@
 // registry already drops faults from superseded epochs (a re-login rebuilds the
 // epoch and the old epoch's in-flight probe fault is discarded).
 
-import { Effect } from "effect";
+import { Effect, type Scope } from "effect";
 import { z } from "zod";
 import type { TalkDirectory, TalkFeatures } from "../../types.js";
 import {
   isTelegramUserSessionRejected,
   openTelegramUserLogin,
   TelegramUserAdapter,
-  type TelegramUserLoginHandle,
+  type TelegramUserLogin,
   type TelegramUserSettings,
 } from "./telegram-user.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import { promised, promisedTransport } from "../../promised.js";
+import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
+import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   AuthScheme,
   ConnectionDescriptor,
-  Credential,
   ProfileDisplay,
   ProfileRecord,
   SecretRecord,
@@ -200,6 +200,12 @@ function parseTelegramUserCredentials(
   return { ok: true, apiId, apiHash, phoneNumber: `+${digits}` };
 }
 
+/** Opens a login client that is disconnected with the scope. */
+type OpenTelegramUserLogin = (
+  apiId: number,
+  apiHash: string,
+) => Effect.Effect<TelegramUserLogin, never, Scope.Scope>;
+
 /**
  * Build the Telegram user-account setup. A linear coroutine:
  *   1. prompt the API ID / API hash / phone number (re-prompt on invalid input),
@@ -214,15 +220,12 @@ function parseTelegramUserCredentials(
  * signed-in account (`connectedBy`), the same id `accountIdOf` records on the
  * channel.
  */
-export function makeTelegramUserSetup(deps: {
-  openLogin: (apiId: number, apiHash: string) => TelegramUserLoginHandle;
-}): SetupFn {
-  return async (interact, ctx) => {
+export function makeTelegramUserSetup(deps: { openLogin: OpenTelegramUserLogin }): SetupFn {
+  return Effect.fnUntraced(function* (interact, ctx) {
     // 1. Collect + validate the API credentials and phone number.
-    let creds: { apiId: number; apiHash: string; phoneNumber: string };
-    let credError: string | undefined;
-    for (;;) {
-      const answers = await interact.prompt({
+    const creds = yield* askUntil(
+      interact,
+      {
         instructionsNeeded: true,
         instructions:
           "Create an app at my.telegram.org/apps to get your API ID and API hash, then enter the phone number of the Telegram account to connect (country code first).",
@@ -231,103 +234,67 @@ export function makeTelegramUserSetup(deps: {
           { name: "apiHash", label: "API hash", secret: true },
           { name: "phoneNumber", label: "Phone number", secret: false },
         ],
-        ...(credError ? { error: credError } : {}),
-      });
-      const parsed = parseTelegramUserCredentials(answers);
-      if (parsed.ok) {
-        creds = { apiId: parsed.apiId, apiHash: parsed.apiHash, phoneNumber: parsed.phoneNumber };
-        break;
-      }
-      credError = parsed.error;
-    }
+      },
+      (answers) => {
+        const parsed = parseTelegramUserCredentials(answers);
+        return parsed.ok ? Effect.succeed(parsed) : Effect.fail(new Error(parsed.error));
+      },
+    );
 
-    const login = deps.openLogin(creds.apiId, creds.apiHash);
-    let granted = false;
-    try {
-      // 2. Send the phone code (external event → ctx.step).
-      const { isCodeViaApp } = await ctx.step("send-code", () => login.sendCode(creds.phoneNumber));
+    // The login client stops before the terminal write: the registry builds
+    // the real Talk from the ledger the moment the credential lands, and a
+    // second live GramJS client on the same session risks AUTH_KEY_DUPLICATED.
+    const account = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const login = yield* deps.openLogin(creds.apiId, creds.apiHash);
 
-      // 3. Collect the phone code and sign in (re-prompt on an invalid code). A
-      //    SESSION_PASSWORD_NEEDED result routes to the 2FA prompt below.
-      let account: TelegramUserSettings | null = null;
-      let passwordHint: string | null = null;
-      let codeError: string | undefined;
-      for (;;) {
-        const answers = await interact.prompt({
-          instructionsNeeded: true,
-          instructions: isCodeViaApp
-            ? "Telegram sent a login code to your Telegram app. Enter it below."
-            : "Telegram sent a login code by SMS. Enter it below.",
-          fields: [{ name: "code", label: "Login code", secret: false }],
-          ...(codeError ? { error: codeError } : {}),
-        });
-        try {
-          const outcome = await ctx.step("submit-code", () =>
-            login.submitCode((answers.code ?? "").trim()),
-          );
-          if (outcome.status === "connected") {
-            account = outcome.account;
-          } else {
-            passwordHint = outcome.passwordHint;
-          }
-          break;
-        } catch (err) {
-          // A cancel that aborted the sign-in unwinds the setup, not re-prompts.
-          if (ctx.signal.aborted) throw err;
-          codeError = err instanceof Error ? err.message : "Invalid code. Try again.";
-        }
-      }
+        // 2. Send the phone code (external event → ctx.step).
+        const { isCodeViaApp } = yield* ctx.step("send-code", login.sendCode(creds.phoneNumber));
 
-      // 4. Two-step verification: prompt the cloud password, re-prompting on a
-      //    wrong one until it is accepted (or the guardian cancels).
-      if (!account) {
-        let passwordError: string | undefined;
-        for (;;) {
-          const answers = await interact.prompt({
+        // 3. Collect the phone code and sign in (re-prompt on an invalid code). A
+        //    SESSION_PASSWORD_NEEDED result routes to the 2FA prompt below.
+        const outcome = yield* askUntil(
+          interact,
+          {
             instructionsNeeded: true,
-            instructions: passwordHint
-              ? `Enter your Telegram two-step verification password (hint: ${passwordHint}).`
+            instructions: isCodeViaApp
+              ? "Telegram sent a login code to your Telegram app. Enter it below."
+              : "Telegram sent a login code by SMS. Enter it below.",
+            fields: [{ name: "code", label: "Login code", secret: false }],
+          },
+          ({ code }) => ctx.step("submit-code", login.submitCode((code ?? "").trim())),
+        );
+        if (outcome.status === "connected") return outcome.account;
+
+        // 4. Two-step verification: prompt the cloud password, re-prompting on a
+        //    wrong one until it is accepted (or the guardian cancels).
+        return yield* askUntil(
+          interact,
+          {
+            instructionsNeeded: true,
+            instructions: outcome.passwordHint
+              ? `Enter your Telegram two-step verification password (hint: ${outcome.passwordHint}).`
               : "Enter your Telegram two-step verification password.",
             fields: [{ name: "password", label: "Password", secret: true }],
-            ...(passwordError ? { error: passwordError } : {}),
-          });
-          try {
-            account = await ctx.step("submit-password", () =>
-              login.submitPassword(answers.password ?? ""),
-            );
-            break;
-          } catch (err) {
-            if (ctx.signal.aborted) throw err;
-            passwordError = err instanceof Error ? err.message : "Incorrect password. Try again.";
-          }
-        }
-      }
+          },
+          ({ password }) => ctx.step("submit-password", login.submitPassword(password ?? "")),
+        );
+      }),
+    );
 
-      // 5. Stop the login client BEFORE the terminal write: the registry builds
-      //    the real Talk from the ledger the moment the credential lands, and a
-      //    second live GramJS client on the same session risks AUTH_KEY_DUPLICATED.
-      await login.stop();
-      granted = true;
-
-      const material = telegramUserMaterialFromSettings(account);
-      const profile = telegramUserProfileFromSettings(account) ?? undefined;
-      return {
-        credential: { material, expiresAt: "never" },
-        profile,
-        ...(account.userId ? { connectedBy: { id: account.userId } } : {}),
-        summary: {
-          title: "Telegram account connected",
-          body: [
-            `${account.displayName || account.username || account.phoneNumber} is connected and can send and read messages as you.`,
-          ],
-        },
-      };
-    } finally {
-      // Cancel, fault, or any throw above: disconnect the pending client. Nothing
-      // durable exists — the session lived in the login client's memory only.
-      if (!granted) await login.stop().catch(() => {});
-    }
-  };
+    // 5. Return the terminal grant.
+    return {
+      credential: { material: telegramUserMaterialFromSettings(account), expiresAt: "never" },
+      profile: telegramUserProfileFromSettings(account) ?? undefined,
+      ...(account.userId ? { connectedBy: { id: account.userId } } : {}),
+      summary: {
+        title: "Telegram account connected",
+        body: [
+          `${account.displayName || account.username || account.phoneNumber} is connected and can send and read messages as you.`,
+        ],
+      },
+    };
+  });
 }
 
 /** How often the Talk epoch probes its live session's authorization. User
@@ -343,12 +310,14 @@ export interface TelegramUserDeps {
   probeIntervalMs?: number;
   /** Injectable interactive-login factory for the setup (tests). Defaults
    *  to a real throwaway GramJS client + empty session. */
-  openLogin?: (apiId: number, apiHash: string) => TelegramUserLoginHandle;
+  openLogin?: OpenTelegramUserLogin;
 }
 
-function unrefTimer(timer: ReturnType<typeof setInterval>): void {
-  (timer as { unref?: () => void }).unref?.();
-}
+/** `error`, as a refused credential when Telegram refused the session. */
+const refusalOr = (error: Error): Error =>
+  isTelegramUserSessionRejected(error)
+    ? new CredentialRejected({ grant: "session", cause: error })
+    : error;
 
 /** Build the Telegram-user descriptor. */
 export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): ConnectionDescriptor {
@@ -374,42 +343,7 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
       talker: {
         build(cred, kit): Talker {
           const settings = telegramUserSettingsFromMaterial(cred.material as SecretRecord);
-          let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
-          let probeTimer: ReturnType<typeof setInterval> | null = null;
-          let probeInFlight = false;
-
-          const routeFault = (err: unknown): void => {
-            faultSink?.(
-              isTelegramUserSessionRejected(err)
-                ? new CredentialRejected({ grant: "session", cause: err })
-                : new Disconnected(err),
-            );
-          };
-
           const adapter = new TelegramUserAdapter(settings);
-
-          // One session-probe tick: an auth failure is a refused credential
-          // (→ CredentialRejected → degrade); a network failure is transport, not
-          // a fault, so it is swallowed — the live stream + GramJS reconnection
-          // own transport health. Reports through the SAME `faultSink` the epoch
-          // already holds, so a superseded epoch's late tick is dropped by the
-          // registry (its fault callback checks the epoch is still current).
-          // Single-flight: a probe against a stalled client can outlive the
-          // interval, and stacking checkAuthorization calls on a wedged socket
-          // only deepens the wedge — a tick that finds one in flight is skipped.
-          const probeOnce = async (): Promise<void> => {
-            if (probeInFlight) return;
-            probeInFlight = true;
-            try {
-              await adapter.probe();
-            } catch (err) {
-              if (isTelegramUserSessionRejected(err)) {
-                faultSink?.(new CredentialRejected({ grant: "session", cause: err }));
-              }
-            } finally {
-              probeInFlight = false;
-            }
-          };
 
           const directory: TalkDirectory = {
             listConversations: (input) =>
@@ -453,35 +387,35 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
             directory,
           };
           return {
-            run: ({ deliver, rejected }) =>
-              promisedTransport({
-                rejected,
-                start(fault) {
-                  faultSink = fault;
-                  adapter.onInbound(async (msg) => deliver(msg));
-                  // adapter.start() connects then checks authorization, throwing a
-                  // TelegramUserSessionNotAuthorizedError (→ CredentialRejected) on a
-                  // revoked session; other terminal transport errors → Disconnected.
-                  adapter.start().catch(routeFault);
-                  // Poll the live session's authorization while the talker runs.
-                  probeTimer = setInterval(() => void probeOnce(), probeIntervalMs);
-                  unrefTimer(probeTimer);
-                },
-                stop() {
-                  if (probeTimer) clearInterval(probeTimer);
-                  probeTimer = null;
-                  return adapter.stop();
-                },
-              }),
-            send: (chatId, msg) =>
-              promised(() => adapter.send(chatId, msg)).pipe(
-                // A 401 / session-revoked from send() is a refused credential.
-                Effect.mapError((error) =>
-                  isTelegramUserSessionRejected(error)
-                    ? new CredentialRejected({ grant: "session", cause: error })
-                    : error,
-                ),
-              ),
+            run: ({ deliver, rejected }) => {
+              // A refused session is told and the talker runs on, so the next
+              // probe tells it again.
+              const tellRefusal = <R>(step: Effect.Effect<void, Error, R>) =>
+                step.pipe(
+                  Effect.mapError(refusalOr),
+                  Effect.catch((error) =>
+                    error instanceof CredentialRejected
+                      ? Effect.sync(() => rejected(error))
+                      : Effect.fail(error),
+                  ),
+                );
+              return Effect.gen(function* () {
+                yield* tellRefusal(
+                  adapter.connection.pipe(
+                    Effect.andThen(adapter.probe),
+                    Effect.andThen(Effect.sync(() => adapter.listen(deliver))),
+                  ),
+                );
+                return yield* tellRefusal(adapter.probe).pipe(
+                  // GramJS connects again by itself, so a probe that cannot
+                  // reach Telegram says nothing about the session.
+                  Effect.ignore,
+                  Effect.delay(probeIntervalMs),
+                  Effect.forever,
+                );
+              }).pipe(Effect.mapError((error) => new Disconnected(error)));
+            },
+            send: (chatId, msg) => Effect.mapError(adapter.send(chatId, msg), refusalOr),
             ...features,
           };
         },

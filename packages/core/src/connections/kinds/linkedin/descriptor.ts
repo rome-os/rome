@@ -73,12 +73,6 @@ function refusing<A, E>(effect: Effect.Effect<A, E>) {
   );
 }
 
-/** Runs `effect` for the setup framework, which takes Promises. */
-function runner(clock: Clock.Clock | undefined) {
-  return <A, E>(effect: Effect.Effect<A, E>, options?: { signal?: AbortSignal }): Promise<A> =>
-    Effect.runPromise(refusing(onClock(effect, clock)), options);
-}
-
 // ── Grant profile ─────────────────────────────────────────────────────────
 // The non-secret grant outcome recorded beside the custody marker: who the
 // signed-in LinkedIn account is, per `whoami`.
@@ -176,7 +170,7 @@ export function makeLinkedInSetup(deps: {
   openLoginTab: (url: string) => Promise<boolean>;
   clock?: Clock.Clock;
 }): SetupFn {
-  const runEffect = runner(deps.clock);
+  const call = <A, E>(effect: Effect.Effect<A, E>) => refusing(onClock(effect, deps.clock));
   // Who is signed in, or null. A probe that fails is not a verdict: Chrome may
   // still be booting, or hiccup while the guardian signs in.
   const probe: Effect.Effect<LinkedInWhoami | null> = whoami(deps.run).pipe(
@@ -198,11 +192,11 @@ export function makeLinkedInSetup(deps: {
     );
   });
 
-  return async (interact, ctx) => {
-    let identity = await ctx.step("probe-session", (signal) => runEffect(probe, { signal }));
+  return Effect.fnUntraced(function* (interact, ctx) {
+    let identity = yield* ctx.step("probe-session", call(probe));
 
     if (!identity) {
-      await deps.openLoginTab(LINKEDIN_LOGIN_URL).catch(() => false);
+      yield* Effect.ignore(promised(() => deps.openLoginTab(LINKEDIN_LOGIN_URL)));
       interact.show({
         title: "Sign in to LinkedIn in Rome's browser",
         body: [
@@ -217,7 +211,7 @@ export function makeLinkedInSetup(deps: {
         progress: true,
       });
 
-      identity = await ctx.step("await-login", (signal) => runEffect(awaitLogin, { signal }));
+      identity = yield* ctx.step("await-login", call(awaitLogin));
     }
 
     const profile = linkedinProfileFromIdentity(identity, new Date()) ?? undefined;
@@ -233,7 +227,7 @@ export function makeLinkedInSetup(deps: {
         ],
       },
     };
-  };
+  });
 }
 
 // ── descriptor ────────────────────────────────────────────────────────────

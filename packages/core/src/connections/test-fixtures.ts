@@ -11,7 +11,7 @@
 import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "./message.js";
 import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
-import { Deferred, Effect } from "effect";
+import { Deferred, Effect, type Scope } from "effect";
 import { actOf } from "./actor/act.js";
 import { runTalker, settled } from "./actor/talker.js";
 import type {
@@ -23,15 +23,19 @@ import type {
   GrantCustody,
   GrantName,
   LiveTalker,
+  MailboxDelivery,
+  MailboxRead,
   OperationCall,
   OperationResult,
   OutgoingMessage,
   ProfileRecord,
+  RuntimeKit,
   SecretRecord,
   StreamFault,
   Talker,
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
+import type { SetupContext, SetupFn, SetupGrant, SetupInteraction } from "./setup/types.js";
 import { guardianOnly, pasted } from "./schemes.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository } from "./repository.js";
@@ -643,11 +647,74 @@ export function updateGrant(
   return repository.update(id, (current) => ({ ...current, grant: next(current.grant) }));
 }
 
+// A setup, run without a session
+
+/** Runs `setup` to its grant, for a guardian who answers as `interact` does.
+ *  `signal` cancels it. */
+export function runSetup(
+  setup: SetupFn,
+  interact: Partial<SetupInteraction> = {},
+  { signal, ...ctx }: Omit<SetupContext, "step"> & { signal?: AbortSignal } = {},
+): Promise<SetupGrant> {
+  const effect = setup(interact as SetupInteraction, { ...ctx, step: (_label, wait) => wait });
+  return Effect.runPromise(Effect.scoped(effect), { signal });
+}
+
+/**
+ * A kit for a capability built without Connections. `reader` and `ingress`
+ * give what the capability registered, for as long as it is registered, and
+ * `saved` what it kept in its private state, where it finds `kept`.
+ */
+export function fakeKit({
+  kept = null,
+  ...over
+}: Partial<RuntimeKit> & { kept?: SecretRecord | null } = {}): {
+  kit: RuntimeKit;
+  saved: SecretRecord[];
+  reader(): ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;
+  ingress(): ((input: unknown) => Promise<unknown>) | undefined;
+} {
+  const saved: SecretRecord[] = [];
+  const held: {
+    reader?: Parameters<RuntimeKit["registerMailboxReader"]>[0];
+    ingress?: Parameters<RuntimeKit["registerIngress"]>[0];
+  } = {};
+  const holds = (
+    taken: typeof held,
+    released: typeof held,
+  ): Effect.Effect<void, never, Scope.Scope> =>
+    Effect.acquireRelease(
+      Effect.sync(() => void Object.assign(held, taken)),
+      () => Effect.sync(() => void Object.assign(held, released)),
+    );
+  return {
+    kit: {
+      connectionId: "conn-1",
+      privateState: {
+        load: Effect.succeed(kept),
+        save: (state) => Effect.sync(() => void saved.push(state)),
+      },
+      registerMailboxReader: (reader) => holds({ reader }, { reader: undefined }),
+      registerIngress: (ingress) => holds({ ingress }, { ingress: undefined }),
+      ...over,
+    },
+    saved,
+    reader: () => {
+      const { reader } = held;
+      return reader && ((request) => settled(reader(request)));
+    },
+    ingress: () => {
+      const { ingress } = held;
+      return ingress && ((input) => settled(ingress(input)));
+    },
+  };
+}
+
 // A kind that reads its mailbox requests, driven as Connections drives it.
 
 /** A reader of mailbox frames, as a kind's adapter is. */
 interface FrameReader<F> {
-  read(frame: F): Promise<import("./types.js").MailboxRead>;
+  read(frame: F): Promise<MailboxRead>;
 }
 
 /**
@@ -673,7 +740,7 @@ export function drainable<F, A extends FrameReader<F>>(
         const read = await adapter.read(frame);
         if (read === "not_mine") return { status: 401 };
         if (read === "rejected") return { status: 400 };
-        for (const run of read.events ?? []) await run();
+        for (const event of read.events ?? []) await settled(event);
         await Promise.all(read.messages.map(async (message) => deliver(message)));
         return { status: 200 };
       } catch (error) {

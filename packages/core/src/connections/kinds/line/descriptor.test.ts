@@ -1,9 +1,8 @@
 import { createHmac } from "node:crypto";
 import QRCode from "qrcode";
-import { describe, expect, it, rs } from "@rstest/core";
-import { driven } from "../../test-fixtures.js";
-import type { SetupContext, SetupInteraction } from "../../setup/types.js";
-import type { MailboxDelivery, MailboxRead } from "../../types.js";
+import { describe, expect, it } from "@rstest/core";
+import { fakeKit, runSetup, driven } from "../../test-fixtures.js";
+import type { SetupInteraction } from "../../setup/types.js";
 import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import type { LineApi, LineCredentials } from "./api.js";
@@ -79,18 +78,13 @@ function run(
   const cancel = new AbortController();
   const apis: FakeApi[] = [];
   const errors: (string | undefined)[] = [];
-  const interact = {
-    async prompt(form: { error?: string }) {
+  const prompt: SetupInteraction["prompt"] = (form) =>
+    Effect.sync(() => {
       errors.push(form.error);
       const next = answers.shift();
       if (!next) throw new Error("no more answers");
       return next;
-    },
-  } as unknown as SetupInteraction;
-  const ctx = {
-    signal: cancel.signal,
-    step: (_label: string, fn: (signal: AbortSignal) => Promise<unknown>) => fn(cancel.signal),
-  } as unknown as SetupContext;
+    });
   const setup = makeLineSetup({
     webhookUrl: async () => webhookUrl,
     apiOf: (credentials) => {
@@ -100,7 +94,12 @@ function run(
       return api;
     },
   });
-  return { result: setup(interact, ctx), apis, errors, cancel: () => cancel.abort() };
+  return {
+    result: runSetup(setup, { prompt }, { signal: cancel.signal }),
+    apis,
+    errors,
+    cancel: () => cancel.abort(),
+  };
 }
 
 describe("LINE setup", () => {
@@ -190,22 +189,12 @@ describe("the LINE kind", () => {
 describe("the LINE talker", () => {
   it("reads its account's calls from the mailbox while it runs", async () => {
     const material = { channelId: "123", channelSecret: "right", botUserId: "Ubot" };
-    let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | null = null;
+    const { kit, reader } = fakeKit();
     const talker = driven(
       createLineDescriptor({
         webhookUrl: async () => null,
         apiOf: (credentials) => fakeApi(credentials),
-      }).capabilities.talker!.build({ material, expiresAt: "never" }, {
-        connectionId: "c1",
-        privateState: { load: async () => null, save: async () => {} },
-        registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
-          reader = read;
-          return () => {
-            reader = null;
-          };
-        },
-        registerIngress: () => () => {},
-      } as never),
+      }).capabilities.talker!.build({ material, expiresAt: "never" }, kit),
     );
     talker?.start(
       () => {},
@@ -226,7 +215,7 @@ describe("the LINE talker", () => {
     );
     const sign = (secret: string) => createHmac("sha256", secret).update(body).digest("base64");
     const call = (secret: string) =>
-      (reader as unknown as (request: MailboxDelivery) => Promise<MailboxRead>)({
+      reader()!({
         body,
         headers: { "x-line-signature": sign(secret) },
       });
@@ -234,7 +223,7 @@ describe("the LINE talker", () => {
     expect(typeof read === "object" && read.messages.map((m) => m.id)).toEqual(["m1"]);
     expect(await call("another-secret")).toBe("not_mine");
     await talker?.stop();
-    expect(reader).toBeNull();
+    expect(reader()).toBeUndefined();
   });
 });
 
@@ -297,12 +286,7 @@ describe("a running LINE connection", () => {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
         },
-        {
-          connectionId: "c1",
-          privateState: { load: async () => null, save: async () => {} },
-          registerMailboxReader: () => () => {},
-          registerIngress: () => () => {},
-        } as never,
+        fakeKit().kit,
       ),
     );
     talker?.start(
@@ -343,12 +327,7 @@ describe("a running LINE connection", () => {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
         },
-        {
-          connectionId: "c1",
-          privateState: { load: async () => null, save: async () => {} },
-          registerMailboxReader: () => () => {},
-          registerIngress: () => () => {},
-        } as never,
+        fakeKit().kit,
       ),
     );
     talker?.start(
@@ -387,12 +366,7 @@ describe("a running LINE connection", () => {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
         },
-        {
-          connectionId: "c1",
-          privateState: { load: async () => null, save: async () => {} },
-          registerMailboxReader: () => () => {},
-          registerIngress: () => () => {},
-        } as never,
+        fakeKit().kit,
       ),
     );
     talker?.start(
@@ -422,12 +396,7 @@ describe("a running LINE connection", () => {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
         },
-        {
-          connectionId: "c1",
-          privateState: { load: async () => null, save: async () => {} },
-          registerMailboxReader: () => () => {},
-          registerIngress: () => () => {},
-        } as never,
+        fakeKit().kit,
       ),
     );
     talker?.start(
@@ -466,12 +435,7 @@ describe("a running LINE connection", () => {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
         },
-        {
-          connectionId: "c1",
-          privateState: { load: async () => null, save: async () => {} },
-          registerMailboxReader: () => () => {},
-          registerIngress: () => () => {},
-        } as never,
+        fakeKit().kit,
       ),
     );
     talker?.start(
@@ -504,12 +468,7 @@ describe("a running LINE connection", () => {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
         },
-        {
-          connectionId: "c1",
-          privateState: { load: async () => null, save: async () => {} },
-          registerMailboxReader: () => () => {},
-          registerIngress: () => () => {},
-        } as never,
+        fakeKit().kit,
       ),
     );
     talker?.start(

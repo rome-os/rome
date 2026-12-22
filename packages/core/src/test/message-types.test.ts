@@ -46,7 +46,9 @@ type Leaves<T> = T extends Date | string | number | boolean
 
 type InboundOf<A> = A extends { onInbound(handler: (message: infer M) => Promise<void>): void }
   ? M
-  : never;
+  : A extends { listen(deliver: (message: infer M) => void): void }
+    ? M
+    : never;
 type DeliveredBy<T> = T extends {
   run(events: { deliver(message: infer M): void }): unknown;
 }

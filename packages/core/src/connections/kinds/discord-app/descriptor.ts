@@ -8,6 +8,7 @@ import type { ConnectionApiRequest } from "../../../apps/platform-requests.js";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, NotTakenBack } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
+import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { headerOf } from "../../mailbox.js";
 import type { SetupFn } from "../../setup/types.js";
@@ -28,8 +29,7 @@ import {
   DiscordAppAdapter,
   type DiscordAppAccountLink,
 } from "./adapter.js";
-import { DiscordAppCredentialRefused, isDiscordAppRefusal } from "./errors.js";
-import { runDiscordApp } from "./run.js";
+import { DiscordAppCredentialRefused } from "./errors.js";
 import type { DiscordAppCloud } from "./worker.js";
 
 const log = createLogger("discord-app");
@@ -128,19 +128,13 @@ function withGrant<A, E>(effect: Effect.Effect<A, E>) {
 /** Connect, with no form: the Worker starts depositing into this instance's
  *  mailbox. The card then offers Add server. */
 export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
-  return async (_interact, ctx) => {
-    const depositUrl = await deps.depositUrl();
+  return Effect.fnUntraced(function* (_interact, ctx) {
+    const depositUrl = yield* promised(() => deps.depositUrl());
     if (!depositUrl)
-      throw new Error("Rome can't receive Discord messages yet. Try again in a minute.");
-    let connected: Effect.Success<ReturnType<DiscordAppCloud["connect"]>>;
-    try {
-      connected = await ctx.step("discord-app-connect", () =>
-        runDiscordApp(deps.cloud.connect(depositUrl), ctx.signal),
+      return yield* Effect.fail(
+        new Error("Rome can't receive Discord messages yet. Try again in a minute."),
       );
-    } catch (error) {
-      if (isDiscordAppRefusal(error)) throw new Error(error.message);
-      throw error;
-    }
+    const connected = yield* ctx.step("discord-app-connect", deps.cloud.connect(depositUrl));
     return {
       credential: {
         material: {
@@ -159,7 +153,7 @@ export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
         body: ["Add Rome to a server you manage, then mention it there."],
       },
     };
-  };
+  });
 }
 
 /** Access comes through the setup only. A refused token needs the setup again. */
@@ -246,13 +240,13 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             adapter = makeAdapter();
             return true;
           };
-          const useCached = async () => {
-            const cached = await kit.privateState
-              .load()
-              .then((state) => (state ? materialOf(state) : null))
-              .catch(() => null);
-            if (cached) use(cached);
-          };
+          const useCached = kit.privateState.load.pipe(
+            Effect.map((state) => {
+              const cached = state ? materialOf(state) : null;
+              if (cached) use(cached);
+            }),
+            catchFailure(() => Effect.void),
+          );
           // A refused token is told and the connection runs on: its mailbox
           // must be read until Connections, on hearing the fault, stops it.
           // The stop may come before `rejected` returns, and interrupts only
@@ -264,11 +258,15 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               const { depositKey, botId, botUsername } = yield* deps.cloud.connect(depositUrl);
               const next: DiscordAppMaterial = { depositKey, botId, botUsername };
               if (!use(next)) return;
-              void kit.privateState.save(next).catch((error: unknown) => {
-                log.warn("could not keep the new Discord key; the next start asks again", {
-                  error: describe(error),
-                });
-              });
+              yield* kit.privateState.save(next).pipe(
+                catchFailure((error) =>
+                  Effect.sync(() =>
+                    log.warn("could not keep the new Discord key; the next start asks again", {
+                      error: describe(error),
+                    }),
+                  ),
+                ),
+              );
             }).pipe(
               catchFailure((error) =>
                 Effect.sync(() => {
@@ -336,23 +334,18 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
                 Effect.sync(() => (running = true)),
                 () => Effect.sync(() => (running = checking = false)),
               );
-              const cached = useCached();
-              yield* Effect.acquireRelease(
-                Effect.sync(() =>
-                  kit.registerMailboxReader(async (request) => {
-                    // A frame read before the kept key is known would be
-                    // checked with an older one; the Worker's answer is not
-                    // waited for.
-                    await cached;
-                    return adapter.read(
-                      request.body ?? new Uint8Array(0),
-                      headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
-                    );
-                  }),
+              // A frame read before the kept key is known would be checked with
+              // an older one; the Worker's answer is not waited for.
+              const cached = yield* Effect.cached(useCached);
+              yield* kit.registerMailboxReader((request) =>
+                Effect.map(cached, () =>
+                  adapter.read(
+                    request.body ?? new Uint8Array(0),
+                    headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
+                  ),
                 ),
-                (unregister) => Effect.sync(unregister),
               );
-              yield* Effect.promise(() => cached);
+              yield* cached;
               yield* refresh(rejected);
               return yield* readServers.pipe(
                 Effect.andThen(Effect.timeoutOption(wake.await, SERVERS_REREAD_MS)),

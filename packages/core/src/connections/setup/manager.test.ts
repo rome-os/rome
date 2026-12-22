@@ -5,6 +5,8 @@
 // find()[0]), and which connects the participant joins — never reaching into
 // the manager internals.
 
+import { promised } from "../promised.js";
+import { Effect } from "effect";
 import { describe, expect, it, rs } from "@rstest/core";
 import type { DrizzleTx } from "../../db/index.js";
 import { createTestDb } from "../../test/db.js";
@@ -27,28 +29,30 @@ const CRED: Credential = { material: { token: "t" }, expiresAt: "never" };
 /** The Discord-shaped setup used across these tests: prompt a token, then
  *  grant credential + profile, naming the account that gave the access. A bot
  *  is not that account. */
-const discordSetup: SetupFn = async (interact) => {
-  const { token } = await interact.prompt({
-    fields: [{ name: "token", label: "Token", secret: true }],
+const discordSetup: SetupFn = (interact) =>
+  Effect.gen(function* () {
+    const { token } = yield* interact.prompt({
+      fields: [{ name: "token", label: "Token", secret: true }],
+    });
+    return {
+      credential: { material: { token }, expiresAt: "never" },
+      profile: { botUsername: "rome" },
+      connectedBy: { id: "guardian-1" },
+    };
   });
-  return {
-    credential: { material: { token }, expiresAt: "never" },
-    profile: { botUsername: "rome" },
-    connectedBy: { id: "guardian-1" },
-  };
-};
 
 /** A setup signed in as the account that gave the access, as WhatsApp's is. */
-const ownAccountSetup: SetupFn = async (interact) => {
-  await interact.prompt({
-    fields: [{ name: "token", label: "Token", secret: true }],
+const ownAccountSetup: SetupFn = (interact) =>
+  Effect.gen(function* () {
+    yield* interact.prompt({
+      fields: [{ name: "token", label: "Token", secret: true }],
+    });
+    return {
+      credential: CRED,
+      profile: { accountId: "guardian-1" },
+      connectedBy: { id: "guardian-1" },
+    };
   });
-  return {
-    credential: CRED,
-    profile: { accountId: "guardian-1" },
-    connectedBy: { id: "guardian-1" },
-  };
-};
 
 const mkConn = (id: string, service = "discord"): Connection =>
   ({ id, service }) as unknown as Connection;
@@ -157,10 +161,12 @@ describe("SetupManager", () => {
 
   it("tells the setup who started it", async () => {
     let seen: string | undefined;
-    const { registry } = fakeRegistry(async (interact, ctx) => {
-      seen = ctx.startedBy;
-      return discordSetup(interact, ctx);
-    });
+    const { registry } = fakeRegistry((interact, ctx) =>
+      Effect.gen(function* () {
+        seen = ctx.startedBy;
+        return yield* discordSetup(interact, ctx);
+      }),
+    );
     const mgr = new SetupManager({ registry });
     await mgr.start(PLACEHOLDER, "bot", { startedBy: "acct-member" });
     expect(seen).toBe("acct-member");
@@ -297,15 +303,17 @@ describe("SetupManager", () => {
 
   it("refuses a second answer sent for a form the first one already answered", async () => {
     const answered: string[] = [];
-    const { registry } = fakeRegistry(async (interact) => {
-      for (const step of ["mode", "secret"]) {
-        const { value } = await interact.prompt({
-          fields: [{ name: "value", label: step, secret: false }],
-        });
-        answered.push(`${step}=${value}`);
-      }
-      return { credential: CRED };
-    });
+    const { registry } = fakeRegistry((interact) =>
+      Effect.gen(function* () {
+        for (const step of ["mode", "secret"]) {
+          const { value } = yield* interact.prompt({
+            fields: [{ name: "value", label: step, secret: false }],
+          });
+          answered.push(`${step}=${value}`);
+        }
+        return { credential: CRED };
+      }),
+    );
     const mgr = new SetupManager({ registry });
     const started = await mgr.start(PLACEHOLDER, "bot");
     const first = mgr.provideInput(started.cid, { value: "manual" })!;
@@ -317,15 +325,17 @@ describe("SetupManager", () => {
 
   it("refuses an answer sent for a form that has passed when it arrives after the next one shows", async () => {
     const answered: string[] = [];
-    const { registry } = fakeRegistry(async (interact) => {
-      for (const step of ["mode", "secret"]) {
-        const { value } = await interact.prompt({
-          fields: [{ name: "value", label: step, secret: false }],
-        });
-        answered.push(`${step}=${value}`);
-      }
-      return { credential: CRED };
-    });
+    const { registry } = fakeRegistry((interact) =>
+      Effect.gen(function* () {
+        for (const step of ["mode", "secret"]) {
+          const { value } = yield* interact.prompt({
+            fields: [{ name: "value", label: step, secret: false }],
+          });
+          answered.push(`${step}=${value}`);
+        }
+        return { credential: CRED };
+      }),
+    );
     const mgr = new SetupManager({ registry });
     const started = await mgr.start(PLACEHOLDER, "bot");
     const shown = started.state;
@@ -352,10 +362,12 @@ describe("SetupManager", () => {
   });
 
   it("sends a return leg back to the page of the start before it", async () => {
-    const { registry } = fakeRegistry(async (interact) => {
-      await interact.redirect("https://broker.example/authorize?state=s1");
-      return { credential: CRED };
-    });
+    const { registry } = fakeRegistry((interact) =>
+      Effect.gen(function* () {
+        yield* interact.redirect("https://broker.example/authorize?state=s1");
+        return { credential: CRED };
+      }),
+    );
     const mgr = new SetupManager({ registry });
     await mgr.start(PLACEHOLDER, "bot", { returnOrigin: "https://old.example" });
     const reattached = mgr.start(PLACEHOLDER, "bot", { returnOrigin: "https://new.example" });
@@ -407,12 +419,13 @@ describe("SetupManager", () => {
   function slowRedirectSetup() {
     const opens: Array<() => void> = [];
     let made = 0;
-    const setup: SetupFn = async (interact) => {
-      const n = ++made;
-      await new Promise<void>((resolve) => opens.push(resolve));
-      await interact.redirect(`https://broker.example/authorize?state=s${n}`);
-      return { credential: { material: { token: "t" }, expiresAt: "never" } };
-    };
+    const setup: SetupFn = (interact) =>
+      Effect.gen(function* () {
+        const n = ++made;
+        yield* promised(() => new Promise<void>((resolve) => opens.push(resolve)));
+        yield* interact.redirect(`https://broker.example/authorize?state=s${n}`);
+        return { credential: { material: { token: "t" }, expiresAt: "never" } };
+      });
     /** Releases the link of the `i`th setup once that setup asks for it. */
     const open = async (i: number) => {
       await rs.waitFor(() => expect(opens[i]).toBeDefined());
@@ -471,11 +484,13 @@ describe("SetupManager", () => {
   });
 
   it("answers a repeat return posted after a cancel with the cancel", async () => {
-    const { registry } = fakeRegistry(async (interact) => {
-      await interact.redirect("https://broker.example/authorize?state=s1");
-      await interact.prompt({ fields: [{ name: "name", label: "Name", secret: false }] });
-      return { credential: CRED };
-    });
+    const { registry } = fakeRegistry((interact) =>
+      Effect.gen(function* () {
+        yield* interact.redirect("https://broker.example/authorize?state=s1");
+        yield* interact.prompt({ fields: [{ name: "name", label: "Name", secret: false }] });
+        return { credential: CRED };
+      }),
+    );
     const mgr = new SetupManager({ registry });
     const started = await mgr.start(PLACEHOLDER, "bot");
     expect(await mgr.provideReturnByState("s1", { state: "s1" })!.outcome).toMatchObject({
@@ -524,16 +539,16 @@ describe("SetupManager", () => {
   });
 
   it("answers a join during a grant after a failed step with how the grant ended", async () => {
-    const { registry } = fakeRegistry(async (interact, ctx) => {
-      const { token } = await interact.prompt({
-        fields: [{ name: "token", label: "Token", secret: true }],
-      });
-      // An optional lookup that fails, which the setup gets past.
-      await ctx
-        .step("look up a name", async () => Promise.reject(new Error("no name")))
-        .catch(() => {});
-      return { credential: { material: { token }, expiresAt: "never" } };
-    });
+    const { registry } = fakeRegistry((interact, ctx) =>
+      Effect.gen(function* () {
+        const { token } = yield* interact.prompt({
+          fields: [{ name: "token", label: "Token", secret: true }],
+        });
+        // An optional lookup that fails, which the setup gets past.
+        yield* Effect.ignore(ctx.step("look up a name", Effect.fail(new Error("no name"))));
+        return { credential: { material: { token }, expiresAt: "never" } };
+      }),
+    );
     const mgr = new SetupManager({ registry });
     const started = await mgr.start(PLACEHOLDER, "bot");
     let release!: () => void;
@@ -559,21 +574,24 @@ describe("SetupManager", () => {
     let stepSignal: AbortSignal | undefined;
     // A new connection waits at a step whose wait ignores its signal, as
     // WhatsApp's pairing does; a fix waits at a form.
-    const setup: SetupFn = async (interact, ctx) => {
-      const which = ctx.renewing ? "fixing" : "pairing";
-      try {
-        if (ctx.renewing) {
-          await interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-        } else {
-          await ctx.step("paired", (signal) => {
-            stepSignal = signal;
-            return new Promise<never>(() => {});
-          });
-        }
-        return { credential: CRED };
-      } finally {
-        cleanedUp[which] = true;
-      }
+    const setup: SetupFn = (interact, ctx) => {
+      const waiting: Effect.Effect<unknown, Error> = ctx.renewing
+        ? interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] })
+        : ctx.step(
+            "paired",
+            promised((signal) => {
+              stepSignal = signal;
+              return new Promise<never>(() => {});
+            }),
+          );
+      return waiting.pipe(
+        Effect.as({ credential: CRED }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            cleanedUp[ctx.renewing ? "fixing" : "pairing"] = true;
+          }),
+        ),
+      );
     };
     const { registry, imports } = fakeRegistry(setup, [mkConn("conn-A")]);
     const mgr = new SetupManager({ registry });
@@ -691,12 +709,13 @@ describe("SetupManager over the registry's mailbox", () => {
       onDisconnect: takesBackWith(() => farewell),
       auth: {
         ...descriptor.auth,
-        setup: async (interact) => {
-          const { token } = await interact.prompt({
-            fields: [{ name: "token", label: "T", secret: true }],
-          });
-          return { credential: { material: { token }, expiresAt: "never" } };
-        },
+        setup: (interact) =>
+          Effect.gen(function* () {
+            const { token } = yield* interact.prompt({
+              fields: [{ name: "token", label: "T", secret: true }],
+            });
+            return { credential: { material: { token }, expiresAt: "never" } };
+          }),
       },
     });
     const mgr = new SetupManager({ registry });
@@ -839,12 +858,13 @@ describe("SetupManager over the registry's mailbox", () => {
         ...descriptor,
         auth: {
           ...descriptor.auth,
-          setup: async (interact) => {
-            const { token } = await interact.prompt({
-              fields: [{ name: "token", label: "T", secret: true }],
-            });
-            return { credential: { material: { token }, expiresAt: "never" } };
-          },
+          setup: (interact) =>
+            Effect.gen(function* () {
+              const { token } = yield* interact.prompt({
+                fields: [{ name: "token", label: "T", secret: true }],
+              });
+              return { credential: { material: { token }, expiresAt: "never" } };
+            }),
         },
       });
       const mgr = new SetupManager({ registry });
@@ -877,12 +897,13 @@ describe("SetupManager over the registry's mailbox", () => {
         ...descriptor,
         auth: {
           ...descriptor.auth,
-          setup: async (interact) => {
-            const { token } = await interact.prompt({
-              fields: [{ name: "token", label: "T", secret: true }],
-            });
-            return { credential: { material: { token }, expiresAt: "never" } };
-          },
+          setup: (interact) =>
+            Effect.gen(function* () {
+              const { token } = yield* interact.prompt({
+                fields: [{ name: "token", label: "T", secret: true }],
+              });
+              return { credential: { material: { token }, expiresAt: "never" } };
+            }),
         },
       });
       const mgr = new SetupManager({ registry });
