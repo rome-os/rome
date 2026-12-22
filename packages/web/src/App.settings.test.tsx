@@ -6,7 +6,6 @@ import { IDBFactory } from "fake-indexeddb";
 import { type ReactNode, useEffect } from "react";
 import { MemoryRouter, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useChatDraft } from "@/components/chat/composer/use-chat-draft";
-import { readAiToolsStatus } from "@/hooks/use-ai-tools-status";
 import { markSessionRead } from "@/lib/chat-api";
 import { fetchJson } from "@/lib/fetch-json";
 import {
@@ -299,17 +298,13 @@ it("rereads the settings map on reveal without invalidating Favors", async () =>
 it.each([
   "rome:settings-open",
   "rome:ai-tools-changed",
-])("reads fresh AI status on General after %s arrives on Connections", async (event) => {
-  let status = { codex: { loggedIn: true } };
-  const { client } = openPhoneSettings("/settings/connections", {
-    reply: (url) => (url === "/api/ai-tools/status" ? Response.json(status) : undefined),
-  });
+])("drops old AI account answers when %s arrives away from General", async (event) => {
+  const { client } = openPhoneSettings("/settings/connections");
   await screen.findByLabelText("Settings section");
-  expect(await readAiToolsStatus(client, { fresh: false })).toEqual({ codex: { loggedIn: true } });
+  client.setQueryData(["ai-tools", "status"], { codex: { loggedIn: true } });
 
-  status = { codex: { loggedIn: false } };
   act(() => window.dispatchEvent(new Event(event)));
-  expect(await readAiToolsStatus(client, { fresh: false })).toEqual({ codex: { loggedIn: false } });
+  expect(client.getQueryState(["ai-tools", "status"])?.isInvalidated).toBe(true);
 });
 
 it("waits for the saved draft if prepared Settings closes before drafts load", async () => {

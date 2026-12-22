@@ -1,95 +1,101 @@
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
+import type { RomeCreditsView } from "@rome/api-types/rome-credits";
+import { readRomeCredits } from "@/components/rome-credits-row";
 import { fetchJson } from "@/lib/fetch-json";
 import { AI_TOOLS_CHANGED_EVENT, SETTINGS_OPEN_EVENT } from "@/lib/settings-prerender";
-import { DEFAULT_PROVIDER_QUERY_KEY } from "./use-default-provider";
 
-const AI_TOOLS_STATUS_QUERY_KEY = ["ai-tools-status"] as const;
+/** Every read about the AI accounts sits under this key, so one reread covers them all. */
+const AI_TOOLS_QUERY_KEY = ["ai-tools"] as const;
+const STATUS_QUERY_KEY = [...AI_TOOLS_QUERY_KEY, "status"] as const;
+const API_PROVIDERS_QUERY_KEY = [...AI_TOOLS_QUERY_KEY, "api-providers"] as const;
+const ROME_CREDITS_QUERY_KEY = [...AI_TOOLS_QUERY_KEY, "rome-credits"] as const;
+const REFETCH_MS = 30 * 60 * 1000;
 
-// How long one read of `/api/ai-tools/status` answers the next one that asks
-// for a shared read. The chat's AI tools card probes the status, then mounts
-// the panel, which reads it again on mount: within this window the panel takes
-// the card's answer instead of a second request.
-const SHARED_READ_MS = 5_000;
-
-export type AiToolsStatusResponse = Record<string, unknown>;
+const PANEL_QUERY_OPTIONS = { retry: false, refetchOnWindowFocus: false } as const;
 
 function fetchStatus<T>(signal?: AbortSignal): Promise<T> {
   return fetchJson<T>("/api/ai-tools/status", { signal, fallback: "AI tools status failed" });
 }
 
-/**
- * Reads the AI tools status through the shared query cache, and throws on a
- * non-2xx answer. A `fresh` read always asks the instance with its own
- * request, as after a sign-in, so it never takes an older read still in
- * flight; its answer goes into the cache. A shared read takes a recent
- * answer, or joins a read in flight.
- */
-export async function readAiToolsStatus<T = AiToolsStatusResponse>(
-  queryClient: QueryClient,
-  { fresh }: { fresh: boolean },
-): Promise<T> {
-  if (fresh) {
-    const status = await fetchStatus<T>();
-    queryClient.setQueryData(AI_TOOLS_STATUS_QUERY_KEY, status);
-    return status;
-  }
-  return queryClient.fetchQuery({
-    queryKey: AI_TOOLS_STATUS_QUERY_KEY,
+/** The AI accounts' status. The chat's AI tools card reads it just before it mounts the panel, which then takes that answer. */
+export function useAiToolsStatus<T>() {
+  return useQuery<T>({
+    ...PANEL_QUERY_OPTIONS,
+    queryKey: STATUS_QUERY_KEY,
     queryFn: ({ signal }) => fetchStatus<T>(signal),
-    staleTime: SHARED_READ_MS,
+    staleTime: 5_000,
+    refetchInterval: REFETCH_MS,
+  });
+}
+
+/** The API providers to pick from, and the saved one with its environment. */
+export function useApiProviders<T>() {
+  return useQuery<T>({
+    ...PANEL_QUERY_OPTIONS,
+    queryKey: API_PROVIDERS_QUERY_KEY,
+    queryFn: ({ signal }) =>
+      fetchJson<T>("/api/ai-tools/anthropic-compatible-providers", {
+        signal,
+        fallback: "Failed to load API providers",
+      }),
+    staleTime: 0,
+    // The environment can hold a key, so it goes with the panel.
+    gcTime: 0,
+  });
+}
+
+/** The account's Rome credits. A failed read keeps the last known balance. */
+export function useRomeCredits(enabled: boolean) {
+  return useQuery<RomeCreditsView | null>({
+    ...PANEL_QUERY_OPTIONS,
+    queryKey: ROME_CREDITS_QUERY_KEY,
+    queryFn: async () => {
+      const credits = await readRomeCredits();
+      if (credits === undefined) throw new Error("Failed to load Rome credits");
+      return credits;
+    },
+    enabled,
+    staleTime: 0,
+    refetchInterval: REFETCH_MS,
   });
 }
 
 /**
- * Calls `run` when what this document read about the AI accounts may be old:
- * the native app shows a page it prepared earlier, or changed an account
- * itself. Returns the stop.
+ * Reads everything about the AI accounts again, after a change to one. A read
+ * already on its way may carry the state before the change, so it is dropped.
+ * Resolves once the reads on screen settle, and never rejects.
  */
-export function onAiToolsMayHaveChanged(run: () => void, capture = false): () => void {
-  const events = [SETTINGS_OPEN_EVENT, AI_TOOLS_CHANGED_EVENT];
-  for (const event of events) window.addEventListener(event, run, capture);
-  return () => {
-    for (const event of events) window.removeEventListener(event, run, capture);
-  };
-}
-
-/** Drops the cached AI account answers and the reads in flight when they may be old. Mounted once, at the app root. */
-export function useDropOldAiToolsAnswers(): void {
+export function useRereadAiTools() {
   const queryClient = useQueryClient();
-  useEffect(
-    () =>
-      // Capture runs before a mounted panel's own listener, which reads again. Both
-      // calls take effect before they return, so that read never gets the old answer.
-      onAiToolsMayHaveChanged(() => {
-        for (const queryKey of [AI_TOOLS_STATUS_QUERY_KEY, DEFAULT_PROVIDER_QUERY_KEY]) {
-          void queryClient.cancelQueries({ queryKey });
-          void queryClient.invalidateQueries({ queryKey });
-        }
-      }, true),
-    [queryClient],
-  );
+  return useCallback(async () => {
+    const filters = { queryKey: AI_TOOLS_QUERY_KEY };
+    // Both calls take effect before the first await, so a panel that mounts meanwhile reads again too.
+    const cancelled = queryClient.cancelQueries(filters);
+    const reread = queryClient.invalidateQueries(filters);
+    await Promise.all([cancelled, reread]);
+  }, [queryClient]);
 }
 
-/** `readAiToolsStatus` bound to the dashboard's query client. */
+/** Reads the AI accounts again when the native app shows this page or changes an account. Mounted once, at the app root. */
+export function useRereadAiToolsForNativeApp(): void {
+  const reread = useRereadAiTools();
+  useEffect(() => {
+    const events = [SETTINGS_OPEN_EVENT, AI_TOOLS_CHANGED_EVENT];
+    const run = () => void reread();
+    for (const event of events) window.addEventListener(event, run);
+    return () => {
+      for (const event of events) window.removeEventListener(event, run);
+    };
+  }, [reread]);
+}
+
+/** Asks the instance for the status with a request of its own, and keeps the answer for the panel. Throws on a non-2xx answer. */
 export function useReadAiToolsStatus() {
   const queryClient = useQueryClient();
-  return useCallback(
-    <T = AiToolsStatusResponse>(options: { fresh: boolean }) =>
-      readAiToolsStatus<T>(queryClient, options),
-    [queryClient],
-  );
-}
-
-/** Puts a status read another way (the Refresh button's POST) into the cache. */
-export function usePatchAiToolsStatus() {
-  const queryClient = useQueryClient();
-  return useCallback(
-    (patch: AiToolsStatusResponse) =>
-      queryClient.setQueryData<AiToolsStatusResponse>(AI_TOOLS_STATUS_QUERY_KEY, (prev) => ({
-        ...prev,
-        ...patch,
-      })),
-    [queryClient],
-  );
+  return useCallback(async <T>(): Promise<T> => {
+    const status = await fetchStatus<T>();
+    queryClient.setQueryData(STATUS_QUERY_KEY, status);
+    return status;
+  }, [queryClient]);
 }

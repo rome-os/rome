@@ -4,10 +4,8 @@ import { Measure, Section } from "@rome-os/ui/page";
 import {
   Fragment,
   Suspense,
-  useCallback,
   useEffect,
   useId,
-  useRef,
   useState,
   type ComponentProps,
   type ReactNode,
@@ -34,7 +32,7 @@ import {
 } from "@/components/default-provider";
 import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/icon-button";
-import { readRomeCredits, RomeCreditsRow } from "@/components/rome-credits-row";
+import { RomeCreditsRow } from "@/components/rome-credits-row";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import {
@@ -68,13 +66,13 @@ import {
   type DefaultProviderState,
   useDefaultProvider,
   useDismissDefaultProviderNote,
-  useInvalidateDefaultProvider,
 } from "@/hooks/use-default-provider";
 import { fetchJson } from "@/lib/fetch-json";
 import {
-  onAiToolsMayHaveChanged,
-  usePatchAiToolsStatus,
-  useReadAiToolsStatus,
+  useAiToolsStatus,
+  useApiProviders,
+  useRereadAiTools,
+  useRomeCredits,
 } from "@/hooks/use-ai-tools-status";
 import { Textarea } from "@/components/ui/textarea";
 import { getApiErrorMessage } from "@/lib/api-error";
@@ -457,6 +455,33 @@ export function logoutOutcome(
   return { text: t("aiTools.logoutOutcome.pause"), asksToMove: false };
 }
 
+interface AiToolsStatus {
+  claude?: AIToolStatus;
+  codex?: AIToolStatus;
+  anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
+}
+
+interface ApiProviders {
+  providers?: AnthropicCompatibleProviderSummary[];
+  configured?: AnthropicCompatibleConfiguredSummary | null;
+}
+
+/** The saved API provider. The status names it, and only the provider list has a custom one's environment. */
+function configuredApiProvider(
+  status: AiToolsStatus | undefined,
+  list: ApiProviders | undefined,
+): AnthropicCompatibleConfiguredSummary | null {
+  if (!status) return list?.configured ?? null;
+  const configured = status.anthropicCompatible ?? null;
+  if (
+    configured?.provider !== CUSTOM_ANTHROPIC_PROVIDER_ID ||
+    list?.configured?.provider !== CUSTOM_ANTHROPIC_PROVIDER_ID
+  ) {
+    return configured;
+  }
+  return { ...configured, env: list.configured.env };
+}
+
 interface AiToolsPanelProps {
   hiddenProviders?: readonly AiToolProviderId[];
   showUsage?: boolean;
@@ -470,8 +495,6 @@ interface AiToolsPanelProps {
   showHeader?: boolean;
   onConnectedChange?: (connected: boolean) => void;
 }
-
-const AI_TOOLS_STATUS_REFRESH_MS = 30 * 60 * 1000;
 
 function formatAccountType(value: string | undefined): string | null {
   if (!value) return null;
@@ -806,13 +829,25 @@ export function AiToolsPanel({
   useEffect(() => {
     if (logoutProvider || removeAnthropicProviderOpen) setLogoutMovesExisting(true);
   }, [logoutProvider, removeAnthropicProviderOpen]);
-  const [toolStatus, setToolStatus] = useState<AIToolStatusMap>({});
-  const [anthropicProviders, setAnthropicProviders] = useState<
-    AnthropicCompatibleProviderSummary[]
-  >([]);
-  const [configuredAnthropicProvider, setConfiguredAnthropicProvider] =
-    useState<AnthropicCompatibleConfiguredSummary | null>(null);
-  const [selectedAnthropicProvider, setSelectedAnthropicProvider] = useState("");
+  const reread = useRereadAiTools();
+  const status = useAiToolsStatus<AiToolsStatus>();
+  const toolStatus: AIToolStatusMap = {
+    ...(status.data?.claude ? { claude: status.data.claude } : {}),
+    ...(status.data?.codex ? { codex: status.data.codex } : {}),
+  };
+  const loadingStatus = status.isFetching;
+  // The credits row waits for the first successful status only, since its
+  // state depends on the ChatGPT login; a later re-read keeps it in place.
+  const statusLoaded = status.data !== undefined;
+  const { data: apiProviders } = useApiProviders<ApiProviders>();
+  const anthropicProviders = apiProviders?.providers ?? [];
+  const configuredAnthropicProvider = configuredApiProvider(status.data, apiProviders);
+  const [pickedAnthropicProvider, setSelectedAnthropicProvider] = useState("");
+  const selectedAnthropicProvider =
+    pickedAnthropicProvider ||
+    configuredAnthropicProvider?.provider ||
+    anthropicProviders[0]?.id ||
+    "";
   const [anthropicApiKey, setAnthropicApiKey] = useState("");
   const [anthropicEnvEditorMode, setAnthropicEnvEditorMode] =
     useState<AnthropicEnvEditorMode>("json");
@@ -821,119 +856,19 @@ export function AiToolsPanel({
   const [anthropicEnvError, setAnthropicEnvError] = useState<string | null>(null);
   const [savingAnthropicProvider, setSavingAnthropicProvider] = useState(false);
   const [anthropicProviderMessage, setAnthropicProviderMessage] = useState("");
-  const [loadingStatus, setLoadingStatus] = useState(true);
-  // The credits row waits for the first successful status only, since its
-  // state depends on the ChatGPT login; a later re-read keeps it in place.
-  const [statusLoaded, setStatusLoaded] = useState(false);
   const [refreshPending, setRefreshPending] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const [fetchedRomeCredits, setRomeCredits] = useState<RomeCreditsView | null>(null);
   const { data: defaultProvider } = useDefaultProvider();
-  const invalidateDefaultProvider = useInvalidateDefaultProvider();
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
-  const romeCredits = providedRomeCredits === undefined ? fetchedRomeCredits : providedRomeCredits;
-
   // Rome Cloud owns the balance. A failed read keeps the last known one rather
   // than hiding the row during a transient outage.
-  const fetchRomeCredits = useCallback(async () => {
-    const credits = await readRomeCredits();
-    if (credits !== undefined) setRomeCredits(credits);
-  }, []);
-
-  const fetchAnthropicProviders = useCallback(async () => {
-    const res = await fetch("/api/ai-tools/anthropic-compatible-providers");
-    const data = (await res.json()) as {
-      providers?: AnthropicCompatibleProviderSummary[];
-      configured?: AnthropicCompatibleConfiguredSummary | null;
-    };
-    const providers = Array.isArray(data.providers) ? data.providers : [];
-    setAnthropicProviders(providers);
-    setConfiguredAnthropicProvider(data.configured ?? null);
-    setSelectedAnthropicProvider(
-      (current) => current || data.configured?.provider || providers[0]?.id || "",
-    );
-  }, []);
-
-  const readAiToolsStatus = useReadAiToolsStatus();
-  const patchAiToolsStatus = usePatchAiToolsStatus();
-  const statusRequest = useRef(0);
-
-  // `shared` takes a read made a moment ago, such as the chat card's probe
-  // just before it mounted this panel; every other read asks the instance.
-  const fetchStatus = useCallback(
-    async ({ shared = false }: { shared?: boolean } = {}) => {
-      // A read from before the page was shown must not replace the one that follows it.
-      const request = ++statusRequest.current;
-      setLoadingStatus(true);
-      try {
-        const data = await readAiToolsStatus<{
-          claude?: AIToolStatus;
-          codex?: AIToolStatus;
-          anthropicCompatible?: AnthropicCompatibleConfiguredSummary | null;
-        }>({ fresh: !shared });
-        if (request !== statusRequest.current) return;
-        setToolStatus({
-          ...(data.claude ? { claude: data.claude } : {}),
-          ...(data.codex ? { codex: data.codex } : {}),
-        });
-        setStatusLoaded(true);
-        // A sign-in or sign-out changes which providers can be the default.
-        void invalidateDefaultProvider();
-        setConfiguredAnthropicProvider((current) => {
-          const next = data.anthropicCompatible ?? null;
-          if (
-            next?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID &&
-            current?.provider === CUSTOM_ANTHROPIC_PROVIDER_ID
-          ) {
-            return {
-              ...next,
-              env: current.env,
-            };
-          }
-          return next;
-        });
-      } catch {
-        /* ignore */
-      } finally {
-        if (request === statusRequest.current) setLoadingStatus(false);
-      }
-    },
-    [invalidateDefaultProvider, readAiToolsStatus],
-  );
-
-  const readAll = useCallback(() => {
-    fetchStatus({ shared: true }).catch(() => {
-      /* ignore */
-    });
-    fetchAnthropicProviders().catch(() => {
-      /* ignore */
-    });
-    if (fetchesRomeCredits) {
-      fetchRomeCredits().catch(() => {
-        /* ignore */
-      });
-    }
-  }, [fetchStatus, fetchAnthropicProviders, fetchRomeCredits, fetchesRomeCredits]);
-
-  useEffect(() => {
-    readAll();
-    return onAiToolsMayHaveChanged(readAll);
-  }, [readAll]);
-
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      void fetchStatus();
-      if (fetchesRomeCredits) void fetchRomeCredits().catch(() => {});
-    }, AI_TOOLS_STATUS_REFRESH_MS);
-    return () => window.clearInterval(interval);
-  }, [fetchStatus, fetchRomeCredits, fetchesRomeCredits]);
+  const { data: fetchedRomeCredits = null } = useRomeCredits(fetchesRomeCredits);
+  const romeCredits = providedRomeCredits === undefined ? fetchedRomeCredits : providedRomeCredits;
 
   function handleTerminalClose() {
     setTerminalPreset(null);
-    // Re-fetch status in case the user just logged in
-    fetchStatus().catch(() => {
-      /* ignore */
-    });
+    // Read again in case the user just logged in
+    void reread();
   }
 
   function resetCustomEnvEditor(configured = configuredAnthropicProvider) {
@@ -946,15 +881,15 @@ export function AiToolsPanel({
 
   function openAnthropicProviderDialog() {
     setAnthropicProviderMessage("");
-    setSelectedAnthropicProvider(
-      configuredAnthropicProvider?.provider || anthropicProviders[0]?.id || "",
-    );
+    // Held while the dialog is open, so a reread never moves a typed key to another provider.
+    setSelectedAnthropicProvider(selectedAnthropicProvider);
     resetCustomEnvEditor();
     setAnthropicProviderDialogOpen(true);
   }
 
   function closeAnthropicProviderDialog() {
     setAnthropicProviderDialogOpen(false);
+    setSelectedAnthropicProvider("");
     setAnthropicApiKey("");
     setAnthropicProviderMessage("");
     setAnthropicEnvError(null);
@@ -1022,17 +957,13 @@ export function AiToolsPanel({
   async function handleRefresh() {
     setRefreshPending(true);
     setRefreshError(null);
-    if (fetchesRomeCredits) void fetchRomeCredits().catch(() => {});
     try {
       const res = await fetch("/api/ai-tools/refresh", { method: "POST" });
-      const data = (await res.json().catch(() => ({}))) as {
-        claude: AIToolStatus;
-        codex: AIToolStatus;
-        error?: string;
-      };
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error || t("aiTools.refreshFailed"));
-      setToolStatus({ claude: data.claude, codex: data.codex });
-      patchAiToolsStatus({ claude: data.claude, codex: data.codex });
+      // An account can change while the instance refreshes. Its answer to this
+      // request may be older than that change, so the status is read again.
+      await reread();
     } catch (error) {
       setRefreshError(error instanceof Error ? error.message : t("aiTools.refreshFailed"));
     } finally {
@@ -1061,7 +992,7 @@ export function AiToolsPanel({
       setLogoutProvider(null);
       // A logout of the default may pin the open chats: they read themselves again.
       emitSessionsChanged();
-      await fetchStatus();
+      await reread();
     } catch {
       setLogoutError(fallbackError);
     } finally {
@@ -1110,13 +1041,9 @@ export function AiToolsPanel({
           await getApiErrorMessage(res, t("aiTools.otherProviders.saveFailedFallback")),
         );
       }
-      const data = (await res.json()) as {
-        configured?: AnthropicCompatibleConfiguredSummary | null;
-      };
-      setConfiguredAnthropicProvider(data.configured ?? null);
       setAnthropicApiKey("");
-      await fetchStatus();
-      setAnthropicProviderDialogOpen(false);
+      await reread();
+      closeAnthropicProviderDialog();
     } catch (error) {
       setAnthropicProviderMessage(
         error instanceof Error ? error.message : t("aiTools.otherProviders.saveFailedFallback"),
@@ -1140,10 +1067,9 @@ export function AiToolsPanel({
           await getApiErrorMessage(res, t("aiTools.otherProviders.removeFailedFallback")),
         );
       }
-      setConfiguredAnthropicProvider(null);
       setRemoveAnthropicProviderOpen(false);
       emitSessionsChanged();
-      await fetchStatus();
+      await reread();
     } catch (error) {
       setAnthropicProviderMessage(
         error instanceof Error ? error.message : t("aiTools.otherProviders.removeFailedFallback"),
@@ -1755,11 +1681,11 @@ export function AiToolsPanel({
               open={chatgptModalOpen}
               onClose={() => {
                 setChatgptModalOpen(false);
-                void fetchStatus();
+                void reread();
               }}
               onConnected={() => {
                 setChatgptModalOpen(false);
-                void fetchStatus();
+                void reread();
               }}
             />
           </Suspense>
@@ -1771,11 +1697,11 @@ export function AiToolsPanel({
               open={deviceLoginModalOpen}
               onClose={() => {
                 setDeviceLoginModalOpen(false);
-                void fetchStatus();
+                void reread();
               }}
               onConnected={() => {
                 setDeviceLoginModalOpen(false);
-                void fetchStatus();
+                void reread();
               }}
             />
           </Suspense>

@@ -34,7 +34,7 @@ export interface ProviderOutage {
   since: string;
 }
 
-export const DEFAULT_PROVIDER_QUERY_KEY = ["ai-tools", "default"] as const;
+const DEFAULT_PROVIDER_QUERY_KEY = ["ai-tools", "default"] as const;
 const PROVIDER_OUTAGES_QUERY_KEY = ["ai-tools", "provider-outages"] as const;
 
 /** The default provider and signed-in providers; null where the instance has none. */

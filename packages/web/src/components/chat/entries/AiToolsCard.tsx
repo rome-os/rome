@@ -87,7 +87,7 @@ export function AiToolsCard({ toolUseId, result, onSubmit }: AiToolsCardProps) {
     if (result !== undefined) return;
     let cancelled = false;
     type Status = Record<string, { loggedIn?: boolean } | null>;
-    const readStatus = (): Promise<Status> => readAiToolsStatus<Status>({ fresh: true });
+    const readStatus = (): Promise<Status> => readAiToolsStatus<Status>();
     void readStatus()
       .then(async (first) => {
         let status = first;

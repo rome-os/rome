@@ -15,11 +15,11 @@ import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import i18n from "@/i18n";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
-import { useDropOldAiToolsAnswers } from "@/hooks/use-ai-tools-status";
+import { useRereadAiToolsForNativeApp } from "@/hooks/use-ai-tools-status";
 import { useSettingsBackdrop } from "@/hooks/use-settings-backdrop";
 
-function DropOldAiToolsAnswers() {
-  useDropOldAiToolsAnswers();
+function RereadForNativeApp() {
+  useRereadAiToolsForNativeApp();
   return null;
 }
 
@@ -33,7 +33,7 @@ function render(ui: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderView(
     <QueryClientProvider client={client}>
-      <DropOldAiToolsAnswers />
+      <RereadForNativeApp />
       {ui}
     </QueryClientProvider>,
   );
@@ -347,10 +347,11 @@ describe("AI Tools refresh", () => {
     const refreshResponse = new Promise<Response>((resolve) => {
       resolveRefresh = resolve;
     });
+    let status: unknown = { claude: { loggedIn: false }, codex: { loggedIn: false } };
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
       const url = String(input);
       if (url === "/api/ai-tools/status") {
-        return ok({ claude: { loggedIn: false }, codex: { loggedIn: false } });
+        return ok(status);
       }
       if (url === "/api/ai-tools/anthropic-compatible-providers") {
         return ok({ providers: [], configured: null });
@@ -370,18 +371,17 @@ describe("AI Tools refresh", () => {
       ((await screen.findByRole("button", { name: "Refreshing…" })) as HTMLButtonElement).disabled,
     ).toBe(true);
 
-    resolveRefresh(
-      ok({
-        claude: { loggedIn: false, quotaExhausted: false },
-        codex: {
-          loggedIn: true,
-          quotaExhausted: false,
-          solAccess: true,
-          lunaAccess: true,
-          authMethod: "ChatGPT",
-        },
-      }),
-    );
+    status = {
+      claude: { loggedIn: false, quotaExhausted: false },
+      codex: {
+        loggedIn: true,
+        quotaExhausted: false,
+        solAccess: true,
+        lunaAccess: true,
+        authMethod: "ChatGPT",
+      },
+    };
+    resolveRefresh(ok(status));
 
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement).disabled).toBe(
@@ -397,14 +397,15 @@ describe("AI Tools refresh", () => {
       sevenDay: { usedPercent },
     });
     const codex = { loggedIn: true, usage: snapshot(29) };
+    let status: unknown = { claude: { loggedIn: true, usage: snapshot(100) }, codex };
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input) => {
       const url = String(input);
       if (url === "/api/ai-tools/status") {
-        return ok({ claude: { loggedIn: true, usage: snapshot(100) }, codex });
+        return ok(status);
       }
       if (url === "/api/ai-tools/refresh") {
         refreshCount += 1;
-        return ok({
+        status = {
           claude: {
             loggedIn: true,
             usage:
@@ -413,7 +414,8 @@ describe("AI Tools refresh", () => {
                 : snapshot(2),
           },
           codex,
-        });
+        };
+        return ok(status);
       }
       return ok({});
     }) as typeof fetch);
@@ -431,6 +433,33 @@ describe("AI Tools refresh", () => {
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("2%")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps an account logged out when a Refresh from before the logout answers late", async () => {
+    const refresh = Promise.withResolvers<Response>();
+    const before = { claude: { loggedIn: false }, codex: { loggedIn: true, authMode: "chatgpt" } };
+    let status = before;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status") return ok(status);
+      if (url === "/api/ai-tools/refresh") return refresh.promise;
+      if (url === "/api/ai-tools/codex/logout") {
+        status = { ...before, codex: { loggedIn: false, authMode: "chatgpt" } };
+        return ok({ ok: true });
+      }
+      return ok({ defaultProvider: null });
+    });
+    render(<AiToolsPanel />);
+    await screen.findByText("Connected");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: "Log out" }));
+    await waitFor(() => expect(screen.queryByText("Connected")).toBeNull());
+
+    await act(async () => refresh.resolve(ok(before)));
+    await screen.findByRole("button", { name: "Refresh" });
+    expect(screen.queryByText("Connected")).toBeNull();
   });
 
   it("says when Claude's quota is used up, and when that can't be confirmed", async () => {
@@ -618,7 +647,7 @@ describe("AI Tools provider presentation", () => {
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
     const claudeLogin = screen.getByRole("button", { name: "Log in" });
     const apiKey = screen.getByRole("button", { name: "API key" });
-    expect(screen.getByRole("button", { name: "Log out" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Log out" })).toBeTruthy();
     expect(screen.getByText("ChatGPT").closest(".bg-surface")).toBeTruthy();
     expect(claudeLogin.parentElement).toBe(apiKey.parentElement);
     expect(claudeLogin.parentElement?.getAttribute("role")).toBe("group");
