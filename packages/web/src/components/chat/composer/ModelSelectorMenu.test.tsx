@@ -139,7 +139,7 @@ describe("ModelSelectorMenu", () => {
     // Filter down to a non-curated model, then pick it — selection closes the menu.
     await user.type(screen.getByPlaceholderText("Search models…"), "sonnet");
     await waitFor(() => expect(optionNames()).toContain("Sonnet 5.5"));
-    await user.click(screen.getByRole("option", { name: /Sonnet/ }));
+    await user.click(screen.getByRole("option", { name: /Sonnet 5\.5/ }));
     expect(props.onChange).toHaveBeenCalledWith("anthropic/claude-sonnet-5-5");
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
 

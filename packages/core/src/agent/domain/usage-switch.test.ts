@@ -22,10 +22,13 @@ it("does not move a model onto ChatGPT credits", () => {
 });
 
 it.each([
+  ["anthropic", "claude-sonnet-5-6", "anthropic/claude-opus-5-6[1m]"],
   ["anthropic", "claude-sonnet-5-5", "anthropic/claude-opus-5-6[1m]"],
-  ["anthropic", "claude-opus-5-6[1m]", "anthropic/claude-sonnet-5-5"],
-  ["anthropic", "claude-fable-5-1[1m]", "anthropic/claude-sonnet-5-5"],
-  ["anthropic", "claude-haiku-5-5", "anthropic/claude-sonnet-5-5"],
+  ["anthropic", "claude-opus-5-6[1m]", "anthropic/claude-sonnet-5-6"],
+  // Fable's weekly limit is its own, so Opus has room left.
+  ["anthropic", "claude-fable-5-2[1m]", "anthropic/claude-opus-5-6[1m]"],
+  ["anthropic", "claude-fable-5-1[1m]", "anthropic/claude-opus-5-6[1m]"],
+  ["anthropic", "claude-haiku-5-5", "anthropic/claude-sonnet-5-6"],
   ["openai", "gpt-6-luna", "openai/gpt-5.6-terra"],
   ["openai", "gpt-5.6-terra", "openai/gpt-6-luna"],
   ["openai", "gpt-6.3-astra", "openai/gpt-6.2-sol"],
@@ -87,11 +90,33 @@ it("requires same-provider availability and model access", () => {
 
 it("never moves a Claude chat onto a model the provider refused to the login", () => {
   const raw: ModelAccountReports = {
-    anthropic: available({ loggedIn: true, modelsDenied: ["claude-sonnet-5-5"] }),
+    anthropic: available({
+      loggedIn: true,
+      modelsDenied: ["claude-sonnet-5-6", "claude-sonnet-5-5"],
+    }),
   };
-  expect(sameProviderTarget(raw, "anthropic", "claude-fable-5-1[1m]")).toBeNull();
+  expect(sameProviderTarget(raw, "anthropic", "claude-haiku-5-5")).toBeNull();
   expect(sameProviderTarget(raw, "anthropic", "claude-sonnet-5-5")?.selectionId).toBe(
     "anthropic/claude-opus-5-6[1m]",
+  );
+});
+
+it("moves a Fable chat to Opus, else Sonnet, whether at its limit or refused", () => {
+  const target = (...modelsDenied: string[]) =>
+    sameProviderTarget(
+      { anthropic: available({ loggedIn: true, modelsDenied }) },
+      "anthropic",
+      "claude-fable-5-2[1m]",
+    )?.selectionId;
+  expect(target("claude-fable-5-2")).toBe("anthropic/claude-opus-5-6[1m]");
+  expect(target("claude-opus-5-6[1m]")).toBe("anthropic/claude-opus-5-5[1m]");
+  expect(target("claude-opus-5-6[1m]", "claude-opus-5-5[1m]")).toBe("anthropic/claude-sonnet-5-6");
+});
+
+it("retries a refused Sonnet on the other Sonnet before Opus", () => {
+  const anthropic = available({ loggedIn: true, modelsDenied: ["claude-sonnet-5-6"] });
+  expect(sameProviderTarget({ anthropic }, "anthropic", "claude-sonnet-5-6")?.selectionId).toBe(
+    "anthropic/claude-sonnet-5-5",
   );
 });
 
@@ -115,11 +140,12 @@ it("retries a refused Opus on another Opus before Sonnet, but not for a capacity
       "anthropic",
       opus,
     )?.selectionId;
-  expect(target()).toBe("anthropic/claude-sonnet-5-5");
+  expect(target()).toBe("anthropic/claude-sonnet-5-6");
   expect(target(opus)).toBe("anthropic/claude-opus-5-5[1m]");
-  expect(target(opus, "claude-sonnet-5-5")).toBe("anthropic/claude-opus-5-5[1m]");
-  expect(target(opus, previous)).toBe("anthropic/claude-sonnet-5-5");
-  expect(target(opus, previous, "claude-sonnet-5-5")).toBeUndefined();
+  expect(target(opus, "claude-sonnet-5-6")).toBe("anthropic/claude-opus-5-5[1m]");
+  expect(target(opus, previous)).toBe("anthropic/claude-sonnet-5-6");
+  expect(target(opus, previous, "claude-sonnet-5-6")).toBe("anthropic/claude-sonnet-5-5");
+  expect(target(opus, previous, "claude-sonnet-5-6", "claude-sonnet-5-5")).toBeUndefined();
 });
 
 it("skips a refused Opus version on retry when the tier omits the context suffix", () => {

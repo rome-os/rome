@@ -4,7 +4,7 @@ import { readTaskDepthOverrides, selectionOfDepth } from "./task-depth.js";
 describe("selectionOfDepth", () => {
   it("runs Sonnet at medium, then Opus at medium and at high on Claude", () => {
     expect(selectionOfDepth("anthropic", "quick")).toEqual({
-      model: "anthropic/claude-sonnet-5-5",
+      model: "anthropic/claude-sonnet-5-6",
       effort: "medium",
     });
     expect(selectionOfDepth("anthropic", "standard")).toEqual({

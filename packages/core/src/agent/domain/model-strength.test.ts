@@ -3,7 +3,7 @@ import { followingSelection, selectionOfStrength, strengthOfSelection } from "./
 
 describe("selectionOfStrength", () => {
   it("names Sonnet and Opus on Claude", () => {
-    expect(selectionOfStrength("anthropic", "fast")).toBe("anthropic/claude-sonnet-5-5");
+    expect(selectionOfStrength("anthropic", "fast")).toBe("anthropic/claude-sonnet-5-6");
     expect(selectionOfStrength("anthropic", "strong")).toBe("anthropic/claude-opus-5-6[1m]");
   });
 
@@ -31,7 +31,7 @@ describe("strengthOfSelection", () => {
   it("moves a fast chat between Sonnet and Sol, and a strong one between Opus and Astra", () => {
     const all = { loggedIn: true };
     expect(followingSelection("openai/gpt-6.2-sol", "anthropic", all)).toBe(
-      "anthropic/claude-sonnet-5-5",
+      "anthropic/claude-sonnet-5-6",
     );
     expect(followingSelection("anthropic/claude-sonnet-5-5", "openai", all)).toBe(
       "openai/gpt-6.2-sol",

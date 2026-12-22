@@ -40,6 +40,12 @@ export const MODEL_CATALOG = [
     name: "Opus 4.6",
   },
   {
+    id: "anthropic/claude-sonnet-5-6",
+    providerId: "anthropic",
+    modelId: "claude-sonnet-5-6",
+    name: "Sonnet 5.6",
+  },
+  {
     id: "anthropic/claude-sonnet-5-5",
     providerId: "anthropic",
     modelId: "claude-sonnet-5-5",
@@ -50,6 +56,12 @@ export const MODEL_CATALOG = [
     providerId: "anthropic",
     modelId: "claude-haiku-5-5",
     name: "Haiku 5.5",
+  },
+  {
+    id: "anthropic/claude-fable-5-2[1m]",
+    providerId: "anthropic",
+    modelId: "claude-fable-5-2[1m]",
+    name: "Fable 5.2",
   },
   {
     id: "anthropic/claude-fable-5-1[1m]",
@@ -114,6 +126,13 @@ export const CLAUDE_OPUS_SELECTIONS = [
 ] as const satisfies readonly ModelSelectionId[];
 export const CLAUDE_OPUS_SELECTION = CLAUDE_OPUS_SELECTIONS[0];
 
+/** Claude's Sonnet models, best first: 5.6, else 5.5 for a login that may not run it. */
+export const CLAUDE_SONNET_SELECTIONS = [
+  "anthropic/claude-sonnet-5-6",
+  "anthropic/claude-sonnet-5-5",
+] as const satisfies readonly ModelSelectionId[];
+export const CLAUDE_SONNET_SELECTION = CLAUDE_SONNET_SELECTIONS[0];
+
 /**
  * Codex's strong models, best first: GPT-6.3 Astra, else GPT-6.2 Sol, else
  * GPT-6.1 Sol, else GPT-5.6 Terra, which every plan serves. GPT-6.1 Sol stays
@@ -157,6 +176,7 @@ const HISTORICAL_MODEL_NAMES: Record<string, string> = {
   "claude-sonnet-4-6": "Sonnet 4.6",
   "claude-sonnet-4-5": "Sonnet 4.5",
   "claude-haiku-4-5": "Haiku 4.5",
+  "claude-fable-5-2": "Fable 5.2",
   "claude-fable-5-1": "Fable 5.1",
   "claude-fable-5[1m]": "Fable 5",
   "gpt-5.5": "GPT-5.5",

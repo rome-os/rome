@@ -202,12 +202,12 @@ describe("the model a kept chat stays on", () => {
       moveExisting: false,
     });
     // It ran the fast model, so it stays fast: never "strong" because it was kept.
-    expect(await row("plain")).toEqual({ selection: "anthropic/claude-sonnet-5-5", by: "kept" });
+    expect(await row("plain")).toEqual({ selection: "anthropic/claude-sonnet-5-6", by: "kept" });
   });
 
   it("is its agent's tier when the session never ran a model", async () => {
     const fast = await setup({ lastModel: {}, tier: "medium" });
-    expect(await fast.providers.keep("plain", "anthropic")).toBe("anthropic/claude-sonnet-5-5");
+    expect(await fast.providers.keep("plain", "anthropic")).toBe("anthropic/claude-sonnet-5-6");
     const strong = await setup({ lastModel: {}, tier: "large" });
     expect(await strong.providers.keep("plain", "anthropic")).toBe("anthropic/claude-opus-5-6[1m]");
   });

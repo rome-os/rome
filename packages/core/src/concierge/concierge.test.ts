@@ -3061,7 +3061,7 @@ describe("Concierge tools", () => {
     });
     await s.tool("chat_start", { title: "Hours", brief: "Find the hours", depth: "quick" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5", reasoningEffort: "medium" }),
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6", reasoningEffort: "medium" }),
       "guardian",
     );
     await s.tool("chat_start", { title: "Plan", brief: "Plan it", depth: "deep" });
@@ -3083,7 +3083,7 @@ describe("Concierge tools", () => {
     // An effort the guardian named wins over the depth's.
     await s.tool("chat_start", { title: "Sum", brief: "Sum it", depth: "quick", effort: "low" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5", reasoningEffort: "low" }),
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6", reasoningEffort: "low" }),
       "guardian",
     );
     // A strength from a session that read the tool before depths is a depth.
@@ -3092,7 +3092,7 @@ describe("Concierge tools", () => {
     t.service.deps.defaults = { current: () => "anthropic" };
     await t.tool("chat_start", { title: "Look", brief: "Look", model: "fast" });
     expect(t.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5", reasoningEffort: "medium" }),
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6", reasoningEffort: "medium" }),
       "guardian",
     );
     const refused = await t.tool("chat_start", { title: "X", brief: "X", depth: "huge" });
@@ -3226,7 +3226,7 @@ describe("Concierge tools", () => {
     });
     await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5" }),
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6" }),
       "guardian",
     );
     // With no default, a task runs by its agent's tier.
@@ -3292,7 +3292,7 @@ describe("Concierge tools", () => {
     // Not Terra, which reads as strong on this plan and would come back as Opus.
     await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5" }),
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6" }),
       "guardian",
     );
     expect(keep).toHaveBeenLastCalledWith("task-1", "anthropic");
@@ -3582,7 +3582,7 @@ describe("Concierge tools", () => {
     await s.tool("chat_send", { chatId: "task-1", text: "Just this bit", depth: "quick" });
     expect(s.service.deps.webchatRepo.updateSessionLargeModelSelection).toHaveBeenLastCalledWith(
       "task-1",
-      "anthropic/claude-sonnet-5-5",
+      "anthropic/claude-sonnet-5-6",
       "auto",
     );
     // A kept task stays on its provider.
@@ -8065,10 +8065,10 @@ describe("Concierge provider recovery", () => {
     (s.deps.webchatRepo.updateSessionLargeModelSelection as ReturnType<typeof rs.fn>).mockClear();
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("You've hit your Opus limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-5" });
+    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-6" });
     expect(s.deps.webchatRepo.updateSessionLargeModelSelection).not.toHaveBeenCalled();
     expect(session.selectModel).not.toHaveBeenCalled();
-    expect(session.selectModelForOneTurn).toHaveBeenCalledWith("anthropic/claude-sonnet-5-5");
+    expect(session.selectModelForOneTurn).toHaveBeenCalledWith("anthropic/claude-sonnet-5-6");
   });
   it("an overload swap needs the chat's live session, and moves nothing without one", async () => {
     const { s } = await prepared({ startEvents: false });
@@ -8177,7 +8177,7 @@ describe("Concierge provider recovery", () => {
     ).toMatchObject({
       from: "anthropic",
       to: "anthropic",
-      selectionId: "anthropic/claude-sonnet-5-5",
+      selectionId: "anthropic/claude-sonnet-5-6",
     });
   });
   it("counts Rome credits only while no account is logged in, as every chat does", async () => {
@@ -8189,7 +8189,7 @@ describe("Concierge provider recovery", () => {
     };
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("You've hit your Opus limit")),
-    ).toMatchObject({ from: "anthropic", selectionId: "anthropic/claude-sonnet-5-5" });
+    ).toMatchObject({ from: "anthropic", selectionId: "anthropic/claude-sonnet-5-6" });
   });
   it("moves a chat whose turns never ran off the provider's strong model", async () => {
     const { s } = await prepared({ startEvents: false });
@@ -8251,7 +8251,7 @@ describe("Concierge provider recovery", () => {
     const now = rs.spyOn(Date, "now").mockReturnValue(1_000_000);
     await s.deps.webchatRepo.updateSessionLargeModelSelection(
       CONCIERGE_CHAT,
-      "anthropic/claude-sonnet-5-5",
+      "anthropic/claude-sonnet-5-6",
       "auto",
     );
     expect(
@@ -8267,7 +8267,7 @@ describe("Concierge provider recovery", () => {
     now.mockReturnValue(1_600_001);
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Opus limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-5" });
+    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-6" });
     now.mockRestore();
   });
   it("drops a pending retry when the failed subscription stops paying during the wait", async () => {
@@ -8486,7 +8486,7 @@ describe("Concierge provider recovery", () => {
     const { s } = await prepared({ delay: async () => {} });
     await s.deps.webchatRepo.updateSessionLargeModelSelection(
       TOPIC_CHAT,
-      "anthropic/claude-sonnet-5-5",
+      "anthropic/claude-sonnet-5-6",
       "auto",
     );
     s.onBackendTurn(() => {
@@ -8508,12 +8508,12 @@ describe("Concierge provider recovery", () => {
     await s.settle();
     expect(s.backendTurns.at(-1)).toMatchObject({ threadId: TOPIC_CHAT });
     expect(s.sessions.get(TOPIC_CHAT)).toMatchObject({
-      largeModelSelection: "anthropic/claude-sonnet-5-5",
+      largeModelSelection: "anthropic/claude-sonnet-5-6",
     });
     // The topic chat left Sonnet; the main chat may still move to it.
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("You've hit your Opus limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-5" });
+    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-6" });
   });
 
   it("hands a model limit no other model could take to the card handler", async () => {
