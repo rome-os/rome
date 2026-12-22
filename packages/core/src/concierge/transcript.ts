@@ -2,6 +2,7 @@
 // events hand the model. Cards are not on a message's body until widgets land,
 // so a task chat's open question is read off its rows.
 
+import { COMMIT_CREDIT_CARD_ID } from "../commit-credit/card.js";
 import { CONNECT_CARD_ID } from "../connections/connect-card.js";
 import { connectCardLabel, isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 
@@ -81,6 +82,13 @@ export function openQuestion(rows: StoredRow[]): OpenQuestion | null {
         const line = connectLine(part.render.props);
         if (line) return { messageId: row.id, line, kind: "connect" };
         continue;
+      }
+      if (part.render.componentId === COMMIT_CREDIT_CARD_ID) {
+        return {
+          messageId: row.id,
+          line: "Put the requester's GitHub name on this work's commits? (Link GitHub | Not this time)",
+          kind: "connect",
+        };
       }
       if (part.render.componentId !== "question-card") continue;
       const questions = (part.render.props as { questions?: unknown } | undefined)?.questions;

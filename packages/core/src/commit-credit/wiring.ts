@@ -11,7 +11,8 @@ import type { CommitCreditChoices } from "./choices.js";
 import type { GitHubAccounts } from "./github-accounts.js";
 import { ChatGitIdentities, type CommitAuthor } from "./git-identity.js";
 import type { GitHubLinkCloud } from "./rome-cloud.js";
-import { teamGitHubRoutes } from "./routes.js";
+import { startGitHubLink, TEAM_SETTINGS_PATH, teamGitHubRoutes } from "./routes.js";
+import type { CommitCreditCardPort } from "./card.js";
 import { commitCreditTools } from "./tool.js";
 
 const log = createLogger("commit-credit");
@@ -41,6 +42,9 @@ export interface CommitCreditDeps {
   member: () => Promise<string | null>;
   /** The Rome Cloud account of the person the request runs for. */
   requester: () => Promise<string | undefined>;
+  /** Whether the work in the chat that holds card `widgetId` was stopped or
+   *  marked done since. Absent, none was. */
+  cardWorkStopped?: (widgetId: string) => Promise<boolean>;
 }
 
 export interface CommitCredit {
@@ -57,7 +61,15 @@ export interface CommitCredit {
   }) => Promise<Record<string, string | undefined>>;
   routes: Hono;
   tools: (context: SessionToolContext) => Promise<RomeTool[]>;
+  /** What the chat card that asks before a member's first commit reads. */
+  card: CommitCreditCardPort;
+  /** Where a card answered for a member back from GitHub goes: Rome's own
+   *  API, bound once it is built. */
+  answerCardsThrough: (forward: ApiForward) => void;
 }
+
+/** Hands a request to Rome's own API, as the widget route does. */
+export type ApiForward = (request: Request, env: unknown) => Response | Promise<Response>;
 
 export function commitCredit(deps: CommitCreditDeps): CommitCredit {
   const identities = new ChatGitIdentities(deps.root);
@@ -98,7 +110,58 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
     authorOf,
   );
 
+  // The chat card each member pressed Link GitHub on, answered once they are
+  // back from GitHub. Lost on a restart, when the card's own button answers it.
+  const waiting = new Map<string, string>();
+  let forward: ApiForward | null = null;
+  const card: CommitCreditCardPort = {
+    presser: () => deps.member(),
+    async start(personId, widgetId) {
+      if (await deps.accounts.of(personId)) return { linked: true };
+      const started = await startGitHubLink(deps, personId);
+      if (!("url" in started)) return { error: started.error, status: started.status };
+      if (waiting.size >= 1_000) waiting.clear();
+      waiting.set(personId, widgetId);
+      return started;
+    },
+    async linked(personId) {
+      return !!(await deps.accounts.of(personId));
+    },
+    settings(personId, widgetId) {
+      const origin = deps.origin();
+      if (!origin) return null;
+      if (waiting.size >= 1_000) waiting.clear();
+      waiting.set(personId, widgetId);
+      return new URL(TEAM_SETTINGS_PATH, origin).toString();
+    },
+  };
+  const linkedBack = async (personId: string, request: Request, env: unknown) => {
+    const widgetId = waiting.get(personId);
+    if (!widgetId || !forward) return;
+    waiting.delete(personId);
+    // As the member's own browser: the card's check reads who pressed it.
+    const headers = new Headers(request.headers);
+    // Work the member stopped stays stopped: their account is recorded, and
+    // the card waits for a press.
+    if (await deps.cardWorkStopped?.(widgetId).catch(() => true)) return;
+    headers.set("content-type", "application/json");
+    headers.delete("content-length");
+    const path = `/api/chat/widgets/${encodeURIComponent(widgetId)}/events`;
+    await forward(
+      new Request(new URL(path, request.url), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name: "check" }),
+      }),
+      env,
+    );
+  };
+
   return {
+    card,
+    answerCardsThrough: (to) => {
+      forward = to;
+    },
     // A config that cannot be made yet is still the chat's: the turn's
     // own write makes it, or fails the turn.
     gitConfigFor: (continuityKey: string) => {
@@ -134,6 +197,7 @@ export function commitCredit(deps: CommitCreditDeps): CommitCredit {
       member: deps.member,
       requester: deps.requester,
       origin: deps.origin,
+      linkedBack,
     }),
     async tools(context) {
       if (!(await deps.hasMembers().catch(() => false))) return [];

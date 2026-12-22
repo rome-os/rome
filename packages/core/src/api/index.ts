@@ -292,8 +292,12 @@ export function buildApp(
         );
       },
       ...(deps.connectionSuggestions ? { suggestions: deps.connectionSuggestions } : {}),
+      ...(deps.commitCreditCard ? { commitCredit: deps.commitCreditCard.card } : {}),
     }),
   );
+  // A member back from GitHub answers the chat card that waits on it, through
+  // the widget route, as their own press would.
+  deps.commitCreditCard?.answerCardsThrough((request, env) => app.fetch(request, env));
   // The backend-turn orchestrator is the single holder of the webchat runtime
   // for all backend session tasks (defer + approvals). It's constructed before
   // buildApp runs, so the runtime is bound after the fact, like the rest of the

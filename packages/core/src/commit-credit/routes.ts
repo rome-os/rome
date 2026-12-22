@@ -30,6 +30,41 @@ export interface TeamGitHubRoutesDeps {
   requester: () => Promise<string | undefined>;
   /** This Rome's own origin, which another person's browser can open, or null. */
   origin: () => string | null;
+  /** Told when a member's account lands, with the request that brought them
+   *  back, so a chat card that waits on it is answered. It reads the
+   *  request's headers before it first waits. */
+  linkedBack?: (personId: string, request: Request, env: unknown) => Promise<void>;
+}
+
+/** GitHub's page, through Rome Cloud, where member `personId` shows which
+ *  account is theirs: Settings → Team's Link and the chat card's. */
+export async function startGitHubLink(
+  deps: Pick<TeamGitHubRoutesDeps, "cloud" | "requester" | "origin">,
+  personId: string,
+): Promise<{ url: string } | { error: string; code: string; status: 409 | 502 }> {
+  const returnTo = deps.origin();
+  if (!returnTo) {
+    return {
+      error: "This Rome has no address another browser can open.",
+      code: "no_origin",
+      status: 409,
+    };
+  }
+  try {
+    const byAccountId = await deps.requester();
+    const url = await deps.cloud.linkUrl({
+      personId,
+      returnTo,
+      ...(byAccountId ? { byAccountId } : {}),
+    });
+    return { url };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : String(error),
+      code: error instanceof GitHubLinkRefused ? error.code : "failed",
+      status: 502,
+    };
+  }
 }
 
 /** What the GitHub row shows the signed-in member. */
@@ -76,27 +111,14 @@ export function teamGitHubRoutes(deps: TeamGitHubRoutesDeps): Hono {
     }
     const personId = await deps.member();
     if (!personId) return c.json({ error: "Ask from your own signed-in browser." }, 403);
-    const returnTo = deps.origin();
-    if (!returnTo) {
-      return c.json({ error: "This Rome has no address another browser can open." }, 409);
-    }
-    try {
-      const byAccountId = await deps.requester();
-      const url = await deps.cloud.linkUrl({
-        personId,
-        returnTo,
-        ...(byAccountId ? { byAccountId } : {}),
-      });
-      return c.json({ url });
-    } catch (error) {
-      return c.json(
-        {
-          error: error instanceof Error ? error.message : String(error),
-          code: error instanceof GitHubLinkRefused ? error.code : "failed",
-        },
-        502,
-      );
-    }
+    const started = await startGitHubLink(deps, personId);
+    if ("url" in started) return c.json({ url: started.url });
+    return c.json(
+      started.status === 409
+        ? { error: started.error }
+        : { error: started.error, code: started.code },
+      started.status,
+    );
   });
 
   // Where Rome Cloud sends the browser back from GitHub. The result is read
@@ -113,6 +135,12 @@ export function teamGitHubRoutes(deps: TeamGitHubRoutesDeps): Hono {
       const linked = await deps.accounts.linked(personId, account);
       if (linked !== "added") return c.redirect(back(linked === "taken" ? "taken" : "failed"), 303);
       await deps.choices.undecline(personId);
+      // The browser goes on to Settings while the chat goes on by itself.
+      void deps.linkedBack?.(personId, c.req.raw, c.env).catch((error: unknown) => {
+        log.warn("a chat card waiting on a GitHub link was not answered", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
       return c.redirect(back("linked"), 303);
     } catch (error) {
       log.warn("a GitHub account link could not be read", {
