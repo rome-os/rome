@@ -1,86 +1,94 @@
 import SwiftUI
 import UIKit
 
-/// The design's color tokens (Ember theme). Their light and dark values are
-/// in `design/colors.json`, which Android reads too. The web keeps its own
-/// Ember palette in `packages/web/src/lib/themes.ts`, and nothing checks that
-/// the two agree: a color changed in one changes in the other in the same PR,
-/// unless the PR says why they differ.
+/// The design's color tokens, in the theme on screen. Their light and dark
+/// values are in `design/colors.json`, and what each theme changes in
+/// `design/themes.json`; Android reads both too. The web keeps its own
+/// palettes in `packages/web/src/lib/themes.ts`, and nothing checks that they
+/// agree: a color changed in one changes in the other in the same PR, unless
+/// the PR says why they differ.
+///
+/// Read a token where it is drawn, never into a stored `static let`: a view
+/// draws again on a new theme because its body read the token.
 enum Palette {
-    static let bg = color("bg")
-    static let sheet = color("sheet")
-    static let elevated = color("elevated")
+    static var bg: Color { color("bg") }
+    static var sheet: Color { color("sheet") }
+    static var elevated: Color { color("elevated") }
     /// The status mark's badge: lighter than the page in dark mode, so the emoji reads.
-    static let markFill = color("markFill")
-    static let bubble = color("bubble")
-    static let fill = color("fill")
+    static var markFill: Color { color("markFill") }
+    static var bubble: Color { color("bubble") }
+    static var fill: Color { color("fill") }
     /// Behind a task link's name: the text colour, faint, so it reads on any
     /// bubble, as the web's chip does (foreground at 7%). `fill` is nearly
     /// the Agent's bubble in light, and the chip vanished on it.
-    static let taskChip = color("taskChip")
-    static let fillStrong = color("fillStrong")
-    static let pressed = color("pressed")
-    static let drawer = color("drawer")
-    static let drawerField = color("drawerField")
+    static var taskChip: Color { color("taskChip") }
+    static var fillStrong: Color { color("fillStrong") }
+    static var pressed: Color { color("pressed") }
+    static var drawer: Color { color("drawer") }
+    static var drawerField: Color { color("drawerField") }
     /// A second-level page (Settings, an app, Apple Health): a sheet over
     /// Chat or Apps. Gray in light, so white cards stand out; a step above
     /// the black first level in dark, so its top edge reads.
-    static let secondaryPage = color("secondaryPage")
+    static var secondaryPage: Color { color("secondaryPage") }
     /// A card on a second-level page: a step above `secondaryPage`.
-    static let secondaryCard = color("secondaryCard")
+    static var secondaryCard: Color { color("secondaryCard") }
     /// An icon tile or a track inside a `secondaryCard`.
-    static let secondaryFill = color("secondaryFill")
+    static var secondaryFill: Color { color("secondaryFill") }
     /// The picked segment raised out of a `secondaryFill` track.
-    static let segmentThumb = color("segmentThumb")
+    static var segmentThumb: Color { color("segmentThumb") }
 
-    static let fg = color("fg")
-    static let sub = color("sub")
+    static var fg: Color { color("fg") }
+    static var sub: Color { color("sub") }
     /// A step fainter than `sub`: a recessive note, such as a pinned chat's hint.
-    static let faint = color("faint")
-    static let hair = color("hair")
-    static let glass = color("glass")
-    static let grabber = color("grabber")
-    static let scrim = color("scrim")
+    static var faint: Color { color("faint") }
+    static var hair: Color { color("hair") }
+    static var glass: Color { color("glass") }
+    static var grabber: Color { color("grabber") }
+    static var scrim: Color { color("scrim") }
     /// The dim behind a half-height sheet (`SheetDim`, `SheetScrim`): the
     /// page stays faintly there around the sheet.
-    static let sheetScrim = color("sheetScrim")
+    static var sheetScrim: Color { color("sheetScrim") }
     /// The page pushed aside by the open drawer: a step above the page,
     /// below the agent bubble in dark.
-    static let drawerPage = color("drawerPage")
-    static let cardShadow = color("cardShadow")
-    static let softShadow = color("softShadow")
+    static var drawerPage: Color { color("drawerPage") }
+    static var cardShadow: Color { color("cardShadow") }
+    static var softShadow: Color { color("softShadow") }
     /// Under the chat header's avatar, name tag and status capsule.
-    static let avatarShadow = color("avatarShadow")
+    static var avatarShadow: Color { color("avatarShadow") }
 
-    static let primary = color("primary")
-    static let primaryIcon = color("primaryIcon")
-    static let primarySoft = color("primarySoft")
-    static let primaryText = color("primaryText")
+    static var primary: Color { color("primary") }
+    /// Text and icons on `primary`. White in Ember; dark where a theme's dark accent is pale.
+    static var onPrimary: Color { color("onPrimary") }
+    static var primaryIcon: Color { color("primaryIcon") }
+    static var primarySoft: Color { color("primarySoft") }
+    static var primaryText: Color { color("primaryText") }
+    /// A switch's track while on. The system's knob is white, so where `primary` is pale the track is deeper.
+    static var switchOn: Color { color("switchOn") }
 
-    static let destructive = color("destructive")
+    static var destructive: Color { color("destructive") }
     /// The drawer's unread counts: the web sidebar's one red, the same in
     /// light and dark, with white numerals.
-    static let unread = color("unread")
-    static let dangerSoft = color("dangerSoft")
-    static let warning = color("warning")
-    static let warningText = color("warningText")
-    static let warnSoft = color("warnSoft")
-    static let warnRing = color("warnRing")
-    static let running = color("running")
-    static let runningText = color("runningText")
-    static let runningSoft = color("runningSoft")
-    static let success = color("success")
+    static var unread: Color { color("unread") }
+    static var dangerSoft: Color { color("dangerSoft") }
+    static var warning: Color { color("warning") }
+    static var warningText: Color { color("warningText") }
+    static var warnSoft: Color { color("warnSoft") }
+    static var warnRing: Color { color("warnRing") }
+    static var running: Color { color("running") }
+    static var runningText: Color { color("runningText") }
+    static var runningSoft: Color { color("runningSoft") }
+    static var success: Color { color("success") }
     /// A chart's plain bars, beside the highlighted ones.
-    static let chartBar = color("chartBar")
-    static let successSoft = color("successSoft")
+    static var chartBar: Color { color("chartBar") }
+    static var successSoft: Color { color("successSoft") }
     /// Under the picture viewer's round buttons (close, share) and its
     /// pills (View original, Try again): the greys white at 14% and 18% make
     /// on black, but opaque, so a light picture under them cannot wash out
     /// their white icons and text. The viewer is dark in both appearances.
-    static let viewerButton = color("viewerButton")
-    static let viewerPill = color("viewerPill")
+    static var viewerButton: Color { color("viewerButton") }
+    static var viewerPill: Color { color("viewerPill") }
     /// Apple's Health pink (system pink): only the heart on the Apple Health page wears it.
-    static let healthPink = color("healthPink")
+    static var healthPink: Color { color("healthPink") }
 
     /// Letter tiles of apps with no icon, one per app by its name
     /// (`AppTile.colorIndex`), shared with the widget.
@@ -89,18 +97,18 @@ enum Palette {
     /// The stacking game: its three block tiers from light to deep, the
     /// base's stone, the ground under it, and the dusk its page shifts to
     /// as the tower rises.
-    static let stackAction = color("stackAction")
-    static let stackSkill = color("stackSkill")
-    static let stackApp = primary
-    static let stackStone = color("stackStone")
-    static let stackGround = color("stackGround")
-    static let stackDusk = color("stackDusk")
+    static var stackAction: Color { color("stackAction") }
+    static var stackSkill: Color { color("stackSkill") }
+    static var stackApp: Color { color("stackApp") }
+    static var stackStone: Color { color("stackStone") }
+    static var stackGround: Color { color("stackGround") }
+    static var stackDusk: Color { color("stackDusk") }
     /// The giant "Rome" on the ground: a quiet neutral that reads clearly
     /// against the ground.
-    static let stackWordmark = color("stackWordmark")
+    static var stackWordmark: Color { color("stackWordmark") }
     /// The Colosseum on the game's horizon: a few steps off the sky, at
     /// any height of its dusk.
-    static let stackHorizon = color("stackHorizon")
+    static var stackHorizon: Color { color("stackHorizon") }
 
     /// `from` blended toward `to` by `amount` (0…1), in each appearance.
     static func blend(_ from: Color, _ to: Color, _ amount: CGFloat) -> Color {

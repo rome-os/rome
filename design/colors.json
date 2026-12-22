@@ -54,12 +54,16 @@
     "dark": { "hex": "#000000", "alpha": 0.35 }
   },
   "primary": { "light": "#D86F4C", "dark": "#D86F4C" },
+  "onPrimary": { "light": "#FFFFFF", "dark": "#FFFFFF" },
   "primaryIcon": { "light": "#D86F4C", "dark": "#E07C5A" },
   "primarySoft": {
     "light": { "hex": "#D86F4C", "alpha": 0.14 },
     "dark": { "hex": "#D86F4C", "alpha": 0.2 }
   },
   "primaryText": { "light": "#B4532F", "dark": "#EE9A7C" },
+  "primaryContainer": { "light": "#F6DED3", "dark": "#4A2618" },
+  "onPrimaryContainer": { "light": "#5A2410", "dark": "#EE9A7C" },
+  "switchOn": { "light": "#D86F4C", "dark": "#D86F4C" },
   "destructive": { "light": "#E0232B", "dark": "#FF6056" },
   "unread": { "light": "#E80010", "dark": "#E80010" },
   "dangerSoft": {
@@ -93,6 +97,7 @@
   "healthPink": { "light": "#FF2D55", "dark": "#FF375F" },
   "stackAction": { "light": "#E2C79C", "dark": "#B39466" },
   "stackSkill": { "light": "#B9784F", "dark": "#95583A" },
+  "stackApp": { "light": "#D86F4C", "dark": "#D86F4C" },
   "stackStone": { "light": "#CBC2B4", "dark": "#3B342E" },
   "stackGround": { "light": "#E7E1D7", "dark": "#16120F" },
   "stackDusk": { "light": "#F0DCCB", "dark": "#1C1114" },

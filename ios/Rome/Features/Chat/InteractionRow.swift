@@ -165,7 +165,7 @@ struct AIToolsCard: View {
             } else if !done, !answering, !connected {
                 Button("Connect") { model.openAIModel() }
                     .romeFont(CardScale.actionFont, .semibold)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Palette.onPrimary)
                     .padding(.horizontal, 14)
                     .frame(height: CardScale.actionHeight)
                     .background(Palette.primary, in: Capsule())

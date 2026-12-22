@@ -33,4 +33,14 @@ import UIKit
         store.set("sepia", forKey: AppearanceSetting.key)
         #expect(AppearanceSetting(defaults: store).current == .automatic)
     }
+
+    @Test func theThemeIsEmberUntilOneIsKept() {
+        let store = defaults()
+        #expect(AppearanceSetting(defaults: store).theme.id == "ember")
+        store.set("lavender", forKey: AppearanceSetting.themeKey)
+        #expect(AppearanceSetting(defaults: store).theme.id == "lavender")
+        // One this build lacks.
+        store.set("neon", forKey: AppearanceSetting.themeKey)
+        #expect(AppearanceSetting(defaults: store).theme.id == "ember")
+    }
 }

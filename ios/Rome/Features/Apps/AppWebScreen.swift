@@ -69,7 +69,8 @@ struct AppWebScreen: View {
                     dataStore: { AppWebStore.store(origin: origin, account: workspace.backend.account) },
                     waitsForApp: waitsForApp,
                     cookie: workspace.backend.webSessionCookie(),
-                    theme: AppWebView.themeValue(model.appearance.current),
+                    mode: AppWebView.modeValue(model.appearance.current),
+                    theme: model.appearance.theme.id,
                     style: model.appearance.current.style,
                     language: LanguageSync.code(Bundle.main.preferredLocalizations.first),
                     reloads: reloads,
@@ -358,6 +359,8 @@ struct AppWebView: UIViewRepresentable {
     var waitsForApp = false
     let cookie: HTTPCookie?
     /// `light`, `dark` or `system`, as the dashboard stores it.
+    let mode: String
+    /// The theme's id, which the dashboard shares.
     let theme: String
     let style: UIUserInterfaceStyle
     /// `en` or `zh-CN`, as the dashboard names it.
@@ -372,7 +375,7 @@ struct AppWebView: UIViewRepresentable {
     /// where the edit menu is WebKit's alone.
     var onAskRome: ((String, URL?) -> Void)? = nil
 
-    static func themeValue(_ appearance: Appearance) -> String {
+    static func modeValue(_ appearance: Appearance) -> String {
         switch appearance {
         case .automatic: return "system"
         case .light: return "light"
@@ -381,10 +384,11 @@ struct AppWebView: UIViewRepresentable {
     }
 
     /// Set before the page runs, so it opens in the app's look and language.
-    static func settingsScript(theme: String, language: String) -> String {
+    static func settingsScript(mode: String, theme: String, language: String) -> String {
         """
         try {
-          localStorage.setItem("rome-theme", "\(theme)");
+          localStorage.setItem("rome-theme", "\(mode)");
+          localStorage.setItem("rome-theme-name", "\(theme)");
           localStorage.setItem("rome.lang", "\(language)");
         } catch (e) {}
         """
@@ -400,7 +404,7 @@ struct AppWebView: UIViewRepresentable {
             version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         )
         configuration.userContentController.addUserScript(WKUserScript(
-            source: Self.settingsScript(theme: theme, language: language),
+            source: Self.settingsScript(mode: mode, theme: theme, language: language),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))

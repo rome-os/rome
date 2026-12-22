@@ -17,6 +17,7 @@
 		A10000000000000000000633 /* MermaidLayout in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000634 /* MermaidLayout */; };
 		A10000000000000000000074 /* colors.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* colors.json */; };
 		A10000000000000000000075 /* colors.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* colors.json */; };
+		A10000000000000000000076 /* themes.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* themes.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -66,6 +67,7 @@
 		A10000000000000000000015 /* RomeWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RomeWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000016 /* RomeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RomeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000018 /* colors.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = colors.json; path = ../design/colors.json; sourceTree = SOURCE_ROOT; };
+		A10000000000000000000019 /* themes.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = themes.json; path = ../design/themes.json; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -163,6 +165,7 @@
 				A10000000000000000000014 /* Base.xcconfig */,
 				A10000000000000000000017 /* Typography.swift */,
 				A10000000000000000000018 /* colors.json */,
+				A10000000000000000000019 /* themes.json */,
 				A10000000000000000000021 /* Rome */,
 				A10000000000000000000024 /* Shared */,
 				A10000000000000000000025 /* RomeWidget */,
@@ -354,6 +357,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000074 /* colors.json in Resources */,
+				A10000000000000000000076 /* themes.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

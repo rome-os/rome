@@ -11,7 +11,7 @@ struct VoiceConversationButton: View {
         Button(action: action) {
             Image(systemName: "waveform")
                 .romeFont(16, .bold)
-                .foregroundStyle(.white)
+                .foregroundStyle(Palette.onPrimary)
                 .frame(width: 36, height: 36)
                 .background(Palette.primary, in: Circle())
                 .contentShape(Circle())
@@ -56,7 +56,7 @@ struct VoiceConversationEndButton: View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .romeFont(prominent ? 16 : 17, prominent ? .bold : .medium)
-                .foregroundStyle(prominent ? Color.white : Palette.sub)
+                .foregroundStyle(prominent ? Palette.onPrimary : Palette.sub)
                 .frame(width: 36, height: 36)
                 .background(prominent ? Palette.primary : Color.clear, in: Circle())
                 .contentShape(Circle())
@@ -91,7 +91,7 @@ struct VoiceConversationReturnBanner: View {
                     if !call.makingChat {
                         Text("Back")
                             .romeFont(13, .semibold)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Palette.onPrimary)
                             .padding(.horizontal, 10)
                             .frame(height: 28)
                             .background(Palette.primary, in: Capsule())

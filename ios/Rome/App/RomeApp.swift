@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // Before launch ends, so the tap that launched the app is delivered.
         UNUserNotificationCenter.current().delegate = self
         observeForeground()
+        // Before the first view, so no frame shows Ember first.
+        model.appearance.apply()
         // HealthKit may have launched the app in the background to deliver:
         // its observers must be listening before this returns.
         model.health.launch()

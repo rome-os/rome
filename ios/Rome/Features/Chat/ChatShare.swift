@@ -391,7 +391,7 @@ struct ShareCheckCircle: View {
             if on {
                 Image(systemName: "checkmark")
                     .romeFont(11, .bold)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Palette.onPrimary)
             }
         }
         .frame(width: 22, height: 22)

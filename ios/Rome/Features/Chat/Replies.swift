@@ -55,8 +55,8 @@ struct QuotedReply: View {
     var tone: Tone = .sent
     let onTap: (() -> Void)?
 
-    /// On the guardian's bubble the quote is white at about 82%, as on the web.
-    private var ink: Color { tone == .sent ? Color.white.opacity(0.82) : Palette.sub }
+    /// On the guardian's bubble the quote is its text color at about 82%, as on the web.
+    private var ink: Color { tone == .sent ? Palette.onPrimary.opacity(0.82) : Palette.sub }
 
     /// An automation's message names it first.
     private var line: String {

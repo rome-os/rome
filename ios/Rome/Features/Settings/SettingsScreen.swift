@@ -41,6 +41,15 @@ struct PageHeader: View {
     }
 }
 
+private extension SharedColors.Theme {
+    /// The accent as a dot, beside the theme's name in the menu. A menu draws
+    /// its icons in its own color, except a picture that carries one.
+    func dot(dark: Bool) -> Image {
+        guard let accent = pair("primary"), let dot = UIImage(systemName: "circle.fill") else { return Image(systemName: "circle.fill") }
+        return Image(uiImage: dot.withTintColor((dark ? accent.dark : accent.light).uiColor, renderingMode: .alwaysOriginal))
+    }
+}
+
 /// The app's languages, each named in its own language, as iOS's picker shows them.
 enum AppLanguage {
     /// `preferredLocalizations.first`: the language iOS resolved for the app.
@@ -169,7 +178,7 @@ enum LegalPage: Hashable {
 }
 
 /// Board 3: the account; Rome (AI Tools, Connections, Team); General
-/// (Appearance, Language, Voice, Notifications); Data & privacy; About; then
+/// (Appearance, Theme, Language, Voice, Notifications); Data & privacy; About; then
 /// sign out and account deletion. › opens the next page, pushed from the
 /// right; ↗ leaves the app.
 struct SettingsScreen: View {
@@ -185,6 +194,7 @@ struct SettingsScreen: View {
     var onLegal: (LegalPage) -> Void = { _ in }
     let onClose: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
@@ -231,6 +241,31 @@ struct SettingsScreen: View {
                         }
                         .accessibilityLabel("Appearance")
                         .accessibilityValue(Text(model.appearance.current.title))
+                    }
+                    SettingsRow(systemImage: "paintpalette", title: "Theme") {
+                        Menu {
+                            Picker("Theme", selection: Binding(
+                                get: { model.appearance.theme.id },
+                                set: { id in if let theme = SharedColors.themes.first(where: { $0.id == id }) { model.appearance.set(theme) } }
+                            )) {
+                                ForEach(SharedColors.themes) { theme in
+                                    Label { Text(verbatim: theme.name) } icon: { theme.dot(dark: colorScheme == .dark) }.tag(theme.id)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(verbatim: model.appearance.theme.name)
+                                    .romeFont(17)
+                                    .foregroundStyle(Palette.sub)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .romeFont(12, .semibold)
+                                    .foregroundStyle(Palette.sub)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Theme")
+                        .accessibilityValue(Text(verbatim: model.appearance.theme.name))
                     }
                     // iOS keeps the app's language: its own picker, in the app's
                     // page in Settings, relaunches the app when it changes.
@@ -280,7 +315,7 @@ struct SettingsScreen: View {
                             // thunk from a main-actor method to the setter's plain type.
                             Toggle("Notifications", isOn: Binding(get: { notificationsOn }, set: { on in setNotifications(on) }))
                                 .labelsHidden()
-                                .tint(Palette.primary)
+                                .tint(Palette.switchOn)
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("settings-notifications")

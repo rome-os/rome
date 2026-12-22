@@ -50,9 +50,10 @@ enum TableAlignment: Hashable {
 }
 
 enum MarkdownParser {
-    // Both parses are pure functions of the text, so a cache keyed by it can
-    // never go stale. A bubble's body runs again for reasons that leave its
-    // text alone (a theme change, its row's info, first layout of a page).
+    // Both parses are pure functions of the text (and the theme, for the
+    // colors of inline text), so a cache keyed by it can never go stale. A bubble's
+    // body runs again for reasons that leave its text alone (a theme change,
+    // its row's info, first layout of a page).
     private static let blocksCache = ParseCache<[MarkdownBlock]>()
     private static let inlineCache = ParseCache<AttributedString>()
 
@@ -465,7 +466,8 @@ enum MarkdownParser {
 
     /// Inline Markdown (bold, italics, code, links) as styled text.
     static func inline(_ text: String) -> AttributedString {
-        inlineCache.value(for: text, styledInline)
+        // Its links and code hold the theme's colors, and equal text would not be drawn again in new ones.
+        inlineCache.value(for: "\(SharedColors.themeID)|\(text)") { _ in styledInline(text) }
     }
 
     /// Inline Markdown with each link drawn as its text, which opens nothing.

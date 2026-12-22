@@ -367,13 +367,13 @@ struct ApprovalCardView: View {
                     Button { onResolve(true) } label: {
                         Group {
                             if submitting == true {
-                                Spinner(size: 16, lineWidth: 2.2, color: .white, trackOpacity: 0.35)
+                                Spinner(size: 16, lineWidth: 2.2, color: Palette.onPrimary, trackOpacity: 0.35)
                             } else {
                                 Text("Approve")
                             }
                         }
                         .romeFont(CardScale.actionFont, .medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Palette.onPrimary)
                         .padding(.horizontal, 16)
                         .frame(minWidth: 88, minHeight: CardScale.actionHeight)
                         .background(Palette.primary, in: Capsule())
@@ -435,7 +435,7 @@ struct ApprovalCardView: View {
             }
         }
         .romeFont(CardScale.actionFont, .medium)
-        .foregroundStyle(.white)
+        .foregroundStyle(Palette.onPrimary)
         .padding(.horizontal, 16)
         .frame(minHeight: CardScale.actionHeight)
         .background(Palette.primary, in: Capsule())

@@ -556,10 +556,11 @@ final class StubBackend: RomeBackend {
     }
 
     @Test func thePageFollowsTheAppsLookAndLanguage() {
-        #expect(AppWebView.themeValue(.automatic) == "system")
-        #expect(AppWebView.themeValue(.dark) == "dark")
-        let script = AppWebView.settingsScript(theme: "dark", language: "zh-CN")
+        #expect(AppWebView.modeValue(.automatic) == "system")
+        #expect(AppWebView.modeValue(.dark) == "dark")
+        let script = AppWebView.settingsScript(mode: "dark", theme: "sky", language: "zh-CN")
         #expect(script.contains(#"localStorage.setItem("rome-theme", "dark")"#))
+        #expect(script.contains(#"localStorage.setItem("rome-theme-name", "sky")"#))
         #expect(script.contains(#"localStorage.setItem("rome.lang", "zh-CN")"#))
     }
 }

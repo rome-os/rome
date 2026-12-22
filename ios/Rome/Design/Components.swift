@@ -453,11 +453,11 @@ struct TopBanner: View {
                     Text(actionTitle)
                         .opacity(busy ? 0 : 1)
                         .overlay {
-                            if busy { Spinner(size: 13, lineWidth: 1.8, color: .white, trackOpacity: 0.3) }
+                            if busy { Spinner(size: 13, lineWidth: 1.8, color: kind == .archived ? Palette.onPrimary : .white, trackOpacity: 0.3) }
                         }
                 }
                 .romeFont(13, .semibold)
-                .foregroundStyle(.white)
+                .foregroundStyle(kind == .archived ? Palette.onPrimary : .white)
                 .padding(.horizontal, 10)
                 .frame(height: 28)
                 .background(kind == .archived ? Palette.primary : Palette.destructive, in: Capsule())

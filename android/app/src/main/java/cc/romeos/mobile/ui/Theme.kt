@@ -15,107 +15,114 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import cc.romeos.mobile.R
+import cc.romeos.mobile.settings.ColorTheme
 
-// Rome's colors laid on Material 3's roles. The values are in design/colors.json, which iOS reads
-// too. The build writes them as color resources, light and dark (`sharedColors` in
-// app/build.gradle.kts), so `R.color.fill` here is `Palette.fill` on iOS.
-
-private fun Resources.color(@ColorRes id: Int) = Color(getColor(id, null))
+// Rome's colors laid on Material 3's roles. The values are in design/colors.json, and what each
+// theme changes in design/themes.json, which iOS reads too. The build writes them as resources,
+// light and dark (`sharedColors` in app/build.gradle.kts), so `R.color.fill` here is `Palette.fill`
+// on iOS. `R.color` alone is Ember: read a color the themes change through [RomeColors].
 
 /** Every color of one theme. [resources] picks the light or dark values, so [dark] must agree with its configuration. */
 @Immutable
-internal class RomeColors(resources: Resources, dark: Boolean) {
-    val scheme: ColorScheme = if (dark) darkScheme(resources) else lightScheme(resources)
+internal class RomeColors(resources: Resources, dark: Boolean, theme: ColorTheme? = null) {
+    private val shades = Shades(resources, theme)
+
+    val scheme: ColorScheme = if (dark) darkScheme(shades) else lightScheme(shades)
 
     val surfaces = SurfaceColors(
-        elevated = resources.color(R.color.elevated),
-        glass = resources.color(R.color.glass),
-        hair = resources.color(R.color.hair),
-        fill = resources.color(R.color.fill),
-        markFill = resources.color(R.color.markFill),
-        taskChip = resources.color(R.color.taskChip),
-        primarySoft = resources.color(R.color.primarySoft),
-        dangerSoft = resources.color(R.color.dangerSoft),
-        sheet = resources.color(R.color.sheet),
-        sheetScrim = resources.color(R.color.sheetScrim),
-        chartBar = resources.color(R.color.chartBar),
+        elevated = shades.color(R.color.elevated),
+        glass = shades.color(R.color.glass),
+        hair = shades.color(R.color.hair),
+        fill = shades.color(R.color.fill),
+        markFill = shades.color(R.color.markFill),
+        taskChip = shades.color(R.color.taskChip),
+        primarySoft = shades.color(R.color.primarySoft),
+        dangerSoft = shades.color(R.color.dangerSoft),
+        sheet = shades.color(R.color.sheet),
+        sheetScrim = shades.color(R.color.sheetScrim),
+        chartBar = shades.color(R.color.chartBar),
     )
 
     val status = StatusColors(
-        running = resources.color(R.color.running),
-        runningSoft = resources.color(R.color.runningSoft),
-        warning = resources.color(R.color.warning),
-        warningText = resources.color(R.color.warningText),
-        warnSoft = resources.color(R.color.warnSoft),
-        success = resources.color(R.color.success),
-        successSoft = resources.color(R.color.successSoft),
+        running = shades.color(R.color.running),
+        runningSoft = shades.color(R.color.runningSoft),
+        warning = shades.color(R.color.warning),
+        warningText = shades.color(R.color.warningText),
+        warnSoft = shades.color(R.color.warnSoft),
+        success = shades.color(R.color.success),
+        successSoft = shades.color(R.color.successSoft),
     )
 
     val drawer = DrawerColors(
-        board = resources.color(R.color.drawer),
-        field = resources.color(R.color.drawerField),
-        selected = resources.color(R.color.elevated),
-        hair = resources.color(R.color.hair),
-        shadow = resources.color(R.color.softShadow),
-        unread = resources.color(R.color.unread),
+        board = shades.color(R.color.drawer),
+        field = shades.color(R.color.drawerField),
+        selected = shades.color(R.color.elevated),
+        hair = shades.color(R.color.hair),
+        shadow = shades.color(R.color.softShadow),
+        unread = shades.color(R.color.unread),
     )
 
     val settings = SettingsColors(
-        page = resources.color(R.color.secondaryPage),
-        card = resources.color(R.color.secondaryCard),
-        fill = resources.color(R.color.secondaryFill),
+        page = shades.color(R.color.secondaryPage),
+        card = shades.color(R.color.secondaryCard),
+        fill = shades.color(R.color.secondaryFill),
     )
 }
 
-// The container colors written out here are Material's own: iOS draws nothing with them.
-private fun lightScheme(resources: Resources) = lightColorScheme(
-    primary = resources.color(R.color.primary),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFF6DED3),
-    onPrimaryContainer = Color(0xFF5A2410),
-    secondaryContainer = resources.color(R.color.fillStrong),
-    onSecondaryContainer = resources.color(R.color.fg),
-    tertiary = resources.color(R.color.primaryText),
-    background = resources.color(R.color.bg),
-    onBackground = resources.color(R.color.fg),
-    surface = resources.color(R.color.bg),
-    onSurface = resources.color(R.color.fg),
-    surfaceVariant = resources.color(R.color.bubble),
-    onSurfaceVariant = resources.color(R.color.sub),
-    surfaceContainerLowest = resources.color(R.color.elevated),
-    surfaceContainerLow = resources.color(R.color.pressed),
-    surfaceContainer = resources.color(R.color.fill),
-    surfaceContainerHigh = resources.color(R.color.bubble),
-    surfaceContainerHighest = resources.color(R.color.fillStrong),
-    outline = resources.color(R.color.faint),
-    outlineVariant = resources.color(R.color.drawerField),
-    error = resources.color(R.color.destructive),
+/** The app's color resources with [theme]'s own values over them. */
+private class Shades(private val resources: Resources, private val theme: ColorTheme?) {
+    fun color(@ColorRes id: Int) = Color(theme?.color(id) ?: resources.getColor(id, null))
+}
+
+private fun lightScheme(shades: Shades) = lightColorScheme(
+    primary = shades.color(R.color.primary),
+    onPrimary = shades.color(R.color.onPrimary),
+    primaryContainer = shades.color(R.color.primaryContainer),
+    onPrimaryContainer = shades.color(R.color.onPrimaryContainer),
+    secondaryContainer = shades.color(R.color.fillStrong),
+    onSecondaryContainer = shades.color(R.color.fg),
+    tertiary = shades.color(R.color.primaryText),
+    background = shades.color(R.color.bg),
+    onBackground = shades.color(R.color.fg),
+    surface = shades.color(R.color.bg),
+    onSurface = shades.color(R.color.fg),
+    surfaceVariant = shades.color(R.color.bubble),
+    onSurfaceVariant = shades.color(R.color.sub),
+    surfaceContainerLowest = shades.color(R.color.elevated),
+    surfaceContainerLow = shades.color(R.color.pressed),
+    surfaceContainer = shades.color(R.color.fill),
+    surfaceContainerHigh = shades.color(R.color.bubble),
+    surfaceContainerHighest = shades.color(R.color.fillStrong),
+    outline = shades.color(R.color.faint),
+    outlineVariant = shades.color(R.color.drawerField),
+    error = shades.color(R.color.destructive),
 )
 
-private fun darkScheme(resources: Resources) = darkColorScheme(
-    primary = resources.color(R.color.primary),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF4A2618),
-    onPrimaryContainer = resources.color(R.color.primaryText),
-    secondaryContainer = resources.color(R.color.fillStrong),
-    onSecondaryContainer = resources.color(R.color.fg),
-    tertiary = resources.color(R.color.primaryText),
-    background = resources.color(R.color.bg),
-    onBackground = resources.color(R.color.fg),
-    surface = resources.color(R.color.bg),
-    onSurface = resources.color(R.color.fg),
-    surfaceVariant = resources.color(R.color.bubble),
-    onSurfaceVariant = resources.color(R.color.sub),
-    surfaceContainerLowest = resources.color(R.color.drawer),
-    surfaceContainerLow = resources.color(R.color.sheet),
-    surfaceContainer = resources.color(R.color.elevated),
-    surfaceContainerHigh = resources.color(R.color.bubble),
-    surfaceContainerHighest = resources.color(R.color.fill),
-    outline = resources.color(R.color.faint),
-    outlineVariant = resources.color(R.color.fillStrong),
-    error = resources.color(R.color.destructive),
+private fun darkScheme(shades: Shades) = darkColorScheme(
+    primary = shades.color(R.color.primary),
+    onPrimary = shades.color(R.color.onPrimary),
+    primaryContainer = shades.color(R.color.primaryContainer),
+    onPrimaryContainer = shades.color(R.color.onPrimaryContainer),
+    secondaryContainer = shades.color(R.color.fillStrong),
+    onSecondaryContainer = shades.color(R.color.fg),
+    tertiary = shades.color(R.color.primaryText),
+    background = shades.color(R.color.bg),
+    onBackground = shades.color(R.color.fg),
+    surface = shades.color(R.color.bg),
+    onSurface = shades.color(R.color.fg),
+    surfaceVariant = shades.color(R.color.bubble),
+    onSurfaceVariant = shades.color(R.color.sub),
+    surfaceContainerLowest = shades.color(R.color.drawer),
+    surfaceContainerLow = shades.color(R.color.sheet),
+    surfaceContainer = shades.color(R.color.elevated),
+    surfaceContainerHigh = shades.color(R.color.bubble),
+    surfaceContainerHighest = shades.color(R.color.fill),
+    outline = shades.color(R.color.faint),
+    outlineVariant = shades.color(R.color.fillStrong),
+    error = shades.color(R.color.destructive),
 )
 
 private val LocalRomeColors = staticCompositionLocalOf<RomeColors> { error("Rome's colors are read inside RomeTheme") }
@@ -158,12 +165,13 @@ class StatusColors(
 /** The status hues of the theme on screen, light or dark. */
 val LocalStatusColors = staticCompositionLocalOf<StatusColors> { error("Status colors are read inside RomeTheme") }
 
-/** Material 3 Expressive with Rome's colors: its components' current shapes and its springier motion. */
+/** Material 3 Expressive with Rome's colors, in the theme Settings keeps: its components' current shapes and its springier motion. */
 @Composable
 fun RomeTheme(content: @Composable () -> Unit) {
     val resources = LocalResources.current
     val dark = isSystemInDarkTheme()
-    val colors = remember(resources, dark) { RomeColors(resources, dark) }
+    val context = LocalContext.current
+    val colors = remember(resources, dark) { RomeColors(resources, dark, ColorTheme.read(context)) }
     CompositionLocalProvider(LocalRomeColors provides colors, LocalStatusColors provides colors.status) {
         MaterialExpressiveTheme(
             colorScheme = colors.scheme,

@@ -251,7 +251,7 @@ struct UserBubble: View {
     /// The message has words to select, not only a picked element.
     private var selects: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    /// The message's words, white on the bubble.
+    /// The message's words, on the bubble's color.
     private var textBody: some View {
         wordsView(words, first: true, last: true)
     }
@@ -260,15 +260,15 @@ struct UserBubble: View {
         Text(words)
             .romeFont(16)
             .lineSpacing(5)
-            .foregroundStyle(.white)
+            .foregroundStyle(Palette.onPrimary)
             // Select mode lays a text view over it that
             // selects it but draws none of it, so the
             // text never moves as select mode starts or ends.
             .overlay(alignment: .topLeading) {
                 if selection?.isSelecting(row: rowID, text: text) == true {
                     SelectableTextView(
-                        text: SelectableText.invisible(SelectableText.plain(words, style: SelectableTextStyle(color: .white, dynamicTypeSize: dynamicTypeSize))),
-                        start: SelectionStart(point: selection?.target?.point, first: first, last: last), tint: .white)
+                        text: SelectableText.invisible(SelectableText.plain(words, style: SelectableTextStyle(color: UIColor(Palette.onPrimary), dynamicTypeSize: dynamicTypeSize))),
+                        start: SelectionStart(point: selection?.target?.point, first: first, last: last), tint: UIColor(Palette.onPrimary))
                 }
             }
             .fillsWidthWhenWrapped()

@@ -391,7 +391,7 @@ struct AIModelRow: View {
                     // The same page as the row: the guardian connects there.
                     Text("Connect")
                         .romeFont(CardScale.actionFont, .semibold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Palette.onPrimary)
                         .padding(.horizontal, 14)
                         .frame(height: CardScale.actionHeight)
                         .background(Palette.primary, in: Capsule())
@@ -660,10 +660,10 @@ struct AIAccountRow: View {
                 if let defaultLabel, line.action == .none {
                     Button(action: onSetDefault) {
                         Group {
-                            if busy { Spinner(size: 14, color: .white) } else { Text(defaultLabel) }
+                            if busy { Spinner(size: 14, color: Palette.onPrimary) } else { Text(defaultLabel) }
                         }
                         .romeFont(CardScale.actionFont, .semibold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Palette.onPrimary)
                         .padding(.horizontal, 14)
                         .frame(height: CardScale.actionHeight)
                         .background(Palette.primary, in: Capsule())
@@ -702,7 +702,7 @@ struct AIAccountRow: View {
         Button(action: onLogIn) {
             Text("Log in")
                 .romeFont(CardScale.actionFont, .semibold)
-                .foregroundStyle(.white)
+                .foregroundStyle(Palette.onPrimary)
                 .padding(.horizontal, 14)
                 .frame(height: CardScale.actionHeight)
                 .background(Palette.primary, in: Capsule())

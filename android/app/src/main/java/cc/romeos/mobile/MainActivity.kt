@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -16,6 +17,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import cc.romeos.mobile.auth.CloudAuth
 import cc.romeos.mobile.auth.LoginProvider
 import cc.romeos.mobile.settings.Appearance
+import cc.romeos.mobile.settings.ColorTheme
 import cc.romeos.mobile.ui.RomeApp
 import cc.romeos.mobile.ui.RomeTheme
 import kotlinx.coroutines.launch
@@ -40,6 +42,8 @@ class MainActivity : ComponentActivity() {
             opening
         }
         enableEdgeToEdge()
+        // The window behind the first frame: its XML theme has Ember's page.
+        ColorTheme.read(this).color(R.color.bg)?.let { window.setBackgroundDrawable(it.toDrawable()) }
         if (savedInstanceState == null) handle(intent)
         // Android's page for an update (its install setting, its confirm) opens once the app is in front,
         // if it was left while downloading.
