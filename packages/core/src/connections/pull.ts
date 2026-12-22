@@ -2,6 +2,8 @@
 // each thing's content by id. Every service answers in this one shape, so a reader names no
 // service. Contract: docs/architecture/pull.md.
 
+import type { Effect } from "effect";
+
 /** One thing a service holds, in the shape every service shares. It never
  *  changes for one `id` and `version`, so it may be kept: what can change is on
  *  its {@link PullRef}. All text is the service's or a stranger's, never an
@@ -63,13 +65,14 @@ export interface PullSearch extends Partial<PullWindow> {
   thread?: string;
 }
 
-export type PullAsk = {
+export type PullerAsk = {
   /** At most how many to answer. A service may answer fewer with more to come. */
   limit?: number;
   /** The `next` of the page before, with everything else the same. */
   cursor?: string;
-  signal: AbortSignal;
 } & ((PullWindow & { find?: undefined }) | { find: PullSearch });
+
+export type PullAsk = PullerAsk & { signal: AbortSignal };
 
 export interface PullPage {
   refs: PullRef[];
@@ -96,6 +99,13 @@ export interface Pull {
    * service has no limit worth sharing.
    */
   backgroundWaitMs?(count: number, opts?: { body?: boolean }): number;
+}
+
+/** A {@link Pull} as a kind builds it. An interrupt ends the request. */
+export interface Puller extends Pick<Pull, "backgroundWaitMs"> {
+  address(): Effect.Effect<string, Error>;
+  list(ask: PullerAsk): Effect.Effect<PullPage, Error>;
+  read(ids: readonly string[], opts?: { body?: boolean }): Effect.Effect<PullRead[], Error>;
 }
 
 /** The service refused a pull because the account is over its limit. The same

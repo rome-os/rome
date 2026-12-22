@@ -29,17 +29,15 @@ import {
   type CreateLarkChannel,
   createLarkChannel,
   FeishuAdapter,
-  feishuFault,
   type FeishuConfig,
   isFeishuAuthError,
-  type FeishuFault,
 } from "./feishu.js";
 import { z } from "zod";
 import { createFeishuActor, FEISHU_OPERATIONS } from "./actor.js";
 import { feishuAppAccessGuidance } from "./documents.js";
 import { feishuRuntime } from "./run.js";
 import type { FeishuDocumentRequest, FeishuRequest } from "./transport.js";
-import { CredentialRejected, Disconnected } from "../../errors.js";
+import { CredentialRejected } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { pasted } from "../../schemes.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";

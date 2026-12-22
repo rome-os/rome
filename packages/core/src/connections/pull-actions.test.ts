@@ -9,19 +9,22 @@ import {
   registerPullActions,
 } from "./pull-actions.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Actor } from "./types.js";
+import type { Act } from "./types.js";
+import { acting } from "./test-fixtures.js";
 
 let connectionId = "";
-let act: Actor;
+let act: Act;
 let refuse: number | null;
 let fetched: string[];
 let scopes: string[];
 
 beforeEach(() => {
   connectionId = crypto.randomUUID();
-  act = createGmailActor(
-    { material: { accessToken: "test-token" }, expiresAt: "never" },
-    { connectionId },
+  act = acting(
+    createGmailActor(
+      { material: { accessToken: "test-token" }, expiresAt: "never" },
+      { connectionId },
+    ),
   );
   refuse = null;
   fetched = [];

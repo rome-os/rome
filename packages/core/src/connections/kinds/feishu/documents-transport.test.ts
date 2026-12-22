@@ -5,6 +5,7 @@ import { defaultHttpInstance } from "@larksuiteoapi/node-sdk";
 import { CredentialRejected, ProviderOperationError } from "../../errors.js";
 import { createFeishuActor } from "./actor.js";
 import { FEISHU_DOCUMENT_READ } from "./documents.js";
+import { acting } from "../../test-fixtures.js";
 
 const call = { operation: FEISHU_DOCUMENT_READ, input: { documentId: "DocumentA" } };
 const material = {
@@ -73,10 +74,12 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
           response.writeHead(status, { "content-type": "application/json" });
           response.end(JSON.stringify({ code, msg: "SYNTHETIC_PRIVATE_PROVIDER_ERROR" }));
         });
-        const actor = createFeishuActor({
-          ...material,
-          appId: `cli_rejected_${code}_${status}`,
-        });
+        const actor = acting(
+          createFeishuActor({
+            ...material,
+            appId: `cli_rejected_${code}_${status}`,
+          }),
+        );
         try {
           await expect(actor.invoke(call)).rejects.toEqual(
             new CredentialRejected({ grant: "app" }),
@@ -98,11 +101,13 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
         json(response, { code: 0, expire: 7200, tenant_access_token: "t-synthetic-fixture" });
       } else json(response, { code: 0, data: { content: "synthetic document" } });
     });
-    const first = createFeishuActor(material);
-    const replacement = createFeishuActor({
-      ...material,
-      appSecret: "synthetic-replacement",
-    });
+    const first = acting(createFeishuActor(material));
+    const replacement = acting(
+      createFeishuActor({
+        ...material,
+        appSecret: "synthetic-replacement",
+      }),
+    );
     try {
       await first.invoke(call);
       await first.invoke(call);
@@ -135,7 +140,7 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
       response.on("close", closed);
       started();
     });
-    const actor = createFeishuActor({ ...material, appId: "cli_stop_fixture" });
+    const actor = acting(createFeishuActor({ ...material, appId: "cli_stop_fixture" }));
     try {
       const pending = actor.invoke(call);
       const rejected = expect(pending).rejects.toThrow();
@@ -170,7 +175,7 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
       response.on("close", closed);
       started();
     });
-    const actor = createFeishuActor({ ...material, appId: "cli_deadline_fixture" });
+    const actor = acting(createFeishuActor({ ...material, appId: "cli_deadline_fixture" }));
     try {
       const rejected = expect(actor.invoke(call)).rejects.toEqual(
         new ProviderOperationError("provider_unavailable", true),
@@ -193,7 +198,7 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
         json(response, { code: 0, expire: 7200, tenant_access_token: "t-synthetic-fixture" });
       else json(response, { code: 0, data: { content: "x".repeat(300 * 1024) } });
     });
-    const actor = createFeishuActor({ ...material, appId: "cli_size_fixture" });
+    const actor = acting(createFeishuActor({ ...material, appId: "cli_size_fixture" }));
     try {
       await expect(actor.invoke(call)).rejects.toMatchObject({
         reason: "provider_response_too_large",

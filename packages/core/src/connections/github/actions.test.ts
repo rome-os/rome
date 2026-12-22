@@ -6,8 +6,9 @@ import type { ConnectionRegistry } from "../registry.js";
 import { registerConnectionTools } from "../tool.js";
 import { GITHUB_CALL_ACTION, GITHUB_TOOLS } from "./actions.js";
 import { createGithubActor } from "./api.js";
+import { acting } from "../test-fixtures.js";
 
-const act = createGithubActor({ material: { accessToken: "gho_x" }, expiresAt: "never" });
+const act = acting(createGithubActor({ material: { accessToken: "gho_x" }, expiresAt: "never" }));
 const working = [{ id: "c1", state: () => "working", act }];
 
 function setup(

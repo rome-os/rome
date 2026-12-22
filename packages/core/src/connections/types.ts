@@ -29,7 +29,7 @@ import type {
 } from "./errors.js";
 import type { Message } from "./message.js";
 import type { Settled } from "./actor/talker.js";
-import type { Pull } from "./pull.js";
+import type { Pull, Puller } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
 
 // ── Talk ─────────────────────────────────────────────────────────────────────
@@ -493,11 +493,13 @@ export type LiveTalker = Omit<Talker, "run">;
 /** Builder-side Act implementation. */
 export interface Actor {
   operations(): readonly OperationDescriptor[];
-  invoke(call: OperationCall): Promise<OperationResult>;
-  readonly pull?: Pull;
-  /** Cancel work retained beyond one invocation when this credential epoch is
-   * torn down. Stateless actors may omit it. */
-  stop?(): void | Promise<void>;
+  /** Fails with `CredentialRejected` when the platform refuses the credential.
+   *  An interrupt ends the wait, and a request already sent may still finish. */
+  invoke(call: OperationCall): Effect.Effect<OperationResult, Error>;
+  readonly pull?: Puller;
+  /** Ends the calls that must not outlive this credential epoch. Run once,
+   *  when the epoch is torn down. Stateless actors may omit it. */
+  readonly stop?: Effect.Effect<void>;
 }
 
 export type StreamFault = CredentialRejected | Disconnected;

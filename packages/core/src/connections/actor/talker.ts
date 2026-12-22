@@ -1,5 +1,5 @@
 // Where a talker's Effects meet callers outside Effect. The registry runs a
-// talker and answers its callers through this file.
+// talker and answers its callers through this file. An actor's: act.ts.
 
 import { Cause, Effect, Exit, Fiber, Scope } from "effect";
 import { createLogger } from "../../logger.js";
@@ -16,11 +16,21 @@ const runtime = makeFiberRuntime();
 export type Settled<T> = T extends Effect.Effect<infer A, infer _E> ? Promise<A> : T;
 
 /** `answer` for a caller outside Effect. An Effect starts now, and its promise
- *  rejects with the error it failed with. */
-export function settled<T>(answer: T): Settled<T> {
-  return (
-    Effect.isEffect(answer) ? runtime.runPromise(answer as Effect.Effect<unknown, unknown>) : answer
-  ) as Settled<T>;
+ *  rejects with the error it failed with, or with the reason of the `signal`
+ *  that stopped it. */
+export function settled<T>(answer: T, signal?: AbortSignal): Settled<T> {
+  if (!Effect.isEffect(answer)) return answer as Settled<T>;
+  return run(answer as Effect.Effect<unknown, unknown>, signal) as Settled<T>;
+}
+
+async function run(effect: Effect.Effect<unknown, unknown>, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const exit = await runtime.runPromiseExit(effect, signal ? { signal } : undefined);
+  if (Exit.isSuccess(exit)) return exit.value;
+  // A failure from before the abort keeps its error.
+  throw signal?.aborted && Cause.hasInterruptsOnly(exit.cause)
+    ? signal.reason
+    : Cause.squash(exit.cause);
 }
 
 /**
