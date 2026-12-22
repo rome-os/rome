@@ -444,9 +444,9 @@ export function telegramUserLogin(
             onError: async (err) => {
               refused = err;
               log.warn("telegram user password login failed", { error: safeErrorMessage(err) });
-              // GramJS would try the same password again; the setup asks for
-              // another one instead.
-              return false;
+              // True stops GramJS, which would try the same password again; the
+              // setup asks for another one instead.
+              return true;
             },
           });
         } catch (err) {
