@@ -125,14 +125,14 @@ describe("resolveModel", () => {
       large,
       facts({ reports: reports(unauthorized) }),
       "anthropic",
-      "claude-opus-5-5[1m]",
+      "claude-opus-5-6[1m]",
     ],
     [
       "Claude before Rome credits",
       large,
       facts({ reports: reports(unauthorized), logins: { openai: credits() } }),
       "anthropic",
-      "claude-opus-5-5[1m]",
+      "claude-opus-5-6[1m]",
     ],
     [
       "Rome credits when no guardian account is logged in",
@@ -195,7 +195,7 @@ describe("resolveModel", () => {
       "openai",
       "gpt-5.3-codex",
     ],
-    ["the mock last", large, facts({ providers: ["mock"] }), "mock", "claude-opus-5-5[1m]"],
+    ["the mock last", large, facts({ providers: ["mock"] }), "mock", "claude-opus-5-6[1m]"],
   ])("resolves a tier to %s", (_name, request, given, providerId, model) => {
     expect(resolveModel(request, given)).toEqual({ ok: true, providerId, model });
   });
@@ -325,7 +325,7 @@ describe("resolveModel on the default provider", () => {
     expect(resolveModel(large, given)).toEqual({
       ok: true,
       providerId: "anthropic",
-      model: "claude-opus-5-5[1m]",
+      model: "claude-opus-5-6[1m]",
     });
   });
 
@@ -454,6 +454,7 @@ describe("resolveModel on the default provider", () => {
       modelResolutionRequest("anthropic/claude-opus-5-5[1m]", undefined, { tier: "large" }),
     ).toMatchObject({
       kind: "exact",
+      model: "claude-opus-5-5[1m]",
       providerId: "anthropic",
     });
   });
@@ -592,7 +593,7 @@ describe("a Claude model the provider refused to the login", () => {
   };
   const onClaude = (claude: ModelAccountReport, over: Partial<ModelResolutionFacts> = {}) =>
     facts({ reports: reports(available, claude), defaultProvider: "anthropic", ...over });
-  const opus = { ok: true, providerId: "anthropic", model: "claude-opus-5-5[1m]" };
+  const opus = { ok: true, providerId: "anthropic", model: "claude-opus-5-6[1m]" };
 
   it("gives way to Opus when the guardian chose it for a tier", () => {
     const tierModels = { anthropic: { large: "claude-fable-5-1[1m]" } };
@@ -624,7 +625,17 @@ describe("a Claude model the provider refused to the login", () => {
     expect(resolveModel({ ...large, pin }, onClaude(noFable, { tierModels }))).toEqual(opus);
   });
 
-  it("gives a refused Sonnet or Haiku way to Sonnet, else Opus", () => {
+  it("skips a refused Opus version even when the tier omits the context suffix", () => {
+    const model = "claude-opus-5-6";
+    const claude = { ...available, account: { ...available.account, modelsDenied: [model] } };
+    const tierModels = { anthropic: { large: model } };
+    expect(resolveModel(large, onClaude(claude, { tierModels }))).toEqual({
+      ...opus,
+      model: "claude-opus-5-5[1m]",
+    });
+  });
+
+  it("tries both Opus versions before switching a strong turn to Sonnet", () => {
     const denied = (...modelsDenied: string[]): ModelAccountReport => ({
       ...available,
       account: { ...available.account, modelsDenied },
@@ -632,8 +643,13 @@ describe("a Claude model the provider refused to the login", () => {
     const sonnet = { ok: true, providerId: "anthropic", model: "claude-sonnet-5-5" };
     expect(resolveModel(small, onClaude(denied("claude-haiku-5-5")))).toEqual(sonnet);
     expect(resolveModel(medium, onClaude(denied("claude-sonnet-5-5")))).toEqual(opus);
-    // Opus refused, as for an organization its data rules keep off it, gives way to Sonnet.
-    expect(resolveModel(large, onClaude(denied("claude-opus-5-5[1m]")))).toEqual(sonnet);
+    expect(resolveModel(large, onClaude(denied("claude-opus-5-6[1m]")))).toEqual({
+      ...opus,
+      model: "claude-opus-5-5[1m]",
+    });
+    expect(
+      resolveModel(large, onClaude(denied("claude-opus-5-6[1m]", "claude-opus-5-5[1m]"))),
+    ).toEqual(sonnet);
   });
 
   it("fails when the provider refused every stand-in too, and never moves to Codex", () => {
@@ -641,7 +657,12 @@ describe("a Claude model the provider refused to the login", () => {
       ...available,
       account: {
         ...available.account,
-        modelsDenied: ["claude-fable-5-1[1m]", "claude-opus-5-5[1m]", "claude-sonnet-5-5"],
+        modelsDenied: [
+          "claude-fable-5-1[1m]",
+          "claude-opus-5-6[1m]",
+          "claude-opus-5-5[1m]",
+          "claude-sonnet-5-5",
+        ],
       },
     };
     const ask = { kind: "exact", providerId: "anthropic", model: "claude-fable-5-1[1m]" } as const;
@@ -651,7 +672,7 @@ describe("a Claude model the provider refused to the login", () => {
     });
     expect(resolveModel(large, onClaude(none))).toEqual({
       ok: false,
-      failure: { kind: "model_not_allowed", provider: "anthropic", model: "claude-opus-5-5[1m]" },
+      failure: { kind: "model_not_allowed", provider: "anthropic", model: "claude-opus-5-6[1m]" },
     });
   });
 

@@ -1494,7 +1494,7 @@ const chatSessions: ChatSession[] = [
   {
     ...session("mock-topic-travel", "Travel planning", "default", CONCIERGE_AGENT_ID),
     // What its model menu's Auto and the header menu name.
-    nextModel: "claude-opus-5-5[1m]",
+    nextModel: "claude-opus-5-6[1m]",
   },
   session("mock-topic-news", "Weekly news digest", "default", CONCIERGE_AGENT_ID),
   session("mock-other-owner-topic", "Release notes", "default", CONCIERGE_AGENT_ID),
@@ -1512,8 +1512,8 @@ const chatSessions: ChatSession[] = [
   {
     ...session("mock-chat-1", "Morning brief tweaks", "default"),
     running: true,
-    model: "claude-opus-5-5[1m]",
-    nextModel: "claude-opus-5-5[1m]",
+    model: "claude-opus-5-6[1m]",
+    nextModel: "claude-opus-5-6[1m]",
     reasoningEffort: "high",
   },
   {

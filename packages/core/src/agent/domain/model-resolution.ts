@@ -18,6 +18,8 @@ import { stripLegacyReasoningSuffix } from "./model-alias.js";
 import type { CodexLogin } from "./model-login.js";
 import type { ProviderId } from "./model-port.js";
 import {
+  CLAUDE_OPUS_SELECTION,
+  CLAUDE_OPUS_SELECTIONS,
   CODEX_LUNA_MODEL,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
@@ -112,7 +114,7 @@ export type ModelResolutionOutcome =
   | { ok: false; failure: ModelResolutionFailure };
 
 const CLAUDE_TIER_MODELS: Record<ModelTier, string> = {
-  large: MODEL_SELECTIONS["anthropic/claude-opus-5-5[1m]"].model,
+  large: MODEL_SELECTIONS[CLAUDE_OPUS_SELECTION].model,
   medium: MODEL_SELECTIONS["anthropic/claude-sonnet-5-5"].model,
   small: MODEL_SELECTIONS["anthropic/claude-haiku-5-5"].model,
 };
@@ -232,8 +234,9 @@ function notAllowed(
  * else Opus.
  */
 function claudeStandIns(model: string): string[] {
-  const { large: opus, medium: sonnet } = CLAUDE_TIER_MODELS;
-  return /sonnet|haiku/i.test(model) ? [sonnet, opus] : [opus, sonnet];
+  const opus = CLAUDE_OPUS_SELECTIONS.map((id) => MODEL_SELECTIONS[id].model);
+  const sonnet = CLAUDE_TIER_MODELS.medium;
+  return /sonnet|haiku/i.test(model) ? [sonnet, ...opus] : [...opus, sonnet];
 }
 
 /**

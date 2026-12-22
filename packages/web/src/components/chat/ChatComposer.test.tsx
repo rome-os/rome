@@ -1253,9 +1253,9 @@ describe("composer model picker in an open chat", () => {
     const trigger = await screen.findByRole("button", { name: "Model" });
     await waitFor(() => expect(trigger.textContent).toContain("GPT-6 Luna"));
     await user.click(trigger);
-    await user.click(await screen.findByRole("option", { name: /Opus 5\.5/ }));
+    await user.click(await screen.findByRole("option", { name: /Opus 5\.6/ }));
 
-    expect(onChange).toHaveBeenCalledWith("anthropic/claude-opus-5-5[1m]");
+    expect(onChange).toHaveBeenCalledWith("anthropic/claude-opus-5-6[1m]");
     // The chat stores its pick; the default for new chats is left alone.
     expect(fetchSpy.mock.calls.some(([, init]) => init?.method && init.method !== "GET")).toBe(
       false,

@@ -63,7 +63,7 @@ describe("ModelResolver", () => {
     });
     await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toEqual({
       providerId: "anthropic",
-      model: "claude-opus-5-5[1m]",
+      model: "claude-opus-5-6[1m]",
     });
     current = "openai";
     await expect(r.preview({ kind: "tier", tier: "large" })).resolves.toEqual({
@@ -434,7 +434,7 @@ describe("ModelResolver", () => {
       resolver().resolve({ kind: "tier", tier: "large", providerId: "anthropic" }),
     ).resolves.toMatchObject({
       modelProvider: claude,
-      model: "claude-opus-5-5[1m]",
+      model: "claude-opus-5-6[1m]",
     });
     await expect(
       resolver().resolve({ kind: "tier", tier: "small", providerId: "anthropic" }),

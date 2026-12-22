@@ -5,7 +5,9 @@ import Foundation
 /// is, so a new model still reads truthfully until it gets a row.
 enum ModelNames {
     private static let names: [String: String] = [
+        "claude-opus-5-6[1m]": "Opus 5.6",
         "claude-opus-5-5[1m]": "Opus 5.5",
+        "claude-opus-5-6": "Opus 5.6",
         "claude-opus-5-5": "Opus 5.5",
         "claude-opus-5[1m]": "Opus 5",
         "claude-opus-5": "Opus 5",

@@ -16,6 +16,12 @@ export const MODEL_CATALOG = [
     name: "Opus 4.8",
   },
   {
+    id: "anthropic/claude-opus-5-6[1m]",
+    providerId: "anthropic",
+    modelId: "claude-opus-5-6[1m]",
+    name: "Opus 5.6",
+  },
+  {
     id: "anthropic/claude-opus-5-5[1m]",
     providerId: "anthropic",
     modelId: "claude-opus-5-5[1m]",
@@ -84,6 +90,7 @@ export const MODEL_CATALOG = [
 ] as const;
 
 export type ModelSelectionId = (typeof MODEL_CATALOG)[number]["id"];
+
 export const LEGACY_MODEL_SELECTIONS = {
   "claude-opus": "anthropic/claude-opus-4-8[1m]",
   "claude-opus-5-5": "anthropic/claude-opus-5-5[1m]",
@@ -100,6 +107,12 @@ export const LEGACY_MODEL_SELECTIONS = {
   "gpt-5-6-terra": "openai/gpt-5.6-terra",
   "gpt-5-6-luna": "openai/gpt-5.6-luna",
 } as const satisfies Record<string, ModelSelectionId>;
+
+export const CLAUDE_OPUS_SELECTIONS = [
+  "anthropic/claude-opus-5-6[1m]",
+  "anthropic/claude-opus-5-5[1m]",
+] as const satisfies readonly ModelSelectionId[];
+export const CLAUDE_OPUS_SELECTION = CLAUDE_OPUS_SELECTIONS[0];
 
 /**
  * Codex's strong models, best first: GPT-6.3 Astra, else GPT-6.2 Sol, else
@@ -135,6 +148,7 @@ export function canonicalModelSelection(value: unknown): ModelSelectionId | null
 
 // Extra concrete historical names are display-only, not selectable aliases.
 const HISTORICAL_MODEL_NAMES: Record<string, string> = {
+  "claude-opus-5-6": "Opus 5.6",
   "claude-opus-5-5": "Opus 5.5",
   "claude-opus-5": "Opus 5",
   "claude-opus-4-8": "Opus 4.8",

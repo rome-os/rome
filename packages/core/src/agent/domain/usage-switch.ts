@@ -4,6 +4,7 @@
 // nor ChatGPT credits may fund the move.
 
 import {
+  CLAUDE_OPUS_SELECTIONS,
   CODEX_LUNA_MODEL,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
@@ -66,13 +67,22 @@ export function sameProviderTarget(
     source.requiresChatgptCredits
   )
     return null;
+  if (from === "anthropic") {
+    let candidates: readonly ModelSelectionId[];
+    if (/sonnet/.test(model)) candidates = CLAUDE_OPUS_SELECTIONS;
+    else if (/opus/.test(model) && !accountAllowsModel(source.account, model)) {
+      // A refusal rules out one version. A capacity limit moves off Opus.
+      candidates = [...CLAUDE_OPUS_SELECTIONS, "anthropic/claude-sonnet-5-5"];
+    } else if (/opus|fable|haiku/.test(model)) candidates = ["anthropic/claude-sonnet-5-5"];
+    else return null;
+    const selectionId = candidates.find((id) =>
+      accountAllowsModel(source.account, MODEL_SELECTIONS[id].model),
+    );
+    return selectionId ? { provider: from, selectionId } : null;
+  }
   const codexAllows = allows ?? ((m: string) => accountAllowsModel(source.account, m));
   let selectionId: ModelSelectionId;
-  if (from === "anthropic") {
-    if (/sonnet/.test(model)) selectionId = "anthropic/claude-opus-5-5[1m]";
-    else if (/opus|fable|haiku/.test(model)) selectionId = "anthropic/claude-sonnet-5-5";
-    else return null;
-  } else if (/luna/.test(model)) selectionId = "openai/gpt-5.6-terra";
+  if (/luna/.test(model)) selectionId = "openai/gpt-5.6-terra";
   else if (/terra/.test(model)) {
     if (!codexAllows(CODEX_LUNA_MODEL)) return null;
     selectionId = "openai/gpt-6-luna";
@@ -81,11 +91,5 @@ export function sameProviderTarget(
     if (!target) return null;
     selectionId = target;
   } else return null;
-  // Never to a Claude model the provider refused to the login.
-  if (
-    from === "anthropic" &&
-    !accountAllowsModel(source.account, MODEL_SELECTIONS[selectionId].model)
-  )
-    return null;
   return { provider: from, selectionId };
 }

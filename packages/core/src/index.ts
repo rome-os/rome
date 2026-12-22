@@ -2072,6 +2072,7 @@ async function main() {
       ?.selectModel(selection);
   };
   const providerFailures = createProviderFailures({
+    models: modelResolver,
     accounts: modelAccounts,
     defaults: defaultProviders,
     chats: chatProviders,
