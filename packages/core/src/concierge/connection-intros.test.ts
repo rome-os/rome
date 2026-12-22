@@ -3,9 +3,11 @@ import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { type ConnectedAccount, ConnectionIntros } from "./connection-intros.js";
 import type { ConciergeFollowing } from "./service-follows.js";
 
+type SourceStatus = "ready" | "waiting" | "none";
+
 function setup(
   options: {
-    status?: "ready" | "waiting" | "none";
+    status?: SourceStatus | (() => SourceStatus);
     followFails?: boolean;
     language?: string;
     /** Whether Rome still has the connection. */
@@ -25,7 +27,8 @@ function setup(
     ["visitor-main", "visitor:ann"],
   ]);
   const following = {
-    sourceStatus: async () => options.status ?? "ready",
+    sourceStatus: async () =>
+      typeof options.status === "function" ? options.status() : (options.status ?? "ready"),
     follow: async (change: Record<string, unknown>, owner: string) => {
       if (options.followFails) throw new Error("subscription failed");
       follows.push([change, owner]);
@@ -183,7 +186,7 @@ describe("automatic mail alerts", () => {
     expect(s.said).toHaveLength(2);
   });
 
-  it("says alerts did not turn on when the inbox is not ready in time or the follow fails", async () => {
+  it("says it could not turn alerts on when the inbox is not ready in time or the follow fails", async () => {
     for (const options of [
       { status: "waiting" as const },
       { status: "none" as const },
@@ -196,11 +199,27 @@ describe("automatic mail alerts", () => {
     }
   });
 
-  it("does nothing once the account was disconnected during the wait", async () => {
-    const s = setup({ connected: () => false });
-    expect(await s.intros.connected(gmail())).toBe("none");
-    expect(s.follows).toEqual([]);
-    expect(s.said).toEqual([]);
+  it("asks again when the first read of the source fails", async () => {
+    const statuses = ["none", "ready"] as const;
+    let read = 0;
+    const s = setup({
+      status: () => statuses[Math.min(read++, 1)]!,
+      waits: { tell: 1000, ready: 1000, poll: 1 },
+    });
+    await s.intros.connected(gmail());
+    expect(s.said).toEqual([["main", "Gmail is connected. Alerts are on."]]);
+  });
+
+  it("says nothing once the account was disconnected during the wait or the follow", async () => {
+    const waiting = setup({ connected: () => false });
+    expect(await waiting.intros.connected(gmail())).toBe("none");
+    expect(waiting.follows).toEqual([]);
+    expect(waiting.said).toEqual([]);
+
+    const following = setup({ connected: () => following.follows.length === 0 });
+    expect(await following.intros.connected(gmail())).toBe("none");
+    expect(following.follows).toHaveLength(1);
+    expect(following.said).toEqual([]);
   });
 
   it("tells the chat it is connected while the inbox is still getting ready", async () => {

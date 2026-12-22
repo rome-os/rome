@@ -49,7 +49,7 @@ A failed source logs its name and contributes no candidates. It does not suppres
 
 ## Connection lifecycle
 
-Rome turns on mail alerts by itself only when a new Gmail or Outlook connection is made. It waits up to two minutes for the mailbox to be ready, turns the alerts on, and says in one line whether they are on. It does not try again by itself. When Rome restarts during the wait, alerts stay off and Rome says nothing.
+Rome turns on mail alerts by itself only when a new Gmail or Outlook connection is made. It waits up to two minutes for the mailbox to be ready, turns the alerts on, and says in one line whether that worked. A failure line does not say that alerts are off, because a follow from an earlier connection of the same mailbox outlives a disconnect. It does not try again by itself. When Rome restarts during the wait, alerts stay off and Rome says nothing.
 
 Retirement keeps an explicit snapshot of queued items' delivery permission; it never revives event subscriptions. An owner's unfollow revokes that snapshot too. Unverifiable historical permissions remain closed.
 

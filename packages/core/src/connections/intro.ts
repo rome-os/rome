@@ -16,7 +16,11 @@ export interface AutoFollow {
   kinds: Record<string, boolean>;
   /** Said once the follow is on: what it does and how to stop it. */
   intro: ConnectionIntro;
-  /** Said when the follow did not turn on: that it is off and how to try again. */
+  /**
+   * Said when this attempt did not turn the follow on, and how to try again.
+   * It never says the follow is off: one from an earlier connection of the
+   * same account outlives a disconnect.
+   */
   failed: ConnectionIntro;
 }
 

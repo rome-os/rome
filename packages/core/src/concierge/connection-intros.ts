@@ -211,7 +211,7 @@ export class ConnectionIntros {
     });
   }
 
-  /** Turns on what the kind follows by itself, then says whether it is on. */
+  /** Turns on what the kind follows by itself, then says whether that worked. */
   async #autoFollow(
     { kind, label, connectionId, autoFollow }: ConnectedAccount,
     owner: ConciergeOwner,
@@ -220,11 +220,12 @@ export class ConnectionIntros {
     if (!connectionId || !autoFollow) return "none";
     const { service, stillConnected } = this.#deps;
     const chatId = fromChat ?? (await service.ensureChatId(owner));
+    const connected = () => stillConnected({ kind, connectionId });
     const ready = await this.#sourceReady(kind);
-    // Disconnected while it waited: there is nothing to turn on or to say.
-    if (!stillConnected({ kind, connectionId })) return "none";
-    const enabled = ready && (await this.#follow(kind, autoFollow, chatId, owner));
+    const enabled = ready && connected() && (await this.#follow(kind, autoFollow, chatId, owner));
     const language = await service.language().catch(() => null);
+    // Disconnected meanwhile: there is nothing to say.
+    if (!connected()) return "none";
     const words = enabled ? autoFollow.intro : autoFollow.failed;
     await service.sayAsRome(chatId, { type: "text", content: introText(label, words, language) });
     log.info("mail auto follow settled", { kind, ready, enabled });
@@ -263,8 +264,8 @@ export class ConnectionIntros {
       const following = this.#deps.following();
       const status = following ? await following.sourceStatus(source).catch(() => null) : null;
       if (status === "ready") return true;
-      // A source no provider lists cannot become followable by waiting.
-      if (status === "none" || this.#now() >= deadline) return false;
+      // A provider that failed to answer lists no source, so "none" can pass too.
+      if (this.#now() >= deadline) return false;
       await sleep(READY_POLL_MS);
     }
   }

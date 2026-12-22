@@ -206,8 +206,6 @@ export interface ConciergeFollowing
   sourceStatus(source: string): Promise<"ready" | "waiting" | "none">;
   /** The sources core itself sends from, as `owner` has them. They are the guardian's alone. */
   ownSources(owner: ConciergeOwner): Promise<OwnSource[]>;
-  /** Whether `owner` follows anything at `source`. */
-  isFollowing(source: string, owner: ConciergeOwner): Promise<boolean>;
   /**
    * The follows of `owner` that archiving topic chat `chatId` moved to their
    * main chat `mainChat` (null for the guardian's) and that still report
@@ -1288,10 +1286,6 @@ export function startServiceFollows(
           .filter(([source]) => core.registered.has(source))
           .map(([source, setting]) => ownSource(source, setting)),
       );
-    },
-
-    async isFollowing(source, owner) {
-      return followsOf(await readStored(), owner).some((f) => f.source === source);
     },
 
     // Read outside the write queue: the labels may ask the providers, and a

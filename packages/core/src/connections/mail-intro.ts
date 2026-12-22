@@ -11,7 +11,7 @@ export const MAIL_AUTO_FOLLOW: AutoFollow = {
     "zh-CN": "来了重要邮件我会马上告诉你，不想收就说「别提醒我邮件了」。",
   },
   failed: {
-    en: 'Mail alerts did not turn on; say "turn on mail alerts" to try again.',
-    "zh-CN": "邮件提醒没开成，想再试就说「开启邮件提醒」。",
+    en: 'I could not turn on mail alerts just now; say "turn on mail alerts" to try again.',
+    "zh-CN": "刚才没能自动开启邮件提醒，想再试就说「开启邮件提醒」。",
   },
 };
