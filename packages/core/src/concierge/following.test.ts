@@ -1210,6 +1210,8 @@ describe("the follows of an older version", () => {
     seed(s, { guardian: { notion: older() } });
     await rs.advanceTimersByTimeAsync(2 * 60_000);
     expect(saidIn(s, "concierge")).toEqual(["Rome no longer follows these: Notion."]);
+    // The Composio services are read by then too, for a turn's first header.
+    expect(s.following().connectedServices!()?.map((c) => c.service)).toEqual(["linear"]);
     s.stop();
     rs.useRealTimers();
   });

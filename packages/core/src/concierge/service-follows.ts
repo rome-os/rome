@@ -866,10 +866,13 @@ export function startServiceFollows(
 
   registerFollowingActions(deps.actions, following, callingChat, callingOwner);
 
-  const run = () =>
+  const run = () => {
+    // Read before a turn asks, so the first one after boot names these services too.
+    void composio.list();
     void refresh().catch((error: unknown) =>
       log.warn("mailboxes not read", { error: messageOf(error) }),
     );
+  };
   const first = withoutSessionActor(() => setTimeout(run, UPGRADE_DELAY_MS));
   const timer = withoutSessionActor(() => setInterval(run, UPGRADE_INTERVAL_MS));
   first.unref?.();
