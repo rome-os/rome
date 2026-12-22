@@ -1031,6 +1031,8 @@ export interface SharedChatPayload {
   /** Absent from servers that share chats only. */
   kind?: "chat";
   title: string;
+  /** When the link was made; absent from servers before it was added. */
+  createdAt?: string;
   snapshot: ChatShareSnapshot;
   layout: WidgetPlacement[];
   /** The files the link carries; absent from servers whose chat links carry none. */

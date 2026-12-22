@@ -95,6 +95,9 @@ export const PICTURE_LINE =
 
 const UPLOAD_LINE = /^- File \d+: \[(.*)\]\(<(\/api\/assets\/[0-9a-f]{32}\.[a-z0-9]{1,8})>\)$/;
 
+/** A command alone before the list, `/plan - File 1: …`: what is sent has no text to break after. */
+const COMMAND_BEFORE_UPLOADS = /^(\/\S+) (?=- File 1: \[)/;
+
 /**
  * Splits the lines the server appends for uploaded files, `- File 1:
  * [image.png](</api/assets/<id>.png>)`, off the end of a message, each with the
@@ -106,7 +109,7 @@ export function splitUploads(text: string): {
   text: string;
   uploads: { name: string; url: string }[];
 } {
-  const lines = text.split("\n");
+  const lines = text.replace(COMMAND_BEFORE_UPLOADS, "$1\n\n").split("\n");
   const uploads: { name: string; url: string }[] = [];
   while (lines.length > 0) {
     const match = UPLOAD_LINE.exec(lines.at(-1) ?? "");

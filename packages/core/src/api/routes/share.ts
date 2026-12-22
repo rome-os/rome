@@ -175,6 +175,7 @@ export function shareRoutes(deps: ApiDeps): Hono {
       id: share.id,
       kind: "chat",
       title: share.title,
+      createdAt: share.createdAt.toISOString(),
       snapshot: shown,
       layout,
       files,

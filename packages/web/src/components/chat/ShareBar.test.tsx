@@ -67,10 +67,15 @@ describe("ShareBar", () => {
         files: [],
       }),
     );
+    // The link stands where Create link was until another pick asks for another link.
+    expect(await screen.findByText("Link created")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create link" })).toBeNull();
 
     fireEvent.click(projects);
     expect(projects.getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText(/Exposes every file in this project/)).toBeTruthy();
+    expect(screen.queryByText("Link created")).toBeNull();
+    expect(screen.getByRole("button", { name: "Create link" })).toBeTruthy();
   });
 
   it("carries each linked file until its owner takes it out, and says why one cannot go", async () => {
@@ -80,17 +85,39 @@ describe("ShareBar", () => {
       { id: "b", name: "map.png", fileKind: "image", size: 10, reason: null },
     ]);
     renderBar();
-    const plan = await screen.findByRole("checkbox", { name: "plan.md" });
+    const summary = await screen.findByRole("button", {
+      name: /^The link carries 2 files ?1 can't be shared$/,
+    });
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    fireEvent.click(summary);
+    const plan = screen.getByRole("checkbox", { name: "plan.md" });
     expect(plan.getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByRole("button", { name: "Create link with 2 files" })).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: "notes.md" })).toBeNull();
     expect(screen.getByText("In Rome's memory, which is never shared")).toBeTruthy();
 
     fireEvent.click(plan);
-    fireEvent.click(screen.getByRole("button", { name: "Create link with 1 file" }));
+    expect(screen.getByText("The link carries 1 file")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create link" }));
     await waitFor(() =>
       expect(createShare).toHaveBeenCalledWith("s", expect.objectContaining({ files: ["b"] })),
     );
+  });
+
+  it("tells files of one name apart by their folder, or by their order", async () => {
+    const image = (id: string, link: string) =>
+      ({ id, name: "a.png", link, fileKind: "image", size: 1, reason: null }) as const;
+    rs.mocked(listShareFiles).mockResolvedValue([
+      image("1", "/projects/kitchen/plans/a.png"),
+      image("2", `/api/assets/${"0".repeat(32)}.png`),
+      { ...image("3", "/projects/kitchen/b.png"), name: "b.png" },
+    ]);
+    renderBar();
+    fireEvent.click(await screen.findByRole("button", { name: /The link carries 3 files/ }));
+    expect(screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual([
+      "a.png, kitchen/plans",
+      "a.png, No. 2",
+      "b.png",
+    ]);
   });
 
   it("says the link carries no file when they cannot be checked", async () => {
@@ -111,7 +138,7 @@ describe("ShareBar", () => {
         <ShareBar sessionId="s" selectedTurnIds={["t1"]} agentName="Flint" onExit={() => {}} />
       </QueryClientProvider>,
     );
-    await screen.findByRole("checkbox", { name: "plan.md" });
+    await screen.findByText("The link carries 1 file");
     await client.refetchQueries({ queryKey: ["chat-share-files"] });
     expect(await screen.findByText(/A link made now carries none/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create link" }));
@@ -120,13 +147,17 @@ describe("ShareBar", () => {
     );
   });
 
-  it("revokes a link only once confirmed", async () => {
+  it("keeps the live links folded to their number, and revokes one only once confirmed", async () => {
     rs.mocked(listShares).mockResolvedValue([
       { id: "old", url: "/share/old", title: "Plan", createdAt: new Date().toISOString() },
     ]);
     rs.mocked(revokeShare).mockResolvedValue(undefined);
     renderBar();
-    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    const links = await screen.findByRole("button", { name: /Active links\s*1/ });
+    expect(screen.queryByRole("link", { name: /Plan/ })).toBeNull();
+    fireEvent.click(links);
+    expect(screen.getByRole("link", { name: /Plan/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
     const dialog = await screen.findByRole("dialog", { name: "Revoke this link?" });
     expect(revokeShare).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke" }));

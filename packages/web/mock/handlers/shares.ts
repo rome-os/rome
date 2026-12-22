@@ -39,7 +39,14 @@ function filesOf(messages: ChatMessage[], turnIds: ReadonlySet<string>) {
       const name = file.startsWith("/api/") && /\.\w+$/.test(label) ? label : own;
       const reason = file.startsWith("/memory/") ? ("memory" as const) : null;
       const size = reason ? null : 48_213;
-      files.set(file, { id: file, name, fileKind: describeFile(name).kind, size, reason });
+      files.set(file, {
+        id: file,
+        name,
+        link: file,
+        fileKind: describeFile(name).kind,
+        size,
+        reason,
+      });
     }
   }
   return files;
@@ -58,6 +65,7 @@ export function shareHandlers(sessions: ChatSession[], transcripts: Record<strin
     const payload: SharedChatPayload = {
       id,
       title,
+      createdAt: new Date().toISOString(),
       snapshot: { mainSessionId: sessionId, messages, traces: {}, agentName },
       layout: [],
       files,

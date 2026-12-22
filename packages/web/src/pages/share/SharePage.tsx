@@ -54,8 +54,10 @@ export default function SharePage() {
 
   const chat = useMemo(() => {
     if (state.status !== "ready" || state.payload.kind === "file") return null;
-    const { snapshot } = state.payload;
+    const { snapshot, title, createdAt } = state.payload;
     return {
+      title,
+      createdAt,
       messages: snapshot.messages,
       mainSessionId: snapshot.mainSessionId,
       agentName: snapshot.agentName,

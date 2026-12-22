@@ -1,5 +1,6 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
+import { formatTimestamp } from "@rome-os/ui/timestamp";
 import { FolderKanban, LayoutGrid, MessageSquare } from "lucide-react";
 import type { SharedChatFile } from "@rome/api-types/shares";
 import { SharedFilesContext } from "@/components/chat/shared-files";
@@ -17,6 +18,9 @@ interface PublicFreeGridProps {
   placements: WidgetPlacement[];
   token: string;
   chat: {
+    title: string;
+    /** When the link was made, if the server says. */
+    createdAt?: string;
     messages: ChatMessage[];
     mainSessionId: string;
     agentName?: string;
@@ -64,6 +68,8 @@ function PublicWidgetIcon({ widget, className }: { widget: WidgetPlacement; clas
 // no add/close, no composer — the layout is fixed by the snapshot.
 export function PublicFreeGrid({ placements, token, chat }: PublicFreeGridProps) {
   const { t } = useTranslation("common");
+  const { t: tChat, i18n } = useTranslation("chat");
+  const sharedOn = formatTimestamp(chat.createdAt, { format: "date", locale: i18n.language });
   const sorted = useMemo(
     () => [...placements].filter((p) => p.type !== "desktop").sort((a, b) => a.order - b.order),
     [placements],
@@ -120,6 +126,15 @@ export function PublicFreeGrid({ placements, token, chat }: PublicFreeGridProps)
         } ${hasApps && mobileTab !== "chat" ? "max-md:hidden" : ""}`}
       >
         <ShareHeader />
+        {/* In line with the messages below it. */}
+        <div className="mx-auto w-full max-w-5xl px-4 pt-4 md:px-6">
+          <h1 className="wrap-anywhere text-title text-foreground">{chat.title}</h1>
+          {sharedOn ? (
+            <p className="text-aux text-muted-foreground">
+              {tChat("share.sharedOn", { date: sharedOn })}
+            </p>
+          ) : null}
+        </div>
         <SharedFilesContext.Provider value={sharedFiles}>
           <PublicChat
             messages={chat.messages}

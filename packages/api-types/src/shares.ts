@@ -123,6 +123,11 @@ export interface ChatShareFile {
   /** Names the file in `POST /chat/sessions/:id/share`'s `files`. */
   id: string;
   name: string;
+  /**
+   * The path the messages link it by, as `fileOfChatLink` reads it, which tells
+   * files of one name apart. Absent from servers before it was added.
+   */
+  link?: string;
   fileKind: FileKind;
   /** In bytes; null for a file that cannot go with the link. */
   size: number | null;

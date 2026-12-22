@@ -1,25 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import {
-  Check,
-  Copy,
-  FileText,
-  Folder,
-  Link2,
-  MessagesSquare,
-  Trash2,
-  TriangleAlert,
-  X,
-} from "lucide-react";
+import { Check, ChevronDown, Copy, Folder, Link2, TriangleAlert, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/rome-confirm-dialog";
 import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar } from "@/components/chat/AgentAvatar";
-import { ShareFileList } from "@/components/chat/ShareFileList";
+import { SHARE_ROW_TILE, ShareFileList } from "@/components/chat/ShareFileList";
+import { ShareLinkList } from "@/components/chat/ShareLinkList";
 import {
   ChatApiError,
   createShare,
@@ -29,10 +19,10 @@ import {
   revokeShare,
   type ShareSummary,
 } from "@/lib/chat-api";
-import { relativeTime } from "@/lib/routine-language";
 import { useAppsList } from "@/hooks/use-apps";
 import { useFreeCells, type WidgetPlacement } from "@/pages/free/use-free-cells";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
+import { cn } from "@/lib/utils";
 
 function shareableWidgets(placements: WidgetPlacement[]): WidgetPlacement[] {
   return [...placements]
@@ -76,7 +66,10 @@ export function ShareBar({
   const [shares, setShares] = useState<ShareSummary[]>([]);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [createdUrl, setCreatedUrl] = useState<string | null>(null);
+  // The link just made, and the choices it was made with.
+  const [created, setCreated] = useState<{ url: string; choices: string } | null>(null);
+  const [linksOpen, setLinksOpen] = useState(false);
+  const linksId = useId();
   // Which URL was last copied, so each copy affordance shows its own check.
   const { copiedText: copiedUrl, copy } = useCopyFeedback();
   // The session's project path — shown on the Projects row so the guardian sees
@@ -150,6 +143,14 @@ export function ShareBar({
     });
   }, []);
 
+  // Another pick makes another link, so the one just made no longer stands for it.
+  const choices = JSON.stringify([
+    selectedTurnIds,
+    includedFiles,
+    widgets.filter((w) => selectedWidgets.has(w.id)).map((w) => w.id),
+  ]);
+  const createdUrl = created?.choices === choices ? created.url : null;
+
   const handleCopy = useCallback(
     (url: string) => {
       void copy(url);
@@ -170,7 +171,7 @@ export function ShareBar({
         files: includedFiles,
       });
       const url = `${window.location.origin}${result.url}`;
-      setCreatedUrl(url);
+      setCreated({ url, choices });
       handleCopy(url);
       refreshShares();
     } catch (err) {
@@ -195,6 +196,7 @@ export function ShareBar({
     selectedWidgets,
     widgets,
     includedFiles,
+    choices,
     refetchFiles,
     handleCopy,
     refreshShares,
@@ -202,8 +204,12 @@ export function ShareBar({
   ]);
 
   const handleRevoke = useCallback(
-    async (id: string) => {
-      await revokeShare(id).catch(() => {});
+    async (share: ShareSummary) => {
+      const revoked = await revokeShare(share.id).then(
+        () => true,
+        () => false,
+      );
+      if (revoked) setCreated((made) => (made?.url.endsWith(share.url) ? null : made));
       refreshShares();
     },
     [refreshShares],
@@ -214,8 +220,8 @@ export function ShareBar({
   return (
     <div className="max-h-[calc(var(--rome-viewport-height)-9rem)] overflow-y-auto rounded-16 border border-border bg-surface/95 p-4 shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80">
       {/* Header */}
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
+      <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
           <h2 className="text-section text-foreground">
             {t("share.createTitle", "Create a share link")}
           </h2>
@@ -231,203 +237,156 @@ export function ShareBar({
         </Button>
       </div>
 
-      {/* Include in link */}
-      {widgets.length > 0 && (
-        <div className="mt-4">
-          <p className="text-aux text-muted-foreground">
-            {t("share.includeLabel", "Include in link")}
-          </p>
-          <div className="mt-1 divide-y divide-border-subtle">
-            {widgets.map((widget) => {
-              const on = selectedWidgets.has(widget.id);
-              const isProjects = widget.type === "projects";
-              const app = widget.targetId ? appById.get(widget.targetId) : undefined;
-              const label = isProjects
-                ? t("share.projectsTitle", "Project workspace")
-                : (app?.displayName ??
-                  widget.targetId ??
-                  t("nav.apps", { ns: "common", defaultValue: "App" }));
-              const desc = isProjects
-                ? t("share.projectsDesc", "All files and settings in the linked project.")
-                : t("share.appDesc", "Interactive for visitors. The app must be public.");
-              return (
-                <div key={widget.id} className="flex items-center gap-3 py-3">
-                  {isProjects ? (
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-8 bg-surface-muted text-muted-foreground">
-                      <Folder className="size-5" />
-                    </div>
-                  ) : (
-                    <AgentAvatar iconUrl={app?.iconUrl} label={label} size="lg" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-2">
-                      <span
-                        className={`text-ui text-foreground ${isProjects ? "shrink-0" : "truncate"}`}
-                      >
-                        {label}
-                      </span>
-                      {isProjects && projectPath && (
-                        <span
-                          className="truncate font-mono text-aux text-muted-foreground"
-                          title={projectPath}
-                        >
-                          {projectPath}
-                        </span>
-                      )}
-                    </div>
-                    {isProjects && on ? (
-                      <div className="flex items-start gap-1 text-ui text-destructive">
-                        <TriangleAlert className="mt-1 size-3.5 shrink-0" />
-                        <span>
-                          <span>
-                            {t("share.projectsDangerLead", "Exposes every file in this project")}
-                          </span>{" "}
-                          {t("share.projectsDangerBody", "to anyone with the link.")}
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="text-ui text-muted-foreground">{desc}</div>
-                    )}
-                  </div>
-                  <Switch
-                    checked={on}
-                    onCheckedChange={() => toggleWidget(widget.id)}
-                    aria-label={label}
-                  />
+      {/* What goes along with the messages. */}
+      <div className="mt-2 divide-y divide-border-subtle">
+        {widgets.map((widget) => {
+          const on = selectedWidgets.has(widget.id);
+          const isProjects = widget.type === "projects";
+          const app = widget.targetId ? appById.get(widget.targetId) : undefined;
+          const label = isProjects
+            ? t("share.projectsTitle", "Project workspace")
+            : (app?.displayName ??
+              widget.targetId ??
+              t("nav.apps", { ns: "common", defaultValue: "App" }));
+          const desc = isProjects
+            ? t("share.projectsDesc", "All files and settings in the linked project.")
+            : t("share.appDesc", "Interactive for visitors. The app must be public.");
+          return (
+            <div key={widget.id} className="flex items-center gap-3 py-2">
+              {isProjects ? (
+                <div className={SHARE_ROW_TILE}>
+                  <Folder className="size-4" />
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <ShareFileList
-        files={files}
-        left={leftFiles}
-        onToggle={toggleFile}
-        disabled={creating}
-        failed={filesQuery.isError && !filesQuery.isFetching}
-        onRetry={() => void refetchFiles()}
-      />
-
-      {/* Create */}
-      <Button
-        className="mt-4 w-full"
-        onClick={() => void handleCreate()}
-        disabled={count === 0 || creating || filesPending}
-      >
-        <Link2 data-icon="inline-start" className="size-4" />
-        {creating
-          ? t("share.creating", "Creating…")
-          : includedFiles.length > 0
-            ? t("share.createWithFiles", { count: includedFiles.length })
-            : t("share.create", "Create link")}
-      </Button>
-
-      {error && <p className="mt-2 text-ui text-destructive">{error}</p>}
-
-      {createdUrl && (
-        <div className="mt-3 flex items-center gap-2 rounded-8 border border-primary/30 bg-primary/5 p-2">
-          <Check className="size-4 shrink-0 text-primary-text" />
-          <Input
-            readOnly
-            value={createdUrl}
-            onFocus={(e) => e.currentTarget.select()}
-            className="flex-1"
-          />
-          <Button variant="outline" onClick={() => handleCopy(createdUrl)}>
-            {copiedUrl === createdUrl ? (
-              <Check data-icon="inline-start" className="size-4" />
-            ) : (
-              <Copy data-icon="inline-start" className="size-4" />
-            )}
-            {copiedUrl === createdUrl ? t("share.copied", "Copied") : t("share.copy", "Copy")}
-          </Button>
-        </div>
-      )}
-
-      {/* Active links */}
-      {shares.length > 0 && (
-        <>
-          <Separator className="my-4" />
-          <div className="flex items-center gap-2">
-            <h3 className="text-section text-foreground">
-              {t("share.existingHeading", "Active links")}
-            </h3>
-            <Badge variant="muted" shape="pill">
-              {shares.length}
-            </Badge>
-          </div>
-          <div className="mt-1 space-y-1">
-            {shares.map((share) => {
-              const url = `${window.location.origin}${share.url}`;
-              const displayUrl = `${window.location.host}${share.url}`;
-              const justCopied = copiedUrl === url;
-              const file = share.kind === "file";
-              return (
-                <div
-                  key={share.id}
-                  className="flex items-center gap-2 rounded-8 py-1 pl-1 pr-1 hover:bg-surface-hover"
-                >
-                  {/* A chat's links hold its turns or one of its files. */}
+              ) : (
+                <AgentAvatar iconUrl={app?.iconUrl} label={label} />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline gap-2">
                   <span
-                    className="flex size-8 shrink-0 items-center justify-center rounded-8 bg-surface-muted text-muted-foreground"
-                    role="img"
-                    aria-label={file ? t("share.kindFile") : t("share.kindChat")}
+                    className={`text-ui text-foreground ${isProjects ? "shrink-0" : "truncate"}`}
                   >
-                    {file ? <FileText className="size-4" /> : <MessagesSquare className="size-4" />}
+                    {label}
                   </span>
-                  <a
-                    href={url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="min-w-0 flex-1"
-                    title={t("share.open", "Open in new tab")}
-                  >
-                    <div className="truncate text-ui text-foreground">{share.title}</div>
-                    <div className="flex min-w-0 items-center gap-1 text-aux text-muted-foreground">
-                      <span className="truncate">{displayUrl}</span>
-                      <span className="shrink-0">· {relativeTime(share.createdAt)}</span>
-                    </div>
-                  </a>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => handleCopy(url)}
-                    aria-label={justCopied ? t("share.copied", "Copied") : t("share.copy", "Copy")}
-                    title={justCopied ? t("share.copied", "Copied") : t("share.copy", "Copy")}
-                  >
-                    {justCopied ? (
-                      <Check className="size-4 text-primary-text" />
-                    ) : (
-                      <Copy className="size-4" />
-                    )}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() =>
-                      confirm(
-                        {
-                          title: t("share.revokeTitle"),
-                          description: t("share.revokeBody"),
-                          confirmLabel: t("share.revoke", "Revoke"),
-                        },
-                        () => void handleRevoke(share.id),
-                      )
-                    }
-                    className="text-subtle-foreground hover:text-destructive"
-                    aria-label={t("share.revoke", "Revoke")}
-                    title={t("share.revoke", "Revoke")}
-                  >
-                    <Trash2 className="size-4" />
-                  </Button>
+                  {isProjects && projectPath && (
+                    <span
+                      className="truncate font-mono text-aux text-muted-foreground"
+                      title={projectPath}
+                    >
+                      {projectPath}
+                    </span>
+                  )}
                 </div>
-              );
-            })}
+                {isProjects && on ? (
+                  <div className="flex items-start gap-1 text-aux text-destructive">
+                    <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+                    <span>{t("share.projectsDanger")}</span>
+                  </div>
+                ) : (
+                  <div className="text-aux text-muted-foreground">{desc}</div>
+                )}
+              </div>
+              <Switch
+                checked={on}
+                onCheckedChange={() => toggleWidget(widget.id)}
+                aria-label={label}
+              />
+            </div>
+          );
+        })}
+        <ShareFileList
+          files={files}
+          left={leftFiles}
+          onToggle={toggleFile}
+          disabled={creating}
+          failed={filesQuery.isError && !filesQuery.isFetching}
+          onRetry={() => void refetchFiles()}
+        />
+      </div>
+
+      {error && <p className="mt-3 text-ui text-destructive">{error}</p>}
+
+      {createdUrl ? (
+        <div className="mt-3">
+          <p role="status" className="flex items-center gap-1 text-ui text-foreground">
+            <Check className="size-4 shrink-0 text-primary-text" aria-hidden="true" />
+            {t("share.created")}
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <Input
+              readOnly
+              value={createdUrl}
+              aria-label={t("share.linkAddress")}
+              onFocus={(e) => e.currentTarget.select()}
+              className="min-w-0 flex-1"
+            />
+            {/* It stands where Create link was, and takes its focus. */}
+            <Button autoFocus onClick={() => handleCopy(createdUrl)}>
+              {copiedUrl === createdUrl ? (
+                <Check data-icon="inline-start" className="size-4" />
+              ) : (
+                <Copy data-icon="inline-start" className="size-4" />
+              )}
+              {copiedUrl === createdUrl ? t("share.copied", "Copied") : t("share.copy", "Copy")}
+            </Button>
           </div>
-        </>
-      )}
+        </div>
+      ) : null}
+
+      {!createdUrl || shares.length > 0 ? (
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row-reverse sm:items-center">
+          {createdUrl ? null : (
+            <Button
+              className="w-full sm:ml-auto sm:w-auto"
+              onClick={() => void handleCreate()}
+              disabled={count === 0 || creating || filesPending}
+            >
+              <Link2 data-icon="inline-start" className="size-4" />
+              {creating ? t("share.creating", "Creating…") : t("share.create", "Create link")}
+            </Button>
+          )}
+          {shares.length > 0 ? (
+            <Button
+              variant="ghost"
+              data-share-links-toggle
+              aria-expanded={linksOpen}
+              aria-controls={linksId}
+              onClick={() => setLinksOpen((was) => !was)}
+              className="-mx-2 justify-start px-2 text-muted-foreground sm:mr-auto"
+            >
+              {t("share.existingHeading", "Active links")}
+              <Badge variant="muted" shape="pill">
+                {shares.length}
+              </Badge>
+              <ChevronDown
+                className={cn(
+                  "size-4 transition-transform max-sm:ml-auto",
+                  linksOpen && "rotate-180",
+                )}
+                aria-hidden="true"
+              />
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {linksOpen && shares.length > 0 ? (
+        <ShareLinkList
+          id={linksId}
+          shares={shares}
+          copiedUrl={copiedUrl}
+          onCopy={handleCopy}
+          onRevoke={(share) =>
+            confirm(
+              {
+                title: t("share.revokeTitle"),
+                description: t("share.revokeBody"),
+                confirmLabel: t("share.revoke", "Revoke"),
+              },
+              () => void handleRevoke(share),
+            )
+          }
+        />
+      ) : null}
       {dialog}
     </div>
   );

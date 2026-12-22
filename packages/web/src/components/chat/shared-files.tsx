@@ -59,8 +59,10 @@ export function UnsharedFileLink({ label }: { label: string }) {
   const { t } = useTranslation("chat");
   return (
     <span data-unshared-file className="wrap-anywhere text-muted-foreground">
-      <span className="underline decoration-dotted underline-offset-4">{label}</span>{" "}
-      <span className="whitespace-nowrap text-aux">({t("share.notShared")})</span>
+      {label}{" "}
+      <span className="whitespace-nowrap rounded-4 border border-border-strong px-1 text-aux">
+        {t("share.notShared")}
+      </span>
     </span>
   );
 }

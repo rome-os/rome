@@ -1,4 +1,5 @@
 import type { SharedFilePayload } from "@rome/api-types/shares";
+import { formatTimestamp } from "@rome-os/ui/timestamp";
 import { ArrowLeft, Download, FileText } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -121,6 +122,9 @@ export function SharedFileView({
     preview = <iframe src={contentUrl} title={file.name} className={`h-[80dvh] ${frame}`} />;
   }
 
+  // The page shows the file as it was then, whatever became of it since.
+  const copiedOn = formatTimestamp(file.copiedAt, { format: "date", locale: i18n.language });
+
   return (
     <div className="flex min-h-dvh flex-col pb-safe pt-safe">
       <ShareHeader />
@@ -139,7 +143,14 @@ export function SharedFileView({
             <h1 className="truncate text-title text-foreground" title={file.name}>
               {file.name}
             </h1>
-            <p className="text-aux text-muted-foreground">{sizeLabel(file.size, i18n.language)}</p>
+            <p className="text-aux text-muted-foreground">
+              {[
+                sizeLabel(file.size, i18n.language),
+                copiedOn && t("share.copiedOn", { date: copiedOn }),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
           </div>
           <Button asChild>
             <a href={`${contentUrl}${separator}download=1`} download={file.name}>

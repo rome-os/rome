@@ -69,6 +69,7 @@ describe("SharePage", () => {
   it("keeps search engines out only while it is mounted", async () => {
     const page = renderAt("tok");
     await screen.findByText("Day one: walk the Alfama.");
+    expect(screen.getByRole("heading", { level: 1, name: "Day one" })).toBeTruthy();
     expect(robots()).toBe("noindex, nofollow");
     page.unmount();
     expect(robots()).toBeUndefined();
@@ -163,7 +164,7 @@ describe("SharePage", () => {
       expect(screen.getByRole("link", { name: "Trip" }).getAttribute("href")).toBe("/share/tok");
       page.unmount();
       renderAt("tok", "/files/9.pdf");
-      expect(await screen.findByText("This shared chat is unavailable")).toBeTruthy();
+      expect(await screen.findByText("This link doesn't open")).toBeTruthy();
     });
   });
 
@@ -326,7 +327,7 @@ describe("SharePage", () => {
   it("keeps the branding and noindex on an unavailable link", async () => {
     rs.mocked(fetchSharedChat).mockResolvedValue(null);
     renderAt("gone");
-    await screen.findByText("This shared chat is unavailable");
+    await screen.findByText("This link doesn't open");
     expect(robots()).toBe("noindex, nofollow");
     expect(within(screen.getByRole("banner")).getByRole("link", { name: /^Rome/ })).toBeTruthy();
   });
@@ -351,7 +352,7 @@ describe("SharePage", () => {
     expect(screen.getByRole("img", { name: "chart.png" }).getAttribute("src")).toBe(
       "/api/share/tok/file",
     );
-    expect(screen.getByText("2 kB")).toBeTruthy();
+    expect(screen.getByText("2 kB · As of Dec 18, 2026")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
       "/api/share/tok/file?download=1",
     );

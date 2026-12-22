@@ -46,6 +46,13 @@ export interface ShareSourceChat {
   messages: readonly ShareSourceMessage[];
 }
 
+interface FileSource {
+  path: string;
+  size: number;
+  /** A project file: what is copied must still be inside the projects folder. */
+  inProjects?: boolean;
+}
+
 /** A file the picked messages link: what share mode shows, and what to copy. */
 interface LinkedFile {
   id: string;
@@ -53,7 +60,7 @@ interface LinkedFile {
   /** Every path the messages link it by. */
   links: string[];
   /** What the copy is made from, or why there is none. */
-  source: { path: string; size: number } | { refused: ChatShareFileRefusal };
+  source: FileSource | { refused: ChatShareFileRefusal };
 }
 
 /** What copying the asked files came to. */
@@ -84,9 +91,10 @@ export class ChatShareFiles {
     turnIds: ReadonlySet<string>,
     host?: string,
   ): Promise<ChatShareFile[]> {
-    return (await this.linkedFiles(chat, turnIds, host)).map(({ id, name, source }) => ({
+    return (await this.linkedFiles(chat, turnIds, host)).map(({ id, name, links, source }) => ({
       id,
       name,
+      link: links[0] ?? "",
       fileKind: describeFile(name).kind,
       size: "refused" in source ? null : source.size,
       reason: "refused" in source ? source.refused : null,
@@ -114,7 +122,7 @@ export class ChatShareFiles {
     };
     for (const file of asked) {
       if ("refused" in file.source) return refuse(file.source.refused, file.name);
-      const copied = await this.copyOf(file.source.path, file.name).catch(async (error) => {
+      const copied = await this.copyOf(file.source, file.name).catch(async (error) => {
         await removeCopies(files);
         throw error;
       });
@@ -126,7 +134,7 @@ export class ChatShareFiles {
   }
 
   private async copyOf(
-    path: string,
+    { path, inProjects }: FileSource,
     name: string,
   ): Promise<SharedFileSnapshot | ChatShareFileRefusal> {
     let copy: StoredAsset;
@@ -139,12 +147,16 @@ export class ChatShareFiles {
       throw error;
     }
     const snapshot = sharedFileSnapshot(copy, name, null);
-    // The file it read, links resolved, may have moved into memory since the check.
-    if (copy.sourcePath && (await this.outputs.isInMemory(copy.sourcePath))) {
-      await removeCopies([snapshot]);
-      return "memory";
-    }
-    return snapshot;
+    if (!copy.sourcePath) return snapshot;
+    // The path may lead to another file since the check. This is the one it read.
+    const refused = inProjects
+      ? await this.outputs.projectCopyRefusal(copy.sourcePath)
+      : (await this.outputs.isInMemory(copy.sourcePath))
+        ? "memory"
+        : null;
+    if (!refused) return snapshot;
+    await removeCopies([snapshot]);
+    return refused;
   }
 
   private async linkedFiles(
@@ -260,7 +272,8 @@ export class ChatShareFiles {
     const source = await this.outputs.projectFileShareSource(`projects/${inProjects}`);
     if (!source) return found({ refused: "missing" });
     if (source.refused) return found({ refused: source.refused }, source.key);
-    return found(await sourceAt(source.path), source.key);
+    const file = await sourceAt(source.path);
+    return found("refused" in file ? file : { ...file, inProjects: true }, source.key);
   }
 }
 

@@ -23,6 +23,7 @@ import type {
 } from "@rome/api-types/shares";
 import { runWithSessionActor } from "../../access/session-actor.js";
 import { MAX_ASSET_BYTES, storeAssetBytes, storeAssetFromPath } from "../../assets/store.js";
+import { ChatOutputs } from "../../chats/outputs/chat-outputs.js";
 import { getAssetsDir, getProfileMemoryDir } from "../../paths.js";
 import { buildTestDeps, createTestDb, type TestDb, type TestDeps } from "../../test/helpers.js";
 import { asGuardian } from "../../test/signed-in.js";
@@ -538,6 +539,26 @@ describe("File links", () => {
       const asked = await post("share", { turnIds: ["t2"], files: [files[0].id] });
       expect(asked.status).toBe(422);
       expect(copies()).toHaveLength(3);
+    });
+
+    it("copies nothing when a project file leads elsewhere once it is copied", async () => {
+      const stored = await storeAssetBytes(Buffer.from("other"), "other.txt");
+      const moved = join(projects, "demo", "moved.txt");
+      symlinkSync(join(getAssetsDir(), stored.url.slice("/api/assets/".length)), moved);
+      // The check saw a project file; the path leads out of the folder by the copy.
+      const check = rs.spyOn(ChatOutputs.prototype, "projectFileShareSource").mockResolvedValue({
+        path: moved,
+        name: "moved.txt",
+        key: "projects/demo/moved.txt",
+      });
+      await say("a1", "assistant", "[Moved](/projects/demo/moved.txt)");
+      const files = await list();
+      expect(files[0]).toMatchObject({ link: "/projects/demo/moved.txt", reason: null });
+      const asked = await post("share", { turnIds: ["t1"], files: [files[0].id] });
+      expect(asked.status).toBe(422);
+      expect(await asked.json()).toMatchObject({ reason: "outside_projects" });
+      expect(copies()).toHaveLength(1);
+      check.mockRestore();
     });
 
     it("makes no link once the chat is gone, and leaves no copy", async () => {
