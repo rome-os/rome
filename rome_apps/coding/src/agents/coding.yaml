@@ -1,6 +1,7 @@
 name: coding
 description: Builds and changes Rome apps.
 tier: medium
+reasoningEffort: high
 permissionMode: bypassPermissions
 tools:
   - Read

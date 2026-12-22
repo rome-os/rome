@@ -9,6 +9,7 @@ An agent is an LLM-backed runtime entity: a named configuration that sets a mode
 - An agent can remain provider-agnostic by declaring `tier: large|medium|small`. The runtime maps the tier to an available provider and concrete model.
 - An agent whose behavior depends on a provider-specific capability may pin a provider. A provider-pinned tier resolves only on that provider and fails rather than falling back to another provider.
 - An agent that needs a specific model may declare `provider` with `modelId` instead of a tier. Rome requests that exact ID without tier mapping or automatic substitution. The provider and connected account must support the requested model.
+- `reasoningEffort` is independent of the tier. An agent that omits it runs at `high`, whatever its tier. Every agent Rome ships declares it. An effort a chat stores or a turn names takes precedence over the agent's.
 - Every agent's chat happens within a [session](sessions.md). There is no session-less agent turn. Explicit guardian selections and saved session pins take precedence over the agent's configured model.
 - Each subagent has a restricted capability set appropriate to its role. Delegation never widens capabilities.
 - A core agent may declare `promptOf: core:<agent>` to start its prompt with another core agent's `systemPromptPrefix`. Its own `systemPromptPrefix` follows that one, and it inherits nothing else. The named agent must be a core agent with a prompt of its own, else the agent does not load. An app's agent cannot use it.

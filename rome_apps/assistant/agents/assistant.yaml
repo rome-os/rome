@@ -1,6 +1,7 @@
 name: assistant
 description: General-purpose assistant for quick tasks.
 model: sonnet
+reasoningEffort: high
 permissionMode: bypassPermissions
 tools:
   - Read

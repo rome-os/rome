@@ -1,6 +1,7 @@
 name: main
 description: Main orchestrator. Handles messages, delegates to subagents.
 model: opus
+reasoningEffort: high
 permissionMode: bypassPermissions
 tools:
   - Bash
