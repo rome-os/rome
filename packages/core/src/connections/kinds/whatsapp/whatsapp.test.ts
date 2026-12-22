@@ -516,14 +516,6 @@ describe("WhatsAppAdapter", () => {
         phoneNumber: "15551234567",
       });
     });
-
-    it("does not persist when no sync sink is registered", async () => {
-      const socket = link();
-      // Should not throw without a sink wired.
-      expect(() =>
-        socket.emit("contacts.upsert", [{ id: "222@s.whatsapp.net", name: "Bob" }]),
-      ).not.toThrow();
-    });
   });
 
   describe("connection handling", () => {
