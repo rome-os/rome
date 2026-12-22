@@ -2,7 +2,12 @@ import { actionExecutionContext } from "../apps/actions/context.js";
 import { afterEach, expect, it, rs } from "@rstest/core";
 import { AsyncResource } from "node:async_hooks";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
-import { IpcRpc, type IpcMessage, type IpcTransport } from "../apps/actions/ipc.js";
+import {
+  IpcRpc,
+  IpcRpcTimeoutError,
+  type IpcMessage,
+  type IpcTransport,
+} from "../apps/actions/ipc.js";
 import { WorkerRpcServer, type WorkerRpcServices } from "../apps/actions/worker-rpc.js";
 import type { ActionResult } from "../apps/actions/types.js";
 import { callAction } from "../apps/actions/call-action.js";
@@ -402,4 +407,15 @@ it("reads and edits across the real IPC boundary, and trashes only once per appr
     await worker.call("connectionTool.execute", { name: NOTION_WRITE_ACTION, args: trash }),
   ).toMatchObject({ status: "error" });
   expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it("answers a lost reply instead of throwing, which a routine would run again", async () => {
+  const actions = new ActionRegistryImpl();
+  registerConnectionToolProxies(actions, async (method) => {
+    throw new IpcRpcTimeoutError(method, 65_000);
+  });
+  expect(await actions.get("system:call_shopify")!.execute({})).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("outcome is unknown"),
+  });
 });
