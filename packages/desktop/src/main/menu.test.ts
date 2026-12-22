@@ -7,7 +7,7 @@ const built = rs.hoisted(
 const setApplicationMenu = rs.hoisted(() => rs.fn());
 
 rs.mock("electron", () => ({
-  app: { name: "Rome" },
+  app: { name: "rome-desktop" },
   Menu: {
     buildFromTemplate: (template: Electron.MenuItemConstructorOptions[]) => {
       const holder = new EventEmitter();
