@@ -132,4 +132,28 @@ describe("createWhatsAppAuthState", () => {
 
     expect(JSON.parse(writes[0]!.keys).session.a).toBeTruthy();
   });
+
+  it("fails only the change whose own save failed", async () => {
+    const land: Array<(outcome: "saved" | "failed") => void> = [];
+    const auth = createWhatsAppAuthState(null, () =>
+      Effect.callback((resume) => {
+        land.push((outcome) =>
+          resume(
+            outcome === "saved"
+              ? Effect.void
+              : Effect.fail(new WhatsAppSessionUnsaved({ message: "disk full", cause: null })),
+          ),
+        );
+      }),
+    );
+    const first = auth.state.keys.set({ session: { a: new Uint8Array([1]) } });
+    await flush();
+    const second = auth.state.keys.set({ session: { b: new Uint8Array([2]) } });
+    const secondFailed = expect(second).rejects.toMatchObject({ message: "disk full" });
+    land[0]!("saved");
+    await expect(first).resolves.toBeUndefined();
+    await flush();
+    land[1]!("failed");
+    await secondFailed;
+  });
 });

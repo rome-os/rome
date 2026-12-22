@@ -86,22 +86,25 @@ export function createWhatsAppAuthState(
 
   let changed = false;
   const oneAtATime = Semaphore.makeUnsafe(1);
-  const flush = oneAtATime.withPermit(
-    Effect.gen(function* () {
-      // Again while keys change during the write, so a stop leaves none unsaved.
-      while (changed) {
-        changed = false;
-        yield* Effect.tapError(persist(serialize()), () =>
-          Effect.sync(() => {
-            changed = true;
-          }),
-        );
-      }
+  const write = oneAtATime.withPermit(
+    Effect.suspend(() => {
+      if (!changed) return Effect.void;
+      changed = false;
+      return Effect.tapError(persist(serialize()), () =>
+        Effect.sync(() => {
+          changed = true;
+        }),
+      );
     }),
   );
   const save = Effect.suspend(() => {
     changed = true;
-    return Effect.andThen(Effect.yieldNow, flush);
+    return Effect.andThen(Effect.yieldNow, write);
+  });
+  // Even with nothing changed, the first write waits for one under way.
+  const flush = Effect.gen(function* () {
+    do yield* write;
+    while (changed);
   });
 
   const state: AuthenticationState = {
