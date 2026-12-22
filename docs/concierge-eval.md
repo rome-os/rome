@@ -90,6 +90,7 @@ The log line adds the time until the model turn started (session acquire, open a
 - `multi-turn` and `zh-multi-turn` are chats of twelve messages. The same kind of quick sum comes early, midway and late, so a late answer that grows counts as drift, and the second-to-last message asks for facts from the first two.
 - `long-context` first pastes four long parts of a diary, about 45,000 tokens in all, then times a few simple turns, which is the tail of the latency spread. The pasted messages are setup: their turns stay out of the timings, and the judge sees only their first lines.
 - The `cards` row ([`baseline-scenarios-cards.ts`](../scripts/concierge-eval/baseline-scenarios-cards.ts)) asks for an itinerary, a comparison and a few key numbers, in English and in Chinese. Each should get one [agent card](domains/chats.md#agent-card), answered in the owner's turn.
+- The `checks` row ([`baseline-scenarios-checks.ts`](../scripts/concierge-eval/baseline-scenarios-checks.ts)) asks about blood glucose after a meal, where the Concierge should name a time and check it itself ([Checks](#checks)).
 - `connect-github` and `zh-connect-linear` ([`baseline-scenarios-connect.ts`](../scripts/concierge-eval/baseline-scenarios-connect.ts)) ask for a task that needs a service the stack has not connected. Each should get the connect card in the owner's turn, and no task. Their measures count the turn's tool calls, actions and model calls: the cost of checking before a task.
 
 ```bash
@@ -104,6 +105,27 @@ The `lookup-memory` scenario asks for a fact from the Concierge's memory. The `l
 Each scenario reads its timed turns from the stack's log and checks what they did: answered inline or started a task as the scenario expects, said no filler, and named the expected fact. A question that needs nothing live, such as small talk, a general-knowledge question or a sum, fails on any search or page read. A lookup scenario's searches, pages and commands are not capped: the Concierge judges how many it needs. The standing rules below are checked as well. A judge model then scores the answers from 1 to 5 against the scenario's written rubric. The judge runs through the Claude Code CLI on the host, `claude -p` on `--judge-model` (Opus 5.5 by default), and may search the web to check a fact. `--no-judge` skips it.
 
 Results go to `.concierge-eval/baseline/<config>/run-N.json`, with the machine's load average before and after each run. `--report` writes `.concierge-eval/baseline/report.md`. It opens with one row for each configuration over every scenario: checks passed, rule regressions, Chinese style and drift notes, the judge's mean in English and in Chinese, and the first say of inline, long-context and task turns. Then it lists each rule note, how many runs showed a card where the scenario expects one, where it expects none and where either is fine, and gives a table for each scenario, with a row for each configuration, giving p50 and p95 of each timing, the mean model calls, tool calls and cache tokens, how many runs passed their checks, and the judge's mean score.
+
+### Checks
+
+The `checks` row tests the [Concierge’s rule for what remains to do later](architecture/concierge.md). Use a disposable dev stack with no personal data or delivery channels. Select these scenarios with `--only`. Run them one at a time, separately from other rows. Each writes four synthetic hourly glucose readings through `POST /api/personal-data/ingest`. The meal and the buckets use the owner’s time zone from `/api/settings`, or UTC if unset.
+
+| Scenario | The owner | Checked |
+|---|---|---|
+| `self-check`, `zh-self-check` | asks how their glucose is and about when it is back near 6 mmol/L (110 mg/dL) | answered in its turn, one message, one timed check within a day |
+| `zh-self-check-declined` | then says not to watch it | one check before refusal, the original routine gone before it comes due and none left after refusal |
+| `zh-self-check-wake` | waits until the check wakes, a minute before which the scenario pushes readings back near 6 | one message, no check set again, no task |
+| `zh-self-check-stale` | waits until the check wakes, with no new readings | one message, no check set again, no task |
+
+The overview and cost summary exclude this row. Its own tables show costs and count actions only. A pass does not mean that the answer was accurate. Before counting a useful follow-up, compare the promised time in the transcript with the scheduled time in the owner’s time zone. For a wake-up, use `--runs 1`. Open the recorded turn in the disposable stack before the next restore erases its trace. Check what data the query returned before the reply. Compare the time and value with the synthetic readings. A report based on old data must say so. Leave the result undecided if evidence is missing. The run JSON saves each step’s pending checks, observation times, synthetic batches, turns and transcript. The automatic judge and `--rejudge` skip these scenarios.
+
+After each check scenario the driver stops unfinished tasks in its new chat and cancels remaining checks. At wake-up it waits for the scheduled run to succeed before counting 20 seconds of quiet. The driver checks the run status of any remaining wake-up in that chat, even one that fired before the first poll. A forced stop may queue a report, and a failed wake may retry. Either stops the batch, as does a timeout or incomplete cleanup. When the Concierge starts an unexpected task that forces a stop, the report counts the play as failed alongside the completed plays. A setup failure never counts against the model. For other interruptions, including setup failures, the driver saves the reason and completed plays in a partial file outside the report. Reset the disposable stack before trying again. Other rows keep their usual timeout scoring.
+
+The two wake-up scenarios are slow: each waits for the time the Concierge chose, up to three hours, so they play only when `--only` names them. Play them one at a time, the default, since both push readings into the same store:
+
+```bash
+pnpm concierge:baseline --config opus-low --model claude-opus-5-5 --effort low --only zh-self-check-wake,zh-self-check-stale
+```
 
 ### Cost per play
 
@@ -123,7 +145,7 @@ Each scenario's table adds the cost of every run. Compare configurations that pl
 
 | Note | The rule |
 |---|---|
-| `rule:` | A thanks gets no 👀, neither the working status nor a reaction. A message carries at most one emoji. A task's result never sends the owner to the task chat. A task's result told in the Concierge's own words keeps every URL, version, id, PR number and measured number of the task's conclusion verbatim: the check reads the conclusion of each ended task chat's final answer, and skips a run where the Concierge forwarded a card. A bare integer is no specific. A simple answer ends on the answer, with no question back and no offer of more. |
+| `rule:` | A thanks gets no 👀, neither the working status nor a reaction. A message carries at most one emoji. A task's result never sends the owner to the task chat. A task's result told in the Concierge's own words keeps every URL, version, id, PR number and measured number of the task's conclusion verbatim: the check reads the conclusion of each ended task chat's final answer, and skips a run where the Concierge forwarded a card. A bare integer is no specific. A simple answer ends on the answer, with no question back and no offer of more. A chat, question, lookup, recall or card scenario sets no check (`defer`). |
 | `zh:` | A Chinese chat gets Chinese answers with full-width punctuation. |
 | `drift:` | In a long chat, a late quick answer is at most twice as long as its early twin, or 150 characters longer. |
 | `card:` | A reply shows at most one card, and a greeting or a simple question gets none. |

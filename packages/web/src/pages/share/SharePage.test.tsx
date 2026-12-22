@@ -236,14 +236,20 @@ describe("SharePage", () => {
     expect(within(screen.getByRole("banner")).getByRole("link", { name: /^Rome/ })).toBeTruthy();
   });
 
-  it("shows a shared picture in the page with a download, and only a download for other files", async () => {
-    const file = (name: string, fileKind: "image" | "text", mimeType: string) => ({
-      id: "tok",
-      kind: "file" as const,
-      title: name,
-      file: { name, fileKind, mimeType, size: 2048, copiedAt: "2026-12-18T10:00:00.000Z" },
-      contentUrl: "/api/share/tok/file",
-    });
+  const file = (
+    name: string,
+    fileKind: "image" | "text" | "binary",
+    mimeType: string,
+    size = 2048,
+  ) => ({
+    id: "tok",
+    kind: "file" as const,
+    title: name,
+    file: { name, fileKind, mimeType, size, copiedAt: "2026-12-18T10:00:00.000Z" },
+    contentUrl: "/api/share/tok/file",
+  });
+
+  it("shows a shared picture with a download", async () => {
     rs.mocked(fetchSharedChat).mockResolvedValue(file("chart.png", "image", "image/png"));
     renderAt("tok");
     expect(await screen.findByRole("heading", { name: "chart.png" })).toBeTruthy();
@@ -254,13 +260,107 @@ describe("SharePage", () => {
     expect(screen.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
       "/api/share/tok/file?download=1",
     );
-    cleanup();
+  });
 
-    rs.mocked(fetchSharedChat).mockResolvedValue(file("page.html", "text", "text/html"));
+  it("formats only the shared Markdown without opening links or loading embedded content", async () => {
+    rs.mocked(fetchSharedChat).mockResolvedValue(file("HANDOFF.md", "text", "text/markdown"));
+    const content = [
+      "# Handoff",
+      "",
+      "**Next**",
+      "",
+      "[read](/projects/private.md) ![logo](https://example.org/logo.png)",
+      "",
+      "![local](/api/assets/private.png)",
+      "",
+      '<img src="https://example.org/pixel">',
+      "",
+      '<iframe src="/projects/private.md"></iframe>',
+      "",
+      "<script>alert(1)</script>",
+    ].join("\n");
+    const fetchCopy = rs.fn().mockResolvedValue(new Response(content, { status: 206 }));
+    rs.stubGlobal("fetch", fetchCopy);
     renderAt("tok");
-    expect(await screen.findByRole("heading", { name: "page.html" })).toBeTruthy();
-    expect(screen.queryByRole("img", { name: "page.html" })).toBeNull();
-    expect(document.querySelector("iframe")).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Handoff" })).toBeTruthy();
+    const main = screen.getByRole("main");
+    expect(main.querySelector("strong, [data-streamdown=strong]")?.textContent).toBe("Next");
+    expect(main.textContent).toContain("logo");
+    expect(main.querySelector("img, iframe, script, svg image")).toBeNull();
+    expect(within(main).getAllByRole("link")).toEqual([
+      screen.getByRole("link", { name: "Download" }),
+    ]);
+    expect(fetchCopy).toHaveBeenCalledTimes(1);
+    expect(fetchCopy).toHaveBeenCalledWith(
+      "/api/share/tok/file",
+      expect.objectContaining({ cache: "no-store", headers: { Range: "bytes=0-1048576" } }),
+    );
+  });
+
+  it("resolves references across blocks and preserves a literal wildcard at the end", async () => {
+    const content = "![Logo][pic]\n\n[pic]: https://example.org/logo.png\n\nUse a wildcard: *.txt";
+    rs.mocked(fetchSharedChat).mockResolvedValue(file("notes.md", "text", "text/markdown"));
+    rs.stubGlobal("fetch", rs.fn().mockResolvedValue(new Response(content)));
+    renderAt("tok");
+    const main = await screen.findByRole("main");
+    await screen.findByText(/Use a wildcard/);
+    expect(main.textContent).toContain("Use a wildcard: *.txt");
+    expect(main.textContent).toContain("Logo");
+    expect(main.textContent).not.toContain("[pic]");
+    expect(main.querySelector("img")).toBeNull();
+  });
+
+  it.each([
+    ["page.html", "text/html"],
+    ["notes.txt", "text/plain"],
+    ["main.ts", "text/typescript"],
+  ])("shows %s literally", async (name, mime) => {
+    const source = "# Title\n  <script>alert(1)</script>\n<img src='/private'>\n";
+    rs.mocked(fetchSharedChat).mockResolvedValue(file(name, "text", mime));
+    rs.stubGlobal("fetch", rs.fn().mockResolvedValue(new Response(source)));
+    renderAt("tok");
+    await screen.findByText(/alert\(1\)/);
+    const main = screen.getByRole("main");
+    expect(main.querySelector("pre")?.textContent).toBe(source);
+    expect(main.querySelector("iframe, script, img")).toBeNull();
+    expect(screen.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
+      "/api/share/tok/file?download=1",
+    );
+  });
+
+  it("keeps large Markdown readable as complete source", async () => {
+    const source = "# Heading\n" + "x".repeat(128 * 1024);
+    rs.mocked(fetchSharedChat).mockResolvedValue(
+      file("long.md", "text", "text/markdown", source.length),
+    );
+    rs.stubGlobal("fetch", rs.fn().mockResolvedValue(new Response(source)));
+    renderAt("tok");
+    const preview = await screen.findByText(/^# Heading/);
+    expect(preview.tagName).toBe("PRE");
+    expect(preview.textContent).toBe(source);
+  });
+
+  it.each([
+    file("big.txt", "text", "text/plain", 1024 * 1024 + 1),
+    file("archive.zip", "binary", "application/zip"),
+  ])("does not request bytes for $title", async (payload) => {
+    rs.mocked(fetchSharedChat).mockResolvedValue(payload);
+    const fetchCopy = rs.fn();
+    rs.stubGlobal("fetch", fetchCopy);
+    renderAt("tok");
+    await screen.findByText(/Download it to open it/);
+    expect(fetchCopy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    new Response(null, { status: 404 }),
+    new Response(new Uint8Array([255])),
+    new Response("x".repeat(1024 * 1024 + 1)),
+  ])("keeps the download when the copy is missing, invalid or too large", async (response) => {
+    rs.mocked(fetchSharedChat).mockResolvedValue(file("notes.md", "text", "text/markdown"));
+    rs.stubGlobal("fetch", rs.fn().mockResolvedValue(response));
+    renderAt("tok");
+    await screen.findByText(/Download it to open it/);
     expect(screen.getByRole("link", { name: "Download" })).toBeTruthy();
   });
 });

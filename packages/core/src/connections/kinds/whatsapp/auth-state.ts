@@ -11,8 +11,8 @@
 // This module keeps the exact same shape in memory and folds the whole state
 // into one credential material `{ creds, keys }` (two `BufferJSON` strings) that
 // it hands to the capability's own state (`kit.privateState`) on every
-// mutation, so a restart rebuilds the identical live socket from it, and
-// `flush()` on stop guarantees the final state is never lost to the debounce.
+// mutation, so a restart rebuilds the identical live socket from it, and a
+// `flush` on stop guarantees the final state is never lost.
 
 import type {
   AuthenticationCreds,
@@ -20,8 +20,11 @@ import type {
   SignalDataTypeMap,
   proto,
 } from "@whiskeysockets/baileys";
+import { Effect, Fiber } from "effect";
 import type { SecretRecord } from "../../types.js";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
+import type { WhatsAppSessionUnsaved } from "./errors.js";
+import { whatsappRuntime } from "./run.js";
 
 // Baileys loads when WhatsApp is first used, not with every boot.
 const baileys =
@@ -39,18 +42,17 @@ export interface WhatsAppAuthMaterial extends SecretRecord {
   keys: string;
 }
 
-/** A live auth state plus the write-through hooks the adapter/tests drive. */
+/** A live auth state and how it is kept. */
 export interface WhatsAppAuthStateHandle {
   /** The Baileys state to build a socket over. */
   readonly state: AuthenticationState;
-  /** Called by the adapter on every `creds.update` — schedules a debounced
-   *  write-through of the current (creds+keys) material. */
-  saveCreds(): Promise<void>;
+  /** Saves the state as it is now, in a write shared with the tick's other
+   *  changes. */
+  readonly save: Effect.Effect<void, WhatsAppSessionUnsaved>;
+  /** Waits for the writes under way, those started meanwhile included. */
+  readonly flush: Effect.Effect<void, WhatsAppSessionUnsaved>;
   /** The current material, freshly serialized. */
   serialize(): WhatsAppAuthMaterial;
-  /** Force any pending debounced write immediately and await it. Called on
-   *  `stop()` so the final rotation is never dropped. */
-  flush(): Promise<void>;
 }
 
 /** A category→id→value map, the in-memory backing store for the SignalKeyStore. */
@@ -62,14 +64,12 @@ type KeyStoreRecord = {
  * Build a live in-memory auth state from serialized material (or a fresh
  * `initAuthCreds()` when `material` is null — a brand-new pairing).
  *
- * `persist` is the write-through: every `keys.set` and `saveCreds()` schedules a
- * `persist(serialize())` on the next microtask, so a burst of key rotations
- * within one tick collapses to a single write while the FINAL state is always
- * the one persisted. `flush()` awaits any scheduled write.
+ * `persist` is the write-through: every `keys.set` and `save` runs it. A burst
+ * of changes within one tick shares one write, which carries the newest state.
  */
 export function createWhatsAppAuthState(
   material: WhatsAppAuthMaterial | null,
-  persist: (material: WhatsAppAuthMaterial) => Promise<void>,
+  persist: (material: WhatsAppAuthMaterial) => Effect.Effect<void, WhatsAppSessionUnsaved>,
 ): WhatsAppAuthStateHandle {
   const creds: AuthenticationCreds = material
     ? (JSON.parse(material.creds, baileys().BufferJSON.reviver) as AuthenticationCreds)
@@ -83,22 +83,33 @@ export function createWhatsAppAuthState(
     keys: JSON.stringify(keys, baileys().BufferJSON.replacer),
   });
 
-  // Debounce: coalesce a burst of rotations into one write per tick without ever
-  // dropping the final state. `pending` is the in-flight scheduled write.
-  let scheduled = false;
-  let pending: Promise<void> | null = null;
-  const schedule = (): Promise<void> => {
-    if (!scheduled) {
-      scheduled = true;
-      pending = Promise.resolve().then(() => {
-        scheduled = false;
-        // Serialize at write time, so the coalesced write carries the LATEST
-        // creds+keys, not the snapshot from when the first mutation scheduled.
-        return persist(serialize());
-      });
+  // The latest write, which every change made before it starts shares.
+  let write: Fiber.Fiber<void, WhatsAppSessionUnsaved> | null = null;
+  let waiting = false;
+  const save = Effect.suspend(() => {
+    if (!write || !waiting) {
+      waiting = true;
+      write = whatsappRuntime.runFork(
+        Effect.andThen(
+          Effect.yieldNow,
+          Effect.suspend(() => {
+            waiting = false;
+            return persist(serialize());
+          }),
+        ),
+      );
     }
-    return pending!;
-  };
+    return Fiber.join(write);
+  });
+  const flush = Effect.gen(function* () {
+    let last: typeof write = null;
+    // Again when a key changed during the write, whether or not it landed.
+    while (write && write !== last) {
+      last = write;
+      yield* Fiber.await(last);
+    }
+    if (last) yield* Fiber.join(last);
+  });
 
   const state: AuthenticationState = {
     creds,
@@ -132,23 +143,10 @@ export function createWhatsAppAuthState(
             }
           }
         }
-        return schedule();
+        return whatsappRuntime.runPromise(save);
       },
     },
   };
 
-  return {
-    state,
-    saveCreds: () => schedule(),
-    serialize,
-    // Drain, don't just await the captured write: a key rotation can schedule a
-    // NEW write while the captured one is in flight, and stop() must not lose it.
-    flush: async () => {
-      let p = pending;
-      while (p) {
-        await p;
-        p = pending !== p ? pending : null;
-      }
-    },
-  };
+  return { state, save, flush, serialize };
 }

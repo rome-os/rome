@@ -8,8 +8,9 @@
 //
 // Google and Microsoft keep mail credentials in Core-only Actors (Gmail,
 // Outlook) so shell tools and apps cannot bypass send approval with a raw token.
-// Notion's Core-only Actor does the same for trashing and comments. Other
-// providers keep their token-file consumers. All providers share the
+// Notion's Core-only Actor does the same for trashing and comments, and
+// Shopify's keeps a call to the store its token opens. GitHub's
+// token also goes to a file, for `gh` and `git`. All providers share the
 // registry's grant lifecycle.
 //
 // Grant names follow the grant table: grants are about grants, not
@@ -18,8 +19,11 @@
 // `store` grant. Notion mints one bot in a workspace → one `workspace` grant.
 
 import { z } from "zod";
-import { createGmailActor } from "../gmail/api.js";
+import { createGithubActor } from "../github/api.js";
+import { createGmailActor, GMAIL_READ_SCOPE } from "../gmail/api.js";
 import { createNotionActor } from "../notion/api.js";
+import { createShopifyActor } from "../shopify/api.js";
+import { hasScope } from "../outlook/actions.js";
 import { createOutlookActor } from "../outlook/api.js";
 import {
   clearGithubShellIntegrationForProvider,
@@ -41,6 +45,7 @@ import type {
   GrantName,
   ProfileDisplay,
   ProfileRecord,
+  RuntimeKit,
 } from "../types.js";
 
 // Per-kind grant-profile schemas. Rome Cloud's redeem hands over a RAW JSON
@@ -90,8 +95,8 @@ export const shopifyGrantProfileSchema = z
   .object({
     /** The store's `.myshopify.com` domain, which Shopify never changes. */
     subject: identityField,
-    /** Also the `.myshopify.com` domain: the Admin API host, and the store's
-     *  label in Settings. The token-file custody writes it beside the token. */
+    /** Also the `.myshopify.com` domain: the one Admin API host its token may
+     *  go to, and the store's label in Settings. */
     login: identityField,
     /** The store's name. */
     displayName: identityField,
@@ -132,33 +137,13 @@ export const notionGrantProfileSchema = z
   .strict();
 export type NotionGrantProfile = z.infer<typeof notionGrantProfileSchema>;
 
-export const OAUTH_PROVIDER_PROFILE_SCHEMAS = {
-  github: githubGrantProfileSchema,
-  // Rome's GitHub App acts for the same GitHub user, so its profile is the same.
-  github_app: githubGrantProfileSchema,
-  google: googleGrantProfileSchema,
-  shopify: shopifyGrantProfileSchema,
-  microsoft: microsoftGrantProfileSchema,
-  notion: notionGrantProfileSchema,
-} as const;
-
-/** Any kind-specific OAuth grant profile, for OAuth-layer code that fans out
- *  per provider (e.g. the token-file serializer). */
+/** Any kind-specific OAuth grant profile, as an import returns it. */
 export type OAuthProviderGrantProfile =
   | GithubGrantProfile
   | GoogleGrantProfile
   | ShopifyGrantProfile
   | MicrosoftGrantProfile
   | NotionGrantProfile;
-
-/** Validate a record against `provider`'s own schema. Fail-closed: a value that
- *  doesn't match throws (ZodError) — callers never see a partial profile. */
-export function parseOAuthProviderProfile(
-  provider: OAuthProvider,
-  record: unknown,
-): OAuthProviderGrantProfile {
-  return OAUTH_PROVIDER_PROFILE_SCHEMAS[provider].parse(record);
-}
 
 /** The single grant each Rome Cloud-OAuth provider's descriptor declares. */
 export const OAUTH_PROVIDER_GRANTS: Record<OAuthProvider, GrantName> = {
@@ -238,8 +223,8 @@ const OAUTH_PROVIDER_REVIVERS: Record<OAuthProvider, (record: ProfileRecord) => 
 };
 
 /**
- * Custody for a Rome Cloud-OAuth provider: the tmpfs token file (github/shopify) and
- * the `gh`/git shell auth (github only). The connection store calls it after each
+ * Custody for a Rome Cloud-OAuth provider: the tmpfs token file and
+ * the `gh`/git shell auth, both for GitHub only. The connection store calls it after each
  * committed save, so the copies follow the authorized grant. The token file comes
  * first, so its readers need not wait on gh, which can take seconds to log in. A
  * throw makes the store clear the copies; clear reads the token file before
@@ -248,7 +233,7 @@ const OAUTH_PROVIDER_REVIVERS: Record<OAuthProvider, (record: ProfileRecord) => 
 function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   return {
     async sync(material, profile) {
-      await syncProviderTokenFile(provider, material, parseOAuthProviderProfile(provider, profile));
+      await syncProviderTokenFile(provider, material);
       await syncGithubShellIntegrationForProvider(provider, material, profile);
     },
     async clear() {
@@ -258,12 +243,27 @@ function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   };
 }
 
-/** Providers whose grant only a Core-only Actor may use, so approval-gated
- *  operations (mail sends, Notion trash and comments) can't be bypassed. */
-const CORE_ONLY_ACTORS: Partial<Record<OAuthProvider, (credential: Credential) => Actor>> = {
+/** Each provider's Core-only Actor, so approval-gated operations (mail sends,
+ *  Notion trash and comments) and each service's call rules can't be bypassed.
+ *  GitHub's token also goes to its token file, for `gh` and `git`. */
+const CORE_ONLY_ACTORS: Record<
+  OAuthProvider,
+  (credential: Credential, kit: Pick<RuntimeKit, "connectionId">) => Actor
+> = {
+  github: createGithubActor,
+  github_app: createGithubActor,
   google: createGmailActor,
   microsoft: createOutlookActor,
   notion: createNotionActor,
+  shopify: createShopifyActor,
+};
+
+/** The providers whose Actor can pull. */
+const PULLS: Partial<
+  Record<OAuthProvider, NonNullable<ConnectionDescriptor["capabilities"]["actor"]>["pulls"]>
+> = {
+  google: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
+  microsoft: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
 };
 
 /** Human-facing provider labels for the setup's success view. */
@@ -399,8 +399,8 @@ export function makeOAuthProviderSetup(
 }
 
 /**
- * Build one Rome Cloud-OAuth grant. Google, Microsoft and Notion use Core-only
- * Actors; the other providers keep grant-state-driven token-file and shell custody.
+ * Build one Rome Cloud-OAuth grant. Each uses a Core-only Actor;
+ * GitHub also keeps grant-state-driven token-file and shell custody.
  *
  * `setupDeps` attaches the setup (the redirect cutover) to the
  * grant's scheme. Omitted in tests that exercise connection state only;
@@ -424,11 +424,11 @@ export function makeOAuthProviderDescriptor(
     accountIdOf: (record) => (typeof record.subject === "string" && record.subject) || null,
     custody: makeOAuthProviderCustody(provider),
     // What the provider's own definition declares for once it is connected.
-    ...(definition.suggestion ? { suggestion: definition.suggestion } : {}),
+    ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
-    capabilities: CORE_ONLY_ACTORS[provider]
-      ? { actor: { build: CORE_ONLY_ACTORS[provider] } }
-      : {},
+    capabilities: {
+      actor: { build: CORE_ONLY_ACTORS[provider], pulls: PULLS[provider] },
+    },
   };
 }

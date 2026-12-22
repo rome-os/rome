@@ -1022,7 +1022,10 @@ describe("stepping through the list's pictures", () => {
 
     fireEvent.keyDown(document.body, { key: "ArrowLeft" });
     await waitFor(() => expect(shown()).toBe("hotel.jpg"));
-    // Past the missing picture, the SVG and the note.
+    // Past the missing picture to the SVG, a picture like any other.
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    await waitFor(() => expect(shown()).toBe("logo.svg"));
+    // Past the note.
     fireEvent.keyDown(document.body, { key: "ArrowLeft" });
     await waitFor(() => expect(shown()).toBe("bay.png"));
     expect(screen.getByTitle(outputs[0].path).textContent).toBe("Bay.png");
@@ -1034,6 +1037,8 @@ describe("stepping through the list's pictures", () => {
     renderPanel();
     await user.click(await screen.findByRole("button", { name: "Bay.png" }));
     expect(button("Previous picture").disabled).toBe(true);
+    await user.click(button("Next picture"));
+    await waitFor(() => expect(shown()).toBe("logo.svg"));
     await user.click(button("Next picture"));
     await waitFor(() => expect(shown()).toBe("hotel.jpg"));
     await user.click(button("Next picture"));
@@ -1056,7 +1061,7 @@ describe("stepping through the list's pictures", () => {
     elsewhere.remove();
     // The header's back button sits in the panel, so a key there steps.
     fireEvent.keyDown(button("Back to outputs"), { key: "ArrowRight" });
-    await waitFor(() => expect(shown()).toBe("hotel.jpg"));
+    await waitFor(() => expect(shown()).toBe("logo.svg"));
   });
 
   it("takes no keys while its tab is hidden, as the side pane keeps it mounted", async () => {
@@ -1071,7 +1076,7 @@ describe("stepping through the list's pictures", () => {
     expect(kept).toBe(true);
     view.container.removeAttribute("inert");
     fireEvent.keyDown(document.body, { key: "ArrowRight" });
-    await waitFor(() => expect(shown()).toBe("hotel.jpg"));
+    await waitFor(() => expect(shown()).toBe("logo.svg"));
   });
 
   it("comes back to the list with the picture last stepped to marked", async () => {
@@ -1080,23 +1085,22 @@ describe("stepping through the list's pictures", () => {
     renderPanel();
     await user.click(await screen.findByRole("button", { name: "Bay.png" }));
     await user.click(button("Next picture"));
-    await waitFor(() => expect(shown()).toBe("hotel.jpg"));
+    await waitFor(() => expect(shown()).toBe("logo.svg"));
     await user.click(button("Back to outputs"));
-    const row = await screen.findByRole("button", { name: "Hotel.jpg" });
+    const row = await screen.findByRole("button", { name: "Logo.svg" });
     expect(document.activeElement).toBe(row);
     expect(row.closest("li")?.className).toContain("bg-surface-muted");
   });
 
-  it("shows no arrows on a picture alone, an SVG or any other file", async () => {
+  it("shows no arrows on a picture alone or any other file", async () => {
     const user = userEvent.setup();
     outputs = [
-      output("bay", { name: "bay.png", mimeType: "image/png", kind: "shown" }),
       output("logo", { name: "logo.svg", mimeType: "image/svg+xml", kind: "shown" }),
       output("notes", { name: "notes.md", mimeType: "text/markdown" }),
     ];
-    files[outputs[2].contentUrl!] = "# Notes";
+    files[outputs[1].contentUrl!] = "# Notes";
     renderPanel();
-    for (const name of ["Bay.png", "Logo.svg", "Notes.md"]) {
+    for (const name of ["Logo.svg", "Notes.md"]) {
       await user.click(await screen.findByRole("button", { name }));
       await screen.findByRole("button", { name: "Back to outputs" });
       expect(screen.queryByRole("button", { name: "Next picture" })).toBeNull();

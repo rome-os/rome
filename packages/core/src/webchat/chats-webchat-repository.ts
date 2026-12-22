@@ -548,6 +548,12 @@ export class ChatsWebChatRepository extends WebChatRepository {
       .slice(0, 1000);
   }
 
+  /** A tool knows its runtime session, but prompt links belong to its chat. */
+  getRuntimeTurnPromptSenders(runtimeSessionId: string, turnId: string): string[] {
+    const chat = this.boundChat(runtimeSessionId);
+    return chat ? this.getTurnPromptSenders({ sessionId: chat.id, turnId }) : [];
+  }
+
   /**
    * Who wrote the messages that started `turn`, by the account each records
    * ("guardian", "visitor:<account>"), each once. More than one means the

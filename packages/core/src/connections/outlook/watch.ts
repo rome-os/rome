@@ -362,7 +362,7 @@ export function startOutlookWatchRenewal(renew: () => Promise<void>): () => void
 /**
  * The same action in an action worker: the connector's actions run there, and
  * only main holds the Outlook connection and the kept watches, so each call is
- * handed to main (app-host/mail-calls.ts).
+ * handed to main (app-host/connection-tool-calls.ts).
  */
 export function registerOutlookWatchActionProxy(
   actions: Pick<ActionRegistry, "register">,

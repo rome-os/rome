@@ -2,8 +2,8 @@ formatVersion: 1
 id: dream
 name: Dream
 icon: assets/icon.svg
-version: 0.8.2
-description: Periodic self-review agent that updates memory from collected inbox mail, Rome's chats and synced personal data, fixes the guardian's apps that broke, turns repeated work into skills and tools, and removes spare git checkouts
+version: 0.9.0
+description: Periodic self-review agent that updates memory from the guardian's mail, Rome's chats and synced personal data, fixes the guardian's apps that broke, turns repeated work into skills and tools, and removes spare git checkouts
 tagline: "Your Rome reflects on recent conversations and remembers what matters."
 hideInLauncher: true
 appRoot: dist
@@ -30,7 +30,7 @@ actions:
   - actions/dream
   - actions/skill-review
   - actions/get-webchat-conversations
-  - actions/get-source-records
+  - actions/get-mail
   - actions/get-account-chats
   - actions/get-action-logs
   - actions/search-chats

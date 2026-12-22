@@ -37,6 +37,19 @@ import Testing
         cleanUp()
     }
 
+    @Test func aVideoOnlyDraftKeepsItsTypeAndBytes() async throws {
+        defer { cleanUp() }
+        let first = store()
+        let video = ComposerImage(data: Data([0, 1, 2]), fileExtension: "mov")
+        first.save(chat: "c", text: "", photos: [video])
+        await first.flush()
+        let draft = await store().load(chat: "c")
+        let restored = try #require(draft?.photos.first)
+        #expect(restored.isVideo)
+        #expect(restored.mimeType == "video/quicktime")
+        #expect(restored.data == video.data)
+    }
+
     @Test func eachChatAndInstanceHasItsOwn() async {
         let a = store(), b = store("team.romeos.cc")
         a.save(chat: "concierge", text: "main", photos: [])

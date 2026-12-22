@@ -162,20 +162,6 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     label: "Discord",
     // Finished on the dashboard: the bot is of use only once it is in a server, and only the dashboard's page adds it to one.
     finishesOn: "web",
-    // What the guardian can say once connected. Every example rests on
-    // something Rome does today (wiring/connection-kinds.test.ts names it).
-    intro: {
-      examples: [
-        {
-          en: "@Rome or DM it in Discord: that's talking to Rome",
-          "zh-CN": "在 Discord 里 @Rome 或私聊它，就是在和 Rome 说话",
-        },
-        {
-          en: "Sum up what #general talked about today",
-          "zh-CN": "总结一下 #general 今天聊了什么",
-        },
-      ],
-    },
     reviveProfile: (record) => toDiscordAppDisplay(discordAppGrantProfileSchema.parse(record)),
     accountIdOf: (record: ProfileRecord) =>
       typeof record.botId === "string" && record.botId ? record.botId : null,

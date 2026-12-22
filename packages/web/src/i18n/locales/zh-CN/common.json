@@ -184,6 +184,7 @@
   "profile": {
     "menuLabel": "账户",
     "visitor": "管理员",
+    "cloudDashboard": "Rome Cloud",
     "switchAccount": "切换账号",
     "switchAccountRefused": "这个账号不能进入这个 Rome，你仍以原来的账号登录。",
     "switchAccountError": "切换账号失败，请重试。",

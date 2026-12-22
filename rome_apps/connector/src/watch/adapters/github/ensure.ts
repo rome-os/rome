@@ -7,6 +7,7 @@
 
 import type { Octokit } from "@octokit/rest";
 import { type AppActionRuntimeDeps, createAppLogger } from "@rome-os/app-runtime";
+import { githubConnectionError } from "../../../api/github-core.js";
 import { PROVIDER_EVENT_PREFIX } from "../../../api/topic.js";
 import {
   ensureGithubWebhookSecret,
@@ -175,7 +176,9 @@ export async function ensureGithubWait(
     return { ok: true, subscription };
   } catch (err) {
     const error =
-      err instanceof GithubTargetCaseError ? err.message : describeGithubError(targetName, err);
+      err instanceof GithubTargetCaseError
+        ? err.message
+        : (githubConnectionError(err) ?? describeGithubError(targetName, err));
     eventLog.error("github event ensure failed", { target: targetName, event, error });
     return { ok: false, error };
   }

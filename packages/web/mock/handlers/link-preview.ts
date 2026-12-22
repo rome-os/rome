@@ -1,5 +1,9 @@
 import { http, HttpResponse } from "msw";
-import type { LinkPreview, LinkPreviewResponse } from "@rome/api-types/link-preview";
+import type {
+  GithubIssuePreview,
+  LinkPreview,
+  LinkPreviewResponse,
+} from "@rome/api-types/link-preview";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -16,6 +20,7 @@ function pull(
   status: "open" | "draft" | "merged" | "closed",
   opened: number,
   changes: [number, number],
+  standing: Pick<GithubIssuePreview, "checks" | "merge"> = {},
 ): [string, LinkPreview] {
   return [
     `https://github.com/${REPO}/pull/${number}`,
@@ -28,6 +33,7 @@ function pull(
       author: { name: "octocat", avatarUrl: OCTOCAT },
       createdAt: ago(opened),
       changes: { additions: changes[0], deletions: changes[1] },
+      ...standing,
     },
   ];
 }
@@ -48,8 +54,14 @@ function previews(): Map<string, LinkPreview> {
       [42, 9],
     ),
     pull(1967, "Rome Cloud notifications on desktop", "merged", 6 * DAY, [512, 48]),
-    pull(1961, "Keep the composer draft across reloads", "open", 20 * HOUR, [214, 61]),
-    pull(1930, "Folder picker searches every working folder", "draft", 12 * DAY, [3, 0]),
+    pull(1961, "Keep the composer draft across reloads", "open", 20 * HOUR, [214, 61], {
+      checks: "passed",
+      merge: "ready",
+    }),
+    pull(1930, "Folder picker searches every working folder", "draft", 12 * DAY, [3, 0], {
+      checks: "failed",
+      merge: "conflicts",
+    }),
     [
       `https://github.com/${REPO}/commit/${COMMIT}`,
       {

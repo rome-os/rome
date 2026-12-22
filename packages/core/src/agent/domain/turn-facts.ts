@@ -25,6 +25,15 @@ export interface TurnActor {
   readonly installationId?: string;
 }
 
+/** What a session tells, at the start of each turn and when another person's
+ *  input joins it: its tools' environment, who the turn acts for, and whether
+ *  it holds several people's inputs. */
+export interface TurnActsEvent {
+  readonly toolEnv: Readonly<Record<string, string | undefined>>;
+  readonly actor?: TurnActor;
+  readonly severalPeople: boolean;
+}
+
 /** Whether two inputs speak for the same person, or both for no one. */
 export function sameActor(a: TurnActor | undefined, b: TurnActor | undefined): boolean {
   if (!a || !b) return a === b;

@@ -106,7 +106,7 @@ const ledger: LedgerEntry[] = [
   ...[
     {
       service: "email",
-      label: "Email",
+      label: "Rome Email",
       grant: "inbox",
       email: "guardian@example.com",
       severalAccounts: false,

@@ -11,6 +11,7 @@ import { kindReceiver, SetupHolds } from "../connections/mailbox.js";
 import type { SlackAppCloud } from "../connections/kinds/slack-app/rome-cloud.js";
 import { RelayDrainer } from "../relay/drainer.js";
 import { statusOfAnswer } from "../relay/router.js";
+import { Effect } from "effect";
 
 /** A relay mailbox holding `events`, recording each ack. */
 function fakeRelay(events: Array<{ seq: number; headers: Record<string, string> }>) {
@@ -59,11 +60,11 @@ async function waitFor(cond: () => boolean, timeoutMs = 4000): Promise<void> {
 }
 
 const neverApproved: SlackAppCloud = {
-  connect: async () => ({ depositKey: "key-1", workspaces: [] }),
-  disconnect: async () => {},
-  workspaces: async () => [],
-  installUrl: async () => "https://slack.com/oauth/v2/authorize?client_id=1",
-  accountLinkUrl: async () => "https://slack.com/openid/connect/authorize",
+  connect: () => Effect.succeed({ depositKey: "key-1", workspaces: [] }),
+  disconnect: () => Effect.void,
+  workspaces: () => Effect.succeed([]),
+  installUrl: () => Effect.succeed("https://slack.com/oauth/v2/authorize?client_id=1"),
+  accountLinkUrl: () => Effect.succeed("https://slack.com/openid/connect/authorize"),
 };
 
 const ctx = {

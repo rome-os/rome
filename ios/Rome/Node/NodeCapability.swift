@@ -64,8 +64,8 @@ struct CapabilityExample: Sendable {
 }
 
 /// What a capability suggests turning on once it is connected: a task that
-/// runs each day, as Rome's own connections declare one
-/// (`@rome/api-types/connection-suggestions`). The report carries its words
+/// runs each day. Only an older Rome draws a card from it; a newer one says
+/// a line of its own. The report carries its words
 /// in every language the app has, so the card reads in the guardian's.
 struct CapabilitySuggestion: Sendable {
     /// `<capability>.<name>`, such as `apple_health.daily_summary`.

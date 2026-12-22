@@ -255,6 +255,11 @@ export function authRoutes(deps: ApiDeps): Hono {
   const cloudSignInReachable = async () =>
     getRomeCloudOrigin() !== null && (await deps.isCloudAuthEnabled());
 
+  const cloudDashboardUrl = () => {
+    const origin = getRomeCloudOrigin();
+    return origin ? new URL("/dashboard", origin).toString() : undefined;
+  };
+
   app.get("/auth/me", async (c) => {
     const actor = await mayEnter(
       await readSessionActor(sessionActorMaterial(c), deps.db),
@@ -285,6 +290,7 @@ export function authRoutes(deps: ApiDeps): Hono {
         // and stays the guardian whichever account signs in.
         canSwitchAccount:
           guardianSignedIn(actor) && Boolean(guardian?.accountId) && (await cloudSignInReachable()),
+        cloudDashboardUrl: guardian?.accountId ? cloudDashboardUrl() : undefined,
       };
       return c.json(identity);
     }
@@ -298,6 +304,7 @@ export function authRoutes(deps: ApiDeps): Hono {
         displayName: person?.name || null,
         avatarUrl: resolveVisitorSession(c)?.avatarUrl ?? null,
         canSwitchAccount: await cloudSignInReachable(),
+        cloudDashboardUrl: cloudDashboardUrl(),
       };
       return c.json(identity);
     }

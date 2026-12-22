@@ -50,7 +50,7 @@ describe("modelResolutionRequest", () => {
     ).toEqual({
       kind: "exact",
       providerId: "openai",
-      model: "gpt-6-luna",
+      model: "gpt-6.2-sol",
       credits: true,
     });
   });

@@ -207,7 +207,8 @@ enum ViewerImage: Identifiable, Hashable {
         return false
     }
 
-    /// A name for the shared file, without its extension.
+    /// A name for the shared file. A file's own name keeps its extension,
+    /// which `SharedFile.fileName` does not add twice.
     var fileName: String {
         switch self {
         case .local, .stored: return String(localized: "Photo")
@@ -367,9 +368,12 @@ struct PhotoViewerStart: Identifiable, Equatable {
 /// zoom, swipe sideways between them, swipe down to close, share at the top.
 /// A large still picture of the instance's shows at `ImageThumbnailWidths.viewer`
 /// first, with a button that loads its original; sharing always takes the
-/// original.
+/// original. With `showsNames`, the page's file name sits between Close and
+/// Share, as Quick Look names a file at its top: for pictures that are
+/// files, such as the Outputs tab's, not a reply's.
 struct PhotoViewer: View {
     let images: [ViewerImage]
+    let showsNames: Bool
     @State private var index: Int
     @State private var dragY: CGFloat = 0
     @State private var zoomed = false
@@ -387,8 +391,9 @@ struct PhotoViewer: View {
     @State private var sharing: SharedFile?
     @Environment(\.dismiss) private var dismiss
 
-    init(images: [ViewerImage], start: Int) {
+    init(images: [ViewerImage], start: Int, showsNames: Bool = false) {
         self.images = images
+        self.showsNames = showsNames
         _index = State(initialValue: min(max(0, start), max(0, images.count - 1)))
     }
 
@@ -436,6 +441,27 @@ struct PhotoViewer: View {
                         } else {
                             viewerButton("square.and.arrow.up", label: "Share") { share(current) }
                         }
+                    }
+                }
+                .overlay {
+                    if showsNames, let current = currentImage {
+                        // Centred on the screen whichever buttons show, and
+                        // never under them: the extension stays at the end.
+                        // On the "View original" capsule's dark fill, so a light
+                        // picture under it leaves it readable.
+                        Text(verbatim: current.fileName)
+                            .romeFont(17, .semibold)
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Palette.viewerPill, in: Capsule())
+                            .padding(.horizontal, 52)
+                            // A long name's padding lies over the buttons: taps go to them.
+                            .allowsHitTesting(false)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("viewer-name")
                     }
                 }
                 .padding(.horizontal, 16)
@@ -546,8 +572,7 @@ struct SharedFile: Identifiable {
 
     static func write(_ data: Data, name: String) -> SharedFile? {
         let folder = FileManager.default.temporaryDirectory.appending(path: "Shared-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let safeName = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: " ").prefix(80)
-        let url = folder.appending(path: "\(safeName.isEmpty ? "Image" : String(safeName)).\(fileExtension(data))")
+        let url = folder.appending(path: fileName(name, ext: fileExtension(data)))
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -560,11 +585,10 @@ struct SharedFile: Identifiable {
     /// A copy of the file at `url`, named for what it is.
     static func copy(_ url: URL, name: String) -> SharedFile? {
         let folder = FileManager.default.temporaryDirectory.appending(path: "Shared-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let safeName = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: " ").prefix(80)
         let ext = CGImageSourceCreateWithURL(url as CFURL, nil)
             .flatMap { CGImageSourceGetType($0) }
             .flatMap { UTType($0 as String)?.preferredFilenameExtension } ?? "jpg"
-        let target = folder.appending(path: "\(safeName.isEmpty ? "Image" : String(safeName)).\(ext)")
+        let target = folder.appending(path: fileName(name, ext: ext))
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: url, to: target)
@@ -572,6 +596,22 @@ struct SharedFile: Identifiable {
         } catch {
             return nil
         }
+    }
+
+    /// `name` as a file name ending in `ext`. A picture's own extension in
+    /// the name, as an Outputs file's `hotel.jpg` has, is not added again:
+    /// it stays when it is the same type (`hotel.jpg`, not `hotel.jpg.jpg`)
+    /// and gives way to `ext` when it is another.
+    static func fileName(_ name: String, ext: String) -> String {
+        var base = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: " ")
+        var own = ext
+        let given = (base as NSString).pathExtension
+        if !given.isEmpty, let type = UTType(filenameExtension: given.lowercased()), type.conforms(to: .image) {
+            base = (base as NSString).deletingPathExtension
+            if type == UTType(filenameExtension: ext.lowercased()) { own = given }
+        }
+        let short = base.prefix(80)
+        return "\(short.isEmpty ? "Image" : String(short)).\(own)"
     }
 
     /// From the bytes themselves: what the image is, not what its link says.

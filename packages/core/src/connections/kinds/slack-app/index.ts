@@ -4,6 +4,7 @@
 
 import type { KindMount } from "../../kind-mount.js";
 import { type SlackAppRoutesDeps, slackAppRoutes } from "./http/routes.js";
+import { runSlackEffect } from "./run.js";
 
 export type { SlackAppAccountLink } from "./slack-app.js";
 
@@ -13,7 +14,7 @@ export function slackAppTeam(deps: SlackAppRoutesDeps): KindMount {
     routes: slackAppRoutes(deps),
     installations: async () =>
       deps.isOn()
-        ? (await deps.cloud.workspaces()).flatMap((workspace) =>
+        ? (await runSlackEffect(deps.cloud.workspaces())).flatMap((workspace) =>
             workspace.installationId
               ? [{ id: workspace.installationId, name: workspace.teamName }]
               : [],

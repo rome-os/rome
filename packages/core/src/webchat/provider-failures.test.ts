@@ -1,8 +1,15 @@
 import { describe, expect, it } from "@rstest/core";
+import { createChatProviders, type ChatProvidersDeps } from "./chat-providers.js";
 import type { AgentTurnFailure } from "@rome-os/app-runtime";
 import type { ProviderFailurePart, ProviderOutagePart } from "@rome/api-types/chat";
-import type { DefaultProvider, ModelAccountReports, ProviderId } from "../agent/index.js";
-import { reportOf } from "../test/kit/model-accounts.js";
+import {
+  createModelResolver,
+  type DefaultProvider,
+  type ModelAccountReports,
+  type ModelProvider,
+  type ProviderId,
+} from "../agent/index.js";
+import { fakeAccounts, reportOf } from "../test/kit/model-accounts.js";
 import {
   createProviderFailures,
   outagePushText,
@@ -42,6 +49,7 @@ function harness(
   reports: ModelAccountReports,
   options: {
     defaultProvider?: DefaultProvider;
+    realChatProviders?: boolean;
     signedIn?: { anthropic: boolean; openai: boolean; rome_credits: boolean };
     credits?: boolean;
     swap?: boolean;
@@ -70,6 +78,7 @@ function harness(
     threadId: string;
     prompt: string;
     actor?: unknown;
+    severalPeople?: true;
     tierSource?: unknown;
     askedByGuardian?: true;
   }> = [];
@@ -88,6 +97,10 @@ function harness(
   let chooseFails: Error | undefined;
   const signedIn = options.signedIn ?? { anthropic: true, openai: true, rome_credits: false };
   const deps: ProviderFailuresDeps = {
+    models: createModelResolver({
+      accounts: fakeAccounts(() => reports),
+      providers: [{ id: "anthropic" } as ModelProvider, { id: "openai" } as ModelProvider],
+    }),
     accounts: {
       read: () => reports,
       onChanged: (listener) => {
@@ -180,6 +193,7 @@ function harness(
           threadId: params.threadId,
           prompt: params.prompt,
           ...(runOptions?.actor ? { actor: runOptions.actor } : {}),
+          ...(runOptions?.severalPeople ? { severalPeople: true as const } : {}),
           ...(runOptions?.tierSource ? { tierSource: runOptions.tierSource } : {}),
           ...(runOptions?.askedByGuardian ? { askedByGuardian: true } : {}),
         });
@@ -193,8 +207,11 @@ function harness(
     },
     creditsUsable: () => options.credits ?? false,
     held: (chatId) => options.held?.includes(chatId) ?? false,
-    actorOf: async (chatId) =>
-      chatId === "visitors" ? ({ kind: "visitor", accountId: "acct-v" } as never) : undefined,
+    actorOf: async (chatId, failedTurn) =>
+      chatId === "visitors" && failedTurn === "t-visitors"
+        ? ({ kind: "visitor", accountId: "acct-v" } as never)
+        : undefined,
+    severalPeopleOf: (chatId, failedTurn) => chatId === "mixed" && failedTurn === "t-mixed",
     ...(options.movedOnSince ? { movedOnSince: options.movedOnSince } : {}),
     // As the chat reads: the last message written in it.
     newestMessageId: async (chatId) =>
@@ -212,6 +229,13 @@ function harness(
     },
     delay: options.delay ?? (async () => {}),
   };
+  if (options.realChatProviders) {
+    deps.chats = createChatProviders({
+      webchatRepo: deps.webchatRepo as ChatProvidersDeps["webchatRepo"],
+      accounts: deps.accounts,
+      selectModel: (chatId, _, selection) => selected.push({ chatId, selection }),
+    });
+  }
   const failures = createProviderFailures(deps);
   const accountChanged = async (provider: ProviderId) => {
     for (const listener of accountListeners) listener(provider, "refreshed");
@@ -945,7 +969,7 @@ describe("a card's button", () => {
     expect(await after.failures.cards()).toHaveLength(1);
   });
 
-  it("acts for the chat's owner, as a continuation does", async () => {
+  it("acts for whom the failed turn did, as a continuation does", async () => {
     const h = harness(
       { visitors: {} },
       { anthropic: reportOf("usage_limit_reached"), openai: reportOf("available") },
@@ -955,6 +979,20 @@ describe("a card's button", () => {
     await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" });
     await flush();
     expect(h.runs[0]?.actor).toMatchObject({ kind: "visitor", accountId: "acct-v" });
+    expect(h.runs[0]).not.toHaveProperty("severalPeople");
+  });
+
+  it("carries on a turn of several people's input as one, whose commits name no one person", async () => {
+    const h = harness(
+      { mixed: {} },
+      { anthropic: reportOf("usage_limit_reached"), openai: reportOf("available") },
+    );
+    await h.fail("mixed", quota);
+    const [card] = await h.failures.cards();
+    await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" });
+    await flush();
+    expect(h.runs[0]).toMatchObject({ severalPeople: true });
+    expect(h.runs[0]).not.toHaveProperty("actor");
   });
 });
 
@@ -1018,6 +1056,83 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     const [fresh] = await h.failures.cards();
     expect(fresh?.messageId).not.toBe(card!.messageId);
     expect(fresh?.part.alternativeModels).toEqual({ openai: "gpt-6.3-astra" });
+  });
+
+  it("refreshes a switch to Claude when the login loses access to the advertised Opus", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("available"),
+      openai: reportOf("usage_limit_reached"),
+    };
+    const chat: Row = {
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    };
+    const h = harness({ chat }, reports, { defaultProvider: "openai" });
+    await h.fail("chat", { ...quota, provider: "openai", message: "ChatGPT usage limit reached" });
+    const [card] = await h.failures.cards();
+    expect(card?.part.alternativeModels).toEqual({ anthropic: "claude-opus-5-6[1m]" });
+
+    reports.anthropic = reportOf("available", { modelsDenied: ["claude-opus-5-6"] });
+    expect(
+      await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "anthropic" }),
+    ).toBe("refreshed");
+    expect(h.runs).toEqual([]);
+    expect(h.picked).toEqual([]);
+    expect(chat.largeModelSelection).toBe("openai/gpt-6.3-astra");
+    const [fresh] = await h.failures.cards();
+    expect(fresh?.part.alternativeModels).toEqual({ anthropic: "claude-opus-5-5[1m]" });
+    await h.failures.switchCard(fresh!.messageId, { kind: "provider", provider: "anthropic" });
+    expect(h.picked).toEqual([{ chatId: "chat", selection: "anthropic/claude-opus-5-5[1m]" }]);
+    expect(chat.largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
+  });
+
+  it.each(["auto", "kept"] as const)("keeps the advertised Opus for a %s chat", async (by) => {
+    const chat: Row = { largeModelSelection: "openai/gpt-6.3-astra", largeModelSelectionBy: by };
+    const h = harness(
+      { chat },
+      {
+        anthropic: reportOf("available", { modelsDenied: ["claude-opus-5-6"] }),
+        openai: reportOf("usage_limit_reached"),
+      },
+      { defaultProvider: "openai", realChatProviders: true },
+    );
+    await h.fail("chat", { ...quota, provider: "openai", message: "ChatGPT usage limit reached" });
+    const [card] = await h.failures.cards();
+    expect(card?.part.alternativeModels).toEqual({ anthropic: "claude-opus-5-5[1m]" });
+    await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "anthropic" });
+    expect(chat.largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
+    expect(chat.largeModelSelectionBy).toBe("kept");
+  });
+
+  it("removes Claude when no stand-in can run and rejects a switch without a model label", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("available"),
+      openai: reportOf("usage_limit_reached"),
+    };
+    const chat: Row = {
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    };
+    const h = harness({ chat }, reports, { defaultProvider: "openai" });
+    await h.fail("chat", { ...quota, provider: "openai", message: "ChatGPT usage limit reached" });
+    const [card] = await h.failures.cards();
+    reports.anthropic = reportOf("available", {
+      modelsDenied: [
+        "claude-opus-5-6",
+        "claude-opus-5-5",
+        "claude-sonnet-5-6",
+        "claude-sonnet-5-5",
+      ],
+    });
+    const change = { kind: "provider", provider: "anthropic" } as const;
+    expect(await h.failures.switchCard(card!.messageId, change)).toBe("refreshed");
+    const [fresh] = await h.failures.cards();
+    expect(fresh?.part.alternatives).toEqual([]);
+    expect(fresh?.part.alternativeModels).toBeUndefined();
+    expect(await h.failures.switchCard(fresh!.messageId, change)).toBe("refreshed");
+    expect(h.picked).toEqual([]);
+    expect(h.runs).toEqual([]);
+    expect(chat.largeModelSelection).toBe("openai/gpt-6.3-astra");
   });
 
   it("making the provider the default goes ahead whatever model the button named", async () => {

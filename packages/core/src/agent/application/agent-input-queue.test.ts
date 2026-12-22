@@ -318,7 +318,12 @@ describe("who an input turn acts for", () => {
   const visitor = { kind: "visitor", accountId: "acct-v" };
 
   function actorSetup() {
-    const startedWith: Array<{ actor?: object; askedByGuardian?: true; tier?: string }> = [];
+    const startedWith: Array<{
+      actor?: object;
+      askedByGuardian?: true;
+      tier?: string;
+      severalPeople?: true;
+    }> = [];
     const mixed: Array<[string, TurnActor | undefined]> = [];
     const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
     const queue = new AgentInputQueue(
@@ -328,7 +333,7 @@ describe("who an input turn acts for", () => {
       },
       () => ({ steerUserInput: steer }),
       rs.fn(),
-      (turnId, actor) => mixed.push([turnId, actor]),
+      (turnId, actor) => void mixed.push([turnId, actor]),
     );
     const submit = (inputId: string, actor?: TurnActor, priority?: "now") =>
       queue.submit(
@@ -337,6 +342,58 @@ describe("who an input turn acts for", () => {
       );
     return { queue, submit, startedWith, mixed, steer };
   }
+
+  it("keeps another person's input back when the turn cannot name whom it acts for", async () => {
+    const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
+    const started: string[] = [];
+    const states: string[] = [];
+    const queue = new AgentInputQueue(
+      (input) => {
+        started.push(input.prompt);
+        return fakeHandle(`turn-${started.length}`);
+      },
+      () => ({ steerUserInput: steer }),
+      rs.fn(),
+      () => Promise.reject(new Error("disk full")),
+    );
+    const a = queue.submit({ inputId: "a", prompt: "a" }, { actor: guardian });
+    await queue.beforeSend(a.turnId);
+    queue.ready(a.turnId);
+    const c = queue.submit(
+      { inputId: "c", prompt: "c" },
+      { actor: visitor, onInputStatus: (status) => void states.push(status.state) },
+    );
+    await tick();
+    expect(steer).not.toHaveBeenCalled();
+    expect(states.at(-1)).toBe("queued");
+    queue.finish(a.turnId);
+    await tick();
+    expect(started).toEqual(["a", "c"]);
+    expect((await c.turn).id).toBe("turn-2");
+  });
+
+  it("sends no input that was cancelled while the turn named whom it acts for", async () => {
+    const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
+    let named!: () => void;
+    const queue = new AgentInputQueue(
+      () => fakeHandle("turn-1"),
+      () => ({ steerUserInput: steer }),
+      rs.fn(),
+      () =>
+        new Promise<void>((resolve) => {
+          named = resolve;
+        }),
+    );
+    const a = queue.submit({ inputId: "a", prompt: "a" }, { actor: guardian });
+    await queue.beforeSend(a.turnId);
+    queue.ready(a.turnId);
+    queue.submit({ inputId: "c", prompt: "c" }, { actor: visitor });
+    await tick();
+    queue.close();
+    named();
+    await tick();
+    expect(steer).not.toHaveBeenCalled();
+  });
 
   it("marks a running turn mixed when another person's input is steered into it", async () => {
     const s = actorSetup();
@@ -403,7 +460,21 @@ describe("who an input turn acts for", () => {
     await tick();
     expect(s.startedWith).toHaveLength(2);
     expect(s.startedWith[0]?.actor).toBe(guardian);
+    expect(s.startedWith[0]).not.toHaveProperty("severalPeople");
     expect(s.startedWith[1]).not.toHaveProperty("actor");
+    // Who the turn's commits name knows it holds several people's inputs.
+    expect(s.startedWith[1]).toMatchObject({ severalPeople: true });
+  });
+
+  it("starts the continuation of a turn of several people's inputs as one too", async () => {
+    const s = actorSetup();
+    const resumed = s.queue.submit(
+      { inputId: "resumed", prompt: "carry on" },
+      { severalPeople: true },
+    );
+    await s.queue.beforeSend(resumed.turnId);
+    s.queue.ready(resumed.turnId);
+    expect(s.startedWith[0]).toMatchObject({ severalPeople: true });
   });
 
   it("starts a turn that bundles a community account's input as acting for that account", async () => {

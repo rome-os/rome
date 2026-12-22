@@ -221,6 +221,16 @@
           "separator": "、"
         }
       },
+      "notion": {
+        "pages": {
+          "listed": "页面：{{names}}",
+          "listedMore": "页面：{{names}}，还有 {{more}} 个",
+          "listedUncounted": "页面：{{names}} 等",
+          "none": "Rome 没找到分享的页面",
+          "untitled": "未命名",
+          "separator": "、"
+        }
+      },
       "shopify": {
         "connect": "在 Shopify 中连接",
         "ownApp": "使用你自己的 Shopify 应用",
@@ -815,6 +825,21 @@
       "disconnectTitle": "断开你的 Slack 账号？",
       "disconnectBody": "Rome 将不再认得这个 Slack 账号是你的。之后可以重新连接。",
       "disconnectBodyIn": "Rome 将不再认得你在 {{workspace}} 的 Slack 账号是你的。之后可以重新连接。"
+    },
+    "github": {
+      "connect": "在提交上署我的 GitHub 名字",
+      "notConnected": "Rome 替你做的提交目前署名为 Rome",
+      "declined": "提交上不署你的名字",
+      "decline": "不署我的名字",
+      "disconnect": "不再在提交上署我的 GitHub 名字",
+      "disconnectTitle": "不再在提交上署你的 GitHub 名字？",
+      "disconnectBody": "之后 Rome 替你做的提交将署名为 Rome，已经做好的提交仍保留你的名字。之后可以重新连接 GitHub。",
+      "connectFailed": "无法打开 GitHub，请重试。",
+      "declineFailed": "没能保存，请重试。",
+      "linked": "Rome 替你做的提交现在会署你的 GitHub 名字。",
+      "taken": "这个 GitHub 账号在这个 Rome 上已经属于别人。",
+      "failed": "没能确认你的 GitHub 账号，请重试。",
+      "wrong_person": "这个 GitHub 页面是别人打开的，请重新连接 GitHub。"
     }
   },
   "aiTools": {
@@ -1185,12 +1210,11 @@
     "targetChanged": "期间发布了更新的版本（{{version}}）— 请再次确认以升级到该版本。",
     "upgradeFailed": "升级请求失败：{{message}}",
     "upgradeFailedFallback": "升级请求失败。",
-    "notesSingle": "{{version}} 的新内容",
-    "notesRange_one": "新内容：{{from}} → {{to}}（{{count}} 个版本）",
-    "notesRange_other": "新内容：{{from}} → {{to}}（{{count}} 个版本）",
-    "notesRangePending": "新内容：{{from}} → {{to}}",
-    "notesUpTo_one": "截至 {{to}} 的新内容（{{count}} 个版本）",
-    "notesUpTo_other": "截至 {{to}} 的新内容（{{count}} 个版本）",
+    "notesHeading": "新内容",
+    "notesRange_one": "{{from}} 之后的新内容（{{count}} 个版本）",
+    "notesRange_other": "{{from}} 之后的新内容（{{count}} 个版本）",
+    "notesCount_one": "新内容（{{count}} 个版本）",
+    "notesCount_other": "新内容（{{count}} 个版本）",
     "notesReleased": "发布于 {{date}}",
     "notesLoading": "正在加载新内容",
     "notesFailed": "无法加载新内容",

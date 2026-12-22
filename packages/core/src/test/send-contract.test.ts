@@ -25,6 +25,10 @@ import { FeishuAdapter } from "../connections/kinds/feishu/feishu.js";
 import { TelegramAdapter } from "../connections/kinds/telegram/telegram.js";
 import { TelegramUserAdapter } from "../connections/kinds/telegram-user/telegram-user.js";
 import { WebChatAdapter } from "../webchat/adapter.js";
+import { Effect } from "effect";
+import { createWhatsAppAuthState } from "../connections/kinds/whatsapp/auth-state.js";
+import { whatsappRuntime } from "../connections/kinds/whatsapp/run.js";
+import { fakeWhatsApp, noSync } from "../connections/kinds/whatsapp/test-fakes.js";
 import { WhatsAppAdapter } from "../connections/kinds/whatsapp/whatsapp.js";
 
 /** An adapter under the contract, over a fake of its platform. */
@@ -156,22 +160,16 @@ function discord(): Harness {
 }
 
 function whatsapp(): Harness {
-  const sent: Array<Record<string, unknown>> = [];
-  const adapter = new WhatsAppAdapter({ authStatePath: join(tmpdir(), "rome-wa-contract") });
-  Object.assign(adapter, {
-    sock: {
-      user: { id: "15550000000@s.whatsapp.net" },
-      sendMessage: async (_jid: string, content: Record<string, unknown>) => {
-        sent.push(content);
-        return { key: { id: `wa-${sent.length}` } };
-      },
-    },
-  });
+  const { sockets, openSocket } = fakeWhatsApp({ id: "15550000000@s.whatsapp.net" });
+  const adapter = new WhatsAppAdapter({ syncSink: noSync, openSocket });
+  whatsappRuntime.runFork(adapter.run(createWhatsAppAuthState(null, () => Effect.void)));
+  const sent = () => sockets.flatMap((socket) => socket.sent.map(({ content }) => content));
   return {
-    send: (message) => adapter.send("15551234567@s.whatsapp.net" as ChatId, message),
-    calls: () => sent.length,
+    send: (message) =>
+      whatsappRuntime.runPromise(adapter.send("15551234567@s.whatsapp.net" as ChatId, message)),
+    calls: () => sent().length,
     texts: () =>
-      sent.flatMap((content) => (typeof content.text === "string" ? [content.text] : [])),
+      sent().flatMap((content) => (typeof content.text === "string" ? [content.text] : [])),
   };
 }
 

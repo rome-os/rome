@@ -1,6 +1,7 @@
 name: skill-review
 description: Reviews a conversation session and saves or updates a skill if the work was non-trivial
 model: sonnet
+reasoningEffort: medium
 permissionMode: acceptEdits
 tools:
   - Read

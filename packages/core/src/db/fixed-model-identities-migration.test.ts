@@ -3,10 +3,15 @@ import { describe, expect, it } from "@rstest/core";
 import Database from "better-sqlite3";
 import { LEGACY_MODEL_SELECTIONS } from "@rome/api-types/models";
 
-const migration = readFileSync(
-  new URL("../../drizzle/system/0154_fixed_model_identities.sql", import.meta.url),
-  "utf8",
-);
+// 0154 froze each legacy choice at its original target; 0185 later moved the
+// targets it retired to the newest model of their line, where the
+// compatibility table now points.
+const migration = [
+  "../../drizzle/system/0154_fixed_model_identities.sql",
+  "../../drizzle/system/0185_retire_old_models.sql",
+]
+  .map((path) => readFileSync(new URL(path, import.meta.url), "utf8"))
+  .join("\n--> statement-breakpoint\n");
 
 describe("fixed model identity migration", () => {
   it("freezes every known choice, is idempotent, and leaves unknown choices and history untouched", () => {
@@ -48,7 +53,7 @@ describe("fixed model identity migration", () => {
       }
       expect(
         db.prepare("SELECT value FROM settings WHERE key = 'webchatLargeModel'").get(),
-      ).toEqual({ value: JSON.stringify("anthropic/claude-opus-4-8[1m]") });
+      ).toEqual({ value: JSON.stringify("anthropic/claude-opus-5-6[1m]") });
       expect(db.prepare("SELECT value FROM settings WHERE key = 'unrelated'").get()).toEqual({
         value: JSON.stringify("claude-opus"),
       });
@@ -85,7 +90,7 @@ describe("fixed model identity migration", () => {
   it.each([
     '"unknown"',
     '"auto"',
-    '"anthropic/claude-opus-4-8[1m]"',
+    '"anthropic/claude-opus-5-5[1m]"',
     "null",
     '{"custom":true}',
     "malformed-json",

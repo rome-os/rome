@@ -10,10 +10,10 @@ export {
 
 export const MODEL_CATALOG = [
   {
-    id: "anthropic/claude-opus-4-8[1m]",
+    id: "anthropic/claude-opus-5-6[1m]",
     providerId: "anthropic",
-    modelId: "claude-opus-4-8[1m]",
-    name: "Opus 4.8",
+    modelId: "claude-opus-5-6[1m]",
+    name: "Opus 5.6",
   },
   {
     id: "anthropic/claude-opus-5-5[1m]",
@@ -22,16 +22,10 @@ export const MODEL_CATALOG = [
     name: "Opus 5.5",
   },
   {
-    id: "anthropic/claude-opus-5[1m]",
+    id: "anthropic/claude-sonnet-5-6",
     providerId: "anthropic",
-    modelId: "claude-opus-5[1m]",
-    name: "Opus 5",
-  },
-  {
-    id: "anthropic/claude-opus-4-6[1m]",
-    providerId: "anthropic",
-    modelId: "claude-opus-4-6[1m]",
-    name: "Opus 4.6",
+    modelId: "claude-sonnet-5-6",
+    name: "Sonnet 5.6",
   },
   {
     id: "anthropic/claude-sonnet-5-5",
@@ -46,6 +40,12 @@ export const MODEL_CATALOG = [
     name: "Haiku 5.5",
   },
   {
+    id: "anthropic/claude-fable-5-2[1m]",
+    providerId: "anthropic",
+    modelId: "claude-fable-5-2[1m]",
+    name: "Fable 5.2",
+  },
+  {
     id: "anthropic/claude-fable-5-1[1m]",
     providerId: "anthropic",
     modelId: "claude-fable-5-1[1m]",
@@ -57,10 +57,8 @@ export const MODEL_CATALOG = [
     modelId: "gpt-6.3-astra",
     name: "GPT-6.3 Astra",
   },
-  { id: "openai/gpt-6-astra", providerId: "openai", modelId: "gpt-6-astra", name: "GPT-6 Astra" },
   { id: "openai/gpt-6.2-sol", providerId: "openai", modelId: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
   { id: "openai/gpt-6.1-sol", providerId: "openai", modelId: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
-  { id: "openai/gpt-6-sol", providerId: "openai", modelId: "gpt-6-sol", name: "GPT-6 Sol" },
   {
     id: "openai/gpt-6.1-terra",
     providerId: "openai",
@@ -68,38 +66,54 @@ export const MODEL_CATALOG = [
     name: "GPT-6.1 Terra",
   },
   { id: "openai/gpt-6-luna", providerId: "openai", modelId: "gpt-6-luna", name: "GPT-6 Luna" },
-  { id: "openai/gpt-5.6-sol", providerId: "openai", modelId: "gpt-5.6-sol", name: "GPT-5.6 Sol" },
   {
     id: "openai/gpt-5.6-terra",
     providerId: "openai",
     modelId: "gpt-5.6-terra",
     name: "GPT-5.6 Terra",
   },
-  {
-    id: "openai/gpt-5.6-luna",
-    providerId: "openai",
-    modelId: "gpt-5.6-luna",
-    name: "GPT-5.6 Luna",
-  },
 ] as const;
 
 export type ModelSelectionId = (typeof MODEL_CATALOG)[number]["id"];
+
 export const LEGACY_MODEL_SELECTIONS = {
-  "claude-opus": "anthropic/claude-opus-4-8[1m]",
+  "claude-opus": "anthropic/claude-opus-5-6[1m]",
   "claude-opus-5-5": "anthropic/claude-opus-5-5[1m]",
-  "claude-opus-5": "anthropic/claude-opus-5[1m]",
-  "claude-opus-4-6": "anthropic/claude-opus-4-6[1m]",
+  "claude-opus-5": "anthropic/claude-opus-5-6[1m]",
+  "claude-opus-4-6": "anthropic/claude-opus-5-6[1m]",
   "claude-sonnet": "anthropic/claude-sonnet-5-5",
   "claude-haiku": "anthropic/claude-haiku-5-5",
   "claude-fable": "anthropic/claude-fable-5-1[1m]",
-  "gpt-6-astra": "openai/gpt-6-astra",
+  "gpt-6-astra": "openai/gpt-6.3-astra",
   "gpt-6-1-sol": "openai/gpt-6.1-sol",
-  "gpt-6-sol": "openai/gpt-6-sol",
+  "gpt-6-sol": "openai/gpt-6.2-sol",
   "gpt-6-luna": "openai/gpt-6-luna",
-  "gpt-5-6-sol": "openai/gpt-5.6-sol",
+  "gpt-5-6-sol": "openai/gpt-6.2-sol",
   "gpt-5-6-terra": "openai/gpt-5.6-terra",
-  "gpt-5-6-luna": "openai/gpt-5.6-luna",
+  "gpt-5-6-luna": "openai/gpt-6-luna",
+  // Retired from the directory: each moves to the newest model of its line.
+  // docs/adrs/fixed-model-identities.md#retiring-a-model
+  "anthropic/claude-opus-5[1m]": "anthropic/claude-opus-5-6[1m]",
+  "anthropic/claude-opus-4-8[1m]": "anthropic/claude-opus-5-6[1m]",
+  "anthropic/claude-opus-4-6[1m]": "anthropic/claude-opus-5-6[1m]",
+  "openai/gpt-6-astra": "openai/gpt-6.3-astra",
+  "openai/gpt-6-sol": "openai/gpt-6.2-sol",
+  "openai/gpt-5.6-sol": "openai/gpt-6.2-sol",
+  "openai/gpt-5.6-luna": "openai/gpt-6-luna",
 } as const satisfies Record<string, ModelSelectionId>;
+
+export const CLAUDE_OPUS_SELECTIONS = [
+  "anthropic/claude-opus-5-6[1m]",
+  "anthropic/claude-opus-5-5[1m]",
+] as const satisfies readonly ModelSelectionId[];
+export const CLAUDE_OPUS_SELECTION = CLAUDE_OPUS_SELECTIONS[0];
+
+/** Claude's Sonnet models, best first: 5.6, else 5.5 for a login that may not run it. */
+export const CLAUDE_SONNET_SELECTIONS = [
+  "anthropic/claude-sonnet-5-6",
+  "anthropic/claude-sonnet-5-5",
+] as const satisfies readonly ModelSelectionId[];
+export const CLAUDE_SONNET_SELECTION = CLAUDE_SONNET_SELECTIONS[0];
 
 /**
  * Codex's strong models, best first: GPT-6.3 Astra, else GPT-6.2 Sol, else
@@ -135,6 +149,7 @@ export function canonicalModelSelection(value: unknown): ModelSelectionId | null
 
 // Extra concrete historical names are display-only, not selectable aliases.
 const HISTORICAL_MODEL_NAMES: Record<string, string> = {
+  "claude-opus-5-6": "Opus 5.6",
   "claude-opus-5-5": "Opus 5.5",
   "claude-opus-5": "Opus 5",
   "claude-opus-4-8": "Opus 4.8",
@@ -143,8 +158,16 @@ const HISTORICAL_MODEL_NAMES: Record<string, string> = {
   "claude-sonnet-4-6": "Sonnet 4.6",
   "claude-sonnet-4-5": "Sonnet 4.5",
   "claude-haiku-4-5": "Haiku 4.5",
+  "claude-fable-5-2": "Fable 5.2",
   "claude-fable-5-1": "Fable 5.1",
   "claude-fable-5[1m]": "Fable 5",
+  "claude-opus-5[1m]": "Opus 5",
+  "claude-opus-4-8[1m]": "Opus 4.8",
+  "claude-opus-4-6[1m]": "Opus 4.6",
+  "gpt-6-astra": "GPT-6 Astra",
+  "gpt-6-sol": "GPT-6 Sol",
+  "gpt-5.6-sol": "GPT-5.6 Sol",
+  "gpt-5.6-luna": "GPT-5.6 Luna",
   "gpt-5.5": "GPT-5.5",
   "gpt-5.4": "GPT-5.4",
   "gpt-5.4-mini": "GPT-5.4 Mini",

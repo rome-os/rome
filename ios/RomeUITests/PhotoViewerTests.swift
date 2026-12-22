@@ -78,6 +78,8 @@ final class PhotoViewerTests: XCTestCase {
         picture.tap()
         let close = app.buttons["Close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 10), "the viewer did not open:\n\(app.debugDescription)")
+        // An agent reply's picture is not a file: no name at the top.
+        XCTAssertFalse(app.staticTexts["viewer-name"].exists)
         close.tap()
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: close)
         wait(for: [gone], timeout: 10)

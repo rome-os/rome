@@ -11,14 +11,14 @@ function agent(file: string): { tools: string[]; actions: string[] } {
 }
 
 describe("dream agents", () => {
-  it("limits memory analysis to Read and unified source actions", () => {
+  it("limits memory analysis to Read and read-only source actions", () => {
     const memory = agent("dream.yaml");
     expect(memory.actions).toContain("dream:get_account_chats");
     expect(memory.tools).toEqual(["Read"]);
     expect(memory.actions).toEqual([
       "dream:get_webchat_conversations",
-      "dream:get_source_records",
-      "core:source_record_detail",
+      "dream:get_mail",
+      "core:pull_read",
       "dream:get_account_chats",
       "dream:get_action_logs",
       "dream:search_chats",

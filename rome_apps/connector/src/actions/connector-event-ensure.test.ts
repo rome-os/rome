@@ -1,12 +1,13 @@
 import type { ActionConfig, AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const readGithubOAuthToken = rs.fn();
-rs.mock("../api/github-proxy.js", () => ({
-  readGithubOAuthToken: () => readGithubOAuthToken(),
+// The lock needs a database; github-hook-lock.test.ts covers it.
+rs.mock("./github-hook-lock.js", () => ({
+  withGithubHookLock: (_db: unknown, _target: unknown, task: () => Promise<unknown>) => task(),
 }));
 
 const { createAction } = await import("./connector-event-ensure/index.js");
+const { SettingsStore } = await import("../api/settings-store.js");
 
 const RELAY_URL = "https://relay.example/h/mbox";
 
@@ -27,11 +28,16 @@ beforeEach(() => {
 describe("connector_event_ensure action", () => {
   const deps = {
     appContext: {
-      repositories: { settings: { get: async () => RELAY_URL, set: async () => {} } },
-      // Core's answer while GitHub is not connected by repository.
-      runAction: async () => ({
+      repositories: {
+        settings: { get: async () => ({ depositUrl: RELAY_URL }), set: async () => {} },
+      },
+      // Core's answers while GitHub is not connected.
+      runAction: async (name: string) => ({
         status: "error",
-        error: "github_app_not_connected: GitHub is not connected by repository.",
+        error:
+          name === "system:call_github"
+            ? "github_not_connected: connection_required {} GitHub is not connected."
+            : "github_app_not_connected: GitHub is not connected by repository.",
       }),
     },
   } as unknown as AppActionRuntimeDeps;
@@ -74,19 +80,18 @@ describe("connector_event_ensure action", () => {
       error:
         "provider:event:github.workflow_run needs a filter on repository.full_name (owner/name) or organization.login",
     });
-    expect(readGithubOAuthToken).not.toHaveBeenCalled();
   });
 
   it("says GitHub is not connected", async () => {
-    readGithubOAuthToken.mockResolvedValueOnce(null);
+    const secret = rs.spyOn(SettingsStore.prototype, "get").mockResolvedValue("s3cret");
     const result = await createAction(config, deps).execute({
       eventName: "provider:event:github.workflow_run",
       filter: repoFilter,
     });
-    expect(result.status).toBe("error");
-    if (result.status === "error") {
-      expect(result.error).toContain('connect_service tool with {"kind":"github"}');
-      expect(result.error).not.toMatch(/can.t be connected from here/);
-    }
+    secret.mockRestore();
+    expect(result).toEqual({
+      status: "error",
+      error: "github_not_connected: connection_required {} GitHub is not connected.",
+    });
   });
 });

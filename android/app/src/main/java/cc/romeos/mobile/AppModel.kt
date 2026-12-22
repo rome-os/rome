@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import cc.romeos.mobile.apps.RecentApps
 import cc.romeos.mobile.auth.AuthError
 import cc.romeos.mobile.auth.AuthException
 import cc.romeos.mobile.auth.CloudAuth
@@ -27,8 +28,8 @@ import cc.romeos.mobile.romeupdate.InstanceUpdater
 import cc.romeos.mobile.romeupdate.UpdateKeep
 import cc.romeos.mobile.settings.AiConsent
 import cc.romeos.mobile.settings.LanguageSync
+import cc.romeos.mobile.ui.AppWebView
 import cc.romeos.mobile.ui.DiagramRenderer
-import cc.romeos.mobile.ui.SettingsWeb
 import cc.romeos.mobile.ui.StackGameLaunch
 import cc.romeos.mobile.update.AppUpdater
 import cc.romeos.mobile.update.ReleaseFeed
@@ -366,9 +367,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         local = null
         dropPreview()
         lastOpened.forget()
+        forgetAccountFiles()
         _phase.value = Phase.Connecting()
         viewModelScope.launch {
-            forgetAccountFiles()
             val result = auth.endAccount(resetKey)
             signingOut = false
             _phase.value = when {
@@ -384,16 +385,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * What the account left on this phone: its drafts, its chats' newest messages, the pictures
      * it saw and the files it opened. Queued after the writes of the Rome just closed.
      */
-    private suspend fun forgetAccountFiles() {
+    private fun forgetAccountFiles() {
         DraftStore.removeAll(draftRoot, workingAttachments)
         TranscriptCache.removeAll(transcriptRoot)
         val app = getApplication<Application>()
+        // The apps it opened, and what their pages kept.
+        RecentApps.removeAll(app)
+        AppWebView.forgetAll()
         val images = SingletonImageLoader.get(app)
         viewModelScope.launch(Dispatchers.IO) {
             ImageAuth.forget(app, images)
             DiagramRenderer.forgetAll(app)
         }
-        SettingsWeb.forgetAccount()
     }
 
     // Instances
@@ -758,6 +761,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun closeWorkspace() {
         val closing = listOfNotNull(starting, (_phase.value as? Phase.Ready)?.workspace)
         for (workspace in closing) workspace.close()
+        if (closing.isNotEmpty()) AppWebView.forgetSession()
         starting = null
         // The preview's session stays for its pictures until it goes ([dropPreview]).
         if (closing.any { it.api.session === ImageAuth.session }) ImageAuth.session = null

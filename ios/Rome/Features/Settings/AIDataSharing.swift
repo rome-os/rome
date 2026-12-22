@@ -19,7 +19,7 @@ struct AIDataSharing: Equatable {
     }
 
     /// The AI model companies this Rome uses now, the default first. Empty
-    /// while that is not known: not read yet, a visitor, or nothing set up.
+    /// while that is not known: not read yet or nothing set up.
     let models: [Company]
     /// The speech provider Rome Cloud names, such as "Soniox"; nil while unknown.
     let speech: String?
@@ -262,7 +262,9 @@ struct AIDataSharingScreen: View {
         .floatingTopBar { PageHeader(title: "AI and your data", inSheet: true) }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
-        .task { if !workspace.isVisitor { await workspace.aiModel.refresh() } }
+        .task(id: workspace.canManageAITools) {
+            if workspace.canManageAITools { await workspace.aiModel.refresh() }
+        }
         .task { await workspace.voiceInput.refresh(now: true) }
     }
 }

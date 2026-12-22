@@ -2,6 +2,7 @@ import type { ModelLoginKind } from "../../../domain/model-login.js";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import {
   CodexAppServerProvider,
+  codexCompactionConfig,
   codexToolOverrides,
   turnToolOverrides,
 } from "./app-server-provider.js";
@@ -496,7 +497,12 @@ describe("CodexAppServerProvider", () => {
   };
   const threadRequest = (method: string) =>
     requestMock.mock.calls.find((call) => call[0] === method)?.[1] as
-      | { sandbox?: string; approvalPolicy?: string; config: Record<string, unknown> }
+      | {
+          sandbox?: string;
+          approvalPolicy?: string;
+          baseInstructions?: string;
+          config: Record<string, unknown>;
+        }
       | undefined;
   const switchedOff = (config: Record<string, unknown>) =>
     Object.fromEntries(
@@ -658,6 +664,16 @@ describe("CodexAppServerProvider", () => {
     expect(switchedOff(resume.config)).toEqual(CODEX_TOOLS_OFF);
   });
 
+  it("asks Codex to credit Rome OS in commits and PRs after the system prompt", async () => {
+    const provider = new CodexAppServerProvider();
+    await provider.openSession(buildParams());
+
+    const instructions = threadRequest("thread/start")?.baseInstructions;
+    expect(instructions).toMatch(/^system\n\n<rome_attribution>\n[\s\S]*\n<\/rome_attribution>$/);
+    expect(instructions).toContain("Co-Authored-By: Rome OS <noreply@romeos.cc>");
+    expect(instructions).toContain("🤖 Generated with [Rome OS](https://github.com/rome-os/rome)");
+  });
+
   it("handshakes once and starts a thread with Rome dynamic tools", async () => {
     const provider = new CodexAppServerProvider();
     await provider.openSession(buildParams());
@@ -672,7 +688,7 @@ describe("CodexAppServerProvider", () => {
     expect(startCall).toBeTruthy();
     expect(startCall![1]).toMatchObject({
       approvalPolicy: "never",
-      baseInstructions: "system",
+      baseInstructions: expect.stringMatching(/^system\n\n<rome_attribution>/),
       historyMode: "paginated",
     });
     expect(startCall![1]).not.toHaveProperty("skipGitRepoCheck");
@@ -886,17 +902,59 @@ describe("CodexAppServerProvider", () => {
     ]);
   });
 
-  it("compacts a thread at the limit Rome sets, and leaves Codex's own when it sets none", async () => {
-    await new CodexAppServerProvider({ autoCompactTokenLimit: 400_000 }).openSession(buildParams());
+  it("compacts a thread at the limit Rome sets for its login, and leaves Codex's own when it sets none", async () => {
+    const compaction = { subscription: 400_000, apiPriced: 250_000 };
+    let loginKind: ModelLoginKind | undefined = "subscription";
+    await new CodexAppServerProvider({ compaction, loginKind: () => loginKind }).openSession(
+      buildParams(),
+    );
     expect(threadRequest("thread/start")!.config).toMatchObject({
       model_auto_compact_token_limit: 400_000,
     });
+
+    // Per-token billing keeps the thread under the long-context rate.
+    for (const kind of ["api_credential", "rome_credits"] as const) {
+      requestMock.mockClear();
+      loginKind = kind;
+      await new CodexAppServerProvider({ compaction, loginKind: () => loginKind }).openSession(
+        buildParams(),
+      );
+      expect(threadRequest("thread/start")!.config).toMatchObject({
+        model_auto_compact_token_limit: 250_000,
+      });
+    }
 
     requestMock.mockClear();
     await new CodexAppServerProvider().openSession(buildParams());
     expect(threadRequest("thread/start")!.config).not.toHaveProperty(
       "model_auto_compact_token_limit",
     );
+  });
+
+  it("widens GPT-6.3 Astra's window on a subscription so it compacts at the limit", () => {
+    const limits = { subscription: 400_000, apiPriced: 250_000 };
+    // 90% of Codex's 272K window would compact Astra at 244.8K.
+    expect(codexCompactionConfig("gpt-6.3-astra", "subscription", limits)).toEqual({
+      model_auto_compact_token_limit: 400_000,
+      model_context_window: 450_000,
+    });
+    // A login Rome has not read yet may be an API credential, read without a restart.
+    expect(codexCompactionConfig("gpt-6.3-astra", undefined, limits)).toEqual({
+      model_auto_compact_token_limit: 250_000,
+    });
+    expect(codexCompactionConfig("gpt-6.3-astra", "api_credential", limits)).toEqual({
+      model_auto_compact_token_limit: 250_000,
+    });
+    // Sol's 500K window already reaches 400K, and Astra's window stops at its maximum.
+    expect(codexCompactionConfig("gpt-6.2-sol", "subscription", limits)).toEqual({
+      model_auto_compact_token_limit: 400_000,
+    });
+    expect(
+      codexCompactionConfig("gpt-6.3-astra", "subscription", {
+        ...limits,
+        subscription: 1_000_000,
+      }),
+    ).toEqual({ model_auto_compact_token_limit: 1_000_000, model_context_window: 872_000 });
   });
 
   it.each([
@@ -1083,6 +1141,9 @@ describe("CodexAppServerProvider", () => {
         ephemeral: false,
         excludeTurns: true,
       }),
+    );
+    expect(threadRequest("thread/fork")?.baseInstructions).toMatch(
+      /^system\n\n<rome_attribution>[\s\S]*<\/rome_attribution>\n\n<rome_isolated_fork>/,
     );
     const forkCall = requestMock.mock.calls.find((call) => call[0] === "thread/fork");
     expect(forkCall?.[1]).not.toHaveProperty("dynamicTools");
@@ -1401,7 +1462,7 @@ describe("CodexAppServerProvider", () => {
         cwd: null,
         sandbox: "danger-full-access",
         approvalPolicy: "never",
-        baseInstructions: "system",
+        baseInstructions: expect.stringMatching(/^system\n\n<rome_attribution>/),
         ephemeral: false,
         lastTurnId: "provider-turn-t2",
       }),

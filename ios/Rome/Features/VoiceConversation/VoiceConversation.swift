@@ -284,7 +284,7 @@ final class VoiceConversation {
             handlers.onTurn(text, inputId)
         case .clear: audio.clear()
         case .alive: break
-        case .ended: finish(nil)
+        case .ended(let reason): finish(reason)
         case .error(let reason): finish(reason)
         }
     }

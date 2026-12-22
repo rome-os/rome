@@ -296,6 +296,14 @@ fun Composer(
         delay(350)
         runCatching { focus.requestFocus() }
     }
+    // A text put in from outside (an app idea, Ask Rome) is for finishing: the field takes the keyboard.
+    val wantsFocus = composer.wantsFocus
+    LaunchedEffect(store, wantsFocus) {
+        if (!wantsFocus) return@LaunchedEffect
+        delay(350)
+        runCatching { focus.requestFocus() }
+        composer.focusTaken()
+    }
     val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
     // Whether the text wraps at the width it has on one line beside + and Send. Measured there
     // whatever the shape, as on iOS: a line count taken at the current width would flip the

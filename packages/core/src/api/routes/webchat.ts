@@ -8,6 +8,7 @@ import {
 } from "../../concierge/turn-timing.js";
 import { madeForSomeoneElse } from "../../access/owner-actor.js";
 import { bySignedInSession } from "../../access/team.js";
+import { pinnedModelOf } from "../../webchat/chat-providers.js";
 import { ownerOf } from "../../webchat/owner.js";
 import { mainChatIdOf } from "../../concierge/main-chat.js";
 import { CONCIERGE_UNREAD_CAP } from "../../concierge/service.js";
@@ -223,6 +224,11 @@ import {
   type ReplyResolution,
 } from "./webchat-reply.js";
 import { connectCardUiFromProps } from "../../connections/connect-card.js";
+import {
+  ASK_COMMIT_CREDIT_TOOL,
+  COMMIT_CREDIT_CARD_ID,
+  commitCreditCardUi,
+} from "../../commit-credit/card.js";
 import { claimAgentCard, isShowCardTool } from "../../chats/agent-card.js";
 import { ASKING_DEVICE_HEADER, withAskingDevice } from "../../connections/device/live-route.js";
 import {
@@ -405,7 +411,7 @@ export interface ChatStart {
   model?: ModelSelectionId;
   /** Who chose `model`: Rome ("auto", the default), which follows the default provider, or its owner. */
   modelBy?: "auto" | "owner";
-  /** The effort its messages run at when they name none. */
+  /** The effort every one of its turns runs at, whatever a message names. */
   reasoningEffort?: ModelReasoningEffort;
   /** A folder on a device to work in, checked as a new chat's is. Excludes a project. */
   deviceFolder?: { deviceId: string; path: string };
@@ -746,6 +752,11 @@ const BUILTIN_CARDS: ReadonlyArray<{ componentId: string; emittedBy: (tool: stri
       componentId: LOCATION_CARD_ID,
       emittedBy: (tool) => tool === "share_location" || tool.endsWith("__share_location"),
     },
+    {
+      componentId: COMMIT_CREDIT_CARD_ID,
+      emittedBy: (tool) =>
+        tool === ASK_COMMIT_CREDIT_TOOL || tool.endsWith(`__${ASK_COMMIT_CREDIT_TOOL}`),
+    },
   ];
 
 /** Validate and shape a host-owned suspension a tool result may emit.
@@ -775,7 +786,9 @@ function buildBuiltinCard(
     const locationUi =
       suspension.componentId === LOCATION_CARD_ID
         ? locationCardUiFromProps(suspension.props)
-        : null;
+        : suspension.componentId === COMMIT_CREDIT_CARD_ID
+          ? commitCreditCardUi()
+          : null;
     return {
       type: "pending_interaction",
       toolUseId: msg.toolUseId,
@@ -978,7 +991,8 @@ async function findOpenSuspensions(
               part.render?.componentId === undefined) ||
             (builtin &&
               (part.render?.componentId === "connect-card" ||
-                part.render?.componentId === LOCATION_CARD_ID)),
+                part.render?.componentId === LOCATION_CARD_ID ||
+                part.render?.componentId === COMMIT_CREDIT_CARD_ID)),
         });
       } else if (part.type === "interaction_result" && typeof part.toolUseId === "string") {
         cards.delete(part.toolUseId);
@@ -2590,8 +2604,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   /**
    * The effort a turn of `session` opens at. A Concierge chat runs at its own
    * effort, the chat's or else its agent's (undefined), whatever the composer
-   * sends: its owner sets nothing. Elsewhere a turn that names no effort runs
-   * at the chat's own, as a task chat's do, else the dashboard's.
+   * sends: its owner sets nothing. A chat that stores its own effort, as a
+   * task chat stores its depth's, runs at it whatever a message names: its
+   * owner asks the Concierge for another depth instead. Elsewhere a turn runs at the effort it names, else the dashboard's.
    */
   const chatReasoningEffort = async (
     session: StoredWebchatSession,
@@ -2599,24 +2614,34 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   ): Promise<ModelReasoningEffort | undefined> =>
     isConciergeChat(session)
       ? ((session.reasoningEffort as ModelReasoningEffort | null) ?? undefined)
-      : resolveRequestedReasoningEffort(requested ?? session.reasoningEffort ?? undefined);
+      : resolveRequestedReasoningEffort(session.reasoningEffort ?? requested ?? undefined);
 
-  /** The model `session`'s next turn runs on `agentName`, as `GET /chat/sessions/:id` names it. */
-  const nextModelOf = async (
-    session: StoredWebchatSession,
-    agentName: string,
-  ): Promise<string | null | undefined> =>
-    deps.nextModel ? await deps.nextModel.forChat(session, agentName) : undefined;
+  /**
+   * The model `session`'s next turn runs on `agentName`, and for a chat on a
+   * model of its own the one it would run on Auto, which its model menu names.
+   */
+  const nextModelsOf = async (session: StoredWebchatSession, agentName: string) => {
+    if (!deps.nextModel) return {};
+    // As `sessionResponse` says it: a model Rome chose is the chat's own too
+    // while the chat is held, as a chat on a connection can be.
+    const held = deps.chatProviders?.heldProvider(chatSessionKey(session));
+    const ownModel = session.largeModelSelection && pinnedModelOf(session, held);
+    const [nextModel, autoModel] = await Promise.all([
+      deps.nextModel.forChat(session, agentName),
+      ownModel ? deps.nextModel.forChatOnAuto(session, agentName) : null,
+    ]);
+    return { nextModel, autoModel };
+  };
 
   /**
    * A write that changes a chat's model answers with what a read does: the
-   * model its session last ran, and the one its next turn runs.
+   * model its session last ran, and the ones its model menu names.
    */
   const modelsOf = async (session: StoredWebchatSession, agentName: string) => {
     const runtime = await deps.sessionRepository.current(chatSessionKey(session), agentName);
     return {
       model: runtime?.model ?? null,
-      nextModel: await nextModelOf(session, agentName),
+      ...(await nextModelsOf(session, agentName)),
     };
   };
 
@@ -3533,11 +3558,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // that row from this read alone.
       ...(stored ? listedState(sessionId, stored) : {}),
       model: runtimeSession?.model ?? null,
-      // The model its next turn runs, which the model menu's Auto names.
-      nextModel: await nextModelOf(
+      ...(await nextModelsOf(
         session,
         onConnection ? CONCIERGE_AGENT_ID : (session.agentName ?? MAIN_AGENT),
-      ),
+      )),
       reasoningEffort: runtimeSession?.reasoningEffort ?? null,
       // What is unread before this open marks the chat read: the count every
       // client shows, and the message its "New messages" line goes above.
@@ -3558,6 +3582,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
               conciergeChatName: task.conciergeChat.name,
               main: task.conciergeChat.main,
             },
+            // The depth its next turn runs at, read back from its model and
+            // effort; null when they match no single depth.
+            taskDepth: (await deps.concierge?.taskDepthOf(sessionId).catch(() => null)) ?? null,
           }
         : {}),
     });

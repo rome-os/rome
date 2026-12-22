@@ -1,8 +1,7 @@
 import type { FinishesOn } from "@rome/api-types/connection-kinds";
-import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
 import { GITHUB_APP_INTRO, GITHUB_INTRO } from "../github/intro.js";
-import { GMAIL_INTRO, GMAIL_SUGGESTION } from "../gmail/suggestion.js";
-import { OUTLOOK_INTRO, OUTLOOK_SUGGESTION } from "../outlook/suggestion.js";
+import type { AutoFollow, ConnectionIntro } from "../intro.js";
+import { MAIL_AUTO_FOLLOW, MAIL_INTRO } from "../mail-intro.js";
 
 export const OAUTH_PROVIDERS = [
   "google",
@@ -19,10 +18,9 @@ export interface OAuthProviderDescriptor {
   id: OAuthProvider;
   label: string;
   description: string;
-  /** What the connection suggests turning on once connected. Vocabulary:
-   *  docs/design/connections.md#suggestion. */
-  suggestion?: ConnectionSuggestion;
-  /** What the guardian can say once it is connected. */
+  /** What Rome follows by itself once it is connected. */
+  autoFollow?: AutoFollow;
+  /** What Rome says once it is connected. */
   intro?: ConnectionIntro;
   /** Where connecting it is finished when not every client can
    *  (`ConnectionDescriptor.finishesOn`). */
@@ -36,8 +34,8 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     label: "Gmail",
     description:
       "Find and read your mail, send mail and replies you approve, and tell you when important mail arrives.",
-    suggestion: GMAIL_SUGGESTION,
-    intro: GMAIL_INTRO,
+    autoFollow: MAIL_AUTO_FOLLOW,
+    intro: MAIL_INTRO,
   },
   github: {
     id: "github",
@@ -66,8 +64,8 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     label: "Outlook",
     description:
       "Find and read your mail, send new mail you approve, and tell you when important mail arrives.",
-    suggestion: OUTLOOK_SUGGESTION,
-    intro: OUTLOOK_INTRO,
+    autoFollow: MAIL_AUTO_FOLLOW,
+    intro: MAIL_INTRO,
   },
   notion: {
     id: "notion",
@@ -131,8 +129,8 @@ export const ROME_CLOUD_REFRESHABLE_PROVIDERS: ReadonlySet<OAuthProvider> = new 
 
 /**
  * The two GitHub connections, Rome's OAuth app (`github`, the whole account) and
- * Rome's GitHub App (`github_app`, by repository). Both give `gh`, `git` and the
- * connector the same token file, so only one may be connected at a time.
+ * Rome's GitHub App (`github_app`, by repository). Both give `gh` and `git` the
+ * same token file, so only one may be connected at a time.
  */
 export const GITHUB_PROVIDERS: ReadonlySet<OAuthProvider> = new Set(["github", "github_app"]);
 

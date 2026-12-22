@@ -402,7 +402,7 @@ struct AgentOutputsView: View {
             Text(verbatim: question.message)
         }
         .fullScreenCover(item: $gallery) { gallery in
-            PhotoViewer(images: gallery.images, start: gallery.start)
+            PhotoViewer(images: gallery.images, start: gallery.start, showsNames: true)
         }
         .linkedFileViewer(backend: backend, request: $opening, top: 4, shown: { _ in }, openPage: { _ in })
     }

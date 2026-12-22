@@ -2,6 +2,7 @@
 
 Status: Accepted
 Date: 2026-12-15
+Amended by: [Dream reads mail live](dream-reads-mail-live.md), so collection now serves Following and mail lookups
 
 ## Context
 

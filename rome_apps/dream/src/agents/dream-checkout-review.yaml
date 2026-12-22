@@ -1,6 +1,7 @@
 name: dream-checkout-review
 description: Before Dream deletes spare git checkouts, keeps any that the guardian or something on Rome still needs
 model: sonnet
+reasoningEffort: high
 permissionMode: bypassPermissions
 # No file-writing tool and no action that changes anything. Bash is kept so it can
 # search app sources and scripts for a path, so for Bash, read-only rests on the prompt.

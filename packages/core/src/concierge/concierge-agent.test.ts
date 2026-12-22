@@ -220,6 +220,10 @@ describe("the Concierge agent", () => {
     expect(prompt.match(/self-contained `note`/g)).toHaveLength(1);
     expect(prompt).not.toContain("to look again later, set a `defer` check");
     expect(prompt).not.toContain("never through `defer`");
+    const answer = line("- When your own answer names a time within a day");
+    expect(answer).toContain("that settles what they asked, and Rome can read the answer then");
+    expect(answer).toContain("once per question, and say so in passing in that answer");
+    expect(answer).not.toMatch(/\d{1,2}:\d{2}/);
     expect(line("- Stopping or archiving a task cancels its checks")).toContain(
       "Ignore a wake-up for an ended task",
     );
@@ -235,8 +239,8 @@ describe("the Concierge agent", () => {
       "Work to do at that time, such as summing up the day's PRs: recurring work below",
     );
     expect(rule).toContain("When a task's answer asks to tell them something at a later time");
-    // A reminder is no task, so the task model rule names none.
-    expect(line("- Pick `model` and `effort`")).not.toContain("reminder");
+    // A reminder is no task, so the task depth rule names none.
+    expect(line("- Pick the task's `depth`")).not.toContain("reminder");
     const main = (
       parseYaml(readFileSync(resolve(here, "../../agents/main.yaml"), "utf8")) as {
         systemPromptPrefix: string;

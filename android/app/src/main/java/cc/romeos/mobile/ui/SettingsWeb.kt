@@ -16,7 +16,6 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -48,12 +47,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import cc.romeos.mobile.BuildConfig
 import cc.romeos.mobile.R
+import cc.romeos.mobile.apps.InstancePages
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.settings.SettingsWebSupport
 import java.io.ByteArrayInputStream
 import java.util.UUID
 import kotlin.coroutines.resume
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -102,7 +101,6 @@ internal class SettingsWeb(
     private var openedAt = 0L
     private var mode = "direct"
     private var recovered = false
-    private var wroteCookie = false
     private var readiness: Job? = null
     private var expiration: Job? = null
     private var dismissing = false
@@ -284,9 +282,6 @@ internal class SettingsWeb(
     private fun destroy() {
         cancelDismissal()
         dropView()
-        if (wroteCookie) {
-            WebStorage.getInstance().deleteOrigin(origin.toString().trimEnd('/'))
-        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -301,7 +296,7 @@ internal class SettingsWeb(
             allowFileAccess = false
             allowContentAccess = false
             setSupportMultipleWindows(true)
-            userAgentString = "$userAgentString RomeAndroid/${BuildConfig.VERSION_NAME} RomeSettings/1"
+            userAgentString = InstancePages.userAgent(userAgentString, BuildConfig.VERSION_NAME) + " RomeSettings/1"
         }
         web.webViewClient = Client()
         web.webChromeClient = PopupClient()
@@ -345,10 +340,8 @@ internal class SettingsWeb(
         if (web != null) {
             if (!rendererExited) web.stopLoading()
             (web.parent as? ViewGroup)?.removeView(web)
+            // An open app's page shares this cookie, so it stays until the Rome closes ([AppWebView.forgetSession]).
             web.destroy()
-            if (wroteCookie) {
-                CookieManager.getInstance().setCookie(origin.toString(), cookie("", "; Max-Age=0"))
-            }
         }
     }
 
@@ -367,14 +360,13 @@ internal class SettingsWeb(
         load(web, url, session.token)
     }
 
-    private fun cookie(token: String, suffix: String = ""): String {
+    private fun cookie(token: String): String {
         val secure = if (origin.isHttps) "; Secure" else ""
-        return "${session.cookieName}=$token; Path=/; HttpOnly; SameSite=Lax$secure$suffix"
+        return "${session.cookieName}=$token; Path=/; HttpOnly; SameSite=Lax$secure"
     }
 
     private fun load(web: WebView, url: HttpUrl, token: String) {
         if (!session.isOpen.value || token.isEmpty()) { invalidate(web); return }
-        wroteCookie = true
         CookieManager.getInstance().setCookie(origin.toString(), cookie(token)) { accepted ->
             if (view !== web) return@setCookie
             if (accepted && token == session.token) web.loadUrl(url.toString()) else invalidate(web)
@@ -666,22 +658,6 @@ internal class SettingsWeb(
         /** The Dashboard keeps the navigation ID through its canonical redirects. */
         internal fun matchesReadyRoute(expected: String, actual: String, navigationId: String?, readyId: String): Boolean =
             if (navigationId == null) actual == expected else readyId == navigationId
-
-        /** Sign-out can happen before the Chat shell that wrote the cookie is recreated. */
-        internal suspend fun forgetAccount() {
-            try {
-                WebStorage.getInstance().deleteAllData()
-                suspendCancellableCoroutine<Unit> { continuation ->
-                    CookieManager.getInstance().removeAllCookies {
-                        if (continuation.isActive) continuation.resume(Unit)
-                    }
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: RuntimeException) {
-                Log.w(TAG, "Could not clear Settings WebView data", error)
-            }
-        }
 
         internal fun settingsUrl(raw: String, origin: HttpUrl): HttpUrl? {
             val url = raw.toHttpUrlOrNull() ?: return null

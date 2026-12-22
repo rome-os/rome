@@ -9,7 +9,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
@@ -180,7 +182,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val opening = app.preview.collectAsStateWithLifecycle().value === workspace
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val store by workspace.current.collectAsStateWithLifecycle()
-    val task by workspace.task.collectAsStateWithLifecycle()
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
     val agentPage by workspace.agentPage.collectAsStateWithLifecycle()
     val search by workspace.search.collectAsStateWithLifecycle()
@@ -189,8 +190,18 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val taskList by workspace.tasks.collectAsStateWithLifecycle()
     val taskLinks by workspace.taskLinks.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
+    val pages by workspace.pages.collectAsStateWithLifecycle()
+    val appsPage = Screen.Apps in pages
     val notices = remember { SnackbarHostState() }
-    val links = rememberChatLinks(workspace.api, notices, workspace::openTask) { settingsWeb?.open(it) == true }
+    // Settings links use the prepared page when there is one; other pages of the Rome open in the app's web view.
+    val links = rememberChatLinks(workspace.api, notices, workspace::openTask, workspace::openLinkedApp) { url ->
+        if (settingsWeb?.open(url) != true) workspace.openPage(url)
+    }
+    // The web views of the pages open full screen; a page's view outlives its screen while its app's chat covers it.
+    val context = LocalContext.current
+    val webs = remember(workspace, context) { AppWebs(context, workspace) }
+    DisposableEffect(webs) { onDispose { webs.releaseAll() } }
+    LaunchedEffect(webs, pages) { webs.sweep() }
     val fold = LocalFold.current
     val wide = fold != null || LocalWide.current
     val drawer = remember(wide) { AnchoredDraggableState(DrawerValue.Closed) }
@@ -224,7 +235,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
         ChatDrawer(
             workspace = workspace,
             actions = actions,
-            currentId = store?.sessionId.takeIf { search == null },
+            currentId = store?.sessionId.takeIf { search == null && !appsPage },
             onOpen = { id ->
                 workspace.open(id)
                 closeDrawer()
@@ -244,6 +255,11 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                 closeDrawer()
             },
             romeUpdate = app.romeUpdate,
+            onApps = {
+                workspace.openApps()
+                closeDrawer()
+            },
+            appsSelected = pages.lastOrNull() == Screen.Apps,
         )
     }
     // How far the pinned list has slid in: the page gives up that much of its width.
@@ -253,7 +269,8 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     // places, so a window resized across the two keeps the open page and its state.
     RevealDrawer(
         state = drawer,
-        gesturesEnabled = !wide && task == null && agentPage == null,
+        // The drawer opens by a swipe over the drawer's own pages only, not over what they opened.
+        gesturesEnabled = !wide && agentPage == null && pages.all { it == Screen.Apps },
         drawerContent = { if (!wide) chatList() },
     ) { drawerVisible ->
         val listWidth = if (wide) Layout.ListWidth * reveal.coerceIn(0f, 1f) else 0.dp
@@ -275,7 +292,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                 // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
                 // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
                 CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
-                    val screens = Screen.stack(store, agentPage = agentPage != null, task = task, search = search)
+                    val screens = Screen.stack(store, agentPage = agentPage != null, search = search, pages = pages)
                     // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
                     if (screens.isNotEmpty()) SharedTransitionLayout {
                         CompositionLocalProvider(LocalAgentZoom provides this) {
@@ -285,6 +302,10 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                 modifier = Modifier.clipToBounds(),
                                 sharedTransitionScope = this,
                                 onBack = workspace::back,
+                                // Every screen names its own; nothing falls back to Navigation 3's cross-fade (ScreenMotion).
+                                transitionSpec = { ScreenMotion.none },
+                                popTransitionSpec = { ScreenMotion.none },
+                                predictivePopTransitionSpec = { ScreenMotion.none },
                                 entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
                                 entryProvider = entryProvider {
                                     entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
@@ -324,7 +345,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                 RomeUpdatedNotice(
                                                     updater = app.romeUpdate,
                                                     agentName = agentName,
-                                                    visible = task == null && agentPage == null && search == null && chatSettings == null &&
+                                                    visible = pages.isEmpty() && agentPage == null && search == null && chatSettings == null &&
                                                         appSettings.isEmpty() && !webSettingsShown && !drawerVisible && game == null,
                                                 )
                                             },
@@ -347,7 +368,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         val onGame: (String) -> Unit = { name -> app.openGame(StackGameLaunch(backTo = name)) }
                                         store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab, onGame) } } ?: AgentPage(workspace, tab, onGame)
                                     }
-                                    entry<Screen.Search>(metadata = ScreenMotion.page) { (open) ->
+                                    entry<Screen.Search>(metadata = ScreenMotion.drawerPage) { (open) ->
                                         SearchPage(
                                             search = open,
                                             drawerVisible = drawerVisible,
@@ -355,6 +376,35 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             onMenu = onMenu,
                                             menuDot = !listOpen && TopicList.hasUnread(chats, besides = null),
                                             onOpen = workspace::openSearchHit,
+                                        )
+                                    }
+                                    entry<Screen.Apps>(metadata = ScreenMotion.drawerPage) {
+                                        AppsPage(
+                                            workspace = workspace,
+                                            onMenu = onMenu,
+                                            menuDot = !listOpen && TopicList.hasUnread(chats, besides = null),
+                                        )
+                                    }
+                                    entry<Screen.Web>(metadata = ScreenMotion.page) { (page) ->
+                                        DisposableEffect(page) {
+                                            webs.shown(page, true)
+                                            onDispose { webs.shown(page, false) }
+                                        }
+                                        AppWebScreen(workspace, webs.of(page))
+                                    }
+                                    entry<Screen.AppChat>(metadata = ScreenMotion.page) { (chat, opened) ->
+                                        ChatScreen(
+                                            store = chat,
+                                            workspace = workspace,
+                                            title = {
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    AppIcon(workspace, opened.id, opened.name, 26.dp)
+                                                    Text(opened.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            },
+                                            navigation = {
+                                                IconButton(onClick = workspace::back) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                                            },
                                         )
                                     }
                                     entry<Screen.Task>(metadata = ScreenMotion.page) { (openTask) ->
@@ -369,7 +419,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             workspace = workspace,
                                             title = { Text(name ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             navigation = {
-                                                IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                                                IconButton(onClick = workspace::back) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
                                             },
                                         )
                                     }
@@ -746,10 +796,10 @@ private fun TranscriptRowView(
     showsHint: Boolean = true,
 ) {
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    // The chat's page on the dashboard, signed in, full screen.
     fun openOnWeb() {
         val main = workspace.chats.value.any { it.main && it.id == store.sessionId }
-        openInTab(context, approvalPage(workspace.api.originUrl, store.sessionId, main))
+        workspace.openPage(approvalPage(workspace.api.originUrl, store.sessionId, main))
     }
     val card = if (inLayer) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
     when (row) {
@@ -775,12 +825,12 @@ private fun TranscriptRowView(
         is TranscriptRow.ProviderOutage -> ProviderOutageNotice(row.part)
         // An archived chat reads only: no Back to default.
         is TranscriptRow.PinnedHint -> if (showsHint) PinnedHintLine(row.hint, store, workspace)
-        is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web))
+        is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), onOpen = ::openOnWeb)
         is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store, ::openOnWeb) }
         is TranscriptRow.Widget -> Box(card) { WidgetRow(row, store) }
-        is TranscriptRow.RoutineDraft -> Box(card) { RoutineDraftCard(row.part, store, workspace.api) }
+        is TranscriptRow.RoutineDraft -> Box(card) { RoutineDraftCard(row.part, store, workspace.api, onOpenPage = workspace::openPage) }
         is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)
         TranscriptRow.UnreadDivider -> UnreadDividerLine()
     }

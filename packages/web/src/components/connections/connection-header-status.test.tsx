@@ -167,4 +167,26 @@ describe("a setting the account needs", () => {
     );
     expect(screen.getByRole("status", { name: "Rome checks this again by itself" })).toBeTruthy();
   });
+
+  it("names the pages shared with Notion: the first few and how many more", () => {
+    const notion = (pages: { titles: string[]; count: number; more: boolean }) =>
+      render(<ConnectionHeaderStatus status={{ state: "working" }} notionPages={pages} />);
+    notion({ titles: ["Roadmap", "", "Tasks"], count: 5, more: false });
+    expect(screen.getByText("Pages: Roadmap, Untitled, Tasks, and 2 more")).toBeTruthy();
+    cleanup();
+    notion({ titles: ["Roadmap"], count: 1, more: false });
+    expect(screen.getByText("Pages: Roadmap")).toBeTruthy();
+    cleanup();
+    notion({ titles: ["Roadmap", "Tasks", "Notes"], count: 9, more: true });
+    expect(screen.getByText("Pages: Roadmap, Tasks, Notes, and more")).toBeTruthy();
+    cleanup();
+    notion({ titles: [], count: 0, more: false });
+    expect(screen.getByText("Rome found no shared pages")).toBeTruthy();
+  });
+
+  it("shows only the status when Notion did not list the pages", () => {
+    render(<ConnectionHeaderStatus status={{ state: "working" }} />);
+    expect(screen.queryByText(/Pages:|no shared pages/)).toBeNull();
+    expect(screen.getByText("Working")).toBeTruthy();
+  });
 });

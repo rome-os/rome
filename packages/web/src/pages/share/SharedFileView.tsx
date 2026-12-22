@@ -1,7 +1,11 @@
 import type { SharedFilePayload } from "@rome/api-types/shares";
 import { Download, FileText } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { CardBoundary } from "@/components/chat/entries/widget-ui/CardBoundary";
+import Markdown from "@/components/markdown";
 import { Button } from "@/components/ui/button";
+import { getTextPreviewKind } from "@/lib/file-preview";
 import { ShareHeader } from "./ShareBranding";
 
 /** `bytes` in the largest unit that keeps it at least 1, in the page's language. */
@@ -21,11 +25,69 @@ function sizeLabel(bytes: number, locale: string): string {
   }).format(value);
 }
 
-/**
- * A file link's page: the file's name, size and a download, with a picture, a
- * PDF, a video or audio file shown in the page. Nothing else draws, so
- * nothing in the file runs. docs/domains/chats.md#share-link
- */
+// Markdown builds a tree of elements. Larger documents stay a single text node.
+const MAX_MARKDOWN_BYTES = 128 * 1024;
+const MAX_TEXT_BYTES = 1024 * 1024;
+
+async function readText(contentUrl: string, signal: AbortSignal) {
+  // The owner can replace the copy after the page reads its size. Ask for
+  // one byte past the limit so a larger replacement never looks complete.
+  const response = await fetch(contentUrl, {
+    signal,
+    mode: "same-origin",
+    redirect: "error",
+    cache: "no-store",
+    headers: { Range: `bytes=0-${MAX_TEXT_BYTES}` },
+  });
+  if (!response.ok) return null;
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength > MAX_TEXT_BYTES) return null;
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  return text.includes("\0") ? null : { text, size: bytes.byteLength };
+}
+
+function TextPreview({ payload, fallback }: { payload: SharedFilePayload; fallback: ReactNode }) {
+  const { t } = useTranslation("chat");
+  const { contentUrl, file } = payload;
+  const [result, setResult] = useState<Awaited<ReturnType<typeof readText>>>();
+  useEffect(() => {
+    const controller = new AbortController();
+    readText(contentUrl, controller.signal)
+      .catch(() => null)
+      .then((value) => {
+        if (!controller.signal.aborted) setResult(value);
+      });
+    return () => controller.abort();
+  }, [contentUrl]);
+
+  if (result === undefined)
+    return (
+      <p role="status" className="text-ui text-muted-foreground">
+        {t("share.loading")}
+      </p>
+    );
+  if (!result) return fallback;
+  const formatted =
+    result.size <= MAX_MARKDOWN_BYTES &&
+    getTextPreviewKind(file.name, file.mimeType) === "markdown";
+  const source = (
+    <pre className="whitespace-pre-wrap wrap-anywhere font-mono text-ui">{result.text}</pre>
+  );
+  return (
+    <div className="overflow-x-auto rounded-12 border border-border bg-surface p-4 text-foreground shadow-1 sm:p-6">
+      {formatted ? (
+        <CardBoundary fallback={source}>
+          <Markdown inert complete>
+            {result.text}
+          </Markdown>
+        </CardBoundary>
+      ) : (
+        source
+      )}
+    </div>
+  );
+}
+
 export function SharedFileView({ payload }: { payload: SharedFilePayload }) {
   const { t, i18n } = useTranslation("chat");
   const { file, contentUrl } = payload;
@@ -38,7 +100,9 @@ export function SharedFileView({ payload }: { payload: SharedFilePayload }) {
       <p className="text-ui text-muted-foreground">{t("share.fileDownloadOnly")}</p>
     </div>
   );
-  if (file.fileKind === "image") {
+  if (file.fileKind === "text" && file.size <= MAX_TEXT_BYTES) {
+    preview = <TextPreview key={contentUrl} payload={payload} fallback={preview} />;
+  } else if (file.fileKind === "image") {
     preview = (
       <img
         src={contentUrl}

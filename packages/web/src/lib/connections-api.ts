@@ -99,6 +99,17 @@ export interface GithubAppInstallAccount {
   newPermissions?: string[] | null;
 }
 
+/** The pages shared with a Notion connection. */
+export interface NotionPages {
+  /** The most recently edited shared pages' titles, the first few; "" for an
+   *  untitled one. */
+  titles: string[];
+  /** How many shared pages Rome found. */
+  count: number;
+  /** Notion lists more than Rome read, so there may be more than `count`. */
+  more: boolean;
+}
+
 export interface ApiConnection extends ConnectionAccountFields {
   /** Ledger connection id, or null for an offerable placeholder — a registered
    *  service the guardian has never connected. */
@@ -132,6 +143,9 @@ export interface ApiConnection extends ConnectionAccountFields {
   chatRuleDefaults?: ChatSettings | null;
   /** Rome's GitHub App only. Absent for every other kind. */
   install?: GithubAppInstall;
+  /** A working Notion connection only: the pages shared with it. Absent
+   *  when Notion did not list them, and from a core that predates it. */
+  notionPages?: NotionPages;
   /** How the connection stands and the step that fixes it, as core answers
    *  it. Null for a placeholder, and for a connection a disconnect kept with
    *  no access. */

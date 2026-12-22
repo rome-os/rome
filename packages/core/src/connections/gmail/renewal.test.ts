@@ -1,11 +1,11 @@
 import { afterEach, expect, it, rs } from "@rstest/core";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { createTestDb } from "../../test/db.js";
-import { RenewalUnavailable } from "../errors.js";
 import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
-import { GMAIL_READ_ACTION, registerGmailActions } from "./actions.js";
+import { GMAIL_READ_ACTION, GMAIL_TOOLS } from "./actions.js";
+import { registerConnectionTools } from "../tool.js";
 
 rs.mock("../oauth/provider-token-files.js", () => ({
   syncProviderTokenFile: rs.fn(),
@@ -29,7 +29,7 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
     });
     let offline = true;
     const refresh = rs.fn(async () => {
-      if (offline) throw new RenewalUnavailable("Test Cloud outage");
+      if (offline) throw new Error("Test Cloud outage");
       return {
         material: { accessToken: "test-renewed", refreshToken: "test-stable" },
         expiresAt: new Date(Date.now() + 3600_000),
@@ -66,7 +66,7 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       .mockResolvedValue(Response.json({ emailAddress: "guardian@example.com" }));
     rs.stubGlobal("fetch", fetch);
     const actions = new ActionRegistryImpl();
-    registerGmailActions(actions, registry);
+    registerConnectionTools(actions, GMAIL_TOOLS, registry);
     const read = actions.get(GMAIL_READ_ACTION)!;
     expect(await read.execute({ path: "/gmail/v1/users/me/profile" })).toMatchObject({
       status: "error",

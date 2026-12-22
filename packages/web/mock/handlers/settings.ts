@@ -281,7 +281,7 @@ const defaultProviderState = (): DefaultProviderState => {
     romeCreditsUsable,
     autoModel:
       defaultProvider === "anthropic"
-        ? "claude-opus-5-5[1m]"
+        ? "claude-opus-5-6[1m]"
         : defaultProvider === null
           ? null
           : "gpt-6.3-astra",

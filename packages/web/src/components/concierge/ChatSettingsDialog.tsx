@@ -36,7 +36,7 @@ import {
   updateSessionModel,
 } from "@/lib/chat-api";
 import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu";
-import { shownSelection } from "@/components/chat/use-session-identity";
+import { autoRowModel, shownSelection } from "@/components/chat/use-session-identity";
 import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
 import { deviceFolderName } from "@/lib/device-folder";
 import { emitSessionsChanged } from "@/lib/session-events";
@@ -142,8 +142,8 @@ export function ChatSettingsDialog({
   const modelReadRef = useRef<string | null>(null);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const signedIn = useSignedInProviders();
-  // The chat's model as read, and the model its next turn runs, which Auto names.
-  const [readModel, setReadModel] = useState<{ value: string; nextModel?: string | null }>();
+  // The model the chat runs on Auto, as read, which Auto's row names.
+  const [readModel, setReadModel] = useState<{ autoModel?: string | null }>();
   const autoModelName = useAutoModelName(readModel);
   const readRef = useRef<Read>({ name: "", folders: [], notes: "" });
   const [error, setError] = useState<string | null>(null);
@@ -176,11 +176,7 @@ export function ChatSettingsDialog({
         const picked = shownSelection(session) ?? DEFAULT_LARGE_MODEL_SELECTION;
         modelReadRef.current = picked;
         setModel(picked);
-        // A chat held on a provider shows Auto too: its Auto names none.
-        setReadModel({
-          value: picked,
-          nextModel: session?.followsDefault === false ? null : session?.nextModel,
-        });
+        setReadModel({ autoModel: autoRowModel(session) });
       })
       .catch(() => {});
     getChatSettings(chatId)

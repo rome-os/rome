@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import { Octokit } from "@octokit/rest";
+import type { Octokit } from "@octokit/rest";
 import {
   createAppLogger,
   defineAction,
@@ -10,12 +10,11 @@ import {
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
 
-import { readGithubOAuthToken } from "../../api/github-proxy.js";
+import { githubConnectionError, githubOctokit } from "../../api/github-core.js";
 import { resolveInstanceWebhookUrl } from "../../api/github-webhook.js";
 import { resolveRelayDepositUrl } from "../../api/relay-webhook.js";
 import { SettingsStore } from "../../api/settings-store.js";
 import { buildTopic } from "../../api/topic.js";
-import { romeManagedNotConnected } from "../../shared.js";
 import { withGithubHookLock } from "../github-hook-lock.js";
 import {
   createGithubHookClient,
@@ -158,7 +157,7 @@ export async function subscribeGithubWebhook(
   };
 }
 
-/** What every GitHub hook call needs: the guardian's token and where Rome's
+/** What every GitHub hook call needs: a client core sends for and where Rome's
  * hooks deliver. Read-only. */
 export interface GithubHookSetup {
   octokit: Octokit;
@@ -170,18 +169,12 @@ export interface GithubHookSetup {
 export async function resolveGithubHookSetup(
   deps: AppActionRuntimeDeps,
 ): Promise<{ ok: true; setup: GithubHookSetup } | { ok: false; error: string }> {
-  // GitHub is Rome-managed (Rome Cloud OAuth), with no Composio involvement —
-  // we register the hook with the guardian's own OAuth token and verify
-  // deliveries ourselves. No `connector:connector_connect`.
-  const token = await readGithubOAuthToken();
-  if (!token)
-    return { ok: false, error: romeManagedNotConnected("github", "github_not_connected") };
   const relayDepositUrl = await resolveRelayDepositUrl(deps.appContext.repositories.settings);
   if (!relayDepositUrl) return { ok: false, error: MISSING_RELAY_ERROR };
   return {
     ok: true,
     setup: {
-      octokit: new Octokit({ auth: token }),
+      octokit: githubOctokit(deps.appContext),
       relayDepositUrl,
       legacyInstanceUrl: resolveInstanceWebhookUrl(),
     },
@@ -266,6 +259,8 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
           },
         };
       } catch (err) {
+        const notConnected = githubConnectionError(err);
+        if (notConnected) return { status: "error", error: notConnected };
         const message = err instanceof Error ? err.message : String(err);
         log.error("github webhook subscribe failed", { target: repo ?? org, error: message });
         return { status: "error", error: `GitHub webhook subscribe failed: ${message}` };

@@ -32,6 +32,7 @@ export interface ScenarioRun {
   load?: { before: number; after: number };
   /** The scenario's own figures, such as answer lengths. */
   measures?: Record<string, number | null>;
+  evidence?: unknown;
   verdict: Verdict | null;
   transcript: string[];
   /** Where a delegated task's time went; absent for the other scenarios. */
@@ -61,11 +62,13 @@ const guardianTurns = (runs: ScenarioRun[]) =>
 
 export function configRow(runs: ScenarioRun[]): string {
   const guardian = guardianTurns(runs);
-  const system = runs.flatMap((r) => r.turns.filter((t) => t.trigger === "system"));
+  const system = runs.flatMap((r) =>
+    r.row === "checks" ? [] : r.turns.filter((t) => t.trigger === "system"),
+  );
   const cold = guardian.filter((t) => t.session === "cold");
   const warm = guardian.filter((t) => t.session === "warm");
   const scores = runs.flatMap((r) => (r.verdict ? [r.verdict.score] : []));
-  const passed = runs.filter((r) => r.notes.length === 0).length;
+  const passed = runs.filter((r) => failureNotes(r).length === 0).length;
   const cells = [
     runs[0]?.config ?? "",
     String(runs.length),
@@ -120,6 +123,10 @@ const RULE_KINDS = [
 ] as const;
 
 const isRuleNote = (note: string) => RULE_KINDS.some(([prefix]) => note.startsWith(prefix));
+
+function failureNotes(run: ScenarioRun) {
+  return run.row === "checks" ? run.notes.filter((n) => !isRuleNote(n)) : run.notes;
+}
 
 /** Rows answered in the owner's own turn, whose first say is the latency the owner feels. */
 const INLINE_ROWS = new Set([
@@ -225,15 +232,22 @@ function measuresTable(runs: ScenarioRun[]): string[] {
 }
 
 export function baselineMarkdown(runs: ScenarioRun[]): string {
+  const ordinary = runs.filter((r) => r.row !== "checks");
   const out = [
     "# Concierge baseline",
     "",
     "Guardian turns only, unless the column names a relay, and without the setup messages that preload a chat. Times from the owner's send. Runs are scenario plays; p95 over few runs is the max.",
     "",
-    ...overview(runs),
+    ...(ordinary.length < runs.length
+      ? [
+          "The overview excludes follow-up scenarios, as does the cost summary. Their own tables show costs and count actions only, not answer accuracy.",
+          "",
+        ]
+      : []),
+    ...(ordinary.length ? overview(ordinary) : []),
     ...costOverview(runs),
     ...ruleNotes(runs),
-    ...cardUse(runs),
+    ...cardUse(ordinary),
   ];
   const scenarios = [...new Set(runs.map((r) => r.id))];
   for (const id of scenarios) {
@@ -260,16 +274,21 @@ export function baselineMarkdown(runs: ScenarioRun[]): string {
         `⚠️ This scenario changed between runs (versions ${versions.join(", ")}): compare rows of one version only.`,
       );
     }
+    if (ofScenario.some((r) => r.row === "checks"))
+      out.push(
+        "",
+        "Action checks only. Compare the promised time, the query results and the replies with the saved schedule and readings before counting a useful follow-up.",
+      );
     const measured = ofScenario.filter((r) => r.measures);
     if (measured.length) out.push("", ...measuresTable(measured));
     const paths = ofScenario.filter((r) => r.taskPath);
     if (paths.length) out.push("", ...taskPathTable(paths));
     const costed = ofScenario.filter((r) => r.cost);
     if (costed.length) out.push("", ...costTable(costed));
-    const failed = ofScenario.filter((r) => r.notes.length);
+    const failed = ofScenario.filter((r) => failureNotes(r).length);
     if (failed.length) {
       out.push("", "Failed checks:");
-      for (const r of failed) out.push(`- ${r.config} r${r.run}: ${r.notes.join("; ")}`);
+      for (const r of failed) out.push(`- ${r.config} r${r.run}: ${failureNotes(r).join("; ")}`);
     }
     const low = ofScenario.filter((r) => r.verdict && r.verdict.score <= 3);
     if (low.length) {
@@ -437,7 +456,7 @@ function relayWaits(runs: ScenarioRun[]): string[] {
  * tokens and dollars by kind. docs/concierge-eval.md#cost-per-play
  */
 export function costOverview(runs: ScenarioRun[]): string[] {
-  const costed = runs.filter((r) => r.cost);
+  const costed = runs.filter((r) => r.cost && r.row !== "checks");
   if (!costed.length) return [];
   const head = [
     "Config",

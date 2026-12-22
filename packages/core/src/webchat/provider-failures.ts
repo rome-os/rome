@@ -36,6 +36,7 @@ import {
   type DefaultProvider,
   type DefaultProviders,
   type ModelAccounts,
+  type ModelPreview,
   type ModelResolutionErrorPayload,
   type ModelSelectionId,
   type ProviderFailureReason,
@@ -43,7 +44,7 @@ import {
 import type { SessionActor } from "../access/session-actor.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
-import type { ChatProviders } from "./chat-providers.js";
+import { selectionOfModel, type ChatProviders } from "./chat-providers.js";
 import { type ConciergeOwner, conciergeOwnerOf, GUARDIAN_OWNER } from "./owner.js";
 import { isConciergeChat, TASK_CHAT_TRIGGER_KIND } from "./privacy.js";
 import type { WebChatRepository } from "./repository.js";
@@ -141,6 +142,7 @@ export type ProviderSwitch =
   | { kind: "model"; selection: string };
 
 export interface ProviderFailuresDeps {
+  models: ModelPreview;
   /** `refresh`, when given, reads a provider's account again, as for a reset time a card lacks. */
   accounts: Pick<ModelAccounts, "read" | "onChanged"> & Partial<Pick<ModelAccounts, "refresh">>;
   defaults: Pick<DefaultProviders, "current" | "signedIn" | "choose">;
@@ -184,8 +186,12 @@ export interface ProviderFailuresDeps {
    * account even while Rome credits are the default. Absent, none is.
    */
   held?: (chatId: string) => boolean;
-  /** Who a recovery turn acts for: the chat's owner. Absent, no one. */
-  actorOf?: (chatId: string) => Promise<SessionActor | undefined>;
+  /** Who a recovery turn acts for: whom the failed turn did, else the
+   *  chat's owner. Absent, no one. */
+  actorOf?: (chatId: string, failedTurn?: string) => Promise<SessionActor | undefined>;
+  /** Whether the failed turn held several people's input, so the recovery's
+   *  commits name no one person. Absent, it did not. */
+  severalPeopleOf?: (chatId: string, failedTurn: string) => boolean;
   /** Tells a live session of the chat the model its next turn runs. */
   selectModel?: (chatId: string, agentName: string, selection: string | null) => void;
   /** An agent's canonical id ("core:main") for the name a chat uses ("main"). */
@@ -494,7 +500,8 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       await decided?.(false);
       return;
     }
-    const actor = await deps.actorOf?.(chatId).catch(() => undefined);
+    const actor = await deps.actorOf?.(chatId, failedTurn).catch(() => undefined);
+    const severalPeople = failedTurn ? deps.severalPeopleOf?.(chatId, failedTurn) === true : false;
     await deps.runner.runAndReport(
       {
         agentName,
@@ -506,6 +513,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       {
         inputLabel: "Provider recovery",
         ...(actor ? { actor } : {}),
+        ...(severalPeople ? { severalPeople: true as const } : {}),
         // At the tier of the turn it carries on (docs/design/access.md).
         tierSource: { continues: failedTurn ?? null },
         ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),
@@ -575,14 +583,14 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
   };
 
   /**
-   * The model a switch to each of `providers` runs the chat on, for its
-   * button, as `moveChat` moves this chat alone. A provider whose model is
-   * not known yet is left out.
+   * A provider whose model is unknown gets a button without a model name.
+   * One that cannot run the chosen model or any stand-in gets no button.
    */
-  const switchModels = async (
+  const switchOptions = async (
     chat: { id: string; largeModelSelection: string | null; largeModelSelectionBy?: string | null },
     providers: DefaultModelProvider[],
   ) => {
+    const ways: DefaultModelProvider[] = [];
     const models: Partial<Record<AccountedProviderId, string>> = {};
     for (const provider of providers) {
       if (provider === "rome_credits") continue;
@@ -590,9 +598,21 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         ownerPicked(chat) && isModelSelectionId(chat.largeModelSelection)
           ? ownersPickOn(chat.largeModelSelection, provider)
           : await deps.chats.keptOn(chat.id, provider).catch(() => null);
-      if (selection) models[provider] = MODEL_SELECTIONS[selection].model;
+      if (!selection) {
+        ways.push(provider);
+        continue;
+      }
+      const { model } = MODEL_SELECTIONS[selection];
+      if (provider === "anthropic") {
+        const run = await deps.models
+          .preview({ kind: "exact", providerId: provider, model })
+          .catch(() => null);
+        if (!run) continue;
+        models[provider] = run.model;
+      } else models[provider] = model;
+      ways.push(provider);
     }
-    return models;
+    return { ways, models };
   };
 
   const cardPart = async (
@@ -603,8 +623,10 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     const chat = await deps.webchatRepo.getSession(chatId);
     if (!chat) return null;
     const card = cardKindOf(failed.reason);
-    const ways = card === "model" ? [] : alternatives(failed.provider);
-    const wayModels = await switchModels({ ...chat, id: chatId }, ways);
+    const { ways, models: wayModels } = await switchOptions(
+      { ...chat, id: chatId },
+      card === "model" ? [] : alternatives(failed.provider),
+    );
     const replacement =
       card === "model" && failed.model
         ? sameProviderTarget(deps.accounts.read(), failed.provider, failed.model)
@@ -940,21 +962,22 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     // refreshes the card to name it. Making the provider the default instead
     // lets the chat follow it, on whatever a chat that follows it runs.
     const advertised = card.part.alternativeModels?.[change.provider];
-    if (advertised && !change.makeDefault) {
-      const runs = await switchModels({ ...chat, id: chatId }, [change.provider]);
-      if (runs[change.provider] !== advertised) throw new StaleOption();
-    }
+    const { ways, models } = await switchOptions({ ...chat, id: chatId }, [change.provider]);
+    if (!ways.includes(change.provider)) throw new StaleOption();
+    const current = models[change.provider];
+    if (advertised && !change.makeDefault && current !== advertised) throw new StaleOption();
     if (change.makeDefault) await choose(change.provider, change.moveExisting !== false);
     const provider = providerOfDefault(change.provider);
+    const accepted = current && !change.makeDefault ? selectionOfModel(current, provider) : null;
     if (ownerPicked(chat) && isModelSelectionId(chat.largeModelSelection)) {
       const stored = chat.largeModelSelection;
-      const selection = ownersPickOn(stored, provider);
+      const selection = accepted ?? ownersPickOn(stored, provider);
       // Still the owner's, in one transition with its hold, so its subagents follow.
       if (selection !== stored) await deps.chats.pick(chatId, selection);
       return;
     }
     if (change.makeDefault) await deps.chats.follow(chatId);
-    else await deps.chats.keep(chatId, provider);
+    else await deps.chats.keep(chatId, provider, accepted);
   };
 
   const switchResolution = (change: ProviderSwitch, continued: boolean) =>

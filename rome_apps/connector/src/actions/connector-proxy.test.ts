@@ -1,31 +1,10 @@
 import type { ActionConfig, AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
-import * as shopifyProxyModule from "../api/shopify-proxy.js" with { rstest: "importActual" };
 
 // Composio is reached through core's `core:composio` action; fake its proxy op
 // so the response mapping can be exercised as a black box (given an upstream
 // response, assert the action result).
 const composioProxy = rs.fn();
-
-// GitHub is brokered by Rome's own integration, not Composio — fake the direct
-// GitHub proxy (token read + HTTP call) so its branch is exercised as a black box
-// without a token file on disk or a live GitHub API.
-const readGithubOAuthToken = rs.fn();
-const githubProxyCall = rs.fn();
-rs.mock("../api/github-proxy.js", () => ({
-  readGithubOAuthToken: () => readGithubOAuthToken(),
-  githubProxyCall: (args: unknown) => githubProxyCall(args),
-}));
-
-// Shopify is likewise brokered by Rome's own integration — fake the token read
-// and the HTTP call, keeping the real GraphQL error detection.
-const readShopifyOAuthToken = rs.fn();
-const shopifyProxyCall = rs.fn();
-rs.mock("../api/shopify-proxy.js", () => ({
-  ...shopifyProxyModule,
-  readShopifyOAuthToken: () => readShopifyOAuthToken(),
-  shopifyProxyCall: (args: unknown) => shopifyProxyCall(args),
-}));
 
 const { createAction } = await import("./connector-proxy/index.js");
 
@@ -256,46 +235,39 @@ describe("connector_proxy response mapping", () => {
     expect(result).toMatchObject({ status: "ok", data: { data: { items: [] } } });
   });
 
-  it("routes an unconnected GitHub (no token) to its native connect card", async () => {
-    readGithubOAuthToken.mockResolvedValueOnce(null);
-    const result = await run({ toolkit: "github", path: "/user", method: "GET" });
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/settings/i);
-    expect(result.error).toContain('connect_service tool with {"kind":"github"}');
-    expect(result.error).not.toMatch(/can.t be connected from here/);
-    expect(githubProxyCall).not.toHaveBeenCalled();
+  it("hands a GitHub call to core, and answers as before", async () => {
+    runAction.mockResolvedValueOnce({
+      status: "ok",
+      data: { status: 200, data: { login: "octocat" }, headers: { a: "b" }, connectionId: "c1" },
+    });
+    const result = await run({
+      toolkit: "github",
+      path: "/user",
+      method: "GET",
+      query: { page: 2 },
+    });
+    expect(runAction).toHaveBeenCalledWith("system:call_github", {
+      path: "/user",
+      method: "GET",
+      host: "api.github.com",
+      query: { page: 2 },
+    });
+    expect(result).toEqual({
+      status: "ok",
+      data: { status: 200, data: { login: "octocat" }, headers: { a: "b" } },
+    });
   });
 
-  it("proxies GitHub directly with the OAuth token, bypassing Composio", async () => {
-    readGithubOAuthToken.mockResolvedValueOnce("gho_token");
-    let received: unknown;
-    githubProxyCall.mockImplementation(async (args: unknown) => {
-      received = args;
-      return {
-        status: 200,
-        data: { login: "octocat" },
-        headers: { "x-ratelimit-remaining": "59" },
-      };
-    });
-    const result = await run({ toolkit: "github", path: "/user", method: "GET" });
-    expect(received).toMatchObject({
-      token: "gho_token",
-      endpoint: "https://api.github.com/user",
-      method: "GET",
-    });
-    expect(result).toMatchObject({
-      status: "ok",
-      data: { status: 200, data: { login: "octocat" } },
-    });
+  it("passes on core's word that GitHub is not connected", async () => {
+    const refusal = { status: "error", error: "github_not_connected: connection_required {}" };
+    runAction.mockResolvedValueOnce(refusal);
+    expect(await run({ toolkit: "github", path: "/user", method: "GET" })).toEqual(refusal);
   });
 
   it("fails closed when GitHub rejects the request (non-2xx -> action error)", async () => {
-    readGithubOAuthToken.mockResolvedValueOnce("gho_token");
-    githubProxyCall.mockResolvedValueOnce({
-      status: 404,
-      data: { message: "Not Found" },
-      headers: {},
+    runAction.mockResolvedValueOnce({
+      status: "ok",
+      data: { status: 404, data: { message: "Not Found" }, headers: {} },
     });
     const result = await run({ toolkit: "github", path: "/repos/o/missing", method: "GET" });
     expect(result.status).toBe("error");
@@ -304,9 +276,7 @@ describe("connector_proxy response mapping", () => {
     expect(result.error).toMatch(/Not Found/);
   });
 
-  it("refuses an off-provider host for GitHub before reading the token", async () => {
-    // The host gate runs ahead of the token read, so a credential-exfil host can
-    // never reach the OAuth token regardless of connection state.
+  it("refuses an off-provider host for GitHub before core is asked", async () => {
     const result = await run({
       toolkit: "github",
       host: "evil.example.com",
@@ -316,7 +286,7 @@ describe("connector_proxy response mapping", () => {
     expect(result.status).toBe("error");
     if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
     expect(result.error).toMatch(/Refusing to proxy/);
-    expect(readGithubOAuthToken).not.toHaveBeenCalled();
+    expect(runAction).not.toHaveBeenCalled();
   });
 
   it("routes Slack with no Slack app connected to Settings, not connector_connect", async () => {
@@ -362,115 +332,41 @@ describe("connector_proxy when core refuses the Composio call", () => {
       error: "Composio proxy call failed: Slow down.",
     });
   });
+});
 
-  it("routes an unconnected Shopify (no token) to its native connect card", async () => {
-    readShopifyOAuthToken.mockResolvedValueOnce(null);
-    const result = await run({
-      toolkit: "shopify",
-      path: "/admin/api/2026-10/graphql.json",
-      method: "POST",
+describe("Shopify through core", () => {
+  const input = {
+    toolkit: "shopify",
+    path: "/admin/api/2026-10/graphql.json",
+    method: "POST",
+    body: { query: "{ shop { name } }" },
+  };
+
+  it("hands the call to core and returns its reply in the proxy's shape", async () => {
+    const reply = { status: 200, data: { data: { shop: { name: "Acme" } } }, headers: { a: "b" } };
+    runAction.mockResolvedValueOnce({
+      status: "ok",
+      data: { ...reply, connectionId: "shopify-1" },
     });
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toContain('connect_service tool with {"kind":"shopify"}');
-    expect(result.error).not.toMatch(/can.t be connected from here/);
-    expect(shopifyProxyCall).not.toHaveBeenCalled();
+    expect(await run({ ...input, host: "acme.myshopify.com", query: { a: 1 } })).toEqual({
+      status: "ok",
+      data: reply,
+    });
+    expect(runAction).toHaveBeenCalledWith("system:call_shopify", {
+      path: input.path,
+      method: "POST",
+      body: input.body,
+      host: "acme.myshopify.com",
+      query: { a: 1 },
+    });
+    expect(composioProxy).not.toHaveBeenCalled();
   });
 
-  it("proxies Shopify to the connected store with its token, bypassing Composio", async () => {
-    readShopifyOAuthToken.mockResolvedValueOnce({
-      accessToken: "shpat_live",
-      shop: "acme.myshopify.com",
-    });
-    let received: unknown;
-    shopifyProxyCall.mockImplementation(async (args: unknown) => {
-      received = args;
-      return { status: 200, data: { data: { shop: { name: "Acme" } } }, headers: {} };
-    });
-    const result = await run({
-      toolkit: "shopify",
-      path: "/admin/api/2026-10/graphql.json",
-      method: "POST",
-      body: { query: "{ shop { name } }" },
-    });
-    expect(received).toMatchObject({
-      token: { accessToken: "shpat_live" },
-      endpoint: "https://acme.myshopify.com/admin/api/2026-10/graphql.json",
-      method: "POST",
-    });
-    expect(result).toMatchObject({ status: "ok", data: { status: 200 } });
-  });
-
-  it("refuses to send a store's token to a different store", async () => {
-    readShopifyOAuthToken.mockResolvedValueOnce({
-      accessToken: "shpat_live",
-      shop: "acme.myshopify.com",
-    });
-    const result = await run({
-      toolkit: "shopify",
-      host: "other.myshopify.com",
-      path: "/admin/api/2026-10/graphql.json",
-      method: "POST",
-    });
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/acme\.myshopify\.com/);
-    expect(shopifyProxyCall).not.toHaveBeenCalled();
-  });
-
-  it("refuses an off-provider host for Shopify before sending the token", async () => {
-    readShopifyOAuthToken.mockResolvedValueOnce({
-      accessToken: "shpat_live",
-      shop: "acme.myshopify.com",
-    });
-    const result = await run({
-      toolkit: "shopify",
-      host: "evil.example.com",
-      path: "/admin/api/2026-10/graphql.json",
-      method: "POST",
-    });
-    expect(result.status).toBe("error");
-    expect(shopifyProxyCall).not.toHaveBeenCalled();
-  });
-
-  it("refuses a Shopify REST Admin API call before sending the token", async () => {
-    for (const [path, method] of [
-      ["/admin/api/2026-10/products.json", "GET"],
-      ["/admin/api/2026-10/products/1.json", "PUT"],
-      ["/admin/api/2026-10/graphql.json", "GET"],
-    ] as const) {
-      readShopifyOAuthToken.mockResolvedValueOnce({
-        accessToken: "shpat_live",
-        shop: "acme.myshopify.com",
-      });
-      const result = await run({ toolkit: "shopify", path, method });
-      expect(result.status).toBe("error");
-      if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-      expect(result.error).toMatch(/^Refusing to proxy: /);
-      expect(result.error).toMatch(/GraphQL Admin API/);
-    }
-    expect(shopifyProxyCall).not.toHaveBeenCalled();
-  });
-
-  it("fails closed when Shopify returns GraphQL errors inside a 200", async () => {
-    readShopifyOAuthToken.mockResolvedValueOnce({
-      accessToken: "shpat_live",
-      shop: "acme.myshopify.com",
-    });
-    shopifyProxyCall.mockResolvedValueOnce({
-      status: 200,
-      data: { errors: [{ message: "Access denied for orders field." }] },
-      headers: {},
-    });
-    const result = await run({
-      toolkit: "shopify",
-      path: "/admin/api/2026-10/graphql.json",
-      method: "POST",
-      body: { query: "{ orders(first: 1) { nodes { id } } }" },
-    });
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/Access denied/);
+  it("returns core's error as it is, and never falls back to Composio", async () => {
+    const refusal = { status: "error", error: "shopify_not_connected: connection_required {}" };
+    runAction.mockResolvedValueOnce(refusal);
+    expect(await run(input)).toEqual(refusal);
+    expect(composioProxy).not.toHaveBeenCalled();
   });
 });
 

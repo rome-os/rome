@@ -202,6 +202,7 @@ export function ConnectionsSection({
           service={kind.kind}
           name={kind.name}
           start={kind.connect.start}
+          pageArrow={false}
           onRefresh={refreshInBackground}
           onFlash={onFlash}
         />

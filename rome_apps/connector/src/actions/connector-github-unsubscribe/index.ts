@@ -1,4 +1,3 @@
-import { Octokit } from "@octokit/rest";
 import {
   createAppLogger,
   defineAction,
@@ -9,10 +8,9 @@ import {
 } from "@rome-os/app-runtime";
 
 import { GITHUB_APP_WATCH_ACTION } from "../../watch/adapters/github/app-watch.js";
-import { readGithubOAuthToken } from "../../api/github-proxy.js";
+import { githubConnectionError, githubOctokit } from "../../api/github-core.js";
 import { resolveInstanceWebhookUrl } from "../../api/github-webhook.js";
 import { resolveRelayDepositUrl } from "../../api/relay-webhook.js";
-import { romeManagedNotConnected } from "../../shared.js";
 import { withGithubHookLock } from "../github-hook-lock.js";
 import {
   createGithubHookClient,
@@ -78,21 +76,13 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
           return stopped;
         }
       }
-      const token = await readGithubOAuthToken();
-      if (!token) {
-        return {
-          status: "error",
-          error: romeManagedNotConnected("github", "github_not_connected"),
-        };
-      }
-
       const relayDepositUrl = await resolveRelayDepositUrl(deps.appContext.repositories.settings);
       const legacyInstanceUrl = resolveInstanceWebhookUrl();
       const urls = [relayDepositUrl, legacyInstanceUrl].filter((url): url is string =>
         Boolean(url),
       );
 
-      const octokit = new Octokit({ auth: token });
+      const octokit = githubOctokit(deps.appContext);
       try {
         // List every hook, then keep only exact URL matches for Rome's relay or
         // legacy direct URL — never touch a hook the guardian added by hand or
@@ -116,6 +106,8 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
           },
         };
       } catch (err) {
+        const notConnected = githubConnectionError(err);
+        if (notConnected) return { status: "error", error: notConnected };
         const message = err instanceof Error ? err.message : String(err);
         log.error("github webhook unsubscribe failed", { target: repo ?? org, error: message });
         return { status: "error", error: `GitHub webhook unsubscribe failed: ${message}` };

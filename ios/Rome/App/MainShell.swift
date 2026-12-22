@@ -962,7 +962,9 @@ struct MainShell: View {
                     case .syncHistory(let source):
                         SyncHistoryScreen(source: source)
                     case .aiModel:
-                        AIModelScreen(store: workspace.aiModel, backend: workspace.backend)
+                        if workspace.canManageAITools {
+                            AIModelScreen(store: workspace.aiModel, backend: workspace.backend)
+                        }
                     case .sharedLinks:
                         SharedLinksScreen(store: workspace.sharedLinks)
                     case .aiData:

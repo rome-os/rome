@@ -536,11 +536,32 @@ data class InstalledApp(
     val displayName: String? = null,
     /** `/api/apps/<id>/icon` when the app has one. */
     val iconUrl: String? = null,
+    /** The installed version: a new one may bring a new icon, and an upgrade is offered against it. */
+    val version: String? = null,
     /** `/full/apps/<id>`, set only when the app is running and has a page. */
     val fullHref: String? = null,
+    /** `local` (made here), `appstore` (installed) or `builtin` (ships with Rome). */
+    val origin: String? = null,
     val hideInLauncher: Boolean? = null,
     /** The app shows on the launcher. An older server leaves it out, and the app works it out from `hideInLauncher`. */
     val isInLauncher: Boolean? = null,
+    // The rest is what the app's menu reads (`AppAction.menu`), as the web's app menu does. An
+    // older server may leave any of it out: the entry it gates stays hidden.
+    /** `installed`, `installing`, `failed` and the like. */
+    val phase: String? = null,
+    val isEnabled: Boolean? = null,
+    val canToggle: Boolean? = null,
+    val canUninstall: Boolean? = null,
+    val canPublish: Boolean? = null,
+    val canManagePublicAccess: Boolean? = null,
+    /** The app ships its source, so it can be remixed. */
+    val includeSource: Boolean? = null,
+    val hasFrontend: Boolean? = null,
+    /** `/apps/<id>`, the app's page inside the dashboard. */
+    val href: String? = null,
+    /** Whether the menu offers Remix and Pin. An older server leaves them out, and the app works them out itself (`AppAction`). */
+    val canRemix: Boolean? = null,
+    val canPin: Boolean? = null,
 ) {
     val name: String get() = displayName ?: id
 
@@ -550,6 +571,27 @@ data class InstalledApp(
 
 @Serializable
 data class AppList(val apps: List<InstalledApp> = emptyList())
+
+/** One app of `GET /apps/updates`: a newer release it can be upgraded to. */
+@Serializable
+data class AppUpgrade(
+    val appId: String,
+    /** The installed version this was worked out against: once the app's version differs, it is stale and never offered. */
+    val currentVersion: String,
+    val availableVersion: String,
+    /** What `POST /apps` takes back to upgrade, as the server wrote it. */
+    val targetSource: kotlinx.serialization.json.JsonElement,
+)
+
+@Serializable
+data class AppUpgrades(val upgradable: List<AppUpgrade> = emptyList())
+
+/** `GET /sidebar`: the dashboard sidebar's pins, in order: apps, and the dashboard's own pages (`builtin`). */
+@Serializable
+data class SidebarPins(val pins: List<SidebarPin> = emptyList())
+
+@Serializable
+data class SidebarPin(val type: String, val id: String)
 
 /**
  * Who is signed in, as `GET /auth/me` names them, read as iOS and the web's profile menu read

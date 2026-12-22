@@ -39,7 +39,11 @@ import { SettingsRepository } from "../db/repositories/settings.js";
 import { conciergeMessageTurns, sessions as sessionsTable } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { readWebchatMessages } from "../webchat/adapter.js";
-import type { AgentTurnFailedBeforeStart, TurnLifecycleListener } from "../agent/index.js";
+import type {
+  AgentTurnFailedBeforeStart,
+  CodexLogin,
+  TurnLifecycleListener,
+} from "../agent/index.js";
 import {
   CHAT_DECISIONS_MAX,
   type ChatInstructions,
@@ -375,6 +379,9 @@ function setup(
           sessions.set(id, { ...sessions.get(id), largeModelSelection, largeModelSelectionBy });
         },
       ),
+      updateSessionReasoningEffort: rs.fn(async (id: string, reasoningEffort: string) => {
+        sessions.set(id, { ...sessions.get(id), reasoningEffort });
+      }),
       updateSessionName: rs.fn(async (id: string, name: string) => {
         order.push("rename");
         sessions.set(id, { ...sessions.get(id), name });
@@ -639,6 +646,8 @@ function setup(
     startedAt?: string;
     /** A newer input cut the turn short and took its work on. */
     handedOn?: boolean;
+    /** How many times the provider compacted the turn's context. */
+    contextCompactions?: number;
     /** Where the turn ran, when not the dashboard chat `chatId`. */
     threadContext?: { channel: string; threadId: string };
   }) => {
@@ -646,6 +655,7 @@ function setup(
     for (const listener of listeners) {
       listener({
         ...(event.handedOn ? { handedOn: true } : {}),
+        ...(event.contextCompactions ? { contextCompactions: event.contextCompactions } : {}),
         type: "agent-turn-finished",
         version: 1,
         turn: {
@@ -2212,6 +2222,503 @@ describe("Concierge tools", () => {
       return { ...started, ack };
     };
 
+    /** What `chat_start` answers, parsed. */
+    const startOf = async (s: ReturnType<typeof setup>, args: Record<string, unknown>) =>
+      JSON.parse((await s.tool("chat_start", args)).content[0].text) as {
+        chatId: string;
+        link: string;
+        alreadyStarted?: string;
+      };
+
+    it("shows a turn run again the tasks an earlier turn made for its message, until it says its start is other work", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      // The turn was cut short and runs again.
+      s.inTurn("again");
+      s.service.handOnPrompts(CONCIERGE_CHAT, ["g0"]);
+      const shown = await s.tool("chat_start", { title: "Flight search", brief: "Find flights" });
+      expect(shown.isError).toBe(true);
+      expect(shown.content[0].text).toContain(`[Flights](#rome-task=${chatId}) · active`);
+      expect(shown.content[0].text).toContain("otherWork: true");
+      // One after another, each start without it is shown them again.
+      expect((await s.tool("chat_start", { title: "Hotels", brief: "Find hotels" })).isError).toBe(
+        true,
+      );
+      const hotels = await startOf(s, { title: "Hotels", brief: "Find hotels", otherWork: true });
+      expect(hotels.chatId).not.toBe(chatId);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows the earlier tasks to starts called side by side in a turn run again", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      s.inTurn("again");
+      s.service.handOnPrompts(CONCIERGE_CHAT, ["g0"]);
+      const both = await Promise.all([
+        s.tool("chat_start", { title: "Hotels", brief: "Find hotels" }),
+        s.tool("chat_start", { title: "Flight search", brief: "Find flights" }),
+      ]);
+      expect(both.map((r) => r.isError)).toEqual([true, true]);
+      expect(both[1].content[0].text).toContain(`#rome-task=${chatId}`);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for an earlier turn's start under way before a renamed start for its message", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Find flights");
+      const startChat = rs.mocked(s.chats.startChat);
+      const create = startChat.getMockImplementation();
+      let release!: () => void;
+      const created = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      startChat.mockImplementationOnce(async (...call: Parameters<typeof startChat>) => {
+        await created;
+        if (!create) throw new Error("startChat has no implementation");
+        return create(...call);
+      });
+      const first = s.tool("chat_start", {
+        title: "Flights",
+        brief: "Find flights",
+        answers: "g0",
+      });
+      for (let i = 0; i < 100 && startChat.mock.calls.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      s.inTurn("again");
+      const renamed = s.tool("chat_start", {
+        title: "Flight search",
+        brief: "Find flights",
+        answers: "g0",
+      });
+      release();
+      const { chatId } = JSON.parse((await first).content[0].text) as { chatId: string };
+      const again = await renamed;
+      expect(again.isError).toBe(true);
+      expect(again.content[0].text).toContain(`#rome-task=${chatId}`);
+      expect(startChat).toHaveBeenCalledTimes(1);
+    });
+
+    it("still shows an earlier task whose follow-up for another message failed", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      s.inTurn("next");
+      guardianSays(s, { id: "g1", turnId: "next" }, "Make it Saturday");
+      s.refuseSends({
+        ok: false,
+        error: "down",
+        delivery: { state: "failed", error: "down", at: new Date(0) },
+      });
+      expect(
+        (await s.tool("chat_send", { chatId, text: "Make it Saturday", answers: "g1" })).isError,
+      ).toBe(true);
+      s.refuseSends(null);
+      const again = await s.tool("chat_start", {
+        title: "Flights",
+        brief: "Find flights",
+        answers: "g0",
+      });
+      expect(again.isError).toBe(true);
+      expect(again.content[0].text).toContain(`#rome-task=${chatId}`);
+    });
+
+    it("lets a sibling start wait for a split part's first input instead of refusing it", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Plan the trip");
+      let release!: () => void;
+      const delivered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const sent = rs.mocked(s.send);
+      const deliver = sent.getMockImplementation();
+      sent.mockImplementationOnce(async (...call: Parameters<typeof sent>) => {
+        await delivered;
+        if (!deliver) throw new Error("send has no implementation");
+        return deliver(...call);
+      });
+      const flights = s.tool("chat_start", { title: "Flights", brief: "Flights", answers: "g0" });
+      for (let i = 0; i < 100 && sent.mock.calls.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const hotels = s.tool("chat_start", { title: "Hotels", brief: "Hotels", answers: "g0" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      release();
+      expect((await flights).isError).toBeFalsy();
+      expect((await hotels).isError).toBeFalsy();
+      expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("reads a message's links only once a follow-up that moved them has landed or failed", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      s.inTurn("next");
+      guardianSays(s, { id: "g1", turnId: "next" }, "Make it Saturday");
+      let fail!: () => void;
+      const failed = new Promise<void>((resolve) => {
+        fail = resolve;
+      });
+      let entered!: () => void;
+      const inSend = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      rs.mocked(s.send).mockImplementationOnce(async () => {
+        entered();
+        await failed;
+        return {
+          ok: false,
+          error: "down",
+          delivery: { state: "failed", error: "down", at: new Date(0) },
+        } as never;
+      });
+      const followUp = s.tool("chat_send", { chatId, text: "Make it Saturday", answers: "g1" });
+      // The follow-up has moved the task's link to g1 and waits in its send.
+      await inSend;
+      expect(s.taskRepo.liveLinkOf(chatId)?.messageKey).toBe("g1");
+      // The first start's turn runs again while the follow-up is on its way.
+      s.inTurn("again");
+      const replay = s.tool("chat_start", {
+        title: "Flight search",
+        brief: "Find flights",
+        answers: "g0",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fail();
+      expect((await followUp).isError).toBe(true);
+      const again = await replay;
+      expect(again.isError).toBe(true);
+      expect(again.content[0].text).toContain(`#rome-task=${chatId}`);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+    });
+
+    it("finishes a split part and a renamed run again that start beside each other", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Plan the trip");
+      let entered!: () => void;
+      const inSend = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      let release!: () => void;
+      const delivered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const sent = rs.mocked(s.send);
+      const deliver = sent.getMockImplementation();
+      sent.mockImplementationOnce(async (...call: Parameters<typeof sent>) => {
+        entered();
+        await delivered;
+        if (!deliver) throw new Error("send has no implementation");
+        return deliver(...call);
+      });
+      const flights = s.tool("chat_start", { title: "Flights", brief: "Flights", answers: "g0" });
+      await inSend;
+      const hotels = s.tool("chat_start", { title: "Hotels", brief: "Hotels", answers: "g0" });
+      // Hotels is under way in its own turn, waiting for the lock.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      s.inTurn("again");
+      const renamed = s.tool("chat_start", {
+        title: "Flight search",
+        brief: "Flights",
+        answers: "g0",
+      });
+      release();
+      const [a, b, c] = await Promise.all([flights, hotels, renamed]);
+      expect(a.isError).toBeFalsy();
+      expect(b.isError).toBeFalsy();
+      expect(c.isError).toBe(true);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("answers a turn's own exact repeat after another turn's start for the same arguments", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      // A turn cut short and run again starts the same thing after it, refused.
+      s.inTurn("again");
+      expect(
+        (await s.tool("chat_start", { title: "Flights", brief: "Find flights", answers: "g0" }))
+          .isError,
+      ).toBe(true);
+      // The first turn's own repeat still answers its task.
+      s.inTurn("ask");
+      expect(await startOf(s, { title: "Flights", brief: "Find flights" })).toMatchObject({
+        chatId,
+        alreadyStarted: expect.stringContaining("Nothing new started"),
+      });
+    });
+
+    it("refuses a start beside an identical one whose first input failed", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Find flights");
+      s.refuseSends({
+        ok: false,
+        error: "down",
+        delivery: { state: "failed", error: "down", at: new Date(0) },
+      });
+      const args = { title: "Flights", brief: "Find flights", answers: "g0" };
+      const both = await Promise.all([s.tool("chat_start", args), s.tool("chat_start", args)]);
+      expect(both.map((r) => r.isError)).toEqual([true, true]);
+      expect(both[1].content[0].text).toContain("already failed to start");
+      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows a task this turn linked once another turn moved its link to the message", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      guardianSays(s, { id: "g1", turnId: "a" }, "Make it Saturday");
+      guardianSays(s, { id: "g2", turnId: "b" }, "Add a hotel");
+      s.inTurn("b");
+      await s.tool("chat_send", { chatId, text: "Add a hotel", answers: "g2" });
+      // A late follow-up from turn a moves the task to g1.
+      s.inTurn("a");
+      await s.tool("chat_send", { chatId, text: "Make it Saturday", answers: "g1" });
+      s.inTurn("b");
+      const again = await s.tool("chat_start", { title: "Saturday", brief: "x", answers: "g1" });
+      expect(again.isError).toBe(true);
+      expect(again.content[0].text).toContain(`#rome-task=${chatId}`);
+    });
+
+    it("keeps a turn's failed start when another turn's start fails too", () => {
+      const s = setup({ said: false });
+      s.service.noteFailedStart(CONCIERGE_CHAT, "b", "Flights", "task-1");
+      s.service.noteFailedStart(CONCIERGE_CHAT, "a", "Hotels", "task-2");
+      expect(s.service.failedStart(CONCIERGE_CHAT, "b", "Flights")).toBe("task-1");
+      expect(s.service.failedStart(CONCIERGE_CHAT, "a", "Flights")).toBeNull();
+    });
+
+    it("sends no follow-up for a task stopped while the follow-up waited for the lock", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      s.inTurn("next");
+      guardianSays(s, { id: "g1", turnId: "next" }, "Book a hotel");
+      guardianSays(s, { id: "g2", turnId: "next" }, "Make it Saturday");
+      // A start for g1 holds the chat's lock in its chat creation.
+      const startChat = rs.mocked(s.chats.startChat);
+      const create = startChat.getMockImplementation();
+      let release!: () => void;
+      const created = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      startChat.mockImplementationOnce(async (...call: Parameters<typeof startChat>) => {
+        await created;
+        if (!create) throw new Error("startChat has no implementation");
+        return create(...call);
+      });
+      const hotel = s.tool("chat_start", { title: "Hotel", brief: "Book a hotel", answers: "g1" });
+      for (let i = 0; i < 100 && startChat.mock.calls.length < 2; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const sends = s.send.mock.calls.length;
+      const followUp = s.tool("chat_send", { chatId, text: "Make it Saturday", answers: "g2" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await s.service.stopTask(chatId, "guardian");
+      release();
+      await hotel;
+      const sent = await followUp;
+      expect(sent.isError).toBe(true);
+      expect(sent.content[0].text).toContain("stopped while this follow-up waited");
+      // Only the hotel's brief went out.
+      expect(s.send.mock.calls.length - sends).toBe(1);
+    });
+
+    it("takes up a task stopped before the follow-up came in", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      await s.service.stopTask(chatId, "guardian");
+      // The same clock reading for the stop and the follow-up.
+      const now = rs.spyOn(Date, "now").mockReturnValue(Date.now());
+      try {
+        s.inTurn("next");
+        guardianSays(s, { id: "g1", turnId: "next" }, "Go on");
+        const sent = await s.tool("chat_send", { chatId, text: "Go on", answers: "g1" });
+        expect(sent.isError).toBeFalsy();
+        expect((await s.taskRepo.get(chatId))?.stoppedAt).toBeNull();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("keeps a failed start for one message from refusing another message's start of the same title", async () => {
+      const s = setup({ said: false });
+      s.inTurn("two");
+      guardianSays(s, { id: "g1", turnId: "two" }, "Flights to Paris");
+      guardianSays(s, { id: "g2", turnId: "two" }, "Flights to Tokyo");
+      rs.mocked(s.send).mockImplementationOnce(
+        async () =>
+          ({
+            ok: false,
+            error: "down",
+            delivery: { state: "failed", error: "down", at: new Date(0) },
+          }) as never,
+      );
+      const paris = await s.tool("chat_start", { title: "Flights", brief: "Paris", answers: "g1" });
+      expect(paris.isError).toBe(true);
+      const tokyo = await s.tool("chat_start", { title: "Flights", brief: "Tokyo", answers: "g2" });
+      expect(tokyo.isError).toBeFalsy();
+      // A renamed retry for Paris is still refused.
+      const retry = await s.tool("chat_start", {
+        title: "Paris flights",
+        brief: "Paris",
+        answers: "g1",
+      });
+      expect(retry.content[0].text).toContain("already failed to start");
+      expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("gives up waiting for a held start lock, and gives its place back", async () => {
+      const s = setup({ said: false });
+      const unlock = await s.service.lockStarts(CONCIERGE_CHAT);
+      await expect(s.service.lockStarts(CONCIERGE_CHAT, 5)).rejects.toThrow("still under way");
+      unlock();
+      const next = await s.service.lockStarts(CONCIERGE_CHAT, 1000);
+      next();
+    });
+
+    it("keeps two titles that clip alike apart", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Two searches");
+      const long = "Flights ".repeat(40);
+      const a = await startOf(s, { title: `${long}A`, brief: "Find flights", answers: "g0" });
+      const b = await startOf(s, { title: `${long}B`, brief: "Find flights", answers: "g0" });
+      expect(b.alreadyStarted).toBeUndefined();
+      expect(b.chatId).not.toBe(a.chatId);
+    });
+
+    it("counts only the starts that make a chat toward a turn's limit", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Plan the trip");
+      const start = (title: string) => s.tool("chat_start", { title, brief: title, answers: "g0" });
+      const results = await Promise.all(["A", "A", "B", "C", "D"].map(start));
+      expect(results.filter((r) => r.isError)).toEqual([]);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(4);
+    });
+
+    it("keeps a start's task with the turn it came in when a newer turn begins meanwhile", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Find flights");
+      const args = { title: "Flights", brief: "Find flights", answers: "g0" };
+      // The start waits in chat creation while the next turn begins.
+      const startChat = rs.mocked(s.chats.startChat);
+      const create = startChat.getMockImplementation();
+      let release!: () => void;
+      const created = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      startChat.mockImplementationOnce(async (...call: Parameters<typeof startChat>) => {
+        await created;
+        if (!create) throw new Error("startChat has no implementation");
+        return create(...call);
+      });
+      const pending = s.tool("chat_start", args);
+      for (let i = 0; i < 100 && startChat.mock.calls.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      s.inTurn("next");
+      release();
+      const first = JSON.parse((await pending).content[0].text) as { chatId: string };
+      // The newer turn did not make it, so it is shown it before starting it again.
+      const retry = await s.tool("chat_start", args);
+      expect(retry.isError).toBe(true);
+      expect(retry.content[0].text).toContain(`#rome-task=${first.chatId}`);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+    });
+
+    it("splits one guardian message into several tasks in one turn, and answers only an exact repeat", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      const hotels = await startOf(s, { title: "Hotels", brief: "Find hotels" });
+      expect(hotels.alreadyStarted).toBeUndefined();
+      expect(hotels.chatId).not.toBe(chatId);
+      expect(await startOf(s, { title: "Flights", brief: "Find flights" })).toMatchObject({
+        chatId,
+        alreadyStarted: expect.stringContaining("Nothing new started"),
+      });
+      // The same title and brief started another way is other work.
+      const elsewhere = await startOf(s, {
+        title: "Flights",
+        brief: "Find flights",
+        model: "fast",
+      });
+      expect(elsewhere.alreadyStarted).toBeUndefined();
+      expect(s.chats.startChat).toHaveBeenCalledTimes(3);
+    });
+
+    it("keeps one turn's starts for two guardian messages apart, even under one title", async () => {
+      const s = setup({ said: false });
+      s.inTurn("two");
+      guardianSays(s, { id: "g1", turnId: "two" }, "Flights to Paris");
+      guardianSays(s, { id: "g2", turnId: "two" }, "Flights to Tokyo");
+      const args = { title: "Flights", brief: "Find flights" };
+      const paris = await startOf(s, { ...args, answers: "g1" });
+      const tokyo = await startOf(s, { ...args, answers: "g2" });
+      expect(tokyo.alreadyStarted).toBeUndefined();
+      expect(tokyo.chatId).not.toBe(paris.chatId);
+      // Each one's repeat answers its own task.
+      expect(await startOf(s, { ...args, answers: "g1" })).toMatchObject({ chatId: paris.chatId });
+      expect(await startOf(s, { ...args, answers: "g2" })).toMatchObject({ chatId: tokyo.chatId });
+      expect(s.chats.startChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("starts one task for the same start called side by side", async () => {
+      const s = setup({ said: false });
+      s.inTurn("ask");
+      guardianSays(s, { id: "g0", turnId: "ask" }, "Find flights");
+      const sendsBefore = s.send.mock.calls.length;
+      const [first, second] = await Promise.all([
+        startOf(s, { title: "Flights", brief: "Find flights", answers: "g0" }),
+        startOf(s, { title: "Flights", brief: "Find flights", answers: "g0" }),
+      ]);
+      expect(second.chatId).toBe(first.chatId);
+      expect([first, second].filter((r) => r.alreadyStarted)).toHaveLength(1);
+      expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+      expect(s.send.mock.calls.length - sendsBefore).toBe(1);
+    });
+
+    it("starts scheduled tasks beside an immediate one, and at two times, with the same brief", async () => {
+      const s = setup({ said: false });
+      const schedules = {
+        set: rs.fn(async () => {}),
+        remove: rs.fn(async () => true),
+        of: rs.fn(async () => null),
+        takeSkip: rs.fn(async () => false),
+      };
+      (s.deps as { schedules?: unknown }).schedules = schedules;
+      await startTask(s);
+      for (const at of ["08:00", "18:00"]) {
+        const daily = await startOf(s, {
+          title: "Daily flights",
+          brief: "Find flights",
+          depth: "standard",
+          schedule: { at, report: "every_run" },
+        });
+        expect(daily.alreadyStarted).toBeUndefined();
+      }
+      // The same schedule written in another order is the same start.
+      const again = await startOf(s, {
+        title: "Daily flights",
+        brief: "Find flights",
+        depth: "standard",
+        schedule: { report: "every_run", at: "08:00" },
+      });
+      expect(again.alreadyStarted).toBeDefined();
+      expect(schedules.set).toHaveBeenCalledTimes(2);
+    });
+
+    it("starts a new task for another guardian message", async () => {
+      const s = setup({ said: false });
+      const { chatId } = await startTask(s);
+      s.inTurn("next");
+      guardianSays(s, { id: "g1", turnId: "next" }, "Find flights again");
+      const next = await startOf(s, { title: "Flights", brief: "Find flights" });
+      expect(next.alreadyStarted).toBeUndefined();
+      expect(next.chatId).not.toBe(chatId);
+    });
+
     it("starts a task at its acknowledgement, and the task's result replies to the start message", async () => {
       const s = setup({ said: false });
       const { taskId, ack } = await startTask(s);
@@ -2286,6 +2793,7 @@ describe("Concierge tools", () => {
       expect(Object.keys((send.inputSchema as { properties: object }).properties)).toEqual([
         "chatId",
         "text",
+        "depth",
         "answers",
       ]);
     });
@@ -2536,7 +3044,7 @@ describe("Concierge tools", () => {
         project: join(root, "rome-oss"),
       });
       expect(s.chats.startChat).toHaveBeenCalledWith(
-        { agentName: undefined, projectPath: "rome-oss" },
+        { agentName: undefined, projectPath: "rome-oss", reasoningEffort: "medium" },
         "guardian",
       );
     } finally {
@@ -2545,7 +3053,7 @@ describe("Concierge tools", () => {
     }
   });
 
-  it("chat_start runs a task on the strength and effort it names, on the default provider whoever picked the Concierge chat's model", async () => {
+  it("chat_start runs a task at the depth it names, on the default provider whoever picked the Concierge chat's model", async () => {
     const s = setup();
     s.service.deps.defaults = { current: () => "anthropic" };
     s.sessions.set(CONCIERGE_CHAT, {
@@ -2553,33 +3061,112 @@ describe("Concierge tools", () => {
       largeModelSelection: "anthropic/claude-opus-5-5[1m]",
       largeModelSelectionBy: "owner",
     });
-    await s.tool("chat_start", {
-      title: "Hours",
-      brief: "Find the hours",
-      model: "fast",
-      effort: "low",
-    });
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", depth: "quick" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5", reasoningEffort: "low" }),
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6", reasoningEffort: "medium" }),
       "guardian",
     );
-    await s.tool("chat_start", { title: "Plan", brief: "Plan it", model: "strong" });
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it", depth: "deep" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]" }),
+      expect.objectContaining({ model: "anthropic/claude-opus-5-6[1m]", reasoningEffort: "high" }),
       "guardian",
     );
-    // Left out, a task runs strong, as the tool says.
+    // Left out, a task runs standard, as the tool says.
     await s.tool("chat_start", { title: "Other", brief: "Other" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      { agentName: undefined, projectPath: undefined, model: "anthropic/claude-opus-5-5[1m]" },
+      {
+        agentName: undefined,
+        projectPath: undefined,
+        model: "anthropic/claude-opus-5-6[1m]",
+        reasoningEffort: "medium",
+      },
       "guardian",
     );
-    const refused = await s.tool("chat_start", { title: "X", brief: "X", model: "huge" });
+    // An effort the guardian named wins over the depth's.
+    await s.tool("chat_start", { title: "Sum", brief: "Sum it", depth: "quick", effort: "low" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6", reasoningEffort: "low" }),
+      "guardian",
+    );
+    // A strength from a session that read the tool before depths is a depth.
+    // A turn starts at most four tasks, so the rest runs in a new one.
+    const t = setup();
+    t.service.deps.defaults = { current: () => "anthropic" };
+    await t.tool("chat_start", { title: "Look", brief: "Look", model: "fast" });
+    expect(t.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6", reasoningEffort: "medium" }),
+      "guardian",
+    );
+    const refused = await t.tool("chat_start", { title: "X", brief: "X", depth: "huge" });
     expect(refused.isError).toBe(true);
-    expect(refused.content[0].text).toContain("model must be one of fast, strong");
+    expect(refused.content[0].text).toContain("depth must be one of quick, standard, deep");
     // A floating name is no exact model.
-    const alias = await s.tool("chat_start", { title: "X", brief: "X", model: "opus" });
+    const alias = await t.tool("chat_start", { title: "X", brief: "X", model: "opus" });
     expect(alias.isError).toBe(true);
+  });
+
+  it("chat_start runs Codex depths on Sol, then Astra at medium and at high", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "openai" };
+    s.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("unauthorized"),
+      openai: reportOf("available"),
+    });
+    const ran = async (depth: string) => {
+      await s.tool("chat_start", { title: depth, brief: depth, depth });
+      const [input] = rs.mocked(s.chats.startChat).mock.calls.at(-1) as unknown as [
+        Record<string, unknown>,
+      ];
+      return [input.model, input.reasoningEffort];
+    };
+    expect(await ran("quick")).toEqual(["openai/gpt-6.2-sol", "medium"]);
+    expect(await ran("standard")).toEqual(["openai/gpt-6.3-astra", "medium"]);
+    expect(await ran("deep")).toEqual(["openai/gpt-6.3-astra", "high"]);
+    // A plan that withholds Astra and Sol 6.2 falls down each list.
+    const t = setup();
+    t.service.deps.defaults = { current: () => "openai" };
+    t.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("unauthorized"),
+      openai: reportOf("available", { modelsDenied: ["gpt-6.3-astra", "gpt-6.2-sol"] }),
+    });
+    await t.tool("chat_start", { title: "quick", brief: "quick", depth: "quick" });
+    await t.tool("chat_start", { title: "deep", brief: "deep", depth: "deep" });
+    expect(
+      rs
+        .mocked(t.chats.startChat)
+        .mock.calls.map(([input]) => [input.model, input.reasoningEffort]),
+    ).toEqual([
+      ["openai/gpt-6.1-sol", "medium"],
+      ["openai/gpt-6.1-sol", "high"],
+    ]);
+  });
+
+  it("chat_start takes the guardian's own model and effort for a depth from settings", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    s.service.deps.settingsRepo = {
+      get: (async (key: string) =>
+        key === "taskDepthMappings"
+          ? {
+              anthropic: {
+                quick: { model: "anthropic/claude-opus-5-5[1m]", effort: "low" },
+                deep: { model: "openai/gpt-6.3-astra" },
+              },
+            }
+          : null) as never,
+      set: async () => {},
+    };
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", depth: "quick" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]", reasoningEffort: "low" }),
+      "guardian",
+    );
+    // A model on another provider is no choice for this one.
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it", depth: "deep" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-opus-5-6[1m]", reasoningEffort: "high" }),
+      "guardian",
+    );
   });
 
   it("chat_start takes medium effort, and not Ultrathink", async () => {
@@ -2622,6 +3209,16 @@ describe("Concierge tools", () => {
       expect.objectContaining({ model: "anthropic/claude-haiku-5-5", modelBy: "owner" }),
       "guardian",
     );
+    // A retired model named by a session that read the older tool runs its successor.
+    await s.tool("chat_start", {
+      title: "Old",
+      brief: "Old",
+      model: "anthropic/claude-opus-5[1m]",
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-opus-5-6[1m]", modelBy: "owner" }),
+      "guardian",
+    );
     // A strength stays Rome's choice.
     s.service.deps.defaults = { current: () => "anthropic" };
     await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });
@@ -2641,7 +3238,7 @@ describe("Concierge tools", () => {
     });
     await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5" }),
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6" }),
       "guardian",
     );
     // With no default, a task runs by its agent's tier.
@@ -2707,7 +3304,7 @@ describe("Concierge tools", () => {
     // Not Terra, which reads as strong on this plan and would come back as Opus.
     await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5" }),
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6" }),
       "guardian",
     );
     expect(keep).toHaveBeenLastCalledWith("task-1", "anthropic");
@@ -2741,7 +3338,7 @@ describe("Concierge tools", () => {
       model: "fast",
     });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ agentName: "image_gen", model: "openai/gpt-6-luna" }),
+      expect.objectContaining({ agentName: "image_gen", model: "openai/gpt-6.2-sol" }),
       "guardian",
     );
     expect(keep).toHaveBeenLastCalledWith("task-2", "openai");
@@ -2761,7 +3358,7 @@ describe("Concierge tools", () => {
     });
     await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      { agentName: undefined, projectPath: undefined },
+      { agentName: undefined, projectPath: undefined, reasoningEffort: "medium" },
       "guardian",
     );
   });
@@ -2857,6 +3454,214 @@ describe("Concierge tools", () => {
       { chat: { platform: "webchat", id: "task-1" } },
       { text: "Trains too" },
       CONCIERGE_ACCOUNT,
+    );
+  });
+
+  it("chat_send moves a task to the depth it names before the task reads the message", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    await s.tool("chat_start", { title: "Audit", brief: "Audit it", depth: "quick" });
+    // Stored as the dashboard's startChat stores it.
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "anthropic/claude-sonnet-5-5",
+      largeModelSelectionBy: "auto",
+    });
+    const update = rs.mocked(s.service.deps.webchatRepo.updateSessionLargeModelSelection);
+    const effort = rs.mocked(s.service.deps.webchatRepo.updateSessionReasoningEffort);
+    const result = await s.tool("chat_send", {
+      chatId: "task-1",
+      text: "Look again, all of it",
+      depth: "deep",
+    });
+    expect(result.isError).toBeFalsy();
+    expect(update).toHaveBeenLastCalledWith("task-1", "anthropic/claude-opus-5-6[1m]", "auto");
+    expect(effort).toHaveBeenLastCalledWith("task-1", "high");
+    expect(s.send).toHaveBeenCalled();
+    // A model its owner picked stays: only the effort moves.
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "anthropic/claude-haiku-5-5",
+      largeModelSelectionBy: "owner",
+    });
+    const before = update.mock.calls.length;
+    await s.tool("chat_send", { chatId: "task-1", text: "Quick pass", depth: "standard" });
+    expect(update.mock.calls).toHaveLength(before);
+    expect(effort).toHaveBeenLastCalledWith("task-1", "medium");
+    // Without a depth, nothing moves.
+    const efforts = effort.mock.calls.length;
+    await s.tool("chat_send", { chatId: "task-1", text: "Thanks" });
+    expect(effort.mock.calls).toHaveLength(efforts);
+  });
+
+  it("reads a task's depth back from the model and effort it stores", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const stored = async (
+      largeModelSelection: string | null,
+      largeModelSelectionBy: string | null,
+      reasoningEffort: string | null,
+    ) => {
+      s.sessions.set("task-9", {
+        id: "task-9",
+        largeModelSelection,
+        largeModelSelectionBy,
+        reasoningEffort,
+      });
+      return s.service.taskDepthOf("task-9");
+    };
+    expect(await stored("anthropic/claude-sonnet-5-5", "auto", "medium")).toBe("quick");
+    expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", "medium")).toBe("standard");
+    expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", "high")).toBe("deep");
+    for (const by of ["auto", "kept"]) {
+      expect(await stored("anthropic/claude-opus-5-5[1m]", by, "medium")).toBe("standard");
+      expect(await stored("anthropic/claude-opus-5-5[1m]", by, "high")).toBe("deep");
+    }
+    // An effort no depth runs at, such as one its owner picked in the chat.
+    expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", "low")).toBeNull();
+    // A model its owner picked: only the effort tells, and medium is two depths.
+    expect(await stored("anthropic/claude-haiku-5-5", "owner", "high")).toBe("deep");
+    expect(await stored("anthropic/claude-haiku-5-5", "owner", "medium")).toBeNull();
+    expect(await stored("anthropic/claude-opus-5-6[1m]", "auto", null)).toBeNull();
+    expect(await s.service.taskDepthOf("no-such-chat")).toBeNull();
+    s.service.deps.settingsRepo = {
+      get: (async () => ({
+        anthropic: { standard: { model: "anthropic/claude-haiku-5-5" } },
+      })) as never,
+      set: async () => {},
+    };
+    expect(await stored("anthropic/claude-opus-5-5[1m]", "auto", "medium")).toBeNull();
+  });
+
+  it("chat_send keeps a model stored before Rome recorded who picked it", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "openai" };
+    await s.tool("chat_start", { title: "Draft", brief: "Draft it" });
+    // A legacy task row: a model with no provenance reads as its owner's.
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "openai/gpt-6-luna",
+      largeModelSelectionBy: null,
+    });
+    const update = rs.mocked(s.service.deps.webchatRepo.updateSessionLargeModelSelection);
+    const before = update.mock.calls.length;
+    await s.tool("chat_send", { chatId: "task-1", text: "Deeper", depth: "deep" });
+    expect(update.mock.calls).toHaveLength(before);
+    expect(s.service.deps.webchatRepo.updateSessionReasoningEffort).toHaveBeenLastCalledWith(
+      "task-1",
+      "high",
+    );
+  });
+
+  it("chat_send takes a held task's depth effort from the provider it is held on", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    s.service.deps.settingsRepo = {
+      get: (async (key: string) =>
+        key === "taskDepthMappings" ? { openai: { deep: { effort: "medium" } } } : null) as never,
+      set: async () => {},
+    };
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
+    // Held on Codex with no stored model, as an Anthropic-compatible hold is.
+    s.sessions.set("task-1", { ...s.sessions.get("task-1"), largeModelSelection: null });
+    s.service.deps.chatProviders = {
+      keep: rs.fn(async () => null),
+      heldProvider: (key: string) => (key === "webchat:task-1" ? "openai" : undefined),
+      release: rs.fn(async () => {}),
+    };
+    await s.tool("chat_send", { chatId: "task-1", text: "Deeper", depth: "deep" });
+    expect(s.service.deps.webchatRepo.updateSessionReasoningEffort).toHaveBeenLastCalledWith(
+      "task-1",
+      "medium",
+    );
+  });
+
+  it("chat_send resolves a depth on the default a task that follows it moves to", async () => {
+    const s = setup();
+    s.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("available"),
+      openai: reportOf("available"),
+    });
+    s.service.deps.defaults = { current: () => "openai" };
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
+    // The default moved to Claude; the task still stores its Codex model.
+    s.service.deps.defaults = { current: () => "anthropic" };
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "auto",
+    });
+    await s.tool("chat_send", { chatId: "task-1", text: "Just this bit", depth: "quick" });
+    expect(s.service.deps.webchatRepo.updateSessionLargeModelSelection).toHaveBeenLastCalledWith(
+      "task-1",
+      "anthropic/claude-sonnet-5-6",
+      "auto",
+    );
+    // A kept task stays on its provider.
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "kept",
+    });
+    await s.tool("chat_send", { chatId: "task-1", text: "Just this bit", depth: "quick" });
+    expect(s.service.deps.webchatRepo.updateSessionLargeModelSelection).toHaveBeenLastCalledWith(
+      "task-1",
+      "openai/gpt-6.2-sol",
+      "kept",
+    );
+  });
+
+  it("chat_start runs a quick task on a model the Rome credits gateway serves", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "rome_credits" };
+    s.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("unauthorized"),
+      openai: reportOf("available"),
+    });
+    // Before the gateway lists its models, Rome does not count on GPT-6.2 Sol.
+    let login: CodexLogin = { kind: "rome_credits", credentialId: "c", modelsServed: null };
+    s.service.deps.codexLogin = () => login;
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", depth: "quick" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "openai/gpt-6.1-sol", reasoningEffort: "medium" }),
+      "guardian",
+    );
+    // A gateway that serves Astra and 6.1 Sol but not 6.2 Sol.
+    login = {
+      kind: "rome_credits",
+      credentialId: "c",
+      modelsServed: ["gpt-6.3-astra", "gpt-6.1-sol"],
+    };
+    await s.tool("chat_start", { title: "Sum", brief: "Sum it", depth: "quick" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "openai/gpt-6.1-sol" }),
+      "guardian",
+    );
+    // The guardian's own plan allows 6.2 Sol.
+    s.service.deps.defaults = { current: () => "openai" };
+    await s.tool("chat_start", { title: "List", brief: "List it", depth: "quick" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "openai/gpt-6.2-sol" }),
+      "guardian",
+    );
+  });
+
+  it("chat_start takes the depth's effort from the provider of an exact model", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    s.service.deps.settingsRepo = {
+      get: (async (key: string) =>
+        key === "taskDepthMappings" ? { openai: { standard: { effort: "low" } } } : null) as never,
+      set: async () => {},
+    };
+    await s.tool("chat_start", {
+      title: "Draft",
+      brief: "Draft it",
+      model: "openai/gpt-6.3-astra",
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "openai/gpt-6.3-astra", reasoningEffort: "low" }),
+      "guardian",
     );
   });
 
@@ -3005,6 +3810,20 @@ describe("Concierge tools", () => {
     const result = await s.tool("chat_send", { chatId: "task-1", text: "Trains too" });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("This chat is archived and read-only");
+    // A depth it asked for is put back: nothing reached the task.
+    s.sessions.set("task-1", {
+      ...s.sessions.get("task-1"),
+      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      largeModelSelectionBy: "auto",
+      reasoningEffort: "medium",
+    });
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const deeper = await s.tool("chat_send", { chatId: "task-1", text: "Less", depth: "quick" });
+    expect(deeper.isError).toBe(true);
+    expect(s.sessions.get("task-1")).toMatchObject({
+      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      reasoningEffort: "medium",
+    });
   });
 
   it("chat_read reads the latest messages that carry text, past card-only ones", async () => {
@@ -4345,6 +5164,7 @@ describe("Concierge tools", () => {
           agentName: undefined,
           projectPath: undefined,
           deviceFolder: { deviceId: "mac-1", path: "/Users/ray/code/rome" },
+          reasoningEffort: "medium",
         },
         "guardian",
       );
@@ -4368,6 +5188,7 @@ describe("Concierge tools", () => {
           agentName: undefined,
           projectPath: undefined,
           deviceFolder: { deviceId: "mac-1", path: "/x" },
+          reasoningEffort: "medium",
         },
         "guardian",
       );
@@ -4392,7 +5213,7 @@ describe("Concierge tools", () => {
       "Trips",
       undefined,
       undefined,
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
       undefined,
       CONCIERGE_AGENT_ID,
       "webchat",
@@ -4419,8 +5240,8 @@ describe("Concierge tools", () => {
       await s.service.openAppMainChat("guardian", "weather", "Weather");
       const made = rs.mocked(s.deps.webchatRepo.createSession).mock.calls;
       expect(made.map((call) => [call[0], call[4], call[11]])).toEqual([
-        [topic.id, "anthropic/claude-opus-5-5[1m]", "auto"],
-        [appMainChatIdOf("guardian", "weather"), "anthropic/claude-opus-5-5[1m]", "auto"],
+        [topic.id, "anthropic/claude-opus-5-6[1m]", "auto"],
+        [appMainChatIdOf("guardian", "weather"), "anthropic/claude-opus-5-6[1m]", "auto"],
       ]);
     }
   });
@@ -4493,7 +5314,7 @@ describe("Concierge tools", () => {
       "Weather",
       undefined,
       undefined,
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
       undefined,
       CONCIERGE_AGENT_ID,
       "webchat",
@@ -5762,6 +6583,54 @@ describe("Concierge events", () => {
     expect(s.backendTurns).toHaveLength(2);
   });
 
+  it("tells the Concierge a result's depth, and that its turn filled its context", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const { chatId } = await startTask(s);
+    s.sessions.set(chatId, {
+      ...s.sessions.get(chatId),
+      largeModelSelection: "anthropic/claude-opus-5-6[1m]",
+      largeModelSelectionBy: "auto",
+      reasoningEffort: "medium",
+    });
+    const answer = (turnId: string, text: string) =>
+      s.messages.get(chatId)?.push({
+        role: "assistant",
+        content: JSON.stringify([{ type: "text", content: text }]),
+        turnId,
+      });
+    answer("task-turn-1", "3 options");
+    s.fakeTimers();
+    s.onBackendTurn(() => "completed");
+    await s.finish({
+      turnId: "task-turn-1",
+      agentName: "core:main",
+      chatId,
+      text: "x",
+      contextCompactions: 2,
+    });
+    await rs.advanceTimersByTimeAsync(2_000);
+    expect(s.backendTurns[0].prompt).toContain('depth="standard"');
+    expect(s.backendTurns[0].prompt).toContain("context: compacted 2 time(s)");
+    // An earlier turn's compaction told in the same batch as a later clean
+    // answer is not that answer's.
+    await s.finish({
+      turnId: "task-turn-2",
+      agentName: "core:main",
+      chatId,
+      text: "y",
+      contextCompactions: 1,
+    });
+    answer("task-turn-3", "4 options");
+    await s.finish({ turnId: "task-turn-3", agentName: "core:main", chatId, text: "z" });
+    s.service.turnSettled(CONCIERGE_CHAT);
+    await rs.advanceTimersByTimeAsync(MIN_FLUSH_SPACING_MS + 2_000);
+    const later = s.backendTurns.at(-1)?.prompt ?? "";
+    expect(s.backendTurns.length).toBeGreaterThan(1);
+    expect(later).toContain("4 options");
+    expect(later).not.toContain("context: compacted");
+  });
+
   it("tells the Concierge of a failed or stopped turn at once, a failed one with its cause", async () => {
     const s = setup();
     const { chatId } = await startTask(s);
@@ -6802,12 +7671,12 @@ describe("Concierge chat", () => {
         from: "openai",
         to: "anthropic",
       });
-      expect(update.mock.calls).toEqual([["concierge", "anthropic/claude-opus-5-5[1m]", "auto"]]);
+      expect(update.mock.calls).toEqual([["concierge", "anthropic/claude-opus-5-6[1m]", "auto"]]);
       expect(find).toHaveBeenCalledWith({
         agentName: CONCIERGE_AGENT_ID,
         channelThreadKey: "webchat:concierge",
       });
-      expect(selectModel).toHaveBeenCalledWith("anthropic/claude-opus-5-5[1m]");
+      expect(selectModel).toHaveBeenCalledWith("anthropic/claude-opus-5-6[1m]");
     });
 
     it("keeps a model its owner picked", async () => {
@@ -6838,9 +7707,9 @@ describe("Concierge chat", () => {
         "openai",
       );
       expect(await service.followDefault("task")).toEqual({ from: "anthropic", to: "openai" });
-      expect(update.mock.calls).toEqual([["task", "openai/gpt-6-luna", "auto"]]);
+      expect(update.mock.calls).toEqual([["task", "openai/gpt-6.2-sol", "auto"]]);
       expect(find).toHaveBeenCalledWith({ agentName: "main", channelThreadKey: "webchat:task" });
-      expect(selectModel).toHaveBeenCalledWith("openai/gpt-6-luna");
+      expect(selectModel).toHaveBeenCalledWith("openai/gpt-6.2-sol");
     });
 
     it("moves a Concierge chat Rome put on Sonnet to the strong model of the same provider, and a task chat's stays fast", async () => {
@@ -6862,8 +7731,8 @@ describe("Concierge chat", () => {
       // Same provider, so no "Switched to" note.
       expect(await service.followDefault("concierge")).toBeNull();
       expect(await service.followDefault("task")).toBeNull();
-      expect(update.mock.calls).toEqual([["concierge", "anthropic/claude-opus-5-5[1m]", "auto"]]);
-      expect(selectModel).toHaveBeenCalledWith("anthropic/claude-opus-5-5[1m]");
+      expect(update.mock.calls).toEqual([["concierge", "anthropic/claude-opus-5-6[1m]", "auto"]]);
+      expect(selectModel).toHaveBeenCalledWith("anthropic/claude-opus-5-6[1m]");
     });
 
     it("moves nothing while no default is set", async () => {
@@ -7048,7 +7917,7 @@ describe("Concierge chat", () => {
     await claude.service.ensureChatId();
     expect(claude.update).toHaveBeenCalledWith(
       "concierge",
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
       "auto",
     );
   });
@@ -7156,7 +8025,7 @@ describe("Concierge provider recovery", () => {
       "anthropic",
       "anthropic/claude-sonnet-5-5",
       "You've hit your Sonnet limit",
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
       "kept",
     ],
     [
@@ -7208,10 +8077,10 @@ describe("Concierge provider recovery", () => {
     (s.deps.webchatRepo.updateSessionLargeModelSelection as ReturnType<typeof rs.fn>).mockClear();
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("You've hit your Opus limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-5" });
+    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-6" });
     expect(s.deps.webchatRepo.updateSessionLargeModelSelection).not.toHaveBeenCalled();
     expect(session.selectModel).not.toHaveBeenCalled();
-    expect(session.selectModelForOneTurn).toHaveBeenCalledWith("anthropic/claude-sonnet-5-5");
+    expect(session.selectModelForOneTurn).toHaveBeenCalledWith("anthropic/claude-sonnet-5-6");
   });
   it("an overload swap needs the chat's live session, and moves nothing without one", async () => {
     const { s } = await prepared({ startEvents: false });
@@ -7235,8 +8104,80 @@ describe("Concierge provider recovery", () => {
         CONCIERGE_CHAT,
         failure("Selected model is at capacity.", "openai"),
       ),
-    ).toMatchObject({ from: "openai", to: "openai", selectionId: "openai/gpt-6-luna" });
-    expect(selectModelForOneTurn).toHaveBeenCalledWith("openai/gpt-6-luna");
+    ).toMatchObject({ from: "openai", to: "openai", selectionId: "openai/gpt-6.1-sol" });
+    expect(selectModelForOneTurn).toHaveBeenCalledWith("openai/gpt-6.1-sol");
+  });
+  it("moves a chat on Rome credits only to a model the gateway serves", async () => {
+    const { s } = await prepared({ startEvents: false });
+    s.service.deps.defaults = { current: () => "rome_credits" };
+    s.service.deps.codexLogin = () => ({
+      kind: "rome_credits",
+      credentialId: "c",
+      modelsServed: ["gpt-6.3-astra", "gpt-6.2-sol"],
+    });
+    const selectModelForOneTurn = rs.fn();
+    (s.deps.agentSessionManager.find as ReturnType<typeof rs.fn>).mockReturnValue({
+      selectModel: rs.fn(),
+      selectModelForOneTurn,
+    });
+    expect(
+      await s.service.switchForModelLimit(
+        CONCIERGE_CHAT,
+        failure("Selected model is at capacity.", "openai"),
+      ),
+    ).toMatchObject({ selectionId: "openai/gpt-6.2-sol" });
+  });
+  it("moves from the model the gateway ran, not the stored one, on Rome credits", async () => {
+    const { s } = await prepared({ startEvents: false });
+    s.service.deps.defaults = { current: () => "rome_credits" };
+    await s.deps.webchatRepo.updateSessionLargeModelSelection(
+      CONCIERGE_CHAT,
+      "openai/gpt-6.3-astra",
+      "auto",
+    );
+    // The gateway serves no Astra, so the turn ran 6.2 Sol.
+    s.service.deps.codexLogin = () => ({
+      kind: "rome_credits",
+      credentialId: "c",
+      modelsServed: ["gpt-6.2-sol", "gpt-6-luna"],
+    });
+    (s.deps.agentSessionManager.find as ReturnType<typeof rs.fn>).mockReturnValue({
+      selectModel: rs.fn(),
+      selectModelForOneTurn: rs.fn(),
+      providerId: "openai",
+      runningModel: "gpt-6.2-sol",
+    });
+    expect(
+      await s.service.switchForModelLimit(
+        CONCIERGE_CHAT,
+        failure("Selected model is at capacity.", "openai"),
+      ),
+    ).toMatchObject({ selectionId: "openai/gpt-6-luna" });
+    expect(s.deps.webchatRepo.addBackendMessage).toHaveBeenLastCalledWith(
+      CONCIERGE_CHAT,
+      expect.any(String),
+      [expect.objectContaining({ fromModel: "gpt-6.2-sol", model: "gpt-6-luna" })],
+    );
+  });
+
+  it("moves from the model a first turn ran when the chat recorded none", async () => {
+    const { s } = await prepared({ startEvents: false });
+    s.service.deps.defaults = { current: () => "openai" };
+    // An Auto chat whose first turn failed: no stored model, no session pin.
+    await s.deps.webchatRepo.updateSessionLargeModelSelection(CONCIERGE_CHAT, null, "auto");
+    const selectModelForOneTurn = rs.fn();
+    (s.deps.agentSessionManager.find as ReturnType<typeof rs.fn>).mockReturnValue({
+      selectModel: rs.fn(),
+      selectModelForOneTurn,
+      providerId: "openai",
+      runningModel: "gpt-6.2-sol",
+    });
+    expect(
+      await s.service.switchForModelLimit(
+        CONCIERGE_CHAT,
+        failure("Selected model is at capacity.", "openai"),
+      ),
+    ).toMatchObject({ from: "openai", selectionId: "openai/gpt-6.3-astra" });
   });
   it("a chat held on its own account is not on Rome credits when its model hits its limit", async () => {
     const { s } = await prepared({ startEvents: false });
@@ -7248,7 +8189,7 @@ describe("Concierge provider recovery", () => {
     ).toMatchObject({
       from: "anthropic",
       to: "anthropic",
-      selectionId: "anthropic/claude-sonnet-5-5",
+      selectionId: "anthropic/claude-sonnet-5-6",
     });
   });
   it("counts Rome credits only while no account is logged in, as every chat does", async () => {
@@ -7260,7 +8201,7 @@ describe("Concierge provider recovery", () => {
     };
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("You've hit your Opus limit")),
-    ).toMatchObject({ from: "anthropic", selectionId: "anthropic/claude-sonnet-5-5" });
+    ).toMatchObject({ from: "anthropic", selectionId: "anthropic/claude-sonnet-5-6" });
   });
   it("moves a chat whose turns never ran off the provider's strong model", async () => {
     const { s } = await prepared({ startEvents: false });
@@ -7308,11 +8249,11 @@ describe("Concierge provider recovery", () => {
     );
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Sonnet limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-5[1m]" });
+    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-6[1m]" });
     // The next turn ran Sonnet again, and it is still at its limit.
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Sonnet limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-5[1m]" });
+    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-6[1m]" });
     expect(s.sessions.get(CONCIERGE_CHAT)).toMatchObject({
       largeModelSelection: "anthropic/claude-sonnet-5-5",
     });
@@ -7322,23 +8263,23 @@ describe("Concierge provider recovery", () => {
     const now = rs.spyOn(Date, "now").mockReturnValue(1_000_000);
     await s.deps.webchatRepo.updateSessionLargeModelSelection(
       CONCIERGE_CHAT,
-      "anthropic/claude-sonnet-5-5",
+      "anthropic/claude-sonnet-5-6",
       "auto",
     );
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Sonnet limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-5[1m]" });
+    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-6[1m]" });
     // The chat's own model is now Opus: a swap back to Sonnet waits ten minutes.
     await s.deps.webchatRepo.updateSessionLargeModelSelection(
       CONCIERGE_CHAT,
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
       "auto",
     );
     expect(await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Opus limit"))).toBeNull();
     now.mockReturnValue(1_600_001);
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Opus limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-5" });
+    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-6" });
     now.mockRestore();
   });
   it("drops a pending retry when the failed subscription stops paying during the wait", async () => {
@@ -7541,7 +8482,7 @@ describe("Concierge provider recovery", () => {
     );
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("Sonnet limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-5[1m]" });
+    ).toMatchObject({ selectionId: "anthropic/claude-opus-5-6[1m]" });
   });
   it("does not move again after an excluded retry failure", async () => {
     const { s } = await prepared({ delay: async () => {} });
@@ -7557,7 +8498,7 @@ describe("Concierge provider recovery", () => {
     const { s } = await prepared({ delay: async () => {} });
     await s.deps.webchatRepo.updateSessionLargeModelSelection(
       TOPIC_CHAT,
-      "anthropic/claude-sonnet-5-5",
+      "anthropic/claude-sonnet-5-6",
       "auto",
     );
     s.onBackendTurn(() => {
@@ -7579,12 +8520,12 @@ describe("Concierge provider recovery", () => {
     await s.settle();
     expect(s.backendTurns.at(-1)).toMatchObject({ threadId: TOPIC_CHAT });
     expect(s.sessions.get(TOPIC_CHAT)).toMatchObject({
-      largeModelSelection: "anthropic/claude-sonnet-5-5",
+      largeModelSelection: "anthropic/claude-sonnet-5-6",
     });
     // The topic chat left Sonnet; the main chat may still move to it.
     expect(
       await s.service.switchForModelLimit(CONCIERGE_CHAT, failure("You've hit your Opus limit")),
-    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-5" });
+    ).toMatchObject({ selectionId: "anthropic/claude-sonnet-5-6" });
   });
 
   it("hands a model limit no other model could take to the card handler", async () => {
@@ -10608,6 +11549,7 @@ describe("scheduled tasks", () => {
         await s.tool("chat_start", {
           title: "Daily summary",
           brief: "Sum up my last day",
+          depth: "quick",
           schedule: { at: "12:25", report },
         })
       ).content[0].text,
@@ -10665,6 +11607,7 @@ describe("scheduled tasks", () => {
         await s.tool("chat_start", {
           title: "Taipei summary",
           brief: "Sum up my last day",
+          depth: "quick",
           schedule: { at: "12:25", tzid: "Asia/Taipei", days: ["mon", "tue", "wed", "thu", "fri"] },
         })
       ).content[0].text,
@@ -10714,6 +11657,86 @@ describe("scheduled tasks", () => {
       { at: "12:25", report: "every_run", brief: "Sum up my last day" },
     );
     expect(started.scheduled).toContain("2026-11-13T04:25:00.000Z");
+  });
+
+  it("starts a scheduled task only at a depth it names, since every run uses it", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const schedules = withSchedules(s, "every_run");
+    const refused = await s.tool("chat_start", {
+      title: "Daily summary",
+      brief: "Sum up my last day",
+      schedule: { at: "12:25" },
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain("needs a depth");
+    expect(s.chats.startChat).not.toHaveBeenCalled();
+    expect(schedules.set).not.toHaveBeenCalled();
+    // Refused before anything started, so the same start goes through with a depth.
+    await startScheduled(s);
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-6", reasoningEffort: "medium" }),
+      "guardian",
+    );
+    // An exact model and effort the guardian named need no depth.
+    await s.tool("chat_start", {
+      title: "Weekly review",
+      brief: "Review my week",
+      model: "anthropic/claude-opus-5-5[1m]",
+      effort: "high",
+      schedule: { at: "09:00" },
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]", reasoningEffort: "high" }),
+      "guardian",
+    );
+  });
+
+  it("refuses a put-off before chat_update writes anything", async () => {
+    const s = setup();
+    withSchedules(s, "every_run");
+    const started = await startScheduled(s);
+    const rename = rs.mocked(s.service.deps.webchatRepo.updateSessionName);
+    rename.mockClear();
+    const refused = await s.tool("chat_update", {
+      chatId: started.chatId,
+      name: "Renamed",
+      putOffUntil: "2027-01-01T00:00:00Z",
+    });
+    expect(refused.isError).toBe(true);
+    const notWaiting = await s.tool("chat_update", {
+      chatId: started.chatId,
+      name: "Renamed",
+      putOff: true,
+    });
+    expect(notWaiting.isError).toBe(true);
+    expect(rename).not.toHaveBeenCalled();
+  });
+
+  it("gives a task no one chose a model for the depth's model when chat_send moves it", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    withSchedules(s, "every_run");
+    const started = await startScheduled(s);
+    const update = rs.mocked(s.service.deps.webchatRepo.updateSessionLargeModelSelection);
+    // As a suggested schedule started before depths: no model, no chooser.
+    s.sessions.set(started.chatId, {
+      ...s.sessions.get(started.chatId),
+      largeModelSelection: null,
+      largeModelSelectionBy: null,
+    });
+    update.mockClear();
+    await s.tool("chat_send", { chatId: started.chatId, text: "Look deeper", depth: "deep" });
+    expect(update).toHaveBeenCalledWith(started.chatId, expect.stringContaining("opus"), "auto");
+    // One its owner picked stays.
+    s.sessions.set(started.chatId, {
+      ...s.sessions.get(started.chatId),
+      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      largeModelSelectionBy: "owner",
+    });
+    update.mockClear();
+    await s.tool("chat_send", { chatId: started.chatId, text: "And again", depth: "quick" });
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("leaves a scheduled task's start message where it is when a chat_send relays a guardian message", async () => {
@@ -11097,6 +12120,7 @@ describe("scheduled tasks", () => {
           title: "Daily summary",
           brief: "Sum up my last day",
           skill: "coding:app_creation",
+          depth: "standard",
           schedule: { at: "12:25" },
         })
       ).content[0].text,

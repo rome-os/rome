@@ -1,4 +1,4 @@
-import { readModelSelectionInput } from "@rome/api-types/models";
+import { MODEL_CATALOG, readModelSelectionInput } from "@rome/api-types/models";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
@@ -67,13 +67,7 @@ import {
   AGENT_CARD_ITINERARY,
   CONNECT_CARD_A2UI,
 } from "../fixtures/agent-cards";
-import {
-  SUGGESTION_GITHUB_INTRO,
-  SUGGESTION_GMAIL_OPEN,
-  SUGGESTION_HEALTH_ON,
-  SUGGESTION_HEALTH_OPEN,
-  SUGGESTION_OUTLOOK_OPEN,
-} from "../fixtures/connection-suggestions";
+import { INTRO_GITHUB, INTRO_GMAIL, INTRO_HEALTH } from "../fixtures/connection-intros";
 import { liveEventsHandlers } from "./live-events";
 import { nodeConsoleHandlers } from "./node-console";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
@@ -155,6 +149,7 @@ const identity: DashboardIdentity = {
   avatarUrl: null,
   email: "demo@example.com",
   canSwitchAccount: true,
+  cloudDashboardUrl: "https://romeos.cc/dashboard",
 };
 
 const skills: SkillSummary[] = [
@@ -1263,23 +1258,12 @@ const settleProviderCard = (messageId: string, change: Record<string, unknown> |
   return false;
 };
 
-// What Rome posts once an account is connected: a card to turn on, one turned
-// on, and an intro for a kind with no card.
+// What Rome posts once an account is connected.
 const CONNECTED_CHAT_ID = "mock-topic-connected";
 transcripts[CONNECTED_CHAT_ID] = [
-  ...turn(CONNECTED_CHAT_ID, 1, "2026-08-08T09:00:00.000Z", "连一下 GitHub", [
-    SUGGESTION_GITHUB_INTRO,
-  ]),
-  ...turn(CONNECTED_CHAT_ID, 2, "2026-08-08T09:05:00.000Z", "连上 Apple 健康", [
-    SUGGESTION_HEALTH_OPEN,
-  ]),
-  ...turn(CONNECTED_CHAT_ID, 4, "2026-08-08T09:06:00.000Z", "开了", [SUGGESTION_HEALTH_ON]),
-  ...turn(CONNECTED_CHAT_ID, 3, "2026-08-08T09:10:00.000Z", "帮我连 Gmail", [
-    SUGGESTION_GMAIL_OPEN,
-  ]),
-  ...turn(CONNECTED_CHAT_ID, 5, "2026-08-08T09:15:00.000Z", "再连一下 Outlook", [
-    SUGGESTION_OUTLOOK_OPEN,
-  ]),
+  ...turn(CONNECTED_CHAT_ID, 1, "2026-08-08T09:00:00.000Z", "连一下 GitHub", [INTRO_GITHUB]),
+  ...turn(CONNECTED_CHAT_ID, 2, "2026-08-08T09:05:00.000Z", "连上 Apple 健康", [INTRO_HEALTH]),
+  ...turn(CONNECTED_CHAT_ID, 3, "2026-08-08T09:10:00.000Z", "帮我连 Gmail", [INTRO_GMAIL]),
 ];
 
 // A content card beside a question card: the content card reads as wide as a
@@ -1494,7 +1478,7 @@ const chatSessions: ChatSession[] = [
   {
     ...session("mock-topic-travel", "Travel planning", "default", CONCIERGE_AGENT_ID),
     // What its model menu's Auto and the header menu name.
-    nextModel: "claude-opus-5-5[1m]",
+    nextModel: "claude-opus-5-6[1m]",
   },
   session("mock-topic-news", "Weekly news digest", "default", CONCIERGE_AGENT_ID),
   session("mock-other-owner-topic", "Release notes", "default", CONCIERGE_AGENT_ID),
@@ -1512,8 +1496,8 @@ const chatSessions: ChatSession[] = [
   {
     ...session("mock-chat-1", "Morning brief tweaks", "default"),
     running: true,
-    model: "claude-opus-5-5[1m]",
-    nextModel: "claude-opus-5-5[1m]",
+    model: "claude-opus-5-6[1m]",
+    nextModel: "claude-opus-5-6[1m]",
     reasoningEffort: "high",
   },
   {
@@ -1523,7 +1507,15 @@ const chatSessions: ChatSession[] = [
     nextModel: "gpt-5.6-sol",
     reasoningEffort: "xhigh",
   },
-  { ...session("mock-chat-lisbon", "Lisbon flights"), triggerKind: "concierge", kind: "task" },
+  // A task the Concierge started at standard depth: its composer shows the
+  // task's own effort, not the dashboard's.
+  {
+    ...session("mock-chat-lisbon", "Lisbon flights"),
+    triggerKind: "concierge",
+    kind: "task",
+    savedReasoningEffort: "medium",
+    taskDepth: "standard",
+  },
   // A task chat that is still working, for the chat list's Tasks section.
   {
     ...session("mock-task-running", "Compare standing desks"),
@@ -2430,6 +2422,8 @@ export const handlers = [
     found.followsDefault = true;
     found.pinnedModel = null;
     found.largeModelSelection = null;
+    found.nextModel = found.autoModel ?? found.nextModel;
+    found.autoModel = null;
     return HttpResponse.json(found);
   }),
   // The open chat's model picker. Kept in memory like the pin.
@@ -2442,7 +2436,20 @@ export const handlers = [
       );
       if (!id)
         return HttpResponse.json({ error: "A model selection is required" }, { status: 400 });
-      found.largeModelSelection = id === "auto" ? null : id;
+      const picked = MODEL_CATALOG.find((model) => model.id === id);
+      const onAuto = found.autoModel ?? found.nextModel;
+      found.largeModelSelection = picked?.id ?? null;
+      found.followsDefault = !picked;
+      found.pinnedModel = picked
+        ? {
+            by: "owner",
+            providerId: picked.providerId,
+            selection: picked.id,
+            model: picked.modelId,
+          }
+        : null;
+      found.nextModel = picked ? picked.modelId : onAuto;
+      found.autoModel = picked ? onAuto : null;
     } catch (error) {
       return HttpResponse.json({ error: String(error) }, { status: 400 });
     }
@@ -2627,6 +2634,9 @@ export const handlers = [
   http.delete("/api/connections/discord-app/servers/:serverId", () =>
     HttpResponse.json({ removed: true, left: true }),
   ),
+  // Settings → Team: the GitHub row is a member's own, and the mock signs in
+  // as the guardian, who has none.
+  http.get("/api/team/github", () => HttpResponse.json({ member: false })),
   // Settings → Team: the signed-in person's Discord account and the team's.
   // Connect opens Discord's page; Disconnect clears the account, Connect brings
   // it back on the next read, so both rows of the mock can be seen.

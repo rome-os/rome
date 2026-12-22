@@ -52,6 +52,18 @@ export interface TaskDto {
   chat?: { id: string } | null;
 }
 
+/** A wake-up pending in a chat: `at` is epoch ms, null for an event wait with no deadline. */
+export interface PendingCheck {
+  id: string;
+  name: string;
+  at: number | null;
+  taskId: string | null;
+  waitingFor: string | null;
+  recurring?: true;
+  oneOff?: boolean;
+  createdAt?: number;
+}
+
 class TransientError extends Error {}
 
 export class Api {
@@ -117,6 +129,82 @@ export class Api {
   /** Who the cookie signs in as: the guardian, or the call fails. */
   async checkGuardian(): Promise<void> {
     await this.call("GET", "/api/concierge/session");
+  }
+
+  async timezone(): Promise<string> {
+    const settings = await this.call<{ guardianTimezone?: string }>("GET", "/api/settings");
+    return settings.guardianTimezone || "UTC";
+  }
+
+  /** The checks pending in a chat, the soonest first, as its check list shows them. */
+  async checks(chatId: string): Promise<PendingCheck[]> {
+    const { checks } = await this.call<{ checks: PendingCheck[] }>(
+      "GET",
+      `/api/chat/sessions/${encodeURIComponent(chatId)}/checks`,
+    );
+    return checks;
+  }
+
+  private async routineRows() {
+    const rows = await this.call<
+      {
+        id: string;
+        actionName: string;
+        enabled: boolean;
+        lastFiredAt: string | null;
+        args?: { threadId?: string };
+        trigger: { type: string; date?: string; rrule?: string };
+        lastRun: { status: string } | null;
+      }[]
+    >("GET", "/api/routines");
+    return rows;
+  }
+
+  async chatRoutines(chatId: string) {
+    const rows = await this.routineRows();
+    return rows.filter(
+      (r) => r.actionName === "system:resume_session" && r.args?.threadId === chatId,
+    );
+  }
+
+  /** A repeating defer has no recurring flag in the chat list. Only a dated schedule runs once. */
+  async observeChecks(chatId: string, originalId?: string) {
+    const pending = await this.checks(chatId);
+    const rows = await this.routineRows();
+    const checks = pending.map((c) => {
+      const trigger = rows.find((r) => r.id === c.id)?.trigger;
+      return { ...c, oneOff: trigger?.type === "schedule" && !!trigger.date && !trigger.rrule };
+    });
+    return { checks, originalDeleted: !!originalId && !rows.some((r) => r.id === originalId) };
+  }
+
+  async checkRunStatus(checkId: string): Promise<string | undefined> {
+    const runs = await this.call<{ status: string }[]>(
+      "GET",
+      "/api/routines/" + encodeURIComponent(checkId) + "/runs?limit=1",
+    );
+    return runs[0]?.status;
+  }
+
+  async stopTask(chatId: string, taskId: string): Promise<void> {
+    await this.call(
+      "POST",
+      "/api/chats/" + encodeURIComponent(chatId) + "/tasks/" + encodeURIComponent(taskId) + "/stop",
+    );
+  }
+
+  /** Cancels a pending check, as its row in the chat's check list does. */
+  async cancelCheck(chatId: string, checkId: string): Promise<void> {
+    await this.call(
+      "DELETE",
+      `/api/chat/sessions/${encodeURIComponent(chatId)}/checks/${encodeURIComponent(checkId)}`,
+    );
+  }
+
+  /** Pushes one batch of personal data, as the iOS app does (docs/personal-data.md#ingest). */
+  ingestPersonalData(envelope: unknown): Promise<{ status: string; rejected?: unknown[] }> {
+    // A batch id the store already took answers the same again, so a retry is safe.
+    return this.call("POST", "/api/personal-data/ingest", envelope, true);
   }
 
   createTopicChat(name: string): Promise<{ id: string; name: string }> {

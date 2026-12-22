@@ -9,14 +9,7 @@ import {
 } from "@rome-os/app-runtime";
 
 import { Composio, type ProxiedResponse } from "../../api/composio.js";
-import { githubProxyCall, readGithubOAuthToken } from "../../api/github-proxy.js";
-import {
-  readShopifyOAuthToken,
-  shopifyGraphqlError,
-  shopifyGraphqlOnlyRejection,
-  shopifyProxyCall,
-  type ShopifyOAuthToken,
-} from "../../api/shopify-proxy.js";
+import { GITHUB_CALL_ACTION } from "../../api/github-core.js";
 import {
   SLACK_APP_NOT_READY,
   slackAppConnection,
@@ -141,27 +134,27 @@ export function createAction(
     config,
     schema: inputSchema,
     execute: async ({ toolkit, path, host, method, body, query, headers }) => {
-      // Shopify's API host is the connected store's own domain, which only the
-      // token file knows, so read it before assembling the endpoint. The store
-      // domain isn't secret; the token is not used until the endpoint clears
-      // the checks below.
-      let shopifyToken: ShopifyOAuthToken | null = null;
+      // Core holds the store's token, knows which store it opens, and checks the
+      // call. Its connectionId is no part of what this action returns.
       if (toolkit.toLowerCase() === SHOPIFY_TOOLKIT) {
-        shopifyToken = await readShopifyOAuthToken();
-        if (!shopifyToken) {
-          return {
-            status: "error",
-            error: romeManagedNotConnected(toolkit, `${toolkit.toLowerCase()}_not_connected`),
-          };
-        }
+        const result = await deps.appContext.runAction("system:call_shopify", {
+          path,
+          method,
+          ...(host !== undefined ? { host } : {}),
+          ...(query ? { query } : {}),
+          ...(body !== undefined ? { body } : {}),
+          ...(headers ? { headers } : {}),
+        });
+        if (result.status !== "ok") return result;
+        const { status, data, headers: replied } = result.data as ProxiedResponse;
+        return { status: "ok", data: { status, data, headers: replied } };
       }
 
       // Assemble the absolute endpoint from the relative `path` + (optional)
       // `host`. For single-host toolkits Rome fills the host from its catalog; a
-      // per-connection host (Supabase) must pass `host`, and Shopify's defaults to
-      // the connected store. Done before any network call or credential use, so a
-      // malformed path/host can't reach the token.
-      const built = buildProxyEndpoint(toolkit, path, host ?? shopifyToken?.shop);
+      // per-connection host (Supabase) must pass `host`. Done before any network
+      // call or credential use, so a malformed path/host can't reach the token.
+      const built = buildProxyEndpoint(toolkit, path, host);
       if (!built.ok) {
         return { status: "error", error: `Refusing to proxy: ${built.message}` };
       }
@@ -177,27 +170,19 @@ export function createAction(
         return { status: "error", error: `Refusing to proxy: ${rejection.message}` };
       }
 
-      // GitHub is brokered by Rome's own integration (Rome Cloud OAuth), not
-      // Composio, so it proxies directly with the guardian's OAuth token instead
-      // of going through a Composio managed connection. The endpoint has already
-      // cleared the host allowlist above, so the token is only ever sent to a
-      // github.com host.
+      // Core calls GitHub with its own connection.
       if (toolkit.toLowerCase() === GITHUB_TOOLKIT) {
-        const token = await readGithubOAuthToken();
-        if (!token) {
-          return {
-            status: "error",
-            error: romeManagedNotConnected(toolkit, `${toolkit.toLowerCase()}_not_connected`),
-          };
-        }
-        try {
-          const res = await githubProxyCall({ token, endpoint, method, body, query, headers });
-          return mapProxyResponse(toolkit, method, endpoint, res);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          log.error("github proxy call failed", { endpoint, method, error: message });
-          return { status: "error", error: `GitHub proxy call failed: ${message}` };
-        }
+        const url = new URL(endpoint);
+        const result = await deps.appContext.runAction(GITHUB_CALL_ACTION, {
+          path: `${url.pathname}${url.search}`,
+          method,
+          host: url.host,
+          ...(query ? { query } : {}),
+          ...(body !== undefined ? { body } : {}),
+          ...(headers ? { headers } : {}),
+        });
+        if (result.status !== "ok") return result;
+        return mapProxyResponse(toolkit, method, endpoint, result.data as ProxiedResponse);
       }
 
       // Slack goes through Rome's own Slack app connection, which keeps its
@@ -224,50 +209,6 @@ export function createAction(
           body,
           query: { ...Object.fromEntries(url.searchParams), ...query },
         });
-      }
-
-      // Shopify is brokered by Rome's own integration (Rome Cloud OAuth), not
-      // Composio. A store's token opens only that store, so beyond the
-      // myshopify.com allowlist the endpoint must be the connected store itself,
-      // and only its GraphQL Admin API endpoint.
-      if (shopifyToken) {
-        const endpointHost = new URL(endpoint).hostname.toLowerCase();
-        if (endpointHost !== shopifyToken.shop) {
-          return {
-            status: "error",
-            error: `Refusing to proxy: the connected Shopify store is ${shopifyToken.shop}, not ${endpointHost}. Omit "host" to call the connected store.`,
-          };
-        }
-        const notGraphql = shopifyGraphqlOnlyRejection(endpoint, method);
-        if (notGraphql) {
-          return { status: "error", error: `Refusing to proxy: ${notGraphql}.` };
-        }
-        try {
-          const res = await shopifyProxyCall({
-            token: shopifyToken,
-            endpoint,
-            method,
-            body,
-            query,
-            headers,
-          });
-          // Shopify answers a failed GraphQL query with HTTP 200 and an `errors`
-          // array; fail closed on it so a refusal can't be read as success.
-          if (res.status >= 200 && res.status < 300) {
-            const graphqlError = shopifyGraphqlError(res.data);
-            if (graphqlError) {
-              return {
-                status: "error",
-                error: `shopify API returned errors for ${method} ${endpoint}: ${graphqlError}`,
-              };
-            }
-          }
-          return mapProxyResponse(toolkit, method, endpoint, res);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          log.error("shopify proxy call failed", { endpoint, method, error: message });
-          return { status: "error", error: `Shopify proxy call failed: ${message}` };
-        }
       }
 
       // Notion prefers the Rome-managed connection held by core. Only its absence

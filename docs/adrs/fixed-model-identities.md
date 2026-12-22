@@ -23,3 +23,14 @@ Startup migration rewrites only known chat choices and the corresponding default
 Older callers can submit their legacy menu choices through the compatibility reader, and newer callers send exact identities. Existing agent, tier and custom-provider native configuration remains opaque and outside the menu migration. This change neither offers floating menu aliases nor changes those configuration policies. A custom native ID displays unchanged when it has no catalog name. Account access is still checked at execution. A directory entry is not proof of access.
 
 The data migration changes known choices in place. Downgrading to a runtime that does not understand provider-qualified keys requires an explicit reverse migration through the frozen mapping. Reverting code alone is not a safe data rollback. No migration rewrites historical model attribution.
+
+## Retiring a model
+
+Added 2026-12-21. A model leaves the directory when a newer model of the same line replaces it, so the menu stays short. A saved choice of a retired model would otherwise fail closed, so retirement is the one case where a saved choice moves:
+
+- One data migration moves every chat on the retired model, whoever chose it, and the default preference, to the newest model of its line, such as Opus 4.8 to Opus 5.6 or GPT-6 Astra to GPT-6.3 Astra.
+- The compatibility table maps the retired key to the same successor, so an older client, a failure card or a task depth mapping (`taskDepthMappings`) that still names it gets the successor. A legacy menu choice whose original target retired now reads as that successor too.
+- Display names and prices of the retired model stay, so recorded turns, usage and costs still read correctly. Agent, tier and custom-provider configuration that names the native ID stays opaque and keeps working while the provider serves it.
+
+Retiring a model is a product decision with a named successor for each retired key, not a side effect of a catalog edit.
+

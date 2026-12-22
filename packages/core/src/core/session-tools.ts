@@ -42,11 +42,17 @@ export interface SessionToolContext {
 }
 
 /** One task send stays bound to the turn that started its tool callback. */
-export type TaskInputSender = <T>(
+export type TaskInputSender = (<T>(
   chatId: string,
   body: { text: string; skillName?: string },
   send: () => Promise<T>,
-) => Promise<T>;
+) => Promise<T>) & {
+  /**
+   * Whether the turn it was captured in is still the source a send would
+   * deliver for, for work that sends nothing, such as installing a schedule.
+   */
+  isCurrent?: () => boolean;
+};
 
 /**
  * Supplies the extra tools one session carries. Asked each time the session

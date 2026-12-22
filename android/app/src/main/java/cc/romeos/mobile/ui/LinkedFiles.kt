@@ -43,13 +43,22 @@ const val OPEN_LIMIT = 100L * 1024 * 1024
 
 /** The link opener of the chats of one Rome, for `LocalUriHandler`; `openTask` opens a task chat a task link names. */
 @Composable
-internal fun rememberChatLinks(api: InstanceApi, notices: SnackbarHostState, openTask: (String) -> Unit, openSettings: (String) -> Boolean): ChatLinkOpener {
+internal fun rememberChatLinks(
+    api: InstanceApi,
+    notices: SnackbarHostState,
+    openTask: (String) -> Unit,
+    openApp: (id: String, page: String?, start: String?) -> Unit,
+    openPage: (String) -> Unit,
+): ChatLinkOpener {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val task by rememberUpdatedState(openTask)
-    val settings by rememberUpdatedState(openSettings)
+    val app by rememberUpdatedState(openApp)
+    val page by rememberUpdatedState(openPage)
     val preview = rememberFilePreview(api)
-    return remember(api, context, notices) { ChatLinkOpener(context, api, scope, notices, preview, { settings(it) }) { task(it) } }
+    return remember(api, context, notices) {
+        ChatLinkOpener(context, api, scope, notices, preview, openTask = { task(it) }, openApp = { id, at, start -> app(id, at, start) }) { page(it) }
+    }
 }
 
 internal class ChatLinkOpener(
@@ -58,8 +67,11 @@ internal class ChatLinkOpener(
     private val scope: CoroutineScope,
     private val notices: SnackbarHostState,
     private val preview: (FilePreview) -> Unit,
-    private val openSettings: (String) -> Boolean = { false },
     private val openTask: (String) -> Unit,
+    /** One of the Rome's apps, full screen. */
+    private val openApp: (id: String, page: String?, start: String?) -> Unit,
+    /** A page of the Rome, in the app's web view with the session. */
+    private val openPage: (String) -> Unit,
 ) : UriHandler {
     private val system = AndroidUriHandler(context)
     private var opening: Job? = null
@@ -70,7 +82,8 @@ internal class ChatLinkOpener(
         when (val link = ChatLinks.classify(uri, api.session.origin)) {
             is ChatLink.File -> open(link.file)
             ChatLink.UnopenableFile -> say(R.string.cannot_open)
-            is ChatLink.Page -> if (!openSettings(link.url)) openSystem(link.url)
+            is ChatLink.Page -> openPage(link.url)
+            is ChatLink.App -> openApp(link.id, link.page, link.start)
             is ChatLink.Task -> openTask(link.chatId)
             ChatLink.Other -> openSystem(uri)
         }

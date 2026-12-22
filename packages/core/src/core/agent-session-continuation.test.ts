@@ -575,7 +575,7 @@ describe("continuation notice through Sessions", () => {
     [
       true,
       "openai/gpt-6.1-sol",
-      "anthropic/claude-opus-5-5[1m]",
+      "anthropic/claude-opus-5-6[1m]",
       "openai",
       "anthropic",
       "concierge",

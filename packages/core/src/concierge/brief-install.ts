@@ -152,16 +152,17 @@ export async function prepareConciergeBriefs(
       }),
     messageExists: async (chatId, id) =>
       (await service.deps.webchatRepo.getReplyTarget(chatId, id))?.role === "assistant",
-    onPublished: async (_context, items) => {
-      const ids = new Set(items.map((item) => item.id));
+    onSettled: async (context, items, passedOver) => {
       for (const item of items) {
         const match = /^task:([^:]+):no_response:(\d+)$/.exec(item.id);
         if (match)
           await service.deps.tasks.repo.markNoResponseVersionListed(match[1]!, Number(match[2]));
       }
-      await deps.mail.publishedEvents(
-        _context.owner,
-        [...ids].filter((id) => id.startsWith("mail:")).map((id) => id.slice(5)),
+      await deps.mail.settledEvents(
+        context.owner,
+        [...items.map((item) => item.id), ...passedOver]
+          .filter((id) => id.startsWith("mail:"))
+          .map((id) => id.slice(5)),
         new Date(),
       );
     },

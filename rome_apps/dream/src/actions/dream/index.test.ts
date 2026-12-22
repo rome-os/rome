@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, it, expect, rs } from "@rstest/core";
 import type { ActionResult, AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import type { AgentRunner } from "../../../../../packages/core/src/core/agent-runner.js";
 import { createTestDb, type TestDb } from "../../../../../packages/core/src/test/db.js";
+import { createMailReadsRepository } from "../../db/repositories/mail-reads.js";
 import { createRunsRepository } from "../../db/repositories/runs.js";
 import { type FakeChat, fakeChatReads } from "../../test-support/fake-chat-reads.js";
 import type { SweepReport } from "../../lib/checkouts.js";
@@ -140,19 +141,73 @@ function makeDeps(
   } as unknown as AppActionRuntimeDeps<DreamDeps>;
 }
 
+/** One mailbox, whose lists answer `page`. */
+const mailAnswer = (name: unknown, page: () => unknown): ActionResult => ({
+  status: "ok",
+  data:
+    name === "core:pull_sources"
+      ? { sources: [{ connectionId: "g", kind: "google", label: "Gmail", working: true }] }
+      : page(),
+});
+
 describe("dream", () => {
   it("runs on new mail with no chats", async () => {
     chats.length = 0;
-    const runAction = rs
-      .fn()
-      .mockResolvedValue({ status: "ok", data: { records: [{ recordKey: "mail" }] } });
+    const pages = [{ refs: [], next: "elsewhere:" }, { refs: [{ id: "m1", state: [] }] }];
+    const runAction = rs.fn(async (name: unknown) => mailAnswer(name, () => pages.shift()));
     const deps = makeDeps([{ type: "result", content: "Mail reviewed." }], { runAction });
     const result = await createAction(actionConfig, deps).execute({});
     expect(result).toMatchObject({ status: "ok", data: { summary: "Mail reviewed." } });
     expect(runAction).toHaveBeenCalledWith(
-      "core:source_records_query",
-      expect.objectContaining({ limit: 1 }),
+      "core:pull_list",
+      expect.objectContaining({ connectionId: "g", cursor: "elsewhere:" }),
     );
+  });
+
+  it("skips, and does not fail, when no chats occurred and mail cannot be read", async () => {
+    chats.length = 0;
+    const runAction = rs.fn(
+      async (): Promise<ActionResult> => ({ status: "error", error: "not_working: reconnect" }),
+    );
+    const result = await createAction(actionConfig, makeDeps([], { runAction })).execute({});
+    expect(result).toMatchObject({ status: "ok", data: { skipped: true } });
+  });
+
+  it("starts the next dream where a failed one did, until one has learned from the mail", async () => {
+    const reads = createMailReadsRepository(appDb());
+    const HOUR = 3_600_000;
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const runAction = async (name: unknown) => mailAnswer(name, () => ({ refs: [] }));
+    const starts: number[] = [];
+    const dream = async (at: number, event: Record<string, unknown>, readsMail: boolean) => {
+      rs.useFakeTimers({ toFake: ["Date"], now: at });
+      try {
+        seedMessage({ sessionType: "webchat", role: "user", hoursAgo: 1 });
+        const deps = makeDeps([], { runAction });
+        (deps.agentRunner as unknown as { run: unknown }).run = async function* ({
+          agentName,
+        }: {
+          agentName: string;
+        }) {
+          if (agentName !== "dream") return;
+          const since = reads.resumeFrom("google:g");
+          starts.push(at - (since?.getTime() ?? 0));
+          const run = createRunsRepository(appDb()).latestRunning("dream");
+          if (run && since && readsMail)
+            reads.read(run.id, "google:g", { since, until: new Date(at) });
+          yield event;
+        };
+        await createAction(actionConfig, deps).execute({});
+      } finally {
+        rs.useRealTimers();
+      }
+    };
+    // The first fails before it reads mail, the second after.
+    await dream(now, { type: "error", error: "Model timeout" }, false);
+    await dream(now + 48 * HOUR, { type: "error", error: "Model timeout" }, true);
+    await dream(now + 96 * HOUR, { type: "result", content: "done" }, true);
+    expect(starts).toEqual([50 * HOUR, 98 * HOUR, 146 * HOUR]);
+    expect(reads.resumeFrom("google:g")).toEqual(new Date(now + 96 * HOUR));
   });
 
   it("runs agent and returns summary on success", async () => {
@@ -217,7 +272,7 @@ describe("dream", () => {
     await action.execute({});
 
     expect(listRoutines).not.toHaveBeenCalled();
-    expect(runAction).not.toHaveBeenCalled();
+    expect(runAction.mock.calls.map(([name]) => name)).toEqual(["core:pull_sources"]);
   });
 
   it("records the run and the files its agent changed", async () => {
@@ -962,7 +1017,7 @@ describe("dream skills", () => {
     const result = await createAction(actionConfig, deps).execute({});
 
     expect(result.status).toBe("error");
-    expect(runAction).not.toHaveBeenCalled();
+    expect(runAction.mock.calls.map(([name]) => name)).toEqual(["core:pull_sources"]);
     expect(existsSync(join(carrierDir, "skills/rename-invoices"))).toBe(false);
   });
 

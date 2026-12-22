@@ -11,46 +11,15 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { setupsRoutes } from "./setups.js";
 import type { ApiDeps } from "../deps.js";
-import {
-  WhatsAppAdapter,
-  type WhatsAppSocketFactory,
-} from "../../connections/kinds/whatsapp/whatsapp.js";
 import { createTestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { SetupManager } from "../../connections/setup/manager.js";
 import type { SetupState } from "../../connections/setup/types.js";
 import { createWhatsAppDescriptor } from "../../connections/kinds/whatsapp/descriptor.js";
+import { fakeWhatsApp, noSync } from "../../connections/kinds/whatsapp/test-fakes.js";
 
 const SAME_ORIGIN = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
-
-interface FakeWhatsAppSocket {
-  user?: { id: string };
-  emit(event: string, payload: unknown): void;
-}
-
-function fakeSocketFactory(controls: FakeWhatsAppSocket[]): WhatsAppSocketFactory {
-  return (() => {
-    const handlers = new Map<string, Array<(payload: unknown) => void>>();
-    const socket = {
-      ev: {
-        on(event: string, handler: (payload: unknown) => void) {
-          const listeners = handlers.get(event) ?? [];
-          listeners.push(handler);
-          handlers.set(event, listeners);
-        },
-      },
-      end: rs.fn(),
-      sendMessage: rs.fn(),
-      user: undefined as { id: string } | undefined,
-      emit(event: string, payload: unknown) {
-        for (const handler of handlers.get(event) ?? []) handler(payload);
-      },
-    };
-    controls.push(socket);
-    return socket;
-  }) as unknown as WhatsAppSocketFactory;
-}
 
 const openDbs: Array<() => void> = [];
 afterEach(() => {
@@ -61,18 +30,8 @@ function harness() {
   const { db, close } = createTestDb();
   openDbs.push(close);
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-  const sockets: FakeWhatsAppSocket[] = [];
-  const socketFactory = fakeSocketFactory(sockets);
-  registry.register(
-    createWhatsAppDescriptor({
-      syncSink: {
-        upsertContacts: async () => {},
-        upsertChats: async () => {},
-        insertMessages: async () => {},
-      } as never,
-      createAdapter: (authProvider) => new WhatsAppAdapter({ authProvider }, socketFactory),
-    }),
-  );
+  const { sockets, openSocket } = fakeWhatsApp();
+  registry.register(createWhatsAppDescriptor({ syncSink: noSync, openSocket }));
   const setupManager = new SetupManager({ registry, participant: ownAccountConnected() });
   const deps = { connectionRegistry: registry, setupManager } as unknown as ApiDeps;
   const app = new Hono().route("/", setupsRoutes(deps));

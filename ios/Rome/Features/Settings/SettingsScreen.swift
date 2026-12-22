@@ -203,8 +203,7 @@ struct SettingsScreen: View {
                 accountCard
                     .padding(.top, 8)
                 SettingsGroup(header: "Rome", caps: true) {
-                    // The guardian's own model and accounts: not a visitor's to see.
-                    if !workspace.isVisitor {
+                    if workspace.canManageAITools {
                         AIModelRow(summary: workspace.aiModel.summary, action: onAIModel)
                     }
                     ConnectionsRow(action: onConnections)
@@ -288,6 +287,7 @@ struct SettingsScreen: View {
                                 .tint(Palette.primary)
                         }
                         .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("settings-notifications")
                         if model.push.needsSystemSettings {
                             SystemSettingsNote {
                                 if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
@@ -346,7 +346,9 @@ struct SettingsScreen: View {
         .floatingTopBar { PageHeader(title: "Settings", onClose: onClose, inSheet: true) }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
-        .task { if !workspace.isVisitor { await workspace.aiModel.refresh() } }
+        .task(id: workspace.canManageAITools) {
+            if workspace.canManageAITools { await workspace.aiModel.refresh() }
+        }
         .task { await workspace.voiceInput.refresh(now: true) }
         // The Voice row shows the voice and speed a voice conversation speaks with.
         .task(id: speaks) { if speaks { await workspace.conversationVoice.load() } }

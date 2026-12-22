@@ -177,7 +177,7 @@ function resolutionError(failure: ModelResolutionFailure): ModelResolutionError 
 /** The provider whose account a failure asks to read again. Undefined reads them all. */
 function refreshScope(failure: ModelResolutionFailure): AccountedProviderId | undefined {
   if (failure.kind === "provider_unavailable") return failure.provider;
-  if (failure.kind === "model_not_allowed") return "openai";
+  if (failure.kind === "model_not_allowed") return failure.provider;
   return undefined;
 }
 

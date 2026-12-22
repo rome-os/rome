@@ -64,12 +64,15 @@ export async function continueInterruptedTurns(
   now = Date.now(),
   /** Who the continuation acts for: the person whose turn it continues. Absent, no one. */
   actorOf: (turn: InterruptedTurn) => Promise<SessionActor | undefined> = async () => undefined,
+  /** Whether the turn held several people's input. Absent, it did not. */
+  severalPeopleOf: (turn: InterruptedTurn) => boolean = () => false,
 ): Promise<void> {
   for (const turn of turns) {
     try {
       if (!turn.runtimeSessionId || !willContinueAfterRestart(turn, repo, now)) continue;
       const excerpt = repo.getRestartGuardianPrompt(turn);
       const actor = await actorOf(turn);
+      const severalPeople = severalPeopleOf(turn);
       await runner.runAndReport(
         {
           agentName: turn.agentName,
@@ -90,6 +93,7 @@ export async function continueInterruptedTurns(
           tierSource: { continues: turn.turnId },
           shouldRun: () => repo.canContinueAfterRestart(turn),
           ...(actor ? { actor } : {}),
+          ...(severalPeople ? { severalPeople: true as const } : {}),
         },
       );
     } catch (error) {

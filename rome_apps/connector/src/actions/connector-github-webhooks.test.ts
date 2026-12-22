@@ -8,9 +8,9 @@ import type {
   GithubHookMutationInput,
 } from "./github-hook-client.js";
 
-const readGithubOAuthToken = rs.fn();
-rs.mock("../api/github-proxy.js", () => ({
-  readGithubOAuthToken: () => readGithubOAuthToken(),
+// The lock needs a database; github-hook-lock.test.ts covers it.
+rs.mock("./github-hook-lock.js", () => ({
+  withGithubHookLock: (_db: unknown, _target: unknown, task: () => Promise<unknown>) => task(),
 }));
 
 const { createAction } = await import("./connector-github-subscribe/index.js");
@@ -28,6 +28,14 @@ const config: ActionConfig = {
 
 const RELAY_URL = "https://relay.example/h/mbox";
 const LEGACY_URL = "https://acme.romeos.cc/api/app-api/connector/webhook";
+
+interface GithubCall {
+  method: string;
+  host: string;
+  path: string;
+  headers: Record<string, string>;
+  body?: unknown;
+}
 
 function hook(id: number, url: string, events: string[] = ["push"]): GithubHook {
   return { id, events, config: { url } };
@@ -261,29 +269,90 @@ describe("connector_github_subscribe action", () => {
     error: "github_app_not_connected: GitHub is not connected by repository.",
   });
 
-  it("directs a disconnected GitHub subscription to the native connect card", async () => {
-    readGithubOAuthToken.mockResolvedValueOnce(null);
-    const deps = {
-      appContext: {
-        runAction: notByRepository,
-        repositories: { settings: { get: async () => null, set: async () => {} } },
-      },
-    } as unknown as AppActionRuntimeDeps;
-    const result = await createAction(config, deps).execute({
-      repo: "acme/widgets",
-      events: ["push"],
-    });
-    expect(result.status).toBe("error");
-    if (result.status !== "error") throw new Error(`got ${result.status}`);
-    expect(result.error).toContain('connect_service tool with {"kind":"github"}');
-    expect(result.error).toMatch(
-      /^github_not_connected: connection_required \{"kind":"github","service":"github","state":"not_connected","connect":"connect_service"\}/,
+  /** Core with GitHub connected for the whole account: `github` answers its calls. */
+  function connected(github: (call: GithubCall) => unknown) {
+    const runAction = rs.fn(async (name: string, args: unknown) =>
+      name === "system:call_github" ? github(args as GithubCall) : notByRepository(),
     );
-    expect(result.error).not.toMatch(/can.t be connected from here/);
+    return {
+      runAction,
+      deps: {
+        appContext: {
+          db: {},
+          runAction,
+          repositories: {
+            settings: { get: async () => ({ depositUrl: RELAY_URL }), set: async () => {} },
+          },
+        },
+      } as unknown as AppActionRuntimeDeps,
+    };
+  }
+  const replied = (status: number, data: unknown) => ({
+    status: "ok",
+    data: { status, data, headers: { "content-type": "application/json" } },
+  });
+  const subscribe = async (deps: AppActionRuntimeDeps) => {
+    const secret = rs.spyOn(SettingsStore.prototype, "get").mockResolvedValue("s3cret");
+    try {
+      return await createAction(config, deps).execute({ repo: "acme/widgets", events: ["push"] });
+    } finally {
+      secret.mockRestore();
+    }
+  };
+
+  it("creates the webhook through core", async () => {
+    const calls: GithubCall[] = [];
+    const { deps } = connected((call) => {
+      calls.push(call);
+      return call.method === "GET" ? replied(200, []) : replied(201, hook(7, RELAY_URL));
+    });
+    expect(await subscribe(deps)).toMatchObject({
+      status: "ok",
+      data: { target: "acme/widgets", hookId: 7, events: ["push"] },
+    });
+    expect(calls.map((c) => `${c.method} ${c.host}${c.path}`)).toEqual([
+      "GET api.github.com/repos/acme/widgets/hooks?per_page=100",
+      "POST api.github.com/repos/acme/widgets/hooks",
+    ]);
+    expect(JSON.parse(calls[1].body as string)).toMatchObject({
+      events: ["push"],
+      config: { url: RELAY_URL, secret: "s3cret" },
+    });
+    expect(calls[1].headers).toMatchObject({
+      "content-type": "application/json; charset=utf-8",
+    });
+  });
+
+  it("replaces a webhook GitHub refuses to update, reading the status core passes on", async () => {
+    const methods: string[] = [];
+    const { deps } = connected(({ method }) => {
+      methods.push(method);
+      if (method === "GET") return replied(200, [hook(7, RELAY_URL, ["issues"])]);
+      if (method === "PATCH") return replied(422, { message: "Validation Failed" });
+      return method === "DELETE" ? replied(204, "") : replied(201, hook(8, RELAY_URL));
+    });
+    expect(await subscribe(deps)).toMatchObject({
+      status: "ok",
+      data: { hookId: 8, events: ["issues", "push"] },
+    });
+    expect(methods).toEqual(["GET", "PATCH", "DELETE", "POST"]);
+  });
+
+  it("directs a disconnected GitHub subscription to the native connect card", async () => {
+    const error = "github_not_connected: connection_required {} GitHub is not connected.";
+    const { deps } = connected(() => ({ status: "error", error }));
+    expect(await subscribe(deps)).toEqual({ status: "error", error });
+  });
+
+  it("keeps the subscription's own words for any other failure", async () => {
+    const { deps } = connected(() => ({ status: "error", error: "GitHub proxy call failed: x" }));
+    expect(await subscribe(deps)).toEqual({
+      status: "error",
+      error: "GitHub webhook subscribe failed: GitHub proxy call failed: x",
+    });
   });
 
   it("fails before calling GitHub when the relay mailbox is missing", async () => {
-    readGithubOAuthToken.mockResolvedValueOnce("gho_token");
     const deps = {
       appContext: {
         runAction: notByRepository,
@@ -337,7 +406,7 @@ describe("connector_github_subscribe action", () => {
       depositUrl: "https://relay.test/h/mailbox.signature",
       depositSecret: "s".repeat(64),
     });
-    expect(readGithubOAuthToken).not.toHaveBeenCalled();
+    expect(runAction).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -359,6 +428,6 @@ describe("connector_github_unsubscribe action", () => {
       repo: "acme/widgets",
       stop: true,
     });
-    expect(readGithubOAuthToken).not.toHaveBeenCalled();
+    expect(runAction).toHaveBeenCalledTimes(1);
   });
 });

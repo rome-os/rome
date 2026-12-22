@@ -111,8 +111,15 @@ export class AgentInputQueue {
     ) => AgentTurnHandle,
     private readonly provider: () => Pick<ModelSession, "steerUserInput">,
     private readonly reportError: (error: unknown) => void,
-    /** Another person's input joined running turn `turnId`: from now on it acts for `actor`. */
-    private readonly mixActors: (turnId: string, actor?: TurnActor) => void = () => {},
+    /**
+     * Another person's input joined running turn `turnId`: from now on it
+     * acts for `actor`. A promise it returns settles before that input goes
+     * to the model; a rejection keeps the input back for a turn of its own.
+     */
+    private readonly mixActors: (
+      turnId: string,
+      actor?: TurnActor,
+    ) => void | Promise<unknown> = () => {},
     /** A turn outside the queue holds the session now, so a turn the queue starts waits behind it. */
     private readonly sessionHeld: () => boolean = () => false,
   ) {}
@@ -218,12 +225,16 @@ export class AgentInputQueue {
     // A `continue` turn's prompt is the system's, no message of the chat: the
     // id the queue keys it by is not sent on as one.
     const { inputId: _queueKey, ...systemPrompt } = prompt;
+    // A continuation of a turn of several people's input is one too.
+    const severalPeople =
+      mixed || [first, ...joined].some((part) => part.options.severalPeople === true);
     const handle = this.startTurn(
       first.priority === "continue" && turn.prompted.length === 1 ? systemPrompt : prompt,
       {
         ...rest,
         ...(actor && { actor }),
         tier: turnTier,
+        ...(severalPeople && { severalPeople: true as const }),
         ...(askedByGuardian && { askedByGuardian: true as const }),
       },
     );
@@ -285,12 +296,18 @@ export class AgentInputQueue {
     if (index < 0) return;
     const [entry] = this.queued.splice(index, 1);
     const joins = entry.options.actor;
+    let mixing: Promise<boolean> | undefined;
     if (
       active.mixed ? !active.actor && joins?.kind === "community" : !sameActor(joins, active.actor)
     ) {
       active.mixed = true;
       active.actor = communityActor([{ options: { actor: active.actor } }, entry]);
-      this.mixActors(active.handle.id, active.actor);
+      const mixed = this.mixActors(active.handle.id, active.actor);
+      if (mixed)
+        mixing = mixed.then(
+          () => true,
+          () => false,
+        );
     }
     active.turn = steer(active.turn, entry);
     entry.turnId = active.handle.id;
@@ -298,6 +315,16 @@ export class AgentInputQueue {
       try {
         // Persist the dispatch boundary before a provider can observe input.
         await this.update(entry, "submitted");
+        // The turn names whom it now acts for before the input reaches the
+        // model; when it cannot, the input waits for a turn of its own.
+        const named = mixing ? await mixing : true;
+        if (mixing && entry.state === "cancelled") return;
+        if (!named && this.active === active) {
+          active.turn = defer(active.turn);
+          this.queued.unshift(entry);
+          await this.update(entry, "queued");
+          return;
+        }
         if (this.active !== active || active.turn.sealed) {
           if (entry.state !== "cancelled") {
             this.queued.unshift(entry);

@@ -3,8 +3,14 @@
 // (docs/adrs/default-provider-over-automatic-failover.md). Neither Rome credits
 // nor ChatGPT credits may fund the move.
 
-import { CODEX_LUNA_MODEL } from "./model-selection.js";
-import { codexFastSelection } from "./model-strength.js";
+import {
+  CLAUDE_OPUS_SELECTIONS,
+  CLAUDE_SONNET_SELECTIONS,
+  CODEX_LUNA_MODEL,
+  CODEX_MEDIUM_SELECTIONS,
+  CODEX_STRONG_SELECTIONS,
+  MODEL_SELECTIONS,
+} from "./model-selection.js";
 import type { ModelSelectionId } from "./model-selection.js";
 import {
   accountAllowsModel,
@@ -25,14 +31,34 @@ function subscription(report: ModelAccountReport | undefined): boolean {
   return report !== undefined && report.account.usageLimited !== false;
 }
 
-const codexSmallSelection = (codex: ModelAccountReport): ModelSelectionId =>
-  codexFastSelection(codex.account);
+/**
+ * Where a Codex chat on Astra or Sol moves: from Astra to the Sol the login
+ * allows, from Sol to Astra, as Claude moves between Opus and Sonnet. Only
+ * when the login allows neither does it fall back to the small model, Luna
+ * else Terra. Null when it allows none of them.
+ */
+function codexFrontierSwitch(
+  model: string,
+  allows: (model: string) => boolean,
+): ModelSelectionId | null {
+  const allowed = (id: ModelSelectionId) => allows(MODEL_SELECTIONS[id].model);
+  const frontier = /astra/.test(model)
+    ? CODEX_MEDIUM_SELECTIONS.find((id) => /sol/.test(id) && allowed(id))
+    : ([CODEX_STRONG_SELECTIONS[0]] as ModelSelectionId[]).find(allowed);
+  if (frontier) return frontier;
+  return (["openai/gpt-6-luna", "openai/gpt-5.6-terra"] as const).find(allowed) ?? null;
+}
 
-/** A different model of the same provider when it is available and the chat's model hit a limit. */
+/**
+ * A different model of the same provider when it is available and the chat's
+ * model hit a limit. `allows` says which Codex models the login may run, the
+ * guardian's plan when left out; on Rome credits, the gateway's list.
+ */
 export function sameProviderTarget(
   state: ModelAccountReports,
   from: SwitchableProviderId,
   model: string,
+  allows?: (model: string) => boolean,
 ): UsageSwitchTarget | null {
   const source = state[from];
   if (
@@ -42,16 +68,36 @@ export function sameProviderTarget(
     source.requiresChatgptCredits
   )
     return null;
-  let selectionId: ModelSelectionId;
   if (from === "anthropic") {
-    if (/sonnet/.test(model)) selectionId = "anthropic/claude-opus-5-5[1m]";
-    else if (/opus|fable|haiku/.test(model)) selectionId = "anthropic/claude-sonnet-5-5";
+    let candidates: readonly ModelSelectionId[];
+    // A refusal rules out one version, so a newer or older one of the same
+    // model comes first. A limit moves to the other model. Fable has a weekly
+    // limit of its own, so Opus has room left.
+    const refused = !accountAllowsModel(source.account, model);
+    const opusFirst = [...CLAUDE_OPUS_SELECTIONS, ...CLAUDE_SONNET_SELECTIONS];
+    if (/sonnet/.test(model))
+      candidates = refused
+        ? [...CLAUDE_SONNET_SELECTIONS, ...CLAUDE_OPUS_SELECTIONS]
+        : CLAUDE_OPUS_SELECTIONS;
+    else if (/opus/.test(model)) candidates = refused ? opusFirst : CLAUDE_SONNET_SELECTIONS;
+    else if (/fable/.test(model)) candidates = opusFirst;
+    else if (/haiku/.test(model)) candidates = CLAUDE_SONNET_SELECTIONS;
     else return null;
-  } else if (/luna/.test(model)) selectionId = "openai/gpt-5.6-terra";
+    const selectionId = candidates.find((id) =>
+      accountAllowsModel(source.account, MODEL_SELECTIONS[id].model),
+    );
+    return selectionId ? { provider: from, selectionId } : null;
+  }
+  const codexAllows = allows ?? ((m: string) => accountAllowsModel(source.account, m));
+  let selectionId: ModelSelectionId;
+  if (/luna/.test(model)) selectionId = "openai/gpt-5.6-terra";
   else if (/terra/.test(model)) {
-    if (!accountAllowsModel(source.account, CODEX_LUNA_MODEL)) return null;
+    if (!codexAllows(CODEX_LUNA_MODEL)) return null;
     selectionId = "openai/gpt-6-luna";
-  } else if (/sol|astra/.test(model)) selectionId = codexSmallSelection(source);
-  else return null;
+  } else if (/sol|astra/.test(model)) {
+    const target = codexFrontierSwitch(model, codexAllows);
+    if (!target) return null;
+    selectionId = target;
+  } else return null;
   return { provider: from, selectionId };
 }

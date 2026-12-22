@@ -168,6 +168,11 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:gmail_download_attachment",
   "core:source_records_query",
   "core:source_record_detail",
+  // Pulling from a connection (connections/pull-actions.ts). Only main holds the
+  // credentials, and sees all of an account's use of its limit.
+  "core:pull_sources",
+  "core:pull_list",
+  "core:pull_read",
   "core:gmail_send",
   // Asking Rome Cloud's Google gateway for the mailbox's new-mail announcements
   // (connections/gmail/watch.ts). It uses the Google connection main holds.
@@ -183,6 +188,10 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // The Notion actions (connections/notion). Only main holds the Notion credential.
   "core:notion_call",
   "core:notion_write",
+  // The Shopify action (connections/shopify). Only main holds the store's token.
+  "system:call_shopify",
+  // The GitHub action (connections/github). Only main calls GitHub with its connection.
+  "system:call_github",
   // Composio through Rome Cloud's gateway (composio/). Only main
   // holds the gateway's credential.
   "core:composio",
@@ -1163,7 +1172,11 @@ export class ActionEngine {
       actionEventObserver,
     );
 
-    if (appendToJournal) {
+    // Only the run's own calls get a row. A replay serves such a call from its row
+    // and never reaches what it called, whose row would sit in the replay order
+    // and make the run repeat the call.
+    const calledByRun = !parentStore || parentStore.executionId === store.journalId;
+    if (appendToJournal && calledByRun) {
       store.journal.push({
         sequence: store.nextSequence++,
         actionName: action.config.name,

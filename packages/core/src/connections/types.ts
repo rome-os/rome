@@ -15,7 +15,7 @@ import type {
   ChannelInboundMedia,
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
-import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
+import type { AutoFollow, ConnectionIntro } from "./intro.js";
 import type {
   ChatLink,
   Community,
@@ -24,6 +24,7 @@ import type {
 } from "@rome/api-types/connection-kinds";
 import type { CredentialRejected, Disconnected } from "./errors.js";
 import type { Message } from "./message.js";
+import type { Pull } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
 
 // ── Talk ─────────────────────────────────────────────────────────────────────
@@ -203,6 +204,8 @@ export interface OperationDescriptor {
 export interface Act {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
+  /** Present when the kind can list what the account holds and read it by id. */
+  readonly pull?: Pull;
 }
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
@@ -251,7 +254,9 @@ export interface AuthScheme {
    */
   setup?: import("./setup/types.js").SetupFn;
   /** Renew WITHOUT the guardian, if the scheme can; "needs-fix" is the honest
-   *  answer for pasted tokens and pairing sessions. Required, not optional. */
+   *  answer for pasted tokens and pairing sessions. Required, not optional.
+   *  Answer "needs-fix" or throw `CredentialRejected` only when the platform
+   *  refused; any other throw is retried and keeps the grant. */
   renew(cred: Credential): Promise<Credential | "needs-fix">;
 }
 
@@ -441,6 +446,7 @@ export interface Talker extends TalkFeatures {
 export interface Actor {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
+  readonly pull?: Pull;
   /** Cancel work retained beyond one invocation when this credential epoch is
    * torn down. Stateless actors may omit it. */
   stop?(): void | Promise<void>;
@@ -587,13 +593,11 @@ export interface ConnectionDescriptor {
    *  declares `{ offers: [] }`, so every rule runs at its default.
    *  Vocabulary: docs/domains/chats.md#chat-rule. */
   chatRules?: KindChatRules;
-  /** The one thing the kind suggests turning on once an account of it is
-   *  connected, shown as a card in the Concierge chat. Absent, it suggests
-   *  nothing. Vocabulary: docs/design/connections.md#suggestion. */
-  suggestion?: ConnectionSuggestion;
-  /** Things the guardian can say once an account of the kind is connected:
-   *  drawn into the suggestion's card, or sent as a message of its own when
-   *  no card shows. Vocabulary: docs/design/connections.md#intro. */
+  /** What Rome follows for the person by itself once they connect a new
+   *  account of the kind, such as Gmail's new mail. */
+  autoFollow?: AutoFollow;
+  /** What Rome says once an account of the kind is connected. Absent, it says
+   *  nothing. Vocabulary: docs/design/connections.md#intro. */
   intro?: ConnectionIntro;
   capabilities: Partial<{
     talker: {
@@ -625,6 +629,12 @@ export interface ConnectionDescriptor {
       /** Static discovery contract for App SDK operations. Required when any
        * operation opts into `appAccess`. */
       operations?: readonly OperationDescriptor[];
+      /** Present when the actor has a `pull`, so an account of the kind is
+       *  known to be a source also while it is broken and has no actor. */
+      pulls?: {
+        /** Whether a grant with these scopes lets it list and read. */
+        granted(scopes: readonly unknown[]): boolean;
+      };
       build(cred: Credential, kit: RuntimeKit): Actor;
     };
   }>;

@@ -23,7 +23,7 @@ import {
   proposeRoutineTools,
   type RoutineActivationGate,
 } from "../routines/propose-routine-tool.js";
-import type { SessionToolsProvider } from "./session-tools.js";
+import type { SessionToolContext, SessionToolsProvider, TaskInputSender } from "./session-tools.js";
 import {
   CONNECT_SERVICE_TOOL,
   type ConnectServiceSources,
@@ -71,6 +71,9 @@ export interface RomeToolPortsDeps {
   connected?: (kind: string) => boolean;
   /** How the connections of `kind` stand: `working` when one works, else `broken` when one is, else null. */
   kindState?: (kind: string) => "working" | "broken" | null;
+  /** `commit_credit`, for a session whose turns may commit for a team member.
+   *  When absent, no session carries it. */
+  commitCreditTools?: SessionToolsProvider;
 }
 
 export interface RomeToolPorts {
@@ -259,8 +262,8 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
       };
       // A turn with no speaker is a fork's, which serves its source's session
       // tools and runs only its own `propose_routine` (`forkSessionTools`).
-      const provided = hasSpeaker
-        ? ((await deps.sessionTools?.({
+      const context: SessionToolContext | undefined = hasSpeaker
+        ? {
             agentName: turn.agentName,
             channelThreadKey: turn.continuityKey,
             sessionId: turn.sessionId,
@@ -314,18 +317,22 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
                       isCurrent: sourceCurrent,
                     }
                   : undefined;
-              return async (chatId, body, send) =>
+              const sender: TaskInputSender = async (chatId, body, send) =>
                 turn.inTurn(() => {
                   if (source && !source.isCurrent()) {
                     throw new Error("Task input source changed before delivery; it was not sent");
                   }
                   return withoutSessionActor(() => withTaskInputActor(source, chatId, body, send));
                 });
+              return Object.assign(sender, { isCurrent: () => !source || source.isCurrent() });
             },
-          })) ?? [])
-        : [];
+          }
+        : undefined;
+      const provided = context ? ((await deps.sessionTools?.(context)) ?? []) : [];
+      const commitCredit = context ? ((await deps.commitCreditTools?.(context)) ?? []) : [];
       return [
         ...provided,
+        ...commitCredit,
         // With no speaker the handler refuses, since nothing would mount its card.
         ...proposeRoutineTools({
           widgets: turn.widgets,

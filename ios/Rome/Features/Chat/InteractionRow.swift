@@ -35,6 +35,7 @@ enum InteractionCard: Equatable {
 /// An approval or question card answered here, a tool summary, or the link
 /// to the web for the rest. Answers go to the row's own session.
 struct InteractionRow: View {
+    @Environment(AppModel.self) private var model
     let row: TranscriptRow
     let store: TranscriptStore
     @Environment(\.isVisitor) private var isVisitor
@@ -91,11 +92,10 @@ struct InteractionRow: View {
         case .webOnly(_, let kind, let done):
             WebOnlyCard(kind: kind, done: done, sessionId: store.sessionId)
                 .bubbleWidth()
-        case .aiTools(_, let toolUseId, let sessionId, let done) where !isVisitor:
+        case .aiTools(_, let toolUseId, let sessionId, let done) where model.workspace?.canManageAITools == true:
             AIToolsCard(toolUseId: toolUseId, sessionId: sessionId, done: done, store: store)
                 .bubbleWidth()
         case .aiTools(_, _, _, let done):
-            // The guardian's accounts: a visitor's chat only points at the web.
             WebOnlyCard(kind: .aiTools, done: done, sessionId: store.sessionId)
                 .bubbleWidth()
         case .providerFailure(_, let part, let messageId):

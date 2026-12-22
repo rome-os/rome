@@ -37,6 +37,7 @@ export type {
 export { codexLoginKind } from "./domain/model-login.js";
 export { providerAvailability } from "./domain/provider-availability.js";
 export {
+  codexModelAllowed,
   modelResolutionRequest,
   type ModelResolutionRequest,
 } from "./domain/model-resolution.js";
@@ -183,6 +184,14 @@ export {
   selectionOfStrength,
   type ModelStrength,
 } from "./domain/model-strength.js";
+export {
+  DEFAULT_TASK_DEPTH,
+  TASK_DEPTHS,
+  TASK_DEPTH_MAPPINGS_SETTING_KEY,
+  readTaskDepthOverrides,
+  selectionOfDepth,
+  type TaskDepth,
+} from "./domain/task-depth.js";
 export { sameProviderTarget, type UsageSwitchTarget } from "./domain/usage-switch.js";
 export {
   createModelAccounts,
@@ -251,7 +260,7 @@ export {
   type AgentInputReceipt,
   type SubmitOptions,
 } from "./application/agent-input-queue.js";
-export type { PushLevel, TurnActor, TurnFacts } from "./domain/turn-facts.js";
+export type { PushLevel, TurnActor, TurnActsEvent, TurnFacts } from "./domain/turn-facts.js";
 export { sameActor } from "./domain/turn-facts.js";
 export {
   isLimitedTier,

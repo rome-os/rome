@@ -138,13 +138,12 @@ export function filterOf(output: Pick<ChatOutput, "path" | "mimeType" | "fileKin
 
 /**
  * Whether an open output steps to the pictures before and after it: a picture
- * still there, as the iOS app's viewer pages it, so not an SVG.
+ * still there, as on the Projects page.
  */
 export function isSteppedPicture(
   output: Pick<ChatOutput, "name" | "path" | "mimeType" | "fileKind" | "missing" | "contentUrl">,
 ): boolean {
-  if (output.missing || !output.contentUrl || fileKindOf(output) !== "image") return false;
-  return output.mimeType !== "image/svg+xml" && !/\.svg$/i.test(output.name);
+  return !output.missing && Boolean(output.contentUrl) && fileKindOf(output) === "image";
 }
 
 /**

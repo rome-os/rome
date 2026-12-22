@@ -9,7 +9,7 @@ import {
   redeemRomeCloudOAuthHandoff,
   refreshRomeCloudOAuthGrant,
 } from "./rome-cloud-oauth.js";
-import { RenewalUnavailable } from "../errors.js";
+import { CredentialRejected } from "../errors.js";
 
 describe("Rome Cloud OAuth brokering", () => {
   const savedEnv = { ...process.env };
@@ -270,22 +270,22 @@ describe("Rome Cloud OAuth brokering", () => {
       expect(init?.signal).toBeInstanceOf(AbortSignal);
     });
 
-    it("reports a Rome Cloud that can't answer as RenewalUnavailable", async () => {
+    it("reports a Rome Cloud that can't answer as retryable, not a refusal", async () => {
       for (const status of [429, 503]) {
         stubFetch(async () => json({ error: "temporarily_unavailable" }, status));
-        await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.toBeInstanceOf(
-          RenewalUnavailable,
+        await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.not.toBeInstanceOf(
+          CredentialRejected,
         );
       }
       stubFetch(async () => {
         throw new TypeError("fetch failed");
       });
-      await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.toBeInstanceOf(
-        RenewalUnavailable,
+      await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.not.toBeInstanceOf(
+        CredentialRejected,
       );
     });
 
-    it("reports a body that fails mid-read as RenewalUnavailable", async () => {
+    it("reports a body that fails mid-read as retryable", async () => {
       stubFetch(async () => {
         const body = new ReadableStream({
           start(controller) {
@@ -294,32 +294,32 @@ describe("Rome Cloud OAuth brokering", () => {
         });
         return new Response(body, { status: 200 });
       });
-      await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.toBeInstanceOf(
-        RenewalUnavailable,
+      await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.not.toBeInstanceOf(
+        CredentialRejected,
       );
     });
 
     it("keeps a Rome Cloud that rejects this instance's credentials retryable", async () => {
       for (const status of [401, 403]) {
         stubFetch(async () => json({ error: "invalid_token" }, status));
-        await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.toBeInstanceOf(
-          RenewalUnavailable,
+        await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.not.toBeInstanceOf(
+          CredentialRejected,
         );
       }
       setInstanceTokenInMemory(null);
-      await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.toBeInstanceOf(
-        RenewalUnavailable,
+      await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.not.toBeInstanceOf(
+        CredentialRejected,
       );
     });
 
     it("keeps a malformed 200 retryable", async () => {
       stubFetch(async () => new Response("<html>maintenance</html>", { status: 200 }));
-      await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.toBeInstanceOf(
-        RenewalUnavailable,
+      await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.not.toBeInstanceOf(
+        CredentialRejected,
       );
       stubFetch(async () => json({ provider: "shopify", tokens: {} }, 200));
-      await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.toBeInstanceOf(
-        RenewalUnavailable,
+      await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.not.toBeInstanceOf(
+        CredentialRejected,
       );
     });
 
@@ -332,8 +332,8 @@ describe("Rome Cloud OAuth brokering", () => {
       ];
       for (const tokens of partials) {
         stubFetch(async () => json({ provider: "shopify", tokens }, 200));
-        await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.toBeInstanceOf(
-          RenewalUnavailable,
+        await expect(refreshRomeCloudOAuthGrant("shopify", "shprt_old")).rejects.not.toBeInstanceOf(
+          CredentialRejected,
         );
       }
     });
@@ -347,20 +347,19 @@ describe("Rome Cloud OAuth brokering", () => {
         { ...notion, expiresAt: "not a date" },
       ]) {
         stubFetch(async () => json({ provider: "notion", tokens }, 200));
-        await expect(refreshRomeCloudOAuthGrant("notion", "ntn_refresh")).rejects.toBeInstanceOf(
-          RenewalUnavailable,
-        );
+        await expect(
+          refreshRomeCloudOAuthGrant("notion", "ntn_refresh"),
+        ).rejects.not.toBeInstanceOf(CredentialRejected);
       }
     });
 
-    it("reports a refusal as a plain error, so the grant needs a reconnect", async () => {
+    it("reports a refusal as CredentialRejected, so the grant needs a reconnect", async () => {
       stubFetch(async () =>
         json({ error: "invalid_grant", error_description: "Reconnect it in Rome." }, 400),
       );
       const error = await refreshRomeCloudOAuthGrant("shopify", "shprt_old").catch((e) => e);
-      expect(error).toBeInstanceOf(Error);
-      expect(error).not.toBeInstanceOf(RenewalUnavailable);
-      expect(error.message).toMatch(/Reconnect it in Rome/);
+      expect(error).toBeInstanceOf(CredentialRejected);
+      expect(error.cause.message).toMatch(/Reconnect it in Rome/);
     });
   });
 });

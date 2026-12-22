@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ConciergeTaskRow } from "../db/repositories/concierge-tasks.js";
 import type { ConciergeBriefSchedules } from "./brief-schedules.js";
 import type { ConciergeFollowItemRow } from "../db/repositories/concierge-follow-items.js";
 import type { AgentPlan, SystemInputSource } from "@rome/api-types/trace-segments";
@@ -49,6 +50,13 @@ import {
   providerOfDefault,
   runsOnRomeCredits,
   selectionOfStrength,
+  selectionOfDepth,
+  readTaskDepthOverrides,
+  codexModelAllowed,
+  type CodexLogin,
+  TASK_DEPTH_MAPPINGS_SETTING_KEY,
+  TASK_DEPTHS,
+  type TaskDepth,
   type AccountedProviderId,
   type DefaultProviders,
   type ModelStrength,
@@ -122,6 +130,7 @@ import { OWNERS_BY_ROLE, type ConciergeOwners, type OwnerProfile } from "./owner
 import { serviceIconUrls, serviceMarkUrl } from "@rome/api-types/service-icons";
 import { guardianNow } from "./alerts.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
+import { isCoreMainAgentId } from "../apps/artifact-id.js";
 
 const log = createLogger("concierge");
 
@@ -440,6 +449,7 @@ export interface ConciergeDeps {
     | "listSessions"
     | "updateSessionName"
     | "updateSessionLargeModelSelection"
+    | "updateSessionReasoningEffort"
     | "getTurnChatMessages"
     | "getTraceContentByTurn"
     | "getReplyTarget"
@@ -513,6 +523,8 @@ export interface ConciergeDeps {
     message: { text: string; replyTo?: string; turnId: string },
   ) => Promise<string>;
   accounts: Pick<ModelAccounts, "read">;
+  /** The login Codex runs on now, whose Rome credits name the models the gateway serves. */
+  codexLogin?: () => CodexLogin;
   /** The default provider. Absent, none is set, and chats keep their models. */
   defaults?: Pick<DefaultProviders, "current"> & Partial<Pick<DefaultProviders, "signedIn">>;
   /** Whether a chat is held on a provider, off Rome credits. Absent, none is. */
@@ -656,6 +668,9 @@ function deferTaskIds(prompt: string): string[] {
   return id ? [id.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&amp;", "&")] : [];
 }
 
+/** How long a task start or follow-up waits for its chat's start lock before it gives up. */
+const START_LOCK_WAIT_MS = 60_000;
+
 export class ConciergeService {
   private readonly leftModels = new Map<string, number>();
   /** The main chat being created, per owner, so concurrent calls share one. */
@@ -663,7 +678,20 @@ export class ConciergeService {
   /** The app main chat being created, per chat id, so concurrent opens share one. */
   private readonly creatingAppMain = new Map<string, Promise<string>>();
   private attached: ConciergeDashboard | null = null;
-  private failedStarts = new Map<string, { turnId: string; starts: Map<string, string> }>();
+  /**
+   * Per Concierge chat, what each of its latest turns did for guardian
+   * messages: the tasks it made for one, and the tasks it started, by message
+   * and all the start's arguments.
+   */
+  private turnMessageTasks = new Map<
+    string,
+    Map<
+      string,
+      { made: Map<string, number | null>; starts: Map<string, string>; failed: Map<string, string> }
+    >
+  >();
+  /** Per Concierge chat, the end of the line of starts and follow-ups waiting for its lock. */
+  private readonly startLocks = new Map<string, Promise<void>>();
   private approvalExpiry: ((chatId: string, turnDown: TurnDown) => Promise<number>) | null = null;
   /** The stopped-run backlog's writes, one after another. */
   private stoppedRunWrites: Promise<void> = Promise.resolve();
@@ -897,10 +925,9 @@ export class ConciergeService {
   /**
    * `service` was connected from Concierge chat `chatId`: tells the Concierge
    * there, quietly, so it goes on without the guardian typing. `shown` says
-   * what Rome posted for it there: its suggestion's card, its intro, or
-   * nothing. Not awaited; a failure is logged.
+   * whether Rome posted its intro there. Not awaited; a failure is logged.
    */
-  serviceConnected(chatId: string, service: string, shown?: "card" | "intro" | "none"): void {
+  serviceConnected(chatId: string, service: string, shown?: "intro" | "none"): void {
     const said = shown ? ` shown="${shown}"` : "";
     this.runSystemTurn(chatId, `<service_connected service="${attr(service)}"${said}/>`, {
       quiet: true,
@@ -935,38 +962,6 @@ export class ConciergeService {
       messageId ? { id: messageId } : {},
     );
     return id;
-  }
-
-  /**
-   * Starts a task chat that runs on `schedule` from Concierge chat
-   * `conciergeChatId`, for `owner`: the chat, named `title`, with no first
-   * turn, since a scheduled task runs first at its time. What `chat_start`
-   * does with a schedule, for a start no turn asked for, such as a
-   * connection's suggestion. Answers the task chat's id.
-   */
-  async startScheduledTask(input: {
-    conciergeChatId: string;
-    owner: ConciergeOwner;
-    title: string;
-    schedule: TaskSchedule;
-  }): Promise<string> {
-    const { schedules, tasks, webchatRepo } = this.deps;
-    if (!schedules) throw new Error("Rome cannot schedule tasks here");
-    const chatId = await this.dashboard.chats.startChat({}, input.owner);
-    try {
-      await webchatRepo.setSessionTrigger(chatId, {
-        triggerKind: TASK_CHAT_TRIGGER_KIND,
-        triggerName: input.title,
-      });
-      await webchatRepo.updateSessionName(chatId, input.title);
-      await tasks.repo.create(chatId, { chatId: input.conciergeChatId });
-      await schedules.set({ id: chatId, title: input.title, owner: input.owner }, input.schedule);
-    } catch (error) {
-      // No scheduled task was made: no chat is left behind, its row with it.
-      await webchatRepo.deleteSession(chatId).catch(() => undefined);
-      throw error;
-    }
-    return chatId;
   }
 
   /** Who each owner is. */
@@ -1024,20 +1019,25 @@ export class ConciergeService {
   /**
    * The model `connectionTurnSetup` runs a turn of chat on a connection
    * `chat` on, read only: its owner's pick, else the strong model of the
-   * provider the chat runs on.
+   * provider the chat runs on: `held`, the one its conversation is held on,
+   * else the default's.
    */
-  connectionModel(chat: {
-    type?: string;
-    id: string;
-    sourceChannel?: string | null;
-    sourceThreadId?: string | null;
-    largeModelSelection?: string | null;
-    largeModelSelectionBy?: string | null;
-  }): ModelSelectionId | null {
+  connectionModel(
+    chat: {
+      type?: string;
+      id: string;
+      sourceChannel?: string | null;
+      sourceThreadId?: string | null;
+      largeModelSelection?: string | null;
+      largeModelSelectionBy?: string | null;
+    },
+    held: AccountedProviderId | null = this.deps.chatProviders?.heldProvider(
+      chatSessionKey(chat),
+    ) ?? null,
+  ): ModelSelectionId | null {
     // The owner's pick stays: only Auto (none picked) is Rome's to choose.
     const stored = chat.largeModelSelection;
     if (chat.largeModelSelectionBy !== "auto" && isModelSelectionId(stored)) return stored;
-    const held = this.deps.chatProviders?.heldProvider(chatSessionKey(chat)) ?? null;
     return this.taskModel("strong", held);
   }
 
@@ -2005,6 +2005,156 @@ export class ConciergeService {
   }
 
   /**
+   * The model and effort of `depth` for a task chat a Concierge chat starts,
+   * on `provider` when the task is held there, else on the default provider
+   * as `taskModel` picks, with the guardian's own choices for the depth from
+   * settings. On Codex the model is the first the login may run: a held task
+   * runs on the guardian's account, one that follows a Rome credits default
+   * on the gateway's models. The model is null where `taskModel`'s is; the
+   * effort holds there too.
+   */
+  async taskDepth(
+    depth: TaskDepth,
+    provider: AccountedProviderId | null = null,
+    stored?: ModelSelectionId | null,
+  ): Promise<{ model: ModelSelectionId | null; effort: ReasoningEffort }> {
+    const on = provider ?? this.defaultModelProvider();
+    const overrides = readTaskDepthOverrides(
+      await this.deps.settingsRepo.get<unknown>(TASK_DEPTH_MAPPINGS_SETTING_KEY),
+    );
+    const { anthropic: claude, openai: codex } = this.deps.accounts.read();
+    const onCredits = provider === null && this.deps.defaults?.current() === "rome_credits";
+    const login = onCredits ? this.deps.codexLogin?.() : undefined;
+    const allows = (model: string) =>
+      codexModelAllowed(
+        {
+          report: codex,
+          credits: onCredits,
+          // Before Rome has read the gateway's list, credits run what they always served.
+          modelsServed: login?.kind === "rome_credits" ? login.modelsServed : null,
+        },
+        model,
+      );
+    // Without a provider, the effort is the one both providers give the depth.
+    const effortOn = on === "openai" ? "openai" : "anthropic";
+    const picked = selectionOfDepth(
+      effortOn,
+      depth,
+      effortOn === "openai" ? allows : undefined,
+      overrides,
+      stored,
+    );
+    if (!on) return { model: null, effort: picked.effort };
+    if (on === "anthropic" && claude?.account.authMethod === "stored-compatible") {
+      return { model: null, effort: picked.effort };
+    }
+    return picked;
+  }
+
+  /**
+   * Moves task chat `chatId` to `depth` from its next turn: its effort, and
+   * its model when Rome chose it. A model Rome chose for a chat that follows
+   * the default moves to the default provider before that turn, so the depth
+   * resolves there; a kept chat stays on its provider. A model its owner
+   * picked, or one stored before Rome recorded who picked it, stays.
+   * Answers what its next turn runs.
+   */
+  async setTaskDepth(
+    chatId: string,
+    depth: TaskDepth,
+  ): Promise<{
+    model: ModelSelectionId | null;
+    effort: ReasoningEffort;
+    /** Puts back the model and effort it replaced, unless something changed them since. */
+    undo: () => Promise<void>;
+  }> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (!chat) throw new Error(`No chat ${chatId}`);
+    const { stored, romeBy, on } = this.depthTarget(chat);
+    const picked = await this.taskDepth(depth, on);
+    // A task on main that no one chose a model for, such as a suggested
+    // schedule started before depths, takes the depth's model as Rome's.
+    const unchosen =
+      !chat.largeModelSelection &&
+      !chat.largeModelSelectionBy &&
+      isCoreMainAgentId(chat.agentName ?? "main");
+    const by = romeBy ?? (unchosen ? (on ? "kept" : "auto") : null);
+    const moved = (stored ? romeBy : unchosen) && picked.model !== stored ? picked.model : null;
+    if (moved && by) {
+      await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, moved, by);
+    }
+    await this.deps.webchatRepo.updateSessionReasoningEffort(chatId, picked.effort);
+    const undo = async () => {
+      const now = await this.deps.webchatRepo.getSession(chatId);
+      if (!now) return;
+      if (moved && by && now.largeModelSelection === moved && now.largeModelSelectionBy === by) {
+        await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, stored, by);
+      }
+      if (now.reasoningEffort === picked.effort) {
+        await this.deps.webchatRepo.updateSessionReasoningEffort(
+          chatId,
+          chat.reasoningEffort ?? null,
+        );
+      }
+    };
+    return {
+      model: moved ?? stored,
+      effort: picked.effort,
+      undo,
+    };
+  }
+
+  /**
+   * The depth task chat `chatId` runs at from its next turn, read back from
+   * the effort it stores and the model Rome chose for it, including a saved
+   * Opus or Sonnet version from the depth's list. Null when none matches or more
+   * than one does, as for a model its owner picked at medium effort.
+   */
+  async taskDepthOf(chatId: string): Promise<TaskDepth | null> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (!chat?.reasoningEffort) return null;
+    const { stored, romeBy, on } = this.depthTarget(chat);
+    // A model Rome chose for a chat that follows the default moves there before the turn.
+    const next = romeBy === "auto" ? (this.followingModel(chat) ?? stored) : stored;
+    const matches: TaskDepth[] = [];
+    for (const depth of TASK_DEPTHS) {
+      const picked = await this.taskDepth(depth, on, romeBy ? next : null);
+      if (picked.effort !== chat.reasoningEffort) continue;
+      if (stored && romeBy && picked.model && picked.model !== next) continue;
+      matches.push(depth);
+    }
+    return matches.length === 1 ? matches[0]! : null;
+  }
+
+  /**
+   * What a depth of task chat `chat` resolves against: the model it stores,
+   * whether Rome chose it (`auto` follows the default, `kept` stays on its
+   * provider), and the provider to resolve on, null for the default's.
+   */
+  private depthTarget(
+    chat: {
+      id: string;
+      largeModelSelection?: string | null;
+      largeModelSelectionBy?: string | null;
+    } & Parameters<typeof chatSessionKey>[0],
+  ): {
+    stored: ModelSelectionId | null;
+    romeBy: "auto" | "kept" | null;
+    on: AccountedProviderId | null;
+  } {
+    const stored = isModelSelectionId(chat.largeModelSelection) ? chat.largeModelSelection : null;
+    const by = chat.largeModelSelectionBy;
+    const romeBy = by === "auto" || by === "kept" ? by : null;
+    // A chat held with no stored model, as on an Anthropic-compatible provider, is held there.
+    const storedProvider = stored
+      ? MODEL_SELECTIONS[stored].providerId
+      : (this.deps.chatProviders?.heldProvider(chatSessionKey(chat)) ?? null);
+    const held =
+      storedProvider === "anthropic" || storedProvider === "openai" ? storedProvider : null;
+    return { stored, romeBy, on: romeBy === "auto" && stored ? null : held };
+  }
+
+  /**
    * The provider a task chat that Concierge chat `chatId` starts is kept on:
    * the one the chat is pinned to, when that is not the default's, so the
    * task runs where the chat it came from runs. Null when the chat follows
@@ -2129,13 +2279,32 @@ export class ConciergeService {
     const state = report ? { ...read, [from]: { ...report, state: "available" as const } } : read;
     // A chat whose turns never ran records no model: it asked for the
     // provider's strong one, as every chat that follows the default does.
+    // The model the failed turn ran: a chat with no stored or pinned model
+    // has not recorded it yet, and on Rome credits the gateway may have run
+    // another than the stored one.
+    const live = session.providerId === from ? session.runningModel : undefined;
     const fromModel =
+      live ??
       selected?.model ??
       (runtime?.provider === from ? runtime.model : undefined) ??
       MODEL_SELECTIONS[selectionOfStrength(from, "strong", report?.account)].model;
     // A model each Concierge chat left, so one chat's move never blocks another's.
     const modelKey = (model: string) => `${chatId}\u0000${model.replace(/\[.*\]$/, "")}`;
-    const target = sameProviderTarget(state, from, fromModel);
+    // On Rome credits the gateway's list decides what the chat may move to.
+    const login = credits && from === "openai" ? this.deps.codexLogin?.() : undefined;
+    const allows =
+      from === "openai"
+        ? (model: string) =>
+            codexModelAllowed(
+              {
+                report: state.openai,
+                credits,
+                modelsServed: login?.kind === "rome_credits" ? login.modelsServed : null,
+              },
+              model,
+            )
+        : undefined;
+    const target = sameProviderTarget(state, from, fromModel, allows);
     if (
       !target ||
       (this.leftModels.get(modelKey(MODEL_SELECTIONS[target.selectionId].model)) ?? 0) > Date.now()
@@ -2957,15 +3126,131 @@ export class ConciergeService {
    * start in the same turn makes no second task.
    */
   failedStart(chatId: string, turnId: string, key: string): string | null {
-    const failed = this.failedStarts.get(chatId);
-    return failed?.turnId === turnId ? (failed.starts.get(key) ?? null) : null;
+    return this.turnRecord(chatId, turnId).failed.get(key) ?? null;
   }
 
-  /** Task `taskId` failed to start as `key` in Concierge chat `chatId`'s turn `turnId`. Only that turn's are kept. */
+  /**
+   * Takes Concierge chat `chatId`'s lock for task starts and follow-ups,
+   * waiting for whoever holds it, and answers its release. A start holds it
+   * from reading which tasks its message already has until its task holds the
+   * message, and a follow-up while it moves a message's link, so each reads
+   * the links as the one before left them. One lock per chat, never taken
+   * twice by one call, so no two calls wait for each other.
+   */
+  async lockStarts(chatId: string, timeoutMs = START_LOCK_WAIT_MS): Promise<() => void> {
+    const before = this.startLocks.get(chatId) ?? Promise.resolve();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const end = before.then(() => held);
+    this.startLocks.set(chatId, end);
+    void end.then(() => {
+      if (this.startLocks.get(chatId) === end) this.startLocks.delete(chatId);
+    });
+    // A start or follow-up that hangs holds the chat's lock; one waiting
+    // behind it gives up and gives its place back, having read nothing.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<"gave_up">((resolve) => {
+      timer = setTimeout(() => resolve("gave_up"), timeoutMs);
+      timer.unref?.();
+    });
+    const turn = await Promise.race([before.then(() => "held" as const), gaveUp]);
+    clearTimeout(timer);
+    if (turn === "gave_up") {
+      release();
+      throw new Error(
+        "Another task start or follow-up in this chat is still under way. Try again in a moment.",
+      );
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      release();
+    };
+  }
+
+  /**
+   * Concierge chat `chatId`'s record of turn `turnId`. A start that ends
+   * after a newer turn began still writes to its own turn's; only a chat's
+   * latest few turns are kept.
+   */
+  private turnRecord(chatId: string, turnId: string) {
+    let turns = this.turnMessageTasks.get(chatId);
+    // Kept in order of use, so the chats dropped past the cap are the idlest.
+    if (turns) this.turnMessageTasks.delete(chatId);
+    else turns = new Map();
+    this.turnMessageTasks.set(chatId, turns);
+    while (this.turnMessageTasks.size > 100) {
+      this.turnMessageTasks.delete(this.turnMessageTasks.keys().next().value as string);
+    }
+    let turn = turns.get(turnId);
+    if (!turn) {
+      turn = { made: new Map(), starts: new Map(), failed: new Map() };
+      turns.set(turnId, turn);
+      while (turns.size > 4) turns.delete(turns.keys().next().value as string);
+    }
+    return turn;
+  }
+
+  /**
+   * The task Concierge chat `chatId`'s turn `turnId` started for guardian
+   * message `messageKey` with the arguments `start` names, or null.
+   */
+  startedThisTurn(
+    chatId: string,
+    turnId: string,
+    messageKey: string,
+    start: string,
+  ): string | null {
+    return this.turnRecord(chatId, turnId).starts.get(JSON.stringify([messageKey, start])) ?? null;
+  }
+
+  /** Concierge chat `chatId`'s turn `turnId` started task `taskId` for message `messageKey` with the arguments `start` names. */
+  noteStarted(
+    chatId: string,
+    turnId: string,
+    messageKey: string,
+    start: string,
+    taskId: string,
+  ): void {
+    this.turnRecord(chatId, turnId).starts.set(JSON.stringify([messageKey, start]), taskId);
+  }
+
+  /**
+   * The tasks an earlier turn of Concierge chat `chatId` made for guardian
+   * message `messageKey` that still work on it, oldest first. Tasks turn
+   * `turnId` made itself are left out. Read under {@link lockStarts}.
+   */
+  async earlierTasksFor(
+    chatId: string,
+    turnId: string,
+    messageKey: string,
+  ): Promise<ConciergeTaskRow[]> {
+    const made = this.turnRecord(chatId, turnId).made;
+    const { repo } = this.deps.tasks;
+    // A task this turn linked counts as its own only while that link holds:
+    // a later move by another turn makes it an earlier task again.
+    const earlier = repo
+      .tasksFollowing(chatId, messageKey)
+      .filter((id) => !made.has(id) || made.get(id) !== repo.liveLinkSeq(id));
+    if (earlier.length === 0) return [];
+    const rows = await repo.getMany(earlier);
+    return rows.sort((a, b) => (repo.liveLinkSeq(a.id) ?? 0) - (repo.liveLinkSeq(b.id) ?? 0));
+  }
+
+  /**
+   * Concierge chat `chatId`'s turn `turnId` linked task `taskId` to a guardian
+   * message, by the link it has now.
+   */
+  noteTurnTask(chatId: string, turnId: string, taskId: string): void {
+    this.turnRecord(chatId, turnId).made.set(taskId, this.deps.tasks.repo.liveLinkSeq(taskId));
+  }
+
+  /** Task `taskId` failed to start as `key` in Concierge chat `chatId`'s turn `turnId`, kept with that turn's starts. */
   noteFailedStart(chatId: string, turnId: string, key: string, taskId: string): void {
-    const failed = this.failedStarts.get(chatId);
-    if (failed?.turnId === turnId) failed.starts.set(key, taskId);
-    else this.failedStarts.set(chatId, { turnId, starts: new Map([[key, taskId]]) });
+    this.turnRecord(chatId, turnId).failed.set(key, taskId);
   }
 
   /**

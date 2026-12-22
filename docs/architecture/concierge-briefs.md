@@ -20,7 +20,7 @@ flowchart TD
 
 ## Output contract
 
-- A new instance has one daily routine with local 09:00 and 18:00 occurrences and a single pause control. Each brief is a short digest: a line on what came in, then what needs the owner, most important first, then the rest in passing, grouped where it can be. It leaves out only what the owner clearly would not care about. Nothing worth telling means no message, not a notification that nothing happened. An important-mail batch tells only what cannot wait.
+- A new instance has one daily routine with local 09:00 and 18:00 occurrences and a single pause control. Each brief tells only what is important to the owner and stays short. The Concierge judges what that is: the prompt gives no list of what counts. Nothing worth telling means no message, not a notification that nothing happened. An important-mail batch tells only what cannot wait.
 - The guardian's routine exists from boot. Anyone else, a dashboard admin included, has no routine until they turn briefs on with `brief_configure`, which creates it. Following a mailbox creates none. Pausing keeps the routine and its times.
 - The evening brief considers facts first observed or changed since local 09:00, and excludes facts already published by either output.
 - Important-mail batches retain their forty-item input and twelve-turn hourly cap.
@@ -49,7 +49,7 @@ A failed source logs its name and contributes no candidates. It does not suppres
 
 ## Connection lifecycle
 
-Gmail and Outlook auto-enable only on a new explicit connection lifecycle. A successful subscription gets a text explanation, not a choice card. A failed setup never claims notifications are on. Health keeps its schedule approval card.
+Gmail and Outlook auto-enable only on a new explicit connection lifecycle. A successful subscription gets a one-line explanation. A failed setup never claims notifications are on.
 
 Retirement keeps an explicit snapshot of queued items' delivery permission; it never revives event subscriptions. An owner's unfollow revokes that snapshot too. Unverifiable historical permissions remain closed.
 
@@ -73,7 +73,7 @@ Outside text remains untrusted in summaries, task titles, calendar notes, error 
 
 The publication contract prevents invented source ids, cross-owner publication, duplicate facts, injected output URLs and oversized briefs. It is not a universal prompt-injection defense, and it does not prove semantic claims in a model's text. Model evaluations must check hostile sources against actual tools and publication, not treat a prompt warning as proof of safety.
 
-Mail collection and Dream reads follow the [source-record contract](source-records.md). Brief candidates still come from owner-scoped follow items. This feature adds no urgent polling and infers no mail read/replied state.
+Mail collection follows the [source-record contract](source-records.md). Brief candidates still come from owner-scoped follow items. This feature adds no urgent polling and infers no mail read/replied state.
 
 
 ## Review hardening
@@ -82,7 +82,7 @@ Private publications reconcile owner-wide staged outbox receipts before selectio
 
 Slack/Discord immediate notifications keep their original destination and legacy sending path. Their platform message IDs are not compared with private-webchat staged IDs. Third-party receipts, ambiguous crash recovery and external exactly-once delivery are explicitly outside this feature.
 
-A scheduled brief sees every candidate its sources return; the runtime drops none. Mail reads are SQL bounded: untold important mail, oldest 100, and all untold mail, newest 100. Ordinary mail never takes the oldest places, so mail a brief left out does not push newer mail out. It stays eligible until it is told or the 14-day expiry removes it. Stale ordinary or already offered mail expires after 14 days; unoffered important mail does not. Actual recently delivered mail remains permission-gated supporting evidence only. Terminal run traces expire after 30 days, staged uncertain drafts remain, and the ledger retains current active source keys plus recent history. Calendar observation timestamps live in this feature's small active observation map, not repeated full run snapshots. Mail metadata retention follows the separate [source-record contract](source-records.md).
+A scheduled brief sees every candidate its sources return; the runtime drops none. Mail reads are SQL bounded: untold important mail, oldest 100, and all untold mail, newest 100. Ordinary mail never takes the oldest places. Once a morning or evening brief publishes or chooses silence, the ordinary mail it was shown is settled, told or not, and no later brief sees it. Important and unclassified mail it left out stays eligible, as does mail it never saw and mail that changed or left the read before publication. A failed brief settles nothing it left out. Stale ordinary or already offered mail expires after 14 days; unoffered important mail does not. Recently delivered important mail remains permission-gated supporting evidence only. Terminal run traces expire after 30 days, staged uncertain drafts remain, and the ledger retains current active source keys plus recent history. Calendar observation timestamps live in this feature's small active observation map, not repeated full run snapshots. Mail metadata retention follows the separate [source-record contract](source-records.md).
 
 
 Brief configuration requires a morning occurrence; an evening-only request is rejected rather than silently losing overnight items or changing the agreed daytime-only evening policy. Existing paused evening-only plans cannot be resumed without choosing a morning occurrence. Immediate runs never infer that non-mail facts have become inactive; scheduled pruning also skips ledger expiration when a source read fails. Postponement state has its own publication version, and a send attempt fences same-turn retries until owner-wide recovery. Owner-wide receipt reconciliation is the sole recovery policy; the journal stores no candidate-pool snapshot. Spent quiet-hours one-offs are swept on subsequent runs/startup, only when no run remains active.

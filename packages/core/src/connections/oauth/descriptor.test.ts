@@ -3,7 +3,7 @@
 // descriptors own grant state and Google's Core-only Gmail Actor. The contracts under test are:
 //
 //   1. Shape: one grant per provider (github/google `user`, shopify `store`),
-//      Gmail Act for Google, with other providers using their token-file paths.
+//      a Core-only Act for each.
 //   2. Grant lifecycle: import → authorized; revoke → unauthorized.
 //   3. Boot rehydration: a fresh registry over the same ledger rehydrates the
 //      authorized grant on load().
@@ -35,7 +35,7 @@ import { createTestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import type { ConnectionsRepository } from "../repository.js";
 import { ConnectionRegistry } from "../registry.js";
-import { RenewalUnavailable } from "../errors.js";
+import { CredentialRejected } from "../errors.js";
 import type { SetupContext, SetupForm, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor, makeOAuthProviderSetup } from "./descriptor.js";
@@ -175,14 +175,6 @@ describe("OAuth profile revival", () => {
     expect(() => revive?.({ teamId: "T1" })).toThrow();
   });
 
-  it("gives Google, Microsoft and Notion a Core-only Actor and no other provider one", () => {
-    for (const provider of ["github", "google", "shopify", "microsoft", "notion"] as const) {
-      expect(Boolean(makeOAuthProviderDescriptor(provider).capabilities?.actor)).toBe(
-        provider === "google" || provider === "microsoft" || provider === "notion",
-      );
-    }
-  });
-
   it("rejects reviving a stored record carrying keys outside the connectionKind's schema", () => {
     const github = makeOAuthProviderDescriptor("github").reviveProfile;
     expect(() => github?.({ login: "octocat", teamId: "T123" })).toThrow();
@@ -200,22 +192,19 @@ describe.each(
     while (openDbs.length) openDbs.pop()?.();
   });
 
-  it(`declares one \`${grant}\` grant and a Core-only Actor for Google, Microsoft and Notion`, async () => {
+  it(`declares one \`${grant}\` grant and a Core-only Actor`, async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeOAuthProviderDescriptor(provider));
     const conn = await registry.connect(provider);
 
     expect(conn.connectionKind).toBe(provider);
     expect(conn.auth.grants()).toEqual({ [grant]: "unauthorized" });
-    // A mail Actor is built only after authorization.
+    // An Actor is built only after authorization.
     expect(conn.act).toBeNull();
     expect(conn.isUnlocked("chat")).toBe(false);
     expect(conn.status()).toEqual({
       chat: { state: "unsupported" },
-      act:
-        provider === "google" || provider === "microsoft" || provider === "notion"
-          ? { state: "needs-auth", missingGrants: [grant] }
-          : { state: "unsupported" },
+      act: { state: "needs-auth", missingGrants: [grant] },
     });
   });
 
@@ -432,7 +421,7 @@ describe.each([
   it("breaks a still-valid grant whose early refresh is refused", async () => {
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
-      throw new Error("invalid_grant");
+      throw new CredentialRejected({ cause: new Error("invalid_grant") });
     });
     const { registry, conn } = await connectedRegistry(ledger, refresh, 5 * 60_000);
 
@@ -445,7 +434,7 @@ describe.each([
   it("keeps a still-valid grant when an early refresh gets no answer, so the next pass can retry", async () => {
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
-      throw new RenewalUnavailable("Rome Cloud OAuth refresh did not complete.");
+      throw new Error("Rome Cloud OAuth refresh did not complete.");
     });
     const { registry, conn } = await connectedRegistry(ledger, refresh, 5 * 60_000);
 
@@ -459,7 +448,7 @@ describe.each([
   it("keeps an expired grant when Rome Cloud can't answer, and renews it on a later pass", async () => {
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
-      throw new RenewalUnavailable("Rome Cloud OAuth refresh did not complete.");
+      throw new Error("Rome Cloud OAuth refresh did not complete.");
     });
     const { registry, conn } = await connectedRegistry(ledger, refresh, -1_000);
 
@@ -478,7 +467,7 @@ describe.each([
     // instance authenticates again.
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
-      throw new RenewalUnavailable("invalid_token");
+      throw new Error("invalid_token");
     });
     const { registry, conn } = await connectedRegistry(ledger, refresh, -1_000);
 
@@ -494,7 +483,7 @@ describe.each([
   it("keeps an expired grant at boot when Rome Cloud can't answer", async () => {
     const ledger = makeLedger();
     const unavailable = rs.fn(async (): Promise<Credential> => {
-      throw new RenewalUnavailable("Rome Cloud OAuth refresh did not complete.");
+      throw new Error("Rome Cloud OAuth refresh did not complete.");
     });
     await connectedRegistry(ledger, unavailable, -60_000);
 
@@ -539,7 +528,7 @@ describe.each([
   it("degrades a grant that has already expired when the refresh fails", async () => {
     const ledger = makeLedger();
     const refresh = rs.fn(async (): Promise<Credential> => {
-      throw new Error("refresh token revoked");
+      throw new CredentialRejected({ cause: new Error("refresh token revoked") });
     });
     const { registry, conn } = await connectedRegistry(ledger, refresh, -1_000);
 

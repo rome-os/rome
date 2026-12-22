@@ -92,8 +92,19 @@ function openAiLongContextRates(
 const PRICING_RULES: PricingRule[] = [
   {
     provider: "anthropic",
-    // Fable 5.1 discounts cache reads to 0.025x the input rate; every other
-    // Anthropic model reads at 0.1x.
+    // Fable 5.2 and 5.1 discount cache reads to 0.025x the input rate, Opus
+    // 5.6 and 5.5 and Sonnet 5.6 and 5.5 to 0.05x; every other Anthropic model
+    // reads at 0.1x.
+    matchesModel: (model) => hasPrefix(model, "claude-fable-5-2"),
+    resolveRates: (rawUsage) => ({
+      inputUsdPerMillion: 8,
+      outputUsdPerMillion: 40,
+      cacheReadUsdPerMillion: 0.2,
+      cacheWriteUsdPerMillion: 8 * getAnthropicCacheWriteMultiplier(rawUsage),
+    }),
+  },
+  {
+    provider: "anthropic",
     matchesModel: (model) => hasPrefix(model, "claude-fable-5-1"),
     resolveRates: (rawUsage) => ({
       inputUsdPerMillion: 10,
@@ -115,6 +126,17 @@ const PRICING_RULES: PricingRule[] = [
   {
     provider: "anthropic",
     matchesModel: (model) =>
+      hasPrefix(model, "claude-opus-5-6") || hasPrefix(model, "claude-opus-5-5"),
+    resolveRates: (rawUsage) => ({
+      inputUsdPerMillion: 4,
+      outputUsdPerMillion: 20,
+      cacheReadUsdPerMillion: 0.2,
+      cacheWriteUsdPerMillion: 4 * getAnthropicCacheWriteMultiplier(rawUsage),
+    }),
+  },
+  {
+    provider: "anthropic",
+    matchesModel: (model) =>
       hasPrefix(model, "claude-opus-5") ||
       hasPrefix(model, "claude-opus-4-8") ||
       hasPrefix(model, "claude-opus-4-6"),
@@ -127,8 +149,8 @@ const PRICING_RULES: PricingRule[] = [
   },
   {
     provider: "anthropic",
-    // Sonnet 5.5 halved cache reads on 2026-10-07 to 0.05x the input rate.
-    matchesModel: (model) => hasPrefix(model, "claude-sonnet-5-5"),
+    matchesModel: (model) =>
+      hasPrefix(model, "claude-sonnet-5-6") || hasPrefix(model, "claude-sonnet-5-5"),
     resolveRates: (rawUsage) => ({
       inputUsdPerMillion: 2,
       outputUsdPerMillion: 10,
@@ -138,8 +160,17 @@ const PRICING_RULES: PricingRule[] = [
   },
   {
     provider: "anthropic",
+    matchesModel: (model) => hasPrefix(model, "claude-sonnet-5"),
+    resolveRates: (rawUsage) => ({
+      inputUsdPerMillion: 2,
+      outputUsdPerMillion: 10,
+      cacheReadUsdPerMillion: 0.2,
+      cacheWriteUsdPerMillion: 2 * getAnthropicCacheWriteMultiplier(rawUsage),
+    }),
+  },
+  {
+    provider: "anthropic",
     matchesModel: (model) =>
-      hasPrefix(model, "claude-sonnet-5") ||
       hasPrefix(model, "claude-sonnet-4-6") ||
       hasPrefix(model, "claude-sonnet-4-5") ||
       model.toLowerCase() === "claude-sonnet-4",

@@ -2,8 +2,9 @@
 // them, so a chat can be named `#news` as well as by its id.
 
 import type { ChatId } from "@rome-os/app-runtime";
-import { SlackApiError } from "../slack/slack.js";
-import type { SlackAppWebApi, SlackChannel } from "./web-api.js";
+import { Clock, Effect } from "effect";
+import { cannot, type SlackAppCannot, type SlackReadError, SlackRefused } from "./errors.js";
+import { type SlackChannel, SlackWorkspace } from "./web-api.js";
 
 /** How long a listing of the app's channels is reused before Slack is asked
  *  again. */
@@ -25,85 +26,73 @@ export const REAPPROVE_FOR_CHANNELS =
 
 /** Slack's answer for a call the token holds no scope for. */
 export function isMissingScope(error: unknown): boolean {
-  return error instanceof SlackApiError && error.code === "missing_scope";
+  return error instanceof SlackRefused && error.code === "missing_scope";
 }
 
 export class SlackMemberChannels {
   private cached: { at: number; channels: SlackChannel[] } | null = null;
 
-  constructor(
-    private readonly deps: {
-      api: Pick<SlackAppWebApi, "memberChannels">;
-      teamId: string;
-      now?: () => number;
-    },
-  ) {}
-
-  /** The channels the app is a member of, sorted by name. Rejects with
+  /** The channels the app is a member of, sorted by name. Fails with
    *  {@link REAPPROVE_FOR_CHANNELS} where the token holds no channel scope,
-   *  and rejects a listing longer than it reads. */
-  async list(signal?: AbortSignal): Promise<SlackChannel[]> {
-    const now = this.deps.now?.() ?? Date.now();
-    if (this.cached && now - this.cached.at < MEMBER_CHANNELS_TTL_MS) return this.cached.channels;
+   *  and fails on a listing longer than it reads. */
+  list = Effect.fn("SlackMemberChannels.list")(function* (this: SlackMemberChannels) {
+    const now = yield* Clock.currentTimeMillis;
+    if (this.cached && now - this.cached.at < MEMBER_CHANNELS_TTL_MS) {
+      return this.cached.channels;
+    }
+    const slack = yield* SlackWorkspace;
     const channels: SlackChannel[] = [];
     let cursor: string | undefined;
-    try {
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const listed = await this.deps.api.memberChannels(
-          this.deps.teamId,
-          { limit: PAGE, ...(cursor ? { cursor } : {}) },
-          signal,
-        );
-        channels.push(...listed.channels);
-        cursor = listed.nextCursor;
-        if (!cursor) break;
-      }
-    } catch (error) {
-      if (isMissingScope(error)) throw new Error(REAPPROVE_FOR_CHANNELS);
-      throw error;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const listed = yield* slack
+        .memberChannels({ limit: PAGE, ...(cursor ? { cursor } : {}) })
+        .pipe(Effect.catchIf(isMissingScope, () => Effect.fail(cannot(REAPPROVE_FOR_CHANNELS))));
+      channels.push(...listed.channels);
+      cursor = listed.nextCursor;
+      if (!cursor) break;
     }
-    // A part of the listing would read as the whole, and a channel past it as
-    // one the app is not a member of.
+    // A part of the listing would read as the whole, and a channel past it
+    // as one the app is not a member of.
     if (cursor) {
-      throw new Error(
+      return yield* cannot(
         `Rome's Slack app is a member of more than ${PAGE * MAX_PAGES} channels, too many to list: name a channel by its id.`,
       );
     }
     channels.sort((a, b) => a.name.localeCompare(b.name));
     this.cached = { at: now, channels };
     return channels;
-  }
+  });
 
   /**
    * `chatId` with a channel's name in it, such as `#news` or
    * `#news:1700000000.000100`, made the channel's id. Any other chat id is
-   * answered as it is. Rejects a name no channel the app is a member of has.
+   * answered as it is. Fails on a name no channel the app is a member of has.
    * A listing older than {@link RELIST_AFTER_MS} is read again first, and
    * `fresh` reads it again whatever its age, as a send does: a renamed
    * channel's old name may now be another channel's.
    */
-  async resolve(
+  resolve = Effect.fn("SlackMemberChannels.resolve")(function* (
+    this: SlackMemberChannels,
     chatId: string,
-    signal?: AbortSignal,
     { fresh = false }: { fresh?: boolean } = {},
-  ): Promise<ChatId> {
+  ) {
     if (!chatId.startsWith("#")) return chatId as ChatId;
     const separator = chatId.indexOf(":");
     const name = (separator === -1 ? chatId.slice(1) : chatId.slice(1, separator)).toLowerCase();
     const rest = separator === -1 ? "" : chatId.slice(separator);
-    const now = this.deps.now?.() ?? Date.now();
+    const now = yield* Clock.currentTimeMillis;
     if (fresh || (this.cached && now - this.cached.at >= RELIST_AFTER_MS)) this.cached = null;
-    const named = (await this.list(signal)).filter((channel) => channel.name === name);
+    const named = (yield* this.list()).filter((channel) => channel.name === name);
     if (named.length === 0) {
-      throw new Error(
+      return yield* cannot(
         `Rome's Slack app is not a member of a channel named #${name}. Someone in Slack can add it with /invite, or name the channel by its id.`,
       );
     }
     if (named.length > 1) {
-      throw new Error(
+      return yield* cannot(
         `Rome's Slack app is a member of ${named.length} channels named #${name} (${named.map((channel) => channel.id).join(", ")}): name one by its id.`,
       );
     }
     return `${named[0]?.id}${rest}` as ChatId;
-  }
+  });
 }

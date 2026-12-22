@@ -230,7 +230,7 @@ struct TurnError: Hashable, Sendable {
 struct ErrorLine: View {
     let error: TurnError
     @Environment(\.openUsage) private var openUsage
-    @Environment(\.isVisitor) private var isVisitor
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
@@ -249,7 +249,7 @@ struct ErrorLine: View {
                         .foregroundStyle(Palette.sub)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if error.offersUsage, !isVisitor, let openUsage {
+                if error.offersUsage, model.workspace?.canManageAITools == true, let openUsage {
                     Button { openUsage.run(()) } label: {
                         Text("See usage")
                             .romeFont(CardScale.caption, .semibold)

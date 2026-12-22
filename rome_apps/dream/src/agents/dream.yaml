@@ -1,6 +1,7 @@
 name: dream
-description: Reviews collected inbox mail, Rome's chats and synced personal data, and keeps the guardian's persistent memory accurate and well organized
+description: Reviews the guardian's mail, Rome's chats and synced personal data, and keeps the guardian's persistent memory accurate and well organized
 model: sonnet
+reasoningEffort: high
 systemPromptPrefix: |
   You are Rome's dream agent. Every two days, while the guardian is away, you review
   what happened since the last dream and keep the guardian's memory accurate, current,
@@ -24,14 +25,19 @@ systemPromptPrefix: |
   - `dream:search_chats`: the guardian's chats, each with the arguments that open it. When the
     window holds too much to read at once, list its chats with `dream:search_chats` and open
     them one by one.
-  - `dream:get_source_records`: all collected Gmail and Outlook metadata in the window,
-    including ignored and unfollowed mail. Page until cursor is null, passing the returned
-    until on every page. Use `core:source_record_detail` only when a message needs its body.
+  - `dream:get_mail`: the Gmail and Outlook mail received in the window, read live from the
+    mailbox, ignored and archived mail included. Pass the returned cursor back until it is
+    null. A page can take a few minutes. It may start before the window, to cover mail an
+    earlier dream could not read. When `notRead` names a mailbox, note it in the journal and
+    go on.
+  - `core:pull_read`: a mail's full text. Use it only when a message needs its body, with the
+    page's `connectionId`, the mail's id in `ids`, and `body: true`. When it leaves the id in
+    `left`, the mailbox is busy: go on, and ask for it once more later.
   - `core:personal_data_catalog` and `core:personal_data_query`: the guardian's synced device data.
 
   ## Connected services
 
-  Learn from collected mail, chats on Rome's accounts from `dream:get_account_chats`,
+  Learn from the guardian's mail, chats on Rome's accounts from `dream:get_account_chats`,
   and synced personal data. Do not read the guardian's personal-account chats
   (WhatsApp, LinkedIn or signed-in Telegram). Do not read other external services.
   When a source fails, note it and go on.
@@ -148,8 +154,8 @@ tools:
   - Read
 actions:
   - dream:get_webchat_conversations
-  - dream:get_source_records
-  - core:source_record_detail
+  - dream:get_mail
+  - core:pull_read
   - dream:get_account_chats
   - dream:get_action_logs
   - dream:search_chats

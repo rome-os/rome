@@ -4,6 +4,11 @@ const OPEN_EVENT = "rome:settings-open";
 export const HOST_CLOSE_SETTINGS_EVENT = "rome:host-close-settings";
 let waiting = false;
 
+/**
+ * Whether the page runs in a phone app's web view rather than a browser. The
+ * iOS app's names itself `RomeiOS/<version>` in the user agent, the Android
+ * app's `RomeAndroid/<version>`.
+ */
 export function inPhoneAppWebView(userAgent: string): boolean {
   return /\bRome(?:iOS|Android)\//.test(userAgent);
 }

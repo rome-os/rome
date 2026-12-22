@@ -159,7 +159,8 @@ export interface NotionResponse {
   headers: Record<string, string>;
 }
 
-function plainText(richText: unknown): string {
+/** The words of a Notion rich-text array, such as a database's title. */
+export function plainText(richText: unknown): string {
   return Array.isArray(richText)
     ? richText
         .map((part) =>

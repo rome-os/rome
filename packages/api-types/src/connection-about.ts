@@ -159,14 +159,23 @@ const ABOUT: Readonly<Record<string, Written>> = {
     en: {
       lines: [
         "Answer your direct messages and mentions in your Slack workspace",
+        "Read and sum up a channel once someone adds Rome to it",
         "Run tasks you ask for there and reply with the result",
       ],
     },
     "zh-CN": {
-      lines: ["在你的 Slack 工作区里回复你的私信和提及", "在那里帮你做事，做完把结果发回原处"],
+      lines: [
+        "在你的 Slack 工作区里回复你的私信和提及",
+        "把 Rome 拉进频道后，阅读并总结那里的讨论",
+        "在那里帮你做事，做完把结果发回原处",
+      ],
     },
     "zh-TW": {
-      lines: ["在你的 Slack 工作區裡回覆你的私訊和提及", "在那裡幫你做事，做完把結果發回原處"],
+      lines: [
+        "在你的 Slack 工作區裡回覆你的私訊和提及",
+        "把 Rome 拉進頻道後，閱讀並總結那裡的討論",
+        "在那裡幫你做事，做完把結果發回原處",
+      ],
     },
   },
   discord_app: {
@@ -187,11 +196,24 @@ const ABOUT: Readonly<Record<string, Written>> = {
     en: {
       lines: [
         "Reply when people message your agent on Feishu",
+        "Answer in a group once you add the bot there and @mention it",
         "Start a task when a new message arrives",
       ],
     },
-    "zh-CN": { lines: ["有人在飞书上给你的 agent 发消息时自动回复", "收到新消息时启动任务"] },
-    "zh-TW": { lines: ["有人在飛書上給你的 agent 發訊息時自動回覆", "收到新訊息時啟動任務"] },
+    "zh-CN": {
+      lines: [
+        "有人在飞书上给你的 agent 发消息时自动回复",
+        "把机器人拉进群后，@它就会回答",
+        "收到新消息时启动任务",
+      ],
+    },
+    "zh-TW": {
+      lines: [
+        "有人在飛書上給你的 agent 發訊息時自動回覆",
+        "把機器人拉進群後，@它就會回答",
+        "收到新訊息時啟動任務",
+      ],
+    },
   },
   email: {
     en: { lines: ["Email your agent and it replies", "Start a task when a new email arrives"] },

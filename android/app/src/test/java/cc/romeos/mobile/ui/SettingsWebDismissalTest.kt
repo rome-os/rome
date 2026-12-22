@@ -3,6 +3,7 @@ package cc.romeos.mobile.ui
 import android.app.Activity
 import android.content.Context
 import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
@@ -113,6 +114,33 @@ class SettingsWebDismissalTest {
                 settings.dispose()
                 scope.cancel()
             }
+        }
+    }
+
+    @Test fun aDiscardedPageLeavesTheSessionToAnOpenApp() = runTest {
+        val session = session()
+        val support = SettingsWebSupport(session.origin, backgroundScope)
+        server.enqueue(MockResponse.Builder().body("rome-settings-prerender-v1").build())
+        val cookies = CookieManager.getInstance()
+        Robolectric.buildActivity(Activity::class.java).setup().use { activity ->
+            val background = FrameLayout(activity.get())
+            activity.get().setContentView(background)
+            val settings = SettingsWeb(activity.get(), session, support, backgroundScope, { 0 }, {}, {})
+            settings.attach(background, foreground = false)
+            settings.prepare()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, background.childCount)
+            assertEquals("rome_session=fixture", cookies.getCookie(session.origin))
+
+            settings.cancelPreload()
+            assertEquals(0, background.childCount)
+            assertEquals("rome_session=fixture", cookies.getCookie(session.origin))
+            settings.dispose()
+            assertEquals("rome_session=fixture", cookies.getCookie(session.origin))
+
+            AppWebView.forgetSession()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull(cookies.getCookie(session.origin))
         }
     }
 

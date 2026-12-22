@@ -296,14 +296,15 @@ import { registerShowFileAction } from "./assets/show-file-action.js";
 import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
-import { GMAIL_SEND_ACTION, registerGmailActions } from "./connections/gmail/actions.js";
+import { registerPullActions } from "./connections/pull-actions.js";
+import { SERVICE_TOOLS } from "./connections/service-tools.js";
+import { registerConnectionTools } from "./connections/tool.js";
 import {
   GMAIL_WATCHES_KEY,
   type GmailWatch,
   registerGmailWatchAction,
   startGmailWatchRenewal,
 } from "./connections/gmail/watch.js";
-import { OUTLOOK_SEND_ACTION, registerOutlookActions } from "./connections/outlook/actions.js";
 import {
   OUTLOOK_WATCHES_KEY,
   type OutlookWatch,
@@ -316,12 +317,13 @@ import {
 } from "./connections/github-app/actions.js";
 import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
+import { notionPages } from "./connections/notion/pages.js";
+import { connectCardLabel, isOAuthProvider } from "./connections/oauth/oauth-providers.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
 import { ComposioConnections } from "./composio/index.js";
 import { composioGateway } from "./composio/gateway.js";
 import { composioSource } from "./api/routes/composio-connections.js";
-import { NOTION_WRITE_ACTION, registerNotionActions } from "./connections/notion/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -341,7 +343,7 @@ import {
 } from "./webchat/owner.js";
 import { actorOfOwner } from "./access/owner-actor.js";
 import { legacyRoutineActor } from "./routines/legacy-actor.js";
-import { continuationActor } from "./webchat/continuation-actor.js";
+import { continuationActor, continuationHasSeveralPeople } from "./webchat/continuation-actor.js";
 import { TaskChecks } from "./concierge/task-checks.js";
 import { registerTaskRunAction, TaskSchedules } from "./concierge/task-schedule.js";
 import { turnDownApprovals } from "./concierge/approval-expiry.js";
@@ -357,7 +359,7 @@ import {
   startConciergeFollowing,
   watchProvidersOf,
 } from "./concierge/following.js";
-import { ConnectionSuggestions } from "./concierge/suggestions.js";
+import { ConnectionIntros } from "./concierge/connection-intros.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
 import {
   type GrantAccount,
@@ -366,11 +368,19 @@ import {
   startExpiringCredentialRenewal,
   SetupManager,
 } from "./connections/index.js";
-import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { communities } from "./api/routes/trusted-installations.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
-import { guardianPerson, ownBrowserPerson } from "./access/session-person.js";
+import {
+  guardianPerson,
+  ownBrowserPerson,
+  sessionPerson,
+  visitorPerson,
+} from "./access/session-person.js";
+import { commitCreditChoices } from "./commit-credit/choices.js";
+import { githubAccounts } from "./commit-credit/github-accounts.js";
+import { romeCloudGitHubLink } from "./commit-credit/rome-cloud.js";
+import { commitCredit } from "./commit-credit/wiring.js";
 import { discordAccounts } from "./chats/connected-accounts/discord-accounts.js";
 import { slackAccounts } from "./chats/connected-accounts/slack-accounts.js";
 import { ConciergeFollowItemsRepository } from "./db/repositories/concierge-follow-items.js";
@@ -394,9 +404,8 @@ import { instanceWorkerCalls } from "./app-host/instance-calls.js";
 import { agentWorkerCalls } from "./app-host/agent-calls.js";
 import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
-import { mailWorkerCalls } from "./app-host/mail-calls.js";
+import { connectionToolWorkerCalls } from "./app-host/connection-tool-calls.js";
 import { githubAppWorkerCalls } from "./app-host/github-app-calls.js";
-import { notionWorkerCalls } from "./app-host/notion-calls.js";
 import { composioWorkerCalls } from "./app-host/composio-calls.js";
 import { registerComposioAction } from "./composio/actions.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
@@ -796,38 +805,33 @@ async function main() {
   // Where each connect started, and what Rome posts once its account is
   // connected; the posting starts once the Concierge runs, below.
   const connectOrigins = new ConnectOrigins();
-  let connectionSuggestions: ConnectionSuggestions | null = null;
+  let connectionIntros: ConnectionIntros | null = null;
   // Read after the transaction that saved the connection commits.
   const announceConnected = (
     connectionKind: string,
     connectionId: string,
-    event: { profile?: ProfileRecord; account?: GrantAccount; origin?: ConnectOrigin },
+    event: { account?: GrantAccount; origin?: ConnectOrigin },
     reconnected = false,
   ) => {
-    const { profile, account } = event;
+    const { account } = event;
     // A setup's grant carries where it started; a connect through Rome
     // Cloud's own pages left it here.
     const origin = event.origin ?? connectOrigins.take(connectionKind);
     setImmediate(() => {
       const descriptor = connectionRegistry.getDescriptor(connectionKind);
-      if (!connectionSuggestions || !descriptor) return;
-      if (!descriptor.suggestion && !descriptor.intro && !origin?.chatId) return;
-      let display: ProfileDisplay | undefined;
-      try {
-        display = profile ? descriptor.reviveProfile?.(profile) : undefined;
-      } catch {
-        display = undefined;
-      }
-      const shownAccount = display?.handle ?? display?.email ?? display?.displayName;
-      void connectionSuggestions.connected({
+      if (!connectionIntros || !descriptor) return;
+      if (!descriptor.autoFollow && !descriptor.intro && !origin?.chatId) return;
+      void connectionIntros.connected({
         kind: connectionKind,
-        label: descriptor.label ?? connectionKind,
+        // Both GitHub kinds go by GitHub, as on the Connections page.
+        label: isOAuthProvider(connectionKind)
+          ? connectCardLabel(connectionKind)
+          : (descriptor.label ?? connectionKind),
         accountKey: account
           ? `${account.platform}:${account.accountId}`
           : `${connectionKind}:${connectionId}`,
         connectionId,
-        ...(shownAccount ? { account: shownAccount } : {}),
-        ...(descriptor.suggestion ? { suggestion: descriptor.suggestion } : {}),
+        ...(descriptor.autoFollow ? { autoFollow: descriptor.autoFollow } : {}),
         ...(descriptor.intro ? { intro: descriptor.intro } : {}),
         ...(origin?.owner ? { owner: origin.owner } : {}),
         ...(origin?.chatId ? { fromChat: origin.chatId } : {}),
@@ -1275,6 +1279,7 @@ async function main() {
     keptOn: async () => null,
     follow: async () => null,
     followingCount: async () => 0,
+    autoSelection: () => null,
   };
   const defaultProviders = createDefaultProviders({
     setting: createDefaultProviderSetting(settingsRepo),
@@ -1310,7 +1315,10 @@ async function main() {
     appServerManager: codexAppServerManager,
     account: codexAccountService,
     warmup: false,
-    autoCompactTokenLimit: config.autoCompactWindowTokens,
+    compaction: {
+      subscription: config.autoCompactWindowTokens,
+      apiPriced: Math.min(config.autoCompactWindowTokens, config.codexApiAutoCompactWindowTokens),
+    },
     loginKind: () => codexLoginKind(codexAccountService.login(), modelAccounts.read().openai),
   });
   const modelResolver = createModelResolver({
@@ -1581,6 +1589,7 @@ async function main() {
     return said.sent;
   };
   const concierge: ConciergeService = new ConciergeService({
+    codexLogin: () => codexAccountService.login(),
     skillCatalog,
     settingsRepo,
     // Checks a device folder a topic chat's Settings add as a working folder.
@@ -1691,9 +1700,49 @@ async function main() {
       .talker;
     return talker ? talkerChannelSurface(talker) : null;
   };
+  // Who the commits each turn makes name: the member who asked, when they
+  // showed their GitHub account, else Rome; the guardian keeps this Rome's own
+  // identity (docs/adrs/commit-author-follows-who-asked.md).
+  const commitCreditWired = commitCredit({
+    root: join(getProfileDir(), "git-identity"),
+    accounts: githubAccounts(db, accountProfilesRepo),
+    choices: commitCreditChoices(settingsRepo),
+    cloud: romeCloudGitHubLink(),
+    origin: () => getConfiguredInstanceOrigin() ?? null,
+    personOfAccount: async (accountId) => {
+      const email = (await new VisitorProfilesRepository(db).getMany([accountId])).get(
+        accountId,
+      )?.email;
+      return email ? ((await visitorPerson(db, email))?.id ?? null) : null;
+    },
+    participants: async (runtimeSessionId, turnId) => {
+      const people: string[] = [];
+      for (const sender of webchatRepo.getRuntimeTurnPromptSenders(runtimeSessionId, turnId)) {
+        const actor = await actorOfOwner(db, sender);
+        const id = actor && (await sessionPerson(db, actor));
+        if (id) people.push(id);
+      }
+      return people;
+    },
+    nameOf: async (personId) => (await createIdentity(db).person(personId))?.name ?? null,
+    hasMembers: async () =>
+      (await createAccess(db).members()).some((member) => member.role !== "guardian"),
+    member: async () => {
+      const personId = await ownBrowserPerson(db, await currentSessionActor());
+      if (!personId) return null;
+      return (await createAccess(db).roleOf(personId)) === "guardian" ? null : personId;
+    },
+    requester: requestRomeCloudAccount,
+    cardWorkStopped: async (widgetId) => {
+      const message = await webchatRepo.widgetMessage(widgetId);
+      if (!message) return true;
+      return !!(await concierge.deps.tasks.repo.findBySession(message.chatId))?.stoppedAt;
+    },
+  });
   const openingFor = sessionOpeningFor({
     channelSurface,
     connectionKindOfChannel,
+    gitConfigFor: commitCreditWired.gitConfigFor,
   });
   const turnTiers = drizzleTurnTiers(db);
   const agentSessionManager = createSessions(
@@ -1744,6 +1793,8 @@ async function main() {
       subagentSessions: (manager, parentLink, inherited) =>
         subagentSessions(manager, parentLink, webchatRepo, inherited),
       turnMiddleware,
+      turnActs: commitCreditWired.turnActs,
+      forkToolEnv: commitCreditWired.forkToolEnv,
       sessionSettings: new ChatSessionSettings({
         webchatRepo,
         follow: (saved) =>
@@ -1773,6 +1824,7 @@ async function main() {
         webchatRepo,
         eventSources,
         sessionTools: (context) => buildConciergeTools(concierge, context),
+        commitCreditTools: (context) => commitCreditWired.tools(context),
         taskOwner: async (taskId) =>
           (await concierge.deps.tasks.repo.get(taskId))?.ownerKey ?? null,
         // A repeating check fires in its owner's zone, as their task schedules
@@ -2021,6 +2073,7 @@ async function main() {
       ?.selectModel(selection);
   };
   const providerFailures = createProviderFailures({
+    models: modelResolver,
     accounts: modelAccounts,
     defaults: defaultProviders,
     chats: chatProviders,
@@ -2028,11 +2081,17 @@ async function main() {
       concierge.switchForModelLimit(chatId, failure, agentName),
     creditsUsable: () => codexLoginChoice.creditsUsable(),
     held: (chatId) => chatProviders.heldProvider(webchatSessionKey(chatId)) !== undefined,
-    // A recovery turn acts for the chat's owner, as a continuation does for its turn's.
-    actorOf: async (chatId) => {
+    // A recovery turn acts for whom its failed turn did, as a continuation
+    // does; a turn with no message on record acts for the chat's owner.
+    actorOf: async (chatId, failedTurn) => {
+      const turn = failedTurn ? { sessionId: chatId, turnId: failedTurn } : null;
+      if (turn && webchatRepo.getTurnPromptSenders(turn).length > 0)
+        return continuationActor(db, webchatRepo, turn);
       const chat = await webchatRepo.getSession(chatId);
       return chat ? actorOfOwner(db, conciergeOwnerOf(chat)) : undefined;
     },
+    severalPeopleOf: (chatId, failedTurn) =>
+      continuationHasSeveralPeople(webchatRepo, { sessionId: chatId, turnId: failedTurn }),
     // A newer message in the chat answers instead of a card's resumed turn.
     movedOnSince: (chatId, since) => webchatRepo.chatMovedOnSince(chatId, since),
     // A card still the chat's newest message is rewritten in place on a repeat refusal.
@@ -2142,13 +2201,9 @@ async function main() {
     },
   });
 
-  registerGmailActions(actionRegistry, connectionRegistry, {
-    claimApprovedSend: (id, argsHash) =>
-      approvalsRepo.claimApprovedEffect(id, GMAIL_SEND_ACTION, argsHash),
-  });
-  registerOutlookActions(actionRegistry, connectionRegistry, {
-    claimApprovedSend: (id, argsHash) =>
-      approvalsRepo.claimApprovedEffect(id, OUTLOOK_SEND_ACTION, argsHash),
+  registerConnectionTools(actionRegistry, SERVICE_TOOLS, connectionRegistry, {
+    claimApproval: (id, action, argsHash) =>
+      approvalsRepo.claimApprovedEffect(id, action, argsHash),
   });
   const gmailWatches = registerGmailWatchAction(actionRegistry, connectionRegistry, {
     gatewayUrl: config.googleGatewayUrl,
@@ -2171,10 +2226,6 @@ async function main() {
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.
   const readGithubAppInstall = githubAppInstall({ gatewayUrl: config.githubGatewayUrl });
-  registerNotionActions(actionRegistry, connectionRegistry, {
-    claimApprovedSend: (id, argsHash) =>
-      approvalsRepo.claimApprovedEffect(id, NOTION_WRITE_ACTION, argsHash),
-  });
   // Services through Composio, reached through Rome Cloud's Composio gateway.
   const composioConnections = new ComposioConnections(composioGateway(config.composioGatewayUrl));
   registerComposioAction(actionRegistry, composioConnections);
@@ -2257,7 +2308,7 @@ async function main() {
   });
   // What Rome posts once an account is connected: a device's capabilities
   // as its report turns them on, Rome's own kinds as their grants land.
-  connectionSuggestions = new ConnectionSuggestions({
+  connectionIntros = new ConnectionIntros({
     service: concierge,
     following: () => {
       try {
@@ -2267,21 +2318,10 @@ async function main() {
       }
     },
     settings: settingsRepo,
-    webchatRepo,
-    stillConnected: async (offer) =>
-      offer.accountKey === offer.kind
-        ? deviceConnectionsRepo
-            .list()
-            .some((row) => row.capability === offer.kind && row.state === "working")
-        : // The connection the card was offered for: another account of
-          // the kind, connected since, has its own card.
-          connectionRegistry
-            .find(offer.kind)
-            .some(
-              (conn) =>
-                (offer.connectionId === undefined || conn.id === offer.connectionId) &&
-                conn.state() === "working",
-            ),
+    stillConnected: ({ kind, connectionId }) =>
+      connectionRegistry
+        .find(kind)
+        .some((conn) => conn.id === connectionId && conn.state() === "working"),
   });
   // The Concierge reaches the connector's watch actions as itself.
   const briefs = await prepareConciergeBriefs(concierge, {
@@ -2308,6 +2348,7 @@ async function main() {
     stoppedChats: () => providerFailures.cards(),
   });
   registerSourceRecordActions(actionRegistry, sourceRecords, connectionRegistry);
+  registerPullActions(actionRegistry, connectionRegistry);
   startConciergeFollowing(concierge, {
     collectMail: (source, account, event, publishedAt) =>
       collectMailRecord(sourceRecords, connectionRegistry, source, account, event, publishedAt),
@@ -3163,8 +3204,8 @@ async function main() {
     renameGuardian: (name) => guardianRenamed(memberContext(db), name),
   }).catch(logStepFailure("guardian name repair failed"));
   connectionRegistry.startCapabilities();
-  // Renew hourly OAuth tokens (Shopify) before they lapse: nothing reports a
-  // token the connector reads from its custody file as rejected.
+  // Renew expiring OAuth tokens before they lapse, so that no call has to fail
+  // first, and `gh` and `git`, which report no refusal, keep working.
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
   const stopGithubAppWatchRenewal = startGithubAppWatchRenewal(githubAppWatches.renew);
   const stopGmailWatchRenewal = startGmailWatchRenewal(gmailWatches.renew);
@@ -3236,9 +3277,8 @@ async function main() {
         routineEngine,
         routineCreation,
       }),
-      ...mailWorkerCalls(actionRegistry),
+      ...connectionToolWorkerCalls(actionRegistry),
       ...githubAppWorkerCalls(actionRegistry),
-      ...notionWorkerCalls(actionRegistry),
       ...composioWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
         appConnections,
@@ -3382,7 +3422,7 @@ async function main() {
       deviceConnections: deviceConnectionsRepo,
       concierge,
       connectOrigins,
-      ...(connectionSuggestions ? { connectionSuggestions } : {}),
+      ...(connectionIntros ? { connectionIntros } : {}),
       feedback: feedbackClient,
       provisionAfterLink: () => provisionAfterLink(),
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),
@@ -3455,10 +3495,11 @@ async function main() {
           modelAccounts.read().anthropic?.account.authMethod === "stored-compatible",
         agent: (agentName) => agentLoader.find(agentName)?.definition,
         // A chat on a connection runs what its connection's turn picks.
-        storedModel: (chat) =>
+        storedModel: (chat, held) =>
           chat.type === "channel"
-            ? concierge.connectionModel(chat)
+            ? concierge.connectionModel(chat, held)
             : (concierge.followingModel(chat) ?? chat.largeModelSelection ?? null),
+        autoSelection: (chat) => chatProviders.autoSelection(chat),
         sessionPin: async (chat, agentName) => {
           const agent = agentLoader.find(agentName)?.name ?? agentName;
           const session = await sessionRepository.current(chatSessionKey(chat), agent);
@@ -3486,6 +3527,8 @@ async function main() {
       speakingChanges,
       dashboardAccessStore,
       visitorAllowListSync,
+      teamGitHubRoutes: commitCreditWired.routes,
+      commitCreditCard: commitCreditWired,
       teamInviteDelivery: teamInviteDelivery({
         send: (mail) => mailProvider.send(mail),
         provision: () => mailProvider.provision(),
@@ -3508,6 +3551,8 @@ async function main() {
       connectionRegistry,
       setupManager,
       githubAppInstall: readGithubAppInstall,
+      // The pages shared with Notion, on its card in Settings only.
+      notionPages: notionPages(),
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
       connectionSources: [composioSource(composioConnections)],
     };
@@ -3719,12 +3764,15 @@ async function main() {
   // Each continuation acts for the person whose turn it continues.
   const continuationActorOf = (turn: { sessionId: string; turnId: string }) =>
     continuationActor(db, webchatRepo, turn);
+  const continuationSeveralPeople = (turn: { sessionId: string; turnId: string }) =>
+    continuationHasSeveralPeople(webchatRepo, turn);
   void continueInterruptedTurns(
     endedTurns,
     webchatRepo,
     backendTurnRunner,
     Date.now(),
     continuationActorOf,
+    continuationSeveralPeople,
   ).catch((error) => {
     log.warn("restart continuations failed", { error: String(error) });
   });
@@ -3735,6 +3783,7 @@ async function main() {
     repo: webchatRepo,
     runner: backendTurnRunner,
     actorOf: continuationActorOf,
+    severalPeopleOf: continuationSeveralPeople,
     // A Concierge turn a limit stopped shows its messages failed; run again,
     // they work again until the continuation ends. A provider card in the
     // chat settles once the continued turn succeeds.

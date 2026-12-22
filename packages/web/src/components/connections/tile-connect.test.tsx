@@ -585,11 +585,11 @@ describe("TileConnect", () => {
   it("waits on the tile for a setup that needs nothing from the guardian", async () => {
     const server = fakeSetups({
       status: "presenting",
-      view: { title: "Setting up email", progress: true },
+      view: { title: "Setting up your Rome Email", progress: true },
     });
     const { onRefresh } = renderTile("email");
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Email" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Rome Email" }));
 
     await screen.findByRole("button", { name: "Cancel" });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -650,10 +650,10 @@ describe("TileConnect", () => {
     fakeSetups({ status: "failed", reason: "Rome Cloud is unreachable." });
     const { onFlash } = renderTile("email");
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Email" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Rome Email" }));
 
     await waitFor(() => expect(onFlash).toHaveBeenCalledWith("Rome Cloud is unreachable."));
-    expect(screen.getByRole("button", { name: "Connect Email" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect Rome Email" })).toBeTruthy();
   });
 
   describe("adding an account, which ends when the guardian leaves", () => {

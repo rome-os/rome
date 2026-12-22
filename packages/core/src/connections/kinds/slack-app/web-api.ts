@@ -1,14 +1,24 @@
 // The Slack Web API calls Rome's own Slack app makes, sent to the Slack gateway
 // Worker, which holds the workspace's bot token and makes the call at Slack
 // for a workspace bound to this instance (rome-cloud docs/slack-gateway.md).
-// The instance never holds the token. Errors are `SlackApiError` from
-// `kinds/slack/slack.ts`, so `isSlackCredentialError` reads them.
+// The instance never holds the token. Each call is an Effect whose error
+// names every way it can fail.
 
+import { Context, Effect } from "effect";
+import { FetchHttpClient, HttpBody, HttpClient, type HttpClientResponse } from "effect/http";
 import { cloudBearer } from "../../../instance/instance-identity.js";
-import { sleep } from "../../actor/fibers.js";
-import { SlackApiError } from "../slack/slack.js";
+import {
+  RomeCloudUnavailable,
+  type SlackCallError,
+  SlackCredentialRefused,
+  type SlackReadError,
+  SlackRefused,
+  SlackUnreachable,
+  romeCloudUnavailable,
+  slackRefusal,
+  tooSoon,
+} from "./errors.js";
 import { type SlackMember, type SlackWireMessage, slackPicture } from "./message.js";
-import { SlackTooSoonError } from "./read-gate.js";
 
 const SLACK_API_TIMEOUT_MS = 15_000;
 const SLACK_RATE_LIMIT_MAX_WAIT_MS = 30_000;
@@ -16,56 +26,50 @@ const SLACK_RATE_LIMIT_MAX_WAIT_MS = 30_000;
 /** The Worker's header naming the workspace a call is made in. */
 export const SLACK_TEAM_HEADER = "x-slack-team";
 
-/** Every call names the workspace by its team id. */
+/** Every call names the workspace by its team id. Stopping a call's fiber
+ *  stops its request. */
 export interface SlackAppWebApi {
   postMessage(
     teamId: string,
     input: { channel: string; markdown: string; threadTs?: string },
-    signal?: AbortSignal,
-  ): Promise<{ ts: string }>;
+  ): Effect.Effect<{ ts: string }, SlackCallError>;
   /** Posts a message in `channel` that only member `user` sees, as Slack's
    *  "Only visible to you", and Slack does not keep it. */
   postEphemeral(
     teamId: string,
     input: { channel: string; user: string; markdown: string; threadTs?: string },
-    signal?: AbortSignal,
-  ): Promise<void>;
-  openDirectMessage(teamId: string, userId: string, signal?: AbortSignal): Promise<string>;
+  ): Effect.Effect<void, SlackCallError>;
+  openDirectMessage(teamId: string, userId: string): Effect.Effect<string, SlackCallError>;
   /** Reacts to the message at `timestamp` with the emoji named `name`. A
    *  reaction already there counts as added. */
   addReaction(
     teamId: string,
     input: { channel: string; timestamp: string; name: string },
-    signal?: AbortSignal,
-  ): Promise<void>;
+  ): Effect.Effect<void, SlackCallError>;
   /** Takes the bot's reaction named `name` off the message at `timestamp`.
    *  One that is not there counts as taken off. */
   removeReaction(
     teamId: string,
     input: { channel: string; timestamp: string; name: string },
-    signal?: AbortSignal,
-  ): Promise<void>;
-  userName(teamId: string, userId: string, signal?: AbortSignal): Promise<SlackMember>;
+  ): Effect.Effect<void, SlackCallError>;
+  userName(teamId: string, userId: string): Effect.Effect<SlackMember, SlackReadError>;
   /** One page of a conversation's history, newest first: at most `limit`
    *  messages before `latest` (exclusive), or the newest. */
   conversationHistory(
     teamId: string,
     input: { channel: string; latest?: string; limit: number },
-    signal?: AbortSignal,
-  ): Promise<{ messages: SlackWireMessage[]; hasMore: boolean }>;
+  ): Effect.Effect<{ messages: SlackWireMessage[]; hasMore: boolean }, SlackReadError>;
   /** One page of a thread's messages, oldest first, its root included: at
    *  most `limit` after `cursor`, or from the start. */
   conversationReplies(
     teamId: string,
     input: { channel: string; ts: string; cursor?: string; oldest?: string; limit: number },
-    signal?: AbortSignal,
-  ): Promise<{ messages: SlackWireMessage[]; nextCursor?: string }>;
+  ): Effect.Effect<{ messages: SlackWireMessage[]; nextCursor?: string }, SlackReadError>;
   /** One page of the channels the app is a member of, public and private. */
   memberChannels(
     teamId: string,
     input: { cursor?: string; limit: number },
-    signal?: AbortSignal,
-  ): Promise<{ channels: SlackChannel[]; nextCursor?: string }>;
+  ): Effect.Effect<{ channels: SlackChannel[]; nextCursor?: string }, SlackReadError>;
 }
 
 /** A channel the app is a member of, as Slack names it. */
@@ -75,10 +79,70 @@ export interface SlackChannel {
   isPrivate: boolean;
 }
 
+/** How long Slack asked Rome to wait, at least a second. */
+function retryAfterMs(response: HttpClientResponse.HttpClientResponse): number {
+  const seconds = Number(response.headers["retry-after"] ?? "1");
+  return Math.max(1_000, Number.isFinite(seconds) ? seconds * 1_000 : 1_000);
+}
+
+/** A refusal the Worker made itself, as the connection reads it. A workspace
+ *  no longer bound to this instance is a credential Rome no longer holds; an
+ *  instance token the Worker did not take is this Rome's link to Rome Cloud. */
+function workerRefusal(
+  status: number,
+  error: string | undefined,
+): SlackCredentialRefused | SlackRefused | RomeCloudUnavailable {
+  if (status === 401) return romeCloudUnavailable();
+  if (error === "not_bound") {
+    return new SlackCredentialRefused({
+      code: "app_uninstalled",
+      message: "Rome Cloud no longer holds this Slack workspace for this Rome.",
+    });
+  }
+  return slackRefusal(error ?? `http_${status}`, `Rome's Slack service answered ${status}.`);
+}
+
+/** The calls in one workspace: each of {@link SlackAppWebApi}'s, its team id
+ *  given. */
+export type SlackWorkspaceApi = {
+  readonly [K in keyof SlackAppWebApi]: SlackAppWebApi[K] extends (
+    teamId: string,
+    ...args: infer P
+  ) => infer R
+    ? (...args: P) => R
+    : never;
+};
+
+/** `api`'s calls in workspace `teamId`. */
+export function inWorkspace(api: SlackAppWebApi, teamId: string): SlackWorkspaceApi {
+  const bound = (Object.keys(api) as Array<keyof SlackAppWebApi>).map((method) => [
+    method,
+    (...args: unknown[]) => (api[method] as (...all: unknown[]) => unknown)(teamId, ...args),
+  ]);
+  return Object.fromEntries(bound) as SlackWorkspaceApi;
+}
+
+/** Slack's Web API in the workspace a connection serves. */
+export class SlackWorkspace extends Context.Service<SlackWorkspace, SlackWorkspaceApi>()(
+  "SlackWorkspace",
+) {}
+
+/** Requests go out on `fetch`. */
+const fetchHttpClient = Effect.runSync(
+  Effect.service(HttpClient.HttpClient).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
 interface SlackApiResponse {
   ok?: boolean;
   error?: string;
   [key: string]: unknown;
+}
+
+/** The Worker's answer to one request, its body read. */
+interface Answer {
+  status: number;
+  retryAfterMs: number;
+  body: SlackApiResponse | null;
 }
 
 function stringField(value: unknown): string | undefined {
@@ -89,293 +153,234 @@ function booleanField<K extends string>(key: K, value: unknown): { [P in K]?: bo
   return (typeof value === "boolean" ? { [key]: value } : {}) as { [P in K]?: boolean };
 }
 
-function timeout(signal?: AbortSignal): AbortSignal {
-  return signal
-    ? AbortSignal.any([signal, AbortSignal.timeout(SLACK_API_TIMEOUT_MS)])
-    : AbortSignal.timeout(SLACK_API_TIMEOUT_MS);
-}
-
-/** How long Slack asked Rome to wait, at least a second. */
-function retryAfterMs(response: Response): number {
-  const seconds = Number(response.headers.get("retry-after") ?? "1");
-  return Math.max(1_000, Number.isFinite(seconds) ? seconds * 1_000 : 1_000);
-}
-
-/** What a call answers while this Rome can't sign in to Rome Cloud: a
- *  passing fault of its link to Rome Cloud, retried, never a refused Slack
- *  credential, since approving the app again in Slack would not fix it. */
-export const ROME_CLOUD_UNAVAILABLE = "rome_cloud_unavailable";
-
-export function romeCloudUnavailable(): SlackApiError {
-  return new SlackApiError(
-    ROME_CLOUD_UNAVAILABLE,
-    "Rome can't reach Rome Cloud for Slack right now. It will try again.",
+function wireMessages(value: unknown): SlackWireMessage[] {
+  return (Array.isArray(value) ? value : []).filter(
+    (message): message is SlackWireMessage =>
+      typeof message === "object" &&
+      message !== null &&
+      typeof (message as { ts?: unknown }).ts === "string",
   );
 }
 
-/** A refusal the Worker made itself, as the connection reads it. A workspace
- *  no longer bound to this instance is a credential Rome no longer holds; an
- *  instance token the Worker did not take is this Rome's link to Rome Cloud. */
-function workerRefusal(status: number, error: string | undefined): SlackApiError {
-  if (status === 401) return romeCloudUnavailable();
-  if (error === "not_bound") {
-    return new SlackApiError(
-      "app_uninstalled",
-      "Rome Cloud no longer holds this Slack workspace for this Rome.",
-    );
-  }
-  return new SlackApiError(error ?? `http_${status}`, `Rome's Slack service answered ${status}.`);
+function nextCursorOf(body: SlackApiResponse): { nextCursor?: string } {
+  const nextCursor = stringField(
+    (body.response_metadata as { next_cursor?: unknown } | undefined)?.next_cursor,
+  );
+  return nextCursor ? { nextCursor } : {};
 }
 
 /**
  * A Slack Web API client that sends each call to the Slack gateway Worker at
- * `workerOrigin`, such as `https://slack.romeos.io`, signed with the
- * instance's token. `bearer` defaults to that token.
+ * `workerOrigin`, such as `https://slack.romeos.io`, over `http`, signed
+ * with `bearer`. They default to `fetch` and the instance's token.
  */
 export function createSlackAppWebApi(
   workerOrigin: string,
-  fetchImpl: typeof fetch = globalThis.fetch,
-  bearer: () => Promise<string | null> = cloudBearer,
+  {
+    http = fetchHttpClient,
+    bearer = cloudBearer,
+  }: { http?: HttpClient.HttpClient; bearer?: () => Promise<string | null> } = {},
 ): SlackAppWebApi {
   const origin = new URL(workerOrigin).origin;
+  const client = HttpClient.withScope(http);
 
-  async function send(
+  const send = Effect.fn("SlackWebApi.send")(function* (
     teamId: string,
     method: string,
     args: Record<string, unknown>,
-    signal?: AbortSignal,
-  ): Promise<Response> {
-    const token = await bearer();
-    if (!token) throw romeCloudUnavailable();
-    return fetchImpl(`${origin}/v1/slack/${method}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        [SLACK_TEAM_HEADER]: teamId,
-      },
-      body: JSON.stringify(args),
-      signal: timeout(signal),
-    });
-  }
+  ) {
+    const token = yield* Effect.promise(bearer);
+    if (!token) return yield* romeCloudUnavailable();
+    return yield* Effect.gen(function* () {
+      const response = yield* client.post(`${origin}/v1/slack/${method}`, {
+        headers: { authorization: `Bearer ${token}`, [SLACK_TEAM_HEADER]: teamId },
+        body: HttpBody.jsonUnsafe(args),
+      });
+      // A wait Slack asks for is in the headers: the body is let go unread.
+      const body =
+        response.status === 429
+          ? null
+          : yield* response.json.pipe(Effect.orElseSucceed(() => null));
+      const answer: Answer = {
+        status: response.status,
+        retryAfterMs: retryAfterMs(response),
+        body: body as SlackApiResponse | null,
+      };
+      return answer;
+    }).pipe(
+      // The scope lets go of the response however the request ends, and the
+      // deadline covers reading its body.
+      Effect.scoped,
+      Effect.timeout(SLACK_API_TIMEOUT_MS),
+      Effect.mapError(
+        (cause) =>
+          new SlackUnreachable({
+            message: `Rome's Slack service did not answer (${cause.message}).`,
+            cause,
+          }),
+      ),
+    );
+  });
+
+  const read = Effect.fn("SlackWebApi.read")(function* ({ status, body }: Answer) {
+    if (status < 200 || status >= 300) {
+      if (status === 429) return yield* slackRefusal("ratelimited");
+      return yield* workerRefusal(status, typeof body?.error === "string" ? body.error : undefined);
+    }
+    if (!body?.ok) return yield* slackRefusal(body?.error ?? "unknown_error");
+    return body;
+  });
 
   /** A call that changes something: one wait Slack asks for is waited out. */
-  async function call(
+  const call = Effect.fn("SlackWebApi.call")(function* (
     teamId: string,
     method: string,
     args: Record<string, unknown>,
-    signal?: AbortSignal,
-  ): Promise<SlackApiResponse> {
-    let retried = false;
-    for (;;) {
-      const response = await send(teamId, method, args, signal);
-      if (response.status === 429 && !retried) {
-        await response.body?.cancel().catch(() => {});
-        retried = true;
-        const waitMs = retryAfterMs(response);
-        if (waitMs > SLACK_RATE_LIMIT_MAX_WAIT_MS) {
-          throw new SlackApiError("ratelimited", `Slack asked Rome to wait ${waitMs}ms.`);
-        }
-        await sleep(waitMs, signal);
-        continue;
-      }
-      return read(response);
+  ) {
+    const response = yield* send(teamId, method, args);
+    if (response.status !== 429) return yield* read(response);
+    const waitMs = response.retryAfterMs;
+    if (waitMs > SLACK_RATE_LIMIT_MAX_WAIT_MS) {
+      return yield* slackRefusal("ratelimited", `Slack asked Rome to wait ${waitMs}ms.`);
     }
-  }
+    yield* Effect.sleep(waitMs);
+    return yield* read(yield* send(teamId, method, args));
+  });
 
   /** A read: the read gate waits out a refusal as too soon, within the
    *  read's limit. */
-  async function get(
+  const get = Effect.fn("SlackWebApi.get")(function* (
     teamId: string,
     method: string,
     args: Record<string, string>,
-    signal?: AbortSignal,
-  ): Promise<SlackApiResponse> {
-    const response = await send(teamId, method, args, signal);
-    if (response.status === 429) {
-      await response.body?.cancel().catch(() => {});
-      throw new SlackTooSoonError(retryAfterMs(response));
-    }
-    return read(response);
-  }
+  ) {
+    const response = yield* send(teamId, method, args);
+    if (response.status === 429) return yield* tooSoon(response.retryAfterMs);
+    return yield* read(response);
+  });
 
-  async function read(response: Response): Promise<SlackApiResponse> {
-    const result = (await response.json().catch(() => null)) as SlackApiResponse | null;
-    if (!response.ok) {
-      if (response.status === 429) throw new SlackApiError("ratelimited");
-      throw workerRefusal(
-        response.status,
-        typeof result?.error === "string" ? result.error : undefined,
+  /** A refusal with `code` counts as done. */
+  const doneOn =
+    (code: string) =>
+    <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
+      Effect.catchIf(
+        effect,
+        (error) => error instanceof SlackRefused && error.code === code,
+        () => Effect.void,
       );
-    }
-    if (!result?.ok) throw new SlackApiError(result?.error ?? "unknown_error");
-    return result;
-  }
 
   return {
-    async postMessage(teamId, input, signal) {
-      const result = await call(
-        teamId,
-        "chat.postMessage",
-        {
-          channel: input.channel,
-          markdown_text: input.markdown,
-          ...(input.threadTs ? { thread_ts: input.threadTs } : {}),
-        },
-        signal,
-      );
-      const ts = stringField(result.ts);
-      if (!ts) throw new SlackApiError("missing_message_id");
-      return { ts };
-    },
-    async postEphemeral(teamId, input, signal) {
-      await call(
-        teamId,
-        "chat.postEphemeral",
-        {
-          channel: input.channel,
-          user: input.user,
-          markdown_text: input.markdown,
-          ...(input.threadTs ? { thread_ts: input.threadTs } : {}),
-        },
-        signal,
-      );
-    },
-    async addReaction(teamId, input, signal) {
-      try {
-        await call(teamId, "reactions.add", input, signal);
-      } catch (error) {
-        if (error instanceof SlackApiError && error.code === "already_reacted") return;
-        throw error;
-      }
-    },
-    async removeReaction(teamId, input, signal) {
-      try {
-        await call(teamId, "reactions.remove", input, signal);
-      } catch (error) {
-        if (error instanceof SlackApiError && error.code === "no_reaction") return;
-        throw error;
-      }
-    },
-    async openDirectMessage(teamId, userId, signal) {
-      const result = await call(teamId, "conversations.open", { users: userId }, signal);
-      const id = stringField((result.channel as { id?: unknown } | undefined)?.id);
-      if (!id) throw new SlackApiError("missing_channel", "Slack did not open a direct message.");
-      return id;
-    },
-    async userName(teamId, userId, signal) {
-      const body = await get(teamId, "users.info", { user: userId }, signal);
-      const user = body.user as
-        | {
-            name?: unknown;
-            real_name?: unknown;
-            team_id?: unknown;
-            enterprise_user?: { teams?: unknown };
-            profile?: { display_name?: unknown; image_72?: unknown };
-            is_restricted?: unknown;
-            is_ultra_restricted?: unknown;
-            is_bot?: unknown;
-            deleted?: unknown;
+    postMessage: (teamId, input) =>
+      call(teamId, "chat.postMessage", {
+        channel: input.channel,
+        markdown_text: input.markdown,
+        ...(input.threadTs ? { thread_ts: input.threadTs } : {}),
+      }).pipe(
+        Effect.flatMap((result) => {
+          const ts = stringField(result.ts);
+          return ts ? Effect.succeed({ ts }) : Effect.fail(slackRefusal("missing_message_id"));
+        }),
+      ),
+    postEphemeral: (teamId, input) =>
+      call(teamId, "chat.postEphemeral", {
+        channel: input.channel,
+        user: input.user,
+        markdown_text: input.markdown,
+        ...(input.threadTs ? { thread_ts: input.threadTs } : {}),
+      }).pipe(Effect.asVoid),
+    addReaction: (teamId, input) =>
+      call(teamId, "reactions.add", input).pipe(Effect.asVoid, doneOn("already_reacted")),
+    removeReaction: (teamId, input) =>
+      call(teamId, "reactions.remove", input).pipe(Effect.asVoid, doneOn("no_reaction")),
+    openDirectMessage: (teamId, userId) =>
+      call(teamId, "conversations.open", { users: userId }).pipe(
+        Effect.flatMap((result) => {
+          const id = stringField((result.channel as { id?: unknown } | undefined)?.id);
+          return id
+            ? Effect.succeed(id)
+            : Effect.fail(slackRefusal("missing_channel", "Slack did not open a direct message."));
+        }),
+      ),
+    userName: (teamId, userId) =>
+      get(teamId, "users.info", { user: userId }).pipe(
+        Effect.map((body) => {
+          const user = body.user as
+            | {
+                name?: unknown;
+                real_name?: unknown;
+                team_id?: unknown;
+                enterprise_user?: { teams?: unknown };
+                profile?: { display_name?: unknown; image_72?: unknown };
+                is_restricted?: unknown;
+                is_ultra_restricted?: unknown;
+                is_bot?: unknown;
+                deleted?: unknown;
+              }
+            | undefined;
+          // A guest when either mark says so, and not a guest only when both
+          // say not: a half-known answer is no proof of a full member.
+          const marks = [user?.is_restricted, user?.is_ultra_restricted];
+          const guest = marks.includes(true)
+            ? true
+            : marks.every((mark) => mark === false)
+              ? false
+              : undefined;
+          return {
+            displayName: stringField(user?.profile?.display_name) ?? stringField(user?.real_name),
+            username: stringField(user?.name),
+            avatarUrl: slackPicture(user?.profile?.image_72) ?? undefined,
+            teamId: stringField(user?.team_id),
+            ...(Array.isArray(user?.enterprise_user?.teams)
+              ? {
+                  teams: user.enterprise_user.teams.filter(
+                    (team): team is string => typeof team === "string",
+                  ),
+                }
+              : {}),
+            ...(guest === undefined ? {} : { guest }),
+            ...booleanField("bot", user?.is_bot),
+            ...booleanField("deleted", user?.deleted),
+          };
+        }),
+      ),
+    conversationHistory: (teamId, input) =>
+      get(teamId, "conversations.history", {
+        channel: input.channel,
+        limit: String(input.limit),
+        ...(input.latest ? { latest: input.latest } : {}),
+      }).pipe(
+        Effect.map((body) => ({
+          messages: wireMessages(body.messages),
+          hasMore: body.has_more === true,
+        })),
+      ),
+    conversationReplies: (teamId, input) =>
+      get(teamId, "conversations.replies", {
+        channel: input.channel,
+        ts: input.ts,
+        limit: String(input.limit),
+        ...(input.cursor ? { cursor: input.cursor } : {}),
+        ...(input.oldest ? { oldest: input.oldest } : {}),
+      }).pipe(
+        Effect.map((body) => ({ messages: wireMessages(body.messages), ...nextCursorOf(body) })),
+      ),
+    memberChannels: (teamId, input) =>
+      get(teamId, "users.conversations", {
+        types: "public_channel,private_channel",
+        exclude_archived: "true",
+        limit: String(input.limit),
+        ...(input.cursor ? { cursor: input.cursor } : {}),
+      }).pipe(
+        Effect.map((body) => {
+          const channels: SlackChannel[] = [];
+          for (const each of Array.isArray(body.channels) ? body.channels : []) {
+            const channel = each as { id?: unknown; name?: unknown; is_private?: unknown };
+            const id = stringField(channel.id);
+            const name = stringField(channel.name);
+            if (id && name) channels.push({ id, name, isPrivate: channel.is_private === true });
           }
-        | undefined;
-      // A guest when either mark says so, and not a guest only when both say
-      // not: a half-known answer is no proof of a full member.
-      const marks = [user?.is_restricted, user?.is_ultra_restricted];
-      const guest = marks.includes(true)
-        ? true
-        : marks.every((mark) => mark === false)
-          ? false
-          : undefined;
-      return {
-        displayName: stringField(user?.profile?.display_name) ?? stringField(user?.real_name),
-        username: stringField(user?.name),
-        avatarUrl: slackPicture(user?.profile?.image_72) ?? undefined,
-        teamId: stringField(user?.team_id),
-        ...(Array.isArray(user?.enterprise_user?.teams)
-          ? {
-              teams: user.enterprise_user.teams.filter(
-                (team): team is string => typeof team === "string",
-              ),
-            }
-          : {}),
-        ...(guest === undefined ? {} : { guest }),
-        ...booleanField("bot", user?.is_bot),
-        ...booleanField("deleted", user?.deleted),
-      };
-    },
-    async conversationHistory(teamId, input, signal) {
-      const body = await get(
-        teamId,
-        "conversations.history",
-        {
-          channel: input.channel,
-          limit: String(input.limit),
-          ...(input.latest ? { latest: input.latest } : {}),
-        },
-        signal,
-      );
-      const messages = Array.isArray(body.messages) ? body.messages : [];
-      return {
-        messages: messages.filter(
-          (message): message is SlackWireMessage =>
-            typeof message === "object" &&
-            message !== null &&
-            typeof (message as { ts?: unknown }).ts === "string",
-        ),
-        hasMore: body.has_more === true,
-      };
-    },
-    async conversationReplies(teamId, input, signal) {
-      const body = await get(
-        teamId,
-        "conversations.replies",
-        {
-          channel: input.channel,
-          ts: input.ts,
-          limit: String(input.limit),
-          ...(input.cursor ? { cursor: input.cursor } : {}),
-          ...(input.oldest ? { oldest: input.oldest } : {}),
-        },
-        signal,
-      );
-      const messages = Array.isArray(body.messages) ? body.messages : [];
-      const nextCursor = stringField(
-        (body.response_metadata as { next_cursor?: unknown } | undefined)?.next_cursor,
-      );
-      return {
-        messages: messages.filter(
-          (message): message is SlackWireMessage =>
-            typeof message === "object" &&
-            message !== null &&
-            typeof (message as { ts?: unknown }).ts === "string",
-        ),
-        ...(nextCursor ? { nextCursor } : {}),
-      };
-    },
-    async memberChannels(teamId, input, signal) {
-      const body = await get(
-        teamId,
-        "users.conversations",
-        {
-          types: "public_channel,private_channel",
-          exclude_archived: "true",
-          limit: String(input.limit),
-          ...(input.cursor ? { cursor: input.cursor } : {}),
-        },
-        signal,
-      );
-      const listed = Array.isArray(body.channels) ? body.channels : [];
-      const channels: SlackChannel[] = [];
-      for (const each of listed) {
-        const channel = each as { id?: unknown; name?: unknown; is_private?: unknown };
-        const id = stringField(channel.id);
-        const name = stringField(channel.name);
-        if (id && name) channels.push({ id, name, isPrivate: channel.is_private === true });
-      }
-      const nextCursor = stringField(
-        (body.response_metadata as { next_cursor?: unknown } | undefined)?.next_cursor,
-      );
-      return { channels, ...(nextCursor ? { nextCursor } : {}) };
-    },
+          return { channels, ...nextCursorOf(body) };
+        }),
+      ),
   };
 }

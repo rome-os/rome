@@ -7,11 +7,8 @@ import { enteredPerson } from "../../access/require-entry.js";
 import { bySignedInSession } from "../../access/team.js";
 import { readCappedBody } from "../../lib/read-capped-body.js";
 import { createLogger } from "../../logger.js";
-import {
-  connectionIntroSchema,
-  connectionSuggestionSchema,
-} from "@rome/api-types/connection-suggestions";
-import type { ConnectionSuggestions } from "../../concierge/suggestions.js";
+import type { ConnectionIntros } from "../../concierge/connection-intros.js";
+import { DEVICE_INTROS } from "../../connections/device/intros.js";
 import { deviceReportSchema, MAX_REPORT_BYTES } from "../../connections/device/report.js";
 import type { DeviceConnectionsRepository } from "../../connections/device/repository.js";
 
@@ -20,24 +17,10 @@ const log = createLogger("device-connections");
 export interface DeviceConnectionRoutesDeps {
   deviceConnections: DeviceConnectionsRepository;
   /** What Rome posts once a capability is connected. Absent, nothing. */
-  connectionSuggestions?: Pick<ConnectionSuggestions, "connected">;
+  connectionIntros?: Pick<ConnectionIntros, "connected">;
   /** The guardian's language, which a capability's name is read in. */
   language?: () => Promise<string | null>;
   now?: () => number;
-}
-
-/** A declaration that fits its schema, or undefined; one that does not is logged. */
-function declared<T>(
-  schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
-  value: unknown,
-  what: string,
-  capability: string,
-): T | undefined {
-  if (value === undefined) return undefined;
-  const parsed = schema.safeParse(value);
-  if (parsed.success) return parsed.data;
-  log.warn("device declaration dropped", { capability, what });
-  return undefined;
 }
 
 export function deviceConnectionRoutes(deps: DeviceConnectionRoutesDeps): Hono {
@@ -89,8 +72,8 @@ export function deviceConnectionRoutes(deps: DeviceConnectionRoutesDeps): Hono {
         .map((row) => row.capability),
     );
     const connections = deps.deviceConnections.report(parsed.data, now());
-    const suggestions = deps.connectionSuggestions;
-    if (suggestions) {
+    const intros = deps.connectionIntros;
+    if (intros) {
       const language = await deps.language?.().catch(() => null);
       for (const reported of parsed.data.connections) {
         const { capability } = reported;
@@ -98,27 +81,21 @@ export function deviceConnectionRoutes(deps: DeviceConnectionRoutesDeps): Hono {
           (row) => row.capability === capability && row.state === "working",
         );
         if (!works || workedBefore.has(capability)) continue;
-        const suggestion = declared(
-          connectionSuggestionSchema,
-          reported.suggestion,
-          "suggestion",
-          capability,
-        );
-        const intro = declared(connectionIntroSchema, reported.intro, "intro", capability);
-        if (!suggestion && !intro) continue;
+        const intro = Object.hasOwn(DEVICE_INTROS, capability)
+          ? DEVICE_INTROS[capability]
+          : undefined;
+        if (!intro) continue;
         const labels = reported.labels;
         const label =
           (language && labels?.[language]?.title) ||
           (language === "zh-TW" ? labels?.["zh-CN"]?.title : undefined) ||
           reported.title;
-        void suggestions.connected({
+        void intros.connected({
           kind: capability,
           label,
           accountKey: capability,
           device: true,
-          ...(reported.icon ? { icon: reported.icon } : {}),
-          ...(suggestion ? { suggestion } : {}),
-          ...(intro ? { intro } : {}),
+          intro,
         });
       }
     }

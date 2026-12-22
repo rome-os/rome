@@ -10,11 +10,14 @@
 // conversation ends once it has played. A message the chat gets outside the
 // guardian's spoken turns, such as a task's result, is offered once both are
 // quiet for 3 s. The answer goes to the chat as a turn, with a note on what
-// was asked, so the agent reads it (`late-results.ts`). The socket, listening
+// was asked, so the agent reads it (`late-results.ts`). A call no one speaks
+// on ends by itself, after Rome asks whether the guardian is still there, and
+// Rome says when a minute is left (`idle.ts`). The socket, listening
 // and the chat are the caller's: this file holds no I/O of its own, so tests
 // drive it by hand.
 
 import type {
+  VoiceConversationEndReason,
   VoiceConversationServerMessage,
   VoiceConversationState,
   VoiceConversationStopReason,
@@ -27,6 +30,17 @@ import type { SpeakerListener, SpeakerSession } from "../voice-output/speaker.js
 import { enoughWords, isEcho, isLateEcho, sameWords } from "./barge-in.js";
 import type { AddedMessage } from "./delivered-reply.js";
 import { isGoodbye } from "./goodbye.js";
+import {
+  ANSWER_WITHIN_MS,
+  ASK_AFTER_MS,
+  IDLE_FAREWELL,
+  isStillHere,
+  MUTED_AFTER_MS,
+  MUTED_HANG_UP_MS,
+  STALLED_AFTER_MS,
+  STILL_THERE,
+  TIME_LEFT,
+} from "./idle.js";
 import {
   type LateMessage,
   type LateTask,
@@ -141,8 +155,11 @@ export interface ConversationDeps {
   audio(pcm: Uint8Array): void;
   /** Ends the conversation. */
   fail(reason: VoiceConversationStopReason): void;
-  /** Ends the conversation as the guardian asked, by saying goodbye. */
-  end(): void;
+  /**
+   * Ends the conversation as the guardian asked, by saying goodbye, or, with
+   * `reason` "idle", as no one spoke on it.
+   */
+  end(reason?: VoiceConversationEndReason): void;
   /**
    * What words said while Rome answers mean: listening along, or taking the
    * turn. `saying` is what Rome has said, its latest sentences last. `finished`:
@@ -174,6 +191,10 @@ export interface Conversation {
   ready(): void;
   /** A message the chat got, from any turn. One outside the guardian's spoken turns is offered. */
   arrived(message: AddedMessage): void;
+  /** Microphone audio came from the client. None comes while it is muted. */
+  listened(): void;
+  /** A minute is left before the call's time limit: Rome says so once it can. */
+  timeNearlyUp(): void;
   /** Stops speaking and reading. Nothing is sent after this. */
   close(): void;
 }
@@ -264,12 +285,14 @@ export function createConversation(deps: ConversationDeps): Conversation {
   let stopLeave: (() => void) | null = null;
   let stopLeaveLimit: (() => void) | null = null;
   let left = false;
+  // Why the conversation ends as Rome leaves, when no one asked it to.
+  let leftFor: VoiceConversationEndReason | undefined;
   const end = () => {
     if (closed || left) return;
     left = true;
     stopLeave?.();
     stopLeaveLimit?.();
-    deps.end();
+    deps.end(leftFor);
   };
   const leave = (ms: number) => {
     stopLeave?.();
@@ -315,6 +338,30 @@ export function createConversation(deps: ConversationDeps): Conversation {
   let lastLanguage: ReplyLanguage | null = null;
   let stopOffering: (() => void) | null = null;
 
+  // A call no one speaks on. When the quiet began: Rome last had something to
+  // do, or someone last spoke.
+  let quietFrom = now();
+  // Rome had something to do when last looked at, so the quiet starts anew once it has not.
+  let busy = true;
+  // Rome asked whether the guardian is still there, its question has played,
+  // and they have not spoken since.
+  let stillThere = false;
+  // The sentence of Rome's question, until its audio plays or the guardian
+  // speaks. Only a question heard waits for an answer. One never played is
+  // asked once more; never played again, Rome hangs up.
+  let question: string | null = null;
+  // Rome asked again after a question never played.
+  let askedAgain = false;
+  // When the words of the turn under way last changed.
+  let heardAt = now();
+  // When microphone audio last came. None for a while means the guardian is muted.
+  let audioAt = now();
+  let stopIdle: (() => void) | null = null;
+  // A minute is left before the time limit, and Rome has not said so yet.
+  let timeLeft = false;
+  // Rome's own lines speak the guardian's last language, else that of Rome's last reply.
+  const callLanguage = (): ReplyLanguage => lastLanguage ?? reply?.language ?? "en";
+
   const setState = (next: VoiceConversationState) => {
     if (next === state || closed) return;
     state = next;
@@ -355,6 +402,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
       stopTone = null;
     }
     considerOffer();
+    sayTimeLeft();
+    watchIdle();
   };
 
   const play = (pcm: Uint8Array) => {
@@ -385,6 +434,16 @@ export function createConversation(deps: ConversationDeps): Conversation {
       // Speech runs ahead of playback: the judge hears of a sentence once it plays.
       const startsAt = Math.max(playsUntil, toneUntil, now());
       lastSaid = [...lastSaid, { text: head.text, startsAt }].slice(-50);
+      if (head.id === question) {
+        question = null;
+        askedAgain = false;
+        // A turn begun before the question could be heard is not its answer.
+        if (!begun) {
+          stillThere = true;
+          // A late result asked about before goes unanswered: it stays in the chat.
+          asked = null;
+        }
+      }
     }
     if (begun && lateEcho && lateAfter.at(-1) !== head) lateAfter.push(head);
     play(pcm);
@@ -406,11 +465,11 @@ export function createConversation(deps: ConversationDeps): Conversation {
     maybeLeave();
   };
 
-  // A `line` names the agent's work: it is not part of the reply, so the tone
-  // still plays in the quiet after it.
-  const say = (to: Reply, text: string, line = false) => {
+  // A `line`, named by its kind, is not part of the reply, such as one that
+  // names the agent's work, so the tone still plays in the quiet after it.
+  const say = (to: Reply, text: string, line?: string) => {
     if (!speaker || reply !== to) return;
-    const id = line ? `${replies}-line` : `${replies}-${to.said++}`;
+    const id = line ? `${replies}-${line}` : `${replies}-${to.said++}`;
     queue.push({ id, text, waiting: [], started: false, sounded: false, done: false });
     speaker.say(id, text);
     pump();
@@ -587,7 +646,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     to.lined = true;
     // The tone plays only after a full quiet, as after an earlier tone.
     to.toned = true;
-    say(to, line, true);
+    say(to, line, "line");
   };
 
   const read = async (to: Reply, turn: ReplyTurn) => {
@@ -659,27 +718,133 @@ export function createConversation(deps: ConversationDeps): Conversation {
     if (reply === to) finish(to);
   };
 
-  // Stops what Rome says, says its farewell, and ends the conversation once
-  // that has played, or at the latest after `FAREWELL_LIMIT_MS`.
-  const sayGoodbye = (text: string) => {
-    log.info("guardian said goodbye");
+  // Stops what Rome says, says `line`, and ends the conversation once that has
+  // played, or at the latest after `FAREWELL_LIMIT_MS`.
+  const leaveSaying = (line: string, language: ReplyLanguage) => {
     // Words held for the next turn, or awaiting a verdict, go to no one.
     held.length = 0;
     deciding?.cancel();
     deciding = null;
-    // The words heard are not left to send.
-    deps.message({ type: "heard", settled: "", pending: "" });
-    drop();
+    // Set first, so nothing else is offered or asked as the reply stops.
     leaving = true;
+    drop();
     stopLeaveLimit = schedule(FAREWELL_LIMIT_MS, end);
     replies++;
-    const to = replyIn(languageOf(text));
+    const to = replyIn(language);
     reply = to;
-    say(to, FAREWELL[to.language]);
+    say(to, line);
     to.ended = true;
     update();
     maybeLeave();
   };
+
+  const sayGoodbye = (text: string) => {
+    log.info("guardian said goodbye");
+    const language = languageOf(text);
+    // The words heard are not left to send.
+    deps.message({ type: "heard", settled: "", pending: "" });
+    leaveSaying(FAREWELL[language], language);
+  };
+
+  // The guardian is muted: no microphone audio has come for a while.
+  const muted = () => now() - audioAt >= MUTED_AFTER_MS;
+
+  // The guardian is in the middle of a turn. A turn left unfinished as they
+  // muted, or whose words stopped changing long ago, may never end, so it does
+  // not count: its words wait unsent.
+  const speakingNow = () => begun && !muted() && now() - heardAt < STALLED_AFTER_MS;
+
+  // Rome has nothing to do: no reply is worked on or plays, no tone plays, and
+  // no turn of the guardian's is under way or awaits its verdict.
+  const romeQuiet = () =>
+    !speakingNow() &&
+    deciding === null &&
+    queue.length === 0 &&
+    (reply === null || reply.ended) &&
+    now() >= Math.max(playsUntil, toneUntil);
+
+  // Watches the quiet: Rome asks whether the guardian is still there, or
+  // hangs up, once it has lasted long enough. Work still running elsewhere,
+  // such as a task, does not count: only what Rome does on the call.
+  function watchIdle() {
+    stopIdle?.();
+    stopIdle = null;
+    if (closed || leaving || !speaker || !clientReady) return;
+    if (!romeQuiet()) {
+      busy = true;
+      // Rome's last audio or tone still plays: look again once it has, as
+      // nothing else may, such as after a reply that said nothing.
+      const playing = Math.max(playsUntil, toneUntil) - now();
+      // A turn under way stops counting once no audio comes, or its words stall.
+      const unfinished = speakingNow()
+        ? Math.min(audioAt + MUTED_AFTER_MS, heardAt + STALLED_AFTER_MS) - now()
+        : 0;
+      const next = Math.max(playing, unfinished);
+      if (next > 0) stopIdle = schedule(next, update);
+      return;
+    }
+    const at = now();
+    if (busy) {
+      busy = false;
+      quietFrom = at;
+    }
+    // Muted, the guardian cannot answer: Rome does not ask, and hangs up later.
+    const silent = muted();
+    const due = silent
+      ? Math.max(quietFrom, audioAt) + MUTED_HANG_UP_MS
+      : quietFrom + (stillThere ? ANSWER_WITHIN_MS : ASK_AFTER_MS);
+    if (at < due) {
+      stopIdle = schedule(due - at, watchIdle);
+      return;
+    }
+    // A question asked again and still unheard was never played, as when speech fails.
+    if (silent || stillThere || (question !== null && askedAgain)) {
+      log.info("no one spoke on the call: hanging up", { muted: silent });
+      leftFor = "idle";
+      const language = callLanguage();
+      leaveSaying(IDLE_FAREWELL[language], language);
+      return;
+    }
+    log.info("no one spoke on the call: asking whether the guardian is still there");
+    // Stalled words are left unsent in the message field: what is heard next,
+    // such as the answer or the question coming back, is a turn of its own.
+    if (begun) forgetTurn();
+    replies++;
+    const to = replyIn(callLanguage());
+    reply = to;
+    askedAgain = question !== null;
+    question = `${replies}-${to.said}`;
+    say(to, STILL_THERE[to.language]);
+    to.ended = true;
+    update();
+  }
+
+  // Says that a minute is left, once Rome says nothing and the guardian does
+  // not speak.
+  function sayTimeLeft() {
+    if (!timeLeft || closed || leaving || !speaker || !clientReady) return;
+    if (speakingNow() || deciding || queue.length > 0 || now() < Math.max(playsUntil, toneUntil)) {
+      return;
+    }
+    // Stalled words are left unsent, as before the question: what is heard
+    // next, such as the line coming back, is a turn of its own. Muted, nothing
+    // comes back, and the turn may go on once the microphone is back.
+    if (begun && !muted()) forgetTurn();
+    // While the agent works on a turn, it is a line of that turn's, said in
+    // the quiet, before anything else is said or after what was has played.
+    if (reply && !reply.ended) {
+      timeLeft = false;
+      say(reply, TIME_LEFT[reply.language], "time-left");
+      return;
+    }
+    timeLeft = false;
+    replies++;
+    const to = replyIn(callLanguage());
+    reply = to;
+    say(to, TIME_LEFT[to.language]);
+    to.ended = true;
+    update();
+  }
 
   // Ends the conversation once the reply playing has been said, with nothing more.
   const leaveAfterReply = () => {
@@ -724,6 +889,22 @@ export function createConversation(deps: ConversationDeps): Conversation {
     stopTurnWait?.();
     stopTurnWait = null;
   };
+
+  // The turn under way is over: what follows is a turn of its own.
+  function forgetTurn() {
+    settled = "";
+    pending = "";
+    maybeEcho = false;
+    lateEcho = null;
+    lateAfter = [];
+    begun = false;
+    over = false;
+    verdict = null;
+    asking = null;
+    unjudged = false;
+    endTurnWait();
+    turnNo++;
+  }
 
   // The judge failed or was slow on this turn: the word count decides, as without a judge.
   // Words too few for the word count to stop Rome are left to the verdict
@@ -834,6 +1015,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
     if (!text) return;
     lastHeardAt = now();
     lastLanguage = languageOf(text);
+    // The guardian spoke: whether they are still there is answered.
+    stillThere = false;
+    question = null;
+    askedAgain = false;
     // An answer to "want to hear it?" goes to the chat as any turn does. The
     // agent reads it, told what was asked and what the result says.
     const note = asked ? offerNote(asked.message, asked.question) : undefined;
@@ -904,17 +1089,25 @@ export function createConversation(deps: ConversationDeps): Conversation {
     ready() {
       if (closed) return;
       clientReady = true;
-      // The quiet before a first offer counts from here.
+      // The quiet before a first offer counts from here, as does the call's.
       lastHeardAt = Math.max(lastHeardAt, now());
-      considerOffer();
+      audioAt = Math.max(audioAt, now());
+      update();
     },
 
     heard(newSettled, newPending) {
       if (closed || leaving) return;
+      const before = `${settled}${pending}`;
       settled += newSettled;
       pending = newPending;
       deps.message({ type: "heard", settled, pending });
       const words = `${settled}${pending}`;
+      if (words !== before) heardAt = now();
+      // Recognition took back all it had heard: the turn ends with nothing said.
+      if (begun && !words.trim()) {
+        conversation.endpoint();
+        return;
+      }
       if (words.trim()) lastHeardAt = now();
       if (!begun && words.trim()) {
         begun = true;
@@ -926,6 +1119,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
         lateEcho = playing ? null : back;
         lateAfter = [];
       }
+      // The guardian speaks: the quiet starts anew once their words stop.
+      if (words !== before) watchIdle();
       const back = backOf();
       if (deps.judge && !unjudged) {
         if (!words.trim() || !answering()) return;
@@ -945,18 +1140,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       const overReply = over && !unjudged;
       const known = verdict;
       const out = asking;
-      settled = "";
-      pending = "";
-      maybeEcho = false;
-      lateEcho = null;
-      lateAfter = [];
-      begun = false;
-      over = false;
-      verdict = null;
-      asking = null;
-      unjudged = false;
-      endTurnWait();
-      turnNo++;
+      forgetTurn();
       // A goodbye ends the conversation, and goes to no one. Said back to
       // Rome's own farewell, or that farewell heard coming back, however long,
       // it means both have said goodbye: Rome finishes, and says nothing more.
@@ -978,6 +1162,18 @@ export function createConversation(deps: ConversationDeps): Conversation {
         (late ? isLateEcho(text, late, after) : isEcho(text, echoAt(begunAt)));
       if (!text || romes) {
         if (text) deps.message({ type: "heard", settled: "", pending: "" });
+        update();
+        return;
+      }
+      // Asked whether they are still there, an answer that only says so, such
+      // as "在" or "嗯", goes to no one. The quiet starts anew. Once Rome has
+      // offered a late result since, a "好的" answers that offer.
+      if (stillThere && !asked && isStillHere(text)) {
+        log.info("guardian is still there");
+        stillThere = false;
+        lastLanguage = languageOf(text);
+        busy = true;
+        deps.message({ type: "heard", settled: "", pending: "" });
         update();
         return;
       }
@@ -1018,6 +1214,27 @@ export function createConversation(deps: ConversationDeps): Conversation {
       else file(added);
     },
 
+    listened() {
+      if (closed) return;
+      const at = now();
+      const unmuted = at - audioAt >= MUTED_AFTER_MS;
+      audioAt = at;
+      // The microphone is back: the guardian is there, and the quiet starts anew.
+      if (unmuted && !leaving) {
+        stillThere = false;
+        question = null;
+        askedAgain = false;
+        busy = true;
+        watchIdle();
+      }
+    },
+
+    timeNearlyUp() {
+      if (closed || leaving) return;
+      timeLeft = true;
+      update();
+    },
+
     close() {
       if (closed) return;
       closed = true;
@@ -1028,6 +1245,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       offers.length = 0;
       unsorted.length = 0;
       stopOffering?.();
+      stopIdle?.();
       reply?.left.abort();
       reply = null;
       queue.length = 0;

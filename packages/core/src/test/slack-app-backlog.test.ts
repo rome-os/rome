@@ -34,6 +34,7 @@ import {
 import { kindReceiver, type MailboxAnswer } from "../connections/mailbox.js";
 import { chatMessages } from "../db/schema.js";
 import type { MailboxFrame } from "../connections/kinds/slack-app/slack-app.js";
+import { Effect } from "effect";
 
 const TEAM = "T_A";
 const BOT = "U_BOT";
@@ -106,15 +107,15 @@ describe("a Slack app backlog, end to end", () => {
     registry.register(
       makeSlackAppDescriptor({
         api: {
-          postMessage: async () => ({ ts: "9.0" }),
-          openDirectMessage: async () => "D_NEW",
-          addReaction: async () => {},
-          removeReaction: async () => {},
-          postEphemeral: async () => {},
-          userName: async () => ({ displayName: "Member" }),
-          conversationHistory: async () => ({ messages: [], hasMore: false }),
-          conversationReplies: async () => ({ messages: [] }),
-          memberChannels: async () => ({ channels: [] }),
+          postMessage: () => Effect.succeed({ ts: "9.0" }),
+          openDirectMessage: () => Effect.succeed("D_NEW"),
+          addReaction: () => Effect.void,
+          removeReaction: () => Effect.void,
+          postEphemeral: () => Effect.void,
+          userName: () => Effect.succeed({ displayName: "Member" }),
+          conversationHistory: () => Effect.succeed({ messages: [], hasMore: false }),
+          conversationReplies: () => Effect.succeed({ messages: [] }),
+          memberChannels: () => Effect.succeed({ channels: [] }),
         },
         cloud: {} as never,
         depositUrl: async () => null,

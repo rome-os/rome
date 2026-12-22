@@ -495,6 +495,34 @@ describe("CodexAppServerManager Rome credits wiring", () => {
     }
   });
 
+  it("resumes a thread with the compaction its new login takes", async () => {
+    const { clients, manager } = capture();
+    let settings: Record<string, unknown> = {
+      model_auto_compact_token_limit: 400_000,
+      model_context_window: 450_000,
+    };
+    try {
+      const { threadId } = await manager.openThread(
+        { ...config("compaction"), config: { model_reasoning_summary: "detailed", ...settings } },
+        binding("compaction"),
+        undefined,
+        () => settings,
+      );
+
+      settings = { model_auto_compact_token_limit: 250_000 };
+      manager.useLogin(ROME_CREDITS);
+      await manager.requestForThread(threadId, Method.turnStart, { threadId });
+
+      const resume = clients[1].requests.find((r) => r.method === "thread/resume");
+      expect((resume?.params as { config?: Record<string, unknown> }).config).toEqual({
+        model_reasoning_summary: "detailed",
+        model_auto_compact_token_limit: 250_000,
+      });
+    } finally {
+      manager.close();
+    }
+  });
+
   it("cancels an active sign-in when a login change replaces Codex", async () => {
     const { manager } = capture();
     const accountService = new SharedCodexAccountService(manager);

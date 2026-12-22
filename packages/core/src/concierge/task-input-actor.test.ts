@@ -48,6 +48,8 @@ for (const askingDeviceId of [undefined, "synthetic-device"] as const) {
       promptsHandedOn: () => [],
       countSendBack: () => true,
       changedTaskInstructions: async () => null,
+      lockStarts: async () => () => {},
+      noteTurnTask: () => {},
       resetSendBacks: () => {},
       checksResult: () => false,
       carriedReport: () => undefined,
@@ -58,6 +60,7 @@ for (const askingDeviceId of [undefined, "synthetic-device"] as const) {
           statusOf: async () => new Map(),
           repo: {
             findBySession: async () => ({ id: "task" }),
+            get: async () => null,
             resume,
             getWithChat: async () => ({ conciergeChat: { id: "source" } }),
           },
@@ -207,6 +210,8 @@ for (const pauseAt of ["lookup", "asking-device"] as const) {
         promptsHandedOn: () => [],
         countSendBack: () => true,
         changedTaskInstructions: async () => null,
+        lockStarts: async () => () => {},
+        noteTurnTask: () => {},
         resetSendBacks: () => {},
         checksResult: () => false,
         carriedReport: () => undefined,
@@ -217,6 +222,7 @@ for (const pauseAt of ["lookup", "asking-device"] as const) {
             statusOf: async () => new Map(),
             repo: {
               findBySession: async () => ({ id: "task" }),
+              get: async () => null,
               resume: async () => {},
               getWithChat: async () => ({ conciergeChat: { id: "source" } }),
             },

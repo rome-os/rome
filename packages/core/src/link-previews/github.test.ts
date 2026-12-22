@@ -105,6 +105,7 @@ describe("readGithubTarget", () => {
     expect(asked).toEqual([
       "https://api.github.com/repos/rome-os/rome/issues/7",
       "https://api.github.com/repos/rome-os/rome/pulls/7",
+      "https://api.github.com/graphql",
     ]);
     expect(read).toMatchObject({
       result: "found",
@@ -175,6 +176,7 @@ describe("readGithubTarget", () => {
     expect(asked).toEqual([
       "https://api.github.com/repos/rome-os/rome/pulls/7",
       "https://api.github.com/repos/rome-os/rome/issues/7",
+      "https://api.github.com/graphql",
     ]);
   });
 
@@ -220,6 +222,83 @@ describe("readGithubTarget", () => {
       expect(read).toMatchObject({ result: "found", preview: { status: "merged" } });
       expect(read.result === "found" && "changes" in read.preview).toBe(false);
     }
+  });
+
+  describe("an open pull request's checks and merge state", () => {
+    const states = (mergeStateStatus: string, rollup: string | null, more = {}) => ({
+      mergeable: "MERGEABLE",
+      mergeStateStatus,
+      reviewDecision: null,
+      statusCheckRollup: rollup && { state: rollup },
+      ...more,
+    });
+    async function read(standing: () => Response | Promise<Response>, fields = {}) {
+      const asked: { url: string; body?: unknown }[] = [];
+      const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        asked.push(init?.body ? { url, body: JSON.parse(String(init.body)) } : { url });
+        return url.endsWith("/graphql")
+          ? standing()
+          : Response.json({ ...issue, state: "open", additions: 1, deletions: 0, ...fields });
+      }) as typeof fetch;
+      const found = await readGithubTarget(pullLink, "t", fetchImpl);
+      if (found.result !== "found" || found.preview.kind !== "github_pull") throw new Error();
+      return { asked, checks: found.preview.checks, merge: found.preview.merge };
+    }
+    const graphql = (pullRequest: unknown, more = {}) =>
+      Response.json({ data: { repository: { pullRequest } }, ...more });
+
+    it.each([
+      [states("CLEAN", "SUCCESS"), "passed", "ready"],
+      [states("UNSTABLE", "FAILURE"), "failed", "ready"],
+      [states("UNSTABLE", "PENDING"), "running", "ready"],
+      [states("CLEAN", null), undefined, "ready"],
+      [states("DIRTY", "ERROR", { mergeable: "CONFLICTING" }), "failed", "conflicts"],
+      [states("BEHIND", "SUCCESS"), "passed", "behind"],
+      [states("BLOCKED", "EXPECTED"), "running", "blocked"],
+      [
+        states("BLOCKED", "SUCCESS", { reviewDecision: "REVIEW_REQUIRED" }),
+        "passed",
+        "review_required",
+      ],
+      [
+        states("BLOCKED", "SUCCESS", { reviewDecision: "CHANGES_REQUESTED" }),
+        "passed",
+        "changes_requested",
+      ],
+      [states("UNKNOWN", "SUCCESS", { mergeable: "UNKNOWN" }), "passed", "checking"],
+    ])("reads %j", async (pull, checks, merge) => {
+      const found = await read(() => graphql(pull));
+      expect(found).toMatchObject({ checks, merge });
+      expect(found.asked[1]).toMatchObject({
+        url: "https://api.github.com/graphql",
+        body: { variables: { owner: "rome-os", repo: "rome", number: 7 } },
+      });
+    });
+
+    it("never says a draft can merge, but says it has conflicts", async () => {
+      const draft = { draft: true };
+      const clean = await read(() => graphql(states("CLEAN", "SUCCESS")), draft);
+      expect(clean).toMatchObject({ checks: "passed", merge: undefined });
+      const dirty = await read(() => graphql(states("DIRTY", null)), draft);
+      expect(dirty.merge).toBe("conflicts");
+      const unknown = await read(() => graphql(states("UNKNOWN", null)), draft);
+      expect(unknown.merge).toBe("checking");
+    });
+
+    it("keeps what GitHub answered when the token may not read checks", async () => {
+      const errors = [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }];
+      const found = await read(() => graphql(states("CLEAN", null), { errors }));
+      expect(found).toMatchObject({ checks: undefined, merge: "ready" });
+    });
+
+    it.each([
+      ["refuses", () => Response.json({}, { status: 403 })],
+      ["has no data", () => Response.json({ data: null, errors: [{ message: "x" }] })],
+      ["does not answer", () => Promise.reject(new TypeError("fetch failed"))],
+    ])("keeps the card when GitHub %s", async (_, respond) => {
+      expect(await read(respond)).toMatchObject({ checks: undefined, merge: undefined });
+    });
   });
 
   it("reads a commit with one changed file a page, its first line and its line counts", async () => {

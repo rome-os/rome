@@ -8,6 +8,7 @@
 // provider.
 
 import {
+  canonicalModelSelection,
   followingSelection,
   isModelSelectionId,
   MODEL_SELECTIONS,
@@ -153,10 +154,14 @@ export interface ChatProviders {
    */
   heldProvider(channelThreadKey: string): AccountedProviderId | undefined;
   /**
-   * Keeps one chat on `provider`, at the strength it runs now. Null for a
-   * chat its owner picked a model for.
+   * Keeps one chat on `provider`, on the model its switch offered or at
+   * its current strength. Null for a chat its owner picked a model for.
    */
-  keep(chatId: string, provider: AccountedProviderId): Promise<ModelSelectionId | null>;
+  keep(
+    chatId: string,
+    provider: AccountedProviderId,
+    accepted?: ModelSelectionId | null,
+  ): Promise<ModelSelectionId | null>;
   /**
    * The model `keep` would move the chat to on `provider`, without moving
    * it, so a card can name it. Null where `keep` stores none.
@@ -181,10 +186,17 @@ export interface ChatProviders {
   /**
    * The chat's owner picks `selection`, or Auto with null, as one transition:
    * the chat stores it, its live session runs it next, and its hold follows.
-   * Auto lets a held conversation go. A pick on another provider moves the
+   * Auto stores the model Rome picks for the chat (`autoSelection`), and lets
+   * a held conversation go. A pick on another provider moves the
    * hold there, so its subagents stay with it.
    */
   pick(chatId: string, selection: ModelSelectionId | null): Promise<void>;
+  /**
+   * The model picking Auto stores for `chat`, as Rome's choice: a Concierge
+   * chat's strong model. Null for any other chat, whose turn runs its
+   * session's pin or its agent's tier.
+   */
+  autoSelection(chat: { id: string; agentName?: string | null }): ModelSelectionId | null;
   /**
    * How many chats a change of the default that moves existing chats would
    * move: those that follow it, the kept ones it lets follow it again, and
@@ -220,10 +232,15 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
     const last = isModelSelectionId(stored)
       ? null
       : await deps.lastModel?.(chatId, agentName).catch(() => null);
+    // On another provider, a retired model still gives its strength, through
+    // its successor (docs/adrs/fixed-model-identities.md#retiring-a-model).
     const ran = isModelSelectionId(stored)
       ? stored
       : last
-        ? selectionOfModel(last.model, last.providerId)
+        ? (selectionOfModel(last.model, last.providerId) ??
+          (last.providerId !== provider
+            ? canonicalModelSelection(`${last.providerId}/${last.model}`)
+            : null))
         : null;
     if (last?.providerId === provider && !ran) return null;
     // An Anthropic-compatible Claude serves its own models through the tier
@@ -298,16 +315,20 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
     agentName: string | null,
     stored: string | null,
     provider: AccountedProviderId,
+    accepted?: ModelSelectionId | null,
   ) => {
-    const selection = await on(chatId, agentName, stored, provider);
+    const selection = accepted ?? (await on(chatId, agentName, stored, provider));
     if (selection === null) return null;
     await deps.webchatRepo.updateSessionLargeModelSelection(chatId, selection, "kept");
     deps.selectModel(chatId, agentName, selection);
     return selection;
   };
 
+  const autoSelection: ChatProviders["autoSelection"] = (chat) => deps.romeModel?.(chat) ?? null;
+
   return {
     ready: () => loaded,
+    autoSelection,
     heldProvider: (key) => held.get(rootOf(key)),
     beforeDefaultChange: (change) =>
       serial(async () => {
@@ -376,7 +397,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         });
         log.info("chats kept on the old default", { provider, chats: chats.length, added });
       }),
-    keep: (chatId, provider) =>
+    keep: (chatId, provider, accepted) =>
       serial(async () => {
         const chat = await deps.webchatRepo.getSession(chatId);
         if (!chat || ownersPick(chat)) return null;
@@ -385,6 +406,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
           chat.agentName ?? null,
           chat.largeModelSelection,
           provider,
+          accepted,
         );
         // Its subagents and forks stay with it.
         await changeHeld((map) => map.set(webchatSessionKey(chatId), provider));
@@ -411,7 +433,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         const stored = chat.largeModelSelection;
         const current = deps.currentDefault?.() ?? null;
         const agentName = chat.agentName ?? null;
-        const rome = deps.romeModel?.(chat) ?? null;
+        const rome = autoSelection(chat);
         let next: ModelSelectionId | null;
         if (rome) next = rome;
         // The owner chose the strength too: Auto, with the session's pin on
@@ -442,8 +464,13 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
       serial(async () => {
         const chat = await deps.webchatRepo.getSession(chatId);
         if (!chat) return;
-        await deps.webchatRepo.updateSessionLargeModelSelection(chatId, selection, "owner");
-        deps.selectModel(chatId, chat.agentName ?? null, selection);
+        const stored = selection ?? autoSelection(chat);
+        await deps.webchatRepo.updateSessionLargeModelSelection(
+          chatId,
+          stored,
+          selection ? "owner" : "auto",
+        );
+        deps.selectModel(chatId, chat.agentName ?? null, stored);
         // A chat on a connection is held under its platform address.
         const key = chatSessionKey(chat);
         const provider = selection ? MODEL_SELECTIONS[selection].providerId : null;

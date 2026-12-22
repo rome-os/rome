@@ -30,7 +30,7 @@ const CHANNEL_LABELS: Record<string, string> = {
   whatsapp: "WhatsApp",
   discord: "Discord",
   webchat: "Web chat",
-  email: "Email",
+  email: "Rome Email",
   agents: "Agents",
 };
 

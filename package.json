@@ -38,6 +38,8 @@
     "concierge:eval": "tsx scripts/concierge-eval/main.ts",
     "concierge:baseline": "tsx scripts/concierge-eval/baseline.ts",
     "concierge:compare": "tsx scripts/concierge-eval/compare.ts",
+    "task-depth:stats": "tsx scripts/task-depth/main.ts",
+    "task-depth:pick": "tsx scripts/task-depth/pick-main.ts",
     "preflight": "tsx scripts/preflight.ts",
     "lint:deadcode": "knip --no-config-hints",
     "lint:deadcode:report": "knip --no-exit-code",

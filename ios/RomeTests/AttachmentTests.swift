@@ -1,5 +1,8 @@
+import AVFoundation
 import Foundation
 import ImageIO
+import PhotosUI
+import SwiftUI
 import Testing
 import UIKit
 import UniformTypeIdentifiers
@@ -46,6 +49,34 @@ private func encoded(_ image: UIImage, as type: UTType, gps: Bool) -> Data {
 private func properties(_ data: Data) -> [CFString: Any] {
     let source = CGImageSourceCreateWithData(data as CFData, nil)!
     return CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+}
+
+@Suite struct MovieExportTests {
+    @Test func aFailedPresetStillTriesMediumQuality() async throws {
+        var attempts: [String] = []
+        let video = ComposerImage(data: Data([1]), fileExtension: "mov")
+        let result = try await LibraryMovie.prepare(size: APIClient.imageLimit + 1) { preset in
+            attempts.append(preset)
+            if attempts.count == 1 { throw CocoaError(.fileWriteUnknown) }
+            return video
+        }
+        #expect(attempts == [AVAssetExportPreset1280x720, AVAssetExportPresetMediumQuality])
+        #expect(result == video)
+    }
+
+    @Test func cancellationDoesNotStartAnotherExport() async {
+        var attempts = 0
+        do {
+            _ = try await LibraryMovie.prepare(size: 1) { _ in
+                attempts += 1
+                throw CancellationError()
+            }
+            Issue.record("Expected cancellation")
+        } catch {
+            #expect(error is CancellationError)
+        }
+        #expect(attempts == 1)
+    }
 }
 
 @Suite struct ImageCompressorTests {
@@ -98,6 +129,13 @@ private func properties(_ data: Data) -> [CFString: Any] {
 @MainActor
 @Suite struct ComposerAttachmentTests {
     private func png() -> Data { photo(width: 300, height: 200).pngData()! }
+
+    @Test func movieSelectionKeepsLivePhotosOnTheImagePath() {
+        #expect(ComposerAttachments.isMovie([.quickTimeMovie]))
+        #expect(ComposerAttachments.isMovie([.mpeg4Movie]))
+        #expect(!ComposerAttachments.isMovie([.heic, .livePhoto, .quickTimeMovie]))
+        #expect(!ComposerAttachments.isMovie([.png]))
+    }
 
     @Test func addsUpToFourAndRemoves() async {
         let attachments = ComposerAttachments()
@@ -174,6 +212,23 @@ private func properties(_ data: Data) -> [CFString: Any] {
         ])
     }
 
+    @Test func aVideoCanGoAloneOrBetweenPhotos() async {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: conciergeChatID, kind: .concierge, backend: backend)
+        let frame = photo(width: 40, height: 30).cgImage
+        let video = ComposerImage(data: Data([0, 1, 2]), fileExtension: "mov", frame: frame)
+        #expect(store.send("", images: [video]))
+        await settle()
+        #expect(backend.sentFiles == [OutgoingFile(name: "video-1.mov", mimeType: "video/quicktime", data: video.data)])
+
+        let picture = ComposerImage(data: Data([0xFF, 0xD8]))
+        #expect(store.send("Compare", images: [picture, video, ComposerImage(data: Data([3]), fileExtension: "png")]))
+        await settle()
+        #expect(backend.sentFiles.map(\.name) == ["photo-1.jpg", "video-2.mov", "photo-3.png"])
+        #expect(backend.sentFiles.map(\.mimeType) == ["image/jpeg", "video/quicktime", "image/png"])
+        #expect(ViewerImage.gallery([.local(video)]).isEmpty)
+    }
+
     @Test func photosAloneAreAMessage() async {
         let backend = FakeBackend()
         let store = TranscriptStore(sessionId: conciergeChatID, kind: .concierge, backend: backend)
@@ -200,6 +255,29 @@ private func properties(_ data: Data) -> [CFString: Any] {
 
 @MainActor
 @Suite struct PhotoSlotTests {
+    @Test func aDraftCanFillTheComposerWhileThePickerIsOpen() async {
+        let attachments = ComposerAttachments()
+        let picked = [PhotosPickerItem(itemIdentifier: "not-loaded")]
+        attachments.restore((0..<4).map { ComposerImage(data: Data([UInt8($0)])) })
+        let reserved = attachments.reserve(picked.count)
+        #expect(reserved == 0)
+        let complete = await attachments.fill(reserved: reserved, library: picked)
+        #expect(!complete)
+        #expect(!attachments.isPreparing)
+        #expect(attachments.images.count == 4)
+    }
+
+    @Test func aDraftCanFillTheComposerDuringAnImport() {
+        let attachments = ComposerAttachments()
+        #expect(attachments.reserve(1) == 1)
+        let saved = (0..<4).map { ComposerImage(data: Data([UInt8($0)])) }
+        attachments.restore(saved)
+        let video = ComposerImage(data: Data([1]), fileExtension: "mov")
+        #expect(!attachments.finishLibraryItem(video))
+        #expect(!attachments.isPreparing)
+        #expect(attachments.images == saved)
+    }
+
     @Test func reservedSlotsHoldSendAndThePlus() async {
         let attachments = ComposerAttachments()
         #expect(attachments.reserve(6) == 4)

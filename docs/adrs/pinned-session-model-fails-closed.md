@@ -1,6 +1,6 @@
 # A session runs the model that produced it, and fails closed when that model cannot run
 
-- **Status**: Amended by [Default provider over automatic failover](default-provider-over-automatic-failover.md): the pin keeps a model within one provider and never holds a chat on another
+- **Status**: Amended by [Default provider over automatic failover](default-provider-over-automatic-failover.md): the pin keeps a model within one provider and never holds a chat on another. Amended again on 2026-12-21: a Claude model the provider refused to the login gives way to another Claude model ([model resolution](../domains/agents.md#model-resolution)). Claude says which models a login may run only by refusing one, so nobody could have picked around it.
 - **Date**: 2026-08-11
 - **Concept**: [sessions — model pin](../concepts/sessions.md#model-pin)
 
