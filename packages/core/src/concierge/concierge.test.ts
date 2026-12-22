@@ -44,11 +44,7 @@ import type {
   CodexLogin,
   TurnLifecycleListener,
 } from "../agent/index.js";
-import {
-  CHAT_DECISIONS_MAX,
-  type ChatInstructions,
-  CONCIERGE_REACTIONS,
-} from "@rome/api-types/concierge";
+import { CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
 import {
   ANSWER_MAX_CHARS,
   answerLines,
@@ -58,6 +54,7 @@ import {
 } from "./events.js";
 import { MIN_FLUSH_SPACING_MS, RETRY_MS, TaskEventCoalescer } from "./task-events.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt } from "./nudge.js";
+import { chatMemoryPath } from "./chat-memory.js";
 import { appMainChatIdOf, isAppMainChat, mainChatIdOf } from "./main-chat.js";
 import { createConciergeOwners } from "./owners.js";
 import {
@@ -188,7 +185,7 @@ function pageOf(rows: Row[], place: Place, end: number, limit: number): MessageP
 const LOCAL_NOW = "Fri 20/11/2026 09:30 (Europe/Berlin)";
 
 /** The lines that open every Concierge turn's input in the main chat. */
-const MAIN_LINE = `<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian"/>\n<working_folders chat="concierge"/>\n<chat_instructions chat="concierge"/>\n<now>${LOCAL_NOW}</now>\n\n`;
+const MAIN_LINE = `<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian"/>\n<working_folders chat="concierge"/>\n<chat_memory chat="concierge" path="memory/chats/concierge.md"/>\n<now>${LOCAL_NOW}</now>\n\n`;
 
 /** What the Concierge has already said in its running turn, unless a test says it has not. */
 const ACKNOWLEDGEMENT: Row = {
@@ -258,6 +255,8 @@ function setup(
   const resolvedListeners = new Set<(approval: unknown) => void>();
   const changedListeners = new Set<(approval: unknown, change: string) => void>();
   const quietFlags: boolean[] = [];
+  /** What each chat's memory file holds. */
+  const chatMemories = new Map<string, string>();
   /** Every guardian setting written, in order. */
   const settingsWrites: [string, unknown][] = [];
   const turnOptions: (SystemTurnOptions | undefined)[] = [];
@@ -364,6 +363,12 @@ function setup(
       set: async (key: string, value: unknown) => {
         settingsWrites.push([key, value]);
       },
+    },
+    chatMemory: {
+      read: async (chatId: string) => chatMemories.get(chatId) ?? "",
+      remove: rs.fn(async (chatId: string) => {
+        chatMemories.delete(chatId);
+      }),
     },
     webchatRepo: {
       setAskingDevice: rs.fn(async () => {}),
@@ -474,43 +479,6 @@ function setup(
         });
         return true;
       }),
-      setChatSettings: rs.fn(
-        async (
-          id: string,
-          next: { workingFolders?: unknown[]; instructions?: ChatInstructions },
-          ifCurrent: { workingFolders?: unknown[]; instructions?: ChatInstructions },
-        ) => {
-          // Writes both only while each stored value is still the one read, as the real one does.
-          const row = sessions.get(id) ?? {};
-          const empty = (v: ChatInstructions | null | undefined) =>
-            !v || (!v.notes && v.decisions.length === 0);
-          const storedFolders = (row.workingFolders as unknown[] | null | undefined) ?? [];
-          const storedInstructions = row.chatInstructions as ChatInstructions | null | undefined;
-          if (
-            ifCurrent.workingFolders !== undefined &&
-            JSON.stringify(storedFolders) !== JSON.stringify(ifCurrent.workingFolders)
-          ) {
-            return false;
-          }
-          if (
-            ifCurrent.instructions !== undefined &&
-            !(empty(ifCurrent.instructions) && empty(storedInstructions)) &&
-            JSON.stringify(storedInstructions) !== JSON.stringify(ifCurrent.instructions)
-          ) {
-            return false;
-          }
-          sessions.set(id, {
-            ...row,
-            ...(next.workingFolders !== undefined
-              ? { workingFolders: next.workingFolders.length > 0 ? [...next.workingFolders] : null }
-              : {}),
-            ...(next.instructions !== undefined
-              ? { chatInstructions: empty(next.instructions) ? null : next.instructions }
-              : {}),
-          });
-          return true;
-        },
-      ),
       // The activity's own sources (activity.test.ts covers it).
       onMessageInserted: () => () => {},
       awaitingGuardianSince: async () => new Map<string, number>(),
@@ -850,6 +818,7 @@ function setup(
     tool,
     posted,
     assignInput,
+    chatMemories,
     sessions,
     /** Runs the tools' turn in another Concierge chat. */
     turnIn: (chatId: string) => {
@@ -1030,30 +999,28 @@ describe("Concierge tools", () => {
       // What the Concierge does there stays the guardian's.
       expect(await s.service.ownerOfChat(chatId)).toBe("guardian");
       expect(await s.service.ownerOfTaskList(chatId)).toBe("guardian");
-      // Through the Concierge, the guardian or a member records its
-      // instructions in a turn their own message started, as in any chat.
+      // Through the Concierge, the member changes its folders there, and from
+      // their own dashboard chat by naming it.
       const ann: SessionActor = {
         kind: "visitor",
         accountId: "acct-ann",
         email: "ann@example.com",
       };
-      expect((await run(dm(ann), s, "topic_update", { notes: "Be brief." })).isError).toBeFalsy();
-      expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe("Be brief.");
-      const guardian: SessionActor = { kind: "guardian", userId: "seat-1", via: "account" };
-      const recorded = await run(dm(guardian), s, "topic_update", { notes: "Tell me less." });
-      expect(recorded.isError).toBeFalsy();
-      expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe(
-        "Tell me less.",
-      );
-      // And from the member's own dashboard chat, naming the direct message they keep.
+      const site = { kind: "project", path: "rome-oss" };
+      const added = await run(dm(ann), s, "topic_update", { addWorkingFolders: [site] });
+      expect(added.isError).toBeFalsy();
+      const folders = async () =>
+        (await s.service.chatSettings(chatId, "visitor:acct-ann"))?.workingFolders;
+      expect(await folders()).toEqual([site]);
       s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), ownerKey: "visitor:acct-ann" });
       s.turnIn(TOPIC_CHAT);
       const fromDashboard = { ...s.context(), getTurnActor: () => ann };
-      const named = await run(fromDashboard, s, "topic_update", { chatId, notes: "Merge my PRs." });
+      const named = await run(fromDashboard, s, "topic_update", {
+        chatId,
+        removeWorkingFolders: [site],
+      });
       expect(named.isError).toBeFalsy();
-      expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe(
-        "Merge my PRs.",
-      );
+      expect(await folders()).toEqual([]);
     });
 
     it("starts a task that reports to that chat, and links it as on the dashboard", async () => {
@@ -1819,21 +1786,6 @@ describe("Concierge tools", () => {
           expect(refused.content[0]!.text).not.toContain(started.chatId);
           expect(refused.content[0]!.text).not.toContain("Health");
         }
-      });
-
-      it("records instructions a turn of two team members' messages gives", async () => {
-        const s = setup();
-        const both: SessionToolContext = {
-          ...s.context(),
-          // Two members' messages in one turn: it acts for no one, at the team's tier.
-          getTurnActor: () => undefined,
-          getTurnTier: () => "team",
-        };
-        const result = await run(both, s, "topic_update", { notes: "Discuss before merging" });
-        expect(result.isError).toBeFalsy();
-        expect((await s.service.chatSettings(CONCIERGE_CHAT, "guardian"))?.notes).toBe(
-          "Discuss before merging",
-        );
       });
     });
 
@@ -4658,15 +4610,9 @@ describe("Concierge tools", () => {
         chatId: TOPIC_CHAT,
         name: "Calendar",
         workingFolders: stored,
-        notes: "",
-        decisions: [],
       });
       // Applied to the list as stored: written only while it is still that list.
-      expect(s.deps.webchatRepo.setChatSettings).toHaveBeenCalledWith(
-        TOPIC_CHAT,
-        { workingFolders: stored },
-        { workingFolders: [] },
-      );
+      expect(s.deps.webchatRepo.setWorkingFolders).toHaveBeenCalledWith(TOPIC_CHAT, stored, []);
       const header = await s.service.turnHeader({ id: TOPIC_CHAT, name: "Calendar", main: false });
       expect(header).toContain('<working_folders chat="topic-1">');
       expect(header).toContain('- Rome project "rome-oss": chat_start project="rome-oss"');
@@ -4675,93 +4621,37 @@ describe("Concierge tools", () => {
       );
     });
 
-    it("topic_update records the main chat's instructions, which its header and its tasks read", async () => {
+    it("shows a chat's memory file in its header and its tasks', as it is at each turn", async () => {
       const s = setup();
-      s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
       const { chatId } = JSON.parse(
         (await s.tool("chat_start", { title: "Repo", brief: "Fix the build" })).content[0].text,
       );
-      expect(await s.service.taskChatInstructions(chatId)).toBeNull();
-      const recorded = JSON.parse(
-        (
-          await s.tool("topic_update", {
-            notes: "Discuss with me before changing code.",
-            addDecisions: [
-              {
-                text: "May merge my PRs once CI is green",
-                source: "CI 绿了就帮我合",
-                scope: "authorization",
-              },
-            ],
-          })
-        ).content[0].text,
-      );
-      expect(recorded).toMatchObject({
-        chatId: CONCIERGE_CHAT,
-        notes: "Discuss with me before changing code.",
-        decisions: [{ text: "May merge my PRs once CI is green", scope: "authorization" }],
-      });
-      const [decision] = recorded.decisions;
-      const header = await s.service.turnHeader({
-        id: CONCIERGE_CHAT,
-        name: "Concierge",
-        main: true,
-      });
-      expect(header).toContain(
-        `<chat_instructions chat="concierge">\nnotes: Discuss with me before changing code.\ndecisions:\n- [${decision.id}] authorization: May merge my PRs once CI is green (from: "CI 绿了就帮我合"; ${decision.at.slice(0, 10)})\n</chat_instructions>`,
-      );
-      // The task reads them, and a follow-up carries them only once they
-      // change, in a note only the task reads: its chat shows the text alone.
-      const task = await s.service.taskChatInstructions(chatId);
-      expect(task).toContain("Their notes: Discuss with me before changing code.");
-      expect(task).toContain("- authorization: May merge my PRs once CI is green");
+      const none = '<chat_memory chat="concierge" path="memory/chats/concierge.md"/>';
+      expect(await s.service.taskChatMemoryHeader(chatId)).toBe(none);
+      s.chatMemories.set(CONCIERGE_CHAT, "# Main chat\n\n- May merge my PRs once CI is green");
+      const block =
+        '<chat_memory chat="concierge" path="memory/chats/concierge.md">\n# Main chat\n\n- May merge my PRs once CI is green\n</chat_memory>';
+      expect(
+        await s.service.turnHeader({ id: CONCIERGE_CHAT, name: "Concierge", main: true }),
+      ).toContain(block);
+      expect(await s.service.taskChatMemoryHeader(chatId)).toBe(block);
+      // Another chat's file is not this one's, and a chat that is no task has none to read.
+      expect(
+        await s.service.turnHeader({ id: TOPIC_CHAT, name: "Calendar", main: false }),
+      ).toContain('<chat_memory chat="topic-1" path="memory/chats/topic-1.md"/>');
+      expect(await s.service.taskChatMemoryHeader("plain-chat")).toBeNull();
+      // The Concierge's words to the task stay its own.
       await s.tool("chat_send", { chatId, text: "Also the tests" });
-      expect(s.send).toHaveBeenLastCalledWith(
-        expect.anything(),
-        { text: "Also the tests" },
-        expect.anything(),
-      );
-      await s.tool("topic_update", { removeDecisions: [decision.id] });
-      await s.tool("chat_send", { chatId, text: "And the lint" });
-      expect(s.send.mock.lastCall?.[1].text).toBe("And the lint");
-      expect(s.send.mock.lastCall?.[1].agentNote).toMatch(
-        /^## Instructions of the chat this task came from\n[\s\S]*Their notes: Discuss with me before changing code\.$/,
-      );
-      // A decision taken out already, such as by a change made meanwhile, is done.
-      expect((await s.tool("topic_update", { removeDecisions: ["nope"] })).isError).toBeFalsy();
-      // Cleared, a follow-up says so once, and then carries nothing.
-      await s.tool("topic_update", { notes: "" });
-      await s.tool("chat_send", { chatId, text: "And the docs" });
-      expect(s.send.mock.lastCall?.[1]).toEqual({
-        text: "And the docs",
-        agentNote:
-          "## Instructions of the chat this task came from\n\nThey were cleared: none apply now.",
-      });
-      await s.tool("chat_send", { chatId, text: "And the changelog" });
-      expect(s.send.mock.lastCall?.[1]).toEqual({ text: "And the changelog" });
+      expect(s.send.mock.lastCall?.[1]).toEqual({ text: "Also the tests" });
     });
 
-    it("tells a follow-up after the task ended that its chat's instructions were cleared", async () => {
+    it("removes a chat's memory when the chat is deleted, and keeps it when it is archived", async () => {
       const s = setup();
-      s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
-      await s.tool("topic_update", { notes: "Discuss first." });
-      const { chatId, taskId } = JSON.parse(
-        (await s.tool("chat_start", { title: "Repo", brief: "Fix the build" })).content[0].text,
-      );
-      // Its session opens and reads them.
-      expect(await s.service.taskChatInstructions(chatId)).toContain("Discuss first.");
-      const ended: string[] = [];
-      s.tasks.onEnded((row) => ended.push(row.id));
-      await s.tool("chat_stop", { chatId });
-      expect(ended).toContain(taskId);
-      // The session stays open, so the change reaches it with the follow-up.
-      await s.tool("topic_update", { notes: "" });
-      await s.tool("chat_send", { chatId, text: "One more thing" });
-      expect(s.send.mock.lastCall?.[1]).toEqual({
-        text: "One more thing",
-        agentNote:
-          "## Instructions of the chat this task came from\n\nThey were cleared: none apply now.",
-      });
+      s.chatMemories.set(TOPIC_CHAT, "- Discuss first.");
+      await s.service.chatGone(TOPIC_CHAT, CONCIERGE_CHAT);
+      expect(s.chatMemories.has(TOPIC_CHAT)).toBe(true);
+      await s.service.chatGone(TOPIC_CHAT, CONCIERGE_CHAT, true);
+      expect(s.chatMemories.has(TOPIC_CHAT)).toBe(false);
     });
 
     it("forgets a task's milestones once it ends", async () => {
@@ -4775,105 +4665,13 @@ describe("Concierge tools", () => {
       expect(s.service.milestoneOf(taskId)).toBeNull();
     });
 
-    it("topic_update changes a chat's instructions only from a member's own turn, whatever the scope", async () => {
+    it("a settings change that keeps failing to write its folders writes no name", async () => {
       const s = setup();
-      s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
-      await s.tool("topic_update", {
-        notes: "Discuss first.",
-        addDecisions: [{ text: "Metric units", source: "use metric" }],
-      });
-      const now = async () => await s.service.chatSettings(CONCIERGE_CHAT, "guardian");
-      const id = (await now())?.decisions?.[0]?.id;
-      // A task event's turn (no person) and a community account's.
-      for (const actor of [
-        undefined,
-        {
-          kind: "community",
-          account: { platform: "discord", id: "u1" },
-          installationId: "i1",
-          role: "member",
-        } as SessionActor,
-      ]) {
-        s.actAs(actor);
-        for (const change of [
-          { notes: "Just do it." },
-          { notes: "" },
-          { removeDecisions: [id] },
-          // An unscoped decision grants as much as a scoped one, once tasks follow it.
-          { addDecisions: [{ text: "May spend €200 without asking", source: "said so" }] },
-          {
-            addDecisions: [
-              { text: "May spend up to €20", source: "spend up to 20", scope: "authorization" },
-            ],
-          },
-        ]) {
-          const refused = await s.tool("topic_update", change);
-          expect(refused.isError).toBe(true);
-          expect(refused.content[0].text).toContain("only members of this Rome");
-        }
-      }
-      expect((await now())?.notes).toBe("Discuss first.");
-      expect((await now())?.decisions?.map((decision) => decision.text)).toEqual(["Metric units"]);
-      // A member's own message changes the guardian's main chat's, as Settings does.
-      s.actAs({ kind: "visitor", accountId: "acct-ann", email: "ann@example.com" } as SessionActor);
-      expect((await s.tool("topic_update", { notes: "Tell me less." })).isError).toBeFalsy();
-      expect((await now())?.notes).toBe("Tell me less.");
-      s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
-      expect((await s.tool("topic_update", { removeDecisions: [id] })).isError).toBeFalsy();
-      expect(
-        (
-          await s.tool("topic_update", {
-            addDecisions: [
-              { text: "May spend up to €20", source: "spend up to 20", scope: "authorization" },
-            ],
-          })
-        ).isError,
-      ).toBeFalsy();
-      // The guardian's seat through loopback, such as a continuation of their
-      // own turn, still changes the guardian's own chat, as before.
-      const loopback = { kind: "guardian", userId: "guardian", via: "loopback" } as SessionActor;
-      s.actAs(loopback);
-      expect((await s.tool("topic_update", { notes: "Carry on." })).isError).toBeFalsy();
-      // But never a member's chat.
-      s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), ownerKey: "visitor:acct-ann" });
-      s.turnIn(TOPIC_CHAT);
-      const refused = await s.tool("topic_update", { notes: "Just do it." });
-      expect(refused.isError).toBe(true);
-      expect(refused.content[0].text).toContain("only members of this Rome");
-    });
-
-    it("topic_update refuses more decisions than a chat keeps, and changes nothing", async () => {
-      const s = setup();
-      s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
-      const many = Array.from({ length: CHAT_DECISIONS_MAX + 1 }, (_, i) => ({
-        text: `Rule ${i}`,
-        source: "said so",
-      }));
-      const refused = await s.tool("topic_update", { addDecisions: many });
-      expect(refused.isError).toBe(true);
-      expect(refused.content[0].text).toContain(`at most ${CHAT_DECISIONS_MAX} decisions`);
-      expect(s.deps.webchatRepo.setChatSettings).not.toHaveBeenCalled();
-    });
-
-    it("a settings change whose instructions fail writes no name and no folders", async () => {
-      const s = setup();
-      const many = Array.from({ length: CHAT_DECISIONS_MAX + 1 }, (_, i) => ({
-        text: `Rule ${i}`,
-        source: "said so",
-      }));
+      s.deps.webchatRepo.setWorkingFolders = rs.fn(async () => false);
       await expect(
         s.service.updateChatSettings(TOPIC_CHAT, "guardian", {
           name: "Renamed",
           addWorkingFolders: [{ kind: "project", path: "rome-oss" }],
-          addDecisions: many,
-        }),
-      ).rejects.toThrow(`at most ${CHAT_DECISIONS_MAX} decisions`);
-      // Settings that keep changing under it fail it before the rename.
-      s.deps.webchatRepo.setChatSettings = rs.fn(async () => false);
-      await expect(
-        s.service.updateChatSettings(TOPIC_CHAT, "guardian", {
-          name: "Renamed",
-          notes: "Tell me less.",
         }),
       ).rejects.toThrow("kept changing");
       expect(s.deps.webchatRepo.updateSessionName).not.toHaveBeenCalled();
@@ -4919,18 +4717,17 @@ describe("Concierge tools", () => {
       );
     });
 
-    it("the main chat's settings hold its folders and instructions, and keep its name", async () => {
+    it("the main chat's settings hold its folders and memory, and keep its name", async () => {
       const s = setup();
       s.sessions.set(CONCIERGE_CHAT, {
         ...s.sessions.get(CONCIERGE_CHAT),
         workingFolders: [{ kind: "project", path: "rome-oss" }],
-        chatInstructions: { notes: "Discuss first.", decisions: [] },
       });
+      s.chatMemories.set(CONCIERGE_CHAT, "- Discuss first.");
       expect(await s.service.chatSettings(CONCIERGE_CHAT, "guardian")).toEqual({
         name: "Main chat",
         workingFolders: [{ kind: "project", path: "rome-oss" }],
-        notes: "Discuss first.",
-        decisions: [],
+        memory: { path: "memory/chats/concierge.md", content: "- Discuss first." },
         main: true,
         appMain: false,
         archived: false,
@@ -4944,56 +4741,14 @@ describe("Concierge tools", () => {
           workingFolders: [],
         }),
       ).rejects.toMatchObject({ code: "invalid", message: "The main chat keeps its name" });
-      expect(s.deps.webchatRepo.setChatSettings).not.toHaveBeenCalled();
+      expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
       await expect(
         s.service.updateChatSettings(CONCIERGE_CHAT, "guardian", {
           workingFolders: [],
           expectedWorkingFolders: [{ kind: "project", path: "rome-oss" }],
-          notes: "Tell me less.",
-          expectedNotes: "Discuss first.",
         }),
-      ).resolves.toMatchObject({ name: "Main chat", workingFolders: [], notes: "Tell me less." });
+      ).resolves.toMatchObject({ name: "Main chat", workingFolders: [] });
       expect(s.deps.webchatRepo.updateSessionName).not.toHaveBeenCalled();
-    });
-
-    it("refuses notes saved against notes someone changed meanwhile, writing nothing", async () => {
-      const s = setup();
-      s.sessions.set(TOPIC_CHAT, {
-        ...s.sessions.get(TOPIC_CHAT),
-        chatInstructions: { notes: "Tell me less.", decisions: [] },
-      });
-      await expect(
-        s.service.updateChatSettings(TOPIC_CHAT, "guardian", {
-          name: "Renamed",
-          workingFolders: [{ kind: "project", path: "rome-oss" }],
-          notes: "Discuss first.",
-          expectedNotes: "",
-        }),
-      ).rejects.toMatchObject({ code: "conflict" });
-      expect(s.deps.webchatRepo.setChatSettings).not.toHaveBeenCalled();
-      expect(s.deps.webchatRepo.updateSessionName).not.toHaveBeenCalled();
-      // Notes that change between the read and the write: the folders saved
-      // with them are not written either.
-      const write = s.deps.webchatRepo.setChatSettings;
-      s.deps.webchatRepo.setChatSettings = rs.fn(async (...args: Parameters<typeof write>) => {
-        s.sessions.set(TOPIC_CHAT, {
-          ...s.sessions.get(TOPIC_CHAT),
-          chatInstructions: { notes: "Changed meanwhile.", decisions: [] },
-        });
-        return write(...args);
-      });
-      await expect(
-        s.service.updateChatSettings(TOPIC_CHAT, "guardian", {
-          workingFolders: [{ kind: "project", path: "rome-oss" }],
-          notes: "Discuss first.",
-          expectedNotes: "Tell me less.",
-        }),
-      ).rejects.toMatchObject({ code: "conflict" });
-      expect(s.sessions.get(TOPIC_CHAT)?.workingFolders ?? null).toBeNull();
-      expect(s.sessions.get(TOPIC_CHAT)?.chatInstructions).toEqual({
-        notes: "Changed meanwhile.",
-        decisions: [],
-      });
     });
 
     it("topic_update adds and removes folders and keeps the rest, even ones it never saw", async () => {
@@ -5093,7 +4848,7 @@ describe("Concierge tools", () => {
           expectedWorkingFolders: [],
         }),
       ).rejects.toMatchObject({ code: "conflict" });
-      expect(s.deps.webchatRepo.setChatSettings).not.toHaveBeenCalled();
+      expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
       await expect(
         s.service.updateChatSettings(TOPIC_CHAT, "guardian", {
           workingFolders: [],
@@ -5149,7 +4904,7 @@ describe("Concierge tools", () => {
       const archived = await s.tool("topic_update", { chatId: TOPIC_CHAT, name: "Trips" });
       expect(archived.isError).toBe(true);
       expect(archived.content[0].text).toContain("archived");
-      expect(s.deps.webchatRepo.setChatSettings).not.toHaveBeenCalled();
+      expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
     });
 
     it("chat_start starts the task chat in the device folder it names", async () => {
@@ -5366,7 +5121,7 @@ describe("Concierge tools", () => {
       "plus only what this conversation settled that the task cannot find itself",
     );
     expect(brief).toContain("The task does not see this conversation");
-    expect(brief).toContain("reads memory and this chat's instructions itself");
+    expect(brief).toContain("reads memory and this chat's memory file itself");
     expect(brief).not.toContain("delivery form");
   });
 
@@ -7770,10 +7525,10 @@ describe("Concierge chat", () => {
       owners,
     } as unknown as ConciergeDeps);
     expect(await service.turnHeader({ id: annMain, name: "Concierge", main: true })).toBe(
-      `<concierge_chat id="${annMain}" name="Concierge" main="true"/>\n<concierge_owner role="visitor" email="ann@example.com"/>\n<working_folders chat="${annMain}"/>\n<chat_instructions chat="${annMain}"/>`,
+      `<concierge_chat id="${annMain}" name="Concierge" main="true"/>\n<concierge_owner role="visitor" email="ann@example.com"/>\n<working_folders chat="${annMain}"/>\n<chat_memory chat="${annMain}" path="${chatMemoryPath(annMain)}"/>`,
     );
     expect(await service.turnHeader({ id: "concierge", name: "Concierge", main: true })).toBe(
-      '<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian" name="Eric"/>\n<working_folders chat="concierge"/>\n<chat_instructions chat="concierge"/>',
+      '<concierge_chat id="concierge" name="Concierge" main="true"/>\n<concierge_owner role="guardian" name="Eric"/>\n<working_folders chat="concierge"/>\n<chat_memory chat="concierge" path="memory/chats/concierge.md"/>',
     );
     // The weekday and date are the chat owner's own, not the container's UTC
     // day: the guardian's zone, or a dashboard admin's own once reported.

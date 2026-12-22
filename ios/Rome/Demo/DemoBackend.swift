@@ -391,21 +391,22 @@ final class DemoBackend: RomeBackend {
         if let settings = demoChatSettings[chatId] { return settings }
         if chatId == Self.discordChatID {
             // Kept by another member: Settings name her, and the team edits them.
-            return ChatSettings(name: "plans", workingFolders: [], notes: "Keep fares in USD.", decisions: [], canEdit: true, canChangeInstructions: true, owner: "Ana Silva", fixedName: true)
+            return ChatSettings(name: "plans", workingFolders: [], memory: ChatMemory(path: "memory/chats/channel_discord_app_301.md", content: "# plans\n\n- Keep fares in USD."), canEdit: true, owner: "Ana Silva", fixedName: true)
         }
         if chatId == conciergeChatID {
-            return ChatSettings(name: "Main chat", workingFolders: [], notes: "", decisions: [], canChangeInstructions: true)
+            return ChatSettings(name: "Main chat", workingFolders: [], memory: ChatMemory(path: "memory/chats/concierge.md", content: ""))
         }
         let name = topicChats.first { $0.id == chatId }?.name ?? ""
         return ChatSettings(
             name: name,
             workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")],
-            notes: "Check with me before booking anything.",
-            decisions: [
-                ChatDecision(id: "d-metric", text: "Use metric units", source: demoText("以后都用公制", "Use metric from now on"), at: "2025-11-28T09:00:00.000Z"),
-                ChatDecision(id: "d-hotels", text: "May book hotels under $200 a night", source: demoText("200 以下的酒店直接订", "Just book any hotel under $200"), scope: "authorization", at: "2026-12-03T09:00:00.000Z"),
-            ],
-            canChangeInstructions: true
+            memory: ChatMemory(path: "memory/chats/\(chatId).md", content: """
+            # \(name)
+
+            - Check with me before booking anything. (2026-11-28)
+            - Use metric units. (2026-11-28)
+            - May book hotels under $200 a night. (2026-12-03)
+            """)
         )
     }
 
@@ -416,8 +417,6 @@ final class DemoBackend: RomeBackend {
             if let index = topicChats.firstIndex(where: { $0.id == chatId }) { topicChats[index].name = name }
         }
         if let folders = update.workingFolders { settings.workingFolders = folders }
-        if let notes = update.notes { settings.notes = notes }
-        if let removed = update.removeDecisions { settings.decisions = settings.decisions?.filter { !removed.contains($0.id) } }
         demoChatSettings[chatId] = settings
         return settings
     }

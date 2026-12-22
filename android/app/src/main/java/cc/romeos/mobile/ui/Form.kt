@@ -45,13 +45,13 @@ internal val RowLine @Composable get() = MaterialTheme.typography.bodySmall.copy
 
 /** A header over a section, as a grouped list has it; [part] is a part of a group, a size smaller. */
 @Composable
-internal fun SectionHeader(text: String, part: Boolean = false) {
+internal fun SectionHeader(text: String) {
     Text(
         text,
-        style = if (part) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
-            .padding(start = 16.dp, end = 16.dp, top = if (part) 8.dp else 24.dp, bottom = 8.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)
             .semantics { heading() },
     )
 }
@@ -63,12 +63,10 @@ internal val LocalFormCard = compositionLocalOf<Color?> { null }
 @Composable
 internal fun FormSection(
     header: String? = null,
-    part: Boolean = false,
-    empty: Boolean = false,
     footer: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    header?.let { SectionHeader(it, part) }
+    header?.let { SectionHeader(it) }
     if (header == null) Spacer(Modifier.size(16.dp))
     if (!empty) {
         Column(

@@ -2,11 +2,7 @@ import { canonicalModelSelection } from "@rome/api-types/models";
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import { assertWidgetAlone, assertWidgetAloneInContent } from "./widget-message.js";
 import type { TranscriptPart } from "@rome/api-types/chat";
-import type {
-  ChatInstructions,
-  MessageReactionEvent,
-  WorkingFolder,
-} from "@rome/api-types/concierge";
+import type { MessageReactionEvent, WorkingFolder } from "@rome/api-types/concierge";
 import {
   CONCIERGE_AGENT_ID,
   PRIVATE_CHILD_TRIGGER_KIND,
@@ -479,8 +475,6 @@ const sessionSelectFields = {
   deviceFolder: romeSessions.deviceFolder,
   // A topic chat's working folders, which its Concierge turns list.
   workingFolders: romeSessions.workingFolders,
-  // A Concierge chat's instructions, which its turns and its tasks read.
-  chatInstructions: romeSessions.chatInstructions,
   agentName: romeSessions.agentName,
   // Read to keep a Concierge or task chat from everyone but its owner.
   ownerKey: romeSessions.ownerKey,
@@ -2210,54 +2204,6 @@ export class WebChatRepository {
       .update(romeSessions)
       .set({ askingDeviceId: deviceId })
       .where(eq(romeSessions.id, id));
-  }
-
-  /**
-   * Writes a chat's working folders and instructions together, in one
-   * conditional update: only while each field given in `ifCurrent` is still
-   * stored as it says, so a save that would overwrite a change made meanwhile
-   * writes neither. Answers whether it wrote.
-   */
-  async setChatSettings(
-    id: string,
-    next: { workingFolders?: readonly WorkingFolder[]; instructions?: ChatInstructions },
-    ifCurrent: { workingFolders?: readonly WorkingFolder[]; instructions?: ChatInstructions },
-  ): Promise<boolean> {
-    const emptyInstructions = (value: ChatInstructions) =>
-      !value.notes && value.decisions.length === 0;
-    const set: {
-      workingFolders?: WorkingFolder[] | null;
-      chatInstructions?: ChatInstructions | null;
-    } = {};
-    if (next.workingFolders !== undefined) {
-      set.workingFolders = next.workingFolders.length > 0 ? [...next.workingFolders] : null;
-    }
-    if (next.instructions !== undefined) {
-      set.chatInstructions = emptyInstructions(next.instructions) ? null : next.instructions;
-    }
-    if (Object.keys(set).length === 0) return true;
-    const folders = ifCurrent.workingFolders;
-    const instructions = ifCurrent.instructions;
-    const rows = await this.db
-      .update(romeSessions)
-      .set(set)
-      .where(
-        and(
-          eq(romeSessions.id, id),
-          folders === undefined
-            ? undefined
-            : folders.length === 0
-              ? isNull(romeSessions.workingFolders)
-              : sql`${romeSessions.workingFolders} = ${JSON.stringify(folders)}`,
-          instructions === undefined
-            ? undefined
-            : emptyInstructions(instructions)
-              ? isNull(romeSessions.chatInstructions)
-              : sql`${romeSessions.chatInstructions} = ${JSON.stringify(instructions)}`,
-        ),
-      )
-      .returning({ id: romeSessions.id });
-    return rows.length > 0;
   }
 
   async updateSessionName(id: string, name: string) {

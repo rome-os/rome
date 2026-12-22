@@ -38,7 +38,7 @@ class ChatSettingsSession(
 ) {
     /** Why a save did not go through. */
     sealed interface Notice {
-        /** The folders or the notes changed elsewhere; they were read again. */
+        /** The folders changed elsewhere; they were read again. */
         data object ChangedMeanwhile : Notice
 
         /** The instance's own words, such as why the chat cannot change now. */
@@ -52,9 +52,6 @@ class ChatSettingsSession(
         val loadFailed: Boolean = false,
         val name: String = "",
         val folders: List<WorkingFolder> = emptyList(),
-        val notes: String = "",
-        /** Decisions taken out here, which go on Save. */
-        val removed: List<String> = emptyList(),
         /** The working folder picker is open over the page. */
         val picking: Boolean = false,
         val saving: Boolean = false,
@@ -77,18 +74,14 @@ class ChatSettingsSession(
     }
 
     private fun show(settings: ChatSettings) {
-        _state.update { it.copy(loaded = settings, name = settings.name, folders = settings.workingFolders, notes = settings.notes.orEmpty()) }
+        _state.update { it.copy(loaded = settings, name = settings.name, folders = settings.workingFolders) }
     }
 
     fun setName(name: String) = _state.update { it.copy(name = name) }
 
-    fun setNotes(notes: String) = _state.update { it.copy(notes = notes) }
-
     fun removeFolder(folder: WorkingFolder) = _state.update { s -> s.copy(folders = s.folders.filter { it.id != folder.id }) }
 
     fun addFolder(folder: WorkingFolder) = _state.update { it.copy(folders = it.folders.adding(folder)) }
-
-    fun removeDecision(id: String) = _state.update { it.copy(removed = it.removed + id) }
 
     fun setPicking(open: Boolean) = _state.update { it.copy(picking = open) }
 
@@ -97,7 +90,7 @@ class ChatSettingsSession(
 
     /** What Save would send now; null until the settings are read. */
     fun update(s: State = _state.value) = s.loaded?.let {
-        ChatSettingsChanges.update(it, keepsName = keepsName(s), name = s.name.trim(), folders = s.folders, notes = s.notes, removed = s.removed)
+        ChatSettingsChanges.update(it, keepsName = keepsName(s), name = s.name.trim(), folders = s.folders)
     }
 
     /** Whether closing now drops edits: any change Save would send, valid to send or not. */
@@ -105,11 +98,10 @@ class ChatSettingsSession(
 
     fun canSave(s: State = _state.value): Boolean {
         val update = update(s) ?: return false
-        return !s.saving && (keepsName(s) || s.name.trim().isNotEmpty()) && !update.isEmpty &&
-            ChatSettingsChanges.length(s.notes) <= ChatSettingsChanges.NOTES_MAX
+        return !s.saving && (keepsName(s) || s.name.trim().isNotEmpty()) && !update.isEmpty
     }
 
-    /** Sends only what changed. A 409 reads the folders and notes again when they changed elsewhere, and says so. */
+    /** Sends only what changed. A 409 reads the folders again when they changed elsewhere, and says so. */
     fun save() {
         val start = _state.value
         if (!canSave(start)) return
@@ -132,13 +124,12 @@ class ChatSettingsSession(
         }
     }
 
-    /** The folders or the notes changed elsewhere, as the Concierge may change them, or the chat cannot change now (archived): read them again to tell which. */
+    /** The folders changed elsewhere, as the Concierge may change them, or the chat cannot change now (archived): read them again to tell which. */
     private suspend fun conflict(baseline: ChatSettings, error: ApiException): Notice {
         val fresh = runCatching { api.chatSettings(request.chatId) }.getOrNull()
-        val now = _state.value
-        val merged = fresh?.let { ChatSettingsChanges.afterConflict(baseline, it, now.folders, now.notes) }
+        val merged = fresh?.let { ChatSettingsChanges.afterConflict(baseline, it) }
             ?: return error.serverError?.let(Notice::Server) ?: Notice.Failed
-        _state.update { it.copy(loaded = merged.loaded, folders = merged.folders, notes = merged.notes) }
+        _state.update { it.copy(loaded = merged, folders = merged.workingFolders) }
         return Notice.ChangedMeanwhile
     }
 }

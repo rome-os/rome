@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { Folder, Laptop, Plus, UserRound, X } from "lucide-react";
-import {
-  CHAT_DECISIONS_MAX,
-  type ChatDecision,
-  type ConciergeChatSettingsUpdate,
-  type WorkingFolder,
-  type WorkingFolderInput,
+import type {
+  ConciergeChatSettings,
+  ConciergeChatSettingsUpdate,
+  WorkingFolder,
+  WorkingFolderInput,
 } from "@rome/api-types/concierge";
 import { ProjectSelector } from "@/components/project-selector";
 import { Button } from "@/components/ui/button";
@@ -18,12 +18,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { useChatLocations } from "@/hooks/use-chat-locations";
 import { nothingToPick, useProjectCreator } from "@/hooks/use-project-creator";
 import { DEFAULT_LARGE_MODEL_SELECTION, DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
@@ -40,11 +39,6 @@ import { autoRowModel, shownSelection } from "@/components/chat/use-session-iden
 import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
 import { deviceFolderName } from "@/lib/device-folder";
 import { emitSessionsChanged } from "@/lib/session-events";
-
-/** The longest notes a chat keeps, in characters, as the server counts them. */
-const NOTES_MAX_CHARS = 2000;
-/** From this many characters the notes show their count. */
-const NOTES_COUNT_FROM = 1800;
 
 /** A working folder in the dialog: as stored, or just picked. */
 type FolderRow = WorkingFolder;
@@ -68,14 +62,10 @@ function isConflict(failure: ChatApiError): boolean {
   return payload?.code === "conflict";
 }
 
-/** Characters as the server counts them: code points, so an emoji is one. */
-const lengthOf = (text: string) => Array.from(text).length;
-
 /** The settings as last read, which a save compares against. */
 interface Read {
   name: string;
   folders: WorkingFolderInput[];
-  notes: string;
 }
 
 interface ChatSettingsDialogProps {
@@ -97,15 +87,13 @@ interface ChatSettingsDialogProps {
 /**
  * A Concierge chat's Settings, the main chat's or a topic chat's: its name,
  * its working folders, the places its tasks can work in
- * (docs/domains/chats.md#working-folder), and its instructions, the owner's
- * notes and the decisions the Concierge recorded
- * (docs/domains/chats.md#chat-instructions). The main chat keeps its name,
- * and an app main chat its app's.
- * The Concierge's `topic_update` changes the same settings. Changes wait
- * until Save, which sends only what the owner changed: a changed list or
- * notes go whole, with what the dialog read, so a change made meanwhile is
- * never overwritten; a removed decision goes by its id. The server checks a
- * newly added device folder and answers why it cannot use it. One rule
+ * (docs/domains/chats.md#working-folder), and its memory file, to read:
+ * agents and the Memory page change it (docs/domains/chats.md#chat-memory).
+ * The main chat keeps its name, and an app main chat its app's.
+ * The Concierge's `topic_update` changes the name and the folders too.
+ * Changes wait until Save, which sends only what the owner changed: a changed
+ * list goes whole, with what the dialog read, so a change made meanwhile is
+ * never overwritten. The server checks a newly added device folder and answers why it cannot use it. One rule
  * covers every setting (docs/domains/chats.md#chat-settings): the server's
  * `canEdit` says whether the caller edits them, and someone who may not sees
  * them all read-only, with no Save. Another owner's chat names its owner.
@@ -123,17 +111,14 @@ export function ChatSettingsDialog({
   // which keeps its platform's.
   const [fixedName, setFixedName] = useState(false);
   const keepsName = main || keptName !== undefined || fixedName;
-  const { t, i18n } = useTranslation("chat");
+  const { t } = useTranslation("chat");
   const errorId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
-  const notesRef = useRef<HTMLTextAreaElement | null>(null);
+  const addFolderRef = useRef<HTMLButtonElement | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [name, setName] = useState("");
   const [folders, setFolders] = useState<FolderRow[]>([]);
-  const [notes, setNotes] = useState("");
-  const [decisions, setDecisions] = useState<ChatDecision[]>([]);
-  // Decisions taken out here, which go on Save.
-  const [removed, setRemoved] = useState<string[]>([]);
+  const [memory, setMemory] = useState<ConciergeChatSettings["memory"]>();
   const [canEdit, setCanEdit] = useState(true);
   // Another owner's name, when the chat is not the caller's.
   const [owner, setOwner] = useState<string | null>(null);
@@ -145,7 +130,7 @@ export function ChatSettingsDialog({
   // The model the chat runs on Auto, as read, which Auto's row names.
   const [readModel, setReadModel] = useState<{ autoModel?: string | null }>();
   const autoModelName = useAutoModelName(readModel);
-  const readRef = useRef<Read>({ name: "", folders: [], notes: "" });
+  const readRef = useRef<Read>({ name: "", folders: [] });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -165,7 +150,6 @@ export function ChatSettingsDialog({
     setCanEdit(true);
     setError(null);
     setPickerOpen(false);
-    setRemoved([]);
     setModel(null);
     setReadModel(undefined);
     getSession(chatId)
@@ -185,12 +169,10 @@ export function ChatSettingsDialog({
         readRef.current = {
           name: settings.name,
           folders: settings.workingFolders.map(inputOf),
-          notes: settings.notes ?? "",
         };
         setName(settings.name);
         setFolders(settings.workingFolders);
-        setNotes(settings.notes ?? "");
-        setDecisions(settings.decisions ?? []);
+        setMemory(settings.memory);
         setCanEdit(settings.canEdit !== false);
         setOwner(settings.owner ?? null);
         setFixedName(settings.fixedName === true);
@@ -205,10 +187,10 @@ export function ChatSettingsDialog({
   }, [open, chatId, t]);
 
   // The first field is disabled until the settings arrive, so it takes the
-  // focus once they do: a topic chat's name, the main chat's notes.
+  // focus once they do: a topic chat's name, the main chat's folders.
   useEffect(() => {
     if (!open || !loaded) return;
-    (keepsName ? notesRef : nameRef).current?.focus();
+    (keepsName ? addFolderRef : nameRef).current?.focus();
   }, [open, loaded, keepsName]);
 
   const projectLabel = (path: string) => {
@@ -241,42 +223,19 @@ export function ChatSettingsDialog({
     setSearch("");
   };
 
-  const notesLength = lengthOf(notes.trim());
-  const notesTooLong = notesLength > NOTES_MAX_CHARS;
-  const format = (count: number) => count.toLocaleString(i18n.language);
-  // Newest first; the ones taken out here are gone until Cancel.
-  const shown = decisions
-    .filter((decision) => !removed.includes(decision.id))
-    .sort((a, b) => b.at.localeCompare(a.at));
-  const thisYear = new Date().getFullYear();
-  const dateOf = (at: string) => {
-    const date = new Date(at);
-    return new Intl.DateTimeFormat(i18n.language, {
-      month: "short",
-      day: "numeric",
-      ...(date.getFullYear() === thisYear ? {} : { year: "numeric" }),
-    }).format(date);
-  };
-
   const save = async () => {
     const trimmed = name.trim();
     if (!keepsName && !trimmed) {
       setError(t("chatSettings.nameRequired"));
       return;
     }
-    if (notesTooLong) return;
     const read = readRef.current;
     const nextFolders = folders.map(inputOf);
-    const nextNotes = notes.trim();
     const update: ConciergeChatSettingsUpdate = {
       ...(!keepsName && trimmed !== read.name ? { name: trimmed } : {}),
       ...(JSON.stringify(nextFolders) !== JSON.stringify(read.folders)
         ? { workingFolders: nextFolders, expectedWorkingFolders: read.folders }
         : {}),
-      ...(canEdit && nextNotes !== read.notes
-        ? { notes: nextNotes, expectedNotes: read.notes }
-        : {}),
-      ...(canEdit && removed.length > 0 ? { removeDecisions: removed } : {}),
     };
     const nextModel = canEdit && model !== null && model !== modelReadRef.current ? model : null;
     if (Object.keys(update).length === 0 && nextModel === null) {
@@ -296,18 +255,16 @@ export function ChatSettingsDialog({
       onClose();
     } catch (failure) {
       if (failure instanceof ChatApiError && failure.status === 409 && isConflict(failure)) {
-        // Someone changed the folders or the notes meanwhile: show what
-        // changed as it now is, and keep every other edit.
+        // Someone changed the folders meanwhile: show them as they now are,
+        // and keep every other edit.
         try {
           const settings = await getChatSettings(chatId);
-          const now = settings.workingFolders.map(inputOf);
-          const nowNotes = settings.notes ?? "";
-          if (JSON.stringify(now) !== JSON.stringify(read.folders)) {
-            setFolders(settings.workingFolders);
-          }
-          if (nowNotes !== read.notes) setNotes(nowNotes);
-          setDecisions(settings.decisions ?? []);
-          readRef.current = { name: read.name, folders: now, notes: nowNotes };
+          setFolders(settings.workingFolders);
+          setMemory(settings.memory);
+          readRef.current = {
+            name: read.name,
+            folders: settings.workingFolders.map(inputOf),
+          };
           setError(t("chatSettings.changedMeanwhile"));
         } catch {
           setError(t("chatSettings.loadFailed"));
@@ -325,7 +282,7 @@ export function ChatSettingsDialog({
       open={open}
       onClose={onClose}
       size="md"
-      initialFocusRef={keepsName ? notesRef : nameRef}
+      initialFocusRef={keepsName ? addFolderRef : nameRef}
       aria-describedby={error ? errorId : undefined}
     >
       <form
@@ -441,6 +398,7 @@ export function ChatSettingsDialog({
             <div className="relative">
               {canEdit ? (
                 <Button
+                  ref={addFolderRef}
                   type="button"
                   variant="outline"
                   size="sm"
@@ -497,84 +455,38 @@ export function ChatSettingsDialog({
             </div>
           </section>
           <Separator />
-          <section aria-labelledby={`${errorId}-instructions`} className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1">
-              <h3 id={`${errorId}-instructions`} className="text-ui font-medium text-foreground">
-                {t("chatSettings.instructions")}
+          {/* Read here, changed by asking Rome or on the Memory page. */}
+          <section aria-labelledby={`${errorId}-memory`} className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-3">
+              <h3 id={`${errorId}-memory`} className="text-ui font-medium text-foreground">
+                {t("chatSettings.memory")}
               </h3>
-            </div>
-            <Field>
-              <FieldLabel htmlFor={`${errorId}-notes`}>{t("chatSettings.notes")}</FieldLabel>
-              {/* Four lines to start, taller by its corner handle. */}
-              <Textarea
-                ref={notesRef}
-                id={`${errorId}-notes`}
-                rows={4}
-                className="field-sizing-fixed resize-y"
-                value={notes}
-                placeholder={t("chatSettings.notesPlaceholder")}
-                disabled={!loaded}
-                readOnly={!canEdit}
-                aria-invalid={notesTooLong || undefined}
-                aria-describedby={notesTooLong ? `${errorId}-notes-length` : undefined}
-                onChange={(event) => setNotes(event.target.value)}
-              />
-              {notesTooLong || notesLength > NOTES_COUNT_FROM ? (
-                <div className="flex items-start gap-3">
-                  {notesTooLong ? (
-                    <p
-                      id={`${errorId}-notes-length`}
-                      className="flex-1 text-aux text-destructive-fg"
-                    >
-                      {t("chatSettings.notesTooLong", { max: format(NOTES_MAX_CHARS) })}
-                    </p>
-                  ) : null}
-                  <p className="ml-auto text-aux text-muted-foreground tabular-nums">
-                    {format(notesLength)} / {format(NOTES_MAX_CHARS)}
-                  </p>
-                </div>
-              ) : null}
-            </Field>
-            {/* Shown only while the chat keeps decisions: none, no block. */}
-            {loaded && shown.length > 0 ? (
-              <div className="flex flex-col gap-1">
-                <h4 id={`${errorId}-decisions`} className="text-ui text-foreground">
-                  {t("chatSettings.decisions")}
-                </h4>
-                <ul
-                  aria-labelledby={`${errorId}-decisions`}
-                  className="flex flex-col border-y border-border divide-y divide-border"
-                  data-decisions
+              {memory?.content ? (
+                <Link
+                  to={`/${memory.path}`}
+                  onClick={onClose}
+                  className="text-aux text-primary-text hover:underline"
                 >
-                  {shown.map((decision) => (
-                    <li key={decision.id} className="flex items-start gap-2 py-3">
-                      <div className="flex min-w-0 flex-1 flex-col gap-1">
-                        <span className="text-ui text-foreground">{decision.text}</span>
-                        <span className="text-aux text-muted-foreground">
-                          {t("chatSettings.decisionSource", {
-                            source: decision.source,
-                            date: dateOf(decision.at),
-                          })}
-                        </span>
-                      </div>
-                      {canEdit ? (
-                        <IconButton
-                          size="sm"
-                          label={t("chatSettings.removeDecision", { decision: decision.text })}
-                          icon={<X aria-hidden />}
-                          onClick={() => setRemoved((current) => [...current, decision.id])}
-                        />
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-                {shown.length >= CHAT_DECISIONS_MAX ? (
-                  <FieldDescription>
-                    {t("chatSettings.decisionsFull", { max: CHAT_DECISIONS_MAX })}
-                  </FieldDescription>
-                ) : null}
+                  {t("chatSettings.openMemory")}
+                </Link>
+              ) : null}
+            </div>
+            {!loaded && !error ? (
+              <Skeleton className="h-[var(--control-h-md)] w-full" />
+            ) : memory?.content ? (
+              <div
+                // The keyboard scrolls it.
+                tabIndex={0}
+                role="region"
+                aria-labelledby={`${errorId}-memory`}
+                className="max-h-64 overflow-y-auto rounded-8 border border-border px-3 py-2 text-ui break-words whitespace-pre-wrap text-foreground"
+                data-chat-memory
+              >
+                {memory.content}
               </div>
-            ) : null}
+            ) : (
+              <p className="text-ui text-subtle-foreground">{t("chatSettings.noMemory")}</p>
+            )}
           </section>
           {error ? (
             <p id={errorId} role="alert" className="text-ui text-destructive-fg">
@@ -587,7 +499,7 @@ export function ChatSettingsDialog({
             {t("chatSettings.cancel")}
           </Button>
           {canEdit ? (
-            <Button type="submit" disabled={!loaded || saving || notesTooLong}>
+            <Button type="submit" disabled={!loaded || saving}>
               {t("chatSettings.save")}
             </Button>
           ) : null}

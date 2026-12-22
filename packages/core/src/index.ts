@@ -366,6 +366,8 @@ import { turnDownApprovals } from "./concierge/approval-expiry.js";
 import { ConciergeTasks } from "./concierge/tasks.js";
 import { ConciergeTasksRepository } from "./db/repositories/concierge-tasks.js";
 import { buildConciergeTools } from "./concierge/tools.js";
+import { backfillChatMemory } from "./concierge/chat-memory-backfill.js";
+import { createChatMemory } from "./concierge/chat-memory.js";
 import { taskChatInstructions } from "./concierge/conclusion.js";
 import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
@@ -1604,6 +1606,7 @@ async function main() {
     codexLogin: () => codexAccountService.login(),
     skillCatalog,
     settingsRepo,
+    chatMemory: createChatMemory(),
     // Checks a device folder a topic chat's Settings add as a working folder.
     devices: nodeDevices,
     // What an app chat tells the Concierge about its app.
@@ -1816,10 +1819,7 @@ async function main() {
             modelAccounts.read().openai?.account,
           ),
       }),
-      chatInstructions: taskChatInstructions({
-        webchatRepo,
-        sourceInstructions: (taskChatId) => concierge.taskChatInstructions(taskChatId),
-      }),
+      chatInstructions: taskChatInstructions({ webchatRepo }),
       ownAccountName: ownAccountNames(connectionRegistry),
       // Rome is the dashboard's platform (docs/domains/chats.md).
       platformOfChannel: (channel) => {
@@ -1868,28 +1868,34 @@ async function main() {
       // Rome is connected to, read from Rome's own records and the
       // Composio services as last read: a hint for planning, read again by
       // the thread only when it changes.
-      turnHeaders: async ({ agentName }) =>
-        agentName === CONCIERGE_AGENT_ID ||
-        agentName === "concierge" ||
-        isCoreMainAgentId(agentName)
-          ? readConnectionsHeader({
-              connections: () => registryServices(connectionRegistry),
-              connectorServices: () => {
-                const services = concierge.hasFollowing
-                  ? concierge.following.connectedServices?.()
-                  : undefined;
-                if (services === undefined) return [];
-                return (
-                  services?.map((service) => ({
-                    kind: service.service,
-                    label: service.label,
-                    state: service.state ?? "broken",
-                    connector: true,
-                  })) ?? null
-                );
-              },
-            })
-          : null,
+      turnHeaders: async ({ agentName, romeSessionId }) => {
+        const connections =
+          agentName === CONCIERGE_AGENT_ID ||
+          agentName === "concierge" ||
+          isCoreMainAgentId(agentName)
+            ? readConnectionsHeader({
+                connections: () => registryServices(connectionRegistry),
+                connectorServices: () => {
+                  const services = concierge.hasFollowing
+                    ? concierge.following.connectedServices?.()
+                    : undefined;
+                  if (services === undefined) return [];
+                  return (
+                    services?.map((service) => ({
+                      kind: service.service,
+                      label: service.label,
+                      state: service.state ?? "broken",
+                      connector: true,
+                    })) ?? null
+                  );
+                },
+              })
+            : null;
+        // A task's every turn opens with its chat's memory, one Rome starts
+        // itself, such as a scheduled run, included.
+        const memory = await concierge.taskChatMemoryHeader(romeSessionId).catch(() => null);
+        return [connections, memory].filter(Boolean).join("\n") || null;
+      },
       // A renewal whose agent asks for it starts from a handoff (Concierge chats).
       handoffs: createRenewalHandoffs({
         timeoutMs: config.sessionHandoffTimeoutSeconds * 1_000,
@@ -3245,6 +3251,9 @@ async function main() {
   // Question cards stored before cards were described as data get their
   // description (src/webchat/question-card-backfill.ts).
   backfillQuestionCards(db);
+  // Instructions chats kept on their rows move to their memory files, before
+  // any chat runs (src/concierge/chat-memory-backfill.ts).
+  await backfillChatMemory(db, settingsRepo).catch(logStepFailure("chat memory backfill failed"));
   // A voice terms list left off from when it was off by default turns on once,
   // before Dream or Memory can write it (src/voice-input/voice-terms.ts).
   await turnVoiceTermsOnOnce(settingsRepo);

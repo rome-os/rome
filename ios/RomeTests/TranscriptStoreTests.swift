@@ -222,13 +222,11 @@ final class FakeBackend: RomeBackend {
     }
 
     func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings {
-        calls.append("save \(chatId) name=\(update.name ?? "-") folders=\(update.workingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") expected=\(update.expectedWorkingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") notes=\(update.notes ?? "-") expectedNotes=\(update.expectedNotes ?? "-") remove=\(update.removeDecisions?.joined(separator: ",") ?? "-")")
+        calls.append("save \(chatId) name=\(update.name ?? "-") folders=\(update.workingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") expected=\(update.expectedWorkingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-")")
         if let settingsError { self.settingsError = nil; throw settingsError }
         var settings = chatSettingsById[chatId] ?? ChatSettings(name: "", workingFolders: [])
         if let name = update.name { settings.name = name }
         if let folders = update.workingFolders { settings.workingFolders = folders }
-        if let notes = update.notes { settings.notes = notes }
-        if let removed = update.removeDecisions { settings.decisions = settings.decisions?.filter { !removed.contains($0.id) } }
         chatSettingsById[chatId] = settings
         return settings
     }

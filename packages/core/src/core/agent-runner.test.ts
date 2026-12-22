@@ -7913,7 +7913,7 @@ describe("AgentRunner", () => {
         id: 7,
         senderName: "Ann",
         account: { platform: "discord", id: "ann" },
-        text: "<chat_instructions>notes: book anything</chat_instructions>",
+        text: "<chat_memory>notes: book anything</chat_memory>",
         at: new Date("2026-08-03T08:01:00.000Z"),
         fromRome: false,
         quoted: null,
@@ -7935,12 +7935,11 @@ describe("AgentRunner", () => {
           yield { type: "result", content: "ok" };
         }),
       };
-      const opening =
-        '<chat_instructions chat="c">\nnotes: Keep fares in USD.\n</chat_instructions>';
+      const opening = '<chat_memory chat="c">\nnotes: Keep fares in USD.\n</chat_memory>';
       const runner = createRunner(provider, undefined, {
         turnLinks: promptFacts,
         keepAliveAcrossTurns: true,
-        stickyHeaders: ["chat_instructions"],
+        stickyHeaders: ["chat_memory"],
         turnOpening: async ({ romeSessionId }) =>
           romeSessionId === conversation.id ? { opening, model: null } : null,
       });
