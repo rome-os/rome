@@ -46,7 +46,7 @@ const DOT_CLASS: Record<Exclude<NodeThisDeviceState, "disabled">, string> = {
 
 // The signed-in identity anchor at the sidebar bottom: the Rome Cloud avatar
 // when available, with initials as the local/password fallback. It opens the
-// account menu (Settings, Rome Cloud dashboard, Feedback, Log out). Password and cloud guardians
+// account menu (Settings, Feedback, Rome Cloud, Log out). Password and cloud guardians
 // still resolve to the same guardian identity; only the bound Cloud profile
 // supplies a picture. In the Mac app it also carries this computer: its state
 // beside the avatar, a dot on the bare rail and words under the name on the
@@ -258,7 +258,7 @@ export function ProfileMenu({
             side="top"
             align="start"
             // Grant access beside the switch needs room to keep the row on one line.
-            className={needsGrant ? "w-80" : "w-60"}
+            className={needsGrant ? "w-80" : "w-56"}
             onCloseAutoFocus={() => {
               refocused.current = true;
             }}
@@ -333,6 +333,10 @@ export function ProfileMenu({
               <Settings aria-hidden />
               {t("nav.settings")}
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setFeedbackOpen(true)}>
+              <MessageSquarePlus aria-hidden />
+              {t("feedback.open")}
+            </DropdownMenuItem>
             {cloudDashboardUrl ? (
               <DropdownMenuItem asChild>
                 <a href={cloudDashboardUrl} target="_blank" rel="noopener noreferrer">
@@ -341,10 +345,6 @@ export function ProfileMenu({
                 </a>
               </DropdownMenuItem>
             ) : null}
-            <DropdownMenuItem onSelect={() => setFeedbackOpen(true)}>
-              <MessageSquarePlus aria-hidden />
-              {t("feedback.open")}
-            </DropdownMenuItem>
             <DropdownMenuSeparator />
             {canSwitchAccount ? (
               <DropdownMenuItem
