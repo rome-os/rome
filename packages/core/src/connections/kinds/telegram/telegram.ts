@@ -146,7 +146,8 @@ export class TelegramAdapter {
       // Waits for grammy to let in-flight updates and the long poll finish.
       yield* Effect.addFinalizer(() => Effect.promise(() => this.bot.stop()));
       // Calls getMe, so a refused token shows before the first poll.
-      yield* promised(() => this.bot.init());
+      // The signal ends grammy's own retries. Its type is a polyfill's.
+      yield* promised((signal) => this.bot.init(signal as Parameters<Bot["init"]>[0]));
       log.info("bot started");
       // Polls until the bot is stopped, and rejects when it cannot go on.
       yield* promised(() => this.bot.start()).pipe(

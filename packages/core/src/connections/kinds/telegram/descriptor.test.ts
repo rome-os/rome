@@ -77,7 +77,10 @@ class FaultBotFactory {
   private nextUpdateId = 1;
 
   /** Overridable responders. Default: happy path. */
-  getMe: () => Answer | Promise<Answer> = () => ({ ok: true, result: BOT_INFO });
+  getMe: (signal?: AbortSignal) => Answer | Promise<Answer> = () => ({
+    ok: true,
+    result: BOT_INFO,
+  });
   /** When set, getMe throws (→ grammy HttpError, a non-auth transport failure). */
   getMeThrow: (() => Error) | null = null;
   sendMessage: () => Answer = () => ({
@@ -102,7 +105,7 @@ class FaultBotFactory {
     switch (method) {
       case "getMe":
         if (this.getMeThrow) throw this.getMeThrow();
-        return this.getMe();
+        return this.getMe(signal);
       case "deleteWebhook":
         return { ok: true, result: true };
       case "getUpdates":
@@ -341,11 +344,17 @@ describe("telegram Talker fault mapping", () => {
   it("starts no poll when it is stopped while Telegram still checks the token", async () => {
     const factory = new FaultBotFactory(/* skipInit */ false);
     let answer!: (answer: Answer) => void;
-    factory.getMe = () => new Promise((resolve) => (answer = resolve));
+    let asked: AbortSignal | undefined;
+    factory.getMe = (signal) => {
+      asked = signal;
+      return new Promise((resolve) => (answer = resolve));
+    };
     const h = buildTalker(factory);
     h.start();
     await flush();
     await h.talker.stop();
+    // Without this, grammy goes on asking after a failure.
+    expect(asked?.aborted).toBe(true);
     answer({ ok: true, result: BOT_INFO });
     await flush();
     expect(factory.isPolling).toBe(false);
