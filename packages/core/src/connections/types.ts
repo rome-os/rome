@@ -24,6 +24,7 @@ import type {
 } from "@rome/api-types/connection-kinds";
 import type { CredentialRejected, Disconnected } from "./errors.js";
 import type { Message } from "./message.js";
+import type { Pull } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
 
 // ── Talk ─────────────────────────────────────────────────────────────────────
@@ -203,6 +204,8 @@ export interface OperationDescriptor {
 export interface Act {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
+  /** Present when the kind can list what the account holds and read it by id. */
+  readonly pull?: Pull;
 }
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
@@ -443,6 +446,7 @@ export interface Talker extends TalkFeatures {
 export interface Actor {
   operations(): readonly OperationDescriptor[];
   invoke(call: OperationCall): Promise<OperationResult>;
+  readonly pull?: Pull;
   /** Cancel work retained beyond one invocation when this credential epoch is
    * torn down. Stateless actors may omit it. */
   stop?(): void | Promise<void>;
@@ -625,6 +629,12 @@ export interface ConnectionDescriptor {
       /** Static discovery contract for App SDK operations. Required when any
        * operation opts into `appAccess`. */
       operations?: readonly OperationDescriptor[];
+      /** Present when the actor has a `pull`, so an account of the kind is
+       *  known to be a source also while it is broken and has no actor. */
+      pulls?: {
+        /** Whether a grant with these scopes lets it list and read. */
+        granted(scopes: readonly unknown[]): boolean;
+      };
       build(cred: Credential, kit: RuntimeKit): Actor;
     };
   }>;

@@ -3,6 +3,7 @@ import type { ActionResult } from "../../apps/actions/types.js";
 import { connectionRequiredError } from "../connection-required.js";
 import { type ConnectionTool, parseWith, type ToolService } from "../tool.js";
 import {
+  GMAIL_READ_SCOPE,
   gmailReadQuerySchema,
   gmailReadSchema,
   gmailSendSchema,
@@ -58,11 +59,10 @@ const GMAIL: ToolService = {
     "gmail_connection_broken: Gmail connection is ambiguous. Ask the guardian to fix Gmail in Settings → Connections.",
 };
 
-const READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 
 const canRead = {
-  granted: (scopes: readonly unknown[]) => scopes.includes(READ_SCOPE),
+  granted: (scopes: readonly unknown[]) => scopes.includes(GMAIL_READ_SCOPE),
   code: "gmail_not_connected",
 };
 
@@ -141,7 +141,7 @@ const send: ConnectionTool<z.infer<typeof gmailSendSchema>> = {
   inputSchema: z.toJSONSchema(gmailSendSchema),
   parse: parseWith(gmailSendSchema, "Invalid Gmail message."),
   permission: {
-    granted: (scopes) => scopes.includes(SEND_SCOPE) && scopes.includes(READ_SCOPE),
+    granted: (scopes) => scopes.includes(SEND_SCOPE) && scopes.includes(GMAIL_READ_SCOPE),
     code: "gmail_send_not_granted",
     detail: "It lacks permission to read and send mail.",
   },

@@ -52,6 +52,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Private message | What a connection delivers to one account in a chat so that no other account can read it, such as Slack's "Only visible to you" message. |
 | Watch | What a connection lets Rome hear from an external system without asking, such as a new mail from a person. |
 | Source | One place that can be watched through a connection, such as a mailbox. |
+| Pull | Asking a connection what its account holds in a stretch of time, and for the content of each thing by id, such as the mail of the last two days. Rome asks, where a watch tells Rome. |
 | Intro | One sentence that Rome sends once an account of a kind is connected, with at most one thing the guardian can say, which Rome can do today. For Gmail and Outlook it says that mail alerts are on and how to stop them. Core holds the words, those for a device's capabilities included. |
 | About | What a kind lets the agent do, one line each, as the kind's page shows it, with a note on how the access is given and taken back where the kind has one, such as Gmail's "Rome never changes, labels or deletes your mail". A bot's lines name its account once the account is known. Core writes it in the reader's language: the one the request's `Accept-Language` names, else the guardian's language, else English. |
 | Event | One thing that happened at a source, in the same shape for every service: who, what, a link, a short excerpt, whether the guardian did it, and how it is addressed to the guardian. |
@@ -71,7 +72,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 ## Behavior at the edges
 
-1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, each kind's tools, and what can be watched with each watched event. Not yet true.
+1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, each kind's tools, what can be watched with each watched event, and what an account holds, by [pull](../architecture/pull.md). Not yet true.
 2. **This line moved to "What it uses".** It says what Connections takes from Apps, and the number stays so that no other line changes its number.
 3. **Only the kind that made a message's `raw` reads its shape.** A platform fact a kind exposes gets a named field. Not yet true.
 4. **It delivers a chat's messages in order and at least once, and a repeat has the same id.** Partly checked: `adapter-conformance.ts` checks order where a kind has groups and lookups.
@@ -141,4 +142,4 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **An approval to trash or comment in Notion names a page by its title, or a block by its text.** Rome checks that the title or text still matches before it changes anything, but not the rest of the page.
 
 
-**Connected Gmail and Outlook mailboxes collect metadata independently of Following.** Turning alerts off keeps collection for learning. Disconnecting deletes that connection's collected mail metadata. The [source-record contract](../architecture/source-records.md) defines retention and reading.
+**Connected Gmail and Outlook mailboxes collect metadata independently of Following.** Turning alerts off keeps collection for mail lookups. Disconnecting deletes that connection's collected mail metadata. The [source-record contract](../architecture/source-records.md) defines retention and reading.

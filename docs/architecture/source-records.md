@@ -3,7 +3,7 @@
 ## Collection is independent of alert consent
 
 Every connected Gmail and Outlook mailbox is collected, even when nobody follows it.
-Turning alerts off does not stop collection for learning. Disconnecting removes that connection's collected records.
+Turning alerts off does not stop collection, which mail lookups use. Disconnecting removes that connection's collected records.
 The collector stores metadata before handing the same normalized event to Following.
 Following's decisions, including ignore, never decide what the collector retains.
 The watch catalog declares collection capability, so Following does not branch on service names.
@@ -50,11 +50,16 @@ Startup, a connection change and the six-hour check restore watches and repair m
 This is not a new polling source framework or a mailbox archive import.
 A first watch establishes its baseline rather than importing old mail.
 
-## Dream learns without owning ingestion
+## Dream reads mail live
 
-Dream pages all mail metadata in its window, ignored and unfollowed mail included.
-It groups records by connection and thread, or sender when no thread exists.
-New mail can start a scheduled Dream even when no chats occurred.
+Dream does not read source records. It [pulls](pull.md) the mail of its window from each mailbox.
+
+- It groups mail by thread, or by sender when there is no thread, and reads one mailbox after another.
+- New mail can start a scheduled Dream even when no chats occurred. Mail that cannot be read does not.
+- A mailbox that cannot be read is skipped and named to the agent, and the rest of the dream goes on.
+- Each run records where it starts in each mailbox and how far it read, and what it read counts once the memory agent finishes. The next dream starts where the last one that counted stopped, or where the first try started, at most 14 days back.
+- After an error, or a call that read nothing, it waits 15 seconds, then longer up to four minutes. After the last wait it skips the mailbox. It skips at once when the service answers that the request itself is wrong or not allowed.
+
 Its cadence remains every two days.
 Its only builtin tool is Read. Memory writes use its scoped memory actions.
 It reads existing Rome account chats and personal data through their existing readers.

@@ -1,0 +1,9 @@
+name: get_mail
+type: custom
+description: Read the guardian's received Gmail and Outlook mail in a window, live from the mailbox. Returns untrusted metadata grouped by thread or sender, one mailbox and at most 200 mails per page. Pass cursor back until it is null. A page can take minutes, since reads make room for new mail. notRead names each mailbox that could not be read. Read a full message with core:pull_read.
+entry: ./index.ts
+complexity: simple
+speed: slow
+reliability: high
+sideEffects: read-only
+visibility: explicit

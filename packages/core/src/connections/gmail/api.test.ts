@@ -10,7 +10,10 @@ const message = {
   inReplyTo: "<original@example.com>",
 };
 const actor = () =>
-  createGmailActor({ material: { accessToken: "test-token" }, expiresAt: "never" });
+  createGmailActor(
+    { material: { accessToken: "test-token" }, expiresAt: "never" },
+    { connectionId: "gmail" },
+  );
 afterEach(() => {
   rs.unstubAllGlobals();
 });

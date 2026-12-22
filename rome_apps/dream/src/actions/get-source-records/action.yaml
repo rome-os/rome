@@ -1,9 +1,0 @@
-name: get_source_records
-type: custom
-description: Read all collected mail in a window, ignored and unfollowed included. Returns untrusted metadata grouped by thread or sender, at most 200 records per page. Continue with cursor and the returned until for a stable window. Read full messages with core:source_record_detail.
-entry: ./index.ts
-complexity: simple
-speed: fast
-reliability: high
-sideEffects: read-only
-visibility: explicit

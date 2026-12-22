@@ -139,10 +139,12 @@ describe("registry faults", () => {
       const actor = fx.actorFactory.instances.at(-1);
       if (!actor) throw new Error("actor not built");
       actor.state.nextInvokeError = new CredentialRejected({ grant: "bot" });
-      await expect(act.invoke({ operation: "op" })).rejects.toBeInstanceOf(CredentialRejected);
+      const ask = { since: 0, until: 1, signal: new AbortController().signal };
+      await expect(act.pull?.list(ask)).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
 
       expect(conn.auth.grants().bot).toBe("degraded");
+      await expect(act.pull?.list(ask)).rejects.toThrow("relocked");
       expect(heard).toEqual(["connected", "fixed", "broken"]);
       expect(conn.act).toBeNull();
       expect(conn.isUnlocked("chat")).toBe(false);
