@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import cc.romeos.mobile.net.AppUpgrade
+import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -50,6 +51,22 @@ object AppLinks {
         val home = origin.toHttpUrlOrNull() ?: return false
         return page.scheme == home.scheme && page.host == home.host && page.port == home.port
     }
+}
+
+/** The app a Concierge chat goes by (`chatApp` and `headerApp` in ios/Rome/App/AppModel.swift). */
+object ChatApps {
+    /**
+     * The app whose icon and name [chat] shows in place of the Agent's: an app chat's, its main
+     * chat or a topic with it. One [apps] does not hold, or not read yet, goes by the main chat's
+     * name, else by its id. Null for any other chat.
+     */
+    fun of(chat: ConciergeChat?, apps: List<InstalledApp>?): InstalledApp? {
+        val id = chat?.appId ?: return null
+        return apps?.firstOrNull { it.id == id } ?: InstalledApp(id, displayName = chat.name.takeIf { chat.appMain && it.isNotBlank() })
+    }
+
+    /** Whether a tap on the avatar opens [app]: not one the list says is stopped, which has no page; the tap opens the Agent page then. */
+    fun opens(app: InstalledApp, apps: List<InstalledApp>?): Boolean = apps?.firstOrNull { it.id == app.id }?.let { it.fullHref != null } ?: true
 }
 
 /** The dashboard pages the app links to, opened in the app's web view, signed in with the app's session. */

@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -52,6 +53,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.R
@@ -77,6 +79,34 @@ fun MascotAvatar(size: Dp, busy: Boolean, modifier: Modifier = Modifier, pokes: 
         Box(contentAlignment = Alignment.Center) {
             Mascot(Modifier.fillMaxHeight(28f / 50f), alive = busy, blinks = true, pokes = pokes)
         }
+    }
+}
+
+/**
+ * An app chat's avatar: the mascot's disc with the app's icon cut round inside it, at 39/50 of
+ * the disc as on iOS. [icon] draws at the size it is given and scales as one picture when the
+ * disc is laid out smaller (the Agent page's header folding, its zoom).
+ */
+@Composable
+fun AppAvatar(size: Dp, modifier: Modifier = Modifier, icon: @Composable (Dp) -> Unit) {
+    val tile = size * (39f / 50f)
+    Surface(
+        shape = CircleShape,
+        color = surfaceColors().elevated,
+        modifier = modifier.size(size).border(0.5.dp, surfaceColors().hair, CircleShape),
+    ) {
+        Box(
+            Modifier.layout { measurable, constraints ->
+                val drawn = measurable.measure(Constraints.fixed(tile.roundToPx(), tile.roundToPx()))
+                val scale = constraints.maxWidth / size.toPx()
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    drawn.placeWithLayer((constraints.maxWidth - drawn.width) / 2, (constraints.maxHeight - drawn.height) / 2) {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                }
+            }.clip(CircleShape),
+        ) { icon(tile) }
     }
 }
 
@@ -133,6 +163,12 @@ fun FloatingChatHeader(
     onSettings: (() -> Unit)? = null,
     /** The Rome is still opening (what shows is what this phone kept): the drawer button turns. */
     opening: Boolean = false,
+    /** An app chat's app icon, drawn at the size given, in place of the mascot; [name] is then the app's. */
+    tile: (@Composable (Dp) -> Unit)? = null,
+    /** Opens an app chat's app from the avatar; null when there is none to open: the tap opens the Agent page. */
+    onOpenApp: (() -> Unit)? = null,
+    /** Over a page, as an app's chat over its app: Back in place of the drawer button, and [onMenu] goes back. */
+    backs: Boolean = false,
 ) {
     val page = MaterialTheme.colorScheme.background
     Box(
@@ -153,7 +189,11 @@ fun FloatingChatHeader(
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterStart) {
-                if (LocalFold.current == null) {
+                if (backs) {
+                    GlassCircleButton(onClick = onMenu, label = stringResource(R.string.back)) {
+                        Icon(RomeIcons.ArrowBack, contentDescription = null)
+                    }
+                } else if (LocalFold.current == null) {
                     val label = stringResource(R.string.open_menu)
                     val unread = stringResource(R.string.unread_elsewhere)
                     GlassCircleButton(onClick = onMenu, label = if (menuDot) "$label, $unread" else label) {
@@ -168,7 +208,7 @@ fun FloatingChatHeader(
                 }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                ChatIdentity(name, line, zoomSource = zoomSource, onOpen = { onAgent(AgentTab.Tasks) })
+                ChatIdentity(name, line, zoomSource = zoomSource, tile = tile, onOpen = onOpenApp ?: { onAgent(AgentTab.Tasks) })
             }
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterEnd) {
                 if (onCloseThread != null) {
@@ -201,15 +241,16 @@ fun GlassCircleButton(onClick: () -> Unit, label: String, content: @Composable (
 /**
  * The Concierge's identity in the middle of the header: a round avatar with the mascot, a
  * small name tag over its lower edge, and while it does something, the status in a capsule
- * of its own below. A tap opens the Agent page.
+ * of its own below. A tap opens the Agent page. An app chat shows its app's icon ([tile]), and
+ * a tap opens the app.
  */
 @Composable
-fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = null, onOpen: () -> Unit) {
+fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = null, tile: (@Composable (Dp) -> Unit)? = null, onOpen: () -> Unit) {
     val title = line?.let { activityTitle(it) }
     val count = if (line is ActivityLine.Tasks && line.more > 0) " +${line.more}" else ""
     // Each tap pokes the mascot as the Agent page opens, as on iOS.
     var pokes by remember { mutableIntStateOf(0) }
-    // One element for TalkBack, as on iOS: "name, status", a button that opens the Agent page.
+    // One element for TalkBack, as on iOS: "name, status", a button.
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -226,12 +267,12 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
     ) {
         Box {
             Spacer(Modifier.matchParentSize().agentZoomSource(zoomSource))
-            MascotAvatar(
-                AgentZoom.avatarSize,
-                busy = line?.busy == true,
-                modifier = Modifier.agentAvatar(zoomSource).shadow(3.dp, CircleShape),
-                pokes = pokes,
-            )
+            val avatar = Modifier.agentAvatar(zoomSource).shadow(3.dp, CircleShape)
+            if (tile != null) {
+                AppAvatar(AgentZoom.avatarSize, avatar, tile)
+            } else {
+                MascotAvatar(AgentZoom.avatarSize, busy = line?.busy == true, modifier = avatar, pokes = pokes)
+            }
         }
         Capsule(Modifier.offset(y = (-6).dp)) {
             Text(
