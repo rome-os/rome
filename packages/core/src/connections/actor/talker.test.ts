@@ -41,6 +41,23 @@ describe("a running talker", () => {
     await stopping;
   });
 
+  it("tells its fault before it lets go of anything", async () => {
+    const seen: string[] = [];
+    const stop = runTalker(
+      {
+        run: () =>
+          Effect.addFinalizer(() => Effect.sync(() => seen.push("let go"))).pipe(
+            Effect.andThen(Effect.fail(new Disconnected())),
+          ),
+      },
+      () => {},
+      () => void seen.push("told"),
+    );
+    await turn();
+    await stop();
+    expect(seen).toEqual(["told", "let go"]);
+  });
+
   it("tells no fault when it is stopped, and its stop waits until all it holds is let go", async () => {
     const socket = held();
     const { faults, stop } = start(() => Effect.andThen(socket.acquire, Effect.never));

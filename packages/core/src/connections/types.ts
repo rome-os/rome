@@ -454,7 +454,8 @@ export interface Talker extends TalkFeatures {
   /**
    * The transport while it runs, which calls `events.deliver` for each message
    * heard. An interrupt stops it. It fails with `CredentialRejected` when the
-   * platform refused the grant, and with `Disconnected` when it lost the
+   * platform refused the grant, and then only a new credential starts another
+   * talker. It fails with `Disconnected` when it lost the
    * platform: Connections then builds another talker after a wait. What it acquires in
    * its scope is released once it ends, after a fault is told.
    *

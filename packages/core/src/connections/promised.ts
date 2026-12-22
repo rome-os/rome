@@ -18,12 +18,9 @@ export function promisedTransport(transport: {
 }): Effect.Effect<never, StreamFault, Scope.Scope> {
   return Effect.gen(function* () {
     const failed = yield* Deferred.make<never, StreamFault>();
-    yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        transport.start((fault) => Deferred.doneUnsafe(failed, Effect.fail(fault))),
-      ),
-      () => Effect.promise(() => transport.stop()),
-    );
+    // Before the start, so a start that throws halfway is stopped too.
+    yield* Effect.addFinalizer(() => Effect.promise(() => transport.stop()));
+    transport.start((fault) => Deferred.doneUnsafe(failed, Effect.fail(fault)));
     return yield* Deferred.await(failed);
   });
 }

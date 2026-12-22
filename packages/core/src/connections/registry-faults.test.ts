@@ -757,24 +757,13 @@ describe("registry faults", () => {
       });
       // A connection whose transport takes its time to stop, stopped first.
       let drained = () => {};
-      const slow = makePasteTalk();
+      const slow = makePasteTalk({
+        stop: () =>
+          new Promise<void>((resolve) => {
+            drained = resolve;
+          }),
+      });
       const slowDescriptor = { ...slow.descriptor, connectionKind: "fake-slow" };
-      const build = slow.descriptor.capabilities.talker!.build;
-      slowDescriptor.capabilities = {
-        talker: {
-          ...slow.descriptor.capabilities.talker!,
-          build(cred, kit) {
-            const talker = build(cred, kit);
-            return {
-              ...talker,
-              stop: () =>
-                new Promise<void>((resolve) => {
-                  drained = resolve;
-                }),
-            };
-          },
-        },
-      };
       registry.register(slowDescriptor);
       const first = await registry.connect("fake-slow");
       await registry.giveGrant(first.connectionKind, first.id, "bot", slow.validCredential());
@@ -786,9 +775,11 @@ describe("registry faults", () => {
       await flush();
 
       // The dropped connection's wait ends while Rome stops the first one.
-      const stopping = registry.stopAll();
+      let stopped = false;
+      const stopping = registry.stopAll().then(() => (stopped = true));
       wake();
       await flush();
+      expect(stopped).toBe(false);
       drained();
       await stopping;
 

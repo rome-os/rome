@@ -453,10 +453,12 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
             directory,
           };
           return {
-            run: ({ deliver }) =>
+            run: ({ deliver, rejected }) =>
               promisedTransport({
                 start(fault) {
-                  faultSink = fault;
+                  // A refused session goes on: the next probe reports it again.
+                  faultSink = (err) =>
+                    err instanceof CredentialRejected ? rejected(err) : fault(err);
                   adapter.onInbound(async (msg) => deliver(msg));
                   // adapter.start() connects then checks authorization, throwing a
                   // TelegramUserSessionNotAuthorizedError (→ CredentialRejected) on a

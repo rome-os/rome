@@ -36,12 +36,10 @@ export function runTalker(
 ): () => Promise<void> {
   const scope = Scope.makeUnsafe();
   const tell = (cause: Cause.Cause<StreamFault>) => {
-    if (Cause.hasInterruptsOnly(cause)) return;
     const error = Cause.squash(cause);
     const known = error instanceof CredentialRejected || error instanceof Disconnected;
     if (!known) log.error("a talker ended with an unexpected error", { error });
-    // In a later turn: the talker may end before the caller holds its stop.
-    queueMicrotask(() => fault(known ? error : new Disconnected(error)));
+    fault(known ? error : new Disconnected(error));
   };
   const release = (exit: Exit.Exit<never, StreamFault>) =>
     Scope.close(scope, exit).pipe(
@@ -55,8 +53,13 @@ export function runTalker(
     Effect.suspend(() => talker.run({ deliver, rejected: fault })).pipe(
       Scope.provide(scope),
       Effect.onExit((exit) => {
-        if (Exit.isFailure(exit)) tell(exit.cause);
-        return release(exit);
+        if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) return release(exit);
+        const { cause } = exit;
+        // In a later turn: the talker may end before the caller holds its stop.
+        return Effect.promise(() => Promise.resolve()).pipe(
+          Effect.andThen(Effect.sync(() => tell(cause))),
+          Effect.ensuring(release(exit)),
+        );
       }),
     ),
   );

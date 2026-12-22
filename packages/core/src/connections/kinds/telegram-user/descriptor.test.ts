@@ -341,6 +341,21 @@ describe("telegram_user in-epoch session probe", () => {
     }
   });
 
+  it("reports a revoked session on every probe until it is stopped", async () => {
+    const clock = installTestClock();
+    try {
+      const h = buildTalker({ probeIntervalMs: 1000 });
+      h.start();
+      fakeState.probeError = rpcError(401, "UNAUTHORIZED");
+      await clock.advance(1000);
+      await clock.advance(1000);
+      expect(h.faults).toHaveLength(2);
+      expect(fakeState.stopped).toBe(false);
+    } finally {
+      clock.uninstall();
+    }
+  });
+
   it("does NOT treat a network failure during a probe as a fault", async () => {
     const clock = installTestClock();
     try {
