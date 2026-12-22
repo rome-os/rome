@@ -169,9 +169,10 @@ async function execute(
 }
 
 /** The bot backing the caller's Discord channel, resolved per request. A
- * Discord channel never acts as another bot, so one whose bot is missing or
- * locked is unavailable, and a released one stays so, since no later account
- * takes it back.
+ * `discord_app` channel never acts as another bot, so one whose bot is missing
+ * or locked is unavailable, and a released one stays so, since no later account
+ * takes it back. A channel the removed `discord` kind left counts as no Discord
+ * channel here.
  * A caller on no Discord channel gets the first bot that can act, so an
  * unfinished account never hides a live one. The channel is the caller's
  * claim, so this picks a bot rather than enforcing a boundary between them. */
