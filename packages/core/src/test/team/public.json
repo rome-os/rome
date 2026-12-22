@@ -122,6 +122,10 @@
       "reason": "The connect return leg, which the system browser opens without the guardian's cookie."
     },
     {
+      "route": "POST /api/app-api/connector/webhook",
+      "reason": "GitHub's webhooks from before Rome had a relay mailbox. GitHub's signature is the credential, and any other post goes on to the Connector app."
+    },
+    {
       "route": "ALL /api/share/*",
       "reason": "Share links: the token in the path is the credential."
     },

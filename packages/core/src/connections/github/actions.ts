@@ -4,7 +4,7 @@ import { type HttpCall, httpCallSchema } from "../http-call.js";
 import { type ConnectionTool, parseWith } from "../tool.js";
 import { githubEndpoint } from "./api.js";
 
-const callTool: ConnectionTool<HttpCall> = {
+export const GITHUB_CALL_TOOL: ConnectionTool<HttpCall> = {
   service: {
     kind: "github",
     alsoKind: "github_app",
@@ -44,6 +44,6 @@ const callTool: ConnectionTool<HttpCall> = {
   },
 };
 
-export const GITHUB_TOOLS: readonly ConnectionTool[] = [callTool];
+export const GITHUB_TOOLS: readonly ConnectionTool[] = [GITHUB_CALL_TOOL];
 
-export const GITHUB_CALL_ACTION = callTool.name;
+export const GITHUB_CALL_ACTION = GITHUB_CALL_TOOL.name;

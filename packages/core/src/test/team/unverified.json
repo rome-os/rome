@@ -135,6 +135,7 @@
     "POST /api/ai-tools/codex/login/start",
     "POST /api/ai-tools/provider-failures/:messageId/continue",
     "POST /api/ai-tools/provider-failures/:messageId/switch",
+    "POST /api/app-api/connector/webhook",
     "POST /api/apps",
     "POST /api/apps/:appId/publish",
     "POST /api/assistants/:agentId/messages",

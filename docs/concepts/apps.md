@@ -371,9 +371,9 @@ The page runs sandboxed with no preload, the same as an app on the Desktop, and 
 
 ## Event sources
 
-Deprecated: events of a connection come from Connections, and no app shipped with Rome declares `eventSources` ([ADR](../adrs/act-and-watch-live-in-core.md)). An app made outside Rome may still declare it. Not yet true: the connector app still declares `provider:event:github.*`, and Rome reads event sources only from app manifests, until rome-os/rome#3552 moves them.
+Deprecated: events of a connection come from Connections, and no app shipped with Rome declares `eventSources` ([ADR](../adrs/act-and-watch-live-in-core.md)). An app made outside Rome may still declare it. Not yet true: the connector app still declares the events of the services through Composio, each until Rome has its own connection to that service.
 
-An event source is an app's declaration, under `eventSources` in its manifest, that it delivers a family of event-bus events and can subscribe to them at the provider. Each entry names the event-name glob (`events`, one `*`), the event `types` that fill the `*`, the filter fields that pick the subscription target (`keys`), and the action that checks or creates the subscription (`ensureAction`). The connector app declares `provider:event:github.*`, keyed by `repository.full_name` or `organization.login`.
+An event source is an app's declaration, under `eventSources` in its manifest, that it delivers a family of event-bus events and can subscribe to them at the provider. Each entry names the event-name glob (`events`, one `*`), the event `types` that fill the `*`, the filter fields that pick the subscription target (`keys`), and the action that checks or creates the subscription (`ensureAction`). Connections answers for GitHub's events and for new mail in the same way: `provider:event:github.*` is keyed by `repository.full_name` or `organization.login`.
 
 **Contracts:**
 

@@ -1,3 +1,4 @@
+# Deprecated for apps, which call `core:github_subscribe` instead: this passes the call on.
 name: connector_github_subscribe
 type: custom
 description: |

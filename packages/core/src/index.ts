@@ -307,7 +307,7 @@ import {
   sourcesOf as pullSourcesOf,
 } from "./connections/pull-actions.js";
 import { SERVICE_TOOLS } from "./connections/service-tools.js";
-import { registerConnectionTools } from "./connections/tool.js";
+import { callConnectionTool, registerConnectionTools } from "./connections/tool.js";
 import { gmailWatch } from "./connections/gmail/watch.js";
 import {
   createMailWatch,
@@ -318,10 +318,19 @@ import {
 import { outlookWatch } from "./connections/outlook/watch.js";
 import { MailWatches } from "./db/repositories/mail-watches.js";
 import {
-  registerGithubAppActions,
+  createGithubAppWatches,
   startGithubAppWatchRenewal,
-} from "./connections/github-app/actions.js";
+} from "./connections/github-app/watch.js";
+import { GITHUB_CALL_TOOL } from "./connections/github/actions.js";
+import { registerGithubWatchActions } from "./connections/github/watch-actions.js";
+import {
+  createGithubWatch,
+  GITHUB_EVENT_HEADER,
+  GITHUB_EVENTS,
+  GITHUB_PUBLISHER,
+} from "./connections/github/watch.js";
 import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
+import { GithubWebhooks } from "./db/repositories/github-webhooks.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
 import { notionPages } from "./connections/notion/pages.js";
 import { connectCardLabel, isOAuthProvider } from "./connections/oauth/oauth-providers.js";
@@ -420,7 +429,7 @@ import { agentWorkerCalls } from "./app-host/agent-calls.js";
 import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
 import { connectionToolWorkerCalls } from "./app-host/connection-tool-calls.js";
-import { githubAppWorkerCalls } from "./app-host/github-app-calls.js";
+import { githubWatchWorkerCalls } from "./app-host/github-watch-calls.js";
 import { composioWorkerCalls } from "./app-host/composio-calls.js";
 import { registerComposioAction } from "./composio/actions.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
@@ -1420,8 +1429,9 @@ async function main() {
         events: topic,
         types: [],
         keys: [],
-        ensure,
+        ensure: ({ dryRun }: { dryRun: boolean }) => ensure(dryRun),
       })),
+      { appId: GITHUB_PUBLISHER, ...GITHUB_EVENTS, ensure: githubWatch.ensure },
       ...appCatalog
         .listResolved()
         .flatMap((app) =>
@@ -2232,10 +2242,33 @@ async function main() {
     watchMail(gmailWatch, config.googleGatewayUrl),
     watchMail(outlookWatch, config.microsoftGatewayUrl),
   ];
-  const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
+  const githubWebhooks = new GithubWebhooks(db);
+  const githubAppWatches = createGithubAppWatches({
     gatewayUrl: config.githubGatewayUrl,
+    connections: connectionRegistry,
     watches: new GithubAppWatches(db),
+    endpointUrl: () => endpointUrl("github_app")(),
+    mailboxUrl: () => relayDepositUrl(),
+    secret: () => githubWebhooks.ensureSecret(),
   });
+  const githubWatch = createGithubWatch({
+    store: githubWebhooks,
+    app: githubAppWatches,
+    callGithub: (call) => callConnectionTool(GITHUB_CALL_TOOL, connectionRegistry, call),
+    async hookUrls() {
+      const mailbox = await relayDepositUrl();
+      const origin = getConfiguredInstanceOrigin();
+      return {
+        url: mailbox && endpointOf(mailbox, "github"),
+        former: mailbox ? [mailbox, endpointOf(mailbox, "apps/connector/github")] : [],
+        direct: origin ? `${origin}/api/app-api/connector/webhook` : null,
+      };
+    },
+    appUrl: () => endpointUrl("github_app")(),
+    claimMailbox: () => mailboxClaims.claim(),
+    publish: (event) => eventService.publishNow(event),
+  });
+  registerGithubWatchActions(actionRegistry, githubWatch);
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.
   const readGithubAppInstall = githubAppInstall({ gatewayUrl: config.githubGatewayUrl });
@@ -2673,16 +2706,21 @@ async function main() {
       }),
     ],
     ...mailWatches.map((watch): [string, Receiver] => [watch.kind, watch]),
+    ["github", githubWatch],
+    ["github_app", githubWatch],
   ]);
-  /** The mail watch that an address given out before the kinds had their own is for:
-   *  the Connector's path, or the bare mailbox with a header. A gateway posts there until the
-   *  watch is next renewed. */
-  const formerMailReceiver = ({ path, headers }: Pick<MailboxRequest, "path" | "headers">) =>
-    mailWatches.find(
-      ({ kind }) =>
-        (path.length === 1 && path[0] === kind) ||
-        (path.length === 0 && headerOf(headers, `x-rome-${kind}`) === "1"),
-    );
+  /** The watch that an address given out before the kinds had their own is for: the
+   *  Connector's path, or the bare mailbox with a header. A gateway posts there until the
+   *  watch is next renewed, and a GitHub webhook until something subscribes to it again. */
+  const formerWatchReceiver = ({
+    path,
+    headers,
+  }: Pick<MailboxRequest, "path" | "headers">): Receiver | undefined => {
+    const isFor = (kind: string, header: boolean) =>
+      path.length === 0 ? header : path.length === 1 && path[0] === kind;
+    if (isFor("github", headerOf(headers, GITHUB_EVENT_HEADER) !== undefined)) return githubWatch;
+    return mailWatches.find(({ kind }) => isFor(kind, headerOf(headers, `x-rome-${kind}`) === "1"));
+  };
   const routeByHeaders: DeliverFn = async (drain, event, signal) => {
     const kind = isSlackFrame(event.headers)
       ? SLACK_APP_KIND
@@ -2691,7 +2729,7 @@ async function main() {
         : null;
     const receiver = kind
       ? mailboxReceivers.get(kind)
-      : formerMailReceiver({ path: [], headers: event.headers });
+      : formerWatchReceiver({ path: [], headers: event.headers });
     if (receiver) return statusOfAnswer(await receiver.receive(mailboxRequest(event, []), signal));
     if (!drain.targetAppId) {
       log.warn("relay webhook rejected: no installed app takes it");
@@ -2715,7 +2753,7 @@ async function main() {
         if (appId !== MAIL_PUBLISHER) return app;
         return {
           receive: async (request, signal) => {
-            const receiver = formerMailReceiver(request) ?? app;
+            const receiver = formerWatchReceiver(request) ?? app;
             return receiver ? receiver.receive(request, signal) : "rejected";
           },
         };
@@ -3327,7 +3365,7 @@ async function main() {
         routineCreation,
       }),
       ...connectionToolWorkerCalls(actionRegistry),
-      ...githubAppWorkerCalls(actionRegistry),
+      ...githubWatchWorkerCalls(actionRegistry),
       ...composioWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
         appConnections,
@@ -3617,6 +3655,7 @@ async function main() {
       connectionRegistry,
       setupManager,
       githubAppInstall: readGithubAppInstall,
+      githubWatch,
       // The pages shared with Notion, on its card in Settings only.
       notionPages: notionPages(),
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
@@ -3657,7 +3696,7 @@ async function main() {
     },
   });
   await routineEngine.start();
-  for (const watch of mailWatches) watch.start();
+  for (const watch of [...mailWatches, githubWatch]) watch.start();
 
   favorDispatchRunner.start();
 
@@ -3959,7 +3998,7 @@ async function main() {
       () => shutdownLog.info("relay drainer stopped"),
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
-    for (const watch of mailWatches) watch.stop();
+    for (const watch of [...mailWatches, githubWatch]) watch.stop();
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();

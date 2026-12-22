@@ -50,26 +50,17 @@ describe("AppManifestSchema eventSources", () => {
       new URL("../../../../../rome_apps/connector/app.yaml", import.meta.url),
     );
     const manifest = AppManifestSchema.parse(parseYaml(await readFile(path, "utf-8")));
-    const [github, ...exact] = manifest.eventSources ?? [];
-    expect(github).toEqual(
-      expect.objectContaining({
-        events: "provider:event:github.*",
-        keys: [["repository.full_name"], ["organization.login"]],
-        ensureAction: "connector_event_ensure",
-      }),
-    );
-    // Every other event is declared by its exact name, with no key. New mail is core's own.
-    const names = exact.map((source) => source.events);
-    expect(names.filter((name) => /mail/.test(name))).toEqual([]);
-    for (const source of exact) {
+    const sources = manifest.eventSources ?? [];
+    // Every event is declared by its exact name, with no key. GitHub's and new mail are core's own.
+    const names = sources.map((source) => source.events);
+    expect(names.length).toBeGreaterThan(0);
+    expect(names.filter((name) => /mail|github/.test(name))).toEqual([]);
+    for (const source of sources) {
       expect(source).toEqual({
         events: expect.stringMatching(/^provider:event:[a-z]+\.[a-z_]+$/),
         ensureAction: "connector_event_ensure",
       });
     }
-    expect(manifest.eventSources?.[0]?.types).toEqual(
-      expect.arrayContaining(["workflow_run", "pull_request", "check_suite"]),
-    );
   });
 });
 

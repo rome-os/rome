@@ -9,7 +9,6 @@ import {
 } from "@rome-os/app-runtime";
 
 import { Composio, type ProxiedResponse } from "../../api/composio.js";
-import { GITHUB_CALL_ACTION } from "../../api/github-core.js";
 import {
   SLACK_APP_NOT_READY,
   slackAppConnection,
@@ -26,6 +25,9 @@ import {
 const log = createAppLogger("connector_proxy");
 
 const GITHUB_TOOLKIT = "github";
+/** Core's action that calls GitHub as the connected account and answers whatever
+ *  GitHub said, a refusal included. */
+const GITHUB_CALL_ACTION = "system:call_github";
 const SLACK_TOOLKIT = "slack";
 const SHOPIFY_TOOLKIT = "shopify";
 const GMAIL_TOOLKIT = "gmail";

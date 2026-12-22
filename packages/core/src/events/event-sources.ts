@@ -15,9 +15,11 @@ export type DeclaredEventSource = Omit<RomeAppEventSource, "ensureAction"> & {
     | {
         ensureAction?: undefined;
         /** What the action would answer, for core's own. */
-        ensure(
-          dryRun: boolean,
-        ): Promise<{ ok: true; subscription: string } | { ok: false; error: string }>;
+        ensure(wait: {
+          eventName: string;
+          filter: EventFilterCondition[];
+          dryRun: boolean;
+        }): Promise<{ ok: true; subscription: string } | { ok: false; error: string }>;
       }
   );
 
@@ -147,7 +149,7 @@ export class EventSources {
   ): Promise<{ ok: true; subscription: string } | { ok: false; error: string }> {
     const missing = missingKeys(source.keys, filter);
     if (missing) return { ok: false, error: `${eventName} needs ${missing}` };
-    if (source.ensure) return source.ensure(dryRun);
+    if (source.ensure) return source.ensure({ eventName, filter, dryRun });
 
     const expected = dryRun ? ["active", "inactive"] : ["existing", "created"];
     // The manifest names the declaring app's own action, by its local name or

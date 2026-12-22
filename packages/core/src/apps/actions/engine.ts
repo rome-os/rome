@@ -177,9 +177,10 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:gmail_send",
   "core:outlook_read",
   "core:outlook_send",
-  // Following a repository through Rome's GitHub App (connections/github-app).
-  // It reads the GitHub connection main holds and calls the GitHub gateway.
-  "core:github_app_watch",
+  // Subscribing to GitHub's events (connections/github/watch-actions.ts). Main
+  // holds the GitHub connection, the signing secret and the turns.
+  "core:github_subscribe",
+  "core:github_unsubscribe",
   // The Notion actions (connections/notion). Only main holds the Notion credential.
   "core:notion_call",
   "core:notion_write",

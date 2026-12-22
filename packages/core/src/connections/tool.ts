@@ -238,6 +238,13 @@ async function call(
   }
 }
 
+/** Calls a tool that needs no approval from inside Connections, in main. */
+export const callConnectionTool = (
+  tool: ConnectionTool,
+  connections: Connections,
+  args: Record<string, unknown>,
+): Promise<ActionResult> => call(tool, connections, {}, args);
+
 /** Offer each tool as a core action, its approval card included. */
 export function registerConnectionTools(
   actions: Pick<ActionRegistry, "register">,

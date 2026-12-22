@@ -44,7 +44,7 @@ export interface WatchEnv {
 export interface WaitAdapter {
   source: string;
   label: string;
-  /** The bus events this adapter delivers: exact names, or a prefix ending in `*`. */
+  /** The bus events this adapter delivers. */
   events: readonly string[];
   /** Checks, or creates, the subscription a `defer` on one of its events needs. */
   ensureEvent(

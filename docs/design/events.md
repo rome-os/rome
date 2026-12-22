@@ -50,7 +50,7 @@ Events carries word that something happened from the part of Rome that saw it to
    - A publish is all or nothing. If a write fails partway, `publish` throws and keeps nothing: no event, nothing owed, no listener called. Inside a caller's transaction only the publish's own part is undone, so a caller that catches the error and commits keeps nothing of it, and trying again is not taken for a repeat.
    - Inside the caller's transaction, the event is kept exactly when the transaction commits, and nothing reaches a handler or a listener before then. A refusal aborts the transaction unless the caller catches it.
    - Apps can supply an event id through the SDK's `EventPublisher`. Without one each publish creates a new event.
-   - The Connector passes the outbox id unchanged on every attempt. GitHub supplies a delivery id. Composio supplies an event id or, in its absence, a webhook id. The [mail watch](../architecture/mail-watch.md) combines the provider, mailbox and message id. For Gmail the mailbox is the email address, so it stays in the event id after the data is cleared.
+   - The Connector passes the outbox id unchanged on every attempt: Composio's event id or, in its absence, a webhook id. The [GitHub watch](../architecture/github-watch.md) uses GitHub's delivery id. The [mail watch](../architecture/mail-watch.md) combines the provider, mailbox and message id. For Gmail the mailbox is the email address, so it stays in the event id after the data is cleared.
    - A repeat keeps nothing new and reaches nobody: no subscription and no listener.
    - The same event id published more than eight days after the first is a new event. Listeners get it and every subscription owes it, also one that still owes the first: each keeps its own data.
 

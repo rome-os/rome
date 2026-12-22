@@ -19,6 +19,7 @@ Browse by surface:
 - [`concierge-following.md`](concierge-following.md) — How an event from a followed service reaches the Concierge through its connection and triage, and the rules that keep service differences in the connection.
 - [`observability.md`](observability.md) — The OTEL → Collector → ClickHouse pipeline, required telemetry attributes, and the dev-vs-prod topology split.
 
+- [GitHub watch](github-watch.md) — How Rome hears of events on GitHub, how a consumer subscribes, and where GitHub posts.
 - [Mail collection](mail-collection.md) — How a new mail reaches Following, and why Rome reads it only when someone follows the mailbox.
 - [Mail watch](mail-watch.md) — How Rome hears of new mail in a connected mailbox, and why it misses none and tells none twice.
 - [Pull](pull.md) — How Rome reads what a service holds now, in one shape, and how background reads leave room for new mail.
