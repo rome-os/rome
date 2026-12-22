@@ -28,6 +28,7 @@ import { registerConnectionTools } from "../tool.js";
 const CLOUD = "https://rome-cloud.example";
 const PAGE = "0123456789abcdef0123456789abcdef";
 const BLOCK = "fedcba9876543210fedcba9876543210";
+const DATABASE = "00112233445566778899aabbccddeeff";
 
 /** A small Notion: one page with one paragraph, and the tokens it accepts. */
 class FakeNotion {
@@ -36,6 +37,7 @@ class FakeNotion {
   paragraph = "Old plan";
   trashed = false;
   comments: string[] = [];
+  columns: Record<string, unknown> = { Estimate: { id: "est", type: "number", number: {} } };
   appended: unknown[] = [];
   calls: string[] = [];
   /** What Rome Cloud's token endpoint answers a Notion refresh with. */
@@ -77,6 +79,18 @@ class FakeNotion {
       case `PATCH /v1/blocks/${PAGE}/children`:
         this.appended.push(...(body?.children ?? []));
         return Response.json({ object: "list", results: body?.children ?? [] });
+      case `PATCH /v1/databases/${DATABASE}`:
+        for (const [name, value] of Object.entries(body.properties)) {
+          if (value === null) delete this.columns[name];
+          else this.columns[name] = { id: name, type: Object.keys(value as object)[0], ...value! };
+        }
+      // falls through: Notion answers a change with the database.
+      case `GET /v1/databases/${DATABASE}`:
+        return Response.json({
+          object: "database",
+          title: [{ plain_text: "Tasks" }],
+          properties: this.columns,
+        });
       case `DELETE /v1/blocks/${BLOCK}`:
         this.trashed = true;
         return Response.json({ object: "block", id: BLOCK, in_trash: true });
@@ -173,7 +187,7 @@ describe("Rome's own Notion connection, end to end in Core", () => {
 
     const before = notion.calls.length;
     for (const refused of [
-      { method: "POST", path: "/v1/databases", body: {} },
+      { method: "POST", path: "/v1/views", body: {} },
       { method: "DELETE", path: `/v1/blocks/${BLOCK}` },
       { method: "POST", path: "/v1/comments", body: {} },
       { method: "PATCH", path: `/v1/pages/${PAGE}`, body: { in_trash: true } },
@@ -254,6 +268,37 @@ describe("Rome's own Notion connection, end to end in Core", () => {
     await rome.approvalHandler.onApproved(cards[0].approvalId);
     expect(notion.trashed).toBe(true);
     expect(notion.calls.filter((call) => call.startsWith("DELETE"))).toHaveLength(1);
+  });
+
+  it("adds a column at once, and removes one only after approval", async () => {
+    const { connection, cards, run } = await connectedRome();
+    const edit = (properties: unknown) =>
+      run(NOTION_CALL_ACTION, {
+        method: "PATCH",
+        path: `/v1/databases/${DATABASE}`,
+        body: { properties },
+      });
+    expect((await edit({ Due: { date: {} } })).status).toBe("ok");
+    expect(Object.keys(notion.columns)).toEqual(["Estimate", "Due"]);
+
+    expect(await edit({ Estimate: null })).toMatchObject({
+      status: "error",
+      error: expect.stringMatching(/^notion_approval_required: /),
+    });
+    const removal = await run(NOTION_WRITE_ACTION, {
+      operation: "change_columns",
+      connectionId: connection.id,
+      target: "database",
+      targetId: DATABASE,
+      title: "Tasks",
+      changes: [{ column: "Estimate", type: "number", change: "remove" }],
+    });
+    expect(removal.status).toBe("pending_approval");
+    expect(Object.keys(notion.columns)).toEqual(["Estimate", "Due"]);
+
+    await rome.repos.approvals.resolvePending(cards[0].approvalId, "approve", "guardian");
+    await rome.approvalHandler.onApproved(cards[0].approvalId);
+    expect(Object.keys(notion.columns)).toEqual(["Due"]);
   });
 
   it("refuses an approved comment once the page it named has changed", async () => {

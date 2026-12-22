@@ -140,6 +140,7 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A service through Composio reaches one account at a time.** With two working accounts of one service, a call to it is refused until the guardian disconnects the service and connects it once.
 - **Rome's own Notion connection reaches one workspace at a time.** With two workspaces connected, a Notion call is refused until the guardian keeps one.
 - **An approval to trash or comment in Notion names a page by its title, or a block by its text.** Rome checks that the title or text still matches before it changes anything, but not the rest of the page.
+- **An approval to change Notion database columns names the database by its title and each column by its name and type.** It is needed only where values can be lost: removing a column or its options, changing its type, or changing a relation. Rome checks that these still match, but not the values in the column.
 
 
 **Rome reads the new mail of a connected Gmail or Outlook mailbox only while someone follows it, and stores no copy.** Mail lookups and Dream read the mailbox itself, followed or not ([Pull](../architecture/pull.md), [Mail collection](../architecture/mail-collection.md)).

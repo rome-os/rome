@@ -6,6 +6,7 @@ import type { RoutinesRepository } from "../db/repositories/routines.js";
 import { retiredEventError, retiredEventService } from "../events/retired-events.js";
 import { EventsError, type Event, type Events } from "../events/events.js";
 import { createLogger } from "../logger.js";
+import { isDeferWait } from "./defer.js";
 
 const log = createLogger("event-bus-trigger");
 
@@ -43,8 +44,9 @@ function deadlineOf(routine: Routine): { at: Date; waitingFor: string | null } |
  * its registration synchronously before firing, so a second matching event
  * can't fire it again. One with a deadline in its args fires at the deadline
  * when no event matched by then, with a payload that says so; a deadline
- * that passed while Rome was down fires when it activates. One on a retired
- * event fires as it activates too, with a payload that says why.
+ * that passed while Rome was down fires when it activates. A `defer` wait
+ * on a retired event fires as it activates too, with a payload that says why;
+ * any other routine on one never fires.
  */
 export class EventBusTriggerProvider implements TriggerProvider {
   readonly type = "event-bus";
@@ -67,7 +69,7 @@ export class EventBusTriggerProvider implements TriggerProvider {
       stopListening: this.listen(routine, trigger.eventName),
     };
     this.registrations.set(routine.id, registration);
-    const retired = trigger.once ? retiredEventService(trigger.eventName) : null;
+    const retired = isDeferWait(routine) ? retiredEventService(trigger.eventName) : null;
     const deadline = trigger.once && !retired ? deadlineOf(routine) : null;
     if (retired) {
       setImmediate(() => {

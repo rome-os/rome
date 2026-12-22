@@ -11,6 +11,7 @@ import { Composio } from "../../api/composio.js";
 import {
   composioActionError,
   githubViaRomeHint,
+  isRetiredComposioToolkit,
   isRomeManagedToolkit,
   romeManagedToolExecuteHint,
 } from "../../shared.js";
@@ -51,6 +52,11 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
               ? githubViaRomeHint()
               : romeManagedToolExecuteHint(toolkit),
         };
+      }
+      // A tool slug starts with its toolkit's: a retired one named under another toolkit.
+      const slugToolkit = slug.split("_")[0]!.toLowerCase();
+      if (isRetiredComposioToolkit(slugToolkit)) {
+        return { status: "error", error: romeManagedToolExecuteHint(slugToolkit) };
       }
       try {
         // A tool runs as the toolkit's one connected account, which core finds:

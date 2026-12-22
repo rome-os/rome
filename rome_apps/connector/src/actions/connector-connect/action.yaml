@@ -2,9 +2,9 @@ name: connector_connect
 type: custom
 description: |
   Connect a third-party toolkit (e.g. linear, googlecalendar, supabase, neon) so
-  its tools become usable in workflows and agent steps. GitHub, Slack and Shopify
-  are connected by Rome itself: for those, call the connect_service tool instead,
-  never this action.
+  its tools become usable in workflows and agent steps. GitHub, Slack, Gmail,
+  Outlook, Notion and Shopify are connected by Rome itself: for those, call the
+  connect_service tool instead, never this action.
   For Composio toolkits, call connector:connector_connect per toolkit. If already
   connected, this reports so. Otherwise it shows the authorization card for the
   guardian to complete in the browser. Pass the toolkit slug.

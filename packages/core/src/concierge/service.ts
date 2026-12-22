@@ -644,7 +644,9 @@ function deferCheckOf(prompt: string): { name: string | null } | null {
   const lines = prompt.split("\n");
   const header = lines.findIndex((line) => line.startsWith("<defer_note "));
   if (header < 0) return null;
-  const name = lines[header - 1]?.match(/^(?:⏰ Time's up|📨 Event arrived): (.+)$/u)?.[1]?.trim();
+  const name = lines[header - 1]
+    ?.match(/^(?:⏰ Time's up|📨 Event arrived|🛑 Wait ended): (.+)$/u)?.[1]
+    ?.trim();
   return { name: name || null };
 }
 

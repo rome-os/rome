@@ -111,6 +111,15 @@ describe("connector_tool_execute result mapping", () => {
     expect(composioCalls).toEqual([]);
   });
 
+  it("refuses a Notion tool named under another toolkit", async () => {
+    const result = await run({ toolkit: "linear", slug: "NOTION_ARCHIVE_NOTION_PAGE", args: {} });
+    expect(result).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("core:notion_write"),
+    });
+    expect(composioCalls).toEqual([]);
+  });
+
   it("redirects a Rome-managed toolkit without a shell (Slack) to connector_proxy, before Composio", async () => {
     const result = await run({
       toolkit: "slack",

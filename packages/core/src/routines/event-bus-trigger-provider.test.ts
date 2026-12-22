@@ -120,9 +120,26 @@ describe("EventBusTriggerProvider", () => {
     expect(fired).toEqual([expect.objectContaining({ deadlinePassed: true })]);
   });
 
-  it("ends a once wait on a retired event as it activates, and says why", async () => {
+  it("never fires another once routine on a retired event", async () => {
     const fired: Record<string, unknown>[] = [];
     const routine = buildRoutine({
+      actionName: "system:summon",
+      trigger: {
+        type: "event-bus",
+        eventName: "provider:event:notion.notion_comment_created",
+        once: true,
+      },
+    });
+    await provider.activate(routine, async (payload) => void fired.push(payload));
+    await flush();
+    expect(fired).toEqual([]);
+    expect(repo.updates).toEqual([]);
+  });
+
+  it("ends a defer wait on a retired event as it activates, and says why", async () => {
+    const fired: Record<string, unknown>[] = [];
+    const routine = buildRoutine({
+      actionName: "system:resume_session",
       trigger: {
         type: "event-bus",
         eventName: "provider:event:notion.notion_comment_created",

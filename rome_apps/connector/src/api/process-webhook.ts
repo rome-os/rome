@@ -158,7 +158,7 @@ export async function processVerifiedWebhook(
 
   const provider = toolkit.toLowerCase();
   // A trigger left armed on an earlier account still deposits: Rome offers no
-  // Notion events (rome-os/rome#4005).
+  // Notion events.
   if (provider === "notion") return { kind: "ignored", reason: "retired_toolkit" };
   const eventType = triggerSlug.toLowerCase();
   const topic = buildTopic(provider, eventType);

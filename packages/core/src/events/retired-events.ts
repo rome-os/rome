@@ -3,7 +3,8 @@
 // from before is ended at boot (routines/retired-event-routines.ts).
 
 const RETIRED: readonly { prefix: string; service: string }[] = [
-  // Came through Composio. Rome's own Notion connection receives none yet (rome-os/rome#4005).
+  // Came through Composio. Why Rome's own Notion connection receives none:
+  // https://github.com/rome-os/rome/issues/4005#issuecomment-7964745484
   { prefix: "provider:event:notion.", service: "Notion" },
 ];
 

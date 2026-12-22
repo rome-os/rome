@@ -1,6 +1,6 @@
 import { retiredEventService } from "../events/retired-events.js";
 import { createLogger } from "../logger.js";
-import { RESUME_SESSION_ACTION } from "./defer.js";
+import { isDeferWait } from "./defer.js";
 import { systemRoutineOf } from "./system-routine.js";
 import type { Trigger } from "./types.js";
 
@@ -35,7 +35,7 @@ export async function pauseRetiredEventRoutines<Row extends RetiredRoutineRow>(d
     if (trigger.type !== "event-bus") continue;
     const service = retiredEventService(trigger.eventName);
     if (!service || systemRoutineOf(routine.key)) continue;
-    if (trigger.once && routine.actionName === RESUME_SESSION_ACTION) continue;
+    if (isDeferWait(routine)) continue;
     try {
       await deps.tell(routine, service);
       await deps.routines.update(routine.id, { enabled: false });

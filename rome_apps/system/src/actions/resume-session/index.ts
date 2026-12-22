@@ -88,7 +88,14 @@ export function buildResumePrompt(args: Record<string, unknown>): string {
   if (args.attachEvent !== true) return text;
   const payload = args.__triggerPayload;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return text;
-  return `${text}\n\n${summarizeEventPayload(payload as Record<string, unknown>)}`;
+  const data = payload as Record<string, unknown>;
+  // The trigger ended the wait itself. The payload stays fenced: an outside
+  // event could carry the same field.
+  const wake =
+    data.eventRetired === true
+      ? `${text.replace("📨 Event arrived:", "🛑 Wait ended:")}\n\nThe event did not arrive, and it no longer can: the payload says why.`
+      : text;
+  return `${wake}\n\n${summarizeEventPayload(data)}`;
 }
 
 export function createResumeSessionAction(config: ActionConfig, deps: RuntimeDeps): Action {

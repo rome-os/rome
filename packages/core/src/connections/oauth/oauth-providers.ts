@@ -174,7 +174,7 @@ export function showGithubAppOAuth(): boolean {
   return !["0", "false", "no", "off"].includes(value);
 }
 
-/** Opt-in until a real Notion consent, read, edit and approved write have been verified. */
+/** Hosted Romes turn it on. Without it, this Rome cannot connect Notion. */
 export function showNotionOAuth(): boolean {
   return envFlagEnabled(process.env.SHOW_NOTION_OAUTH);
 }

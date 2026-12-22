@@ -5,7 +5,7 @@ import { CredentialRejected } from "../errors.js";
 import type { ConnectionRegistry } from "../registry.js";
 import { parseConnectionRequired } from "../connection-required.js";
 import { NOTION_CALL_ACTION, NOTION_WRITE_ACTION, NOTION_TOOLS } from "./actions.js";
-import { NotionPrecheckFailed } from "./api.js";
+import { NotionApprovalNeeded, NotionPrecheckFailed } from "./api.js";
 import { registerConnectionTools } from "../tool.js";
 
 const ID = "0123456789abcdef0123456789abcdef";
@@ -178,6 +178,51 @@ describe("Notion actions", () => {
       ),
     ).toMatchObject({ status: "error" });
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("names the approved write for a database change that can lose values", async () => {
+    const { actions, invoke } = harness();
+    invoke.mockRejectedValueOnce(
+      new NotionApprovalNeeded('This change can lose values: it removes the column "Estimate".'),
+    );
+    expect(
+      await call(actions, {
+        path: `/v1/databases/${ID}`,
+        method: "PATCH",
+        body: { properties: { Estimate: null } },
+      }),
+    ).toMatchObject({
+      status: "error",
+      error: expect.stringMatching(
+        /^notion_approval_required: .*"Estimate".*Nothing was changed.*change_columns/,
+      ),
+    });
+    expect(
+      await actions.get(NOTION_WRITE_ACTION)!.preview!({
+        operation: "change_columns",
+        connectionId: "notion-1",
+        target: "database",
+        targetId: ID,
+        title: "Tasks",
+        changes: [
+          { column: "Estimate", type: "rich_text", change: "convert", to: { number: {} } },
+          { column: "Owner", type: "people", change: "remove" },
+          { column: "Priority", type: "select", change: "remove_options", options: ["Low"] },
+        ],
+      }),
+    ).toMatchObject({
+      title: "Change Notion database columns",
+      fields: [
+        { label: "Database", value: "Tasks" },
+        { label: "Database ID", value: ID },
+        {
+          label: 'Column "Estimate"',
+          value: expect.stringContaining('rich_text column to {"number":{}}'),
+        },
+        { label: 'Column "Owner"', value: expect.stringContaining("Remove this people column") },
+        { label: 'Column "Priority"', value: expect.stringContaining("Low") },
+      ],
+    });
   });
 
   it("reports a content mismatch as nothing changed, without retrying", async () => {

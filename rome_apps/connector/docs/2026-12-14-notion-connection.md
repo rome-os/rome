@@ -6,7 +6,8 @@ connected the error says to connect Rome's own. A Notion account someone
 connected through Composio before is listed in Settings with Disconnect only.
 A Rome without `SHOW_NOTION_OAUTH` cannot connect Notion.
 
-Rome receives no Notion events until rome-os/rome#4005. At boot, a routine that
+Rome receives no Notion events, and none are planned until something needs them
+([research](https://github.com/rome-os/rome/issues/4005#issuecomment-7964745484)). At boot, a routine that
 waited for one is paused and its owner told, and a `defer` that waited wakes
 its chat with the reason. New ones are refused.
 
@@ -25,13 +26,26 @@ a reconnect.
 Core keeps the Notion credential inside its connection Actor, not a token file.
 `core:notion_call` allows only listed calls: search, pages, blocks, databases,
 data sources, comments and users for reading, and creating pages, changing a
-page's properties and appending or changing blocks for editing. Moving a page
+page's properties, appending or changing blocks, creating databases and
+changing a database for editing. Views, file uploads and moving pages are not
+offered. Moving a page
 or block to the trash (a delete, or `archived` / `in_trash` in a change),
 erasing a page's content and posting comments are refused there. They go
 through `core:notion_write`, which needs the guardian's approval of each exact
 change on the approval card. Before it trashes a block or comments on a page,
 the Actor checks that the block's text or the page's title still matches what
-the card showed. Replies in a discussion name the discussion by its id only.
+the card showed.
+
+A database change that names columns is compared with the current columns first.
+Adding or renaming a column, or changing settings that keep every value, goes
+through. Removing a column or one of its options, changing its type, or
+changing a relation can lose values on every page, so it needs an approved
+`change_columns` write. The card names the database and each column with its
+type and change. The Actor checks all of them, and that each option to remove
+still exists, before it sends anything. Someone who edits the columns in Notion
+between that check and the change is not noticed.
+
+Replies in a discussion name the discussion by its id only.
 
 One Notion workspace at a time: with two connected, calls are refused until the
 guardian keeps one.
